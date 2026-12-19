@@ -877,6 +877,22 @@ func textInViewStaysWhenAUnitAboveIsTooLong() throws {
     #expect(Set(shown).isSubset(of: Set(reply.allUnits().map(\.id.index))))
 }
 
+@MainActor
+@Test("A visible area that grows above and below laid-out units is laid out in one call")
+func visibleAreaThatGrowsAroundLaidOutUnitsIsLaidOut() throws {
+    let document = TestDocument([
+        .list(TestList(items: (0..<40).map { (nil, [.paragraph([.text("Item \($0)")])]) }))
+    ])
+    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 260..<445)
+    let first = try #require(reply.allUnits().first)
+    try #require(first.id.index > 0)
+    reply.ensureLayout(in: 0..<800)
+
+    #expect(reply.needsLayout(in: 0..<800) == false)
+}
+
 /// Draws the code blocks in the plot language with a view that shows their language.
 private struct PlotRenderer: MarkdownStreamingCodeBlockRenderer {
     func drawsBlocks(in language: String?) -> Bool {

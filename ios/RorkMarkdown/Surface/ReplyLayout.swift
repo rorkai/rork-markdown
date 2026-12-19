@@ -2168,8 +2168,9 @@ package final class ReplyLayout {
     /// If the visible area starts above the laid-out units and reaches them, the new units fill
     /// the space up to them, even where it goes past the end of the visible area. The laid-out
     /// units then follow the new ones, and the anchor moves with them, so the text in view stays
-    /// in place. If a unit in that space is too long to lay out on the main actor, the block
-    /// keeps its units and waits for the job.
+    /// in place. If the visible area ends below the laid-out units, more units follow them to its
+    /// end. If a unit in that space is too long to lay out on the main actor, the block keeps its
+    /// units and waits for the job.
     ///
     /// Otherwise the new units replace the block's units, and the part of the block above them
     /// keeps its height as an estimate, so a block that the visible area meets deep inside does
@@ -2211,20 +2212,28 @@ package final class ReplyLayout {
             return false
         }
         pending[key] = nil
+        let work = self.work(
+            at: index,
+            fromUnit: startUnit,
+            toUnit: fillsAboveUnits ? firstUnit : .max
+        )
+        if fillsAboveUnits,
+            work.units.contains(where: { $0.sourceLength > Self.largestSynchronousUnit })
+        {
+            pending[key] = 0
+            return false
+        }
         var top = blockTop + tops[startUnit]
         if extendsUnits, let last = entries[index].units.last {
             top = blockTop + last.offset + last.layout.advance
         }
         let result = Self.layout(
-            work(at: index, fromUnit: startUnit, toUnit: fillsAboveUnits ? firstUnit : .max),
+            work,
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { fillsAboveUnits || top + $0 < visible.upperBound }
-        guard !result.units.isEmpty,
-            !fillsAboveUnits || result.firstUnit + result.units.count == firstUnit
-        else {
-            Self.release(result.units.map(\.layout))
+        guard !result.units.isEmpty else {
             pending[key] = 0
             return false
         }
@@ -2273,6 +2282,9 @@ package final class ReplyLayout {
         entries[index].estimate = estimateHeight(of: entries[index], units: end..<plan.count)
         pending[key] = 0
         hasLaidOut = true
+        if fillsAboveUnits {
+            _ = layoutVisibleUnits(at: index, in: visible)
+        }
         return true
     }
 

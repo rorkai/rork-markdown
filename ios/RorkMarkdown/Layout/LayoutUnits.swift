@@ -117,7 +117,11 @@ package struct LayoutUnits: Sendable {
     /// Indexes past the last unit stand for the end of the units.
     package func units(from first: Int, to end: Int) -> [LayoutUnit] {
         let end = min(end, units.count)
-        return Array(units[min(first, end)..<end])
+        let first = min(first, end)
+        var copy: [LayoutUnit] = []
+        copy.reserveCapacity(end - first)
+        copy.append(contentsOf: units[first..<end])
+        return copy
     }
 
     /// About how many bytes of memory the units keep in their copies of the source and the
