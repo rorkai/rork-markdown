@@ -464,6 +464,24 @@ fn kerning_on_second(first: u16, second: u16, adjustment: i16) -> Vec<u8> {
     lookups(*b"kern", 2, &subtable)
 }
 
+/// Returns a `GPOS` table whose `kern` feature moves `second` right by `placement` after `first`,
+/// as a font attaches a mark to the mark before it.
+fn placing_second(first: u16, second: u16, placement: i16) -> Vec<u8> {
+    let subtable = bytes(&[
+        &1_u16.to_be_bytes(),
+        &18_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &second.to_be_bytes(),
+        &placement.to_be_bytes(),
+        &coverage(first),
+    ]);
+    lookups(*b"kern", 2, &subtable)
+}
+
 /// Returns a `GPOS` table whose `dist` feature moves `glyph` by `adjustment` and adds as much to
 /// its advance wherever it stands, as `halt` does to an opening bracket.
 fn moving(glyph: u16, adjustment: i16) -> Vec<u8> {
@@ -596,6 +614,67 @@ fn glyph_class(glyph: u16, class: u16) -> Vec<u8> {
     ])
 }
 
+/// Returns a `morx` table without chains, so that shaping treats the font as one with a `morx`
+/// table, as Kokonor and Devanagari MT are, without changing a glyph.
+fn empty_morx() -> Vec<u8> {
+    bytes(&[
+        &2_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+    ])
+}
+
+/// Returns a `morx` table whose one rearrangement subtable moves glyph 2 before glyph 1 wherever
+/// glyph 1 comes right before it, as Gujarati MT moves a vowel sign that it draws first.
+fn rearranging() -> Vec<u8> {
+    let classes = bytes(&[
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+    ]);
+    let states: Vec<u8> = [
+        [0_u16, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 1, 2],
+    ]
+    .iter()
+    .flatten()
+    .flat_map(|entry| entry.to_be_bytes())
+    .collect();
+    let entries: Vec<u8> = [(0_u16, 0_u16), (2, 0x8000), (0, 0x2001)]
+        .iter()
+        .flat_map(|&(state, flags)| [state.to_be_bytes(), flags.to_be_bytes()].concat())
+        .collect();
+    let class_offset = 16_u32;
+    let state_offset = class_offset + u32::try_from(classes.len()).unwrap_or(0);
+    let entry_offset = state_offset + u32::try_from(states.len()).unwrap_or(0);
+    let body = bytes(&[
+        &6_u32.to_be_bytes(),
+        &class_offset.to_be_bytes(),
+        &state_offset.to_be_bytes(),
+        &entry_offset.to_be_bytes(),
+        &classes,
+        &states,
+        &entries,
+    ]);
+    let subtable_length = 12 + u32::try_from(body.len()).unwrap_or(0);
+    bytes(&[
+        &2_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &(16 + subtable_length).to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &subtable_length.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &body,
+    ])
+}
+
 /// Returns a `GPOS` table whose `kern` feature moves `glyph` right by `shift`.
 fn shifting(glyph: u16, shift: i16) -> Vec<u8> {
     let subtable = bytes(&[
@@ -692,14 +771,14 @@ fn one_run(text: &str) -> Vec<StyleRun> {
     }]
 }
 
-fn width(width: f32) -> ParagraphStyle<'static> {
+fn width(width: f64) -> ParagraphStyle<'static> {
     ParagraphStyle {
         width,
         ..ParagraphStyle::default()
     }
 }
 
-fn right_to_left(width: f32) -> ParagraphStyle<'static> {
+fn right_to_left(width: f64) -> ParagraphStyle<'static> {
     ParagraphStyle {
         width,
         direction: Some(WritingDirection::RightToLeft),
@@ -777,7 +856,7 @@ fn lines_end_after_the_last_word_that_fits_and_their_spaces_hang()
 fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -798,7 +877,7 @@ fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
         ranges("abcdefghij k lmnopqrstuv", 60.0)?,
         [(0, 13), (13, 11)]
     );
-    let ranges = |text: &str, font: TestFont, width: f32| {
+    let ranges = |text: &str, font: TestFont, width: f64| {
         let fonts = [font.instance()?];
         Ok::<_, Box<dyn std::error::Error>>(line_ranges(&laid_out(
             text,
@@ -838,7 +917,7 @@ fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
 fn content_fits_up_to_a_thousandth_of_a_point_past_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -1129,7 +1208,7 @@ fn glyph_runs_hold_at_most_65535_utf16_code_units() -> Result<(), Box<dyn std::e
 /// time over three rounds.
 fn assert_linear(
     fonts: &[FontInstance],
-    width: f32,
+    width: f64,
     count: usize,
     text: fn(usize) -> String,
 ) -> Result<(), Error> {
@@ -1322,6 +1401,12 @@ fn layout_takes_time_linear_in_the_length_of_grapheme_clusters()
     assert_linear(&tabbed, 1.0e6, 1_000, |count| {
         format!("\u{5D0}{}", "\t\u{591}".repeat(count))
     })?;
+    let stacked = [TestFont::new(&[("\u{301}", 0), ("\u{34F}", 0), ("a", 500)])
+        .outline(1, (-300, -100), (500, 700))
+        .instance()?];
+    assert_linear(&stacked, 10.0, 1_000, |count| {
+        format!("\u{301}{}a", "\u{34F}\u{301}".repeat(count))
+    })?;
     Ok(())
 }
 
@@ -1437,7 +1522,7 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
 fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("abc\u{2010}", 500), ("\u{A0}\u{2007}", 250)]).instance()?];
-    let ranges = |text: &str, line_width: f32| {
+    let ranges = |text: &str, line_width: f64| {
         laid_out(text, &one_run(text), &fonts, &width(line_width))
             .map(|groups| line_ranges(&groups))
     };
@@ -1943,7 +2028,7 @@ fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
     assert_eq!(lines("\u{591}\u{5D0}")?, [(7.5, vec![(4, 0.0), (3, 7.5)])]);
     assert_eq!(
         lines("\u{301}\u{323}a")?,
-        [(8.0, vec![(6, 3.0), (1, 3.0), (2, 3.0)])]
+        [(8.0, vec![(1, 3.0), (6, 3.0), (2, 3.0)])]
     );
     let widths = |text: &str| {
         lines(text).map(|lines| lines.iter().map(|(width, _)| *width).collect::<Vec<_>>())
@@ -2029,7 +2114,7 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     ])
     .outline(1, (-300, -100), (500, 700))
     .instance()?];
-    let widths = |text: &str, width: f32| line_widths(text, &fonts, &self::width(width));
+    let widths = |text: &str, width: f64| line_widths(text, &fonts, &self::width(width));
     assert_eq!(widths("a \u{301}a\u{AD}a", 9.5)?, [5.0, 8.0, 5.0]);
     let text = "aaaaa \u{301}bbbbbb\tb";
     let groups = laid_out(text, &one_run(text), &fonts, &width(40.0))?;
@@ -2424,6 +2509,34 @@ fn a_mark_that_starts_text_that_starts_no_line_stays_where_the_font_puts_it()
 }
 
 #[test]
+fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it_with_the_space_glyph()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = bytes(&[
+        &2_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &coverage(2),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("\u{200D}", 0),
+        (" ", 100),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 1, &substitution))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}a", &fonts)?,
+        [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let substitution = bytes(&[
@@ -2447,6 +2560,74 @@ fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
     assert_eq!(
         placements("\u{301}\u{302}a", &fonts)?,
         [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{301}\u{302}\u{200D}a", &fonts)?,
+        [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
+    );
+    let visarga = bytes(&[
+        &2_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &coverage(4),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("\u{F7F}", 0),
+        ("x", 300),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 1, &visarga))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{F7F}a", &fonts)?,
+        [(11.0, vec![(1, 3.0), (2, 3.0), (5, 3.0), (3, 6.0)])]
+    );
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{323}", 0),
+        ("a", 500),
+        ("\u{F7F}", 0),
+        ("x", 300),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", multiple(4, 4, 5))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{323}\u{F7F}a", &fonts)?,
+        [(11.0, vec![(2, 3.0), (1, 3.0), (4, 3.0), (5, 3.0), (3, 6.0)])]
+    );
+    let both = bytes(&[
+        &2_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("\u{F7F}", 0),
+        ("x", 300),
+        ("y", 0),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 1, &both))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{F7F}a", &fonts)?,
+        [(11.0, vec![(1, 3.0), (6, 3.0), (5, 3.0), (3, 6.0)])]
     );
     Ok(())
 }
@@ -2573,7 +2754,7 @@ fn a_right_to_left_mark_moves_by_what_follows_it_on_its_own_line()
         widths(&format!("\u{591}{hidden}\u{AD}\u{5D0}"), width(5.0))?,
         [4.5, 6.0]
     );
-    let left_to_right = |width: f32| ParagraphStyle {
+    let left_to_right = |width: f64| ParagraphStyle {
         width,
         direction: Some(WritingDirection::LeftToRight),
         ..ParagraphStyle::default()
@@ -2583,7 +2764,7 @@ fn a_right_to_left_mark_moves_by_what_follows_it_on_its_own_line()
         [1.5, 6.0]
     );
     assert_eq!(
-        widths("\u{200F}\u{591}", left_to_right(f32::INFINITY))?,
+        widths("\u{200F}\u{591}", left_to_right(f64::INFINITY))?,
         [1.5]
     );
     Ok(())
@@ -2839,7 +3020,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
     );
     let after_a_spacing_mark = [font()
         .outline(3, (-200, -100), (500, 700))
-        .table(*b"GDEF", base_glyph(3))
+        .table(*b"morx", empty_morx())
         .instance()?];
     assert_eq!(
         placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
@@ -2849,14 +3030,1052 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
         [(8.0, vec![(3, 2.0), (3, 3.0), (2, 3.0)])]
     );
-    let before_a_visarga = [
-        TestFont::new(&[("\u{F72}", 0), ("\u{F7F}", 300), ("\u{F40}", 500)])
+    for follower in ["\u{F7F}", "\u{F90}"] {
+        let before_a_follower =
+            [
+                TestFont::new(&[("\u{F72}", 0), (follower, 300), ("\u{F40}", 500)])
+                    .outline(1, (-400, -100), (500, 700))
+                    .table(*b"morx", empty_morx())
+                    .instance()?,
+            ];
+        assert_eq!(
+            placements(&format!("\u{F72}{follower}\u{F40}"), &before_a_follower)?,
+            [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
+        );
+    }
+    let before_a_stacked_mark_and_a_visarga = [TestFont::new(&[
+        ("\u{F72}", 0),
+        ("\u{F82}", 100),
+        ("\u{F7F}", 300),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements(
+            "\u{F72}\u{F82}\u{F7F}\u{F40}",
+            &before_a_stacked_mark_and_a_visarga
+        )?,
+        [(12.0, vec![(1, 4.0), (2, 4.0), (3, 4.0), (4, 7.0)])]
+    );
+    for stacked in ["\u{20DD}", "\u{20D2}"] {
+        let before_a_stacked_mark = [TestFont::new(&[("\u{338}", 0), (stacked, 200), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"morx", empty_morx())
+            .instance()?];
+        assert_eq!(
+            placements(&format!("\u{338}{stacked}a"), &before_a_stacked_mark)?,
+            [(8.0, vec![(1, 3.0), (2, 3.0), (3, 3.0)])]
+        );
+    }
+    let decomposing = [TestFont::new(&[
+        ("\u{344}", 0),
+        ("\u{308}", 200),
+        ("\u{301}", 200),
+        ("\u{300}", 200),
+        ("a", 500),
+    ])
+    .outline(1, (-500, -100), (500, 700))
+    .outline(2, (-100, -50), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{300}a", &decomposing)?,
+        [(10.0, vec![(2, 1.0), (3, 1.0), (4, 1.0), (5, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_drawn_tibetan_decomposition_reaches_as_far_under_a_slanted_font_matrix_as_upright()
+-> Result<(), Box<dyn std::error::Error>> {
+    let upright = TestFont::new(&[
+        ("\u{F75}", 300),
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F87}", 0),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (-100, 700))
+    .outline(2, (-100, 200), (-100, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?;
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: 0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..upright
+    }];
+    assert_eq!(
+        placements("\u{F75}\u{F87}\u{F40}", &slanted)?,
+        [(12.0, vec![(2, 1.0), (3, 4.0), (4, 7.0), (5, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn another_drawn_decomposition_reaches_as_far_as_its_slanted_ink()
+-> Result<(), Box<dyn std::error::Error>> {
+    let upright = TestFont::new(&[("\u{340}", 300), ("\u{300}", 0), ("\u{34F}", 0), ("a", 500)])
+        .outline(1, (-300, -100), (100, 700))
+        .outline(2, (-300, -100), (100, 700))
+        .table(*b"morx", empty_morx())
+        .instance()?;
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: -0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..upright
+    }];
+    assert_eq!(
+        placements("\u{34F}\u{340}a", &slanted)?,
+        [(9.75, vec![(2, 4.75), (4, 4.75)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_glyphs_after_a_decomposed_mark_that_do_not_stack_start_where_the_glyph_of_the_mark_reaches()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = |advance, base| {
+        TestFont::new(&[("\u{340}", 0), ("\u{300}", advance), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(base))
+    };
+    assert_eq!(
+        placements("\u{340}\u{300}a", &[font(200, 2).instance()?])?,
+        [(10.0, vec![(2, 0.0), (2, 3.0), (3, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{340}\u{300}a", &[font(200, 3).instance()?])?,
+        [(8.0, vec![(2, 0.0), (2, 0.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{340}\u{300}a", &[font(0, 2).instance()?])?,
+        [(8.0, vec![(2, 0.0), (2, 0.0), (3, 3.0)])]
+    );
+    let slanted = [FontInstance {
+        matrix: FontMatrix {
+            c: -0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..font(200, 2)
+            .outline(2, (-300, -100), (500, 700))
+            .instance()?
+    }];
+    assert_eq!(
+        placements("\u{340}\u{300}a", &slanted)?,
+        [(11.75, vec![(2, 4.75), (2, 4.75), (3, 6.75)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_glyph_of_a_hidden_character_after_a_decomposed_mark_does_not_take_its_reach()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{340}", 0),
+        ("\u{300}", 200),
+        ("a", 500),
+        ("\u{301}", 200),
+        (" ", 250),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GDEF", base_glyph(3))
+    .instance()?];
+    assert_eq!(
+        placements("\u{340}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (4, 0.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{340}\u{34F}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (5, 0.0), (4, 0.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_decomposed_mark_keeps_the_advances_of_its_parts_when_its_own_glyph_has_an_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{F75}", 300),
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F87}", 0),
+        ("\u{F40}", 500),
+    ])
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{F75}\u{F87}\u{F40}", &fonts)?,
+        [(11.0, vec![(2, 0.0), (3, 3.0), (4, 6.0), (5, 6.0)])]
+    );
+    let reaching = [TestFont::new(&[
+        ("\u{F75}", 300),
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F87}", 0),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (-100, 700))
+    .outline(2, (-100, 200), (-100, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{F75}\u{F87}\u{F40}", &reaching)?,
+        [(12.0, vec![(2, 1.0), (3, 4.0), (4, 7.0), (5, 7.0)])]
+    );
+    let substituting = [TestFont::new(&[
+        ("\u{F75}", 300),
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F87}", 0),
+        ("\u{F40}", 500),
+    ])
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(5, 5, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{F75}\u{F87}\u{F40}", &substituting)?,
+        [(11.0, vec![(2, 0.0), (3, 3.0), (4, 6.0), (5, 6.0)])]
+    );
+    let greek = [TestFont::new(&[
+        ("\u{344}", 300),
+        ("\u{308}", 300),
+        ("\u{301}", 300),
+        ("\u{338}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(5, 5, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{338}a", &greek)?,
+        [(5.0, vec![(2, 0.0), (3, 0.0), (4, 0.0), (5, 0.0)])]
+    );
+    let shared = [TestFont::new(&[
+        ("\u{344}", 300),
+        ("\u{308}\u{301}", 300),
+        ("\u{338}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(4))
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{338}a", &shared)?,
+        [(5.0, vec![(2, 0.0), (2, 0.0), (3, 0.0), (4, 0.0)])]
+    );
+    let replacing = [TestFont::new(&[
+        ("\u{344}", 300),
+        ("\u{308}", 300),
+        ("\u{301}", 300),
+        ("\u{338}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GSUB", contextual(3, 3, 5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{344}\u{301}\u{301}a", &replacing)?,
+        [(
+            19.0,
+            vec![(2, 0.0), (5, 3.0), (3, 8.0), (3, 11.0), (5, 14.0)]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tibetan_mark_that_the_font_does_not_map_keeps_the_advances_of_its_parts()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{F71}", 300),
+        ("\u{F74}", 300),
+        ("\u{F7F}", 300),
+        ("\u{F40}", 500),
+    ])
+    .outline(1, (-400, -100), (-100, 700))
+    .table(*b"GDEF", base_glyph(4))
+    .table(*b"GPOS", kerning(4, 4, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{F75}\u{F7F}\u{F40}", &fonts)?,
+        [(18.0, vec![(1, 4.0), (2, 7.0), (3, 10.0), (4, 13.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_after_a_spacing_mark_keeps_its_advance_when_a_leading_mark_moves()
+-> Result<(), Box<dyn std::error::Error>> {
+    let digits = [TestFont::new(&[
+        ("\u{300}", 0),
+        ("\u{F7F}", 300),
+        ("\u{20DD}", 100),
+        ("1", 500),
+        ("\u{5B0}", 0),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    let fonts = [TestFont::new(&[
+        ("\u{300}", 0),
+        ("\u{F7F}", 300),
+        ("\u{20DD}", 100),
+        ("a", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{300}\u{20DD}\u{F7F}a", &fonts)?,
+        [(12.0, vec![(1, 4.0), (3, 4.0), (2, 4.0), (4, 7.0)])]
+    );
+    assert_eq!(
+        placements("\u{300}\u{F7F}\u{20DD}a", &fonts)?,
+        [(13.0, vec![(1, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)])]
+    );
+    assert_eq!(
+        placements("\u{300}\u{20DD}\u{F7F}\u{20DD}a", &fonts)?,
+        [(13.0, vec![(1, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)])]
+    );
+    assert_eq!(
+        placements("\u{300}\u{5B0}\u{20DD}\u{F7F}\u{20DD}1", &digits)?,
+        [(
+            13.0,
+            vec![(1, 4.0), (5, 4.0), (3, 4.0), (2, 4.0), (3, 7.0), (4, 8.0)]
+        )]
+    );
+    assert_eq!(
+        placements("\u{202E}\u{300}\u{20DD}\u{F7F}\u{20DD}a\u{202C}", &fonts)?,
+        [(
+            13.0,
+            vec![(4, 0.0), (1, 9.0), (3, 9.0), (2, 9.0), (3, 12.0)]
+        )]
+    );
+    let pointed = [
+        TestFont::new(&[("\u{300}", 0), ("\u{651}", 0), ("\u{5BD}", 100), ("a", 500)])
             .outline(1, (-400, -100), (500, 700))
+            .table(*b"morx", empty_morx())
             .instance()?,
     ];
     assert_eq!(
-        placements("\u{F72}\u{F7F}\u{F40}", &before_a_visarga)?,
+        placements("\u{300}\u{651}\u{5BD}a", &pointed)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0), (4, 4.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_spacing_mark_stays_in_place_when_characters_of_its_cluster_compose()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{9C0}", 300),
+        ("\u{9C7}", 200),
+        ("\u{9BE}", 300),
+        ("\u{9CB}", 500),
+        ("\u{995}", 500),
+        ("\u{9C1}", 0),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .outline(6, (-400, -100), (-300, -100))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{9C1}\u{9C7}\u{9BE}\u{995}", &fonts)?,
+        placements("\u{9C1}\u{9CB}\u{995}", &fonts)?
+    );
+    assert_eq!(
+        placements("\u{9C0}\u{9CB}\u{995}", &fonts)?,
+        [(17.0, vec![(1, 4.0), (4, 7.0), (5, 12.0)])]
+    );
+    assert_eq!(
+        placements("\u{9C0}\u{9C7}\u{9BE}\u{995}", &fonts)?,
+        [(13.0, vec![(1, 0.0), (4, 3.0), (5, 8.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_when_shaping_decomposes_it_or_composes_it_into_a_spacing_mark()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{CC6}", 300),
+        ("\u{CD5}", 200),
+        ("\u{CBE}", 200),
+        ("\u{C95}", 500),
+    ])
+    .outline(1, (-300, -100), (300, 700))
+    .table(*b"morx", empty_morx())
+    .table(*b"GDEF", base_glyph(4))
+    .table(*b"GPOS", kerning(4, 4, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{CC6}\u{C95}", &fonts)?,
+        [(11.0, vec![(1, 3.0), (4, 6.0)])]
+    );
+    assert_eq!(
+        placements("\u{CC6}\u{CD5}\u{C95}", &fonts)?,
+        [(10.0, vec![(1, 0.0), (2, 3.0), (4, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{CC7}\u{CBE}\u{C95}", &fonts)?,
+        [(12.0, vec![(1, 0.0), (2, 3.0), (3, 5.0), (4, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_is_the_first_copy_of_its_glyph_in_the_order_of_shaping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{1D165}", 300),
+        ("\u{20DD}", 100),
+        ("a", 500),
+        ("\u{2D30}", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{202E}\u{1D165}\u{20DD}\u{1D165}a\u{202C}", &fonts)?,
+        [(9.0, vec![(3, 0.0), (1, 9.0), (2, 8.0), (1, 8.0)])]
+    );
+    assert_eq!(
+        placements("\u{202E}\u{1D165}\u{20DD}\u{1D165}\u{2D30}\u{202C}", &fonts)?,
+        [(12.0, vec![(4, 0.0), (1, 5.0), (2, 8.0), (1, 9.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_keeps_the_text_order_in_a_left_to_right_line()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{6DB}", 0), ("\u{6E7}", 300), ("a", 500), ("1", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(2))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{6DB}\u{6E7}a", &fonts)?,
         [(12.0, vec![(1, 4.0), (2, 4.0), (3, 7.0)])]
+    );
+    assert_eq!(
+        placements("\u{6DB}\u{6E7}1", &fonts)?,
+        [(12.0, vec![(1, 4.0), (2, 4.0), (4, 7.0)])]
+    );
+    let sorted = [
+        TestFont::new(&[("\u{300}", 0), ("\u{5B0}", 300), ("a", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{300}\u{5B0}a", &sorted)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0)])]
+    );
+    let spacing = [
+        TestFont::new(&[("\u{6DB}", 300), ("\u{6ED}", 0), ("a", 500)])
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{6DB}\u{6ED}a", &spacing)?,
+        [(8.0, vec![(1, 0.0), (2, 3.0), (3, 3.0)])]
+    );
+    let numeric = [
+        TestFont::new(&[("\u{6DB}", 300), ("\u{6ED}", 0), ("1", 500)])
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{6DB}\u{6ED}1", &numeric)?,
+        [(8.0, vec![(1, 0.0), (2, 3.0), (3, 3.0)])]
+    );
+    let joined = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        ("a", 500),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(5, 5, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{6DB}\u{64B}\u{651}a", &joined)?,
+        [(8.0, vec![(1, 0.0), (4, 3.0), (5, 3.0)])]
+    );
+    let digit = [TestFont::new(&[
+        ("\u{6E7}", 200),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 100),
+        ("\u{6DB}", 300),
+        ("1", 500),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(6))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{6E7}\u{64B}\u{651}\u{6DB}1", &digit)?,
+        [(11.0, vec![(1, 0.0), (4, 2.0), (5, 3.0), (6, 6.0)])]
+    );
+    let hidden = [TestFont::new(&[("\u{6E3}", 0), (" ", 250), ("1", 500)])
+        .outline(1, (-400, -100), (-100, 700))
+        .instance()?];
+    assert_eq!(
+        placements("\u{6E3}\u{200D}1", &hidden)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_of_a_left_to_right_script_goes_back_in_the_text_order()
+-> Result<(), Box<dyn std::error::Error>> {
+    let latin = [TestFont::new(&[
+        ("\u{340}", 0),
+        ("\u{300}", 200),
+        ("\u{326}", 200),
+        ("a", 500),
+        (" ", 250),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GDEF", base_glyph(3))
+    .instance()?];
+    assert_eq!(
+        placements("\u{340}\u{326}a", &latin)?,
+        [(10.0, vec![(2, 0.0), (3, 3.0), (4, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{34F}\u{340}\u{326}a", &latin)?,
+        [(10.0, vec![(5, 0.0), (2, 0.0), (3, 3.0), (4, 5.0)])]
+    );
+    assert_eq!(
+        placements("\u{202B}\u{340}\u{326}a\u{202C}", &latin)?,
+        [(
+            10.0,
+            vec![(5, 0.0), (4, 0.0), (3, 5.0), (2, 7.0), (5, 10.0)]
+        )]
+    );
+    let morx = [TestFont::new(&[
+        ("\u{340}", 0),
+        ("\u{300}", 200),
+        ("\u{326}", 200),
+        ("a", 500),
+        (" ", 250),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GDEF", base_glyph(3))
+    .table(*b"morx", empty_morx())
+    .instance()?];
+    assert_eq!(
+        placements("\u{340}\u{326}a", &morx)?,
+        [(10.0, vec![(2, 0.0), (3, 3.0), (4, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_whose_later_marks_stack_with_advances_keeps_the_order_of_shaping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[
+            ("\u{323}", 0),
+            ("\u{327}", 300),
+            ("\u{31B}", 0),
+            ("\u{F18}", 0),
+            ("\u{F71}", 300),
+            ("a", 500),
+            ("\u{F7F}", 300),
+        ])
+        .outline(1, (-400, -300), (-100, -100))
+        .outline(4, (-400, -300), (-100, -100))
+    };
+    let opentype = [font().instance()?];
+    let morx = [font().table(*b"morx", empty_morx()).instance()?];
+    let order = |text: &str, fonts: &[FontInstance]| -> Result<_, Box<dyn std::error::Error>> {
+        let groups = laid_out(text, &one_run(text), fonts, &ParagraphStyle::default())?;
+        Ok(line_glyphs(&groups))
+    };
+    assert_eq!(order("\u{323}\u{327}a", &opentype)?, [vec![2, 1, 6]]);
+    assert_eq!(order("\u{323}\u{327}a", &morx)?, [vec![2, 1, 6]]);
+    assert_eq!(order("\u{323}\u{327}\u{34F}a", &morx)?, [vec![2, 1, 6]]);
+    assert_eq!(order("\u{323}\u{31B}a", &morx)?, [vec![1, 3, 6]]);
+    assert_eq!(order("\u{31B}\u{327}\u{31B}a", &morx)?, [vec![2, 3, 3, 6]]);
+    assert_eq!(order("\u{F18}\u{F71}a", &morx)?, [vec![4, 5, 6]]);
+    assert_eq!(order("\u{323}\u{327}\u{F7F}a", &morx)?, [vec![2, 1, 7, 6]]);
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_a_glyph_that_the_font_attached_stays_after_the_glyph_it_follows()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0), ("\u{302}", 0), ("\u{327}", 0), ("a", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"GPOS", placing_second(3, 1, 200))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{327}\u{301}a", &fonts)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (3, 4.0), (1, 6.0), (4, 4.0)])]
+    );
+    let fonts = [TestFont::new(&[("\u{301}", 0), ("\u{323}", 0), ("a", 500)])
+        .outline(1, (-400, -100), (500, 700))
+        .table(*b"GPOS", placing_second(1, 1, 200))
+        .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{323}\u{301}a", &fonts)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0), (1, 6.0), (3, 4.0)])]
+    );
+    let fonts = [TestFont::new(&[("\u{301}", 300), ("a", 500)])
+        .table(*b"GDEF", base_glyph(1))
+        .table(*b"GPOS", placing_second(1, 1, 200))
+        .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{301}\u{301}\u{301}a", &fonts)?,
+        [(
+            17.0,
+            vec![(1, 0.0), (1, 5.0), (1, 6.0), (1, 11.0), (2, 12.0)]
+        )]
+    );
+    let spaced = [TestFont::new(&[
+        ("\u{301}", 300),
+        ("a", 500),
+        (" ", 250),
+        ("\u{302}", 0),
+        ("\u{327}", 0),
+    ])
+    .table(*b"GDEF", base_glyph(1))
+    .table(*b"GPOS", placing_second(1, 1, 200))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{301}\u{301}\u{301}\u{34F}a", &spaced)?,
+        [(
+            17.0,
+            vec![
+                (1, 0.0),
+                (1, 5.0),
+                (1, 6.0),
+                (1, 11.0),
+                (3, 12.0),
+                (2, 12.0)
+            ]
+        )]
+    );
+    assert_eq!(
+        placements(
+            "\u{301}\u{301}\u{301}\u{301}\u{34F}\u{302}\u{327}a",
+            &spaced
+        )?,
+        [(
+            17.0,
+            vec![
+                (1, 0.0),
+                (1, 5.0),
+                (1, 6.0),
+                (1, 11.0),
+                (3, 12.0),
+                (4, 12.0),
+                (5, 12.0),
+                (2, 12.0)
+            ]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_belongs_to_no_character_takes_the_place_that_its_characters_left()
+-> Result<(), Box<dyn std::error::Error>> {
+    let anchored = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        (" ", 250),
+        ("a", 500),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(6))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{6DB}\u{200D}\u{64B}\u{651}\u{6DB}a", &anchored)?,
+        [(11.0, vec![(1, 0.0), (5, 3.0), (4, 3.0), (1, 3.0), (6, 6.0)])]
+    );
+    assert_eq!(
+        placements(
+            "\u{6DB}\u{64B}\u{651}\u{34F}\u{6DB}\u{64B}\u{651}a",
+            &anchored
+        )?,
+        [(
+            11.0,
+            vec![(1, 0.0), (4, 3.0), (5, 3.0), (1, 3.0), (4, 6.0), (6, 6.0)]
+        )]
+    );
+    let joined = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        (" ", 250),
+        ("a", 500),
+        ("\u{200D}", 0),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(6))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements(
+            "\u{6DB}\u{64B}\u{651}\u{200D}\u{6DB}\u{64B}\u{651}a",
+            &joined
+        )?,
+        [(
+            11.0,
+            vec![(1, 0.0), (4, 3.0), (5, 3.0), (1, 3.0), (4, 6.0), (6, 6.0)]
+        )]
+    );
+    assert_eq!(
+        placements(
+            "\u{6DB}\u{200D}\u{200D}\u{64B}\u{651}\u{6DB}\u{200D}\u{64B}\u{651}a",
+            &joined
+        )?,
+        [(
+            11.0,
+            vec![
+                (1, 0.0),
+                (5, 3.0),
+                (5, 3.0),
+                (4, 3.0),
+                (1, 3.0),
+                (5, 6.0),
+                (4, 6.0),
+                (6, 6.0)
+            ]
+        )]
+    );
+    assert_eq!(
+        placements("\u{6DB}\u{34F}\u{64B}\u{651}\u{6DB}\u{200D}a", &joined)?,
+        [(
+            11.0,
+            vec![(1, 0.0), (5, 3.0), (4, 3.0), (1, 3.0), (5, 6.0), (6, 6.0)]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_substitutions_make_takes_no_place_of_a_hidden_character()
+-> Result<(), Box<dyn std::error::Error>> {
+    let modifiers = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        (" ", 250),
+        ("a", 500),
+        ("\u{200D}", 0),
+        ("\u{6ED}", 0),
+        ("\u{6E7}", 0),
+    ])
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(6))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{6ED}\u{64B}\u{651}\u{6E7}\u{6DB}\u{200D}a", &modifiers)?,
+        [(
+            8.0,
+            vec![(8, 0.0), (4, 0.0), (9, 0.0), (1, 0.0), (5, 3.0), (6, 3.0)]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_substitutions_make_goes_back_before_a_base_that_sorting_put_first()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{6DB}", 300),
+        ("\u{64B}", 0),
+        ("\u{651}", 0),
+        ("x", 0),
+        ("\u{300}", 0),
+        ("a", 500),
+        ("\u{6E3}", 0),
+    ])
+    .outline(5, (-300, -100), (500, 700))
+    .table(*b"GSUB", ligature(3, 2, 4))
+    .table(*b"GDEF", base_glyph(1))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{300}\u{64B}\u{651}\u{6DB}\u{6E3}a", &fonts)?,
+        [(11.0, vec![(5, 3.0), (4, 3.0), (1, 3.0), (7, 6.0), (6, 6.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_keeps_an_order_that_the_font_chose() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [
+        TestFont::new(&[("\u{323}", 0), ("\u{301}", 200), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{323}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 1.0), (1, 3.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_cluster_with_a_dotted_circle_from_the_font_keeps_the_order_of_shaping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{7EB}", 0), ("\u{25CC}", 600), ("a", 500)])
+            .outline(1, (-300, -100), (300, 700))
+            .table(*b"GSUB", multiple(1, 2, 1))
+            .table(*b"GDEF", base_glyph(2))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{7EB}a", &fonts)?,
+        [(11.0, vec![(1, 0.0), (2, 0.0), (3, 6.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_whose_glyph_is_a_base_keeps_its_advance_after_a_leading_mark()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{301}", 0), ("\u{300}", 200), ("a", 500)])
+            .outline(1, (-300, -100), (500, 700))
+            .table(*b"GDEF", base_glyph(2))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{301}\u{300}\u{300}a", &fonts)?,
+        [(12.0, vec![(1, 3.0), (2, 3.0), (2, 5.0), (3, 7.0)])]
+    );
+    let decomposing = [TestFont::new(&[
+        ("\u{30F}", 0),
+        ("\u{340}", 200),
+        ("\u{300}", 200),
+        ("a", 500),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GDEF", base_glyph(3))
+    .instance()?];
+    assert_eq!(
+        placements("\u{30F}\u{340}a", &decomposing)?,
+        [(8.0, vec![(1, 3.0), (3, 3.0), (4, 3.0)])]
+    );
+    assert_eq!(
+        placements("\u{30F}\u{300}\u{340}a", &decomposing)?,
+        [(10.0, vec![(1, 3.0), (3, 3.0), (3, 5.0), (4, 5.0)])]
+    );
+    let classed = [TestFont::new(&[
+        ("\u{340}", 200),
+        ("\u{300}", 200),
+        ("\u{301}", 0),
+        ("a", 500),
+    ])
+    .table(*b"GDEF", base_glyph(1))
+    .instance()?];
+    assert_eq!(
+        placements("\u{340}\u{301}a", &classed)?,
+        [(7.0, vec![(2, 0.0), (3, 2.0), (4, 2.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_when_shaping_draws_a_later_vowel_sign_first()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{AC5}", 0), ("\u{ABF}", 300), ("\u{A95}", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{AC5}\u{ABF}\u{A95}", &fonts)?,
+        [(8.0, vec![(2, 0.0), (1, 3.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_stays_in_place_when_the_font_draws_it_before_a_joiner()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{200C}", 0), ("\u{301}", 300), ("a", 500), (" ", 250)])
+            .outline(2, (-400, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("\u{200C}\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (4, 3.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_ends_before_a_digit_places_its_leading_mark_as_shaping_it_alone_does()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{7A6}", 0), ("\u{7A7}", 300), ("1", 500)])
+            .outline(1, (-400, -100), (500, 700))
+            .table(*b"morx", rearranging())
+            .table(*b"GDEF", base_glyph(3))
+            .table(*b"GPOS", kerning(3, 3, -100))
+            .instance()?,
+    ];
+    let text = "\u{7A6}\u{7A7}1";
+    let lines = placements_in(text, &one_run(text), &fonts, &width(5.0))?;
+    assert_eq!(lines[..1], placements("\u{7A6}\u{7A7}", &fonts)?);
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_the_font_adds_after_a_spacing_mark_keeps_its_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = bytes(&[
+        &1_u16.to_be_bytes(),
+        &20_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 200),
+        ("\u{F7F}", 300),
+        ("z", 0),
+        ("b", 300),
+        ("a", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 2, &substitution))
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{F7F}a", &fonts)?,
+        [(
+            15.0,
+            vec![(1, 4.0), (4, 4.0), (3, 4.0), (5, 7.0), (6, 10.0)]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_keeps_the_advances_after_it_when_the_font_replaced_one_of_two_copies()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 200),
+        ("\u{F7F}", 300),
+        ("x", 200),
+        ("a", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"GSUB", backtracking(2, 1, 4))
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(5, 5, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{F7F}\u{302}a", &fonts)?,
+        [(
+            16.0,
+            vec![(1, 4.0), (4, 4.0), (3, 6.0), (2, 9.0), (5, 11.0)]
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_of_a_script_that_keeps_it_stays_under_a_right_to_left_override()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{9C1}", 0), ("\u{995}", 500)])
+        .outline(1, (-400, -100), (500, 700))
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("\u{9C1}\u{995}", &fonts)?,
+        [(9.0, vec![(1, 4.0), (2, 4.0)])]
+    );
+    assert_eq!(
+        placements("\u{202E}\u{9C1}\u{995}\u{202C}", &fonts)?,
+        [(5.0, vec![(2, 0.0), (1, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_spacing_mark_that_starts_a_line_moves_and_keeps_its_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[
+            ("\u{1715}", 300),
+            ("\u{1703}", 500),
+            ("\u{93E}", 300),
+            ("\u{915}", 500),
+        ])
+        .outline(1, (-500, -100), (500, 700))
+        .outline(3, (-200, -100), (500, 700))
+    };
+    let without_morx = [font().instance()?];
+    assert_eq!(
+        placements("\u{1715}\u{1703}", &without_morx)?,
+        [(13.0, vec![(1, 5.0), (2, 8.0)])]
+    );
+    let groups = laid_out(
+        "\u{1715}\u{1703}",
+        &one_run("\u{1715}\u{1703}"),
+        &without_morx,
+        &width(10.0),
+    )?;
+    assert_eq!(line_ranges(&groups), [(0, 1), (1, 1)]);
+    assert_eq!(
+        placements("\u{93E}\u{915}", &without_morx)?,
+        [(8.0, vec![(3, 0.0), (4, 3.0)])]
+    );
+    let with_morx = [font().table(*b"morx", empty_morx()).instance()?];
+    assert_eq!(
+        placements("\u{93E}\u{915}", &with_morx)?,
+        [(10.0, vec![(3, 2.0), (4, 5.0)])]
     );
     Ok(())
 }
@@ -3018,7 +4237,7 @@ fn only_a_paragraph_that_the_style_makes_right_to_left_mirrors_its_indents()
     };
     assert_eq!(line_lefts(text, &fonts, &short)?, [(0, 2, 70.0)]);
     let unbounded = ParagraphStyle {
-        width: f32::INFINITY,
+        width: f64::INFINITY,
         ..mirrored
     };
     assert_eq!(line_lefts(text, &fonts, &unbounded)?, [(0, 2, 15.0)]);
@@ -3071,7 +4290,7 @@ fn the_empty_line_after_a_last_line_end_starts_at_the_start_edge_of_its_box()
 }
 
 /// Returns tab stops with natural alignment at `locations`.
-fn natural_stops(locations: &[f32]) -> Vec<TabStop> {
+fn natural_stops(locations: &[f64]) -> Vec<TabStop> {
     locations
         .iter()
         .map(|&location| TabStop {
@@ -3401,7 +4620,7 @@ fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the
         head_indent: 10.1,
         tail_indent: -0.9,
         tab_stops: &twelve_and_48,
-        ..width(48.0)
+        ..width(47.999_999)
     };
     assert_eq!(ranges("a\t12345", &just_short_of_37)?, [(0, 1), (1, 6)]);
     Ok(())
@@ -3437,7 +4656,7 @@ fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
         laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
     let stops = natural_stops(&[20.0, 40.0]);
-    let indented = |width: f32| ParagraphStyle {
+    let indented = |width: f64| ParagraphStyle {
         first_line_head_indent: 12.0,
         head_indent: 12.0,
         tab_stops: &stops,
@@ -3545,7 +4764,7 @@ fn a_stop_less_than_a_thousandth_of_a_point_past_the_pen_takes_no_tab()
 #[test]
 fn an_interval_stop_that_the_text_reaches_within_rounding_takes_no_tab()
 -> Result<(), Box<dyn std::error::Error>> {
-    let ranges = |text: &str, point_size: f32, interval: f32, width: f32| {
+    let ranges = |text: &str, point_size: f32, interval: f64, width: f64| {
         let fonts = [thousandths(point_size)?];
         let style = ParagraphStyle {
             tab_stops: &[],
@@ -3558,6 +4777,121 @@ fn an_interval_stop_that_the_text_reaches_within_rounding_takes_no_tab()
     };
     assert_eq!(ranges("accost\tx", 18.0, 18.0, 72.0)?, [(0, 6), (6, 2)]);
     assert_eq!(ranges("a\tbear\tx", 10.0, 20.0, 62.0)?, [(0, 6), (6, 2)]);
+    Ok(())
+}
+
+#[test]
+fn an_interval_that_f32_cannot_hold_takes_no_stop_that_the_text_reaches()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        point_size: 15.0,
+        ..TestFont::new(&[(" ", 278), ("x", 518)]).instance()?
+    }];
+    let style = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: 16.68,
+        ..width(40.0)
+    };
+    let text = "    \tx";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 2)]);
+    Ok(())
+}
+
+#[test]
+fn an_interval_too_small_to_count_its_stops_places_a_tab_just_past_the_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let style = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: f64::MIN_POSITIVE,
+        ..ParagraphStyle::default()
+    };
+    let text = "a\tb";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 3)]);
+    let stop = natural_stops(&[7.7705]);
+    let past_the_text = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: f64::from_bits(1),
+        ..ParagraphStyle::default()
+    };
+    let text = "x\tx";
+    let lines = placements_in(text, &one_run(text), &[thousandths(15.0)?], &past_the_text)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(7.7705));
+    Ok(())
+}
+
+#[test]
+fn a_last_stop_too_far_before_the_text_to_count_from_keeps_the_stops_of_the_interval()
+-> Result<(), Box<dyn std::error::Error>> {
+    let stop = natural_stops(&[-1e308]);
+    let style = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: 0.5,
+        ..ParagraphStyle::default()
+    };
+    let text = "x\tx";
+    let fonts = [thousandths(15.0)?];
+    let lines = placements_in(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.0));
+    let whole_points = ParagraphStyle {
+        default_tab_interval: 1.0,
+        ..style
+    };
+    let lines = placements_in(text, &one_run(text), &fonts, &whole_points)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.0));
+    let indented = ParagraphStyle {
+        first_line_head_indent: 0.25,
+        head_indent: 0.25,
+        ..style
+    };
+    let lines = placements_in(text, &one_run(text), &fonts, &indented)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.5));
+    let text = "ab\tc";
+    let pulled_back = [TestFont::new(&[("a", 500), ("b", 500), ("c", 500)])
+        .table(*b"GPOS", kerning(1, 2, -1300))
+        .instance()?];
+    let lines = placements_in(text, &one_run(text), &pulled_back, &style)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(-2.5));
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_box_is_as_wide_as_its_right_edge_less_its_left_edge()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(15.0)?];
+    let style = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        first_line_head_indent: 2.1,
+        head_indent: 2.1,
+        tail_indent: -72.361,
+        ..width(90.0)
+    };
+    let text = "xx";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 2)]);
+    let no_room = ParagraphStyle {
+        first_line_head_indent: 10.2,
+        head_indent: 10.2,
+        tail_indent: -89.8,
+        width: 100.0,
+        ..style
+    };
+    let groups = laid_out(text, &one_run(text), &fonts, &no_room)?;
+    assert_eq!(line_ranges(&groups), [(0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_width_past_the_range_of_f32_lays_out_as_an_infinite_width()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let text = "\u{5D0}\u{5D1}";
+    assert_eq!(
+        laid_out(text, &one_run(text), &fonts, &width(f64::MAX))?,
+        laid_out(text, &one_run(text), &fonts, &width(f64::INFINITY))?
+    );
     Ok(())
 }
 
@@ -3740,7 +5074,7 @@ fn a_tab_that_starts_a_line_without_a_stop_past_it_stays_on_that_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
     let text = "a\tb\tc";
-    for width in [f32::INFINITY, 100.0] {
+    for width in [f64::INFINITY, 100.0] {
         let style = ParagraphStyle {
             tab_stops: &[],
             ..self::width(width)
@@ -3941,7 +5275,7 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
     let marked = format!("\u{5D0}\t\u{200F}{}", "\u{5D1}".repeat(6));
     assert_eq!(ranges(&marked, &right_to_left)?, [(0, 3), (3, 6)]);
     let fonts = [TestFont::new(&[("abcdefgh.)50\u{2060}", 600)]).instance()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -4066,11 +5400,11 @@ fn tabs_at_the_end_of_a_line_hang_only_between_line_ends() -> Result<(), Box<dyn
 fn a_right_to_left_line_places_its_last_tab_with_the_text_that_follows_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
-    let right_to_left = |width: f32| ParagraphStyle {
+    let right_to_left = |width: f64| ParagraphStyle {
         direction: Some(WritingDirection::RightToLeft),
         ..self::width(width)
     };
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &right_to_left(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -4322,7 +5656,7 @@ fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
     ])
     .table(*b"GSUB", ligature(2, 2, 4))
     .instance()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -5159,7 +6493,7 @@ fn lines_stacked_past_the_largest_finite_position_cannot_be_laid_out()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "\n".repeat(10);
     let style = ParagraphStyle {
-        minimum_line_height: f32::MAX / 10.0,
+        minimum_line_height: f64::from(f32::MAX) / 10.0,
         ..ParagraphStyle::default()
     };
     let stacked = laid_out(&text, &one_run(&text), &[latin_and_hebrew()?], &style);
@@ -5538,7 +6872,26 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
         .flat_map(|group| &group.lines)
         .map(|line| line.baseline)
         .collect();
-    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.600_002]);
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.6]);
+    Ok(())
+}
+
+#[test]
+fn rounding_grows_no_line_by_a_point_more_where_its_ink_meets_the_ink_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).ink(1, -220, 1400).instance()?];
+    let style = ParagraphStyle {
+        line_spacing: 2.2,
+        ..ParagraphStyle::default()
+    };
+    let text = "a\na\na\na";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let baselines: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| line.baseline)
+        .collect();
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.6]);
     Ok(())
 }
 

@@ -13,7 +13,7 @@ use super::*;
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
 /// without indents or tab stops.
 const STYLE: RmdParagraphStyle = RmdParagraphStyle {
-    width: f32::INFINITY,
+    width: f64::INFINITY,
     direction: RMD_WRITING_DIRECTION_NATURAL,
     first_line_head_indent: 0.0,
     head_indent: 0.0,
@@ -35,7 +35,7 @@ static UNKNOWN_ALIGNMENT: RmdTabStop = RmdTabStop {
 
 /// A tab stop whose location is not a number.
 static NOWHERE: RmdTabStop = RmdTabStop {
-    location: f32::NAN,
+    location: f64::NAN,
     alignment: RMD_TAB_ALIGNMENT_NATURAL,
 };
 
@@ -803,7 +803,7 @@ fn a_layout_with_an_invalid_style_returns_no_display_list() {
             ..STYLE
         },
         RmdParagraphStyle {
-            width: f32::NAN,
+            width: f64::NAN,
             ..STYLE
         },
         RmdParagraphStyle {
@@ -811,11 +811,11 @@ fn a_layout_with_an_invalid_style_returns_no_display_list() {
             ..STYLE
         },
         RmdParagraphStyle {
-            head_indent: f32::INFINITY,
+            head_indent: f64::INFINITY,
             ..STYLE
         },
         RmdParagraphStyle {
-            tail_indent: f32::NAN,
+            tail_indent: f64::NAN,
             ..STYLE
         },
         RmdParagraphStyle {
