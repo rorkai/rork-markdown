@@ -787,6 +787,14 @@ package final class ReplyLayout {
             }
         }
 
+        /// The block whose place the anchor follows, or `nil` if the anchor is below the reply.
+        var key: Key? {
+            switch self {
+            case let .inside(_, key, _, _, _, _), let .aboveText(_, key, _, _): key
+            case .below: nil
+            }
+        }
+
         /// Returns whether the anchor keeps its distance to the laid-out units of a block when
         /// units above them change.
         func followsUnits(of key: Key, version: UInt64) -> Bool {
@@ -2025,7 +2033,7 @@ package final class ReplyLayout {
         }
         let isFirstScreen = !hasLaidOutFirstScreen
         hasLaidOutFirstScreen = true
-        let anchorLocation = locateAnchor()
+        let anchorLocation = locateAnchor(visibleBottom: visible.upperBound)
         let clock = ContinuousClock()
         let deadline =
             isFirstScreen && !arrivedWithEstimates
@@ -2033,28 +2041,40 @@ package final class ReplyLayout {
         var firstChange: Int? = isFirstScreen ? 0 : nil
         var visible = visible
         let firstShown = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
-        var index = firstShown
-        while index < entries.count {
-            if let firstChange, firstChange < index {
-                place(at: index)
+        let anchored = anchorOwner == nil ? nil : anchorLocation?.key.flatMap { positions[$0] }
+        let start = max(firstShown, anchored ?? firstShown)
+        func layoutVisibleBlocks() {
+            var index = start
+            while index < entries.count {
+                if let firstChange, firstChange < index {
+                    place(at: index)
+                }
+                guard entries[index].top < visible.upperBound else {
+                    break
+                }
+                if layoutVisibleUnits(at: index, in: &visible, anchor: anchorLocation) {
+                    firstChange = firstChange ?? index
+                }
+                index += 1
             }
-            guard entries[index].top < visible.upperBound else {
-                break
-            }
-            if layoutVisibleUnits(at: index, in: &visible, anchor: anchorLocation) {
-                firstChange = firstChange ?? index
-            }
-            index += 1
         }
-        index = firstShown - 1
-        while index >= 0, entries[index].top + entries[index].height > visible.lowerBound {
+        layoutVisibleBlocks()
+        var index = start - 1
+        var movesVisibleArea = false
+        while index >= 0, hasLaidOutTop(entries[index + 1]),
+            entries[index].top + entries[index].height > visible.lowerBound
+        {
             let bottom = entries[index].top + entries[index].height
             if layoutUnitsAboveAnchor(at: index, in: visible) {
                 let shift = entries[index].top + entries[index].height - bottom
                 visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
                 firstChange = min(firstChange ?? index, index)
+                movesVisibleArea = movesVisibleArea || shift != 0
             }
             index -= 1
+        }
+        if movesVisibleArea {
+            layoutVisibleBlocks()
         }
         index = 0
         while index < entries.count, clock.now < deadline {
@@ -2310,6 +2330,15 @@ package final class ReplyLayout {
         pending[key] = 0
         hasLaidOut = true
         return true
+    }
+
+    /// Returns whether a block shows laid-out content at its top.
+    ///
+    /// A block above it can then get its height without moving that content, and the view
+    /// lays out the visible part of that block from its bottom up. Above an estimated top, the
+    /// blocks keep their estimates, so the anchor keeps following the laid-out text below them.
+    private func hasLaidOutTop(_ entry: Entry) -> Bool {
+        entry.isCustom || (!entry.units.isEmpty && entry.firstUnitIndex == 0)
     }
 
     /// Lays out the visible part of a block above the anchor from its bottom up.
@@ -2965,7 +2994,19 @@ package final class ReplyLayout {
         )
     }
 
-    private func locateAnchor() -> AnchorLocation? {
+    /// Returns where the anchor is, so that a change can keep the content there in place.
+    ///
+    /// If the anchor lies in estimated space, it follows the first laid-out text or renderer's
+    /// view below it that the visible area shows. That space is a block without laid-out units,
+    /// the estimated end of a block, or the space above a block whose top is estimated. Blocks
+    /// that get their heights above that text then grow or shrink at their top, so the text in
+    /// view does not move.
+    ///
+    /// - Parameter visibleBottom: The bottom of the visible area, in points from the top of the
+    ///   reply. Without it, the visible area ends ``visibleHeight`` below the anchor.
+    /// - Returns: The place of the anchor, or `nil` if the anchor is at the top of the reply or
+    ///   above it.
+    private func locateAnchor(visibleBottom: CGFloat? = nil) -> AnchorLocation? {
         guard anchor > 0 else {
             return nil
         }
@@ -2977,7 +3018,14 @@ package final class ReplyLayout {
             return .below(height: height)
         }
         let entry = entries[index]
+        let bottom = visibleBottom ?? anchor + visibleHeight
         guard anchor >= entry.top else {
+            let hasEstimatedTop = entry.units.isEmpty || entry.firstUnitIndex > 0
+            if !entry.isCustom, hasEstimatedTop,
+                let text = locateAnchor(aboveTextFrom: index, before: bottom)
+            {
+                return text
+            }
             return .aboveText(
                 y: anchor,
                 key: entry.key,
@@ -2985,11 +3033,13 @@ package final class ReplyLayout {
                 distanceBelowPadding: anchor - entry.top + padding(of: entry).top
             )
         }
-        if !entry.isCustom, entry.units.isEmpty, let below = locateAnchor(aboveTextBelow: index) {
-            return below
-        }
         let unit = entry.units.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > anchor
+        }
+        if !entry.isCustom, unit == entry.units.count,
+            let text = locateAnchor(aboveTextFrom: index + 1, before: bottom)
+        {
+            return text
         }
         let unitTop = unit < entry.units.count ? entry.units[unit].offset : 0
         return .inside(
@@ -3002,18 +3052,16 @@ package final class ReplyLayout {
         )
     }
 
-    /// Returns the place of the anchor above the first block below a block that holds the
-    /// anchor, if that block shows laid-out text or a renderer's view in the visible area.
+    /// Returns the place of the anchor above the first laid-out text or renderer's view from a
+    /// block on, if it starts above the bottom of the visible area.
     ///
-    /// The block that holds the anchor and the blocks between have no laid-out units. When they
-    /// get their heights, the anchor keeps its distance to the text below, so the text in view
-    /// does not move.
-    private func locateAnchor(aboveTextBelow index: Int) -> AnchorLocation? {
-        var below = index + 1
-        while below < entries.count, entries[below].top < anchor + visibleHeight {
-            let entry = entries[below]
+    /// The blocks before that text have no laid-out units.
+    private func locateAnchor(aboveTextFrom start: Int, before bottom: CGFloat) -> AnchorLocation? {
+        var index = start
+        while index < entries.count, entries[index].top < bottom {
+            let entry = entries[index]
             if let first = entry.units.first {
-                guard entry.top + first.offset < anchor + visibleHeight else {
+                guard entry.top + first.offset < bottom else {
                     return nil
                 }
                 return .inside(
@@ -3033,7 +3081,7 @@ package final class ReplyLayout {
                     distanceBelowPadding: anchor - entry.top + padding(of: entry).top
                 )
             }
-            below += 1
+            index += 1
         }
         return nil
     }

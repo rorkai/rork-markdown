@@ -841,14 +841,11 @@ func addedUnitsReachTheEndOfTheVisibleArea() throws {
 @MainActor
 @Test("Text in view stays laid out when a unit above it is too long to lay out on the main actor")
 func textInViewStaysWhenAUnitAboveIsTooLong() throws {
-    let longLink: [TestInline] = [
-        .link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")])
-    ]
     let document = TestDocument([
         .list(
             TestList(
                 items: (0..<40).map { item in
-                    (nil, [.paragraph(item == 5 ? longLink : [.text("Item \(item)")])])
+                    (nil, [.paragraph(item == 5 ? longLink() : [.text("Item \(item)")])])
                 }
             )
         )
@@ -896,31 +893,112 @@ func unitsAboveLaidOutUnitsStopAtTheVisibleSpace() throws {
     arguments: [false, true]
 )
 func textInViewStaysWhenTheUnitsAboveEndFirst(opensWithALongLink: Bool) async throws {
-    let lines: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
-        line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
-    }
-    let link: [TestInline] = [
-        .lineBreak,
-        .link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")]),
-    ]
+    let jobs = HeldJobs()
+    let document = paragraphAboveItems(endingInALongLink: opensWithALongLink)
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 700..<1300)
+    let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text below a block without layout stays in place, and the area above it is laid out")
+func textBelowABlockWithoutLayoutStays() throws {
+    let reply = unlaidOut(paragraphAboveItems(), width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 220..<540)
+    ensureLayoutAsAView(reply, in: 70..<390)
+    #expect(reply.needsLayout(in: reply.anchor..<(reply.anchor + 320)) == false)
+    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 4") })
+    let distance = item.top - reply.anchor
+    ensureLayoutAsAView(reply, in: reply.anchor..<(reply.anchor + 320))
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when the block above it ends in a unit too long to lay out")
+func textInViewStaysWhenTheBlockAboveEndsInALongUnit() async throws {
+    let steps = TestList(
+        isOrdered: true,
+        items: (0..<12).map { (nil, [.paragraph($0 == 11 ? longLink() : [.text("Step \($0)")])]) }
+    )
     let document = TestDocument([
-        .paragraph(opensWithALongLink ? lines + link : lines),
+        .list(steps),
         .list(TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })),
     ])
     let jobs = HeldJobs()
     let reply = unlaidOut(document, width: 340, jobs: jobs)
     reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<120)
     reply.ensureLayout(in: 700..<1300)
-    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
-    ensureLayoutAsAView(reply, in: (item.top - 470)..<(item.top + 130))
-    let shown = try #require(reply.allUnits().first { $0.id == item.id })
-    let distance = shown.top - reply.anchor
+    let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
     await reply.laidOut()
-    let after = try #require(reply.allUnits().first { $0.id == item.id })
+    let after = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
 
     #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when the first unit of its block is too long to lay out")
+func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph($0 == 0 ? longLink() : [.text("Item \($0)")])]) }
+    )
+    let document = TestDocument([.paragraph([.text("Opening")]), .list(items)])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 700..<1300)
+    let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+/// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
+/// distance from the anchor to that unit afterward.
+@MainActor
+private func distanceAfterScrollingUp(
+    _ reply: ReplyLayout,
+    to text: String,
+    by distance: CGFloat
+) throws -> CGFloat {
+    let unit = try #require(reply.allUnits().first { $0.layout.text.hasSuffix(text) })
+    ensureLayoutAsAView(reply, in: (unit.top - distance)..<(unit.top + 600 - distance))
+    let shown = try #require(reply.allUnits().first { $0.id == unit.id })
+    return shown.top - reply.anchor
+}
+
+/// Returns a 20-line paragraph followed by a list of 120 short items.
+///
+/// If `endingInALongLink` is `true`, the paragraph ends in a link too long to lay out on the
+/// main actor.
+private func paragraphAboveItems(endingInALongLink: Bool = false) -> TestDocument {
+    let lines: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
+        line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
+    }
+    return TestDocument([
+        .paragraph(endingInALongLink ? lines + [.lineBreak] + longLink() : lines),
+        .list(TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })),
+    ])
+}
+
+/// Returns a link whose destination is too long to lay out on the main actor.
+private func longLink() -> [TestInline] {
+    [.link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")])]
 }
 
 /// Lays out a reply for a visible area as a view does, which sets the anchor to the top of the
