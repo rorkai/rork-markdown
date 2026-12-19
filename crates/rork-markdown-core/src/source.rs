@@ -68,6 +68,49 @@ impl Source {
         self.units
     }
 
+    /// Returns the byte offset of a UTF-16 offset into the text, which undoes
+    /// [`utf16_offset`](Self::utf16_offset).
+    ///
+    /// The result is the first character boundary before which the text holds at least `units`
+    /// UTF-16 code units, so an offset between the two units of a surrogate pair gives the end of
+    /// its character. An offset past the end of the text gives the text's length. Like the other
+    /// conversion, it scans from the checkpoint before the offset.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use rork_markdown_core::Source;
+    ///
+    /// let mut source = Source::new();
+    /// source.push("café 🍰".as_bytes());
+    /// assert_eq!(source.byte_offset(5), 6);
+    /// assert_eq!(source.byte_offset(7), source.text().len());
+    /// ```
+    #[must_use]
+    pub fn byte_offset(&self, units: usize) -> usize {
+        let from = self.ascii_prefix;
+        if units <= from {
+            return units;
+        }
+        if units >= self.units {
+            return self.text.len();
+        }
+        let passed = self.checkpoints.partition_point(|&count| count <= units);
+        let (mut byte, mut count) = match passed.checked_sub(1) {
+            Some(index) => (from + passed * STRIDE, self.checkpoints[index]),
+            None => (from, from),
+        };
+        let bytes = self.text.as_bytes();
+        while count < units || !self.text.is_char_boundary(byte) {
+            let first = bytes[byte];
+            if first & 0xC0 != 0x80 {
+                count += 1 + usize::from(first >= 0xF0);
+            }
+            byte += 1;
+        }
+        byte
+    }
+
     /// Decodes a chunk of UTF-8 and appends it to the text.
     ///
     /// Returns the UTF-16 ranges of the U+FFFD characters that replaced malformed input, in order
