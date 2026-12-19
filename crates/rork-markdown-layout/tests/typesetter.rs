@@ -657,7 +657,7 @@ fn state_kerning() -> Vec<u8> {
 }
 
 /// Returns a `morx` table whose one noncontextual subtable turns `glyph` into `replacement`, as
-/// Times turns U+0308 and U+0301 into the glyph of U+0344.
+/// Times puts the glyph of U+0344 in place of U+0308 and U+0301.
 fn substituting(glyph: u16, replacement: u16) -> Vec<u8> {
     bytes(&[
         &2_u16.to_be_bytes(),
@@ -4206,6 +4206,10 @@ fn only_the_mark_of_the_first_character_of_a_morx_font_run_without_positioning_h
         placements_without("\u{202E}a\u{31B}a\u{202C}", &fonts, 4)?,
         placements("\u{202E}aa\u{202C}", &fonts)?
     );
+    assert_eq!(
+        placements("\u{34F}\u{301}a", &fonts)?,
+        placements("\u{301}a", &fonts)?
+    );
     Ok(())
 }
 
@@ -4284,16 +4288,34 @@ fn a_glyph_that_a_morx_font_puts_in_place_of_a_mark_is_a_mark()
 }
 
 #[test]
-fn a_mark_keeps_the_advance_that_a_kerning_state_table_moves_onto_it_in_a_morx_font()
+fn a_mark_in_arabic_text_keeps_the_advance_that_shaping_gives_it_in_a_morx_font()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [TestFont::new(&[("\u{628}", 500), ("\u{64E}", 0)])
+    let placed = [TestFont::new(&[("\u{628}", 500), ("\u{6E3}", 300)])
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("\u{628}\u{6E3}", &placed)?,
+        [(5.0, vec![(2, 0.0), (1, 0.0)])]
+    );
+    let kerned = [TestFont::new(&[("\u{628}", 500), ("\u{64E}", 0)])
         .table(*b"morx", empty_morx())
         .table(*b"kern", state_kerning())
         .instance()?];
     assert_eq!(
-        placements("\u{628}\u{64E}", &fonts)?,
+        placements("\u{628}\u{64E}", &kerned)?,
         [(7.0, vec![(2, 2.0), (1, 2.0)])]
     );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_a_morx_font_classes_as_a_mark_for_another_character_keeps_its_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("b", 400)])
+        .table(*b"morx", empty_morx())
+        .table(*b"GDEF", mark_glyph(2))
+        .instance()?];
+    assert_eq!(placements("ab", &fonts)?, [(9.0, vec![(1, 0.0), (2, 5.0)])]);
     Ok(())
 }
 

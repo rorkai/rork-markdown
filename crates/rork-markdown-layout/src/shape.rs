@@ -15,6 +15,7 @@
 //! 27.0.1, observed from 2026-12-16 to 2026-12-19, apart from the placement under a font matrix,
 //! which [`FontMatrix`] dates.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
@@ -937,19 +938,16 @@ fn shape_buffer(
     Ok(buffer)
 }
 
-/// The scripts in which Core Text keeps the advance that the `hmtx` table gives a mark of a font
-/// with a `morx` or `mort` table and no `kerx` table, so that [`set_mark_advances`] gives the marks
-/// of their text that advance.
+/// The scripts in which Core Text keeps the advance that the `hmtx` table gives a mark in a font
+/// that [`set_mark_advances`] covers, so that it gives the marks of their text that advance.
 ///
 /// Core Text kept those advances in 844 cases of Devanagari, Gujarati, Gurmukhi, Lao, Sinhala,
 /// Tamil, Thai and Tibetan text in such system fonts, and the layout gives its width in 824. The
 /// other 20 are Tibetan in Kailasa, which has a `GPOS` table. It kept them in 12 cases of Miao text
-/// in Geneva as well. Keeping the advances gave Core Text's width in 198 of 264 cases of Arabic
-/// text against 176 without them, and in 76 of 216 cases of Mongolian text against 26. Hebrew
-/// text matched Core Text in as many cases either way, so it is left out (macOS 27.0.1,
-/// 2026-12-19).
-const KEEPS_MARK_ADVANCES: [Script; 11] = [
-    Script::ARABIC,
+/// in Geneva as well. Keeping the advances gave Core Text's width in 76 of 216 cases of Mongolian
+/// text against 26 without them. Hebrew text matched Core Text in as many cases either way, so it
+/// is left out (macOS 27.0.1, 2026-12-19).
+const KEEPS_MARK_ADVANCES: [Script; 10] = [
     Script::DEVANAGARI,
     Script::GUJARATI,
     Script::GURMUKHI,
@@ -962,12 +960,29 @@ const KEEPS_MARK_ADVANCES: [Script; 11] = [
     Script::TIBETAN,
 ];
 
-/// Gives each mark of `buffer`, as [`mark_glyphs`] finds them, the advance that Core Text gives it
-/// when the font of `input` has a `morx` or `mort` table and no `kerx` table. A mark keeps the
-/// advance that `shaper` gives it from the `hmtx` table in a script of [`KEEPS_MARK_ADVANCES`].
-/// Elsewhere it has none, apart from the mark of a character that starts a line or a font run in a
-/// font without a `GPOS` table, which keeps that advance wherever shaping moved it among the marks
-/// after it.
+/// What [`set_mark_advances`] does with the advance of a glyph.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MarkAdvance {
+    /// A glyph that stands for nonspacing marks, which takes the advance of a mark.
+    Mark,
+    /// The glyph of a mark that starts a line or a font run, which keeps its `hmtx` advance.
+    Leading,
+    /// A glyph that the font's `GDEF` table classes as a mark but that stands for other
+    /// characters, which keeps its `hmtx` advance as Core Text keeps it.
+    Classed,
+    /// Any other glyph, which keeps the advance that HarfRust gives it.
+    Shaped,
+}
+
+/// Gives the glyphs of `buffer` the advances that Core Text gives marks when the font of `input`
+/// has a `morx` or `mort` table and no `kerx` table, as [`mark_advances`] tells them apart. A mark
+/// keeps the advance that `shaper` gives it from the `hmtx` table in a script of
+/// [`KEEPS_MARK_ADVANCES`]. Elsewhere it has none, apart from the mark of a character that starts a
+/// line or a font run in a font without a `GPOS` table, which keeps that advance wherever shaping
+/// moved it among the marks after it. A glyph that the font classes as a mark but that stands for
+/// no mark keeps its advance too. Apple Color Emoji classes the second hand of
+/// `"\u{1FAF1}\u{1F3FB}\u{200D}\u{1FAF2}\u{1F3FE}"` as a mark, and Core Text draws it over the
+/// first with its advance (macOS 27.0.1, 2026-12-19).
 ///
 /// HarfRust 0.16.2 takes these advances away only in a build with link-time optimization, where it
 /// picks its default shaper for such a font, and keeps them in other builds
@@ -978,11 +993,12 @@ const KEEPS_MARK_ADVANCES: [Script; 11] = [
 /// width in 11,427, against 9,976 with HarfRust's advances in a release build and 9,984 in a debug
 /// build, and it gives it in every case where either of those did (macOS 27.0.1, 2026-12-19).
 ///
-/// A state table in the font's `kern` table can move advance onto a mark, and Core Text keeps what
-/// it moves, so a mark of a script of [`KEEPS_MARK_ADVANCES`] keeps the advance that HarfRust gives
-/// it in such a font. Geeza Pro moves 1.92 points of the advance of U+0628 onto U+0670 at 17
-/// points, and Core Text and HarfRust both make the pair 10.87 points wide (macOS 27.0.1,
-/// 2026-12-19).
+/// Marks in Arabic text keep the advances that HarfRust gives them, which it gives in every build.
+/// That matched Core Text's width in 198 of 264 cases, against 176 without advances. Core Text
+/// takes the advance of a mark after its base away as HarfRust's fallback positioning does, so
+/// U+0628 and U+06E3 make 9.38 points in Damascus, and it keeps what a state table of the font's
+/// `kern` table moves onto a mark, so U+0628 and U+0670 make 10.87 points in Geeza Pro with 1.92
+/// of them on the mark (macOS 27.0.1, 2026-12-19).
 ///
 /// HarfRust puts the marks that start a range in the order of their combining classes, while Core
 /// Text keeps the order of the text and the advance of the first. In Baskerville Bold Italic,
@@ -996,39 +1012,28 @@ const KEEPS_MARK_ADVANCES: [Script; 11] = [
 /// that start a range over the first, which the layout does not do yet.
 fn set_mark_advances(input: &Input<'_>, shaper: &ShaperFont<'_, '_>, buffer: &mut Buffer) {
     let tables = input.font.model().tables();
-    let keeps = KEEPS_MARK_ADVANCES.contains(&input.script);
-    let state_kerning = || {
-        tables.kern().is_ok_and(|kern| {
-            kern.subtables()
-                .filter_map(Result::ok)
-                .any(|subtable| subtable.is_state_machine())
-        })
-    };
     if !(tables.morx().is_ok() || tables.mort().is_ok())
         || tables.kerx().is_ok()
-        || (keeps && state_kerning())
+        || input.script == Script::ARABIC
     {
         return;
     }
-    let sources = glyph_sources(input.font, input.text, input.range.end, buffer);
-    let marks = mark_glyphs(input.font, buffer, &sources);
-    let leading = if keeps || !input.starts_line || tables.gpos().is_ok() {
-        None
-    } else {
-        leading_mark_glyph(input, buffer, &sources, &marks)
+    let keeps = KEEPS_MARK_ADVANCES.contains(&input.script);
+    let leading = !keeps && input.starts_line && tables.gpos().is_err();
+    let Some(kinds) = mark_advances(input, buffer, leading) else {
+        return;
     };
     let advances: Vec<Option<i32>> = buffer
         .glyph_infos()
         .iter()
-        .zip(marks)
-        .enumerate()
-        .map(|(index, (info, mark))| {
-            mark.then(|| match u16::try_from(info.glyph_id) {
-                Ok(id) if keeps || Some(index) == leading => {
-                    shaper.glyph_h_advance(GlyphId::from(id))
-                }
-                _ => 0,
-            })
+        .zip(kinds)
+        .map(|(info, kind)| {
+            let glyph = GlyphId::from(u16::try_from(info.glyph_id).ok()?);
+            match kind {
+                MarkAdvance::Shaped => None,
+                MarkAdvance::Mark if !keeps => Some(0),
+                _ => Some(shaper.glyph_h_advance(glyph)),
+            }
         })
         .collect();
     for (position, advance) in buffer.glyph_positions_mut().iter_mut().zip(advances) {
@@ -1038,41 +1043,89 @@ fn set_mark_advances(input: &Input<'_>, shaper: &ShaperFont<'_, '_>, buffer: &mu
     }
 }
 
-/// Returns whether each glyph of `buffer` is a mark. The glyph classes of the `GDEF` table of
-/// `font` decide when the font has them, as they do in HarfRust (harfrust 0.16.2, read
-/// 2026-12-19). Otherwise a glyph is a mark when the characters that it stands for in `sources`
-/// are all nonspacing marks that are not default ignorable.
-fn mark_glyphs(font: &Font, buffer: &Buffer, sources: &[Vec<char>]) -> Vec<bool> {
-    if font.glyph_class(0).is_some() {
-        return buffer
-            .glyph_infos()
-            .iter()
-            .map(|info| {
-                u16::try_from(info.glyph_id).is_ok_and(|glyph| font.glyph_class(glyph) == Some(3))
-            })
-            .collect();
-    }
-    let categories = CodePointMapData::<GeneralCategory>::new();
-    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
-    sources
+/// Returns what [`set_mark_advances`] does with each glyph of `buffer`, or `None` when it keeps
+/// every advance that HarfRust gives. A glyph stands for characters of the range of `input` as
+/// [`glyph_sources`] finds them. The glyph classes of the `GDEF` table of the font decide which
+/// glyphs are marks when the font has them, as they do in HarfRust (harfrust 0.16.2, read
+/// 2026-12-19), and otherwise a glyph is one when it stands for nonspacing marks. With `leading`,
+/// the glyph that stands for the mark that [`leading_mark`] finds at the start of the range keeps
+/// its advance when that mark is a nonspacing one.
+fn mark_advances(input: &Input<'_>, buffer: &Buffer, leading: bool) -> Option<Vec<MarkAdvance>> {
+    let source = input.text.get(input.range.clone())?;
+    let glyph_classes = input.font.glyph_classes();
+    let classed: Vec<bool> = buffer
+        .glyph_infos()
         .iter()
-        .map(|source| {
-            !source.is_empty()
-                && source.iter().all(|&character| {
-                    categories.get(character) == GeneralCategory::NonspacingMark
-                        && !ignorable.contains(character)
-                })
+        .map(|info| {
+            glyph_classes
+                .as_ref()
+                .is_some_and(|classes| classes.get(GlyphId::new(info.glyph_id)) == 3)
         })
-        .collect()
+        .collect();
+    let decompositions = CanonicalDecompositionBorrowed::new();
+    let has_marks = source.chars().any(|character| {
+        !character.is_ascii()
+            && (is_nonspacing_mark(character)
+                || decompositions.decompose(character) != Decomposed::Default)
+    });
+    if !has_marks {
+        return classed.contains(&true).then(|| {
+            classed
+                .iter()
+                .map(|&classed| {
+                    if classed {
+                        MarkAdvance::Classed
+                    } else {
+                        MarkAdvance::Shaped
+                    }
+                })
+                .collect()
+        });
+    }
+    let start = leading
+        .then(|| leading_mark(input.font, source))
+        .flatten()
+        .filter(|&(_, character, _)| is_nonspacing_mark(character))
+        .map(|(offset, _, _)| input.range.start + offset);
+    let (marks, first) = glyph_sources(input.font, input.text, input.range.end, buffer, start);
+    Some(
+        marks
+            .iter()
+            .zip(&classed)
+            .enumerate()
+            .map(|(index, (&mark, &classed))| match (mark, classed) {
+                _ if Some(index) == first => MarkAdvance::Leading,
+                (true, true) => MarkAdvance::Mark,
+                (true, false) if glyph_classes.is_none() => MarkAdvance::Mark,
+                (false, true) => MarkAdvance::Classed,
+                _ => MarkAdvance::Shaped,
+            })
+            .collect(),
+    )
 }
 
-/// Returns the characters of `text` that each glyph of `buffer` stands for, as
-/// [`cluster_sources`] finds them in the text of its cluster, which ends at the next cluster or at
-/// `end`.
-fn glyph_sources(font: &Font, text: &str, end: usize, buffer: &Buffer) -> Vec<Vec<char>> {
+/// Returns whether `character` is a nonspacing mark that is not default ignorable.
+fn is_nonspacing_mark(character: char) -> bool {
+    CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::NonspacingMark
+        && !CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+}
+
+/// Returns whether each glyph of `buffer` stands for nonspacing marks of `text`, as
+/// [`nonspacing_marks`] tells them in the text of its cluster, which ends at the next cluster or
+/// at `end`, and the index of the glyph that stands for the character at byte `leading`.
+fn glyph_sources(
+    font: &Font,
+    text: &str,
+    end: usize,
+    buffer: &Buffer,
+    leading: Option<usize>,
+) -> (Vec<bool>, Option<usize>) {
     let infos = buffer.glyph_infos();
     let mut order: Vec<usize> = (0..infos.len()).collect();
-    order.sort_by_key(|&index| (infos[index].cluster, index));
+    if buffer.direction() == Direction::RightToLeft {
+        order.reverse();
+    }
+    order.sort_by_key(|&index| infos[index].cluster);
     let clusters: Vec<&[usize]> = order
         .chunk_by(|&first, &second| infos[first].cluster == infos[second].cluster)
         .collect();
@@ -1081,74 +1134,151 @@ fn glyph_sources(font: &Font, text: &str, end: usize, buffer: &Buffer) -> Vec<Ve
             .first()
             .and_then(|&index| usize::try_from(infos[index].cluster).ok())
     };
-    let mut sources = vec![Vec::new(); infos.len()];
+    let mut marks = vec![false; infos.len()];
+    let mut first = None;
     for (position, glyphs) in clusters.iter().enumerate() {
         let Some(from) = start(glyphs) else {
             continue;
         };
         let to = clusters.get(position + 1).and_then(start).unwrap_or(end);
         let ids: Vec<u32> = glyphs.iter().map(|&index| infos[index].glyph_id).collect();
-        let found = cluster_sources(font, text.get(from..to).unwrap_or_default(), &ids);
-        for (&index, source) in glyphs.iter().zip(found) {
-            sources[index] = source;
+        let cluster_leading = leading.filter(|offset| (from..to).contains(offset));
+        let (found, found_first) = nonspacing_marks(
+            font,
+            text.get(from..to).unwrap_or_default(),
+            from,
+            &ids,
+            cluster_leading,
+        );
+        for (&index, mark) in glyphs.iter().zip(found) {
+            marks[index] = mark;
         }
+        first = first.or_else(|| found_first.and_then(|slot| glyphs.get(slot).copied()));
     }
-    sources
+    (marks, first)
 }
 
-/// Returns the characters of `source`, the text of a cluster, that each of `glyphs` stands for.
-/// A glyph stands for the parts of the canonical decompositions of the characters that `font` maps
-/// to it, or else for the characters that it maps to it, and a character that it does not map
-/// counts for glyph 0. Any other glyph, such as one that normalization composed or a substitution
-/// put in place, stands for the parts that no other glyph stands for. Times makes one glyph of
-/// U+0308 and U+0301, the glyph of U+0344 (macOS 27.0.1, 2026-12-19).
-fn cluster_sources(font: &Font, source: &str, glyphs: &[u32]) -> Vec<Vec<char>> {
+/// A part of the canonical decomposition of a character of a cluster's text.
+struct Part {
+    /// The index of the character in the cluster's text.
+    owner: usize,
+    /// Whether the part comes first in the decomposition.
+    first: bool,
+    character: char,
+    /// The glyph that the font maps the part to, or 0.
+    glyph: u32,
+}
+
+/// Returns whether each of `glyphs`, in the order of the text, stands for nonspacing marks of
+/// `source`, the text of a cluster that starts at byte `from`, and which of them stands for the
+/// character at byte `leading`. Each glyph stands for a part of a canonical decomposition that
+/// `font` maps to it, or else for a character that it maps to it, the first glyph for the first
+/// such part or character and so on. A character that `font` does not map counts for glyph 0. Any
+/// other glyph, such as one that normalization composed or a substitution put in place, stands for
+/// the parts that no other glyph stands for. Times draws U+0308 and U+0301 as the glyph of U+0344
+/// (macOS 27.0.1, 2026-12-19).
+fn nonspacing_marks(
+    font: &Font,
+    source: &str,
+    from: usize,
+    glyphs: &[u32],
+    leading: Option<usize>,
+) -> (Vec<bool>, Option<usize>) {
     let nominal = |character: char| u32::from(font.glyph(character).unwrap_or(0));
-    let characters: Vec<(char, u32)> = source
-        .chars()
-        .map(|character| (character, nominal(character)))
+    let characters: Vec<(usize, char)> = source
+        .char_indices()
+        .map(|(offset, character)| (from + offset, character))
         .collect();
-    let mut parts: Vec<(usize, char, u32)> = Vec::new();
-    for (owner, &(character, _)) in characters.iter().enumerate() {
-        for part in canonical_decomposition(character) {
-            parts.push((owner, part, nominal(part)));
+    let mut parts = Vec::new();
+    for (owner, &(_, character)) in characters.iter().enumerate() {
+        for (index, part) in canonical_decomposition(character).into_iter().enumerate() {
+            let glyph = nominal(part);
+            parts.push(Part {
+                owner,
+                first: index == 0,
+                character: part,
+                glyph,
+            });
         }
     }
-    let mut taken = vec![false; parts.len()];
-    let found: Vec<Option<Vec<char>>> = glyphs
-        .iter()
-        .map(|&glyph| {
-            let by_part: Vec<char> = parts
-                .iter()
-                .zip(taken.iter_mut())
-                .filter(|((_, _, id), _)| *id == glyph)
-                .map(|((_, part, _), taken)| {
-                    *taken = true;
-                    *part
-                })
-                .collect();
-            if !by_part.is_empty() {
-                return Some(by_part);
-            }
-            let owners: Vec<usize> = (0..characters.len())
-                .filter(|&owner| characters[owner].1 == glyph)
-                .collect();
-            for ((owner, _, _), taken) in parts.iter().zip(taken.iter_mut()) {
-                *taken |= owners.contains(owner);
-            }
-            (!owners.is_empty()).then(|| owners.iter().map(|&owner| characters[owner].0).collect())
-        })
+    let part_glyphs: Vec<u32> = parts.iter().map(|part| part.glyph).collect();
+    let by_part = pair_by_glyph(glyphs, &part_glyphs);
+    let mut used = vec![false; characters.len()];
+    for &part in by_part.iter().flatten() {
+        used[parts[part].owner] = true;
+    }
+    let free: Vec<usize> = (0..characters.len())
+        .filter(|&index| !used[index])
         .collect();
-    let rest: Vec<char> = parts
+    let unpaired: Vec<usize> = (0..glyphs.len())
+        .filter(|&slot| by_part[slot].is_none())
+        .collect();
+    let by_character = pair_by_glyph(
+        &unpaired
+            .iter()
+            .map(|&slot| glyphs[slot])
+            .collect::<Vec<_>>(),
+        &free
+            .iter()
+            .map(|&index| nominal(characters[index].1))
+            .collect::<Vec<_>>(),
+    );
+    let mut whole = vec![None; glyphs.len()];
+    for (&slot, paired) in unpaired.iter().zip(by_character) {
+        whole[slot] = paired.map(|paired| free[paired]);
+    }
+    let mut taken = vec![false; parts.len()];
+    for &part in by_part.iter().flatten() {
+        taken[part] = true;
+    }
+    let mut whole_used = vec![false; characters.len()];
+    for &owner in whole.iter().flatten() {
+        whole_used[owner] = true;
+    }
+    let rest: Vec<&Part> = parts
         .iter()
         .zip(&taken)
-        .filter(|&(_, &taken)| !taken)
-        .map(|(&(_, part, _), _)| part)
+        .filter(|&(part, &taken)| !taken && !whole_used[part.owner])
+        .map(|(part, _)| part)
         .collect();
-    found
-        .into_iter()
-        .map(|source| source.unwrap_or_else(|| rest.clone()))
-        .collect()
+    let leads = |owner: usize| Some(characters[owner].0) == leading;
+    let rest_marks = !rest.is_empty() && rest.iter().all(|part| is_nonspacing_mark(part.character));
+    let rest_leads = rest.iter().any(|part| part.first && leads(part.owner));
+    let found: Vec<(bool, bool)> = (0..glyphs.len())
+        .map(|slot| match (by_part[slot], whole[slot]) {
+            (Some(part), _) => (
+                is_nonspacing_mark(parts[part].character),
+                parts[part].first && leads(parts[part].owner),
+            ),
+            (None, Some(owner)) => (is_nonspacing_mark(characters[owner].1), leads(owner)),
+            (None, None) => (rest_marks, rest_leads),
+        })
+        .collect();
+    let first = found.iter().position(|&(mark, leads)| mark && leads);
+    (found.into_iter().map(|(mark, _)| mark).collect(), first)
+}
+
+/// Returns, for each of `glyphs`, the index of an entry of `candidates` with the same glyph, the
+/// first glyph with that id taking the first such entry and so on.
+fn pair_by_glyph(glyphs: &[u32], candidates: &[u32]) -> Vec<Option<usize>> {
+    let mut left: Vec<usize> = (0..glyphs.len()).collect();
+    left.sort_by_key(|&index| (glyphs[index], index));
+    let mut right: Vec<usize> = (0..candidates.len()).collect();
+    right.sort_by_key(|&index| (candidates[index], index));
+    let mut paired = vec![None; glyphs.len()];
+    let (mut next_left, mut next_right) = (0, 0);
+    while let (Some(&glyph), Some(&candidate)) = (left.get(next_left), right.get(next_right)) {
+        match glyphs[glyph].cmp(&candidates[candidate]) {
+            Ordering::Less => next_left += 1,
+            Ordering::Greater => next_right += 1,
+            Ordering::Equal => {
+                paired[glyph] = Some(candidate);
+                next_left += 1;
+                next_right += 1;
+            }
+        }
+    }
+    paired
 }
 
 /// Returns the characters of the full canonical decomposition of `character`.
@@ -1162,39 +1292,6 @@ fn canonical_decomposition(character: char) -> Vec<char> {
             characters
         }
     }
-}
-
-/// Returns the index in `buffer` of the glyph that stands for the first character of the range of
-/// `input` in `sources`, or for the first part of its canonical decomposition, when that character
-/// is a nonspacing mark and the glyph is among the `marks` that come first in the order of the
-/// text.
-fn leading_mark_glyph(
-    input: &Input<'_>,
-    buffer: &Buffer,
-    sources: &[Vec<char>],
-    marks: &[bool],
-) -> Option<usize> {
-    let first = input.text.get(input.range.clone())?.chars().next()?;
-    if CodePointMapData::<GeneralCategory>::new().get(first) != GeneralCategory::NonspacingMark {
-        return None;
-    }
-    let part = *canonical_decomposition(first).first()?;
-    let length = buffer.len();
-    let right_to_left = buffer.direction() == Direction::RightToLeft;
-    (0..length)
-        .map(|step| {
-            if right_to_left {
-                length - 1 - step
-            } else {
-                step
-            }
-        })
-        .take_while(|&index| marks.get(index) == Some(&true))
-        .find(|&index| {
-            sources
-                .get(index)
-                .is_some_and(|source| source.contains(&first) || source.contains(&part))
-        })
 }
 
 /// How [`shape`] turns HarfRust's positions into points after the font's matrix.
@@ -2350,10 +2447,11 @@ fn composes(source: &str, hidden: usize) -> bool {
 /// mark. Arial Unicode MS has no `morx` table and gives U+302C an advance of 17 points, and U+0361,
 /// U+302C and `a` draw U+302C at 0 points in Core Text and in the order of shaping, where the
 /// text's order would stack it on the moved mark at 17 points. Core Text draws it at 0 points with
-/// the spacing mark U+0F7F after it too (macOS 27.0.1, 2026-12-18). Cochin has a `morx` table, so
-/// its marks have no advance, as [`set_mark_advances`] gives them, and U+0323, U+0327 and `g` keep
-/// the text's order with the cedilla at 4.96 points, where Core Text draws it at 0.48 (macOS
-/// 27.0.1, 2026-12-19).
+/// the spacing mark U+0F7F after it too (macOS 27.0.1, 2026-12-18). Cochin's `hmtx` table gives
+/// the cedilla an advance, so U+0323, U+0327 and `g` keep the order of shaping, with the cedilla
+/// first. Cochin has a `morx` table, so both marks have no advance, as [`set_mark_advances`] gives
+/// them, and both draw at 4.96 points, where Core Text draws the cedilla at 0.48 (macOS 27.0.1,
+/// 2026-12-19).
 fn follow_text_order(
     cluster: &mut [ShapedGlyph],
     source: &str,

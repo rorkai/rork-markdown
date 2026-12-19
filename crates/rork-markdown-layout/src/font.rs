@@ -22,6 +22,7 @@ use read_fonts::tables::cmap::{
     Cmap, Cmap2, CmapSubtable, MapVariant, PlatformId, SequentialMapGroup,
 };
 use read_fonts::tables::colr::{Colr, Paint};
+use read_fonts::tables::gdef::ClassDef;
 use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::head::Flags;
 use read_fonts::tables::kern::{self, Kern};
@@ -706,11 +707,10 @@ impl Font {
         })
     }
 
-    /// Returns the class that the font's `GDEF` table gives `glyph`, such as 3 for the glyph of a
-    /// mark, or `None` when the font classes no glyphs.
-    pub(crate) fn glyph_class(&self, glyph: u16) -> Option<u16> {
-        let classes = self.model.tables().gdef().ok()?.glyph_class_def()?.ok()?;
-        u16::try_from(classes.get(GlyphId::from(glyph))).ok()
+    /// Returns the glyph classes of the font's `GDEF` table, which put the glyphs of marks in class
+    /// 3, or `None` when the font classes no glyphs.
+    pub(crate) fn glyph_classes(&self) -> Option<ClassDef<'_>> {
+        self.model.tables().gdef().ok()?.glyph_class_def()?.ok()
     }
 
     /// Returns the glyph that the font gives the variation sequence of `character` followed by
