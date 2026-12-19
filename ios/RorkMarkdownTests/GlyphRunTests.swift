@@ -186,6 +186,25 @@ func longParagraphDrawsFromPreparedRuns() {
     )
 }
 
+@MainActor
+@Test("Prepared runs of a paragraph over 10,240 UTF-16 code units put glyphs where TextKit does")
+func preparedRunsOfAVeryLongParagraphMatchTextKit() throws {
+    let style = LayoutStyle.standard(for: .standard)
+    let sample = LayoutSample(
+        name: "paragraph over 10,240 UTF-16 code units",
+        document: TestDocument([.paragraph([.text(String(repeating: "To ", count: 5_000) + "To")])])
+    )
+    let layout = try #require(sample.layouts(style: style).first)
+    layout.prepareGlyphRuns()
+    try #require(layout.isDrawableFromRuns)
+    let run = try #require(layout.glyphRuns(lines: 0..<1).first)
+    try #require(run.positions.count > 30)
+    let drawn = run.positions[30].x - run.positions[0].x
+    let laidOut = layout.caretRect(at: 30).minX - layout.caretRect(at: 0).minX
+
+    #expect(abs(drawn - laidOut) < 0.5)
+}
+
 @Test(
     "Runs that the layout prepares in one pass equal the runs and rectangles that it builds for each request"
 )

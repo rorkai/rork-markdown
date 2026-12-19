@@ -875,6 +875,17 @@ package final class BlockLayout {
     /// share one.
     private typealias CoreTextTypesetters = [ObjectIdentifier: (NSAttributedString, CTTypesetter)]
 
+    /// Returns a typesetter that shapes a paragraph of any length as TextKit does.
+    ///
+    /// Without the option for unbounded layout, a typesetter of a string longer than 10,240
+    /// UTF-16 code units lays out its lines without kerning, so a run of `"To "` drew wider than
+    /// TextKit's line (macOS 27.0 and the iOS 27.2 simulator, 2026-12-19).
+    private static func typesetter(for string: NSAttributedString) -> CTTypesetter {
+        let options = [kCTTypesetterOptionAllowUnboundedLayout: kCFBooleanTrue] as CFDictionary
+        return CTTypesetterCreateWithAttributedStringAndOptions(string, options)
+            ?? CTTypesetterCreateWithAttributedString(string)
+    }
+
     /// Returns Core Text's layout of one of the block's lines at the line break that TextKit
     /// chose, with the origin of the line on the baseline in the block's coordinates.
     ///
@@ -897,7 +908,7 @@ package final class BlockLayout {
         if let known = typesetters[ObjectIdentifier(string)], known.0 === string {
             typesetter = known.1
         } else {
-            typesetter = CTTypesetterCreateWithAttributedString(string)
+            typesetter = Self.typesetter(for: string)
             typesetters[ObjectIdentifier(string)] = (string, typesetter)
         }
         let frame = fragment.layoutFragmentFrame
