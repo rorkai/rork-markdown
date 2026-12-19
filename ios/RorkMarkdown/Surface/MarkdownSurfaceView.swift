@@ -563,8 +563,9 @@ package final class MarkdownSurfaceView: UIView {
     /// view has the reply's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
-    /// scrolling earlier would move the visible text for a frame. If the reader or the app
-    /// scrolled since the change, the scroll starts from the current offset.
+    /// scrolling earlier would move the visible text for a frame. If the reader scrolled since
+    /// the change, the scroll starts where the reader left the offset, which the observer of the
+    /// offset records. An offset that UIKit clamps after the content shrinks does not count.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale else {
@@ -577,9 +578,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         case .by(let scroll, let distance):
             if let scrollView {
-                if scrollView.isTracking || scrollView.isDecelerating
-                    || abs(scroll.target - scrollView.contentOffset.y) >= 0.5
-                {
+                if scrollView.isTracking || scrollView.isDecelerating {
                     scroll.target = scrollView.contentOffset.y
                 }
                 scroll.target += distance
@@ -812,10 +811,27 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether the view shows the SwiftUI view of a streaming block in an area, and the
     /// block's code changed since the view measured it.
     ///
+    /// A block counts if the latest layout places it in the area, or if the view shows it there
+    /// at the place of the shown layout.
+    ///
     /// Such a view shows the block's new lines in the frame in which the reply takes them, so
     /// the view cannot keep an earlier layout around it.
     private func showsLiveSwiftUIView(in area: CGRect, of reply: ReplyLayout) -> Bool {
-        reply.customBlocks(in: area).contains { block in
+        var blocks = reply.customBlocks(in: area)
+        let shownIDs = Set(
+            customHosts.compactMap { id, host in
+                !host.view.isHidden
+                    && host.view.convert(host.view.bounds, to: self).intersects(area)
+                    ? id : nil
+            }
+        )
+        if !shownIDs.isSubset(of: blocks.map(\.id)) {
+            blocks = reply.customBlocks(
+                in: CGRect(x: 0, y: 0, width: max(bounds.width, reply.width), height: reply.height)
+            )
+            .filter { $0.frame.intersects(area) || shownIDs.contains($0.id) }
+        }
+        return blocks.contains { block in
             guard block.isLive, block.needsHeight, case .swiftUI = block.content else {
                 return false
             }
@@ -1205,6 +1221,11 @@ package final class MarkdownSurfaceView: UIView {
                     return
                 }
                 self.updateAnchor()
+                if case .by(let scroll, _) = self.pendingScroll, let scrollView = self.scrollView,
+                    scrollView.isTracking || scrollView.isDecelerating
+                {
+                    scroll.target = scrollView.contentOffset.y
+                }
                 if self.stripWaitStart != nil {
                     self.updateStripWait()
                 }
