@@ -666,10 +666,10 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 
 Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions), and for fixes of two bars that the iPhone missed in [Budgets](#budgets).
 
-- A profile of inline formula layout explains its cost of about 1.3 µs per code unit, and a fix brings the benchmark's inline formulas of up to 152 code units within 150 µs at the median.
+- A profile of inline formula layout explains its cost of about 1.3 µs per code unit, and a fix brings the median of the benchmark's 20 joined inline formulas of 152 code units within 150 µs.
 - STIX Two Math is created and added to the font state off the main thread as soon as the first formula delimiter of a reply arrives, and no layout waits for it on the main thread. An open formula typesets on the append that brings its delimiter, so this fix also decides what the formula shows until the font is ready. Adding the font and the first layout took 2.4 ms on their own, so the cold bar can still fail after this fix.
 
-No reader waits for that font today, because the library creates it only once Step 4 draws math, and the benchmark created it on the main thread. If the platform created it lazily, the thread that lays out the paragraph of a reply's first formula would create it. Under [Threading](TextEngine.md#threading), that is usually a layout job. It is the main thread for a paragraph of at most 2,048 UTF-16 code units that crosses the visible area before its job reaches it, as before a reply first appears or when the reader scrolls to it.
+No reader waits for that font today, because the library creates it only once Step 4 draws math, and the benchmark created it on the main thread. If the platform created it lazily, the first layout that needs it would create it. Under [Threading](TextEngine.md#threading), that is usually a layout job. It is the main thread for a paragraph of at most 2,048 UTF-16 code units that crosses the visible area before its job reaches it, as before a reply first appears or when the reader scrolls to it.
 
 ## Alternatives
 
