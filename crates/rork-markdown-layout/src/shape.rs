@@ -852,7 +852,11 @@ pub(crate) fn shape_line(
         input.range.clone(),
         &mut glyphs[start..],
     );
-    mark_leading_cluster(instance, &input, (&font, &features), glyphs, start)
+    let marked = mark_leading_cluster(instance, &input, (&font, &features), &mut glyphs[start..]);
+    if marked.is_err() {
+        glyphs.truncate(start);
+    }
+    marked
 }
 
 /// Returns the flags of the buffer that shapes text in `font`, which keep HarfRust from adding a
@@ -1734,10 +1738,10 @@ fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection)
     ) && (direction == WritingDirection::RightToLeft || font.model().tables().morx().is_err())
 }
 
-/// Marks the glyphs of the range of `input` that shaping appended to `glyphs` from `start` as
-/// unsafe to concatenate up to and including the cluster of the mark that starts the range after
-/// characters that [`shaping_hides`], or up to the first other character when the range starts
-/// with a mark that shaping hides, and moves the cluster of the mark that [`leading_mark`] finds
+/// Marks `glyphs`, which shaping gave the range of `input`, as unsafe to concatenate up to and
+/// including the cluster of the mark that starts the range after characters that
+/// [`shaping_hides`], or up to the first other character when the range starts with a mark that
+/// shaping hides, and moves the cluster of the mark that [`leading_mark`] finds
 /// as [`place_leading_mark`] describes when that mark starts a line. It does not move when
 /// [`keeps_leading_marks`] holds for the instance's font, the script of `input` and the range's
 /// direction, or [`keeps_attached_marks`] holds for the mark with the shaper font and features of
@@ -1748,8 +1752,7 @@ fn mark_leading_cluster(
     instance: &FontInstance,
     input: &Input<'_>,
     shaping: (&ShaperFont<'_, '_>, &[Feature]),
-    glyphs: &mut Vec<ShapedGlyph>,
-    start: usize,
+    glyphs: &mut [ShapedGlyph],
 ) -> Result<(), Error> {
     let (text, range, script) = (input.text, input.range.clone(), input.script);
     let (properties, line) = (input.properties, input.line);
@@ -1768,7 +1771,7 @@ fn mark_leading_cluster(
         Some((offset, _)) => offset,
     };
     let prefix_end = u32::try_from(base + prefix_end).map_err(|_| Error::InvalidRange)?;
-    for glyph in &mut glyphs[start..] {
+    for glyph in glyphs.iter_mut() {
         if glyph.cluster < prefix_end {
             glyph.unsafe_to_concat = true;
         }
@@ -1779,9 +1782,7 @@ fn mark_leading_cluster(
     let mark_offset = base + offset;
     let starts_line = mark_starts_line(font, text, (properties, line), base, hidden);
     let mark_cluster = u32::try_from(mark_offset).map_err(|_| Error::InvalidRange)?;
-    let leading = &mut glyphs[start..];
-    let (cluster_start, end, cluster_glyphs) =
-        mark_cluster_bounds(leading, mark_cluster, range.end);
+    let (cluster_start, end, cluster_glyphs) = mark_cluster_bounds(glyphs, mark_cluster, range.end);
     let moves = starts_line
         && !keeps_leading_marks(font, script, direction)
         && match (direction, line.paragraph_direction) {
@@ -1794,20 +1795,20 @@ fn mark_leading_cluster(
                     line.line_end,
                     line.hyphenated,
                 );
-                mark_deciding_glyphs(leading, text, cluster_start, decision);
+                mark_deciding_glyphs(glyphs, text, cluster_start, decision);
                 decision.0
             }
         };
     let moves = moves && !keeps_attached_marks(shaping, input, mark_offset)?;
-    for glyph in leading.iter_mut() {
+    for glyph in glyphs.iter_mut() {
         if glyph.cluster <= cluster_start {
             glyph.unsafe_to_concat = true;
         }
     }
     if moves {
-        mark_direction_deciding_glyphs(leading, shaped, (base, cluster_start), (script, direction));
+        mark_direction_deciding_glyphs(glyphs, shaped, (base, cluster_start), (script, direction));
     }
-    let cluster = &mut leading[cluster_glyphs];
+    let cluster = &mut glyphs[cluster_glyphs];
     if moves {
         let cluster_offset = usize::try_from(cluster_start).map_err(|_| Error::InvalidRange)?;
         let before_mark = text[cluster_offset..mark_offset].chars().count();
@@ -1826,7 +1827,6 @@ fn mark_leading_cluster(
         .iter()
         .any(|glyph| !(narrow(glyph.x_advance).is_finite() && glyph.x_offset.is_finite()))
     {
-        glyphs.truncate(start);
         return Err(Error::InvalidPointSize);
     }
     Ok(())

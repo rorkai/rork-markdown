@@ -276,8 +276,9 @@ fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
     layout_table(&[(feature, 0)], lookups)
 }
 
-/// Returns a `GSUB` or `GPOS` table in which each of `features`, for every script, applies the
-/// lookup at the place in `lookups` that it gives, each a lookup type with its only subtable.
+/// Returns a `GSUB` or `GPOS` table in which each of `features`, a tag and the index of a lookup in
+/// `lookups`, applies that lookup for every script. Each of `lookups` is a lookup type and its only
+/// subtable.
 fn layout_table(features: &[([u8; 4], u16)], lookups: &[(u16, &[u8])]) -> Vec<u8> {
     let feature_count = u16::try_from(features.len()).unwrap_or(0);
     let feature_indices: Vec<u8> = (0..feature_count).flat_map(u16::to_be_bytes).collect();
