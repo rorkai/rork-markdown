@@ -142,6 +142,9 @@ struct BrokenPart {
     /// The furthest x that the part's boxes or its end reach, which can lie right of its end
     /// when a negative kern follows a box.
     reach: f64,
+    /// The leftmost x of the part's boxes, or its end when it holds none, which can lie left of
+    /// its first box when a negative kern moves a later box back.
+    low: f64,
     height: f64,
     depth: f64,
 }
@@ -153,7 +156,14 @@ impl BrokenPart {
         self.rules.end = row.rules.len();
         self.right = row.width;
         self.reach = self.reach.max(row.width);
+        self.low = self.low.min(self.left.unwrap_or(row.width));
         self.left.get_or_insert(row.width);
+    }
+
+    /// Returns whether a box of `next`, the part after this one, lies left of where this part's
+    /// boxes reach, so that a break between them would move it.
+    fn overlaps(&self, next: &Self) -> bool {
+        next.low < self.left.map_or(self.reach, |left| self.reach.max(left))
     }
 
     /// Adds the part that comes right after this one, when no line can break between them.
@@ -162,6 +172,7 @@ impl BrokenPart {
         self.rules.end = next.rules.end;
         self.right = next.right;
         self.reach = self.reach.max(next.reach);
+        self.low = self.low.min(next.low);
         self.height = self.height.max(next.height);
         self.depth = self.depth.max(next.depth);
     }
@@ -424,6 +435,7 @@ impl Typesetter<'_> {
         let mut part = BrokenPart {
             left: Some(0.0),
             reach: f64::NEG_INFINITY,
+            low: f64::INFINITY,
             ..BrokenPart::default()
         };
         for (piece, after) in pieces.into_iter().zip(breaks) {
@@ -456,6 +468,7 @@ impl Typesetter<'_> {
             }
             let x = row.width;
             part.left.get_or_insert(x);
+            part.low = part.low.min(x);
             part.height = part.height.max(piece_box.height);
             part.depth = part.depth.max(piece_box.depth);
             row.width += piece_box.width;
@@ -469,6 +482,7 @@ impl Typesetter<'_> {
                     glyphs: row.glyphs.len()..row.glyphs.len(),
                     rules: row.rules.len()..row.rules.len(),
                     reach: f64::NEG_INFINITY,
+                    low: f64::INFINITY,
                     ..BrokenPart::default()
                 };
             }
@@ -480,8 +494,9 @@ impl Typesetter<'_> {
 
     /// Joins each part of `row` to the part before it where a line cannot break between them,
     /// because a glyph before the break shows source after it, a glyph after the break shows
-    /// source before it, the part starts left of where the boxes of the part before it reach, or
-    /// the break does not lie between two grapheme clusters of the source.
+    /// source before it, a box of the part lies left of where the boxes of the part before it
+    /// reach, or the break does not lie between two grapheme clusters of the source. A part that
+    /// takes in the part after it joins the part before it in turn when it then overlaps it.
     ///
     /// # Errors
     ///
@@ -513,15 +528,21 @@ impl Typesetter<'_> {
             };
             let at = part.glyphs.start;
             let start = part.source_start;
-            let last_reach = last.left.map_or(last.reach, |left| last.reach.max(left));
             let splits = highest_before[at] <= start
                 && start <= lowest_after[at]
-                && part.left.unwrap_or(part.right) >= last_reach
+                && !last.overlaps(&part)
                 && self.is_between_graphemes(&(start..start))?;
             if splits {
                 checked.push(part);
-            } else {
-                last.join(&part);
+                continue;
+            }
+            last.join(&part);
+            while let [.., before, last] = checked.as_mut_slice() {
+                if !before.overlaps(last) {
+                    break;
+                }
+                before.join(last);
+                checked.pop();
             }
         }
         Ok(checked)

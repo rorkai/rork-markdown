@@ -5168,9 +5168,7 @@ impl Formulas {
                     if place == 0 {
                         piece.source_start == 0
                     } else {
-                        self.pieces
-                            .last()
-                            .is_some_and(|last| last.range.start < start)
+                        previous.is_some_and(|previous| previous.source_start < piece.source_start)
                             && start < content.end
                             && text.is_char_boundary(index(start))
                     }
