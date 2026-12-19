@@ -687,6 +687,23 @@ func blockLaidOutDuringAStyleChangeTakesItsPadding() async throws {
 }
 
 @MainActor
+@Test("A code block with an estimated height keeps its card in place when the style changes")
+func estimatedCodeCardStaysInPlaceWhenTheStyleChanges() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
+    let document = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: [String(repeating: "x", count: 3_000)]),
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.ensureLayout(in: 0..<2_000)
+    try #require(reply.allUnits().count == 1)
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    reply.setStyle(TextSize.largest.style)
+
+    #expect(reply.codeBlocks(in: whole).first?.frame == card.frame)
+}
+
+@MainActor
 @Test("A view that stops showing a reply leaves the view that shows it now subscribed")
 func reusedViewKeepsTheCurrentViewSubscribed() async throws {
     let short = TestDocument([

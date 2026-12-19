@@ -640,23 +640,28 @@ func rendererViewReadsValuesThatChangeWithText() async throws {
     #expect(probe.phases.last == "done")
 }
 
-/// A clear box 40 points tall, or 80 points at an accessibility text size.
+/// A clear box 40 points tall, or 80 points at an accessibility text size, that records each
+/// text size it reads in a probe.
 private struct TextSizeBox: View {
+    var probe: EnvironmentProbe?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        Color.clear.frame(height: size.isAccessibilitySize ? 80 : 40)
+        probe?.sizes.append(size)
+        return Color.clear.frame(height: size.isAccessibilitySize ? 80 : 40)
     }
 }
 
 /// Draws closed code blocks with a ``TextSizeBox``.
 private struct TextSizeRenderer: MarkdownCodeBlockRenderer {
+    var probe: EnvironmentProbe?
+
     func makeBody(code: MarkdownCode) -> some View {
-        TextSizeBox()
+        TextSizeBox(probe: probe)
     }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        true
+        lhs.probe === rhs.probe
     }
 }
 
@@ -702,7 +707,8 @@ func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
         schedule: jobs.schedule
     )
     let layout = document.layout
-    layout.codeBlockRenderers = [CodeBlockRenderer(TextSizeRenderer())]
+    let probe = EnvironmentProbe()
+    layout.codeBlockRenderers = [CodeBlockRenderer(TextSizeRenderer(probe: probe))]
     document.update(text: "Before.\n\n```swift\nlet a = 1\n```\n\nAfter.", isComplete: true)
     await layout.laidOut()
     let window = try makeWindow()
@@ -725,9 +731,11 @@ func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
     layout.setStyle(TextSize.largest.style)
     surface.setRendererEnvironment(environment)
     surface.layoutIfNeeded()
+    window.layoutIfNeeded()
 
     #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 40)
     #expect(layout.height == height)
+    #expect(!probe.sizes.contains { $0.isAccessibilitySize })
 
     jobs.isHolding = false
     jobs.startNext()
@@ -735,6 +743,71 @@ func rendererViewKeepsItsHeightUntilTheTextTakesANewSize() async throws {
     surface.layoutIfNeeded()
 
     #expect(layout.customBlocks(in: wholeReply(of: document)).first?.frame.height == 80)
+}
+
+@MainActor
+@Test("A renderer's view takes a new style once the text around it is laid out on the main actor")
+func rendererViewTakesStyleOfTextLaidOutOnTheMainActor() async throws {
+    let jobs = HeldJobs()
+    var style = TextSize.standard.style
+    let document = ReplyDocument(width: LayoutSample.width, style: style, schedule: jobs.schedule)
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(EmptyViewRenderer())]
+    document.update(text: "Before.\n\n```swift\nlet a = 1\n```", isComplete: true)
+    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
+    layout.setHeight(40, ofCustomBlock: id)
+    jobs.startNext()
+    style.blockSpacing = 55
+    layout.setStyle(style)
+    layout.ensureLayout(in: 0..<2_000)
+    await layout.laidOut()
+    let paragraph = try #require(layout.allUnits().first)
+    let block = try #require(layout.customBlock(withID: id))
+
+    #expect(block.needsHeight)
+    #expect(block.frame.minY == paragraph.top + paragraph.layout.height + 55)
+}
+
+@MainActor
+@Test("A reply's height counts as estimated while a renderer's view waits for a new style")
+func heightIsEstimatedWhileRendererViewWaitsForStyle() throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(EmptyViewRenderer())]
+    document.update(text: "Before.\n\n```swift\nlet a = 1\n```", isComplete: true)
+    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
+    layout.setHeight(40, ofCustomBlock: id)
+    layout.setStyle(TextSize.largest.style)
+    layout.ensureLayout(in: 0..<2_000)
+
+    #expect(layout.isHeightEstimated)
+}
+
+@MainActor
+@Test("A style change lays out the block of a renderer's view that measured zero points")
+func styleChangeLaysOutBlockOfEmptyRendererView() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
+    let layout = document.layout
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: RendererProbe()))]
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await layout.laidOut()
+    let id = try #require(layout.customBlocks(in: wholeReply(of: document)).first?.id)
+    layout.setHeight(0, ofCustomBlock: id)
+    jobs.isHolding = true
+    layout.setStyle(TextSize.largest.style)
+
+    #expect(jobs.isHoldingAJob)
 }
 
 /// A time in seconds that a test sets.

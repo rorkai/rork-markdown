@@ -2296,7 +2296,9 @@ package final class MarkdownSurfaceView: UIView {
     /// New views get it at once. The views that exist get it in the next layout pass that shows
     /// the reply's latest layout, before that pass measures them. Until then, spare time neither
     /// makes nor measures a view, and while the view waits for the strips of a change, the views
-    /// keep the environment they have, such as its color scheme.
+    /// keep the environment they have, such as its color scheme. They also keep it while they
+    /// wait for the text around them to take a new style of the reply, so that they keep the
+    /// size that the reply measured.
     ///
     /// - Parameter environment: The environment that the views read.
     package func setRendererEnvironment(_ environment: EnvironmentValues) {
@@ -2308,7 +2310,8 @@ package final class MarkdownSurfaceView: UIView {
     /// Gives the SwiftUI views of renderers that exist the environment that
     /// ``setRendererEnvironment(_:)`` set last.
     private func showRendererEnvironment() {
-        guard hasEnvironmentToShow, let rendererEnvironment else {
+        guard hasEnvironmentToShow, let rendererEnvironment, reply?.customBlocksAwaitStyle != true
+        else {
             return
         }
         hasEnvironmentToShow = false

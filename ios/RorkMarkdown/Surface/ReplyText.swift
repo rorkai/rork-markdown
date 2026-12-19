@@ -593,11 +593,11 @@ extension ReplyLayout {
         of unit: PlacedUnit,
         scrolledBy offsets: [UInt64: CGFloat]
     ) -> CGRect {
-        guard unit.codeBlock != nil else {
+        guard let codeBlock = unit.codeBlock else {
             return rect
         }
         let moved = rect.offsetBy(dx: -offset(of: unit, in: offsets), dy: 0)
-        let inset = style.codeBlockBackground?.borderWidth ?? 0
+        let inset = codeBlockBorderWidth(ofBlock: codeBlock)
         let left = inset
         let right = max(left, width - inset)
         let minX = min(max(moved.minX, left), right)
