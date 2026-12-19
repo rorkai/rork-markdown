@@ -2067,7 +2067,7 @@ package final class ReplyLayout {
         layoutVisibleBlocks()
         var index = start - 1
         var movesVisibleArea = false
-        while index >= 0, hasLaidOutTop(entries[index + 1]),
+        while index >= 0, index + 1 < entries.count, hasLaidOutTop(entries[index + 1]),
             entries[index].top + entries[index].height > visible.lowerBound
         {
             let bottom = entries[index].top + entries[index].height

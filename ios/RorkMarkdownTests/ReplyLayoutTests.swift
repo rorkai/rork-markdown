@@ -984,6 +984,15 @@ func fixedAreaLaysOutOnlyItsOwnUnits() throws {
 }
 
 @MainActor
+@Test("A visible area below the end of a reply lays out the reply")
+func visibleAreaBelowTheEndOfAReply() {
+    let reply = unlaidOut(TestDocument([.paragraph([.text("Short")])]), width: 340)
+    reply.ensureLayout(in: 100..<300)
+
+    #expect(reply.height < 100)
+}
+
+@MainActor
 @Test("Text in view stays in place when the first unit of its block is too long to lay out")
 func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
     let items = TestList(
