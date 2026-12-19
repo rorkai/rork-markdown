@@ -621,7 +621,7 @@ fn letter(id: u16) -> FormulaLayout {
 /// The formulas' glyphs take the half-em font at 10 points, or at 7 points in a script, their
 /// style is 1, their error style 2 and their rules' color 3. A formula's identity is the offset of
 /// its U+2066 plus 120, as in a reply whose paragraph starts at offset 120.
-fn typeset(text: &str, width: f32, layouts: &[FormulaLayout]) -> Outcome<Vec<LineGroupContents>> {
+fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<LineGroupContents>> {
     let fonts = [half_em_font(10.0)?, half_em_font(10.0)?, half_em_font(7.0)?];
     let glyph_fonts: Vec<Vec<u16>> = layouts
         .iter()
@@ -690,7 +690,7 @@ fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
             "a \u{2066}x+y\u{2069}\u{2066}\\frac zz\u{2069} \u{2066}\u{2069}b ",
             "\u{2066}y^2\u{2069} \u{2066}u+v",
         ),
-        f32::INFINITY,
+        f64::INFINITY,
         &[sum(), fraction, FormulaLayout::default(), square, sum()],
     )
 }
@@ -741,7 +741,7 @@ fn formula_of_rules() -> Outcome<Vec<LineGroupContents>> {
     };
     typeset(
         "a \u{2066}\\boxed{\\quad}\u{2069} b \u{2066}u+v\u{2069}",
-        f32::INFINITY,
+        f64::INFINITY,
         &[frame, sum()],
     )
 }

@@ -197,8 +197,9 @@
 //! font draws from a bitmap also covers the font's ascent and descent, because Core Text can draw
 //! the bitmap elsewhere than the font places it, as it draws Apple Color Emoji 0.125 em lower. A
 //! line whose ink would reach more than 1/64 point above the bottom of the ink of the lines
-//! before it grows by the difference, rounded up to a whole point, and that height lies above
-//! its glyphs, so the ink of two lines does not overlap.
+//! before it grows by whole points above its glyphs until its ink reaches at most 1/64 point into
+//! theirs. That 1/64 point covers the rounding of ink positions, so ink that would just meet the
+//! ink above after whole points does not grow the line by one point more.
 //!
 //! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that
 //! the font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a
@@ -350,7 +351,7 @@ pub enum TabAlignment {
 pub struct TabStop {
     /// The stop's location in points, which in a left-to-right paragraph is its distance from the
     /// left edge of the width. The module docs describe where it lies in other paragraphs.
-    pub location: f32,
+    pub location: f64,
     /// How the text after a tab lines up at the stop.
     pub alignment: TabAlignment,
 }
@@ -372,7 +373,7 @@ pub const DEFAULT_TAB_STOPS: [TabStop; 12] = [
 ];
 
 /// Returns a tab stop at `location` that aligns left.
-const fn left_tab_stop(location: f32) -> TabStop {
+const fn left_tab_stop(location: f64) -> TabStop {
     TabStop {
         location,
         alignment: TabAlignment::Left,
@@ -386,8 +387,9 @@ pub struct ParagraphStyle<'a> {
     /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
     /// where a positive tail indent ends their box, and otherwise end only where a line must end,
     /// such as after a line feed, or before a tab that the line cannot place, such as one past the
-    /// last tab stop.
-    pub width: f32,
+    /// last tab stop. A width past `f32::MAX`, such as `f64::MAX`, lays out as infinity, because
+    /// the display list cannot place a line that reaches it.
+    pub width: f64,
     /// The direction of every paragraph of the text, or `None` to give each paragraph the
     /// direction of its first strong character.
     pub direction: Option<WritingDirection>,
@@ -396,16 +398,16 @@ pub struct ParagraphStyle<'a> {
     /// when `direction` is right to left and the left edge otherwise, also for a paragraph whose
     /// text makes it run right to left. The module docs describe the lines that a paragraph
     /// starts.
-    pub first_line_head_indent: f32,
+    pub first_line_head_indent: f64,
     /// The distance in points from the start edge of the width to the start of every line other
     /// than the first of a paragraph, where a negative distance counts as 0.
-    pub head_indent: f32,
+    pub head_indent: f64,
     /// Where each line ends, in points. A positive value is the distance from the start edge of
     /// the width, and any other value is the distance back from the opposite edge, so -10 ends
     /// each line 10 points before it. Lines break to fit before that edge. The module docs
     /// describe the box of a line that the indents leave no room for, which can reach past the
     /// width, and a tab can move text past the edge too.
-    pub tail_indent: f32,
+    pub tail_indent: f64,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text
     /// before it by at least a thousandth of a point, as in TextKit 2, which does not sort them.
     /// When `default_tab_interval` is more than 0, the last of them only has to lie past the text
@@ -416,16 +418,16 @@ pub struct ParagraphStyle<'a> {
     /// align as [`TabAlignment::Natural`] does, or 0 for no more stops. When it is more than 0, a
     /// tab takes these stops, and the last of `tab_stops` too, when they lie past the text before
     /// it by more than `f32::EPSILON` points, as in TextKit 2.
-    pub default_tab_interval: f32,
+    pub default_tab_interval: f64,
     /// The least height of a line box without the space below its largest descent, in points.
     /// The empty line after a last paragraph that holds nothing but a line end of one character
     /// ignores it, as the module docs describe.
-    pub minimum_line_height: f32,
+    pub minimum_line_height: f64,
     /// The space in points between the bottom of one line box and the top of the next. The line
     /// box of a paragraph that holds nothing but a line end of one character holds the space
     /// before it at its bottom instead, and the empty line after such a last paragraph ignores
     /// it, as the module docs describe.
-    pub line_spacing: f32,
+    pub line_spacing: f64,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
     /// is not known. Fallback gives it to the [`FallbackProvider`], and shaping does not use it.
     pub language: Option<&'a str>,
@@ -438,7 +440,7 @@ impl Default for ParagraphStyle<'_> {
     /// character.
     fn default() -> Self {
         Self {
-            width: f32::INFINITY,
+            width: f64::INFINITY,
             direction: None,
             first_line_head_indent: 0.0,
             head_indent: 0.0,
@@ -504,8 +506,8 @@ pub enum Error {
     /// negative or not finite.
     InvalidStyle,
     /// A font instance's point size is negative or not finite, or a position or an advance in
-    /// the layout is not finite, which a large point size, minimum line height or line spacing
-    /// can cause.
+    /// the layout is not finite, which a large point size or a large value in the style can
+    /// cause.
     InvalidPointSize,
     /// A font instance's matrix is one that [`FontMatrix::is_supported`] rejects.
     InvalidMatrix,
@@ -611,7 +613,7 @@ pub struct Typesetter {
     same_content_ends: Vec<usize>,
     hidden_before_tabs: Vec<u32>,
     tab_stops: Vec<TabStop>,
-    tab_stop_maxima: Vec<f32>,
+    tab_stop_maxima: Vec<f64>,
     tab_interval: f64,
     advances_back: bool,
     indents: Indents,
@@ -868,18 +870,22 @@ impl Typesetter {
         self.tab_stops.extend_from_slice(style.tab_stops);
         self.tab_stop_maxima.clear();
         self.tab_stop_maxima.extend(style.tab_stops.iter().scan(
-            f32::NEG_INFINITY,
+            f64::NEG_INFINITY,
             |largest, stop| {
                 *largest = largest.max(stop.location);
                 Some(*largest)
             },
         ));
-        self.tab_interval = f64::from(style.default_tab_interval);
+        self.tab_interval = style.default_tab_interval;
         self.indents = Indents {
-            width: f64::from(style.width),
-            first_line_head: f64::from(style.first_line_head_indent),
-            head: f64::from(style.head_indent),
-            tail: f64::from(style.tail_indent),
+            width: if style.width > f64::from(f32::MAX) {
+                f64::INFINITY
+            } else {
+                style.width
+            },
+            first_line_head: style.first_line_head_indent,
+            head: style.head_indent,
+            tail: style.tail_indent,
             mirrored: style.direction == Some(WritingDirection::RightToLeft),
         };
     }
@@ -1033,7 +1039,7 @@ impl Typesetter {
         writer: &mut Writer<'_>,
     ) -> Result<(), Error> {
         let length = offset_of(text.len());
-        let spacing = f64::from(style.line_spacing);
+        let spacing = style.line_spacing;
         let mut top = 0.0_f64;
         let mut bottom = top;
         let mut last_top = top;
@@ -3977,9 +3983,9 @@ impl Typesetter {
             line_height.measure(runs, fonts, style, top, formula_box);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
-            let raise = overlap.ceil();
+            let raise = (overlap - INK_TOLERANCE).ceil();
             baseline += raise;
-            height = narrow(f64::from(height) + raise);
+            height += raise;
         }
         let mut lowest_ink = self.lowest_ink;
         for glyph in &mut self.staged_glyphs {
@@ -4009,7 +4015,7 @@ impl Typesetter {
         };
         let line = LineBox {
             top: narrow(top),
-            height: narrow(f64::from(height) + f64::from(spacing)),
+            height: narrow(height + spacing),
             baseline: narrow(baseline),
             left: narrow(origin + content_left),
             right: narrow(right),
@@ -4042,10 +4048,7 @@ impl Typesetter {
             &self.utf16,
             range.start,
         )?;
-        Ok((
-            top + f64::from(height) + f64::from(spacing),
-            content_right - content_left,
-        ))
+        Ok((top + height + spacing, content_right - content_left))
     }
 
     /// Gives each tab of the line in `range`, whose content ends at `content_end`, the advance
@@ -4295,6 +4298,10 @@ impl Typesetter {
 
     /// Returns the box of the line that starts at `start`, between the indents of the paragraph
     /// style, as the module docs describe.
+    ///
+    /// The box of a right-to-left paragraph lies between edges measured from the left edge of the
+    /// width, as in TextKit 2. It is as wide as its right edge less its left edge, and it has no
+    /// room when that leaves no width, which rounds differently from its end less its start.
     fn frame(&self, text: &str, start: u32) -> Frame {
         let Indents {
             width,
@@ -4321,21 +4328,31 @@ impl Typesetter {
             };
         }
         let end = if tail > 0.0 { tail } else { width + tail }.min(width);
+        if mirrored {
+            let (left, right) = (width - end, width - head);
+            return if right > left {
+                Frame {
+                    left,
+                    width: right - left,
+                }
+            } else if width > head {
+                Frame {
+                    left: 0.0,
+                    width: right,
+                }
+            } else {
+                Frame { left: 0.0, width }
+            };
+        }
         let (start_edge, end_edge) = if end > head {
             (head, end)
         } else if width > head {
             (head, width)
-        } else if mirrored {
-            (0.0, width)
         } else {
             (width, 2.0 * width)
         };
         Frame {
-            left: if mirrored && width > head {
-                width - end_edge
-            } else {
-                start_edge
-            },
+            left: start_edge,
             width: end_edge - start_edge,
         }
     }
@@ -4986,8 +5003,9 @@ const NO_BREAK_SPACE: char = '\u{A0}';
 /// line's ends, and each search takes time bounded by the length of the line.
 const MAX_REACH: usize = 16;
 
-/// The most, in points, that the ink of a line can reach into the ink of the lines before it
-/// without growing the line, which covers the rounding of ink positions that touch.
+/// The most, in points, that the ink of a line can reach into the ink of the lines before it once
+/// the line has grown by whole points, or without growing it, which covers the rounding of ink
+/// positions that touch.
 const INK_TOLERANCE: f64 = 1.0 / 64.0;
 
 /// The most tabs that a line places at their tab stops. A line breaks before the next tab as it
@@ -5006,6 +5024,10 @@ const FIT_TOLERANCE: f64 = 0.001;
 /// pen takes the tab, as observed on macOS 27.0.1 (2026-12-17). The gap is compared on its own,
 /// because adding the tolerance to the pen can round the sum onto the stop.
 const TAB_TOLERANCE: f64 = 0.001;
+
+/// The count of a tab interval's stops at which `f64` stops holding every whole number, 2^53, so
+/// that a count this large can no longer step to the next stop.
+const MAX_STOP_COUNT: f64 = 9_007_199_254_740_992.0;
 
 /// How far in points a stop that the default tab interval adds, or the last of the style's stops
 /// that they count from, has to lie past a pen for a tab to move the pen there. TextKit 2 skips
@@ -5056,7 +5078,7 @@ impl LineHeight {
         style: &ParagraphStyle,
         top: f64,
         formula_box: (f32, f32),
-    ) -> (f32, f64, f32) {
+    ) -> (f64, f64, f64) {
         let spacing = match self {
             Self::EmptyParagraph(_) => style.line_spacing,
             Self::Fonts(_) | Self::AfterEmptyParagraph => 0.0,
@@ -5064,14 +5086,16 @@ impl LineHeight {
         match self {
             Self::Fonts(metrics) | Self::EmptyParagraph(metrics) => {
                 let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
-                let ascent = ascent.max(formula_box.0.ceil());
-                let deeper = (formula_box.1.ceil() - descent).max(0.0);
+                let (ascent, descent, below) =
+                    (f64::from(ascent), f64::from(descent), f64::from(below));
+                let ascent = ascent.max(f64::from(formula_box.0).ceil());
+                let deeper = (f64::from(formula_box.1).ceil() - descent).max(0.0);
                 let (descent, below) = (descent + deeper, below + deeper);
                 let height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
-                (height, top + f64::from(height - below), spacing)
+                (height, top + (height - below), spacing)
             }
             Self::AfterEmptyParagraph => (
-                EMPTY_PARAGRAPH_LINE_HEIGHT,
+                f64::from(EMPTY_PARAGRAPH_LINE_HEIGHT),
                 top + f64::from(EMPTY_PARAGRAPH_BASELINE),
                 spacing,
             ),
@@ -5117,7 +5141,7 @@ struct LineTabs<'a> {
     stops: &'a [TabStop],
     /// The largest location among each of `stops` and the stops before it, which grows along the
     /// stops, so the first stop past a pen is the first whose entry here lies past it.
-    maxima: &'a [f32],
+    maxima: &'a [f64],
     /// The distance in points between the stops after the last of `stops`, or 0 for none.
     interval: f64,
     /// The distance in points from the left edge of the width to the edge that the stops'
@@ -5136,27 +5160,40 @@ impl LineTabs<'_> {
     /// alignment, or `None` when none lies past it. The last of the style's stops counts among
     /// the stops of the interval. Each stop is compared after the start of the line is taken
     /// from it, as in TextKit 2, so that adding the start does not round away the gap to the pen.
+    /// The last stop can lie so far before the pen that `f64` cannot count the interval's stops
+    /// up to it one by one. The count then starts from the interval's stop that lies within one
+    /// interval of the edge the stops count from, which the remainder of the last stop's location
+    /// over the interval gives exactly. Negative advances can pull the pen back past that edge, so
+    /// this count can also run backward. An interval so small that `f64` still cannot count its
+    /// stops puts the stop at the next `f64` past the tolerance, because its stops lie closer
+    /// together than `f64` can tell.
     fn next(self, pen: f64) -> Option<(f64, TabAlignment)> {
         let found = self
             .maxima
-            .partition_point(|&largest| f64::from(largest) - self.origin - pen < TAB_TOLERANCE);
+            .partition_point(|&largest| largest - self.origin - pen < TAB_TOLERANCE);
         if let Some(stop) = self.stops.get(found) {
-            return Some((f64::from(stop.location) - self.origin, stop.alignment));
+            return Some((stop.location - self.origin, stop.alignment));
         }
         if self.interval <= 0.0 {
             return None;
         }
-        let last = self
-            .stops
-            .last()
-            .map_or(0.0, |stop| f64::from(stop.location))
-            - self.origin;
+        let location = self.stops.last().map_or(0.0, |stop| stop.location);
+        let mut last = location - self.origin;
+        let mut count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
+        let mut fewest = 0.0;
+        if count >= MAX_STOP_COUNT {
+            last = location % self.interval - self.origin;
+            count = (pen - last + INTERVAL_TOLERANCE) / self.interval;
+            if count.abs() >= MAX_STOP_COUNT {
+                return Some(((pen + INTERVAL_TOLERANCE).next_up(), TabAlignment::Natural));
+            }
+            fewest = f64::NEG_INFINITY;
+        }
         let gap = |steps: f64| last + steps * self.interval - pen;
-        let mut steps =
-            (((pen - last + INTERVAL_TOLERANCE) / self.interval).floor() + 1.0).max(0.0);
+        let mut steps = (count.floor() + 1.0).max(fewest);
         if gap(steps) <= INTERVAL_TOLERANCE {
             steps += 1.0;
-        } else if steps > 0.0 && gap(steps - 1.0) > INTERVAL_TOLERANCE {
+        } else if steps > fewest && gap(steps - 1.0) > INTERVAL_TOLERANCE {
             steps -= 1.0;
         }
         Some((last + steps * self.interval, TabAlignment::Natural))

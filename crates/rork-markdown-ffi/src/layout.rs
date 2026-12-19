@@ -400,7 +400,7 @@ pub struct RmdTabStop {
     /// at its location from the left edge of the width. In a right-to-left paragraph whose box
     /// starts 20 points from the left edge of the width, a stop at 30 lies 10 points from the start
     /// of the line, which is its right edge.
-    pub location: f32,
+    pub location: f64,
     /// How the text after a tab lines up at the stop.
     pub alignment: RmdTabAlignment,
 }
@@ -412,8 +412,9 @@ pub struct RmdParagraphStyle {
     /// The width in points that lines break to fit, or infinity for none. Lines then wrap only
     /// where a positive tail indent ends their box, and otherwise end only where a line must end,
     /// such as after a line feed, or before a tab that the line cannot place, such as one past the
-    /// last tab stop.
-    pub width: f32,
+    /// last tab stop. A width past `FLT_MAX`, such as `DBL_MAX`, lays out as infinity, because the
+    /// display list cannot place a line that reaches it.
+    pub width: f64,
     /// The direction of every paragraph of the text.
     pub direction: RmdWritingDirection,
     /// The distance in points from the start edge of the width to the start of the first line of
@@ -421,17 +422,17 @@ pub struct RmdParagraphStyle {
     /// when `direction` is right to left and the left edge otherwise, also for a paragraph whose
     /// text runs right to left, as in TextKit 2. A paragraph starts the text and follows each
     /// line feed, carriage return and U+2029.
-    pub first_line_head_indent: f32,
+    pub first_line_head_indent: f64,
     /// The distance in points from the start edge of the width to the start of every line other
     /// than the first of a paragraph, where a negative distance counts as 0.
-    pub head_indent: f32,
+    pub head_indent: f64,
     /// Where each line ends, in points. A positive value is the distance from the start edge of
     /// the width, and any other value is the distance back from the opposite edge, so -10 ends
     /// each line 10 points before it. Lines break to fit before that edge. When the indents leave
     /// no room, a line ends at the far edge of the width, as in TextKit 2. When the head indent
     /// also reaches past the width, the line instead spans the width that follows it, unless
     /// `direction` is right to left. A tab can move text past the edge too.
-    pub tail_indent: f32,
+    pub tail_indent: f64,
     /// The tab stops. A tab moves to the first of them in this order that lies past the text before
     /// it by at least a thousandth of a point, as in TextKit 2, which does not sort them. When
     /// `default_tab_interval` is more than 0, the last of them only has to lie past the text by
@@ -447,17 +448,17 @@ pub struct RmdParagraphStyle {
     /// that line instead and advances by 0, where TextKit 2 lays out none of the text from it on.
     /// When it is more than 0, a tab takes these stops, and the last of `tab_stops` too, when they
     /// lie past the text before it by more than `FLT_EPSILON` points, as in TextKit 2.
-    pub default_tab_interval: f32,
+    pub default_tab_interval: f64,
     /// The least height of a line box, in points. The empty line after a last paragraph that
     /// holds nothing but a line end of one Unicode scalar, which a carriage return and line feed
     /// pair is not, ignores it, as in TextKit 2.
-    pub minimum_line_height: f32,
+    pub minimum_line_height: f64,
     /// The space in points between the bottom of one line box and the top of the next. The line
     /// box of a paragraph that holds nothing but a line end of one Unicode scalar, which a
     /// carriage return and line feed pair is not, holds the space before it at its bottom
     /// instead, and the empty line after such a last paragraph ignores it and can overlap the line
     /// before it, as in TextKit 2.
-    pub line_spacing: f32,
+    pub line_spacing: f64,
     /// The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
     /// null byte at the end. It is null with a length of 0 when the language is not known.
     ///
@@ -827,8 +828,8 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// interval, the minimum line height and the line spacing are finite and at least 0. Each tab stop
 /// also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
 /// be null only with a count or length of 0, and the language has to be UTF-8. The call returns
-/// `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size, a line height or a
-/// spacing puts a glyph or a line at a position that is not finite, which a point size that is
+/// `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
+/// style puts a glyph or a line at a position that is not finite, which a point size that is
 /// negative or not finite always does. A panic leaves `*out_display_list` null, and there is
 /// nothing to free.
 ///
@@ -1296,6 +1297,20 @@ fn visible_area(rect: RmdRect) -> Option<Rect> {
     })
 }
 
+/// Converts the width of a paragraph style to the `f32` points that the queries of its display
+/// list measure in, taking a width past `f32::MAX` as infinity, as the layout does.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a width that f32 holds only rounds, since a larger one becomes infinity first"
+)]
+fn narrow(width: f64) -> f32 {
+    if width > f64::from(f32::MAX) {
+        f32::INFINITY
+    } else {
+        width as f32
+    }
+}
+
 /// Writes values into an export's output array until either runs out, and returns how many
 /// values there were.
 fn write<T>(values: impl ExactSizeIterator<Item = T>, out: &mut [MaybeUninit<T>]) -> usize {
@@ -1369,7 +1384,7 @@ impl RmdFontState {
         Ok(RmdDisplayList {
             line_groups,
             text: text.encode_utf16().collect(),
-            width: style.width,
+            width: narrow(style.width),
         })
     }
 

@@ -775,14 +775,14 @@ fn one_run(text: &str) -> Vec<StyleRun> {
     }]
 }
 
-fn width(width: f32) -> ParagraphStyle<'static> {
+fn width(width: f64) -> ParagraphStyle<'static> {
     ParagraphStyle {
         width,
         ..ParagraphStyle::default()
     }
 }
 
-fn right_to_left(width: f32) -> ParagraphStyle<'static> {
+fn right_to_left(width: f64) -> ParagraphStyle<'static> {
     ParagraphStyle {
         width,
         direction: Some(WritingDirection::RightToLeft),
@@ -860,7 +860,7 @@ fn lines_end_after_the_last_word_that_fits_and_their_spaces_hang()
 fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -881,7 +881,7 @@ fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
         ranges("abcdefghij k lmnopqrstuv", 60.0)?,
         [(0, 13), (13, 11)]
     );
-    let ranges = |text: &str, font: TestFont, width: f32| {
+    let ranges = |text: &str, font: TestFont, width: f64| {
         let fonts = [font.instance()?];
         Ok::<_, Box<dyn std::error::Error>>(line_ranges(&laid_out(
             text,
@@ -921,7 +921,7 @@ fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
 fn content_fits_up_to_a_thousandth_of_a_point_past_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -1212,7 +1212,7 @@ fn glyph_runs_hold_at_most_65535_utf16_code_units() -> Result<(), Box<dyn std::e
 /// time over three rounds.
 fn assert_linear(
     fonts: &[FontInstance],
-    width: f32,
+    width: f64,
     count: usize,
     text: fn(usize) -> String,
 ) -> Result<(), Error> {
@@ -1526,7 +1526,7 @@ fn figure_and_narrow_no_break_spaces_hang_where_a_line_ends_at_a_break()
 fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("abc\u{2010}", 500), ("\u{A0}\u{2007}", 250)]).instance()?];
-    let ranges = |text: &str, line_width: f32| {
+    let ranges = |text: &str, line_width: f64| {
         laid_out(text, &one_run(text), &fonts, &width(line_width))
             .map(|groups| line_ranges(&groups))
     };
@@ -2118,7 +2118,7 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     ])
     .outline(1, (-300, -100), (500, 700))
     .instance()?];
-    let widths = |text: &str, width: f32| line_widths(text, &fonts, &self::width(width));
+    let widths = |text: &str, width: f64| line_widths(text, &fonts, &self::width(width));
     assert_eq!(widths("a \u{301}a\u{AD}a", 9.5)?, [5.0, 8.0, 5.0]);
     let text = "aaaaa \u{301}bbbbbb\tb";
     let groups = laid_out(text, &one_run(text), &fonts, &width(40.0))?;
@@ -2758,7 +2758,7 @@ fn a_right_to_left_mark_moves_by_what_follows_it_on_its_own_line()
         widths(&format!("\u{591}{hidden}\u{AD}\u{5D0}"), width(5.0))?,
         [4.5, 6.0]
     );
-    let left_to_right = |width: f32| ParagraphStyle {
+    let left_to_right = |width: f64| ParagraphStyle {
         width,
         direction: Some(WritingDirection::LeftToRight),
         ..ParagraphStyle::default()
@@ -2768,7 +2768,7 @@ fn a_right_to_left_mark_moves_by_what_follows_it_on_its_own_line()
         [1.5, 6.0]
     );
     assert_eq!(
-        widths("\u{200F}\u{591}", left_to_right(f32::INFINITY))?,
+        widths("\u{200F}\u{591}", left_to_right(f64::INFINITY))?,
         [1.5]
     );
     Ok(())
@@ -4241,7 +4241,7 @@ fn only_a_paragraph_that_the_style_makes_right_to_left_mirrors_its_indents()
     };
     assert_eq!(line_lefts(text, &fonts, &short)?, [(0, 2, 70.0)]);
     let unbounded = ParagraphStyle {
-        width: f32::INFINITY,
+        width: f64::INFINITY,
         ..mirrored
     };
     assert_eq!(line_lefts(text, &fonts, &unbounded)?, [(0, 2, 15.0)]);
@@ -4294,7 +4294,7 @@ fn the_empty_line_after_a_last_line_end_starts_at_the_start_edge_of_its_box()
 }
 
 /// Returns tab stops with natural alignment at `locations`.
-fn natural_stops(locations: &[f32]) -> Vec<TabStop> {
+fn natural_stops(locations: &[f64]) -> Vec<TabStop> {
     locations
         .iter()
         .map(|&location| TabStop {
@@ -4624,7 +4624,7 @@ fn the_rest_of_a_paragraph_fits_on_one_line_with_its_tab_stops_measured_from_the
         head_indent: 10.1,
         tail_indent: -0.9,
         tab_stops: &twelve_and_48,
-        ..width(48.0)
+        ..width(47.999_999)
     };
     assert_eq!(ranges("a\t12345", &just_short_of_37)?, [(0, 1), (1, 6)]);
     Ok(())
@@ -4660,7 +4660,7 @@ fn tabs_and_fit_checks_measure_text_by_advances_that_are_not_rounded_to_f32()
         laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
     };
     let stops = natural_stops(&[20.0, 40.0]);
-    let indented = |width: f32| ParagraphStyle {
+    let indented = |width: f64| ParagraphStyle {
         first_line_head_indent: 12.0,
         head_indent: 12.0,
         tab_stops: &stops,
@@ -4768,7 +4768,7 @@ fn a_stop_less_than_a_thousandth_of_a_point_past_the_pen_takes_no_tab()
 #[test]
 fn an_interval_stop_that_the_text_reaches_within_rounding_takes_no_tab()
 -> Result<(), Box<dyn std::error::Error>> {
-    let ranges = |text: &str, point_size: f32, interval: f32, width: f32| {
+    let ranges = |text: &str, point_size: f32, interval: f64, width: f64| {
         let fonts = [thousandths(point_size)?];
         let style = ParagraphStyle {
             tab_stops: &[],
@@ -4781,6 +4781,121 @@ fn an_interval_stop_that_the_text_reaches_within_rounding_takes_no_tab()
     };
     assert_eq!(ranges("accost\tx", 18.0, 18.0, 72.0)?, [(0, 6), (6, 2)]);
     assert_eq!(ranges("a\tbear\tx", 10.0, 20.0, 62.0)?, [(0, 6), (6, 2)]);
+    Ok(())
+}
+
+#[test]
+fn an_interval_that_f32_cannot_hold_takes_no_stop_that_the_text_reaches()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        point_size: 15.0,
+        ..TestFont::new(&[(" ", 278), ("x", 518)]).instance()?
+    }];
+    let style = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: 16.68,
+        ..width(40.0)
+    };
+    let text = "    \tx";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 2)]);
+    Ok(())
+}
+
+#[test]
+fn an_interval_too_small_to_count_its_stops_places_a_tab_just_past_the_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let style = ParagraphStyle {
+        tab_stops: &[],
+        default_tab_interval: f64::MIN_POSITIVE,
+        ..ParagraphStyle::default()
+    };
+    let text = "a\tb";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 3)]);
+    let stop = natural_stops(&[7.7705]);
+    let past_the_text = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: f64::from_bits(1),
+        ..ParagraphStyle::default()
+    };
+    let text = "x\tx";
+    let lines = placements_in(text, &one_run(text), &[thousandths(15.0)?], &past_the_text)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(7.7705));
+    Ok(())
+}
+
+#[test]
+fn a_last_stop_too_far_before_the_text_to_count_from_keeps_the_stops_of_the_interval()
+-> Result<(), Box<dyn std::error::Error>> {
+    let stop = natural_stops(&[-1e308]);
+    let style = ParagraphStyle {
+        tab_stops: &stop,
+        default_tab_interval: 0.5,
+        ..ParagraphStyle::default()
+    };
+    let text = "x\tx";
+    let fonts = [thousandths(15.0)?];
+    let lines = placements_in(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.0));
+    let whole_points = ParagraphStyle {
+        default_tab_interval: 1.0,
+        ..style
+    };
+    let lines = placements_in(text, &one_run(text), &fonts, &whole_points)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.0));
+    let indented = ParagraphStyle {
+        first_line_head_indent: 0.25,
+        head_indent: 0.25,
+        ..style
+    };
+    let lines = placements_in(text, &one_run(text), &fonts, &indented)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(8.5));
+    let text = "ab\tc";
+    let pulled_back = [TestFont::new(&[("a", 500), ("b", 500), ("c", 500)])
+        .table(*b"GPOS", kerning(1, 2, -1300))
+        .instance()?];
+    let lines = placements_in(text, &one_run(text), &pulled_back, &style)?;
+    assert_eq!(lines[0].1.last().map(|&(_, x)| x), Some(-2.5));
+    Ok(())
+}
+
+#[test]
+fn a_right_to_left_box_is_as_wide_as_its_right_edge_less_its_left_edge()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [thousandths(15.0)?];
+    let style = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        first_line_head_indent: 2.1,
+        head_indent: 2.1,
+        tail_indent: -72.361,
+        ..width(90.0)
+    };
+    let text = "xx";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    assert_eq!(line_ranges(&groups), [(0, 2)]);
+    let no_room = ParagraphStyle {
+        first_line_head_indent: 10.2,
+        head_indent: 10.2,
+        tail_indent: -89.8,
+        width: 100.0,
+        ..style
+    };
+    let groups = laid_out(text, &one_run(text), &fonts, &no_room)?;
+    assert_eq!(line_ranges(&groups), [(0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn a_width_past_the_range_of_f32_lays_out_as_an_infinite_width()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let text = "\u{5D0}\u{5D1}";
+    assert_eq!(
+        laid_out(text, &one_run(text), &fonts, &width(f64::MAX))?,
+        laid_out(text, &one_run(text), &fonts, &width(f64::INFINITY))?
+    );
     Ok(())
 }
 
@@ -4963,7 +5078,7 @@ fn a_tab_that_starts_a_line_without_a_stop_past_it_stays_on_that_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
     let text = "a\tb\tc";
-    for width in [f32::INFINITY, 100.0] {
+    for width in [f64::INFINITY, 100.0] {
         let style = ParagraphStyle {
             tab_stops: &[],
             ..self::width(width)
@@ -5164,7 +5279,7 @@ fn a_line_breaks_before_a_tab_only_when_its_stop_does_not_fit_and_after_it_as_ua
     let marked = format!("\u{5D0}\t\u{200F}{}", "\u{5D1}".repeat(6));
     assert_eq!(ranges(&marked, &right_to_left)?, [(0, 3), (3, 6)]);
     let fonts = [TestFont::new(&[("abcdefgh.)50\u{2060}", 600)]).instance()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -5289,11 +5404,11 @@ fn tabs_at_the_end_of_a_line_hang_only_between_line_ends() -> Result<(), Box<dyn
 fn a_right_to_left_line_places_its_last_tab_with_the_text_that_follows_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
-    let right_to_left = |width: f32| ParagraphStyle {
+    let right_to_left = |width: f64| ParagraphStyle {
         direction: Some(WritingDirection::RightToLeft),
         ..self::width(width)
     };
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &right_to_left(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -5545,7 +5660,7 @@ fn a_line_that_fits_by_its_own_glyphs_measures_its_tabs_with_them()
     ])
     .table(*b"GSUB", ligature(2, 2, 4))
     .instance()?];
-    let ranges = |text: &str, width: f32| {
+    let ranges = |text: &str, width: f64| {
         laid_out(text, &one_run(text), &fonts, &self::width(width))
             .map(|groups| line_ranges(&groups))
     };
@@ -6383,7 +6498,7 @@ fn lines_stacked_past_the_largest_finite_position_cannot_be_laid_out()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "\n".repeat(10);
     let style = ParagraphStyle {
-        minimum_line_height: f32::MAX / 10.0,
+        minimum_line_height: f64::from(f32::MAX) / 10.0,
         ..ParagraphStyle::default()
     };
     let stacked = laid_out(&text, &one_run(&text), &[latin_and_hebrew()?], &style);
@@ -6763,7 +6878,26 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
         .flat_map(|group| &group.lines)
         .map(|line| line.baseline)
         .collect();
-    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.600_002]);
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.6]);
+    Ok(())
+}
+
+#[test]
+fn rounding_grows_no_line_by_a_point_more_where_its_ink_meets_the_ink_before_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).ink(1, -220, 1400).instance()?];
+    let style = ParagraphStyle {
+        line_spacing: 2.2,
+        ..ParagraphStyle::default()
+    };
+    let text = "a\na\na\na";
+    let groups = laid_out(text, &one_run(text), &fonts, &style)?;
+    let baselines: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .map(|line| line.baseline)
+        .collect();
+    assert_eq!(baselines, [8.0, 24.2, 40.4, 56.6]);
     Ok(())
 }
 
@@ -8162,7 +8296,7 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
     let text = format!("א{}\u{2066}x+y\u{2069}", "\u{2067}".repeat(62));
     let start = u32::try_from(text.len() - 9)?;
     let formulas = [inline_formula(start..start + 9, &layout, &glyph_fonts)];
-    for width in [f32::INFINITY, 10.0] {
+    for width in [f64::INFINITY, 10.0] {
         let mut groups = Vec::new();
         Typesetter::new().lay_out(
             &text,
