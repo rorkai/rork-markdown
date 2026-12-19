@@ -768,6 +768,31 @@ func paragraphThatBecomesAHeadingKeepsItsPaddingUntilItsTextChanges() async thro
 }
 
 @MainActor
+@Test("A code block that becomes a paragraph keeps its code on its card until its text changes")
+func codeBlockThatBecomesAParagraphKeepsItsCodeOnItsCard() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let code = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: ["let x = 1"]),
+    ])
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .paragraph([.text("let x = 1")]),
+    ])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(code, jobs: jobs)
+    await reply.laidOut()
+    jobs.isHolding = true
+    var changes = PatchChanges()
+    changes.changedBlocks[2] = 0
+    reply.apply(changes, blocks: paragraph.blocks, source: paragraph.source, plainTextFrom: nil)
+    let card = try #require(reply.codeBlocks(in: whole).first)
+
+    #expect(reply.allUnits().last?.codeBlock == card.id)
+}
+
+@MainActor
 @Test("A code block with an estimated height keeps its card in place when the style changes")
 func estimatedCodeCardStaysInPlaceWhenTheStyleChanges() async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)

@@ -645,15 +645,17 @@ package final class ReplyLayout {
         var offset: CGFloat = 0
     }
 
-    /// The kind of a block's root and the level of a heading, which decide the block's padding
-    /// and background.
+    /// The kind of a block's root, the level of a heading and the language of a code block, which
+    /// decide the block's padding, background and code card.
     private struct BlockKind: Equatable, Sendable {
         let root: RecordKind?
         let headingLevel: Int?
+        let codeLanguage: String?
 
         init(_ plan: LayoutUnits) {
             root = plan.rootKind
             headingLevel = plan.headingLevel
+            codeLanguage = plan.codeLanguage
         }
     }
 
@@ -1212,7 +1214,7 @@ package final class ReplyLayout {
                             height: padding.top + entry.height + padding.bottom
                         ),
                         contentWidth: max(width, entry.contentWidth),
-                        language: entry.plan.codeLanguage,
+                        language: placedKind(of: entry).codeLanguage,
                         style: placedStyle(of: entry).style
                     )
                 )
@@ -1511,8 +1513,9 @@ package final class ReplyLayout {
             layout: unit.layout,
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
-            isHeading: entry.plan.rootKind == .heading,
-            codeBlock: entry.codeBlock
+            isHeading: placedKind(of: entry).root == .heading,
+            codeBlock: placedKind(of: entry).root == .code && !entry.key.isPlainText
+                ? entry.key.id : nil
         )
     }
 
@@ -1789,8 +1792,13 @@ package final class ReplyLayout {
 
     /// Moves a block to follow the block above it in the style and kind of its layout.
     private func place(at index: Int) {
-        entries[index].placedStyle = styleReference(of: entries[index])
-        entries[index].placedKind = kind(of: entries[index])
+        place(at: index, in: styleReference(of: entries[index]), as: kind(of: entries[index]))
+    }
+
+    /// Moves a block to follow the block above it in a style and as a kind of block.
+    private func place(at index: Int, in style: StyleReference, as kind: BlockKind) {
+        entries[index].placedStyle = style
+        entries[index].placedKind = kind
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
             if top > 0 {
@@ -2010,65 +2018,32 @@ package final class ReplyLayout {
         let deadline =
             isFirstScreen && !arrivedWithEstimates
             ? firstLayoutDeadline(from: clock.now) : clock.now
-        var outOfPlace: Int? = isFirstScreen ? 0 : nil
-        var changesLayout = isFirstScreen
-        var area = visible
-        while let firstChange = layoutVisibleBlocks(in: area, placingFrom: outOfPlace) {
-            changesLayout = true
-            restack(from: min(outOfPlace ?? firstChange, firstChange))
-            outOfPlace = nil
-            let shift = anchorShift(since: anchorLocation)
-            area = (visible.lowerBound + shift)..<(visible.upperBound + shift)
-        }
-        var index = 0
-        while index < entries.count, clock.now < deadline {
-            if pending[entries[index].key] != nil,
-                layoutNow(at: index, while: { _ in clock.now < deadline })
-            {
-                outOfPlace = min(outOfPlace ?? index, index)
-                changesLayout = true
+        var firstChange: Int? = isFirstScreen ? 0 : nil
+        var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
+        while index < entries.count {
+            if let firstChange, firstChange < index {
+                place(at: index)
+            }
+            guard entries[index].top < visible.upperBound else {
+                break
+            }
+            if layoutVisibleUnits(at: index, in: visible) {
+                firstChange = firstChange ?? index
             }
             index += 1
         }
-        if let outOfPlace {
-            restack(from: outOfPlace)
+        index = 0
+        while index < entries.count, clock.now < deadline {
+            if pending[entries[index].key] != nil {
+                layoutNow(at: index) { _ in clock.now < deadline }
+            }
+            index += 1
         }
-        if changesLayout {
+        if let firstChange {
+            restack(from: firstChange)
             report(anchorLocation)
         }
         startJob()
-    }
-
-    /// Lays out the units of the blocks that an area shows with estimated heights.
-    ///
-    /// A block that gets units in a new style or as a new kind of block can move the blocks
-    /// below it, and the text at the anchor with them. The caller therefore places the blocks
-    /// again and calls this for the area that then shows, until no block gets new units.
-    ///
-    /// - Parameters:
-    ///   - area: The area, in points from the top of the reply.
-    ///   - outOfPlace: The first block whose place is out of date, or `nil` if every block is in
-    ///     place. Each block after it is placed again before the method checks it.
-    /// - Returns: The first block that got new units, or `nil` if none did.
-    private func layoutVisibleBlocks(in area: Range<CGFloat>, placingFrom outOfPlace: Int?) -> Int?
-    {
-        var outOfPlace = outOfPlace
-        var firstChange: Int?
-        var index = entries.partitioningIndex { $0.top + $0.height > area.lowerBound }
-        while index < entries.count {
-            if let outOfPlace, outOfPlace < index {
-                place(at: index)
-            }
-            guard entries[index].top < area.upperBound else {
-                break
-            }
-            if layoutVisibleUnits(at: index, in: area) {
-                firstChange = firstChange ?? index
-                outOfPlace = outOfPlace ?? index
-            }
-            index += 1
-        }
-        return firstChange
     }
 
     /// Starts a job that lays out the blocks from a screen above the visible area to a screen
@@ -2187,8 +2162,10 @@ package final class ReplyLayout {
     /// Lays out the units of a block that the visible area shows with estimated heights, from where
     /// the visible area starts to where it ends.
     ///
-    /// The new units take the places that their units have now, so the visible text does not move.
-    /// If the visible area starts in units that are laid out, the new units follow them. Otherwise
+    /// The block first moves to the place that the latest style and the kind of its latest
+    /// revision give it, because its new units take both. If nothing gets laid out, it moves back.
+    /// Inside the block, the new units take the places that their estimated units have now. If
+    /// the visible area starts in units that are laid out, the new units follow them. Otherwise
     /// they replace the block's units, and the part of the block above them keeps its height as an
     /// estimate, so a block that the visible area meets deep inside does not lay out everything
     /// above on the main actor. The next job lays out the whole block.
@@ -2203,6 +2180,13 @@ package final class ReplyLayout {
             entries[index].laidOutRevision == nil || showsEstimate(entries[index], in: visible)
         else {
             return false
+        }
+        var hasNewUnits = false
+        place(at: index, in: styleReference, as: BlockKind(entries[index].plan))
+        defer {
+            if !hasNewUnits {
+                place(at: index)
+            }
         }
         let key = entries[index].key
         let plan = entries[index].plan
@@ -2236,6 +2220,7 @@ package final class ReplyLayout {
             pending[key] = 0
             return false
         }
+        hasNewUnits = true
         guard startUnit > 0 || entries[index].laidOutRevision != nil else {
             Self.release(install(consume result, at: index))
             return true
@@ -2316,12 +2301,9 @@ package final class ReplyLayout {
 
     /// Lays out a block that has no units yet, one unit after another while `shouldContinue`
     /// returns `true` for the bottom of the units so far.
-    ///
-    /// - Returns: Whether the block got units.
-    private func layoutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) -> Bool
-    {
+    private func layoutNow(at index: Int, while shouldContinue: (_ bottom: CGFloat) -> Bool) {
         guard entries[index].laidOutRevision == nil, !entries[index].isCustom else {
-            return false
+            return
         }
         let result = Self.layout(
             work(at: index, fromUnit: 0),
@@ -2331,11 +2313,10 @@ package final class ReplyLayout {
             while: shouldContinue
         )
         guard !result.units.isEmpty else {
-            return false
+            return
         }
         pending[entries[index].key] = nil
         Self.release(install(consume result, at: index))
-        return true
     }
 
     private func estimateHeight(of plan: LayoutUnits, units: Range<Int>) -> CGFloat {
@@ -2789,43 +2770,37 @@ package final class ReplyLayout {
     }
 
     private func report(_ location: AnchorLocation?) {
-        let shift = anchorShift(since: location)
+        var shift: CGFloat = 0
+        switch location {
+        case nil:
+            break
+        case let .below(oldHeight):
+            shift = height - oldHeight
+        case let .aboveText(y, key, version, distanceBelowPadding):
+            guard let index = positions[key], entries[index].version == version else {
+                break
+            }
+            let entry = entries[index]
+            shift = entry.top - padding(of: entry).top + distanceBelowPadding - y
+        case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock):
+            guard let index = positions[key], entries[index].version == version else {
+                break
+            }
+            let entry = entries[index]
+            if let unit, entry.units.indices.contains(unit - entry.firstUnitIndex) {
+                let placed = entry.units[unit - entry.firstUnitIndex]
+                shift =
+                    entry.top + placed.offset + min(distanceBelowUnit, placed.layout.height) - y
+            } else {
+                shift = entry.top + min(distanceBelowBlock, entry.height) - y
+            }
+        }
         anchor += shift
         if location?.isInText == true {
             stripOrigin += shift
         }
         notifyChange(shift)
         reportHeightChange()
-    }
-
-    /// Returns the distance in points that the text at the anchor moved since the reply located
-    /// it.
-    ///
-    /// - Parameter location: Where the anchor was, or `nil` if the reply has no anchor.
-    /// - Returns: The distance, positive if the text moved down.
-    private func anchorShift(since location: AnchorLocation?) -> CGFloat {
-        switch location {
-        case nil:
-            return 0
-        case let .below(oldHeight):
-            return height - oldHeight
-        case let .aboveText(y, key, version, distanceBelowPadding):
-            guard let index = positions[key], entries[index].version == version else {
-                return 0
-            }
-            let entry = entries[index]
-            return entry.top - padding(of: entry).top + distanceBelowPadding - y
-        case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock):
-            guard let index = positions[key], entries[index].version == version else {
-                return 0
-            }
-            let entry = entries[index]
-            if let unit, entry.units.indices.contains(unit - entry.firstUnitIndex) {
-                let placed = entry.units[unit - entry.firstUnitIndex]
-                return entry.top + placed.offset + min(distanceBelowUnit, placed.layout.height) - y
-            }
-            return entry.top + min(distanceBelowBlock, entry.height) - y
-        }
     }
 
     /// Calls ``onHeightChange`` if ``shownHeight`` differs from the height it last reported.
