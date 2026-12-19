@@ -486,11 +486,10 @@ impl std::error::Error for Error {}
 /// an order that the font chose for a left-to-right script. HarfRust sorts the marks by combining
 /// class, and it reverses the glyphs of a right-to-left script unless the range holds a digit or a
 /// regional indicator and no letter, so the layout puts them back in the text's order before it
-/// moves the mark. U+0300,
-/// U+06DB and U+0300 thus make a cluster 12.6 points wide in Arial Unicode MS whether or not a
-/// digit follows them, so they make a line 12.6 points wide alone and one 22.06 points wide before
-/// the digit 1. U+0340, U+0326 and `a` make a line 23.66 points wide in Georgia, which gives the
-/// glyph of U+0326 an advance (macOS 27.0.1, 2026-12-18).
+/// moves the mark. U+0300, U+06DB and U+0300 thus make a cluster 12.6 points wide in Arial Unicode
+/// MS whether or not a digit follows them, so they make a line 12.6 points wide alone and one 22.06
+/// points wide before the digit 1. U+0340, U+0326 and `a` make a line 23.66 points wide in Georgia,
+/// which gives the glyph of U+0326 an advance (macOS 27.0.1, 2026-12-18).
 ///
 /// The marks of a script that runs left to right keep the order of shaping, though, when every
 /// later mark in the cluster up to the first spacing mark is one that Core Text stacks and the font
@@ -568,10 +567,11 @@ impl std::error::Error for Error {}
 /// before U+200C, which Core Text leaves in place. When shaping decomposes the mark, as it does
 /// U+0340 before another mark, the cluster moves until the decomposed glyph's ink starts at the
 /// pen, and the advance grows by the ink of the glyph that the font maps the mark to, which Core
-/// Text draws. Core Text draws the decomposition instead when the mark is a nonspacing mark that
-/// the font does not map or of the Tibetan script, or when it is nonspacing and that glyph has an
-/// advance in a font with a `morx` table, as Kailasa's glyph for U+0F75 has, and the advance then
-/// grows by the ink of the first glyph of the decomposition. For a mark of the Tibetan script, it
+/// Text draws. Core Text draws the decomposition instead for some nonspacing marks, and the advance
+/// then grows by the ink of the first glyph of the decomposition. It does so when the font does not
+/// map the mark, and when the font maps it to a glyph other than the decomposition's first and
+/// either the mark is of the Tibetan script or that glyph has an advance in a font with a `morx`
+/// table, as Kailasa's glyph for U+0F75 has. For a mark of the Tibetan script, it
 /// measures that ink without the slant of the font's matrix, so U+0F75, U+0F87 and U+0F40 make a
 /// line 31.21 points wide in Kokonor slanted by a `c` of 0.25, as they do upright. The ink of any
 /// other mark slants, so U+034F, U+0340 and `a` make a line 16.26 points wide in Times slanted by a
@@ -643,7 +643,11 @@ impl std::error::Error for Error {}
 /// its cluster are also [unsafe to break](ShapedGlyph::unsafe_to_break), because a line that ends
 /// before that character keeps the mark in place. When it stays in place, so are the glyphs right
 /// after a soft hyphen at or before that character, because a line that ends at the soft hyphen can
-/// draw a hyphen, which moves the mark. When a mark follows a character inside `range` that ends a
+/// draw a hyphen, which moves the mark. When a mark that moves starts a left-to-right range of a
+/// script that runs right to left, the glyphs after its cluster up to and including the first
+/// letter after a digit or regional indicator, or that digit or indicator when no letter follows,
+/// are unsafe to break and to concatenate, because a line that ends before that character shapes
+/// the cluster in the other direction. When a mark follows a character inside `range` that ends a
 /// line, after at most 255 characters that shaping hides, the glyphs whose clusters start from
 /// that line's start up to and including the mark's cluster are also [unsafe to
 /// break](ShapedGlyph::unsafe_to_break), because shaping from that line's start would move the
@@ -1377,14 +1381,15 @@ fn mark_deciding_glyphs(
 }
 
 /// Marks the glyphs of `glyphs` after the cluster that starts at `cluster_start` as unsafe to break
-/// up to and including the character of `shaped` that decides whether [`shapes_right_to_left`]
-/// holds for a line of `script` in `direction` that ends before it. `shaped` is the range's text
-/// from byte `base` of the paragraph's text on. That decision depends on a later character only in
-/// a left-to-right range of a script that runs right to left, where a decimal digit or a regional
-/// indicator with no letter before it makes shaping run left to right until a letter follows. The
-/// character that decides is then the first letter after it, or the digit or indicator itself when
-/// no letter follows. A line that ends before that character shapes the mark's cluster the other
-/// way, which can change whether the font reorders the cluster and so whether its mark moves.
+/// and to concatenate up to and including the character of `shaped` that decides whether
+/// [`shapes_right_to_left`] holds for a line of `script` in `direction` that ends before it.
+/// `shaped` is the range's text from byte `base` of the paragraph's text on. That decision depends
+/// on a later character only in a left-to-right range of a script that runs right to left, where a
+/// decimal digit or a regional indicator with no letter before it makes shaping run left to right
+/// until a letter follows. The character that decides is then the first letter after it, or the
+/// digit or indicator itself when no letter follows. A line that ends before that character shapes
+/// the mark's cluster the other way, which can change whether the font reorders the cluster and so
+/// whether its mark moves.
 fn mark_direction_deciding_glyphs(
     glyphs: &mut [ShapedGlyph],
     shaped: &str,
@@ -1416,6 +1421,7 @@ fn mark_direction_deciding_glyphs(
         let cluster = usize::try_from(glyph.cluster).unwrap_or(usize::MAX);
         if glyph.cluster > cluster_start && cluster <= decided_by {
             glyph.unsafe_to_break = true;
+            glyph.unsafe_to_concat = true;
         }
     }
 }
@@ -1881,8 +1887,8 @@ fn place_leading_mark(
     .then(|| drop_decomposed_advances(cluster, &nominal, hidden, reversed))
     .flatten();
     let measured = overhang(instance, ink, slant);
-    let (after, held) = if measured.is_some() {
-        let stacked = stacked_glyphs(
+    let stacked = measured.map(|_| {
+        stacked_glyphs(
             &instance.font,
             cluster,
             source,
@@ -1890,12 +1896,12 @@ fn place_leading_mark(
             hidden,
             index,
             reversed,
-        );
+        )
+    });
+    let (after, held) = stacked.as_ref().map_or((0.0, None), |stacked| {
         let placeholder = instance.font.glyph(' ');
-        stack_later_glyphs(cluster, &stacked, index, (decomposed_end, placeholder))
-    } else {
-        (0.0, None)
-    };
+        stack_later_glyphs(cluster, stacked, index, (decomposed_end, placeholder))
+    });
     let pen: f64 = cluster[..index].iter().map(|glyph| glyph.x_advance).sum();
     if let Some(drawn) = overhang(instance, id, slant) {
         let shift = narrow((f64::from(drawn) - pen - f64::from(cluster[index].x_offset)).max(0.0));
@@ -1904,9 +1910,35 @@ fn place_leading_mark(
             glyph.x_offset += shift;
         }
     }
-    if let Some(measured) = measured {
-        widen(cluster, (f64::from(measured) - pen, after), held);
+    if let (Some(measured), Some(stacked)) = (measured, stacked) {
+        let preceding = preceding_advance(cluster, index, (&nominal, hidden), &stacked);
+        widen(cluster, (f64::from(measured) - preceding, after), held);
     }
+}
+
+/// Returns the advances of the glyphs of `cluster` before the mark's glyph at `index` that count
+/// against the mark's reach. Those are the glyphs of the first `hidden` characters, which come
+/// before the mark, and the glyphs that stack, as `stacked` tells. A glyph that [`nominal_glyphs`],
+/// in `nominal`, gives only characters after the mark and that does not stack keeps its advance on
+/// top of the reach, as it does after the mark. Shaping sorts such a glyph before the mark by
+/// combining class in a right-to-left range, which stays in the order of shaping, so U+202B,
+/// U+0340, U+0326, `a` and U+202C make a line 26.85 points wide in Georgia at 17 points under a
+/// font matrix whose `c` is -0.25, as in Core Text and as without the embedding (macOS 27.0.1,
+/// 2026-12-19).
+fn preceding_advance(
+    cluster: &[ShapedGlyph],
+    index: usize,
+    (nominal, hidden): (&[Vec<u16>], usize),
+    stacked: &[bool],
+) -> f64 {
+    let own: HashSet<u16> = nominal[..=hidden].iter().flatten().copied().collect();
+    let later: HashSet<u16> = nominal[hidden + 1..].iter().flatten().copied().collect();
+    cluster[..index]
+        .iter()
+        .zip(stacked)
+        .filter(|&(glyph, &stacks)| stacks || own.contains(&glyph.id) || !later.contains(&glyph.id))
+        .map(|(glyph, _)| glyph.x_advance)
+        .sum()
 }
 
 /// Takes the advances off the glyphs of `cluster` after the moved mark's glyph at `index` that
@@ -2221,11 +2253,11 @@ fn canonical_parts(character: char) -> Vec<char> {
 /// first `hidden` characters, which shaping hides. Sorting by combining class never moves a mark
 /// past such a character, so only the font can have done it.
 ///
-/// A character after the mark went before it when the first glyph that [`nominal_glyphs`] gives
-/// it, in `nominal`, is among `earlier`. The mark went before one of the first `hidden` characters
-/// when `later` holds more of their glyphs than the text has characters after the mark that shaping
-/// hides. Their glyphs are `placeholder`, which shaping draws for such a character, and those that
-/// `nominal` gives them.
+/// A character after the mark went before it when the first glyph that [`nominal_glyphs`] gives it,
+/// in `nominal`, is among `earlier`. The mark went before one of the first `hidden` characters,
+/// when there are any, when `later` holds more of their glyphs than the text has characters after
+/// the mark that shaping hides. Their glyphs are `placeholder`, which shaping draws for such a
+/// character, and those that `nominal` gives them.
 fn reordered_by_font(
     (earlier, later): (&[u16], &[u16]),
     source: &str,
@@ -2252,13 +2284,15 @@ fn reordered_by_font(
         .filter(|&(character, _)| leading_class(character) == CanonicalCombiningClass::NotReordered)
         .filter_map(|(_, glyphs)| glyphs.first())
         .any(|glyph| earlier.contains(glyph) && !own.contains(glyph))
-        || later.iter().filter(|glyph| skipped.contains(glyph)).count() > hidden_after
+        || hidden > 0 && later.iter().filter(|glyph| skipped.contains(glyph)).count() > hidden_after
 }
 
 /// Returns whether Core Text draws `decomposed`, the glyphs that shaping gives `mark` after it
 /// decomposes the mark, with their advances, rather than the glyph that the font maps the mark to.
-/// It does so for a nonspacing mark that the font does not map, for one of the Tibetan script, and
-/// for any other nonspacing mark whose own glyph has an advance in a font with a `morx` table.
+/// It does so only for a nonspacing mark. Of those, it does so for one that the font does not map,
+/// and for one that the font maps to a glyph other than the first of `decomposed` when the mark is
+/// of the Tibetan script or when that glyph of the mark's own has an advance in a font with a
+/// `morx` table.
 /// Kailasa's `morx` table splits its glyph for U+0F75 into the glyphs of U+0F71 and U+0F74, which
 /// Core Text draws with their advances, so U+0F75, U+0F87 and U+0F40 make a line 27.42 points wide
 /// at 17 points. Arial Unicode MS has no `morx` table, and Core Text draws those glyphs with their
@@ -2429,10 +2463,15 @@ fn first_free(next: &mut [usize], from: usize) -> usize {
 /// raises the second acute, and Core Text draws the first acute in the text unraised and the
 /// second raised (2026-12-19).
 ///
-/// When the glyphs in the order of shaping are those of `nominal` one for one, apart from those of
+/// While the glyphs in the order of shaping are those of `nominal` one for one, apart from those of
 /// the characters of `source`, the cluster's text, that [`shaping_hides`] and from `placeholder`,
-/// which shaping draws for such a character, shaping moved none of them. Each glyph's place is then
-/// its own in that order, whatever its offset, and `placeholder` belongs to no character.
+/// which shaping draws for such a character, shaping moved none of them. Each of those glyphs keeps
+/// its own place in that order, whatever its offset, and only the glyphs after them go to
+/// characters as above. Sorting by combining class keeps the copies of one character in the text's
+/// order and moves a character only toward the start, so the glyphs before the first one it moved
+/// are those of the text. The four acutes of U+0301 four times, U+034F, U+0302, U+0327 and `a`
+/// thus keep their places, though shaping sorts the marks after U+034F. `placeholder` belongs to
+/// no character.
 fn text_ranks(
     cluster: &[ShapedGlyph],
     (source, nominal): (&str, &[Vec<u16>]),
@@ -2455,15 +2494,17 @@ fn text_ranks(
         .copied()
         .filter(|&position| Some(cluster[position].id) != placeholder)
         .collect();
-    if drawn.len() == kept.len()
-        && drawn
-            .iter()
-            .zip(&kept)
-            .all(|(&position, &rank)| cluster[position].id == glyphs[rank])
-    {
-        for (&position, &rank) in drawn.iter().zip(&kept) {
-            ranks[position] = Some(rank);
-        }
+    let prefix = drawn
+        .iter()
+        .zip(&kept)
+        .take_while(|&(&position, &rank)| cluster[position].id == glyphs[rank])
+        .count();
+    let mut ranked = vec![false; glyphs.len()];
+    for (&position, &rank) in drawn[..prefix].iter().zip(&kept) {
+        ranks[position] = Some(rank);
+        ranked[rank] = true;
+    }
+    if prefix == drawn.len() && prefix == kept.len() {
         return ranks;
     }
     let offsets = |glyph: &ShapedGlyph| (glyph.x_offset.to_bits(), glyph.y_offset.to_bits());
@@ -2477,6 +2518,9 @@ fn text_ranks(
     let mut copies: HashMap<u16, VecDeque<usize>> = HashMap::new();
     let mut following: HashMap<(u16, u16), VecDeque<usize>> = HashMap::new();
     for (step, &position) in order.iter().enumerate() {
+        if ranks[position].is_some() {
+            continue;
+        }
         let id = cluster[position].id;
         copies.entry(id).or_default().push_back(position);
         if let Some(&before) = step.checked_sub(1).and_then(|step| order.get(step))
@@ -2489,8 +2533,10 @@ fn text_ranks(
                 .push_back(position);
         }
     }
-    let mut ranked = vec![false; glyphs.len()];
     for rank in 1..glyphs.len() {
+        if ranked[rank] {
+            continue;
+        }
         if let Some(position) = following
             .get_mut(&(glyphs[rank], glyphs[rank - 1]))
             .and_then(VecDeque::pop_front)
@@ -2533,7 +2579,10 @@ fn shaping_positions(count: usize, reversed: bool) -> impl Iterator<Item = usize
 /// characters [`nominal_glyphs`] maps to `nominal`, and the mark comes after its first `hidden`
 /// characters. `reversed` says that the cluster's glyphs are in the reverse of the text's order.
 /// No glyph counts when the cluster holds fewer copies of a glyph than the characters need and the
-/// glyph counts for one of them but not for another.
+/// glyph counts for one of them but not for another. A glyph that belongs to no character, as one
+/// that the font's substitutions put in place of a character's glyph or added, counts when every
+/// glyph that the characters need and the cluster lacks would count, unless it comes in the order
+/// of shaping after a glyph of a spacing mark or of a character after one.
 fn stacked_glyphs(
     font: &Font,
     cluster: &[ShapedGlyph],
@@ -2543,13 +2592,16 @@ fn stacked_glyphs(
     index: usize,
     reversed: bool,
 ) -> Vec<bool> {
-    let mut later: HashMap<u16, VecDeque<bool>> = HashMap::new();
+    let mut later: HashMap<u16, VecDeque<(bool, bool)>> = HashMap::new();
     let one_glyph = source
         .chars()
         .nth(hidden)
         .is_none_or(|mark| !draws_decomposition(font, mark, &nominal[hidden]));
     for &glyph in nominal[hidden].iter().skip(1) {
-        later.entry(glyph).or_default().push_back(one_glyph);
+        later
+            .entry(glyph)
+            .or_default()
+            .push_back((one_glyph, false));
     }
     let mut after_spacing = false;
     for (character, glyphs) in source.chars().zip(nominal).skip(hidden + 1) {
@@ -2563,7 +2615,10 @@ fn stacked_glyphs(
             && is_stacked(character)
             && !drawn_as_base(font, character, glyphs);
         for &glyph in glyphs {
-            later.entry(glyph).or_default().push_back(counts);
+            later
+                .entry(glyph)
+                .or_default()
+                .push_back((counts, after_spacing || spacing));
         }
         after_spacing |= spacing;
     }
@@ -2575,7 +2630,9 @@ fn stacked_glyphs(
     }
     if later.iter().any(|(glyph, entries)| {
         held.get(glyph).copied().unwrap_or_default() < entries.len()
-            && entries.iter().any(|counts| Some(counts) != entries.front())
+            && entries
+                .iter()
+                .any(|entry| Some(entry.0) != entries.front().map(|front| front.0))
     }) {
         return vec![false; cluster.len()];
     }
@@ -2586,16 +2643,22 @@ fn stacked_glyphs(
         positions.reverse();
     }
     let mut counted = vec![None; cluster.len()];
+    let mut beyond = vec![false; cluster.len()];
+    let mut spacing_passed = false;
     for position in positions {
-        counted[position] = later
+        let entry = later
             .get_mut(&cluster[position].id)
             .and_then(VecDeque::pop_front);
+        spacing_passed |= entry.is_some_and(|(_, spacing)| spacing);
+        beyond[position] = spacing_passed;
+        counted[position] = entry.map(|(counts, _)| counts);
     }
-    let replaced = later.values().flatten().any(|&counts| counts)
-        && later.values().flatten().all(|&counts| counts);
+    let replaced = later.values().flatten().any(|&(counts, _)| counts)
+        && later.values().flatten().all(|&(counts, _)| counts);
     counted
         .into_iter()
-        .map(|counts| counts.unwrap_or(replaced))
+        .zip(beyond)
+        .map(|(counts, beyond)| counts.unwrap_or(replaced && !beyond))
         .collect()
 }
 

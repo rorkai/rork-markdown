@@ -751,6 +751,36 @@ fn a_mark_after_hidden_characters_at_a_line_start_stays_unsafe_wherever_the_rang
 }
 
 #[test]
+fn a_digit_that_decides_the_direction_of_a_leading_mark_is_unsafe_to_break_and_to_concatenate() {
+    let instance = FontInstance::with_point_size(
+        font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[(0x07A6, 1), (0x07A7, 2), (u32::from('1'), 3)]),
+            )]),
+            Vec::new(),
+        )
+        .expect("the font has a character map"),
+        10.0,
+    );
+    let mut glyphs = Vec::new();
+    shape(
+        &instance,
+        "\u{7A6}\u{7A7}1",
+        0..5,
+        &properties(WritingDirection::LeftToRight, *b"Thaa"),
+        &mut glyphs,
+    )
+    .expect("the text shapes");
+    let digit: Vec<(bool, bool)> = glyphs
+        .iter()
+        .filter(|glyph| glyph.cluster == 4)
+        .map(|glyph| (glyph.unsafe_to_break, glyph.unsafe_to_concat))
+        .collect();
+    assert_eq!(digit, [(true, true)]);
+}
+
+#[test]
 fn a_right_to_left_mark_that_starts_a_line_is_unsafe_to_concatenate_up_to_visible_text() {
     let instance = marks().expect("the font has a character map");
     let flags = |text: &str| {

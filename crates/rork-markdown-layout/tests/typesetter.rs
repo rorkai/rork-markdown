@@ -2088,6 +2088,34 @@ fn a_mark_that_starts_text_that_starts_no_line_stays_where_the_font_puts_it()
 }
 
 #[test]
+fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it_with_the_space_glyph()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = bytes(&[
+        &2_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &coverage(2),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 0),
+        ("a", 500),
+        ("\u{200D}", 0),
+        (" ", 100),
+    ])
+    .outline(1, (-300, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 1, &substitution))
+    .table(*b"GDEF", base_glyph(5))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}a", &fonts)?,
+        [(8.0, vec![(1, 3.0), (5, 3.0), (3, 3.0)])]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_leading_mark_moves_when_the_font_replaces_a_mark_after_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let substitution = bytes(&[
@@ -3112,6 +3140,13 @@ fn a_leading_cluster_of_a_left_to_right_script_goes_back_in_the_text_order()
         placements("\u{34F}\u{340}\u{326}a", &latin)?,
         [(10.0, vec![(5, 0.0), (2, 0.0), (3, 3.0), (4, 5.0)])]
     );
+    assert_eq!(
+        placements("\u{202B}\u{340}\u{326}a\u{202C}", &latin)?,
+        [(
+            10.0,
+            vec![(5, 0.0), (4, 0.0), (3, 5.0), (2, 7.0), (5, 10.0)]
+        )]
+    );
     let morx = [TestFont::new(&[
         ("\u{340}", 0),
         ("\u{300}", 200),
@@ -3194,10 +3229,16 @@ fn a_copy_of_a_glyph_that_the_font_attached_stays_after_the_glyph_it_follows()
             vec![(1, 0.0), (1, 5.0), (1, 6.0), (1, 11.0), (2, 12.0)]
         )]
     );
-    let spaced = [TestFont::new(&[("\u{301}", 300), ("a", 500), (" ", 250)])
-        .table(*b"GDEF", base_glyph(1))
-        .table(*b"GPOS", placing_second(1, 1, 200))
-        .instance()?];
+    let spaced = [TestFont::new(&[
+        ("\u{301}", 300),
+        ("a", 500),
+        (" ", 250),
+        ("\u{302}", 0),
+        ("\u{327}", 0),
+    ])
+    .table(*b"GDEF", base_glyph(1))
+    .table(*b"GPOS", placing_second(1, 1, 200))
+    .instance()?];
     assert_eq!(
         placements("\u{301}\u{301}\u{301}\u{301}\u{34F}a", &spaced)?,
         [(
@@ -3208,6 +3249,25 @@ fn a_copy_of_a_glyph_that_the_font_attached_stays_after_the_glyph_it_follows()
                 (1, 6.0),
                 (1, 11.0),
                 (3, 12.0),
+                (2, 12.0)
+            ]
+        )]
+    );
+    assert_eq!(
+        placements(
+            "\u{301}\u{301}\u{301}\u{301}\u{34F}\u{302}\u{327}a",
+            &spaced
+        )?,
+        [(
+            17.0,
+            vec![
+                (1, 0.0),
+                (1, 5.0),
+                (1, 6.0),
+                (1, 11.0),
+                (3, 12.0),
+                (4, 12.0),
+                (5, 12.0),
                 (2, 12.0)
             ]
         )]
@@ -3474,6 +3534,48 @@ fn a_line_that_ends_before_a_digit_places_its_leading_mark_as_shaping_it_alone_d
     let text = "\u{7A6}\u{7A7}1";
     let lines = placements_in(text, &one_run(text), &fonts, &width(5.0))?;
     assert_eq!(lines[..1], placements("\u{7A6}\u{7A7}", &fonts)?);
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_the_font_adds_after_a_spacing_mark_keeps_its_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = bytes(&[
+        &1_u16.to_be_bytes(),
+        &20_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &10_u16.to_be_bytes(),
+        &14_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+        &5_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &3_u16.to_be_bytes(),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("\u{301}", 0),
+        ("\u{302}", 200),
+        ("\u{F7F}", 300),
+        ("z", 0),
+        ("b", 300),
+        ("a", 500),
+    ])
+    .outline(1, (-400, -100), (500, 700))
+    .table(*b"GSUB", lookups(*b"ccmp", 2, &substitution))
+    .table(*b"GDEF", base_glyph(5))
+    .table(*b"GPOS", kerning(6, 6, -100))
+    .instance()?];
+    assert_eq!(
+        placements("\u{301}\u{302}\u{F7F}a", &fonts)?,
+        [(
+            15.0,
+            vec![(1, 4.0), (4, 4.0), (3, 4.0), (5, 7.0), (6, 10.0)]
+        )]
+    );
     Ok(())
 }
 
