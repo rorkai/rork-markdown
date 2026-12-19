@@ -17,9 +17,6 @@ package final class StripLayer: CALayer {
     /// The distance from the view's top to the strip's top, in points.
     private(set) var top: CGFloat = 0
 
-    /// The IDs of the units that the shown strip draws, which name them across their layouts.
-    private(set) var unitIDs: Set<ReplyUnitID> = []
-
     /// What ``render(in:)`` draws.
     ///
     /// The lock lets ``render(in:)`` read it on the thread that renders the layer tree while the
@@ -80,14 +77,12 @@ package final class StripLayer: CALayer {
     ///   - image: The strip.
     ///   - key: The strip's name in the cache.
     ///   - signature: The units and height that `image` draws.
-    ///   - unitIDs: The IDs of the units that `image` draws.
     ///   - top: The distance from the view's top to the strip's top, in points.
     @MainActor
     func show(
         _ image: StripImage,
         key: StripKey,
         signature: StripSignature,
-        unitIDs: Set<ReplyUnitID>,
         top: CGFloat
     ) {
         if self.image?.serial != image.serial {
@@ -104,7 +99,6 @@ package final class StripLayer: CALayer {
         updateFrame()
         self.key = key
         self.signature = signature
-        self.unitIDs = unitIDs
         drawing.withLock { $0.content = image.content }
     }
 
@@ -154,7 +148,6 @@ package final class StripLayer: CALayer {
         drawing.withLock { $0.content = nil }
         key = nil
         signature = nil
-        unitIDs = []
         contents = nil
         removeFromSuperlayer()
     }

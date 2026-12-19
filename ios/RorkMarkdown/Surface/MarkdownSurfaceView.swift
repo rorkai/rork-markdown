@@ -529,7 +529,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Lays the reply out at the view's width and draws the visible tiles.
     ///
     /// While the view waits for the strips of the reply's latest layout, it keeps every layer
-    /// where it is and only draws the tiles that a scroll brings on screen.
+    /// where it is and only draws the tiles that a scroll brings on screen. A pass that ends the
+    /// wait also makes the scroll that ``performPendingScroll()`` makes before a pass without
+    /// one.
     package override func layoutSubviews() {
         super.layoutSubviews()
         isUpdatingLayers = true
@@ -537,7 +539,8 @@ package final class MarkdownSurfaceView: UIView {
         if setsReplyWidth, let reply, bounds.width > 0, reply.width != bounds.width {
             reply.setWidth(bounds.width)
         }
-        if stripWaitStart == nil {
+        let waitedForStrips = stripWaitStart != nil
+        if !waitedForStrips {
             performPendingScroll()
         }
         layOutVisibleArea()
@@ -547,6 +550,9 @@ package final class MarkdownSurfaceView: UIView {
         } else {
             showsLatestLayoutInNextPass = false
             reply?.releaseHeight(for: self)
+            if waitedForStrips {
+                performPendingScroll()
+            }
             showLatestLayout()
             updateTiles()
             showLatestLayout()
@@ -799,7 +805,7 @@ package final class MarkdownSurfaceView: UIView {
             return .scroll
         }
         let visible = latestVisibleRect(of: reply)
-        guard !showsLiveSwiftUIView(in: visible.union(visibleRect()), of: reply) else {
+        guard !showsLiveSwiftUIView(latestArea: visible, shownArea: visibleRect(), of: reply) else {
             return .ready
         }
         guard !reply.needsLayout(in: max(0, visible.minY)..<max(0, visible.maxY)) else {
@@ -808,20 +814,31 @@ package final class MarkdownSurfaceView: UIView {
         return requestLatestStrips() ? .ready : nil
     }
 
-    /// Returns whether the view shows the SwiftUI view of a streaming block in an area, and the
-    /// block's code changed since the view measured it.
-    ///
-    /// A block counts if the latest layout places it in the area, or if the view shows it there
-    /// at the place of the shown layout.
+    /// Returns whether the view shows the SwiftUI view of a streaming block near the visible
+    /// area, and the block's code changed since the view measured it.
     ///
     /// Such a view shows the block's new lines in the frame in which the reply takes them, so
     /// the view cannot keep an earlier layout around it.
-    private func showsLiveSwiftUIView(in area: CGRect, of reply: ReplyLayout) -> Bool {
-        var blocks = reply.customBlocks(in: area)
+    ///
+    /// - Parameters:
+    ///   - latestArea: The area in which the latest layout places the blocks that count.
+    ///   - shownArea: The area in which the view shows the views of the blocks that count, at
+    ///     the places of the shown layout.
+    ///   - reply: The reply that the view shows.
+    /// - Returns: Whether such a block lies in `latestArea` or its view in `shownArea`.
+    private func showsLiveSwiftUIView(
+        latestArea: CGRect,
+        shownArea: CGRect,
+        of reply: ReplyLayout
+    ) -> Bool {
+        guard !customHosts.isEmpty else {
+            return false
+        }
+        var blocks = reply.customBlocks(in: latestArea)
         let found = Set(blocks.map(\.id))
         for (id, host) in customHosts
         where !found.contains(id) && !host.view.isHidden
-            && host.view.convert(host.view.bounds, to: self).intersects(area)
+            && host.view.convert(host.view.bounds, to: self).intersects(shownArea)
         {
             if let block = reply.customBlock(withID: id) {
                 blocks.append(block)
@@ -960,7 +977,6 @@ package final class MarkdownSurfaceView: UIView {
             image,
             key: key,
             signature: plan.signature,
-            unitIDs: plan.unitIDs,
             top: plan.top
         )
         pendingStripLayers[index] = strip
@@ -1765,7 +1781,6 @@ package final class MarkdownSurfaceView: UIView {
             image,
             key: key,
             signature: plan.signature,
-            unitIDs: plan.unitIDs,
             top: plan.top
         )
         stripLayers[index] = strip
@@ -1938,11 +1953,6 @@ package final class MarkdownSurfaceView: UIView {
         /// Each unit that the strip draws, with the lines that it draws and the distance from the
         /// strip's top to the unit's top.
         var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]
-
-        /// The IDs of the units that the strip draws.
-        var unitIDs: Set<ReplyUnitID> {
-            Set(units.map(\.unit.id))
-        }
     }
 
     /// Returns the lines that a strip of a reply draws, or `nil` past the reply's end.
