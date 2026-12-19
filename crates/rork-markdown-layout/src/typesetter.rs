@@ -5740,20 +5740,9 @@ impl Formulas {
             end = range.end;
             let source = &text[bytes(&range)];
             let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
-            let layout_fits = formula.layout.rules.iter().all(|rule| {
-                [rule.x, rule.y, rule.width, rule.height]
-                    .iter()
-                    .all(|value| value.is_finite())
-                    && rule.width >= 0.0
-                    && rule.height >= 0.0
-            }) && formula.layout.glyphs.iter().all(|glyph| {
-                [glyph.x, glyph.y, glyph.advance]
-                    .iter()
-                    .all(|value| value.is_finite())
-            });
             if (formula.closed && !closed)
                 || (!formula.closed && range.end < length)
-                || !layout_fits
+                || !layout_is_valid(formula.layout)
             {
                 return Err(Error::InvalidFormulas);
             }
@@ -7362,6 +7351,26 @@ fn within_checks(spent: &mut u64, length: u32, measured_to: u32) -> bool {
 /// with negative advances can make negative.
 fn fits_width(advance: f64, width: f64) -> bool {
     advance.abs() - FIT_TOLERANCE <= width
+}
+
+/// Returns whether the box, the glyphs and the rules of `layout` hold only finite positions,
+/// advances and sizes, and no rule has a negative width or height.
+fn layout_is_valid(layout: &FormulaLayout) -> bool {
+    [layout.width, layout.height, layout.depth]
+        .iter()
+        .all(|value| value.is_finite())
+        && layout.glyphs.iter().all(|glyph| {
+            [glyph.x, glyph.y, glyph.advance]
+                .iter()
+                .all(|value| value.is_finite())
+        })
+        && layout.rules.iter().all(|rule| {
+            [rule.x, rule.y, rule.width, rule.height]
+                .iter()
+                .all(|value| value.is_finite())
+                && rule.width >= 0.0
+                && rule.height >= 0.0
+        })
 }
 
 /// Converts a font unit value to `f32`.

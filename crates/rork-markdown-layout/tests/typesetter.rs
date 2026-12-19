@@ -8194,6 +8194,8 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
     stretched.rules[0].height = -1.0;
     let mut unmeasured = layout.clone();
     unmeasured.glyphs[1].advance = f32::NAN;
+    let mut bottomless = layout.clone();
+    bottomless.depth = f32::INFINITY;
     let text = "a\u{2066}x\u{2069}\u{2066}y\u{2069}";
     let run = |range: Range<u32>| StyleRun {
         range,
@@ -8230,6 +8232,10 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
         ),
         (
             vec![first(&unmeasured, &glyph_fonts)],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            vec![first(&bottomless, &glyph_fonts)],
             Err(Error::InvalidFormulas),
         ),
         (
