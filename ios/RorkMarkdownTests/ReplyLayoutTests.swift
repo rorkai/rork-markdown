@@ -706,6 +706,68 @@ func textBelowABlockLaidOutInANewStyleIsLaidOut() async throws {
 }
 
 @MainActor
+@Test(
+    "A block laid out in a new style that moves its text up lays out the lines that come into view"
+)
+func blockLaidOutInANewStyleLaysOutLinesThatComeIntoView() async throws {
+    var style = TextSize.standard.style
+    try #require(style.codeBlockPadding.top > 1)
+    style.codeBlockPadding.top = 0
+    let document = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" }),
+    ])
+    let reference = unlaidOut(document, style: style)
+    await reference.laidOut()
+    let referenceUnits = reference.allUnits()
+    try #require(referenceUnits.count == 4)
+    let secondCodeUnit = referenceUnits[2]
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<1)
+    reply.ensureLayout(in: (reply.height - 120)..<(reply.height - 100))
+    try #require(reply.allUnits().count == 2)
+    reply.setStyle(style)
+    reply.ensureLayout(in: 0..<(secondCodeUnit.top + 1))
+
+    #expect(reply.allUnits().contains { abs($0.top - secondCodeUnit.top) < 0.01 })
+}
+
+@MainActor
+@Test(
+    "A paragraph that becomes a heading during a style change keeps its padding until its text changes"
+)
+func paragraphThatBecomesAHeadingKeepsItsPaddingUntilItsTextChanges() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    var decorated = TextSize.standard.style
+    decorated.headingPadding = decorated.headingPadding.map { _ in BlockPadding(top: 8, bottom: 8) }
+    decorated.headingBackgrounds = decorated.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 4)
+    }
+    let paragraph = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .paragraph([.text("Title")]),
+    ])
+    let heading = TestDocument([
+        .paragraph([.text("Opening paragraph.")]),
+        .heading(1, [.text("Title")]),
+    ])
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(paragraph, style: decorated, jobs: jobs)
+    await reply.laidOut()
+    let height = reply.height
+    jobs.isHolding = true
+    reply.setStyle(TextSize.standard.style)
+    var changes = PatchChanges()
+    changes.changedBlocks[2] = 0
+    reply.apply(changes, blocks: heading.blocks, source: heading.source, plainTextFrom: nil)
+
+    #expect(reply.height == height)
+    #expect(reply.backgrounds(in: whole).isEmpty)
+}
+
+@MainActor
 @Test("A code block with an estimated height keeps its card in place when the style changes")
 func estimatedCodeCardStaysInPlaceWhenTheStyleChanges() async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 20_000)
