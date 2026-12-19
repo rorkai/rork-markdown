@@ -338,6 +338,27 @@ func customBlocksTakeNewSpacing() async throws {
     #expect(layout.height == 155)
 }
 
+@MainActor
+@Test("Renderers' views that take blocks over after a style change get its spacing at once")
+func customBlocksTakeSpacingOfAWaitingStyle() async throws {
+    let probe = RendererProbe()
+    var style = TextSize.standard.style
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let layout = document.layout
+    document.update(text: "```\na\n```\n\n```\nb\n```", isComplete: true)
+    await layout.laidOut()
+    let ids = layout.codeBlocks(in: wholeReply(of: document)).map(\.id)
+    try #require(ids.count == 2)
+    style.blockSpacing = 55
+    layout.setStyle(style)
+    layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    for id in ids {
+        layout.setHeight(50, ofCustomBlock: id)
+    }
+
+    #expect(layout.height == 155)
+}
+
 /// Draws code blocks with an empty UIKit view.
 private struct EmptyViewRenderer: MarkdownCodeBlockUIViewRepresentable {
     func makeUIView(language: String?) -> UIView {

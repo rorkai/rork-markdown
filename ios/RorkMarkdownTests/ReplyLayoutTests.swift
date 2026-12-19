@@ -616,14 +616,17 @@ func firstScreenLeavesLongParagraphToTheJob() async {
     #expect(reply.height == whole.height)
 }
 
+/// A reply with a code block between two paragraphs.
+private let codeBetweenParagraphs = TestDocument([
+    .paragraph([.text("Opening paragraph.")]),
+    .code(info: "swift", lines: ["let x = 1"]),
+    .paragraph([.text("Closing paragraph.")]),
+])
+
 @MainActor
 @Test("A code card keeps the earlier style until the job lays out the text in the new one")
 func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
-    let document = TestDocument([
-        .paragraph([.text("Opening paragraph.")]),
-        .code(info: "swift", lines: ["let x = 1"]),
-        .paragraph([.text("Closing paragraph.")]),
-    ])
+    let document = codeBetweenParagraphs
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
     let jobs = HeldJobs()
     jobs.isHolding = false
@@ -644,6 +647,20 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
     #expect(largerCard.frame != card.frame)
     #expect(reply.codeBlocks(in: whole).first?.frame == largerCard.frame)
     #expect(reply.style.codeHeader == larger.style.codeHeader)
+}
+
+@MainActor
+@Test("A style set before the first layout places the code cards in that style at once")
+func styleBeforeFirstLayoutPlacesCodeCardsInIt() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    let reply = unlaidOut(codeBetweenParagraphs, jobs: HeldJobs())
+    reply.setStyle(TextSize.largest.style)
+    reply.ensureLayout(in: 0..<2_000)
+    let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
+    await larger.laidOut()
+    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+
+    #expect(reply.codeBlocks(in: whole).first?.frame == largerCard.frame)
 }
 
 @MainActor

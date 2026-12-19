@@ -115,13 +115,20 @@ package final class ReplyLayout {
     /// The fonts, colors and spacing of the blocks that the reply has laid out.
     ///
     /// The places of the blocks, their backgrounds and their code cards take this style. After
-    /// ``setStyle(_:)``, it stays the earlier style until the job that lays out the blocks in the
-    /// new one ends, so that a view shows the new places and cards with the new text.
+    /// ``setStyle(_:)``, it stays the earlier style while a block still has a layout in it, so
+    /// that a view shows the new places and cards with the new text.
     package private(set) var style: LayoutStyle
 
-    /// The style that the last ``setStyle(_:)`` set while the blocks still have layouts in
-    /// ``style``, or `nil` once they have layouts in it.
+    /// The style that the last ``setStyle(_:)`` set, while a block still has a layout in
+    /// ``style``.
+    ///
+    /// Every new layout takes this style. Once no block has a layout in the earlier style, the
+    /// reply makes it ``style`` and sets this to `nil`.
     private var nextStyle: LayoutStyle?
+
+    /// Counts the calls to ``setStyle(_:)``, so that a block can tell whether its layout has the
+    /// latest style.
+    private var styleRevision: UInt64 = 0
 
     /// The style that new layouts take.
     private var styleOfNewLayouts: LayoutStyle {
@@ -301,10 +308,11 @@ package final class ReplyLayout {
     /// The height holds estimates while the text waits for a parse off the main actor and while a
     /// block has units that are not laid out. Layout work that waits or runs, and views that a
     /// renderer still builds for code blocks, can change it as well. So can a renderer's view
-    /// that has no measurement at the current width, or new lines that wait for the next frame to
-    /// reach it.
+    /// that has no measurement at the current width, new lines that wait for the next frame to
+    /// reach it, or a style that the blocks do not have yet.
     package var isHeightEstimated: Bool {
-        awaitedText != nil || isRunningJobWithWork || !pending.isEmpty || runningCustomBuilds > 0
+        awaitedText != nil || nextStyle != nil || isRunningJobWithWork || !pending.isEmpty
+            || runningCustomBuilds > 0
             || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
             || entries.contains { $0.hasEstimatedHeight(atWidth: width) }
     }
@@ -475,6 +483,9 @@ package final class ReplyLayout {
 
         /// The revision whose layout the units show, or `nil` before the first layout.
         var laidOutRevision: UInt64?
+
+        /// The reply's count of ``ReplyLayout/setStyle(_:)`` calls when the units were laid out.
+        var unitsStyleRevision: UInt64 = 0
 
         /// The units of the block's latest revision.
         ///
@@ -1058,16 +1069,11 @@ package final class ReplyLayout {
     /// Lays out the whole reply again with new fonts, colors or spacing.
     ///
     /// The views that renderers of the app draw for code blocks need a new measurement, and the
-    /// lines of a streaming block take the new code style. If the reply has text to lay out,
-    /// ``style`` changes when the job that lays it out in the new style ends. Otherwise it
-    /// changes at once.
+    /// lines of a streaming block take the new code style. ``style`` changes once no block has a
+    /// layout in the earlier style, at once if none has one.
     package func setStyle(_ style: LayoutStyle) {
-        if entries.allSatisfy(\.isCustom) {
-            self.style = style
-            nextStyle = nil
-        } else {
-            nextStyle = style
-        }
+        styleRevision += 1
+        nextStyle = style
         let anchorLocation = locateAnchor()
         var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
@@ -1077,7 +1083,7 @@ package final class ReplyLayout {
             markLinesStale(at: index, from: 0)
             hasCustomBlocks = true
         }
-        if hasCustomBlocks {
+        if hasCustomBlocks || !hasLayoutInEarlierStyle {
             restack(from: 0)
             report(anchorLocation)
         }
@@ -1740,6 +1746,7 @@ package final class ReplyLayout {
     }
 
     private func restack(from start: Int) {
+        let start = takeNextStyleIfLaidOut() ? 0 : start
         for index in start..<max(start, entries.count) {
             place(at: index)
         }
@@ -2144,6 +2151,7 @@ package final class ReplyLayout {
             entries[index].firstUnitIndex = result.firstUnit
         }
         entries[index].laidOutRevision = result.revision
+        entries[index].unitsStyleRevision = styleRevision
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: plan, units: end..<plan.count)
         pending[key] = 0
@@ -2251,11 +2259,7 @@ package final class ReplyLayout {
     }
 
     private func startJob() {
-        guard !isLayingOut else {
-            return
-        }
-        guard !pending.isEmpty else {
-            showNextStyle()
+        guard !isLayingOut, !pending.isEmpty else {
             return
         }
         isLayingOut = true
@@ -2264,20 +2268,21 @@ package final class ReplyLayout {
         }
     }
 
-    /// Gives ``style`` the value of the last ``setStyle(_:)`` once no block waits for a layout.
+    /// Whether a block has units that were laid out before the last ``setStyle(_:)``.
+    private var hasLayoutInEarlierStyle: Bool {
+        entries.contains { !$0.units.isEmpty && $0.unitsStyleRevision != styleRevision }
+    }
+
+    /// Makes ``nextStyle`` the reply's ``style`` once no block has a layout in the earlier style.
     ///
-    /// Usually the job that lays out the blocks in the new style does this when it ends. If a
-    /// later change makes that job's results stale and the main actor then lays out every block
-    /// that waits, no job ends with results, so the reply gives ``style`` the new value here.
-    private func showNextStyle() {
-        guard let nextStyle else {
-            return
+    /// - Returns: Whether ``style`` changed.
+    private func takeNextStyleIfLaidOut() -> Bool {
+        guard let nextStyle, !hasLayoutInEarlierStyle else {
+            return false
         }
-        let anchorLocation = locateAnchor()
         style = nextStyle
         self.nextStyle = nil
-        restack(from: 0)
-        report(anchorLocation)
+        return true
     }
 
     /// Takes the blocks that wait for layout and lays them out off the main actor.
@@ -2316,9 +2321,6 @@ package final class ReplyLayout {
     }
 
     /// Puts the results of a job in place, unless the blocks changed generation since it started.
-    ///
-    /// Results of the current generation have the style of the last ``setStyle(_:)``, so
-    /// ``style`` takes it in the same change.
     private func install(_ results: consuming [LaidOutBlock], generation: UInt64) {
         guard generation == layoutGeneration else {
             Self.release(consume results)
@@ -2326,11 +2328,6 @@ package final class ReplyLayout {
         }
         let anchorLocation = locateAnchor()
         var firstMoved = entries.count
-        if let nextStyle {
-            style = nextStyle
-            self.nextStyle = nil
-            firstMoved = 0
-        }
         var dropped: [BlockLayout] = []
         for result in results {
             guard let index = positions[result.key], entries[index].version == result.version
@@ -2386,6 +2383,7 @@ package final class ReplyLayout {
         entries[index].measureContentWidth()
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
+        entries[index].unitsStyleRevision = styleRevision
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
