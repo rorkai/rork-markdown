@@ -147,14 +147,20 @@ impl Typesetter<'_> {
                 cache: self.fallback.cache,
                 language: self.fallback.language,
             };
-            let laid_out =
-                self.paragraphs
-                    .lay_out_runs(text, runs, &mut fallback, &style, &mut line_groups);
+            let laid_out = self.paragraphs.lay_out_runs(
+                text,
+                runs,
+                &[],
+                &mut fallback,
+                &style,
+                &mut line_groups,
+            );
             (laid_out, Some(scaled.fonts))
         } else {
             let laid_out = self.paragraphs.lay_out_runs(
                 text,
                 runs,
+                &[],
                 &mut self.fallback,
                 &style,
                 &mut line_groups,
