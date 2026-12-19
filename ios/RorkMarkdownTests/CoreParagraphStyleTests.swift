@@ -720,3 +720,159 @@ func selectionsCoverLinesAsTextKitDoes(sample: ParagraphSelectionSample) throws 
     }
     #expect(matches, "\(edges) instead of \(expected)")
 }
+
+/// Left-to-right paragraphs whose lines end in whitespace or a tab that reaches past a tail
+/// indent, where TextKit 2 puts the carets at the end of the line's box.
+private let hangingSamples: [ParagraphStyleSample] = [
+    ParagraphStyleSample(
+        name: "a space past a tail indent",
+        text: "abc def",
+        width: 50,
+        tailIndent: -20
+    ),
+    ParagraphStyleSample(
+        name: "a space past a tail indent from the start edge",
+        text: "abc def",
+        width: 50,
+        tailIndent: 30
+    ),
+    ParagraphStyleSample(
+        name: "a space past a tail indent at an infinite width",
+        text: "abc def",
+        width: .infinity,
+        tailIndent: 30
+    ),
+    ParagraphStyleSample(
+        name: "spaces that end the text after a first-line indent",
+        text: "abcdef     ",
+        width: 80,
+        firstLineHeadIndent: 5,
+        tailIndent: -16
+    ),
+    ParagraphStyleSample(
+        name: "spaces in Courier New",
+        text: "abcdef   g",
+        width: 100,
+        tailIndent: -60,
+        fontName: "CourierNewPSMT",
+        pointSize: 10
+    ),
+    ParagraphStyleSample(
+        name: "spaces past the tail indent and short of the width",
+        text: "a          b",
+        width: 60,
+        tailIndent: -30
+    ),
+    ParagraphStyleSample(
+        name: "a space after a tab",
+        text: "abcd\t ",
+        width: 70,
+        tailIndent: -20,
+        fontName: "HelveticaNeue"
+    ),
+    ParagraphStyleSample(
+        name: "a tab to a stop past a tail indent",
+        text: "ab\t",
+        width: 60,
+        headIndent: 10,
+        tailIndent: -15,
+        tabStops: [55],
+        fontName: "CourierNewPSMT",
+        pointSize: 10
+    ),
+]
+
+/// Returns the carets that TextKit 2 places on every line of the sample, with x measured from the
+/// text container's left edge.
+///
+/// TextKit reports the leading and the trailing edge of each grapheme cluster that it finds. The
+/// leading edge at a cluster's start is the downstream caret of that offset, and the trailing
+/// edge is the upstream caret of the offset where the cluster ends, or the downstream caret at
+/// the end of the text. A line's last cluster ends before the line feed or other character that
+/// ends the line, because TextKit gives that character no edges.
+private func textKitCarets(
+    _ sample: ParagraphStyleSample,
+    font: UIFont
+) -> [(x: CGFloat, position: CoreDisplayList.TextPosition)] {
+    let storage = NSTextContentStorage()
+    let layoutManager = NSTextLayoutManager()
+    storage.addTextLayoutManager(layoutManager)
+    let container = NSTextContainer(size: CGSize(width: sample.width, height: 0))
+    container.lineFragmentPadding = 0
+    layoutManager.textContainer = container
+    storage.attributedString = NSAttributedString(
+        string: sample.text,
+        attributes: [.font: font, .paragraphStyle: sample.paragraphStyle]
+    )
+    layoutManager.ensureLayout(for: layoutManager.documentRange)
+    let start = layoutManager.documentRange.location
+    let units = Array(sample.text.utf16)
+    let length = units.count
+    let lineBreaks: Set<UInt16> = [0x0A, 0x0C, 0x0D, 0x85, 0x2028, 0x2029]
+    var carets: [(x: CGFloat, position: CoreDisplayList.TextPosition)] = []
+    layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+        let base = storage.offset(from: start, to: fragment.rangeInElement.location)
+        for line in fragment.textLineFragments {
+            let lineStart = base + line.characterRange.location
+            var lineEnd = lineStart + line.characterRange.length
+            while lineEnd > lineStart, lineBreaks.contains(units[lineEnd - 1]) {
+                lineEnd -= 1
+            }
+            guard let location = storage.location(start, offsetBy: lineStart) else {
+                continue
+            }
+            var edges: [(x: CGFloat, offset: Int, isLeading: Bool)] = []
+            layoutManager.enumerateCaretOffsetsInLineFragment(at: location) {
+                x,
+                edge,
+                isLeading,
+                _ in
+                edges.append((x, storage.offset(from: start, to: edge), isLeading))
+            }
+            let starts = Set(edges.map(\.offset)).sorted()
+            for edge in edges {
+                if edge.isLeading {
+                    carets.append((edge.x, .init(offset: edge.offset)))
+                    continue
+                }
+                let end = starts.first { $0 > edge.offset } ?? lineEnd
+                let affinity: CoreDisplayList.Affinity = end == length ? .downstream : .upstream
+                carets.append((edge.x, .init(offset: end, affinity: affinity)))
+            }
+        }
+        return true
+    }
+    return carets
+}
+
+/// Compares every caret on every line, because whitespace that hangs past the end of a line's
+/// box puts its carets there, while its selection runs on toward the width.
+@Test("Each caret lies where TextKit 2 puts it past a tail indent", arguments: hangingSamples)
+func caretsPastATailIndentLieWhereTextKitPutsThem(sample: ParagraphStyleSample) throws {
+    let font = try #require(sample.font)
+    let state = try CoreFontState()
+    let instance = try state.add(font)
+    let displayList = try state.displayList(
+        for: sample.text,
+        runs: [
+            CoreFontState.StyleRun(
+                range: 0..<sample.text.utf8.count,
+                fontInstance: instance,
+                textStyle: 0
+            )
+        ],
+        style: sample.coreStyle
+    )
+    let carets = textKitCarets(sample, font: font)
+    #expect(!carets.isEmpty)
+    var mismatches: [String] = []
+    for caret in carets {
+        let x = try displayList.caretRect(for: caret.position).minX
+        if abs(x - caret.x) > 0.01 {
+            mismatches.append(
+                "\(caret.position.offset) \(caret.position.affinity) at \(x) instead of \(caret.x)"
+            )
+        }
+    }
+    #expect(mismatches.isEmpty, "\(mismatches.joined(separator: ", "))")
+}

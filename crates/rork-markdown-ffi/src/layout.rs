@@ -9,7 +9,8 @@
 //! A paragraph can hold formulas, which the core reads from its text and typesets with a math
 //! font of the state. A formula that cannot be typeset, such as one past a limit of
 //! `docs/Math.md` or one with `\tag`, lays out its text as the rest of the paragraph does, so
-//! its TeX shows.
+//! its TeX shows. The display list names those formulas, so that the host can keep a streaming
+//! formula as its source for the rest of the reply.
 
 pub(crate) mod formulas;
 
@@ -92,7 +93,10 @@ const POOL_LIMIT: usize = 4;
 pub struct RmdDisplayList {
     line_groups: Box<[LineGroup]>,
     text: Box<[u16]>,
-    width: f32,
+    /// The width, direction and indents of the style that laid the paragraph out, which the
+    /// geometry queries read, without its tab stops and language.
+    style: ParagraphStyle<'static>,
+    formulas_shown_as_source: Box<[u32]>,
 }
 
 /// The bytes of one line group, kept in 4-byte words so that they start on a 4-byte boundary.
@@ -149,7 +153,7 @@ impl<'a> CheckedLineGroups<'a> {
 
     /// Returns the geometry queries over the display list's line groups and text.
     fn geometry(&self) -> Geometry<'_, Self> {
-        Geometry::from_display_list(self, &self.display_list.text, self.display_list.width)
+        Geometry::from_display_list(self, &self.display_list.text, &self.display_list.style)
     }
 }
 
@@ -854,8 +858,11 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
 /// formula past a limit of `docs/Math.md`, one that holds something that the core does not
 /// typeset yet, such as `\tag`, and one whose glyphs need a font at a point size that
-/// `sized_font` does not give. A display formula that shows its TeX lays out as a code block does,
-/// at an infinite width without the style's tail indent, and its display list has that width.
+/// `sized_font` does not give. A formula whose `shows_source` is set lays out as its text too,
+/// without the core parsing it, looking up its box or typesetting it. A display formula that shows
+/// its TeX lays out as a code block does, at an infinite width without the style's tail indent,
+/// and its display list has that width.
+/// `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
 ///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
 /// `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
@@ -1132,7 +1139,10 @@ pub unsafe extern "C" fn rmd_display_list_closest_position(
 /// An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
 /// and an offset past the end of the text means its end. The offset after a character that ends a
 /// line, such as a line feed, has its caret only at the start of the next line, whatever its
-/// affinity. A display list without lines gives a rectangle of zeros.
+/// affinity. Whitespace that hangs at the end of a left-to-right line has its carets no further
+/// right than the end of the line's box, where the tail indent puts it, or than the width when a
+/// head indent puts the box past it. That limit never moves a caret back past the right edge of the
+/// line's content or of a formula on it. A display list without lines gives a rectangle of zeros.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
 /// the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`
@@ -1313,6 +1323,55 @@ pub unsafe extern "C" fn rmd_display_list_line_rects(
     })
 }
 
+/// Returns the identities of the formulas that a display list lays out as their source, in the
+/// order of the text.
+///
+/// A formula shows its source when the core cannot typeset it or its `shows_source` is set, as
+/// `rmd_display_list_create` describes. A formula that has opened with no content yet typesets, so
+/// it is never named for being empty. `docs/Math.md` asks that a formula past a limit while it
+/// streams stay as its source for the rest of its parser's generation, so a host that finds an
+/// open formula here sets `shows_source` on it in each later layout of that generation.
+///
+/// The call writes at most `capacity` identities to `out_identities` and sets `*out_count` to the
+/// number of formulas that show their source, which can exceed `capacity`. A caller whose array
+/// was too small calls again with a larger one. `out_identities` may be null when `capacity` is 0.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, and when
+/// `out_identities` is null with a nonzero capacity. It borrows `display_list` only while it runs.
+/// A panic leaves `*out_count` at 0.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_identities` points to `capacity` writable `uint32_t` values unless `capacity` is 0,
+/// and they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`,
+/// which may be uninitialized. The outputs do not overlap, and nothing else reads or writes them
+/// during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_formulas_shown_as_source(
+    display_list: Option<&RmdDisplayList>,
+    out_identities: *mut u32,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        // SAFETY: The caller guarantees that `out_identities` points to `capacity` writable values
+        // that nothing else uses during the call, unless `capacity` is 0, and `outputs` checks
+        // the null pointer.
+        let out_identities = unsafe { outputs(out_identities, capacity) };
+        let (Some(display_list), Some(out_identities), Some(out_count)) =
+            (display_list, out_identities, out_count)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::DisplayListFormulasShownAsSource);
+        let identities = display_list.formulas_shown_as_source.iter().copied();
+        *out_count = write(identities, out_identities);
+        RMD_OK
+    })
+}
+
 /// Frees a display list and sets the caller's pointer to null.
 ///
 /// The call takes ownership of the display list that `*display_list` holds, and the pointer is
@@ -1372,20 +1431,6 @@ fn visible_area(rect: RmdRect) -> Option<Rect> {
         width: rect.width,
         height: rect.height,
     })
-}
-
-/// Converts the width of a paragraph style to the `f32` points that the queries of its display
-/// list measure in, taking a width past `f32::MAX` as infinity, as the layout does.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a width that f32 holds only rounds, since a larger one becomes infinity first"
-)]
-fn narrow(width: f64) -> f32 {
-    if width > f64::from(f32::MAX) {
-        f32::INFINITY
-    } else {
-        width as f32
-    }
 }
 
 /// Returns `style` with an infinite width and no tail indent, so that its lines lay out without
@@ -1496,10 +1541,27 @@ impl RmdFontState {
             })
             .collect::<Result<_, _>>()
             .map_err(|_| RMD_LAYOUT_FAILED)?;
+        let formulas_shown_as_source = formulas.map_or_else(Box::default, |formulas| {
+            formulas
+                .list
+                .iter()
+                .zip(&typeset)
+                .filter(|(_, typeset)| typeset.is_none())
+                .map(|(formula, _)| formula.identity)
+                .collect()
+        });
         Ok(RmdDisplayList {
             line_groups,
             text: text.encode_utf16().collect(),
-            width: narrow(style.width),
+            style: ParagraphStyle {
+                width: style.width,
+                direction: style.direction,
+                first_line_head_indent: style.first_line_head_indent,
+                head_indent: style.head_indent,
+                tail_indent: style.tail_indent,
+                ..ParagraphStyle::default()
+            },
+            formulas_shown_as_source,
         })
     }
 
@@ -1522,6 +1584,10 @@ impl RmdFontState {
         let provider = fonts.provider();
         let mut typeset = Vec::with_capacity(formulas.list.len());
         for formula in formulas.list {
+            if formula.shows_source {
+                typeset.push(None);
+                continue;
+            }
             let content = Formulas::content(formula, text);
             let key = formula.closed.then(|| BoxKey {
                 content: content.to_owned(),

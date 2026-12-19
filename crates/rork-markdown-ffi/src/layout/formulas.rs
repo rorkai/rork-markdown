@@ -39,6 +39,10 @@ pub struct RmdFormula {
     /// Whether the formula is a display formula, whose content is the whole paragraph, rather
     /// than an inline formula between U+2066 and U+2069.
     pub display: bool,
+    /// Whether the formula lays out as its source without the core reading it, which a host asks
+    /// for an open formula that `rmd_display_list_formulas_shown_as_source` named earlier in its
+    /// parser's generation, so that the formula never turns from its source into its box.
+    pub shows_source: bool,
 }
 
 /// The fonts that set the text of a paragraph's formulas, such as that of `\text`, by the indices

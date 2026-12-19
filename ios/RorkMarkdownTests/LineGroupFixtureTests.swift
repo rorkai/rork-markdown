@@ -66,7 +66,7 @@ private func describe(_ group: LineGroup) -> String {
                 "  run font=\(run.fontInstance) style=\(run.textStyle) level=\(run.bidiLevel)"
                 + " text=\(run.textRange.lowerBound)..\(run.textRange.upperBound)"
                 + " x=\(decimal(run.x)) advance=\(decimal(run.advance))"
-                + (run.hasColorGlyphs ? " color" : "") + "\n"
+                + (run.hasColorGlyphs ? " color" : "") + (run.hangs ? " hangs" : "") + "\n"
             var offsets = run.verticalOffsetIndices.makeIterator()
             for glyphIndex in run.glyphIndices {
                 let glyph = group.glyph(at: glyphIndex)
