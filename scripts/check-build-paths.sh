@@ -22,6 +22,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 work=$(mktemp -d)
+work=$(CDPATH= cd -- "$work" && pwd)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/tree"
 count=0
