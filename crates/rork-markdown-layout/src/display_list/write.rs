@@ -171,7 +171,11 @@ fn write_run(bytes: &mut Vec<u8>, run: &Run) {
     bytes.extend_from_slice(&run.font.to_le_bytes());
     bytes.extend_from_slice(&run.style.to_le_bytes());
     bytes.push(run.bidi_level);
-    bytes.push(u8::from(run.has_vertical_offsets) | u8::from(run.has_color_glyphs) << 1);
+    bytes.push(
+        u8::from(run.has_vertical_offsets)
+            | u8::from(run.has_color_glyphs) << 1
+            | u8::from(run.hangs) << 2,
+    );
     bytes.extend_from_slice(&run.text_length.to_le_bytes());
     write_floats(bytes, [run.x, run.advance]);
     let first_vertical_offset = if run.has_vertical_offsets {

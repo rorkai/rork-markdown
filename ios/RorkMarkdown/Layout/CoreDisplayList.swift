@@ -140,9 +140,12 @@ package final class CoreDisplayList: Sendable {
     /// ink.
     ///
     /// An offset inside a grapheme cluster means the start of the cluster, and an offset past the
-    /// end of the text means its end. The offset after a character that ends a line, such as a
-    /// line feed, has its caret only at the start of the next line. A paragraph without lines
-    /// gives `.zero`.
+    /// end of the text means its end. The offset after a character that ends a line, such as a line
+    /// feed, has its caret only at the start of the next line. Whitespace that hangs at the end of
+    /// a left-to-right line has its carets no further right than the end of the line's box, where
+    /// the tail indent puts it, or than the width when a head indent puts the box past it. That
+    /// limit never moves a caret back past the right edge of the line's content or of a formula on
+    /// it. A paragraph without lines gives `.zero`.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core fails.
     package func caretRect(for position: TextPosition) throws(CoreFontState.Failure) -> CGRect {
@@ -170,7 +173,12 @@ package final class CoreDisplayList: Sendable {
     /// `visibleRect` and the lines that hold the range's ends give rectangles, so a selection of a
     /// long paragraph costs no more than the lines near `visibleRect`. When the range goes on past
     /// the end of a line, the rectangle at the line's end edge runs on to the width that the
-    /// paragraph was laid out at, unless that width is infinite. An empty range gives no
+    /// paragraph was laid out at, unless that width is infinite. When the range started on an
+    /// earlier line and that width is finite, the selection also covers the line's indent, from
+    /// the line's start edge back to the left edge, or on to that width on a right-to-left line.
+    /// The rectangle at the line's start edge grows to cover it, or a rectangle of its
+    /// own covers it when text that the range leaves out, text in the other direction or text
+    /// that a negative advance reverses lies at the line's start. An empty range gives no
     /// rectangles.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if a value of `visibleRect` is not a

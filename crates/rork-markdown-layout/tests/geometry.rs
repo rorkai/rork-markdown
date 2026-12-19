@@ -7,6 +7,15 @@ use rork_markdown_layout::display_list::{
 use rork_markdown_layout::geometry::{
     Affinity, Geometry, LineGroups, Point, Position, Rect, SelectionRect,
 };
+use rork_markdown_layout::typesetter::ParagraphStyle;
+
+/// Returns a style with a width of `width` points and no indents.
+fn at_width(width: f64) -> ParagraphStyle<'static> {
+    ParagraphStyle {
+        width,
+        ..ParagraphStyle::default()
+    }
+}
 
 /// A glyph run of a test line, with its glyphs as clusters and x from the run's left edge.
 struct TestRun {
@@ -50,6 +59,15 @@ struct TestLine {
     direction: WritingDirection,
     runs: Vec<TestRun>,
     pieces: Vec<FormulaPiece>,
+    hangs_from: Option<u32>,
+}
+
+impl TestLine {
+    /// Marks the runs whose text starts at `offset` or later as hanging past the line's end.
+    fn hanging_from(mut self, offset: u32) -> Self {
+        self.hangs_from = Some(offset);
+        self
+    }
 }
 
 fn line(text: std::ops::Range<u32>, top: f32, runs: Vec<TestRun>) -> TestLine {
@@ -59,6 +77,7 @@ fn line(text: std::ops::Range<u32>, top: f32, runs: Vec<TestRun>) -> TestLine {
         direction: WritingDirection::LeftToRight,
         runs,
         pieces: Vec::new(),
+        hangs_from: None,
     }
 }
 
@@ -83,6 +102,9 @@ fn contents(lines: Vec<TestLine>) -> LineGroupContents {
                 advance: test_run.advance,
                 first_glyph,
                 glyph_count: u32::try_from(test_run.glyphs.len()).unwrap_or(u32::MAX),
+                hangs: test
+                    .hangs_from
+                    .is_some_and(|start| test_run.text.start >= start),
                 ..Run::default()
             });
         }
@@ -165,7 +187,8 @@ fn an_offset_between_directions_has_a_caret_at_each_run() {
         vec![run(0..2, false, 0.0, 10.0), run(2..4, true, 20.0, 10.0)],
     )])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, upstream(2)), Some((20.0, 0.0)));
     assert_eq!(caret_x(&geometry, downstream(2)), Some((40.0, 0.0)));
@@ -193,7 +216,7 @@ fn the_offset_where_a_line_wraps_has_a_caret_on_each_line() {
         line(3..5, 24.0, vec![run(3..5, false, 0.0, 10.0)]),
     ])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
 
     assert_eq!(caret_x(&geometry, upstream(3)), Some((30.0, 0.0)));
     assert_eq!(caret_x(&geometry, downstream(3)), Some((0.0, 24.0)));
@@ -229,7 +252,7 @@ fn the_offset_after_a_line_feed_has_its_caret_only_on_the_next_line() {
     first.runs[0].text = 0..2;
     let bytes = bytes(vec![contents(vec![first, line(3..3, 20.0, Vec::new())])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
 
     assert_eq!(caret_x(&geometry, downstream(2)), Some((20.0, 0.0)));
     assert_eq!(caret_x(&geometry, upstream(3)), Some((0.0, 20.0)));
@@ -263,7 +286,8 @@ fn a_ligature_divides_its_advance_evenly_among_its_grapheme_clusters() {
     };
     let bytes = bytes(vec![contents(vec![line(0..5, 0.0, vec![latin, arabic])])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(2)), Some((20.0, 0.0)));
     assert_eq!(caret_x(&geometry, upstream(3)), Some((30.0, 0.0)));
@@ -287,7 +311,8 @@ fn no_position_falls_inside_a_grapheme_cluster() {
     };
     let bytes = bytes(vec![contents(vec![line(0..3, 0.0, vec![accented])])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     for x in [0.0_f32, 3.0, 4.0, 5.0, 9.0] {
         let position = geometry.closest_position(Point { x, y: 5.0 });
@@ -312,7 +337,8 @@ fn the_offsets_around_a_zero_width_space_share_a_caret_and_the_first_wins() {
     };
     let bytes = bytes(vec![contents(vec![line(0..3, 0.0, vec![glyphs])])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(1)), Some((10.0, 0.0)));
     assert_eq!(caret_x(&geometry, downstream(2)), Some((10.0, 0.0)));
@@ -331,7 +357,8 @@ fn a_line_that_continues_into_the_next_line_group_is_one_line() {
     tail.continues_from_previous = true;
     let bytes = bytes(vec![head, tail]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(3)), Some((30.0, 0.0)));
     assert_eq!(
@@ -370,7 +397,8 @@ fn a_formula_has_caret_stops_only_at_its_ends() {
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, upstream(6)), Some((40.0, 0.0)));
     for x in 12..38 {
@@ -393,7 +421,7 @@ fn a_selection_that_goes_past_a_line_runs_to_the_width() {
         line(3..5, 20.0, vec![run(3..5, false, 0.0, 10.0)]),
     ])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     geometry.selection_rects(1..4, EVERYWHERE, &mut rects);
 
@@ -429,6 +457,65 @@ fn a_selection_that_goes_past_a_line_runs_to_the_width() {
 }
 
 #[test]
+fn a_selection_from_an_earlier_line_covers_the_indent_before_a_line() {
+    let text = utf16("ab cd ef");
+    let left_to_right = bytes(vec![contents(vec![
+        line(0..3, 0.0, vec![run(0..3, false, 0.0, 6.0)]),
+        line(3..6, 20.0, vec![run(3..6, false, 12.0, 6.0)]),
+        line(6..8, 40.0, vec![run(6..8, false, 12.0, 6.0)]),
+    ])]);
+    let groups = readers(&left_to_right);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(38.0));
+    let mut rects = Vec::new();
+    geometry.selection_rects(1..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (6.0, 32.0, WritingDirection::LeftToRight, true, false),
+            (0.0, 38.0, WritingDirection::LeftToRight, false, false),
+            (0.0, 18.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+    geometry.selection_rects(3..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (12.0, 26.0, WritingDirection::LeftToRight, true, false),
+            (0.0, 18.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
+    geometry.selection_rects(1..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (6.0, 12.0, WritingDirection::LeftToRight, true, false),
+            (12.0, 18.0, WritingDirection::LeftToRight, false, false),
+            (12.0, 6.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
+
+    let text = utf16("\u{5D0}\u{5D1} \u{5D2}\u{5D3} \u{5D4}\u{5D5}");
+    let right_to_left = bytes(vec![contents(vec![
+        right_to_left_entry(0..3, 0.0, 70.0),
+        right_to_left_entry(3..6, 20.0, 58.0),
+        right_to_left_entry(6..8, 40.0, 68.0),
+    ])]);
+    let groups = readers(&right_to_left);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
+    geometry.selection_rects(1..7, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (0.0, 90.0, WritingDirection::RightToLeft, true, false),
+            (0.0, 100.0, WritingDirection::RightToLeft, false, false),
+            (78.0, 22.0, WritingDirection::RightToLeft, false, true),
+        ]
+    );
+}
+
+#[test]
 fn a_selection_across_directions_has_a_rectangle_for_each() {
     let text = utf16("ab\u{5D0}\u{5D1}cd");
     let bytes = bytes(vec![contents(vec![line(
@@ -441,7 +528,8 @@ fn a_selection_across_directions_has_a_rectangle_for_each() {
         ],
     )])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
     let mut rects = Vec::new();
     geometry.selection_rects(1..3, EVERYWHERE, &mut rects);
 
@@ -486,7 +574,7 @@ fn a_long_selection_gives_rectangles_only_near_the_visible_area_and_at_its_ends(
     let text = utf16(&"ab".repeat(100));
     let bytes = bytes(groups);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     let visible = Rect {
         x: 0.0,
@@ -509,7 +597,7 @@ fn a_line_rectangle_spans_the_range_on_its_line_and_covers_the_ink() {
         line(3..5, 20.0, vec![run(3..5, false, 0.0, 10.0)]),
     ])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     geometry.line_rects(1..4, EVERYWHERE, &mut rects);
 
@@ -535,7 +623,7 @@ fn a_line_rectangle_spans_the_range_on_its_line_and_covers_the_ink() {
 #[test]
 fn a_paragraph_without_lines_has_no_positions() {
     let groups: [LineGroup<'_>; 0] = [];
-    let geometry = Geometry::from_display_list(groups.as_slice(), &[], f32::INFINITY);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &[], &ParagraphStyle::default());
     assert_eq!(geometry.closest_position(Point::default()), None);
     assert_eq!(geometry.caret_rect(downstream(0)), None);
 }
@@ -572,7 +660,7 @@ fn a_right_to_left_line_across_line_groups_keeps_the_end_of_the_paragraph() {
     tail.continues_from_previous = true;
     let bytes = bytes(vec![head, tail]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
 
     assert_eq!(caret_x(&geometry, downstream(4)), Some((0.0, 0.0)));
     let mut rects = Vec::new();
@@ -601,7 +689,7 @@ fn an_offset_finds_its_line_when_a_right_to_left_line_crosses_line_groups() {
     last.continues_from_previous = true;
     let bytes = bytes(vec![first, middle, last]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
 
     assert_eq!(caret_x(&geometry, downstream(7)), Some((10.0, 20.0)));
     assert_eq!(caret_x(&geometry, downstream(9)), Some((10.0, 40.0)));
@@ -621,7 +709,7 @@ fn a_selection_past_a_line_end_leaves_out_text_it_does_not_hold() {
         line(4..5, 20.0, vec![run(4..5, false, 0.0, 10.0)]),
     ])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     geometry.selection_rects(2..5, EVERYWHERE, &mut rects);
 
@@ -645,7 +733,7 @@ fn a_selected_line_feed_runs_to_the_width() {
         line(3..5, 20.0, vec![run(3..5, false, 0.0, 10.0)]),
     ])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     geometry.selection_rects(2..3, EVERYWHERE, &mut rects);
 
@@ -659,13 +747,18 @@ fn a_selected_line_feed_runs_to_the_width() {
 fn whitespace_that_hangs_past_the_width_keeps_its_carets_at_the_width() {
     let text = utf16("ab cd");
     let mut groups = contents(vec![
-        line(0..3, 0.0, vec![run(0..3, false, 0.0, 10.0)]),
+        line(
+            0..3,
+            0.0,
+            vec![run(0..2, false, 0.0, 10.0), run(2..3, false, 20.0, 10.0)],
+        )
+        .hanging_from(2),
         line(3..5, 20.0, vec![run(3..5, false, 0.0, 10.0)]),
     ]);
     groups.lines[0].right = 20.0;
     let bytes = bytes(vec![groups]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 25.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(25.0));
 
     assert_eq!(caret_x(&geometry, upstream(3)), Some((25.0, 0.0)));
     let mut rects = Vec::new();
@@ -680,14 +773,199 @@ fn whitespace_that_hangs_past_the_width_keeps_its_carets_at_the_width() {
 }
 
 #[test]
+fn whitespace_that_hangs_past_a_tail_indent_keeps_its_carets_at_the_end_of_the_box() {
+    let text = utf16("abc   de");
+    let mut groups = contents(vec![
+        line(
+            0..6,
+            0.0,
+            vec![run(0..3, false, 0.0, 10.0), run(3..6, false, 30.0, 10.0)],
+        )
+        .hanging_from(3),
+        line(6..8, 20.0, vec![run(6..8, false, 0.0, 10.0)]),
+    ]);
+    groups.lines[0].right = 30.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    for (width, tail_indent, end) in [
+        (100.0, -60.0, 40.0),
+        (100.0, 35.0, 35.0),
+        (f64::INFINITY, 35.0, 35.0),
+        (100.0, -90.0, 30.0),
+    ] {
+        let style = ParagraphStyle {
+            width,
+            tail_indent,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+
+        assert_eq!(caret_x(&geometry, Position::default()), Some((0.0, 0.0)));
+        assert_eq!(
+            caret_x(
+                &geometry,
+                Position {
+                    offset: 5,
+                    ..Position::default()
+                }
+            ),
+            Some((end, 0.0))
+        );
+        assert_eq!(caret_x(&geometry, upstream(6)), Some((end, 0.0)));
+        let mut rects = Vec::new();
+        geometry.selection_rects(1..6, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![(10.0, 50.0, WritingDirection::LeftToRight, true, true)]
+        );
+    }
+}
+
+#[test]
+fn a_negative_advance_before_hanging_whitespace_leaves_its_carets_at_the_width() {
+    let text = utf16("ab  ");
+    let content = TestRun {
+        text: 0..2,
+        right_to_left: false,
+        x: 0.0,
+        advance: 12.0,
+        glyphs: vec![(0, 0.0), (1, 30.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..4, 0.0, vec![content, run(2..4, false, 12.0, 5.0)]).hanging_from(2),
+    ]);
+    groups.lines[0].right = 12.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(20.0));
+
+    assert_eq!(caret_x(&geometry, downstream(4)), Some((20.0, 0.0)));
+}
+
+#[test]
+fn figure_spaces_that_a_line_counts_keep_their_carets_past_the_end_of_the_box() {
+    let text = utf16("a\u{2007}\u{2007}b");
+    for (glyphs, offset) in [
+        (vec![(0, 0.0), (1, 5.0), (2, 3.0)], 1),
+        (vec![(0, 0.0), (1, 3.0), (2, 5.0)], 2),
+    ] {
+        let first = TestRun {
+            text: 0..3,
+            right_to_left: false,
+            x: 0.0,
+            advance: 4.0,
+            glyphs,
+        };
+        let mut groups = contents(vec![
+            line(0..3, 0.0, vec![first]),
+            line(3..4, 20.0, vec![run(3..4, false, 0.0, 5.0)]),
+        ]);
+        groups.lines[0].right = 4.0;
+        let bytes = bytes(vec![groups]);
+        let groups = readers(&bytes);
+        let style = ParagraphStyle {
+            width: 10.0,
+            tail_indent: 4.0,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+
+        assert_eq!(caret_x(&geometry, downstream(offset)), Some((5.0, 0.0)));
+    }
+}
+
+#[test]
+fn spaces_whose_advances_cancel_out_still_hang_past_the_end_of_the_box() {
+    let text = utf16("a  ");
+    let spaces = TestRun {
+        text: 1..3,
+        right_to_left: false,
+        x: 5.0,
+        advance: 0.0,
+        glyphs: vec![(0, 0.0), (1, 5.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..3, 0.0, vec![run(0..1, false, 0.0, 5.0), spaces]).hanging_from(1),
+    ]);
+    groups.lines[0].right = 5.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 8.0,
+        tail_indent: 7.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+
+    assert_eq!(caret_x(&geometry, downstream(2)), Some((7.0, 0.0)));
+    let mut rects = Vec::new();
+    geometry.selection_rects(1..2, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![(5.0, 3.0, WritingDirection::LeftToRight, true, true)]
+    );
+}
+
+#[test]
+fn a_line_feed_after_a_glyph_that_reaches_back_keeps_its_caret_at_the_width() {
+    let text = utf16("ab\nc");
+    let glyphs = TestRun {
+        text: 0..2,
+        right_to_left: false,
+        x: 0.0,
+        advance: 5.0,
+        glyphs: vec![(0, 0.0), (1, 10.0)],
+    };
+    let mut groups = contents(vec![
+        line(0..3, 0.0, vec![glyphs]),
+        line(3..4, 20.0, vec![run(3..4, false, 0.0, 5.0)]),
+    ]);
+    groups.lines[0].right = 5.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    for (tail_indent, caret) in [(0.0, 8.0), (7.0, 7.0)] {
+        let style = ParagraphStyle {
+            width: 8.0,
+            tail_indent,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+
+        assert_eq!(caret_x(&geometry, downstream(2)), Some((caret, 0.0)));
+    }
+}
+
+#[test]
+fn a_zero_width_space_without_a_glyph_after_right_to_left_text_hangs() {
+    let text = utf16("a\u{5D1}\u{200B}");
+    let mut groups = contents(vec![line(
+        0..3,
+        0.0,
+        vec![run(0..1, false, 0.0, 5.0), run(1..2, true, 9.0, 3.0)],
+    )]);
+    groups.lines[0].right = 5.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(8.0));
+
+    assert_eq!(caret_x(&geometry, upstream(3)), Some((8.0, 0.0)));
+}
+
+#[test]
 fn a_figure_space_that_hangs_past_the_width_keeps_its_caret_at_the_width() {
     let text = utf16("ab\u{2007}");
-    for (right, caret) in [(20.0, 25.0), (30.0, 30.0)] {
-        let mut groups = contents(vec![line(0..3, 0.0, vec![run(0..3, false, 0.0, 10.0)])]);
+    for (right, hangs_from, caret) in [(20.0, Some(2), 25.0), (30.0, None, 30.0)] {
+        let mut first = line(
+            0..3,
+            0.0,
+            vec![run(0..2, false, 0.0, 10.0), run(2..3, false, 20.0, 10.0)],
+        );
+        first.hangs_from = hangs_from;
+        let mut groups = contents(vec![first]);
         groups.lines[0].right = right;
         let bytes = bytes(vec![groups]);
         let groups = readers(&bytes);
-        let geometry = Geometry::from_display_list(groups.as_slice(), &text, 25.0);
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(25.0));
 
         assert_eq!(caret_x(&geometry, upstream(3)), Some((caret, 0.0)));
     }
@@ -702,7 +980,7 @@ fn a_range_whose_ends_lie_inside_one_grapheme_cluster_is_empty() {
         vec![run(0..3, false, 0.0, 10.0)],
     )])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     geometry.selection_rects(0..1, EVERYWHERE, &mut rects);
     assert_eq!(rects, Vec::new());
@@ -723,7 +1001,8 @@ fn a_hidden_character_in_a_glyph_cluster_takes_no_width() {
     };
     let bytes = bytes(vec![contents(vec![line(0..3, 0.0, vec![glyphs])])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(1)), Some((10.0, 0.0)));
     assert_eq!(caret_x(&geometry, downstream(2)), Some((10.0, 0.0)));
@@ -741,7 +1020,8 @@ fn a_glyph_with_a_negative_advance_keeps_the_edges_it_has() {
     };
     let bytes = bytes(vec![contents(vec![line(0..4, 0.0, vec![glyphs])])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(2)), Some((6.0, 0.0)));
     assert_eq!(caret_x(&geometry, downstream(3)), Some((2.0, 0.0)));
@@ -760,8 +1040,36 @@ fn a_glyph_with_a_negative_advance_keeps_the_edges_it_has() {
             (2.0, 1.0, WritingDirection::LeftToRight, false, true),
         ]
     );
-    let narrow = Geometry::from_display_list(groups.as_slice(), &text, 5.0);
+    let narrow = Geometry::from_display_list(groups.as_slice(), &text, &at_width(5.0));
     assert_eq!(caret_x(&narrow, upstream(2)), Some((6.0, 0.0)));
+}
+
+#[test]
+fn the_indent_before_text_that_a_negative_advance_reverses_takes_its_own_rectangle() {
+    let text = utf16("x\nabxx");
+    let reversed = TestRun {
+        text: 2..6,
+        right_to_left: false,
+        x: 12.0,
+        advance: 14.0,
+        glyphs: vec![(0, 0.0), (1, -4.0), (2, 2.0), (3, 8.0)],
+    };
+    let bytes = bytes(vec![contents(vec![
+        line(0..2, 0.0, vec![run(0..1, false, 0.0, 10.0)]),
+        line(2..6, 20.0, vec![reversed]),
+    ])]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
+    let mut rects = Vec::new();
+    geometry.selection_rects(0..3, EVERYWHERE, &mut rects);
+    assert_eq!(
+        parts(&rects),
+        vec![
+            (0.0, 100.0, WritingDirection::LeftToRight, true, false),
+            (0.0, 8.0, WritingDirection::LeftToRight, false, false),
+            (8.0, 4.0, WritingDirection::LeftToRight, false, true),
+        ]
+    );
 }
 
 #[test]
@@ -777,7 +1085,8 @@ fn a_run_boundary_keeps_a_cluster_edge_that_a_negative_advance_moves_left() {
     let runs = vec![run(0..1, false, 0.0, 5.0), accented];
     let bytes = bytes(vec![contents(vec![line(0..3, 0.0, runs)])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(1)), Some((3.0, 0.0)));
 }
@@ -794,7 +1103,8 @@ fn a_grapheme_whose_end_edge_comes_before_its_start_edge_gets_a_rectangle_of_its
     };
     let bytes = bytes(vec![contents(vec![line(0..3, 0.0, vec![glyphs])])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     let mut rects = Vec::new();
     geometry.selection_rects(0..2, EVERYWHERE, &mut rects);
@@ -823,7 +1133,7 @@ fn the_space_between_line_groups_belongs_to_the_line_above_it() {
         contents(vec![line(2..4, 40.0, vec![run(2..4, false, 0.0, 10.0)])]),
     ]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     let visible = Rect {
         x: 0.0,
@@ -886,7 +1196,7 @@ fn a_mark_whose_offset_reaches_past_its_base_moves_no_edge() {
         groups: &readers,
         pen_positions: vec![vec![0.0, 10.0, 10.0]],
     };
-    let geometry = Geometry::from_display_list(&groups, &text, f32::INFINITY);
+    let geometry = Geometry::from_display_list(&groups, &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(2)), Some((10.0, 0.0)));
     let mut rects = Vec::new();
@@ -913,7 +1223,7 @@ fn a_glyph_that_an_offset_moves_back_keeps_the_width_its_pen_gives_it() {
         groups: &readers,
         pen_positions: vec![vec![0.0, 17.0, 25.5, 34.0]],
     };
-    let geometry = Geometry::from_display_list(&groups, &text, f32::INFINITY);
+    let geometry = Geometry::from_display_list(&groups, &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(2)), Some((25.5, 0.0)));
     let mut rects = Vec::new();
@@ -938,7 +1248,8 @@ fn a_right_to_left_cluster_of_several_advancing_glyphs_keeps_its_whole_advance()
     emoji.direction = WritingDirection::RightToLeft;
     let bytes = bytes(vec![contents(vec![emoji])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(5)), Some((17.0, 0.0)));
     let mut rects = Vec::new();
@@ -963,7 +1274,8 @@ fn a_mark_with_a_negative_advance_leaves_its_cluster_edge_at_the_base_letter() {
     word.direction = WritingDirection::RightToLeft;
     let bytes = bytes(vec![contents(vec![word])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(caret_x(&geometry, downstream(2)), Some((8.0, 0.0)));
     let mut rects = Vec::new();
@@ -1022,7 +1334,7 @@ fn reads_to_select_a_line_across(count: u32) -> usize {
         reads: std::cell::Cell::new(0),
         lookups: std::cell::Cell::new(0),
     };
-    let geometry = Geometry::from_display_list(&counting, &text, f32::INFINITY);
+    let geometry = Geometry::from_display_list(&counting, &text, &ParagraphStyle::default());
     let mut rects = Vec::new();
     geometry.selection_rects(0..count * 2, EVERYWHERE, &mut rects);
     assert_eq!(rects.len(), 1);
@@ -1054,7 +1366,7 @@ fn a_line_feed_in_the_cluster_of_a_space_leaves_the_space_its_width() {
         line(4..6, 20.0, vec![run(4..6, false, 0.0, 10.0)]),
     ])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
 
     assert_eq!(caret_x(&geometry, downstream(3)), Some((30.0, 0.0)));
 }
@@ -1073,7 +1385,7 @@ fn a_line_feed_after_right_to_left_text_lies_at_the_line_end() {
         line(4..5, 20.0, vec![run(4..5, false, 0.0, 10.0)]),
     ])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
 
     assert_eq!(caret_x(&geometry, upstream(3)), Some((10.0, 0.0)));
     assert_eq!(caret_x(&geometry, downstream(3)), Some((30.0, 0.0)));
@@ -1092,21 +1404,21 @@ fn a_line_feed_after_right_to_left_text_lies_at_the_line_end() {
 #[test]
 fn an_invisible_character_that_hangs_with_whitespace_keeps_its_caret_at_the_width() {
     let text = utf16("ab \u{200B}cd");
-    let glyphs = TestRun {
-        text: 0..4,
+    let hanging = TestRun {
+        text: 2..4,
         right_to_left: false,
-        x: 0.0,
-        advance: 30.0,
-        glyphs: vec![(0, 0.0), (1, 10.0), (2, 20.0), (3, 30.0)],
+        x: 20.0,
+        advance: 10.0,
+        glyphs: vec![(0, 0.0), (1, 10.0)],
     };
     let mut groups = contents(vec![
-        line(0..4, 0.0, vec![glyphs]),
+        line(0..4, 0.0, vec![run(0..2, false, 0.0, 10.0), hanging]).hanging_from(2),
         line(4..6, 20.0, vec![run(4..6, false, 0.0, 10.0)]),
     ]);
     groups.lines[0].right = 20.0;
     let bytes = bytes(vec![groups]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 25.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(25.0));
 
     assert_eq!(caret_x(&geometry, upstream(3)), Some((25.0, 0.0)));
     assert_eq!(caret_x(&geometry, downstream(3)), Some((25.0, 0.0)));
@@ -1142,7 +1454,7 @@ fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
     second.pieces[0].right = 30.0;
     let bytes = bytes(vec![contents(vec![first, second])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
 
     assert_eq!(caret_x(&geometry, downstream(3)), Some((10.0, 0.0)));
     assert_eq!(
@@ -1165,6 +1477,101 @@ fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
 }
 
 #[test]
+fn a_line_that_goes_on_with_a_formula_takes_the_box_of_a_later_line() {
+    let text = utf16("ax\ny    ");
+    let piece = |text: std::ops::Range<u32>, left: f32, first_run: u32| FormulaPiece {
+        formula_text_start: 1,
+        formula_text_length: 3,
+        text_start: text.start,
+        text_length: text.end - text.start,
+        left,
+        right: left + 10.0,
+        height: 12.0,
+        first_run,
+        run_count: 1,
+        ..FormulaPiece::default()
+    };
+    let mut first = line(
+        0..3,
+        0.0,
+        vec![run(0..1, false, 0.0, 10.0), run(1..3, false, 10.0, 5.0)],
+    );
+    first.pieces.push(piece(1..3, 10.0, 1));
+    let mut second = line(
+        3..8,
+        20.0,
+        vec![run(3..4, false, 18.0, 10.0), run(4..8, false, 28.0, 5.0)],
+    )
+    .hanging_from(4);
+    second.pieces.push(piece(3..4, 18.0, 2));
+    let mut groups = contents(vec![first, second]);
+    groups.lines[1].right = 28.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    let style = ParagraphStyle {
+        width: 40.0,
+        head_indent: 18.0,
+        tail_indent: 15.0,
+        ..ParagraphStyle::default()
+    };
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+
+    assert_eq!(caret_x(&geometry, downstream(8)), Some((40.0, 20.0)));
+}
+
+#[test]
+fn whitespace_after_a_formula_that_scrolls_keeps_its_carets_past_the_formula() {
+    let text = utf16("xyz ");
+    let mut first = line(
+        0..4,
+        0.0,
+        vec![
+            run(0..3, false, 0.0, 40.0 / 3.0),
+            run(3..4, false, 40.0, 5.0),
+        ],
+    )
+    .hanging_from(3);
+    first.pieces.push(FormulaPiece {
+        formula_text_start: 0,
+        formula_text_length: 3,
+        text_start: 0,
+        text_length: 3,
+        left: 0.0,
+        right: 40.0,
+        height: 12.0,
+        first_run: 0,
+        run_count: 1,
+        scrolls: true,
+        ..FormulaPiece::default()
+    });
+    let mut groups = contents(vec![first]);
+    groups.lines[0].right = 30.0;
+    let bytes = bytes(vec![groups]);
+    let groups = readers(&bytes);
+    for (width, selected) in [(70.0, 5.0), (35.0, 0.0)] {
+        let style = ParagraphStyle {
+            width,
+            tail_indent: 30.0,
+            ..ParagraphStyle::default()
+        };
+        let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
+
+        assert_eq!(caret_x(&geometry, downstream(3)), Some((40.0, 0.0)));
+        assert_eq!(caret_x(&geometry, downstream(4)), Some((40.0, 0.0)));
+        assert_eq!(
+            geometry.closest_position(Point { x: 16.0, y: 5.0 }),
+            Some(downstream(0))
+        );
+        let mut rects = Vec::new();
+        geometry.selection_rects(3..4, EVERYWHERE, &mut rects);
+        assert_eq!(
+            parts(&rects),
+            vec![(40.0, selected, WritingDirection::LeftToRight, true, true)]
+        );
+    }
+}
+
+#[test]
 fn a_point_far_past_a_line_finds_the_caret_nearest_it() {
     let text = utf16("ab");
     let bytes = bytes(vec![contents(vec![line(
@@ -1173,7 +1580,8 @@ fn a_point_far_past_a_line_finds_the_caret_nearest_it() {
         vec![run(0..2, false, 0.0, 10.0)],
     )])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     for x in [1.0e9, f32::INFINITY] {
         assert_eq!(
@@ -1193,7 +1601,7 @@ fn a_line_whose_band_misses_the_visible_area_gives_no_rectangle_even_with_tall_i
     groups.lines[0].ink_bottom = 23.0;
     let bytes = bytes(vec![groups]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     let visible = Rect {
         x: 0.0,
@@ -1230,7 +1638,7 @@ fn selection_rectangles_hold_only_text_that_follows_on_in_the_text() {
     mixed.direction = WritingDirection::RightToLeft;
     let bytes = bytes(vec![contents(vec![mixed])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     geometry.selection_rects(0..4, EVERYWHERE, &mut rects);
 
@@ -1268,7 +1676,8 @@ fn a_point_over_a_formula_finds_the_nearer_of_its_outer_edges() {
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
 
     assert_eq!(
         geometry.closest_position(Point { x: 15.0, y: 5.0 }),
@@ -1302,7 +1711,7 @@ fn a_formula_whose_source_starts_with_a_line_feed_keeps_its_box() {
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);
-    let geometry = Geometry::from_display_list(groups.as_slice(), &text, 100.0);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(100.0));
     let mut rects = Vec::new();
     geometry.selection_rects(1..3, EVERYWHERE, &mut rects);
 
@@ -1333,7 +1742,7 @@ fn a_selection_looks_up_where_few_line_groups_lie() {
         reads: std::cell::Cell::new(0),
         lookups: std::cell::Cell::new(0),
     };
-    let geometry = Geometry::from_display_list(&counting, &text, 100.0);
+    let geometry = Geometry::from_display_list(&counting, &text, &at_width(100.0));
     let visible = Rect {
         x: 0.0,
         y: 2_005.0,

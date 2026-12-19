@@ -21,6 +21,36 @@
 //! without the kerning. That lay up to 0.33 points away in the system font at 17 points (iOS 27.2
 //! simulator, 2026-12-18).
 //!
+//! When the width is finite, a selection that started on an earlier line covers a line's indent
+//! from the line's text to the edge of the width. TextKit 2 covers it from the edge of the line's
+//! layout fragment, which in the lines compared lay at the text except in some right-to-left lines
+//! under a tail indent. There the fragment ended past the text and left part of the indent
+//! unselected, around a tab in the last paragraph of the text and around whitespace that ends a
+//! paragraph whose text makes it run right to left. In 17-point system text at width 200, with a
+//! first-line head indent of 16 and a tail indent of -16, TextKit 2 stops at 184 on a last
+//! paragraph of a bullet, a tab and a Hebrew word, where the text ends, and covers the same
+//! paragraph to 200 when another one follows it (macOS 27.0.1, 2026-12-19). The core covers the
+//! whole indent in each case.
+//!
+//! Whitespace that hangs at the end of a left-to-right line has its carets no further right than
+//! the end of the line's box, where the tail indent puts it, as TextKit 2 does, while its selection
+//! runs on as far as the width. So the edge of a selection that ends in that whitespace can lie
+//! past the caret of its end. When a head indent puts the box past the width, the carets reach no
+//! further than the width. On a right-to-left line, the carets and the selection of such whitespace
+//! reach no further left than the left edge when the width is finite. In either direction they
+//! never move back past the edge of the line's content or a formula on the line, so where the
+//! content reaches past these limits, they stay at its edge. Whitespace that the line counts toward
+//! its content, as it counts a figure space before a break between grapheme clusters, keeps its
+//! edges.
+//!
+//! TextKit 2 instead puts every caret past the box of a left-to-right line at the box's end, inside
+//! the text, as it puts the caret after a 6-point letter at 4 points under a box that ends there
+//! (macOS 27.0.1, 2026-12-19). On a right-to-left line it lets the carets of hanging whitespace run
+//! past the left edge, and under a tail indent it also moves the carets of other text on the line
+//! away from that text. In 10-point Courier New at width 50 under a tail indent of -20, it puts the
+//! carets of three Hebrew letters before six spaces all at 30, while the letters lie from 32 to 50
+//! (iOS 27.2 simulator, 2026-12-19).
+//!
 //! Text that no glyph holds, such as a line feed, takes no width. It lies at the end of the
 //! grapheme cluster before it on its line, or at the start of the one after it when nothing on the
 //! line comes before it. Text that shaping hides takes no width either, even when it shares a
@@ -54,6 +84,7 @@
 //! ```
 //! use rork_markdown_layout::display_list::{Glyph, Line, LineGroup, LineGroupContents, Run};
 //! use rork_markdown_layout::geometry::{Affinity, Geometry, Point, Position};
+//! use rork_markdown_layout::typesetter::ParagraphStyle;
 //!
 //! let mut contents = LineGroupContents::new();
 //! contents.lines.push(Line { height: 20.0, baseline: 16.0, right: 20.0, text_length: 2,
@@ -64,7 +95,8 @@
 //! let bytes = contents.to_bytes()?;
 //! let groups = [LineGroup::new(&bytes)?];
 //! let text: Vec<u16> = "ab".encode_utf16().collect();
-//! let geometry = Geometry::from_display_list(groups.as_slice(), &text, f32::INFINITY);
+//! let style = ParagraphStyle::default();
+//! let geometry = Geometry::from_display_list(groups.as_slice(), &text, &style);
 //! let position = geometry.closest_position(Point { x: 12.0, y: 5.0 });
 //! assert_eq!(position, Some(Position { offset: 1, affinity: Affinity::Downstream }));
 //! assert_eq!(geometry.caret_rect(Position { offset: 2, ..Position::default() }).map(|r| r.x),
@@ -78,8 +110,8 @@ use std::ops::Range;
 use icu_segmenter::GraphemeClusterSegmenter;
 
 use crate::display_list::{Line, LineGroup, LineGroupContents, WritingDirection};
-use crate::shape::shaping_hides;
-use crate::typesetter::{self, can_hang};
+use crate::shape::{narrow, shaping_hides};
+use crate::typesetter::{self, Indents, ParagraphStyle, ends_paragraph};
 
 /// Which of the two caret positions of an offset a [`Position`] means.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -240,22 +272,34 @@ pub struct Geometry<'a, G: LineGroups + ?Sized> {
     groups: &'a G,
     text: &'a [u16],
     width: f32,
+    indents: Indents,
 }
 
 impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// Creates the queries of a paragraph whose display list `groups` holds and whose rendered
-    /// text, in UTF-16 code units, `text` holds.
+    /// text, in UTF-16 code units, `text` holds, laid out with `style`.
     ///
-    /// `width` is the width in points at which the paragraph's lines broke, or infinity when they
-    /// did not wrap. A selection that goes on past the end of a line runs to that width, or to the
-    /// paragraph's left edge on a right-to-left line. Whitespace that hangs past that width at the
-    /// end of a line has its carets at the width, or at the left edge on a right-to-left line.
+    /// The queries read the width, the direction and the indents of `style`, and a width past
+    /// `f32::MAX` counts as infinite. A selection that goes on past the end of a line runs to that
+    /// width, or to the paragraph's left edge on a right-to-left line. Whitespace that hangs at the
+    /// end of a left-to-right line has its carets no further right than the end of the line's box,
+    /// where the tail indent puts it, or than the width when a head indent puts the box past it.
+    /// Its selection reaches no further than the width. On a right-to-left line, its carets and its
+    /// selection reach no further left than the left edge, unless the width is infinite. None of
+    /// these limits moves them back past the edge of the line's content or a formula on the line,
+    /// and whitespace that the line counts toward its content keeps its edges.
     #[must_use]
-    pub fn from_display_list(groups: &'a G, text: &'a [u16], width: f32) -> Self {
+    pub fn from_display_list(groups: &'a G, text: &'a [u16], style: &ParagraphStyle<'_>) -> Self {
+        let width = if style.width > f64::from(f32::MAX) {
+            f32::INFINITY
+        } else {
+            narrow(style.width)
+        };
         Self {
             groups,
             text,
             width,
+            indents: Indents::new(style),
         }
     }
 
@@ -273,7 +317,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     pub fn closest_position(&self, point: Point) -> Option<Position> {
         let line = self.line_at_height(point.y)?;
         let is_last = self.next_line(&line).is_none();
-        let graphemes = self.graphemes(&line);
+        let graphemes = self.caret_graphemes(&line);
         let paragraph_end = self.paragraph_end();
         let (left, right) = graphemes.iter().fold(
             (f32::INFINITY, f32::NEG_INFINITY),
@@ -380,17 +424,23 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     ///
     /// Each rectangle covers the selected grapheme clusters of one line that lie side by side in
     /// one direction and follow one another in the text, across the line's band, so the edges of a
-    /// rectangle that holds the range's start or end are carets of the range. A grapheme cluster
+    /// rectangle that holds the range's start or end are carets of the range, apart from whitespace
+    /// that hangs past the end of a line's box, as the module docs describe. A grapheme cluster
     /// that a negative advance puts inside the rectangle before it, or whose end edge it puts
     /// before its start edge, takes a rectangle of its own. The rectangles come line by line in the
     /// order of the text, and from left to right on each line. Only the lines whose bands meet
     /// `visible` and the lines that hold the range's start and end give rectangles, so a selection
     /// of a long paragraph costs no more than the lines near `visible`. When the range goes on past
     /// the end of a line, or holds the character that ends it, such as a line feed, the selection
-    /// runs on from the line's end to the width that [`Self::from_display_list`] took, or to the
-    /// left edge on a right-to-left line. It does so in the rectangle at the line's end, or in a
-    /// rectangle of its own when text that is not selected lies between them. An empty range gives
-    /// no rectangles.
+    /// runs on from the line's end to the width of the style that [`Self::from_display_list`] took,
+    /// or to the left edge on a right-to-left line. It does so in the rectangle at the line's end,
+    /// or in a rectangle of its own when text that is not selected lies between them. When the
+    /// range started on an earlier line and the width is finite, the selection also runs back from
+    /// the line's start to the left edge, or to that width on a right-to-left line, so it covers an
+    /// indent before the line's text as TextKit 2 does. It does so in the rectangle at the line's
+    /// start, or in a rectangle of its own when text that is not selected, text in the other
+    /// direction or text that a negative advance reverses lies at the line's start. An empty range
+    /// gives no rectangles.
     pub fn selection_rects(&self, range: Range<u32>, visible: Rect, out: &mut Vec<SelectionRect>) {
         out.clear();
         let range = self.clamp(range);
@@ -430,6 +480,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             let first = out.len();
             let mut part_text = 0..0;
             let mut part_is_reversed = false;
+            let mut leftmost_is_reversed = false;
             for grapheme in selected {
                 let holds_start = start == Some(grapheme.text.start);
                 let holds_end = end == Some(grapheme.text.end);
@@ -454,6 +505,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 } else {
                     part_text = grapheme.text.clone();
                     part_is_reversed = is_reversed;
+                    if out.len() == first {
+                        leftmost_is_reversed = is_reversed;
+                    }
                     out.push(SelectionRect {
                         rect: Rect {
                             x: grapheme.left(),
@@ -466,6 +520,14 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                         contains_end: holds_end,
                     });
                 }
+            }
+            if range.start < line.text.start && self.width.is_finite() {
+                let start_is_reversed = match line.direction {
+                    WritingDirection::LeftToRight => leftmost_is_reversed,
+                    WritingDirection::RightToLeft => part_is_reversed,
+                };
+                let band = (top, bottom);
+                self.pad_start(&line, &graphemes, band, start_is_reversed, out, first);
             }
             if goes_past && self.width.is_finite() {
                 self.pad(&line, &graphemes, (top, bottom), out, first);
@@ -582,22 +644,95 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         }
     }
 
+    /// Runs the selection rectangles of one line, which start at `first` in `out`, back from the
+    /// line's start to the left edge, or to the width on a right-to-left line, for a selection
+    /// that started on an earlier line. The width must be finite.
+    ///
+    /// The rectangle at the line's start grows when nothing lies between it and the line's start
+    /// and its direction is the line's. Otherwise a rectangle of its own fills the space before
+    /// the line's text, as [`Self::pad`] does at the line's end. It does so too when
+    /// `is_reversed` tells that a negative advance put the end edge of that rectangle's text
+    /// before its start edge, because growing it would move the edge where a caret of the
+    /// selection lies.
+    fn pad_start(
+        &self,
+        line: &LineView,
+        graphemes: &[Grapheme],
+        (top, bottom): (f32, f32),
+        is_reversed: bool,
+        out: &mut Vec<SelectionRect>,
+        first: usize,
+    ) {
+        let part = |x: f32, width: f32| SelectionRect {
+            rect: Rect {
+                x,
+                y: top,
+                width,
+                height: bottom - top,
+            },
+            direction: line.direction,
+            contains_start: false,
+            contains_end: false,
+        };
+        match line.direction {
+            WritingDirection::LeftToRight => {
+                let start = graphemes
+                    .iter()
+                    .map(Grapheme::left)
+                    .fold(line.left, f32::min);
+                if start <= 0.0 {
+                    return;
+                }
+                match out[first..].first_mut() {
+                    Some(leftmost)
+                        if !is_reversed
+                            && leftmost.direction == line.direction
+                            && leftmost.rect.x <= start + EDGE_TOLERANCE =>
+                    {
+                        leftmost.rect.width += leftmost.rect.x;
+                        leftmost.rect.x = 0.0;
+                    }
+                    _ => out.insert(first, part(0.0, start)),
+                }
+            }
+            WritingDirection::RightToLeft => {
+                let start = graphemes
+                    .iter()
+                    .map(Grapheme::right)
+                    .fold(line.right, f32::max);
+                if start >= self.width {
+                    return;
+                }
+                match out[first..].last_mut() {
+                    Some(last)
+                        if !is_reversed
+                            && last.direction == line.direction
+                            && last.rect.x + last.rect.width >= start - EDGE_TOLERANCE =>
+                    {
+                        last.rect.width = self.width - last.rect.x;
+                    }
+                    _ => out.push(part(start, self.width - start)),
+                }
+            }
+        }
+    }
+
     /// Returns the line that a position's caret lies on and the caret's x.
     fn caret(&self, position: Position) -> Option<(LineView, f32)> {
         let offset = position.offset.min(self.paragraph_end());
         let mut line = self.line_at_offset(offset)?;
-        let mut graphemes = self.graphemes(&line);
+        let mut graphemes = self.caret_graphemes(&line);
         let offset = stop_before(&graphemes, offset);
         if offset < line.text.start {
             line = self.line_at_offset(offset)?;
-            graphemes = self.graphemes(&line);
+            graphemes = self.caret_graphemes(&line);
         }
         let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
         if position.affinity == Affinity::Upstream
             && offset == line.text.start
             && let Some(previous) = self.previous_line(&line)
             && let Some(x) = self
-                .graphemes(&previous)
+                .caret_graphemes(&previous)
                 .last()
                 .filter(|last| !last.ends_line)
                 .map(Grapheme::end_edge)
@@ -925,36 +1060,112 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
 
     /// Moves the edges of text that hangs past the width at the end of a line to the width, or to
     /// the left edge on a right-to-left line, so that its carets and selection stay inside the
-    /// paragraph. That text is the whitespace and the invisible characters at the line's end in
-    /// the order of the text that can hang, as [`can_hang`] tells. Where the line counts such a
-    /// character toward the width, as it counts a figure space before a break between grapheme
-    /// clusters, the character lies inside the line's content and keeps its edges. A space that
-    /// other text follows keeps its edges, also where a negative advance after it brings the line back inside the
-    /// width, and so does text wider than the width.
+    /// paragraph. That text is the whitespace and the invisible characters at the line's end that
+    /// hang, as [`Self::split_hanging`] tells. Where the line counts such a character toward the
+    /// width, as it counts a figure space before a break between grapheme clusters, the character
+    /// lies inside the line's content and keeps its edges. A space that other text follows keeps
+    /// its edges, also where a negative advance after it brings the line back inside the width. The
+    /// edges never move back past the edge of the line's content, which can lie past the width, or
+    /// past a formula that scrolls sideways beyond that edge.
     fn hold_hanging_whitespace(&self, graphemes: &mut [Grapheme], line: &LineView) {
         if !self.width.is_finite() {
             return;
         }
-        let whitespace = graphemes
-            .iter_mut()
-            .rev()
-            .take_while(|grapheme| grapheme.can_hang);
+        let (text, whitespace) = self.split_hanging(graphemes, line);
         match line.direction {
             WritingDirection::LeftToRight => {
-                let limit = self.width.max(line.right);
+                let limit = formulas(text)
+                    .map(Grapheme::right)
+                    .fold(self.width.max(line.right), f32::max);
                 for grapheme in whitespace {
                     grapheme.start = grapheme.start.min(limit);
                     grapheme.end = grapheme.end.min(limit);
                 }
             }
             WritingDirection::RightToLeft => {
-                let limit = line.left.min(0.0);
+                let limit = formulas(text)
+                    .map(Grapheme::left)
+                    .fold(line.left.min(0.0), f32::min);
                 for grapheme in whitespace {
                     grapheme.start = grapheme.start.max(limit);
                     grapheme.end = grapheme.end.max(limit);
                 }
             }
         }
+    }
+
+    /// Returns the grapheme clusters of a line as [`Self::graphemes`] does, with the edges of the
+    /// whitespace that hangs at the end of a left-to-right line moved back to the end of the line's
+    /// box, where TextKit 2 puts its carets. The selection of that whitespace still reaches the
+    /// width, as TextKit 2 draws it. The edges never move back past the edge of the line's content
+    /// or past a formula that scrolls sideways beyond it.
+    fn caret_graphemes(&self, line: &LineView) -> Vec<Grapheme> {
+        let mut graphemes = self.graphemes(line);
+        if line.direction == WritingDirection::LeftToRight {
+            let frame = self.indents.frame(self.starts_paragraph(line, &graphemes));
+            let (text, whitespace) = self.split_hanging(&mut graphemes, line);
+            let limit = formulas(text)
+                .map(Grapheme::right)
+                .fold(narrow(frame.left + frame.width).max(line.right), f32::max);
+            for grapheme in whitespace {
+                grapheme.start = grapheme.start.min(limit);
+                grapheme.end = grapheme.end.min(limit);
+            }
+        }
+        graphemes
+    }
+
+    /// Splits the grapheme clusters of a line, in the order of the text, before the text that
+    /// hangs at its end.
+    ///
+    /// That text starts where the first run of the line that the display list marks as hanging
+    /// starts, or earlier where text that no glyph holds, such as a line feed, follows the text
+    /// that the line's other runs and formula pieces hold. It runs to the line's end. Whitespace
+    /// that the line counts toward its content never hangs, as a figure space before a break
+    /// between grapheme clusters does not.
+    fn split_hanging<'g>(
+        &self,
+        graphemes: &'g mut [Grapheme],
+        line: &LineView,
+    ) -> (&'g mut [Grapheme], &'g mut [Grapheme]) {
+        let (mut hanging, mut content) = (line.text.end, line.text.start);
+        for (group_index, _, entry) in &line.entries {
+            let Some(group) = self.group(*group_index) else {
+                continue;
+            };
+            for run in group.runs_of(entry) {
+                if run.hangs {
+                    hanging = hanging.min(run.text_start);
+                } else {
+                    content = content.max(run.text_start.saturating_add(run.text_length.into()));
+                }
+            }
+            for piece in group.formula_pieces_of(entry) {
+                content = content.max(piece.text_start.saturating_add(piece.text_length));
+            }
+        }
+        let start = hanging.min(content);
+        let first = graphemes.partition_point(|grapheme| grapheme.text.start < start);
+        graphemes.split_at_mut(first)
+    }
+
+    /// Returns whether a line whose grapheme clusters are `graphemes` starts a paragraph, as the
+    /// typesetter tells it. A line that goes on with a formula from the line before it does not,
+    /// because the typesetter reads a line feed inside a formula as a symbol.
+    fn starts_paragraph(&self, line: &LineView, graphemes: &[Grapheme]) -> bool {
+        let continues_formula = graphemes.iter().any(|grapheme| {
+            grapheme
+                .formula
+                .as_ref()
+                .is_some_and(|formula| formula.start < line.text.start)
+        });
+        let before = usize::try_from(line.text.start)
+            .ok()
+            .and_then(|start| start.checked_sub(1))
+            .and_then(|index| self.text.get(index));
+        !continues_formula
+            && before
+                .is_none_or(|&unit| char::from_u32(u32::from(unit)).is_some_and(ends_paragraph))
     }
 
     /// Returns the shaped clusters and formula pieces of a line in the order of the text, each
@@ -1214,7 +1425,6 @@ fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
         for grapheme in unit.iter_mut() {
             grapheme.ends_line = false;
             grapheme.is_hidden = false;
-            grapheme.can_hang = false;
         }
     }
     let shown = unit
@@ -1303,6 +1513,14 @@ impl Span {
     }
 }
 
+/// Returns the grapheme clusters of formula pieces among `graphemes`, whose boxes can reach past
+/// the content edges of their line where they scroll sideways.
+fn formulas(graphemes: &[Grapheme]) -> impl Iterator<Item = &Grapheme> {
+    graphemes
+        .iter()
+        .filter(|grapheme| grapheme.formula.is_some())
+}
+
 /// A grapheme cluster of a line, with the edges where its text starts and ends.
 ///
 /// The edges keep their direction. A glyph with a negative advance ends left of where it
@@ -1315,7 +1533,6 @@ struct Grapheme {
     direction: WritingDirection,
     ends_line: bool,
     is_hidden: bool,
-    can_hang: bool,
     formula: Option<Range<u32>>,
 }
 
@@ -1333,8 +1550,6 @@ impl Grapheme {
                 .is_some_and(|character| character.is_ok_and(typesetter::ends_line)),
             is_hidden: !units.is_empty()
                 && characters().all(|character| character.is_ok_and(shaping_hides)),
-            can_hang: !units.is_empty()
-                && characters().all(|character| character.is_ok_and(can_hang)),
             formula: None,
         }
     }

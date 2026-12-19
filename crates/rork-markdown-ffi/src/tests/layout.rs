@@ -10,6 +10,8 @@ use rork_markdown_layout::typesetter::Typesetter;
 
 use super::*;
 
+mod formulas;
+
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
 /// without indents or tab stops.
 const STYLE: RmdParagraphStyle = RmdParagraphStyle {
@@ -410,15 +412,27 @@ fn add_instance(
     (status, unsafe { index.assume_init() })
 }
 
-/// Calls `rmd_display_list_create` with an output that holds a stale pointer.
+/// Calls `rmd_display_list_create` without formulas, with an output that holds a stale pointer.
 fn create(
     state: Option<&RmdFontState>,
     text: &[u8],
     runs: &[RmdStyleRun],
     style: Option<&RmdParagraphStyle>,
 ) -> (RmdStatus, *mut RmdDisplayList) {
+    create_with_formulas(state, text, runs, None, style)
+}
+
+/// Calls `rmd_display_list_create` with an output that holds a stale pointer.
+fn create_with_formulas(
+    state: Option<&RmdFontState>,
+    text: &[u8],
+    runs: &[RmdStyleRun],
+    formulas: Option<&RmdFormulas>,
+    style: Option<&RmdParagraphStyle>,
+) -> (RmdStatus, *mut RmdDisplayList) {
     let mut display_list = MaybeUninit::new(ptr::dangling_mut());
-    // SAFETY: `text` and `runs` hold as many readable values as their lengths say.
+    // SAFETY: `text` and `runs` hold as many readable values as their lengths say, and the
+    // formulas' callback keeps the promises of `RmdSizedFontCallback`.
     let status = unsafe {
         rmd_display_list_create(
             state,
@@ -426,6 +440,7 @@ fn create(
             text.len(),
             runs.as_ptr(),
             runs.len(),
+            formulas,
             style,
             Some(&mut display_list),
         )
@@ -758,6 +773,7 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 1,
                 runs.as_ptr(),
                 1,
+                None,
                 Some(&STYLE),
                 Some(&mut display_list),
             ),
@@ -767,6 +783,7 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 3,
                 ptr::null(),
                 1,
+                None,
                 Some(&STYLE),
                 Some(&mut display_list),
             ),
@@ -776,6 +793,7 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 3,
                 runs.as_ptr(),
                 1,
+                None,
                 Some(&STYLE),
                 None,
             ),
@@ -1197,9 +1215,15 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
                 0,
                 None,
             ),
+            rmd_display_list_formulas_shown_as_source(
+                display_list.as_ref(),
+                ptr::null_mut(),
+                0,
+                None,
+            ),
         ]
     };
-    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 4]);
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 5]);
     // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
     assert_eq!(unsafe { count.assume_init() }, 0);
     take_line_groups(display_list);
@@ -1465,6 +1489,30 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
         line_rects(display_list, 0..3, EVERYWHERE)
     });
     assert_eq!(outcome, (RMD_PANIC, Vec::new()));
+    let mut identities = [u32::MAX];
+    let mut shown_as_source = |count: &mut MaybeUninit<usize>| {
+        // SAFETY: The display list came from `rmd_display_list_create` and has not been freed,
+        // and `identities` holds one writable value.
+        unsafe {
+            rmd_display_list_formulas_shown_as_source(
+                display_list.as_ref(),
+                identities.as_mut_ptr(),
+                identities.len(),
+                Some(count),
+            )
+        }
+    };
+    count = MaybeUninit::new(usize::MAX);
+    let status = inject(Function::DisplayListFormulasShownAsSource, || {
+        shown_as_source(&mut count)
+    });
+    // SAFETY: `rmd_display_list_formulas_shown_as_source` writes `*out_count` before anything
+    // else.
+    assert_eq!((status, unsafe { count.assume_init() }), (RMD_PANIC, 0));
+    count = MaybeUninit::new(usize::MAX);
+    let status = shown_as_source(&mut count);
+    // SAFETY: As above.
+    assert_eq!((status, unsafe { count.assume_init() }), (RMD_OK, 0));
     // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
     let status = inject(Function::DisplayListFree, || unsafe {
         rmd_display_list_free(Some(&mut display_list))

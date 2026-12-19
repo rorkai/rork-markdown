@@ -273,6 +273,27 @@ fn lookups(feature: [u8; 4], lookup_type: u16, subtable: &[u8]) -> Vec<u8> {
 /// Returns a `GSUB` or `GPOS` table whose `feature`, for every script, applies the first of
 /// `lookups`, each a lookup type with its only subtable, which can name the others.
 fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
+    layout_table(&[(feature, 0)], lookups)
+}
+
+/// Returns a `GSUB` or `GPOS` table in which each of `features`, a tag and the index of a lookup in
+/// `lookups`, applies that lookup for every script. Each of `lookups` is a lookup type and its only
+/// subtable.
+fn layout_table(features: &[([u8; 4], u16)], lookups: &[(u16, &[u8])]) -> Vec<u8> {
+    let feature_count = u16::try_from(features.len()).unwrap_or(0);
+    let feature_indices: Vec<u8> = (0..feature_count).flat_map(u16::to_be_bytes).collect();
+    let feature_records: Vec<u8> = features
+        .iter()
+        .zip(0_u16..)
+        .flat_map(|(&(tag, _), index)| {
+            tag.into_iter()
+                .chain((2 + 6 * feature_count + 6 * index).to_be_bytes())
+        })
+        .collect();
+    let feature_tables: Vec<u8> = features
+        .iter()
+        .flat_map(|&(_, lookup)| [0, 1, lookup].into_iter().flat_map(u16::to_be_bytes))
+        .collect();
     let count = u16::try_from(lookups.len()).unwrap_or(0);
     let mut offset = 2 + 2 * count;
     let mut offsets = Vec::new();
@@ -292,8 +313,8 @@ fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
     bytes(&[
         &0x0001_0000_u32.to_be_bytes(),
         &10_u16.to_be_bytes(),
-        &30_u16.to_be_bytes(),
-        &44_u16.to_be_bytes(),
+        &(28 + 2 * feature_count).to_be_bytes(),
+        &(30 + 14 * feature_count).to_be_bytes(),
         &1_u16.to_be_bytes(),
         b"DFLT",
         &8_u16.to_be_bytes(),
@@ -301,17 +322,38 @@ fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
         &0_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &0xFFFF_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &feature,
-        &8_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
+        &feature_count.to_be_bytes(),
+        &feature_indices,
+        &feature_count.to_be_bytes(),
+        &feature_records,
+        &feature_tables,
         &count.to_be_bytes(),
         &offsets,
         &tables,
+    ])
+}
+
+/// Returns a subtable of a `GPOS` lookup of type 4 or 6 that attaches `mark` to the glyph `base`
+/// before it, `rise` units above it.
+fn attachment(mark: u16, base: u16, rise: i16) -> Vec<u8> {
+    bytes(&[
+        &1_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &18_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &24_u16.to_be_bytes(),
+        &36_u16.to_be_bytes(),
+        &coverage(mark),
+        &coverage(base),
+        &[1_u16, 0, 6, 1, 0, 0]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>(),
+        &[1_u16, 4, 1, 0]
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>(),
+        &rise.to_be_bytes(),
     ])
 }
 
@@ -626,6 +668,59 @@ fn empty_morx() -> Vec<u8> {
         &2_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &0_u32.to_be_bytes(),
+    ])
+}
+
+/// Returns an Apple `kern` table whose state table moves 200 units of advance onto glyph 2, as
+/// Geeza Pro moves part of the advance of a letter onto a mark after it. A second state table
+/// kerns across the line, so that HarfRust leaves the marks where kerning put them.
+fn state_kerning() -> Vec<u8> {
+    let subtable = |coverage: u16| {
+        bytes(&[
+            &42_u32.to_be_bytes(),
+            &coverage.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &5_u16.to_be_bytes(),
+            &8_u16.to_be_bytes(),
+            &14_u16.to_be_bytes(),
+            &24_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &2_u16.to_be_bytes(),
+            &[1, 4],
+            &[0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            &14_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &14_u16.to_be_bytes(),
+            &0x8020_u16.to_be_bytes(),
+            &201_i16.to_be_bytes(),
+        ])
+    };
+    bytes(&[
+        &0x0001_0000_u32.to_be_bytes(),
+        &2_u32.to_be_bytes(),
+        &subtable(0x0001),
+        &subtable(0x4001),
+    ])
+}
+
+/// Returns a `morx` table whose one noncontextual subtable turns `glyph` into `replacement`, as
+/// Times puts the glyph of U+0344 in place of U+0308 and U+0301.
+fn substituting(glyph: u16, replacement: u16) -> Vec<u8> {
+    bytes(&[
+        &2_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &36_u32.to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &20_u32.to_be_bytes(),
+        &4_u32.to_be_bytes(),
+        &1_u32.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &glyph.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &replacement.to_be_bytes(),
     ])
 }
 
@@ -2135,6 +2230,53 @@ fn a_mark_that_starts_a_line_after_a_space_counts_where_the_line_holds_a_tab_or_
     Ok(())
 }
 
+/// TextKit 2 keeps marks that start a line right after a space in place when the font attaches
+/// one of them to another, unless it attaches one to the space. In Arial at 17 points and 24
+/// points wide, `"ab \u{308}\u{301}ab"` puts the second line's `a` at 0, and at 42 points wide
+/// `"abcd \u{308}\u{301}abc\tx"` keeps the tab on the second line. Both marks move at the start
+/// of a paragraph, and after the space in STIX Two Text, which attaches marks to the space, as
+/// TextKit 2 does on macOS 27.0.1 (2026-12-19).
+#[test]
+fn marks_that_start_a_line_after_a_space_stay_in_place_when_the_font_attaches_one_to_another()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[
+            ("\u{300}", 0),
+            ("\u{301}", 0),
+            ("a", 500),
+            (" ", 250),
+            ("b", 450),
+        ])
+        .outline(1, (-300, -100), (500, 700))
+    };
+    let attached = [font()
+        .table(*b"GPOS", lookups(*b"mkmk", 6, &attachment(2, 1, 500)))
+        .instance()?];
+    let text = "a \u{300}\u{301}a";
+    let lines = placements_in(text, &one_run(text), &attached, &width(9.0))?;
+    assert_eq!(
+        lines.last(),
+        Some(&(5.0, vec![(1, 0.0), (2, 0.0), (3, 0.0)]))
+    );
+    assert_eq!(
+        placements("\u{300}\u{301}a", &attached)?,
+        [(8.0, vec![(1, 3.0), (2, 3.0), (3, 3.0)])]
+    );
+    let text = "aaaaa \u{300}\u{301}bbbbbb\tb";
+    let groups = laid_out(text, &one_run(text), &attached, &width(40.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 10)]);
+    let gpos = layout_table(
+        &[(*b"mark", 0), (*b"mkmk", 1)],
+        &[(4, &attachment(1, 4, 700)), (6, &attachment(2, 1, 500))],
+    );
+    let on_space = [font().table(*b"GPOS", gpos).instance()?];
+    assert_eq!(
+        line_widths("a \u{300}\u{301}a", &on_space, &width(9.0))?,
+        [5.0, 8.0]
+    );
+    Ok(())
+}
+
 /// In a font with a `GPOS` table, as in Arial, shaping can cut the text's glyphs right before
 /// U+200C inside a grapheme cluster, and U+2066 after it puts the mark in an item of its own. The
 /// mark still moves on a line that starts there, so the line keeps its place whatever text follows
@@ -3029,7 +3171,7 @@ fn a_leading_mark_widens_its_line_by_its_own_overhang_wherever_shaping_puts_it()
         .instance()?];
     assert_eq!(
         placements("\u{301}\u{31B}a", &after_a_spacing_mark)?,
-        [(8.0, vec![(3, 2.0), (1, 3.0), (2, 3.0)])]
+        [(8.0, vec![(3, 3.0), (1, 3.0), (2, 3.0)])]
     );
     assert_eq!(
         placements("\u{31B}\u{31B}a", &after_a_spacing_mark)?,
@@ -3845,7 +3987,7 @@ fn a_leading_cluster_keeps_an_order_that_the_font_chose() -> Result<(), Box<dyn 
     ];
     assert_eq!(
         placements("\u{323}\u{301}a", &fonts)?,
-        [(8.0, vec![(2, 1.0), (1, 3.0), (3, 3.0)])]
+        [(8.0, vec![(2, 3.0), (1, 3.0), (3, 3.0)])]
     );
     Ok(())
 }
@@ -4082,6 +4224,218 @@ fn a_spacing_mark_that_starts_a_line_moves_and_keeps_its_advance()
         placements("\u{93E}\u{915}", &with_morx)?,
         [(10.0, vec![(3, 2.0), (4, 5.0)])]
     );
+    Ok(())
+}
+
+/// Returns the placement of each line of `text` without the glyph `hidden`, whose place another
+/// rule settles.
+fn placements_without(
+    text: &str,
+    fonts: &[FontInstance],
+    hidden: u16,
+) -> Result<Vec<Placement>, Error> {
+    Ok(placements(text, fonts)?
+        .into_iter()
+        .map(|(width, glyphs)| {
+            (
+                width,
+                glyphs.into_iter().filter(|&(id, _)| id != hidden).collect(),
+            )
+        })
+        .collect())
+}
+
+#[test]
+fn a_mark_has_no_advance_in_a_morx_font_with_positioning() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [
+        TestFont::new(&[("a", 500), ("\u{301}", 200), ("b", 500), ("c", 500)])
+            .table(*b"morx", empty_morx())
+            .table(*b"GPOS", shifting(4, 100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements_without("a\u{301}b", &fonts, 2)?,
+        [(10.0, vec![(1, 0.0), (3, 5.0)])]
+    );
+    assert_eq!(
+        placements_without("\u{301}a", &fonts, 2)?,
+        [(5.0, vec![(1, 0.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn only_the_mark_of_the_first_character_of_a_morx_font_run_without_positioning_has_an_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[
+            ("\u{300}", 200),
+            ("\u{301}", 300),
+            ("a", 500),
+            ("\u{31B}", 400),
+        ])
+        .table(*b"morx", empty_morx())
+        .instance()
+    };
+    let fonts = [font()?];
+    assert_eq!(
+        placements("\u{301}a", &fonts)?,
+        [(8.0, vec![(2, 0.0), (3, 3.0)])]
+    );
+    assert_eq!(
+        placements_without("\u{300}\u{301}a", &fonts, 2)?,
+        [(7.0, vec![(1, 0.0), (3, 2.0)])]
+    );
+    assert_eq!(
+        placements_without("\u{300}\u{31B}a", &fonts, 4)?,
+        [(7.0, vec![(1, 0.0), (3, 2.0)])]
+    );
+    assert_eq!(
+        placements_without("\u{340}\u{31B}a", &fonts, 4)?,
+        [(7.0, vec![(1, 0.0), (3, 2.0)])]
+    );
+    assert_eq!(
+        placements_without("a\t\u{301}a", &fonts, 2)?,
+        placements("a\ta", &fonts)?
+    );
+    assert_eq!(
+        placements_without("\u{202E}a\u{31B}a\u{202C}", &fonts, 4)?,
+        placements("\u{202E}aa\u{202C}", &fonts)?
+    );
+    assert_eq!(
+        placements("\u{34F}\u{301}a", &fonts)?,
+        placements("\u{301}a", &fonts)?
+    );
+    let text = "a\t\u{31B}a";
+    let runs = [(0..2, 0), (2..5, 1)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: 0,
+    });
+    assert_eq!(
+        placements_in(text, &runs, &[font()?, font()?], &ParagraphStyle::default())?,
+        [(33.0, vec![(3, 0.0), (0, 5.0), (4, 28.0), (3, 28.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_a_mark_shares_with_another_character_keeps_that_characters_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("_\u{332}", 400)])
+        .table(*b"morx", empty_morx())
+        .table(*b"GPOS", shifting(1, 0))
+        .instance()?];
+    assert_eq!(
+        placements("a_a", &fonts)?,
+        [(14.0, vec![(1, 0.0), (2, 5.0), (1, 9.0)])]
+    );
+    assert_eq!(
+        placements_without("a\u{332}a", &fonts, 2)?,
+        [(10.0, vec![(1, 0.0), (1, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_after_its_base_in_a_morx_font_without_positioning_sits_over_the_base()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 200), ("b", 500)])
+        .outline(1, (0, 500), (0, 500))
+        .outline(2, (50, 150), (600, 700))
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("a\u{301}b", &fonts)?,
+        [(10.0, vec![(1, 0.0), (2, 1.5), (3, 5.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_of_a_script_that_keeps_its_advance_keeps_it_in_a_morx_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{E01}", 500), ("\u{E34}", 200)])
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("\u{E01}\u{E34}\u{E01}", &fonts)?,
+        [(12.0, vec![(1, 0.0), (2, 5.0), (1, 7.0)])]
+    );
+    let without_the_script_in_gsub =
+        [
+            TestFont::new(&[("\u{915}", 500), ("\u{300}", 200), ("a", 500), ("b", 500)])
+                .table(*b"morx", empty_morx())
+                .table(*b"GSUB", ligature(3, 4, 3))
+                .instance()?,
+        ];
+    assert_eq!(
+        placements("\u{915}\u{300}\u{915}", &without_the_script_in_gsub)?,
+        [(12.0, vec![(1, 0.0), (2, 5.0), (1, 7.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_character_that_a_morx_font_maps_keeps_its_advance_before_a_mark_that_it_does_not_map()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("\u{2126}", 600), ("a", 500)])
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("\u{2126}\u{31B}a", &fonts)?,
+        [(11.0, vec![(1, 0.0), (0, 6.0), (2, 6.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_a_morx_font_puts_in_place_of_a_mark_is_a_mark()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 300), ("", 400)])
+        .table(*b"morx", substituting(2, 3))
+        .instance()?];
+    assert_eq!(
+        placements("\u{301}a", &fonts)?,
+        [(9.0, vec![(3, 0.0), (1, 4.0)])]
+    );
+    assert_eq!(
+        placements_without("a\t\u{301}a", &fonts, 3)?,
+        placements("a\ta", &fonts)?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mark_in_arabic_text_keeps_the_advance_that_shaping_gives_it_in_a_morx_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let placed = [TestFont::new(&[("\u{628}", 500), ("\u{6E3}", 300)])
+        .table(*b"morx", empty_morx())
+        .instance()?];
+    assert_eq!(
+        placements("\u{628}\u{6E3}", &placed)?,
+        [(5.0, vec![(2, 0.0), (1, 0.0)])]
+    );
+    let kerned = [TestFont::new(&[("\u{628}", 500), ("\u{64E}", 0)])
+        .table(*b"morx", empty_morx())
+        .table(*b"kern", state_kerning())
+        .instance()?];
+    assert_eq!(
+        placements("\u{628}\u{64E}", &kerned)?,
+        [(7.0, vec![(2, 2.0), (1, 2.0)])]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_a_morx_font_classes_as_a_mark_for_another_character_keeps_its_advance()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("b", 400)])
+        .table(*b"morx", empty_morx())
+        .table(*b"GDEF", mark_glyph(2))
+        .instance()?];
+    assert_eq!(placements("ab", &fonts)?, [(9.0, vec![(1, 0.0), (2, 5.0)])]);
     Ok(())
 }
 
@@ -8531,5 +8885,26 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
             .map(|()| groups.iter().map(|group| group.lines.len()).sum::<usize>());
         assert_eq!(laid_out, expected);
     }
+    Ok(())
+}
+
+#[test]
+fn runs_of_text_that_hangs_past_the_end_of_a_line_say_so() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [TestFont::new(&[("abc", 500), (" \u{2007}", 500)]).instance()?];
+    let runs = |text: &str| {
+        laid_out(text, &one_run(text), &fonts, &width(12.0)).map(|groups| {
+            groups[0]
+                .runs
+                .iter()
+                .map(|run| (run.hangs, run.text_start, run.text_length))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(runs("ab  c")?, [(false, 0, 2), (true, 2, 2), (false, 4, 1)]);
+    assert_eq!(
+        runs("ab\u{2007}\u{2060} c")?,
+        [(false, 0, 2), (false, 2, 1), (true, 3, 2), (false, 5, 1)]
+    );
     Ok(())
 }

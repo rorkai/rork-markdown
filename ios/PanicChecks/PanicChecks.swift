@@ -27,7 +27,8 @@ enum PanicChecks {
             + [displayListCreate()]
             + [displayListLineGroupCount(), displayListLineGroupBytes()]
             + [displayListClosestPosition(), displayListCaretRect()]
-            + [displayListSelectionRects(), displayListLineRects(), displayListFree()]
+            + [displayListSelectionRects(), displayListLineRects()]
+            + [displayListFormulasShownAsSource(), displayListFree()]
             + [fontStateFree()]
     }
 
@@ -489,6 +490,38 @@ enum PanicChecks {
         return check.result
     }
 
+    private static func displayListFormulasShownAsSource() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_formulas_shown_as_source")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        var identities = [UInt32](repeating: 0, count: 4)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_display_list_formulas_shown_as_source(
+                displayList,
+                &identities,
+                identities.count,
+                &count
+            )
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        count = 99
+        check.expect(
+            rmd_display_list_formulas_shown_as_source(
+                displayList,
+                &identities,
+                identities.count,
+                &count
+            ) == RMD_OK && count == 0,
+            "gave \(count) formulas once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
     private static func displayListFree() -> PanicCheck {
         var check = Expectations(export: "rmd_display_list_free")
         var displayList = laidOutDisplayList()
@@ -618,6 +651,7 @@ enum PanicChecks {
             paragraph.count,
             runs,
             runs.count,
+            nil,
             &style,
             &displayList
         )

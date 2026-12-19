@@ -127,6 +127,9 @@ pub struct Run {
     /// each glyph rather than to the font, because a color font such as Apple Color Emoji also
     /// holds outline glyphs, so a run holds only color glyphs or only outline glyphs.
     pub has_color_glyphs: bool,
+    /// Whether the run's text hangs past the end of its line, as the spaces at the end of a line
+    /// that wraps do, so that the line's content edges leave the run out.
+    pub hangs: bool,
     /// The start of the run's text range.
     pub text_start: u32,
     /// The length of the run's text range, in UTF-16 code units, at least 1.

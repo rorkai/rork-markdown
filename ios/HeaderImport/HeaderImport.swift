@@ -89,85 +89,129 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
         release_context: release
     )
     let runs = [RmdStyleRun(start: 0, end: UInt32(text.count), font: 0, style: 0)]
+    let sizedFont: RmdSizedFontCallback = { _, font, pointSize, sized in
+        sized?.pointee = font
+        return pointSize > 0
+    }
+    let formulaList = [
+        RmdFormula(
+            start: 0,
+            end: 0,
+            identity: 0,
+            closed: true,
+            display: false,
+            shows_source: false
+        )
+    ]
+    let textFonts = RmdTextFonts(
+        regular: 0,
+        bold: 0,
+        italic: 0,
+        bold_italic: 0,
+        sans_serif: 0,
+        monospace: 0
+    )
     let language: [UInt8] = Array("en".utf8)
     let languageLength: Int = language.count
-    return language.withUnsafeBufferPointer { language in
-        var style = RmdParagraphStyle(
-            width: .infinity,
-            direction: RMD_WRITING_DIRECTION_NATURAL,
-            first_line_head_indent: 0,
-            head_indent: 0,
-            tail_indent: 0,
-            tab_stops: nil,
-            tab_stop_count: 0,
-            default_tab_interval: 0,
-            minimum_line_height: 0,
-            line_spacing: 0,
-            language: language.baseAddress,
-            language_len: languageLength
-        )
-        var state: OpaquePointer?
-        var index: UInt16 = 0
-        var displayList: OpaquePointer?
-        var count: Int = 0
-        var bytes: UnsafePointer<UInt8>?
-        var length: Int = 0
-        var position = RmdTextPosition(offset: 0, affinity: RMD_AFFINITY_DOWNSTREAM)
-        var caret = RmdRect()
-        let visible = RmdRect(x: 0, y: 0, width: 100, height: 100)
-        var selectionRects = [RmdSelectionRect](repeating: RmdSelectionRect(), count: 4)
-        var lineRects = [RmdRect](repeating: RmdRect(), count: 4)
-        var rectCount = 0
-        return [
-            rmd_font_state_create(&state),
-            rmd_font_state_add_font(
-                state,
-                &source,
-                17,
-                variations,
-                variations.count,
-                features,
-                features.count,
-                matrix,
-                characterSet,
-                characterSet.count,
-                false,
-                &index
-            ),
-            rmd_font_state_set_fallback_provider(state, &provider),
-            rmd_display_list_create(
-                state,
-                text,
-                text.count,
-                runs,
-                runs.count,
-                &style,
-                &displayList
-            ),
-            rmd_display_list_line_group_count(displayList, &count),
-            rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length),
-            rmd_display_list_closest_position(displayList, RmdPoint(x: 1, y: 1), &position),
-            rmd_display_list_caret_rect(displayList, position, &caret),
-            rmd_display_list_selection_rects(
-                displayList,
-                0,
-                1,
-                visible,
-                &selectionRects,
-                selectionRects.count,
-                &rectCount
-            ),
-            rmd_display_list_line_rects(
-                displayList,
-                0,
-                1,
-                visible,
-                &lineRects,
-                lineRects.count,
-                &rectCount
-            ),
-            rmd_display_list_free(&displayList),
-            rmd_font_state_free(&state),
-        ]
+    return formulaList.withUnsafeBufferPointer { formulaList in
+        language.withUnsafeBufferPointer { language in
+            var style = RmdParagraphStyle(
+                width: .infinity,
+                direction: RMD_WRITING_DIRECTION_NATURAL,
+                first_line_head_indent: 0,
+                head_indent: 0,
+                tail_indent: 0,
+                tab_stops: nil,
+                tab_stop_count: 0,
+                default_tab_interval: 0,
+                minimum_line_height: 0,
+                line_spacing: 0,
+                language: language.baseAddress,
+                language_len: languageLength
+            )
+            var state: OpaquePointer?
+            var index: UInt16 = 0
+            var displayList: OpaquePointer?
+            var count: Int = 0
+            var bytes: UnsafePointer<UInt8>?
+            var length: Int = 0
+            var position = RmdTextPosition(offset: 0, affinity: RMD_AFFINITY_DOWNSTREAM)
+            var caret = RmdRect()
+            let visible = RmdRect(x: 0, y: 0, width: 100, height: 100)
+            var selectionRects = [RmdSelectionRect](repeating: RmdSelectionRect(), count: 4)
+            var lineRects = [RmdRect](repeating: RmdRect(), count: 4)
+            var rectCount = 0
+            var identities = [UInt32](repeating: 0, count: 4)
+            var identityCount = 0
+            var formulas = RmdFormulas(
+                formulas: formulaList.baseAddress,
+                formula_count: formulaList.count,
+                math_font: 0,
+                text_fonts: textFonts,
+                style: 1,
+                error_style: 2,
+                rule_color: 3,
+                context: context,
+                sized_font: sizedFont
+            )
+            return [
+                rmd_font_state_create(&state),
+                rmd_font_state_add_font(
+                    state,
+                    &source,
+                    17,
+                    variations,
+                    variations.count,
+                    features,
+                    features.count,
+                    matrix,
+                    characterSet,
+                    characterSet.count,
+                    false,
+                    &index
+                ),
+                rmd_font_state_set_fallback_provider(state, &provider),
+                rmd_display_list_create(
+                    state,
+                    text,
+                    text.count,
+                    runs,
+                    runs.count,
+                    &formulas,
+                    &style,
+                    &displayList
+                ),
+                rmd_display_list_line_group_count(displayList, &count),
+                rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length),
+                rmd_display_list_closest_position(displayList, RmdPoint(x: 1, y: 1), &position),
+                rmd_display_list_caret_rect(displayList, position, &caret),
+                rmd_display_list_selection_rects(
+                    displayList,
+                    0,
+                    1,
+                    visible,
+                    &selectionRects,
+                    selectionRects.count,
+                    &rectCount
+                ),
+                rmd_display_list_line_rects(
+                    displayList,
+                    0,
+                    1,
+                    visible,
+                    &lineRects,
+                    lineRects.count,
+                    &rectCount
+                ),
+                rmd_display_list_formulas_shown_as_source(
+                    displayList,
+                    &identities,
+                    identities.count,
+                    &identityCount
+                ),
+                rmd_display_list_free(&displayList),
+                rmd_font_state_free(&state),
+            ]
+        }
     }
 }
