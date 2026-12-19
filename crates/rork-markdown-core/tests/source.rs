@@ -63,12 +63,19 @@ fn offsets_count_utf16_units_wherever_the_chunks_split_the_text() {
         assert_eq!(source.finish(), []);
         assert_eq!(source.text(), text);
         for byte in (0..=text.len()).filter(|&byte| text.is_char_boundary(byte)) {
+            let units = text[..byte].encode_utf16().count();
             assert_eq!(
                 source.utf16_offset(byte),
-                text[..byte].encode_utf16().count(),
+                units,
                 "byte {byte} with chunk sizes {sizes:?}"
             );
+            assert_eq!(
+                source.byte_offset(units),
+                byte,
+                "unit {units} with chunk sizes {sizes:?}"
+            );
         }
+        assert_eq!(source.byte_offset(source.len_utf16() + 10), text.len());
         assert_eq!(source.utf16_offset(text.len() + 10), source.len_utf16());
     }
 }
@@ -84,6 +91,9 @@ fn offsets_inside_a_scalar_count_all_its_utf16_units_after_an_ascii_prefix() {
     let mut units = 0;
     for (byte, scalar) in source.text().char_indices() {
         units += scalar.len_utf16();
+        if scalar.len_utf16() == 2 {
+            assert_eq!(source.byte_offset(units - 1), byte + scalar.len_utf8());
+        }
         for end in byte + 1..=byte + scalar.len_utf8() {
             assert_eq!(source.utf16_offset(end), units);
         }
