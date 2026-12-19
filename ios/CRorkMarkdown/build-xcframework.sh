@@ -19,6 +19,10 @@ count=$(wc -l < "$exports" | tr -d ' ')
 
 . scripts/machine-paths.sh
 metadata=$(cargo metadata --quiet --locked --format-version 1 $(for target in $targets; do echo "--filter-platform $target"; done))
+if printf '%s' "$metadata" | grep -Eq '"(manifest_path|workspace_root)":"[^"]*\\'; then
+    echo "cargo metadata gives a package path with a character that JSON escapes, which this script cannot read." >&2
+    exit 1
+fi
 workspace_root=$(printf '%s' "$metadata" | grep -o '"workspace_root":"[^"]*"' | sed 's#^"workspace_root":"##; s#"$##')
 package_roots=$(printf '%s' "$metadata" | grep -o '"manifest_path":"[^"]*"' | sed 's#^"manifest_path":"##; s#/Cargo.toml"$##' | sort -u)
 separator=$(printf '\037')
@@ -47,7 +51,7 @@ for path in $package_roots; do
     "$workspace_root" | "$workspace_root"/*) ;;
     *)
         dependency_roots=$dependency_roots$path$newline
-        flags=${flags:+$flags$separator}--remap-path-prefix=$path=/cargo/deps/${path##*/}
+        flags=${flags:+$flags$separator}--remap-path-prefix=$path=/cargo/deps/$(printf '%s' "${path##*/}" | tr = _)
         ;;
     esac
 done
