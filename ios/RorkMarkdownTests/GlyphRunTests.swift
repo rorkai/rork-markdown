@@ -524,7 +524,7 @@ func preparedRunsOfAVeryLongParagraphMatchTextKit() throws {
 
 @TextRenderActor
 @Test(
-    "The ink that a layout measures holds the ink of its glyph bitmaps and rectangles at each text size, at 2x and 3x"
+    "The ink that a layout measures holds the ink of its glyph bitmaps and rectangles at each text size, at 1x, 2x and 3x"
 )
 func measuredInkHoldsDrawnInk() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -547,7 +547,7 @@ func measuredInkHoldsDrawnInk() async throws {
         for sample in samples {
             for layout in sample.layouts(style: style) where layout.isDrawableFromRuns {
                 let lines = 0..<layout.lines.count
-                for scale: CGFloat in [2, 3] {
+                for scale: CGFloat in [1, 2, 3] {
                     guard
                         let drawn = renderer.horizontalInkExtent(
                             of: layout.glyphRuns(lines: lines),

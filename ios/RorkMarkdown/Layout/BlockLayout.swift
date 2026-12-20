@@ -112,10 +112,10 @@ package final class BlockLayout {
     ///
     /// Each glyph counts with ``GlyphRasterizer/inkBounds(of:in:)`` at its position. A
     /// strikethrough or an underline counts with the edges that it stays within at any scale. The
-    /// extent reaches 2 points farther on each side, because antialiasing and placing bitmaps on
-    /// whole pixels move the drawn pixels past those bounds. Across the layout samples they
-    /// reached up to 1.77 pixels past them at 2x and 3x (iOS 27.2 simulator, 2026-12-20), and
-    /// 2 points are at least 2 pixels at any scale.
+    /// extent reaches 2 points farther on each side and out to whole points, because antialiasing
+    /// and placing bitmaps on whole pixels move the drawn pixels past those bounds. Across the
+    /// layout samples they reached up to 1.77 pixels past them at 2x and 3x (iOS 27.2 simulator,
+    /// 2026-12-20). Rounding out to whole points holds whole pixels at 1x, where a pixel is a point.
     ///
     /// ``prepareGlyphRuns()`` measures the extent where the block is laid out. Otherwise the first
     /// read lays out each line again with Core Text.
@@ -285,7 +285,9 @@ package final class BlockLayout {
         for box in taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
         }
-        return ink.extent.map { ($0.lowerBound - 2)...($0.upperBound + 2) }
+        return ink.extent.map {
+            ($0.lowerBound - 2).rounded(.down)...($0.upperBound + 2).rounded(.up)
+        }
     }
 
     /// Gathers the horizontal extent of what a block draws, and looks up the ink bounds of each
