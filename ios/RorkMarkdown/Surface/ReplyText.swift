@@ -9,7 +9,7 @@ package struct ReplyTextPosition: Hashable, Sendable {
     /// The unit that holds the position.
     package var unit: ReplyUnitID
 
-    /// The UTF-16 offset in the unit's ``BlockLayout/text``.
+    /// The UTF-16 offset in the unit's ``UnitLayout/text``.
     package var offset: Int
 
     /// Creates a position.
@@ -171,7 +171,7 @@ extension ReplyLayout {
     /// Returns the position a number of characters away from another.
     ///
     /// A character is a grapheme cluster, as in
-    /// ``BlockLayout/characterRange(containing:)``.
+    /// ``UnitLayout/characterRange(containing:)``.
     ///
     /// - Parameters:
     ///   - position: The position to start from.

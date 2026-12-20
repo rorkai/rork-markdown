@@ -109,7 +109,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
     ///
-    /// The view draws a unit with Metal only if ``BlockLayout/isDrawableFromRuns`` is true for
+    /// The view draws a unit with Metal only if ``UnitLayout/isDrawableFromRuns`` is true for
     /// its layout and it belongs to no code block. Until ``StripRenderer`` is ready, every unit
     /// draws in tiles. A new view takes the value of ``drawsTextWithMetalByDefault``.
     package var drawsTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault {
@@ -3107,7 +3107,7 @@ private final class LinkElement: UIAccessibilityElement {
 /// asynchronously made the main thread wait for Core Animation's drawing thread at the end of each
 /// commit that showed new tiles, and it used more memory.
 final class TileLayer: CALayer {
-    private var layout: BlockLayout?
+    private var layout: (any UnitLayout)?
     private var lines: Range<Int> = 0..<0
     private var origin: CGPoint = .zero
     private var traits = UITraitCollection()
@@ -3141,7 +3141,7 @@ final class TileLayer: CALayer {
     ///   - traits: The traits that colors resolve with.
     ///   - scale: The display scale.
     func configure(
-        layout: BlockLayout,
+        layout: any UnitLayout,
         lines: Range<Int>,
         origin: CGPoint,
         traits: UITraitCollection,
