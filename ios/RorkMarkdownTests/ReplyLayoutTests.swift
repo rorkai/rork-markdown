@@ -1082,6 +1082,27 @@ func scrollThatKeepsTextInPlaceStopsAtTheTop() throws {
 }
 
 @MainActor
+@Test("Text in view stays in place when the units above it stop at a long unit and are shorter")
+func textInViewStaysWhenShorterUnitsAboveItStopAtALongUnit() async throws {
+    let breaks: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let jobs = HeldJobs()
+    let document = paragraphAboveItems(firstItem: breaks + longLink())
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: 0..<600)
+    ensureLayoutAsAView(reply, in: 800..<1400)
+    ensureLayoutAsAView(reply, in: 452..<1052)
+    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 12") })
+    let distance = item.top - reply.anchor
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
 @Test("Text in view stays in place when the first unit of its block is too long to lay out")
 func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
     let items = TestList(
@@ -1119,9 +1140,11 @@ private func distanceAfterScrollingUp(
 ///
 /// If `endingInALongLink` is `true`, the paragraph ends in a link too long to lay out on the
 /// main actor. If `withANote` is `true`, a one-line paragraph comes between it and the list.
+/// If `firstItem` is not `nil`, the first item has that text.
 private func paragraphAboveItems(
     endingInALongLink: Bool = false,
-    withANote: Bool = false
+    withANote: Bool = false,
+    firstItem: [TestInline]? = nil
 ) -> TestDocument {
     let lines: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
         line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
@@ -1130,7 +1153,12 @@ private func paragraphAboveItems(
         endingInALongLink ? lines + [.lineBreak] + longLink() : lines
     )
     let note = withANote ? [TestBlock.paragraph([.text("Note")])] : []
-    let items = TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })
+    let items = TestList(
+        items: (0..<120).map { item in
+            let text = item == 0 ? firstItem ?? [.text("Item 0")] : [.text("Item \(item)")]
+            return (nil, [.paragraph(text)])
+        }
+    )
     return TestDocument([paragraph] + note + [.list(items)])
 }
 

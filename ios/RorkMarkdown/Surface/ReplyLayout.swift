@@ -88,10 +88,10 @@ package struct PlacedCodeBlock {
 /// into the next job together, and a unit keeps its earlier layout until its new one is ready.
 ///
 /// Until a reply is first laid out, its blocks have heights estimated from the length of their
-/// text. A view that is about to show the reply calls ``ensureLayout(in:)``, which lays out
-/// the units in the visible area on the main actor, so the first frame already shows text. While
-/// ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the rest and
-/// swaps in their exact heights at once. A view that takes its height from the reply calls
+/// text. A view that is about to show the reply calls ``ensureLayout(in:followsAnchor:)``, which
+/// lays out the units in the visible area on the main actor, so the first frame already shows text.
+/// While ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the
+/// rest and swaps in their exact heights at once. A view that takes its height from the reply calls
 /// ``layoutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
 /// scroll can show blocks with estimated heights before the job reaches them, and the view then
 /// lays out their visible units the same way. If changes start a new generation, the reply drops
@@ -481,8 +481,8 @@ package final class ReplyLayout {
     /// The layout generation whose blocks a parse off the main actor gave, until a frame after
     /// the job for their first screen ends, or `nil` after that.
     ///
-    /// Until then, ``ensureLayout(in:)`` lays out the visible area in another such job
-    /// instead of on the main actor, because no frame has shown the reply yet and a scroll view
+    /// Until then, ``ensureLayout(in:followsAnchor:)`` lays out the visible area in another such
+    /// job instead of on the main actor, because no frame has shown the reply yet and a scroll view
     /// can move to blocks with estimated heights in the frame that installs the job's results.
     private var firstScreenFollowsGeneration: UInt64?
 
@@ -1924,7 +1924,8 @@ package final class ReplyLayout {
     /// the visible area needs no layout and stays blank where those blocks are.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
-    /// - Returns: `true` if the view should call ``ensureLayout(in:)`` before it draws.
+    /// - Returns: `true` if the view should call ``ensureLayout(in:followsAnchor:)`` before it
+    ///   draws.
     package func needsLayout(in visible: Range<CGFloat>) -> Bool {
         if waitsForFirstScreen {
             return false
@@ -1968,11 +1969,11 @@ package final class ReplyLayout {
     /// A view whose height is the reply's height calls this before it reports its size, so a
     /// reply that fits in the budget has its exact height in the first frame. If the budget ends
     /// first, the rest of the reply keeps its estimated height, and the view's first draw still
-    /// lays out the visible area with ``ensureLayout(in:)``. A block that the budget ends
-    /// inside keeps its estimated height as well, so that the first draw can lay out the part of
-    /// it that is visible. After the first layout, this does nothing, and neither does it for
-    /// blocks that came from a parse off the main actor, whose estimated heights add up to the
-    /// height that the reply kept while it waited for them.
+    /// lays out the visible area with ``ensureLayout(in:followsAnchor:)``. A block that the
+    /// budget ends inside keeps its estimated height as well, so that the first draw can lay out
+    /// the part of it that is visible. After the first layout, this does nothing, and neither does
+    /// it for blocks that came from a parse off the main actor, whose estimated heights add up to
+    /// the height that the reply kept while it waited for them.
     package func layoutFromTop() {
         guard needsFirstLayout, !arrivedWithEstimates else {
             return
@@ -2389,8 +2390,12 @@ package final class ReplyLayout {
     /// a height in points or reach a unit too long to lay out on the main actor.
     ///
     /// If the block's laid-out units of its current plan start at that unit, they stay and follow
-    /// the new units. Otherwise the new units replace them. The new units start at the estimated
-    /// place of the first of them.
+    /// the new units. Otherwise the new units replace them.
+    ///
+    /// If units above the new ones keep their estimates and the new units fit below the estimated
+    /// place of the first of them, the new units end where the units below them start. The space
+    /// left over goes to the estimates above, so nothing below moves while those units wait for
+    /// a job. Otherwise the new units start at the estimated place of the first of them.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
@@ -2428,8 +2433,7 @@ package final class ReplyLayout {
         }
         for unit in result.units {
             let offset =
-                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
-                ?? tops[result.firstUnit]
+                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing } ?? 0
             units.append(
                 Unit(
                     serial: nextSerial,
@@ -2439,6 +2443,17 @@ package final class ReplyLayout {
                 )
             )
             nextSerial += 1
+        }
+        let last = units[units.count - 1]
+        let runHeight =
+            unitsBelow.first.map { last.offset + last.layout.advance + $0.layout.leadingSpacing }
+            ?? last.offset + last.layout.height
+        let endingTop = (unitsBelow.first?.offset ?? tops[end]) - runHeight
+        let firstTop =
+            result.firstUnit > 0 && endingTop >= tops[result.firstUnit]
+            ? endingTop : tops[result.firstUnit]
+        for position in units.indices {
+            units[position].offset += firstTop
         }
         for var unit in unitsBelow {
             if let previous = units.last {

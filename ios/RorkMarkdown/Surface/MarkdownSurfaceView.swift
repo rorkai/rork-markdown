@@ -601,12 +601,12 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the content offset that a scroll by the distance that this view's changes moved
-    /// the visible text goes to.
+    /// Returns the content offset that keeps the visible text in place after a change moved it.
     ///
-    /// The scroll starts at the shared target, or where the reader holds the scroll view while
-    /// they drag it or it decelerates. It stops at the top of the scroll view, so text that moved
-    /// up by more than the content above it moves up with the content.
+    /// The scroll adds the distance that the text moved to the shared target, or to the offset
+    /// where the reader holds the scroll view while they drag it or it decelerates. It stops at
+    /// the top of the scroll view, so text that moved up by more than the content above it moves
+    /// up with the content.
     private func target(
         of scroll: SharedScroll,
         by distance: CGFloat,
