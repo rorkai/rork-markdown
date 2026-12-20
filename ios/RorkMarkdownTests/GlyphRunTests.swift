@@ -400,7 +400,7 @@ private let textDecorationSamples: [LayoutSample] = {
         LayoutSample(
             name: "struck heading",
             document: TestDocument([
-                .heading(2, [.text("Plans for "), .strikethrough([.text("Monday, July 4")])])
+                .heading(2, [.text("Plans for "), .strikethrough([.text("Monday, July 4 🎉")])])
             ])
         ),
         LayoutSample(
@@ -421,6 +421,16 @@ private let textDecorationSamples: [LayoutSample] = {
                 .paragraph([
                     .strikethrough([.text("Party 🎉 at 漢字かな, quickly")]), .text(" and "),
                     .link(link, [.text("party 🎉 time, 漢字 jpg")]),
+                ])
+            ])
+        ),
+        LayoutSample(
+            name: "links in Chinese, Japanese and Korean",
+            document: TestDocument([
+                .paragraph([
+                    .link(link, [.text("文")]), .text(" "), .link(link, [.text("（文）")]),
+                    .text(" と "), .link(link, [.text("かがみ、カタログ。")]), .text(" "),
+                    .link(link, [.text("한국어")]),
                 ])
             ])
         ),

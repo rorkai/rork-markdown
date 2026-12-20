@@ -92,6 +92,7 @@ public struct Markdown: View {
     /// of these still draws in tiles with TextKit if any of the following is true:
     ///
     /// - Core Text draws an outline glyph of an emoji font in it, such as half of a flag.
+    /// - It holds struck text in a font whose x-height is not positive.
     /// - It holds a directional embedding, override or isolate.
     /// - It holds a code span and a default-ignorable character, such as a zero-width space.
     /// - Core Text orders its right-to-left text differently from TextKit.

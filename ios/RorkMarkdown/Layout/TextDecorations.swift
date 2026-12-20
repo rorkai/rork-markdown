@@ -37,6 +37,12 @@ struct TextDecorations {
     /// The segments from left to right.
     private let segments: [Segment]
 
+    /// Whether a strikethrough crosses text in a font whose x-height is not positive, which
+    /// gives no height to place the strikethrough at.
+    var strikesThroughFontWithoutXHeight: Bool {
+        segments.contains { !$0.isUnderline && $0.font.xHeight <= 0 }
+    }
+
     /// The number of segments, which ``BlockLayout/retainedBytes`` counts like runs.
     var segmentCount: Int { segments.count }
 
@@ -117,7 +123,9 @@ struct TextDecorations {
                             isTrailingWhiteSpace: isTrailingWhiteSpace
                         )
                     current.width += advances[glyph].width
-                    if isUnderline, bounds[glyph].minY < 0, !bounds[glyph].isEmpty {
+                    if isUnderline, bounds[glyph].minY < 0, !bounds[glyph].isEmpty,
+                        !Self.underlineCrossesInk(at: index, in: text)
+                    {
                         current.glyphs.append(glyphs[glyph])
                         current.positions.append(
                             CGPoint(x: x, y: origin.y - positions[glyph].y)
@@ -155,11 +163,11 @@ struct TextDecorations {
             let thickness = Self.thickness(of: segment.font, scale: scale)
             let top = (-segment.font.xHeight / 2 * scale - thickness / 2).rounded()
             let center = top + thickness / 2
-            if let last = pieces.last, last.center == center,
-                Self.continues(last.segments, with: segment)
+            if let last = pieces.indices.last, pieces[last].center == center,
+                Self.continues(pieces[last].segments, with: segment)
             {
-                pieces[pieces.count - 1].segments.append(segment)
-                pieces[pieces.count - 1].thickness = max(last.thickness, thickness)
+                pieces[last].segments.append(segment)
+                pieces[last].thickness = max(pieces[last].thickness, thickness)
             } else {
                 pieces.append(([segment], center, thickness))
             }
@@ -193,8 +201,8 @@ struct TextDecorations {
         var rectangles: [TextRectangle] = []
         var pieces: [[Segment]] = []
         for segment in segments where segment.isUnderline {
-            if let last = pieces.last, Self.continues(last, with: segment) {
-                pieces[pieces.count - 1].append(segment)
+            if let last = pieces.indices.last, Self.continues(pieces[last], with: segment) {
+                pieces[last].append(segment)
             } else {
                 pieces.append([segment])
             }
@@ -300,7 +308,32 @@ struct TextDecorations {
 
     /// Returns a font's underline thickness rounded up to whole pixels, in pixels.
     private static func thickness(of font: UIFont, scale: CGFloat) -> CGFloat {
-        max(1, (CTFontGetUnderlineThickness(font) * scale - 0.0001).rounded(.up))
+        max(1, (CTFontGetUnderlineThickness(font) * scale).rounded(.up))
+    }
+
+    /// Returns whether TextKit draws an underline through the ink of the character at an index
+    /// rather than breaking the underline around it.
+    ///
+    /// TextKit drew underlines through Han, kana and Hangul, and broke them around Chinese and
+    /// Japanese punctuation, fullwidth Latin letters and symbols such as ㈱ (iOS 27.2 simulator,
+    /// 2026-12-20).
+    private static func underlineCrossesInk(at index: Int, in text: NSString) -> Bool {
+        let cluster = text.rangeOfComposedCharacterSequence(at: index)
+        guard let scalar = text.substring(with: cluster).unicodeScalars.first else {
+            return false
+        }
+        if scalar.properties.isIdeographic {
+            return true
+        }
+        switch scalar.value {
+        case 0x1100...0x11FF, 0x3041...0x3096, 0x309D...0x309F, 0x30A1...0x30FA, 0x30FD...0x30FF,
+            0x3131...0x318E, 0x31F0...0x31FF, 0x3200...0x321E, 0x3260...0x327E, 0x32D0...0x32FE,
+            0x3300...0x3357, 0xA960...0xA97F, 0xAC00...0xD7A3, 0xD7B0...0xD7FB, 0xFF66...0xFF6F,
+            0xFF71...0xFF9D, 0xFFA0...0xFFDC, 0x1B000...0x1B16F:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Returns the leftmost and rightmost ink of a glyph between two heights, in the block's

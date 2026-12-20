@@ -140,6 +140,11 @@ package final class BlockLayout {
     /// which moved a lone regional indicator a pixel away from its bitmap's place in most lines
     /// (iOS 27.2 simulator, 2026-12-19).
     ///
+    /// It is false for a block with struck text in a font whose x-height is not positive, because
+    /// a strikethrough sits at half the x-height. On Mac Catalyst, Tibetan falls back to Kokonor,
+    /// whose x-height is −6.695 points at 17 points, and TextKit still drew the strikethrough
+    /// above the baseline (macOS 27.0.1, 2026-12-20).
+    ///
     /// It is false for a block with a background, such as a code span's, and a default-ignorable
     /// character, such as a zero-width space or a right-to-left mark. TextKit counted the font of
     /// a right-to-left mark after a code span in the background's height in a heading, and left
@@ -156,8 +161,8 @@ package final class BlockLayout {
     /// ``maximumLengthDrawnFromRuns``, because the first read and the first runs both lay out its
     /// paragraphs again with Core Text on the main thread. The first read checks the text's
     /// attributes and lays out again each line that ends inside a word, and every line of a block
-    /// with right-to-left text or with a character that can draw as emoji. A layout that never
-    /// draws from runs does none of that work.
+    /// with right-to-left text, with struck text or with a character that can draw as emoji. A
+    /// layout that never draws from runs does none of that work.
     package private(set) lazy var isDrawableFromRuns =
         textLength <= Self.maximumLengthDrawnFromRuns && !hasTextThatRunsMiss()
         && !hasLinesThatCoreTextLaysOutDifferently()
@@ -208,20 +213,22 @@ package final class BlockLayout {
                 drawings.append(LineDrawing(runs: [], backgrounds: []))
                 continue
             }
+            let (fragment, index) = lineFragments[position]
+            let string = fragment.textLineFragments[index].attributedString
+            let decorations =
+                hasStruckText || hasUnderlinedText
+                ? TextDecorations(line: coreTextLine, origin: origin, string: string) : nil
             if coreTextLaysOut(
                 coreTextLine,
                 unlikeLineAt: position,
                 hasRightToLeftText: hasRightToLeftText
-            ) || Self.drawsOutlineFromColorFont(coreTextLine) {
+            ) || Self.drawsOutlineFromColorFont(coreTextLine)
+                || decorations?.strikesThroughFontWithoutXHeight == true
+            {
                 isDrawableFromRuns = false
                 return
             }
-            let (fragment, index) = lineFragments[position]
-            let string = fragment.textLineFragments[index].attributedString
             let runs = Self.glyphRuns(of: coreTextLine, at: origin)
-            let decorations =
-                hasStruckOrUnderlinedText
-                ? TextDecorations(line: coreTextLine, origin: origin, string: string) : nil
             glyphCount += runs.reduce(0) { $0 + $1.glyphs.count } + (decorations?.glyphCount ?? 0)
             runCount += runs.count + (decorations?.segmentCount ?? 0)
             drawings.append(
@@ -735,7 +742,7 @@ package final class BlockLayout {
                 rectangles += preparedLines[line].decorations?.rectangles(scale: scale) ?? []
             }
         } else {
-            let hasStruckOrUnderlinedText = hasStruckOrUnderlinedText
+            let hasStruckOrUnderlinedText = hasStruckText || hasUnderlinedText
             forEachCoreTextLine(lines: range) { line, origin, string in
                 rectangles += Self.backgrounds(of: line, at: origin, in: string)
                 if hasStruckOrUnderlinedText {
@@ -973,25 +980,29 @@ package final class BlockLayout {
         return (coreTextLine, origin)
     }
 
-    /// Whether some of the text has a strikethrough or an underline.
-    private lazy var hasStruckOrUnderlinedText: Bool = {
+    /// Whether some of the text has a strikethrough.
+    private lazy var hasStruckText = hasText(with: .strikethroughStyle)
+
+    /// Whether some of the text has an underline.
+    private lazy var hasUnderlinedText = hasText(with: .underlineStyle)
+
+    /// Returns whether some of the text has a line style other than none for a key.
+    private func hasText(with key: NSAttributedString.Key) -> Bool {
         guard let string = contentStorage.attributedString else {
             return false
         }
         var found = false
-        string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) {
-            attributes,
+        string.enumerateAttribute(key, in: NSRange(location: 0, length: string.length)) {
+            value,
             _,
             stop in
-            if (attributes[.strikethroughStyle] as? Int ?? 0) != 0
-                || (attributes[.underlineStyle] as? Int ?? 0) != 0
-            {
+            if (value as? Int ?? 0) != 0 {
                 found = true
                 stop.pointee = true
             }
         }
         return found
-    }()
+    }
 
     /// Returns whether the text has a directional formatting character, or a background together
     /// with a default-ignorable character.
@@ -1041,14 +1052,20 @@ package final class BlockLayout {
     /// Core Text can also draw an outline glyph from a font with color glyphs, and only a
     /// character that can draw as emoji takes such a font, so only a block that has one looks at
     /// the fonts of each line.
+    ///
+    /// Core Text can also pick a font without a positive x-height for struck text, so a block
+    /// with struck text looks at the x-heights of the fonts that it strikes through.
     private func hasLinesThatCoreTextLaysOutDifferently() -> Bool {
         let hasRightToLeftText = hasRightToLeftText
         let hasEmojiCharacters = hasEmojiCharacters
+        let hasStruckText = hasStruckText
         var typesetters = CoreTextTypesetters()
         for position in lineFragments.indices
-        where hasRightToLeftText || hasEmojiCharacters || mayEndWithInsertedGlyph(lineAt: position)
+        where hasRightToLeftText || hasEmojiCharacters || hasStruckText
+            || mayEndWithInsertedGlyph(lineAt: position)
         {
-            guard let (coreTextLine, _) = coreTextLine(at: position, using: &typesetters) else {
+            guard let (coreTextLine, origin) = coreTextLine(at: position, using: &typesetters)
+            else {
                 continue
             }
             if coreTextLaysOut(
@@ -1057,6 +1074,15 @@ package final class BlockLayout {
                 hasRightToLeftText: hasRightToLeftText
             ) || Self.drawsOutlineFromColorFont(coreTextLine) {
                 return true
+            }
+            if hasStruckText {
+                let (fragment, index) = lineFragments[position]
+                let string = fragment.textLineFragments[index].attributedString
+                if TextDecorations(line: coreTextLine, origin: origin, string: string)?
+                    .strikesThroughFontWithoutXHeight == true
+                {
+                    return true
+                }
             }
         }
         return false
