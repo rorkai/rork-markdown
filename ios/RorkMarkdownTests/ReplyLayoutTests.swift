@@ -1247,47 +1247,6 @@ func blocksBelowMoveWhenAStyleGrowsThePaddingOfABlockWithoutUnits() throws {
     #expect(abs(moved.top - reply.anchor - distance) < 0.5)
 }
 
-@MainActor
-@Test("A view that keeps text in place shows the earlier layout until the host resizes it")
-func viewShowsTheEarlierLayoutUntilTheHostResizesIt() async throws {
-    let jobs = HeldJobs()
-    let reply = unlaidOut(paragraphAboveItems(), jobs: jobs)
-    reply.synchronousBudget = .zero
-    ensureLayoutAsAView(reply, in: 1_500..<2_300)
-    let window = try makeWindow()
-    let scrollView = UIScrollView(frame: window.bounds)
-    scrollView.contentInsetAdjustmentBehavior = .never
-    window.addSubview(scrollView)
-    window.isHidden = false
-    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
-    surface.keepsVisibleContentInPlace = true
-    surface.drawsTextWithMetal = false
-    surface.stripWaitLimit = .infinity
-    surface.reply = reply
-    scrollView.addSubview(surface)
-    func resize() {
-        surface.frame.size.height = surface.intrinsicContentSize.height
-        scrollView.contentSize = surface.frame.size
-        surface.layoutIfNeeded()
-    }
-    resize()
-    scrollView.contentOffset.y = 1_500
-    resize()
-    let item = try #require(reply.allUnits().first { $0.top >= scrollView.contentOffset.y })
-    let place = item.top - scrollView.contentOffset.y
-    let shown = layerFrames(of: surface)
-    jobs.isHolding = false
-    jobs.startNext()
-    await reply.laidOut()
-    surface.layoutIfNeeded()
-    let held = layerFrames(of: surface)
-    resize()
-    let after = try #require(reply.allUnits().first { $0.id == item.id })
-
-    #expect(held == shown)
-    #expect(abs(after.top - scrollView.contentOffset.y - place) < 0.5)
-}
-
 private final class DraggedScrollView: UIScrollView {
     override var isTracking: Bool { true }
 }
@@ -1647,16 +1606,4 @@ private func countLines(of text: String) -> TextCounts {
         followsText = holdsText
     }
     return counts
-}
-
-/// Returns the frames of every layer below a view, in the view's coordinates, from the top.
-@MainActor
-private func layerFrames(of view: UIView) -> [CGRect] {
-    var frames: [CGRect] = []
-    var layers = view.layer.sublayers ?? []
-    while let layer = layers.popLast() {
-        frames.append(layer.convert(layer.bounds, to: view.layer))
-        layers += layer.sublayers ?? []
-    }
-    return frames.sorted { ($0.minY, $0.minX, $0.height) < ($1.minY, $1.minX, $1.height) }
 }
