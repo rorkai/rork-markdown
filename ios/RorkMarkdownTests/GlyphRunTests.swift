@@ -68,7 +68,7 @@ func glyphRendererDrawsBlocksLikeTextKit(scale: CGFloat) async throws {
 
 @TextRenderActor
 @Test(
-    "Overlapping glyphs of a run draw as Core Graphics draws the run, merged in a font that it merges them in and blended in one that it blends them in, on one atlas page or several",
+    "Overlapping glyphs of a run draw as Core Graphics draws the run, merged in a font that it merges them in and blended in one that it blends them in, on one atlas page or several, whatever runs come first",
     arguments: [CGFloat(2), CGFloat(3)]
 )
 func overlappingGlyphsDrawLikeCoreGraphics(scale: CGFloat) async throws {
@@ -112,6 +112,35 @@ func overlappingGlyphsDrawLikeCoreGraphics(scale: CGFloat) async throws {
             glyphs: Array(repeating: glyphs(of: "o", in: merging)[0], count: stackHeight),
             positions: Array(repeating: CGPoint(x: 150.2, y: 100.6), count: stackHeight),
             color: UIColor.green.withAlphaComponent(0.5)
+        )
+    )
+    let system = UIFont.systemFont(ofSize: 17)
+    let translucent = UIColor.black.withAlphaComponent(0.6)
+    runs.append(
+        GlyphRun(
+            font: system,
+            glyphs: glyphs(of: "_a", in: system),
+            positions: [CGPoint(x: 110.3, y: 30.3), CGPoint(x: 125.3, y: 30.3)],
+            color: translucent
+        )
+    )
+    runs.append(
+        GlyphRun(
+            font: system,
+            glyphs: glyphs(of: "a\u{0338}b", in: system),
+            positions: [
+                CGPoint(x: 110.3, y: 60.3), CGPoint(x: 110.3, y: 60.3), CGPoint(x: 120.3, y: 60.3),
+            ],
+            color: translucent
+        )
+    )
+    let joining = try #require(UIFont(name: "AlNile", size: 13))
+    runs.append(
+        GlyphRun(
+            font: joining,
+            glyphs: glyphs(of: "\u{0640}\u{0640}\u{0640}", in: joining),
+            positions: (0..<3).map { CGPoint(x: 100.3 + 2 * CGFloat($0), y: 85.3) },
+            color: translucent
         )
     )
     let expected = InkCanvas(width: 200, height: 200, scale: scale) { context in

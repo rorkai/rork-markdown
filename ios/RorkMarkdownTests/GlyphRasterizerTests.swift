@@ -541,15 +541,14 @@ func hugeGlyphsReturnNil() {
     }
 }
 
-@Test(
-    "A glyph whose partly covered pixels are too faint to tell merging from blending gives no answer"
-)
-func faintGlyphsDoNotTellWhetherAFontMerges() throws {
+@Test("Glyphs with faint edges tell that a font blends them, as its other glyphs do")
+func faintGlyphsTellThatAFontBlends() throws {
     let font = CTFontCreateWithName("Futura-CondensedExtraBold" as CFString, 7, nil)
-    let blended = try #require(glyphs(of: "A", in: font).first)
-    #expect(GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: blended, scale: 2) == false)
-    let faint = try #require(glyphs(of: "I", in: font).first)
-    #expect(GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: faint, scale: 2) == nil)
+    for glyph in glyphs(of: "AI", in: font) {
+        #expect(
+            GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: glyph, scale: 2) == false
+        )
+    }
 }
 
 @Test("Far and nonfinite origins get no pixel and never trap")

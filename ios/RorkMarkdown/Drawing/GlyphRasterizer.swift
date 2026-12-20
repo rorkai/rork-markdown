@@ -521,25 +521,58 @@ package enum GlyphRasterizer {
     }
 
     /// Returns whether Core Graphics merges the glyphs that one call draws in a font where they
-    /// overlap, or `nil` if drawing `glyph` cannot tell.
+    /// overlap, at a scale.
     ///
     /// In some fonts, Core Graphics draws the glyphs of a call into one mask that keeps the
     /// largest coverage of each pixel. In the others, it blends each glyph over the ones before
-    /// it. No documentation describes which fonts merge. Of the 308 fonts on the iOS 27.2
-    /// simulator, the 47 that hold the letters of a joining script, such as Arabic or Mongolian,
-    /// or of Devanagari, Bengali or Gurmukhi merged, and the other 261 blended, whatever glyph
-    /// was drawn (2026-12-20). The method therefore draws `glyph` once, and twice at the same
-    /// place in one call, and the font merges if no pixel of the second drawing is more than two
-    /// levels darker. A pixel that the first drawing covers by a quarter to three quarters would
-    /// come out at least 47 levels darker if the font blended, so the method answers only if the
-    /// glyph covers such a pixel.
+    /// it. No documentation describes which fonts merge. Of 312 fonts on the iOS 27.2 simulator,
+    /// the 39 that hold the letters of a joining script, such as Arabic or Mongolian, or of
+    /// Devanagari, Bengali or Gurmukhi merged, and 271 blended (2026-12-20). The glyphs of a font
+    /// drew alike, except that the system font merged only its underscore.
+    ///
+    /// The method asks ``mergesOverlappingGlyphs(in:drawing:scale:)`` about the font's outline
+    /// glyphs in the order of their indexes, among the first ``mergeProbeGlyphLimit``, and the
+    /// font merges only if the first three that answer all merge. The answer therefore depends
+    /// on the font and the scale alone, not on the text that a caller draws.
+    package static func mergesOverlappingGlyphs(in font: CTFont, scale: CGFloat) -> Bool {
+        let glyphCount = min(CTFontGetGlyphCount(font), mergeProbeGlyphLimit)
+        var mergingGlyphs = 0
+        for index in 1..<max(glyphCount, 1) {
+            let glyph = CGGlyph(index)
+            guard !isColorGlyph(glyph, in: font),
+                let merges = mergesOverlappingGlyphs(in: font, drawing: glyph, scale: scale)
+            else {
+                continue
+            }
+            guard merges else {
+                return false
+            }
+            mergingGlyphs += 1
+            if mergingGlyphs == 3 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// The number of glyph indexes, from 0, among which
+    /// ``mergesOverlappingGlyphs(in:scale:)`` looks for glyphs that tell whether a font merges.
+    package static let mergeProbeGlyphLimit = 64
+
+    /// Returns whether Core Graphics merges a glyph with itself where one call draws it twice at
+    /// the same place, or `nil` if drawing it cannot tell.
+    ///
+    /// The glyph merges if no pixel of the second drawing is more than two levels darker than
+    /// the first. A pixel that the first drawing covers by 18 to 237 of 255 levels would come out
+    /// at least 16 levels darker if Core Graphics blended the glyphs, so the method answers only
+    /// if the glyph covers such a pixel.
     ///
     /// - Parameters:
     ///   - font: The font.
     ///   - glyph: The index of an outline glyph in `font`.
     ///   - scale: The number of pixels in a point.
-    /// - Returns: `nil` if the glyph covers no pixel by a quarter to three quarters, as a space
-    ///   does, or if its bitmap would be larger than ``maximumSide``.
+    /// - Returns: `nil` if the glyph covers no pixel by 18 to 237 levels, as a space does, or if
+    ///   its bitmap would be larger than ``maximumSide``.
     package static func mergesOverlappingGlyphs(
         in font: CTFont,
         drawing glyph: CGGlyph,
@@ -580,7 +613,7 @@ package enum GlyphRasterizer {
         guard
             let once = pixels(drawingTimes: 1),
             let twice = pixels(drawingTimes: 2),
-            once.contains(where: { (64...191).contains($0) })
+            once.contains(where: { (18...237).contains($0) })
         else {
             return nil
         }

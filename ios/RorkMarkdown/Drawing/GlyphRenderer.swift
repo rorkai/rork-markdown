@@ -387,8 +387,8 @@ package final class GlyphRenderer {
     /// Encodes the glyphs of `runs` and the rectangles into a render pass.
     ///
     /// Where glyphs of a run overlap in a font that Core Graphics merges them in, as
-    /// ``GlyphRasterizer/mergesOverlappingGlyphs(in:drawing:scale:)`` finds once for each font
-    /// and scale, a pixel takes the largest coverage among them and the run's color fills it
+    /// ``GlyphRasterizer/mergesOverlappingGlyphs(in:scale:)`` finds once for each font and
+    /// scale, a pixel takes the largest coverage among them and the run's color fills it
     /// once. An outline glyph looks for overlaps among the ``overlapLookback`` outline glyphs of
     /// its run before it, and takes the nearest ``overlapLimit`` of them into account. It draws
     /// over any other earlier glyph. Glyphs of other fonts, of different runs, and color glyphs
@@ -405,8 +405,8 @@ package final class GlyphRenderer {
     /// - A cull mode of `none` and a triangle fill mode of `fill`.
     /// - A depth and stencil state that passes every fragment and writes neither value.
     /// - Its pipeline and vertex buffers at indexes 0 and 1.
-    /// - If it draws glyphs, atlas pages at fragment texture indexes 0 to 3 and a fragment buffer
-    ///   at index 0.
+    /// - If it draws glyphs, task boxes or check marks, atlas pages at fragment texture indexes 0
+    ///   to 3 and a fragment buffer at index 0.
     ///
     /// The renderer keeps the encoder's scissor rectangle and depth test bounds. The scissor
     /// clips the text, and bounds that the host sets can discard it. The simulators' GPU does
@@ -834,7 +834,11 @@ package final class GlyphRenderer {
         let fontInstance = fontInstances.identifier(for: run.font)
         let mergesGlyphs =
             run.glyphs.count > 1
-            && mergesOverlappingGlyphs(of: run, fontInstance: fontInstance, scale: pixelsPerPoint)
+            && mergesOverlappingGlyphs(
+                in: run.font,
+                fontInstance: fontInstance,
+                scale: pixelsPerPoint
+            )
         var earlierGlyphs: [(ink: SIMD4<Int>, overlap: GlyphOverlap)] = []
         if mergesGlyphs {
             earlierGlyphs.reserveCapacity(Self.overlapLookback)
@@ -902,13 +906,11 @@ package final class GlyphRenderer {
         }
     }
 
-    /// Returns whether Core Graphics merges the overlapping glyphs of a run's font at a scale.
-    ///
-    /// The renderer asks ``GlyphRasterizer/mergesOverlappingGlyphs(in:drawing:scale:)`` with the
-    /// run's first outline glyphs until one answers, and keeps the answer for the font and scale.
-    /// A run whose glyphs give no answer, such as one of spaces, counts as blending.
+    /// Returns whether Core Graphics merges the overlapping glyphs of a font at a scale, as
+    /// ``GlyphRasterizer/mergesOverlappingGlyphs(in:scale:)`` finds once for each font instance
+    /// and scale.
     private func mergesOverlappingGlyphs(
-        of run: GlyphRun,
+        in font: UIFont,
         fontInstance: UInt32,
         scale: UInt8
     ) -> Bool {
@@ -916,27 +918,12 @@ package final class GlyphRenderer {
         if let merges = mergingFonts[key] {
             return merges
         }
-        let font = run.font as CTFont
-        var triedGlyphs: Set<CGGlyph> = []
-        for glyph in run.glyphs {
-            guard triedGlyphs.count < 4 else {
-                break
-            }
-            guard triedGlyphs.insert(glyph).inserted,
-                !GlyphRasterizer.isColorGlyph(glyph, in: font)
-            else {
-                continue
-            }
-            if let merges = GlyphRasterizer.mergesOverlappingGlyphs(
-                in: font,
-                drawing: glyph,
-                scale: CGFloat(scale)
-            ) {
-                mergingFonts[key] = merges
-                return merges
-            }
-        }
-        return false
+        let merges = GlyphRasterizer.mergesOverlappingGlyphs(
+            in: font as CTFont,
+            scale: CGFloat(scale)
+        )
+        mergingFonts[key] = merges
+        return merges
     }
 
     /// Calls `body` for each glyph of a run that the atlas holds with ink, with the glyph's entry,
