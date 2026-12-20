@@ -81,58 +81,105 @@ pub fn is_wide(character: char) -> bool {
 /// Returns the width of UTF-8 text in half ems, two for each Wide or Fullwidth character and one
 /// for every other character.
 ///
-/// The width estimates how much of a line the text takes before it is laid out. Eight bytes of
-/// ASCII add eight half ems at once, so only text outside ASCII goes through its bytes one by one.
+/// The width estimates how much of a line the text takes before it is laid out. It reads the
+/// text eight bytes at a time, so only the lead bytes of characters of three or four bytes go
+/// through a table one by one.
 #[must_use]
 pub fn width_in_half_ems(text: &[u8]) -> usize {
     let (words, rest) = text.as_chunks::<8>();
-    let mut width = 0;
-    for (number, word) in words.iter().enumerate() {
-        if u64::from_le_bytes(*word) & HIGH_BITS == 0 {
-            width += 8;
-        } else {
-            width += (8 * number..8 * number + 8)
-                .map(|byte| half_ems_at(text, byte))
-                .sum::<usize>();
-        }
-    }
-    width
-        + (text.len() - rest.len()..text.len())
-            .map(|byte| half_ems_at(text, byte))
+    let words = words
+        .iter()
+        .enumerate()
+        .map(|(number, word)| word_half_ems(text, 8 * number, u64::from_le_bytes(*word)));
+    let start = text.len() - rest.len();
+    words.sum::<usize>()
+        + (start..text.len())
+            .map(|index| half_ems_at(text, index))
             .sum::<usize>()
 }
 
 /// The high bit of each byte of a word of eight bytes.
 pub(crate) const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
 
+/// Returns the width in half ems of the characters that start in the eight bytes of `text` from
+/// `offset`, which `word` holds in little-endian order.
+///
+/// Each byte that does not continue a character adds one half em. A byte continues a character
+/// when its top two bits are `10`, and a byte of the form `111xxxxx` leads three or four bytes, so
+/// bit operations on the whole word find both, and only those leads look up the table.
+pub(crate) fn word_half_ems(text: &[u8], offset: usize, word: u64) -> usize {
+    if word & HIGH_BITS == 0 {
+        return 8;
+    }
+    let continuations = (word & !(word << 1) & HIGH_BITS).count_ones() as usize;
+    let mut leads = word & (word << 1) & (word << 2) & HIGH_BITS;
+    let mut wide = 0;
+    while leads != 0 {
+        let index = offset + leads.trailing_zeros() as usize / 8;
+        wide += usize::from(is_wide_at(text, index));
+        leads &= leads - 1;
+    }
+    8 - continuations + wide
+}
+
 /// Returns the width in half ems of the character whose UTF-8 encoding starts at `index` of
 /// `text`, or 0 at a byte that continues a character.
-///
-/// A Wide or Fullwidth character takes two half ems and every other character one. Wide
-/// characters start at U+1100, so only a lead byte of three or four bytes needs the table. A lead
-/// byte whose sequence `text` cuts short or that does not encode a character takes one half em.
 pub(crate) fn half_ems_at(text: &[u8], index: usize) -> usize {
+    match text.get(index) {
+        Some(&lead) if lead & 0xC0 == 0x80 => 0,
+        Some(_) => 1 + usize::from(is_wide_at(text, index)),
+        None => 0,
+    }
+}
+
+/// Returns whether the character whose UTF-8 encoding starts at `index` of `text` is Wide or
+/// Fullwidth.
+///
+/// Wide characters start at U+1100, so a lead byte below `0xE1` never starts one. A lead byte
+/// whose sequence `text` cuts short or that does not encode a character starts none either. A
+/// character in the Basic Multilingual Plane reads one bit of a table instead of the ranges.
+fn is_wide_at(text: &[u8], index: usize) -> bool {
     let Some(&lead) = text.get(index) else {
-        return 0;
+        return false;
     };
-    if lead & 0xC0 == 0x80 {
-        return 0;
-    }
     if lead < 0xE1 {
-        return 1;
+        return false;
     }
-    let (length, bits) = if lead < 0xF0 {
-        (3, u32::from(lead & 0x0F))
-    } else {
-        (4, u32::from(lead & 0x07))
+    if lead < 0xF0 {
+        let (Some(&second), Some(&third)) = (text.get(index + 1), text.get(index + 2)) else {
+            return false;
+        };
+        let scalar = usize::from(lead & 0x0F) << 12
+            | usize::from(second & 0x3F) << 6
+            | usize::from(third & 0x3F);
+        return BASIC_WIDE[scalar / 64] >> (scalar % 64) & 1 == 1;
+    }
+    let Some(rest) = text.get(index + 1..index + 4) else {
+        return false;
     };
-    let Some(rest) = text.get(index + 1..index + length) else {
-        return 1;
-    };
-    let scalar = rest
-        .iter()
-        .fold(bits, |scalar, &byte| (scalar << 6) | u32::from(byte & 0x3F));
-    char::from_u32(scalar).map_or(1, |character| 1 + usize::from(is_wide(character)))
+    let scalar = rest.iter().fold(u32::from(lead & 0x07), |scalar, &byte| {
+        (scalar << 6) | u32::from(byte & 0x3F)
+    });
+    char::from_u32(scalar).is_some_and(is_wide)
+}
+
+/// One bit for each code point of the Basic Multilingual Plane, set for the Wide and Fullwidth
+/// characters, with bit `n % 64` of word `n / 64` for code point `n`.
+static BASIC_WIDE: [u64; 1024] = basic_wide();
+
+const fn basic_wide() -> [u64; 1024] {
+    let mut words = [0; 1024];
+    let mut range = 0;
+    while range < tables::WIDE.len() {
+        let (first, last) = tables::WIDE[range];
+        let mut scalar = first as u32;
+        while scalar <= last as u32 && scalar < 0x1_0000 {
+            words[scalar as usize / 64] |= 1 << (scalar % 64);
+            scalar += 1;
+        }
+        range += 1;
+    }
+    words
 }
 
 fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
@@ -151,7 +198,20 @@ fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{case_fold, entity, is_punctuation, is_whitespace};
+    use super::{case_fold, entity, is_punctuation, is_whitespace, is_wide, width_in_half_ems};
+
+    #[test]
+    fn counts_each_character_as_wide_exactly_when_its_range_is() {
+        for character in (0..=0x10_FFFF).filter_map(char::from_u32) {
+            let text = format!("ab{character}");
+            assert_eq!(
+                width_in_half_ems(text.as_bytes()),
+                3 + usize::from(is_wide(character)),
+                "U+{:04X}",
+                u32::from(character)
+            );
+        }
+    }
 
     #[test]
     fn finds_references_by_their_exact_name() {

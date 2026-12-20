@@ -33,11 +33,12 @@ pub struct TextCounts {
 impl TextCounts {
     /// Counts UTF-8 text.
     ///
-    /// It reads the text eight bytes at a time. A word of ASCII without a line break adds eight
-    /// half ems, and one comparison tells whether it holds more than spaces. Only a word with a
-    /// line break or a byte outside ASCII goes through its bytes one by one, so the count is
-    /// fastest when lines are long. Bytes that are not UTF-8 count one half em for each byte that
-    /// does not continue a character.
+    /// It reads the text eight bytes at a time. Bit operations on a word give its width, and only
+    /// the lead bytes of characters of three or four bytes look up a table. One comparison tells
+    /// whether a word without a line break holds more than spaces, so only a word with a line
+    /// break goes through its bytes one by one, and the count is fastest when lines are long.
+    /// Bytes that are not UTF-8 count one half em for each byte that does not continue a
+    /// character.
     #[must_use]
     pub fn new(text: &[u8]) -> Self {
         let mut lines = LineCounter::default();
@@ -45,13 +46,7 @@ impl TextCounts {
         let (words, rest) = text.as_chunks::<8>();
         for (number, bytes) in words.iter().enumerate() {
             let word = u64::from_le_bytes(*bytes);
-            if word & HIGH_BITS == 0 {
-                half_ems += 8;
-            } else {
-                half_ems += (8 * number..8 * number + 8)
-                    .map(|byte| characters::half_ems_at(text, byte))
-                    .sum::<usize>();
-            }
+            half_ems += characters::word_half_ems(text, 8 * number, word);
             if holds(word, b'\n') || holds(word, b'\r') {
                 for &byte in bytes {
                     lines.read(byte);
