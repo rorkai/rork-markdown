@@ -2072,14 +2072,17 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns whether strips draw a unit.
     ///
-    /// Strips draw a unit outside code blocks if the unit's drawing stays within
-    /// ``StripRenderer/horizontalMargin`` of the view's sides and its layout's runs hold all
-    /// that it draws.
+    /// Strips draw a unit outside code blocks if its layout's runs hold all that it draws and
+    /// their ink stays within ``StripRenderer/horizontalMargin`` of the view's sides.
     private static func isDrawnByStrips(_ unit: PlacedUnit, width: CGFloat) -> Bool {
-        let drawing = unit.layout.drawingBounds
+        guard unit.codeBlock == nil, unit.layout.isDrawableFromRuns else {
+            return false
+        }
+        guard let ink = unit.layout.horizontalInkExtent else {
+            return true
+        }
         let margin = StripRenderer.horizontalMargin
-        return unit.codeBlock == nil && drawing.minX >= -margin
-            && drawing.maxX <= width + margin && unit.layout.isDrawableFromRuns
+        return ink.lowerBound >= -margin && ink.upperBound <= width + margin
     }
 
     private func isDrawnByStrips(_ unit: PlacedUnit) -> Bool {

@@ -100,11 +100,26 @@ package final class BlockLayout {
     /// unit of text took about 49 bytes. The estimate also counts the link destinations.
     package private(set) var retainedBytes = 0
 
-    /// The rectangle that drawing the block may paint, in the block's coordinates.
+    /// The rectangle that drawing the block with TextKit may paint, in the block's coordinates.
     ///
-    /// It spans the block's height and can reach a few points past its sides, where glyphs at the
-    /// start or end of a line hang beyond their advance.
+    /// It spans the block's height and the rendering surface that TextKit gives each line. A
+    /// surface can reach well past the ink, the more so the larger the text.
     package private(set) var drawingBounds: CGRect = .zero
+
+    /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
+    /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` for a
+    /// block that draws nothing.
+    ///
+    /// Each glyph counts with ``GlyphRasterizer/inkBounds(of:in:)`` at its position. A
+    /// strikethrough or an underline counts with the edges that it stays within at any scale. The
+    /// extent reaches 2 points farther on each side, because antialiasing and placing bitmaps on
+    /// whole pixels move the drawn pixels past those bounds. Across the layout samples they
+    /// reached up to 1.77 pixels past them at 2x and 3x (iOS 27.2 simulator, 2026-12-20), and
+    /// 2 points are at least 2 pixels at any scale.
+    ///
+    /// ``prepareGlyphRuns()`` measures the extent where the block is laid out. Otherwise the first
+    /// read lays out each line again with Core Text.
+    package private(set) lazy var horizontalInkExtent = measureHorizontalInk()
 
     private let style: LayoutStyle
     private let contentStorage = NSTextContentStorage()
@@ -241,7 +256,84 @@ package final class BlockLayout {
         }
         isDrawableFromRuns = true
         preparedLines = drawings
+        horizontalInkExtent = measureHorizontalInk()
         retainedBytes += 18 * glyphCount + 320 * runCount
+    }
+
+    private func measureHorizontalInk() -> ClosedRange<CGFloat>? {
+        var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
+        if let preparedLines {
+            for drawing in preparedLines {
+                ink.add(drawing)
+            }
+        } else {
+            let hasStruckOrUnderlinedText = hasStruckText || hasUnderlinedText
+            forEachCoreTextLine(lines: lineFragments.indices) { line, origin, string in
+                ink.add(
+                    LineDrawing(
+                        runs: Self.glyphRuns(of: line, at: origin),
+                        backgrounds: Self.backgrounds(of: line, at: origin, in: string),
+                        decorations: hasStruckOrUnderlinedText
+                            ? TextDecorations(line: line, origin: origin, string: string) : nil
+                    )
+                )
+            }
+        }
+        for rule in quoteRules {
+            ink.add(rule.minX...rule.maxX)
+        }
+        for box in taskBoxes {
+            ink.add(box.frame.minX...box.frame.maxX)
+        }
+        return ink.extent.map { ($0.lowerBound - 2)...($0.upperBound + 2) }
+    }
+
+    /// Gathers the horizontal extent of what a block draws, and looks up the ink bounds of each
+    /// glyph of a font once.
+    private struct HorizontalInk {
+        private var minX = CGFloat.infinity
+        private var maxX = -CGFloat.infinity
+        private let glyphInkBounds: GlyphInkBounds
+        private var inkBounds: [UIFont: [CGGlyph: CGRect]] = [:]
+
+        init(glyphInkBounds: GlyphInkBounds) {
+            self.glyphInkBounds = glyphInkBounds
+        }
+
+        var extent: ClosedRange<CGFloat>? {
+            minX <= maxX ? minX...maxX : nil
+        }
+
+        mutating func add(_ range: ClosedRange<CGFloat>) {
+            minX = min(minX, range.lowerBound)
+            maxX = max(maxX, range.upperBound)
+        }
+
+        mutating func add(_ drawing: LineDrawing) {
+            for run in drawing.runs {
+                var bounds = inkBounds.removeValue(forKey: run.font) ?? [:]
+                for (glyph, position) in zip(run.glyphs, run.positions) {
+                    let glyphBounds: CGRect
+                    if let known = bounds[glyph] {
+                        glyphBounds = known
+                    } else {
+                        glyphBounds = glyphInkBounds.bounds(of: glyph, in: run.font)
+                        bounds[glyph] = glyphBounds
+                    }
+                    if !glyphBounds.isNull {
+                        minX = min(minX, position.x + glyphBounds.minX)
+                        maxX = max(maxX, position.x + glyphBounds.maxX)
+                    }
+                }
+                inkBounds[run.font] = bounds
+            }
+            for background in drawing.backgrounds {
+                add(background.frame.minX...background.frame.maxX)
+            }
+            if let decorations = drawing.decorations?.horizontalExtent {
+                add(decorations)
+            }
+        }
     }
 
     /// Where the paragraph that holds a line starts.

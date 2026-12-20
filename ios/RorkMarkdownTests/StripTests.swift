@@ -116,16 +116,75 @@ struct StripTests {
         #expect(hosted.document.layout.anchor == 0)
     }
 
-    @Test("A unit that draws far past the view keeps its tiles, and strips span the view's width")
+    @Test(
+        "A unit whose ink reaches far past the view keeps its tiles, a line of spaces draws in strips, and strips span the view's width"
+    )
     func unitPastTheViewKeepsItsTiles() async throws {
         try await loadStripRenderer()
-        let text = "A short paragraph.\n\na" + String(repeating: " ", count: 1_000) + "b"
-        let hosted = try await HostedSurface(text: text, drawsTextWithMetal: true)
-        let bounds = hosted.surface.bounds
-        let strips = hosted.surface.stripFrames
-        #expect(hosted.tileCount >= 1)
-        #expect(!strips.isEmpty)
-        #expect(strips.values.allSatisfy { $0.minX == bounds.minX && $0.width == bounds.width })
+        var swash = TextSize.standard.style
+        swash.headings[0].font = try #require(UIFont(name: "Zapfino", size: 80))
+        let past = try await HostedSurface(
+            text: "# fjord\n\nA short paragraph.",
+            drawsTextWithMetal: true,
+            style: swash
+        )
+        let spaces = try await HostedSurface(
+            text: "A short paragraph.\n\na" + String(repeating: " ", count: 1_000) + "b",
+            drawsTextWithMetal: true
+        )
+        #expect(past.tileCount >= 1)
+        #expect(spaces.tileCount == 0)
+        for hosted in [past, spaces] {
+            let bounds = hosted.surface.bounds
+            let strips = hosted.surface.stripFrames
+            #expect(!strips.isEmpty)
+            #expect(
+                strips.values.allSatisfy { $0.minX == bounds.minX && $0.width == bounds.width }
+            )
+        }
+    }
+
+    @Test(
+        "At each accessibility text size, strips draw every unit whose ink stays near the view, as its tiles draw it"
+    )
+    func stripsDrawEveryUnitAtAccessibilitySizes() async throws {
+        try await loadStripRenderer()
+        let categories: [UIContentSizeCategory] = [
+            .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge,
+            .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge,
+        ]
+        let texts = [
+            "A *jiffy* of rain fell on the café terrace, and the gauge measured it again.",
+            "- [ ] Charge the ~~spare~~ battery 🔋\n- [x] Read the [guide](https://example.com)",
+            "> Mưa rơi nhẹ trên mái nhà, *then* the light blinks.",
+        ]
+        for category in categories {
+            var style = LayoutStyle.standard(for: .traits(.light, category))
+            style.link.isUnderlined = true
+            for text in texts {
+                let tiles = try await HostedSurface(
+                    text: text,
+                    drawsTextWithMetal: false,
+                    style: style
+                )
+                let strips = try await HostedSurface(
+                    text: text,
+                    drawsTextWithMetal: true,
+                    style: style
+                )
+                let expected = tiles.renderedPixels()
+                let rendered = strips.renderedPixels()
+                let ink = stride(from: 0, to: expected.count, by: 4).count {
+                    expected[$0 + 3] >= 24
+                }
+                #expect(strips.tileCount == 0, "\(category.rawValue): \(text)")
+                #expect(ink > 1_000, "\(category.rawValue): \(text)")
+                #expect(
+                    differentPixels(rendered, expected) == 0,
+                    "\(category.rawValue): \(text)"
+                )
+            }
+        }
     }
 
     @Test("A strip reaches past the view's left side when a j at the start of a line hangs past it")
@@ -698,8 +757,7 @@ struct StripTests {
         var reportedHeights: [CGFloat] = []
         layout.onHeightChange = { reportedHeights.append($0) }
         hosted.document.update(
-            text: "A first paragraph.\n\na" + String(repeating: " ", count: 1_000)
-                + "b\n\nA third.",
+            text: "A first paragraph.\n\na \u{2066}isolate\u{2069} b\n\nA third.",
             isComplete: false
         )
         await layout.laidOut()
