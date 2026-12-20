@@ -1046,7 +1046,7 @@ struct StripTests {
     @Test("A strip with a glyph too large for the atlas fails instead of leaving the glyph out")
     func stripWithAGlyphTooLargeForTheAtlasFails() async throws {
         try await loadStripRenderer()
-        let font = UIFont.systemFont(ofSize: 480)
+        let font = UIFont.systemFont(ofSize: 1_000)
         var character: UniChar = 87
         var glyph: CGGlyph = 0
         #expect(CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1))
@@ -1066,6 +1066,42 @@ struct StripTests {
         )
         let image = await StripRenderer.shared?.render(content)
         #expect(image == nil)
+    }
+
+    @Test("A unit with a glyph whose bitmap is wider than 1,024 pixels draws in strips at 3x")
+    func glyphWiderThan1024PixelsDrawsInStrips() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.headings[0].font = try #require(UIFont(name: "STIXTwoMath-Regular", size: 220))
+        let strips = try await HostedSurface(
+            text: "# \u{2A0C}\n\nA paragraph after the heading.",
+            drawsTextWithMetal: true,
+            style: style,
+            scale: 3,
+            preparesGlyphRuns: true
+        )
+        let heading = try #require(strips.document.layout.firstUnit?.layout.largestGlyphInk)
+        #expect(heading.width * 3 > 1_024)
+        #expect(!strips.surface.stripFrames.isEmpty)
+        #expect(strips.tileCount == 0)
+    }
+
+    @Test("A unit with a glyph too large for the atlas at 3x draws in tiles beside units in strips")
+    func unitWithAGlyphTooLargeForTheAtlasDrawsInTiles() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.headings[0].font = UIFont.systemFont(ofSize: 360)
+        let strips = try await HostedSurface(
+            text: "# \u{1F600}\n\nA paragraph after the heading.",
+            drawsTextWithMetal: true,
+            style: style,
+            scale: 3,
+            preparesGlyphRuns: true
+        )
+        let heading = try #require(strips.document.layout.firstUnit?.layout.largestGlyphInk)
+        #expect(!heading.fitsAtlas(atScale: 3))
+        #expect(!strips.surface.stripFrames.isEmpty)
+        #expect(strips.tileCount == 1)
     }
 
     @Test("Asking for the strips of every height of a reply asks for each of its strips once")
@@ -1240,13 +1276,19 @@ private struct HostedSurface {
     ///     initializer returns. Otherwise the strips are still drawing when it returns.
     ///   - style: The fonts, colors and spacing of the reply.
     ///   - isComplete: Whether the reply has all of its text, or more streams in later.
+    ///   - scale: The display scale of the surface, or `nil` for the window's.
+    ///   - preparesGlyphRuns: Whether each unit's layout calls
+    ///     ``BlockLayout/prepareGlyphRuns()`` before the surface shows it, as the reply's layout
+    ///     does while ``MarkdownSurfaceView/drawsTextWithMetalByDefault`` is on.
     /// - Throws: The error from `makeWindow()` if UIKit does not create a window.
     init(
         text: String,
         drawsTextWithMetal: Bool,
         waitsForStrips: Bool = true,
         style: LayoutStyle = TextSize.standard.style,
-        isComplete: Bool = true
+        isComplete: Bool = true,
+        scale: CGFloat? = nil,
+        preparesGlyphRuns: Bool = false
     ) async throws {
         window = try makeWindow()
         window.overrideUserInterfaceStyle = .light
@@ -1256,7 +1298,15 @@ private struct HostedSurface {
         document = ReplyDocument(width: LayoutSample.width, style: style)
         document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
+        if preparesGlyphRuns {
+            for unit in document.layout.allUnits() {
+                (unit.layout as? BlockLayout)?.prepareGlyphRuns()
+            }
+        }
         surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        if let scale {
+            surface.traitOverrides.displayScale = scale
+        }
         surface.stripWaitLimit = .infinity
         surface.drawsTextWithMetal = drawsTextWithMetal
         surface.reply = document.layout
