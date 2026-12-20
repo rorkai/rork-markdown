@@ -21,7 +21,8 @@ extension FormulaAccessibility {
         ///
         /// - Parameters:
         ///   - text: The paragraph's rendered text.
-        ///   - formulas: The paragraph's formulas, whose ranges the text leaves out.
+        ///   - formulas: The paragraph's formulas in the order of the text, whose ranges the text
+        ///     leaves out.
         package init(of text: String, formulas: [CoreFontState.Formula]) {
             let utf8 = Array(text.utf8)
             var prose: [UInt8] = []
