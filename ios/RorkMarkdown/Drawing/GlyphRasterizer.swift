@@ -494,12 +494,14 @@ package enum GlyphRasterizer {
     /// Returns the rectangle around a glyph's origin that drawing the glyph can paint, in points
     /// with y pointing up.
     ///
-    /// It is the area that ``bitmap(of:in:subpixelPosition:imageSubpixelPosition:scale:)`` first
-    /// draws the glyph into at any scale, so it holds a color glyph's image, an outline glyph's
-    /// outline with any slant that the font's matrix adds, and the margins around an outline glyph
-    /// of a font with color glyphs. Only ink that a font draws outside both of its bounds, which
-    /// that method finds by drawing the glyph again, lies outside it. A glyph can paint nothing
-    /// inside it, as U+0338 does in Hoefler Text (iOS 27.2 simulator, 2026-12-20).
+    /// It holds the area that ``bitmap(of:in:subpixelPosition:imageSubpixelPosition:scale:)``
+    /// first draws the glyph into at any scale. That area is a color glyph's image, or an outline
+    /// glyph's reported bounds joined with its outline, with any slant that the font's matrix adds
+    /// and with margins around an outline glyph of a font with color glyphs. A glyph too large for
+    /// that method's drawing limit at a scale is first drawn into less. Only ink that a font draws
+    /// outside both of its bounds, which that method finds by drawing the glyph again, lies
+    /// outside the rectangle. A glyph can paint nothing inside it, as U+0338 does in Hoefler Text
+    /// (iOS 27.2 simulator, 2026-12-20).
     ///
     /// - Parameters:
     ///   - glyph: The glyph's index in `font`.
