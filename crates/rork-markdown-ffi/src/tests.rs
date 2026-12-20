@@ -6,6 +6,7 @@ use std::thread;
 
 use super::*;
 
+mod accessibility;
 mod layout;
 
 /// Keeps the tests from running at the same time.

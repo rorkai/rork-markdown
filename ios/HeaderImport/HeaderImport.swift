@@ -217,3 +217,56 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
         }
     }
 }
+
+func mathExpressionKinds() -> [RmdMathExpressionKind] {
+    [
+        RMD_MATH_EXPRESSION_NUMBER, RMD_MATH_EXPRESSION_IDENTIFIER, RMD_MATH_EXPRESSION_OPERATOR,
+        RMD_MATH_EXPRESSION_TEXT, RMD_MATH_EXPRESSION_ROW, RMD_MATH_EXPRESSION_FENCED,
+        RMD_MATH_EXPRESSION_FRACTION, RMD_MATH_EXPRESSION_ROOT,
+        RMD_MATH_EXPRESSION_SUB_SUPERSCRIPT, RMD_MATH_EXPRESSION_UNDER_OVER,
+        RMD_MATH_EXPRESSION_TABLE, RMD_MATH_EXPRESSION_TABLE_ROW, RMD_MATH_EXPRESSION_TABLE_CELL,
+    ]
+}
+
+func spokenTokenKinds() -> [RmdSpokenTokenKind] {
+    [
+        RMD_SPOKEN_SYMBOL, RMD_SPOKEN_NUMBER, RMD_SPOKEN_NAME, RMD_SPOKEN_TEXT, RMD_SPOKEN_NOT,
+        RMD_SPOKEN_START_FRACTION, RMD_SPOKEN_OVER, RMD_SPOKEN_END_FRACTION,
+        RMD_SPOKEN_START_BINOMIAL, RMD_SPOKEN_CHOOSE, RMD_SPOKEN_END_BINOMIAL,
+        RMD_SPOKEN_ROOT_INDEX, RMD_SPOKEN_START_ROOT, RMD_SPOKEN_END_ROOT, RMD_SPOKEN_SUPERSCRIPT,
+        RMD_SPOKEN_SUBSCRIPT, RMD_SPOKEN_BASELINE, RMD_SPOKEN_UNDERSCRIPT, RMD_SPOKEN_OVERSCRIPT,
+        RMD_SPOKEN_ENDSCRIPTS, RMD_SPOKEN_MODIFYING_ABOVE, RMD_SPOKEN_MODIFYING_BELOW,
+        RMD_SPOKEN_WITH, RMD_SPOKEN_START_MATRIX, RMD_SPOKEN_END_MATRIX, RMD_SPOKEN_START_LAYOUT,
+        RMD_SPOKEN_END_LAYOUT, RMD_SPOKEN_ROW, RMD_SPOKEN_COLUMN,
+    ]
+}
+
+func callEveryAccessibilityExport(source: [UInt8], display: Bool) -> [RmdStatus] {
+    var accessibility: OpaquePointer?
+    var nodes: UnsafePointer<RmdMathExpressionNode>?
+    var tokens: UnsafePointer<RmdSpokenToken>?
+    var bytes: UnsafePointer<UInt8>?
+    var count: Int = 0
+    let status = rmd_formula_accessibility_create(
+        source,
+        source.count,
+        display,
+        true,
+        &accessibility
+    )
+    let expression = rmd_formula_accessibility_expression(accessibility, &nodes, &count)
+    let node: RmdMathExpressionNode? = nodes?.pointee
+    let spokenForm = rmd_formula_accessibility_spoken_form(accessibility, &tokens, &count)
+    let token: RmdSpokenToken? = count > 0 ? tokens?.pointee : nil
+    let text = rmd_formula_accessibility_text(accessibility, &bytes, &count)
+    let fields: [UInt32] = [
+        node?.kind ?? 0, node?.child_count ?? 0, node?.text_start ?? 0, node?.text_length ?? 0,
+        token?.kind ?? 0, token?.text_start ?? 0, token?.text_length ?? 0, token?.rows ?? 0,
+        token?.columns ?? 0,
+    ]
+    return [
+        status, expression, spokenForm, text,
+        fields.allSatisfy { $0 < UInt32.max } ? RMD_OK : RMD_INVALID_ARGUMENT,
+        rmd_formula_accessibility_free(&accessibility),
+    ]
+}
