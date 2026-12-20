@@ -1436,6 +1436,109 @@ fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> R
     Ok(())
 }
 
+/// Core Text tracks a font such as `.SFUI-Regular` by its `trak` table at each size, so text in a
+/// script, which the host never sizes, takes what the table gives at the script's size when the
+/// host's tracking is what the table gives at the instance's size, and the host's tracking
+/// otherwise. The table here gives 0 units at 14 points, the size of a script at 20 points, and
+/// 100 units at 20 points. A table that gives 20 units at 17 points and 0 at 28 gives 18 at 18.1
+/// points from 28 points down, as Core Text adds to `.SFDevanagari-Regular` there, and 17 from 17
+/// points up. An instance that enlarges small emoji takes the table's tracking at each size once,
+/// from a table that here gives 100 units at 14 points and 0 at 20 points.
+#[test]
+fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
+    let fonts = fonts()?;
+    let bytes = font_file(TEXT_FILES[0])?;
+    let with_trak = |sizes: &[(i32, i16)]| -> Result<Font, String> {
+        let mut tracked = tables(&FontRef::new(&bytes).map_err(|error| error.to_string())?);
+        tracked.insert(*b"trak", TableData::from_owner(trak(sizes)));
+        Font::from_tables(move |tag| tracked.get(&tag).cloned()).map_err(|error| error.to_string())
+    };
+    let (font, interpolated, emoji) = (
+        with_trak(&[(14, 0), (20, 100)])?,
+        with_trak(&[(17, 20), (28, 0)])?,
+        with_trak(&[(14, 100), (20, 0)])?,
+    );
+    let advance_in =
+        |font: &Font, tex: &str, size: f32, tracking: i32, enlarges_small_emoji: bool| {
+            let instances = [FontInstance {
+                tracking,
+                enlarges_small_emoji,
+                ..FontInstance::with_point_size(font.clone(), size)
+            }];
+            let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+            let layout = fonts
+                .math
+                .lay_out(&formula, size, &instances, TextFonts::default())
+                .map_err(|error| error.to_string())?;
+            layout
+                .glyphs
+                .iter()
+                .find(|glyph| glyph.font == GlyphFont::Text(0))
+                .map(|glyph| glyph.advance)
+                .ok_or(format!("{tex} has no text"))
+        };
+    let advance = |tex: &str, tracking: i32| advance_in(&font, tex, 20.0, tracking, false);
+    let (text, script) = (r"\text{a}", r"x^{\text{a}}");
+    let units = |count: f32, size: f32| count * size / 1000.0;
+    let expected = [
+        (text, 100, advance(text, 0)? + units(100.0, 20.0)),
+        (script, 100, advance(script, 0)?),
+        (script, 30, advance(script, 0)? + units(30.0, 14.0)),
+    ];
+    for (tex, tracking, expected) in expected {
+        let laid_out = advance(tex, tracking)?;
+        if (laid_out - expected).abs() > 1e-4 {
+            return Err(format!(
+                "{tex} with {tracking} units advances {laid_out} instead of {expected}"
+            ));
+        }
+    }
+    let tracked_script = advance_in(&interpolated, script, 18.1, 18, false)?;
+    let expected = advance_in(&interpolated, script, 18.1, 0, false)? + units(20.0, 18.1 * 0.7);
+    if (tracked_script - expected).abs() > 1e-4 {
+        return Err(format!(
+            "{script} at 18.1 points advances {tracked_script} instead of {expected}"
+        ));
+    }
+    let (in_script, at_script_size) = (
+        advance_in(&emoji, script, 20.0, 0, true)?,
+        advance_in(&emoji, text, 14.0, 0, true)?,
+    );
+    if (in_script - at_script_size).abs() > 1e-4 {
+        return Err(format!(
+            "an emoji instance advances {in_script} in a script instead of {at_script_size}"
+        ));
+    }
+    Ok(())
+}
+
+/// Returns a `trak` table whose normal track gives the units of each pair at its size in points.
+fn trak(sizes: &[(i32, i16)]) -> Vec<u8> {
+    let count = u16::try_from(sizes.len()).unwrap_or(0);
+    let values = 28 + 4 * count;
+    let mut table = [
+        &0x0001_0000_u32.to_be_bytes()[..],
+        &0_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &count.to_be_bytes(),
+        &28_u32.to_be_bytes(),
+        &0_i32.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &values.to_be_bytes(),
+    ]
+    .concat();
+    table.extend(
+        sizes
+            .iter()
+            .flat_map(|(size, _)| (size << 16).to_be_bytes()),
+    );
+    table.extend(sizes.iter().flat_map(|(_, units)| units.to_be_bytes()));
+    table
+}
+
 #[test]
 fn text_in_a_script_falls_back_at_the_script_size() -> Result<(), String> {
     let fonts = fonts()?;

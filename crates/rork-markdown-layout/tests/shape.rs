@@ -247,6 +247,57 @@ fn gpos_moving_glyphs_1_and_3(feature: [u8; 4]) -> Vec<u8> {
     )
 }
 
+/// Returns a `GPOS` table whose `kern` feature adds 300 units to the advance of glyph 0.
+fn gpos_advancing_glyph_0() -> Vec<u8> {
+    lookups(
+        *b"kern",
+        1,
+        &bytes(&[
+            &1_u16.to_be_bytes(),
+            &8_u16.to_be_bytes(),
+            &0x0004_u16.to_be_bytes(),
+            &300_i16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+        ]),
+    )
+}
+
+/// Returns a `GPOS` table whose `mark` feature attaches glyph 3 by its anchor at the origin to the
+/// anchor of glyph 1 at 150 units to the right of its origin and 500 units above it.
+fn gpos_attaching_glyph_3_to_glyph_1() -> Vec<u8> {
+    lookups(
+        *b"mark",
+        4,
+        &bytes(&[
+            &1_u16.to_be_bytes(),
+            &12_u16.to_be_bytes(),
+            &18_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &24_u16.to_be_bytes(),
+            &36_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &3_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &6_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_i16.to_be_bytes(),
+            &0_i16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &4_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &150_i16.to_be_bytes(),
+            &500_i16.to_be_bytes(),
+        ]),
+    )
+}
+
 /// Returns a `GDEF` table that classes glyph 3 as a mark, which loses its advance in shaping.
 fn gdef_marking_glyph_3() -> Vec<u8> {
     bytes(&[
@@ -483,23 +534,91 @@ fn macintosh_subtables_shape_presentation_forms_as_a_core_text_line_does() {
     assert_eq!(ids("יַ", *b"Hebr"), Ok(vec![7, 1]));
 }
 
+/// Core Text tracks `.SFUI-Regular` by its `trak` table and Helvetica, which has none, not at all,
+/// and it adds the tracking only to a glyph with an advance in the font's `hmtx` table, so the
+/// instance gives the tracking. Glyph 0 of the test font has no advance in that table and takes
+/// 300 units from positioning.
 #[test]
-fn the_point_size_picks_the_tracking() {
+fn the_instance_gives_the_tracking_that_each_glyph_with_an_advance_takes() {
     let tracked = font(
         character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
-        vec![(*b"STAT", stat()), (*b"trak", trak())],
+        vec![
+            (*b"STAT", stat()),
+            (*b"trak", trak()),
+            (*b"GPOS", gpos_advancing_glyph_0()),
+        ],
     )
     .expect("the font has a character map");
-    let advance = |point_size: f32| {
-        let instance = FontInstance::with_point_size(tracked.clone(), point_size);
-        shaped(&instance, "a", 0..1).map(|glyphs| glyphs[0].x_advance)
+    let advances = |tracking: i32| {
+        let instance = FontInstance {
+            tracking,
+            ..FontInstance::with_point_size(tracked.clone(), 20.0)
+        };
+        shaped(&instance, "ab", 0..2).map(|glyphs| {
+            glyphs
+                .iter()
+                .map(|glyph| (glyph.id, glyph.x_advance))
+                .collect::<Vec<_>>()
+        })
     };
-    assert_eq!(advance(10.0), Ok(1.0));
-    assert_eq!(advance(20.0), Ok(4.0));
-    let between = advance(15.25).expect("the text shapes");
-    assert!((between - 152.5 * 0.015_25).abs() < 1e-4, "{between}");
+    assert_eq!(advances(0), Ok(vec![(1, 2.0), (0, 6.0)]));
+    assert_eq!(advances(-50), Ok(vec![(1, 1.0), (0, 6.0)]));
 }
 
+/// Core Text adds the tracking of `.SFDevanagari-Regular` to the advance of क before the font's
+/// positioning, so the vowel sign of के that the font attaches to क stays where it is without
+/// tracking, and the anusvara of में that the font moves without attaching it moves with the
+/// tracking. In the test fonts, glyph 3 is a mark that one `GPOS` table attaches to glyph 1 and
+/// another moves along with glyph 1.
+#[test]
+fn tracking_moves_a_mark_only_when_the_font_does_not_attach_it() {
+    let marked = |gpos: Vec<u8>| {
+        font(
+            character_map(&[((3, 10), format_12(&[(u32::from('a'), 1), (0x0301, 3)]))]),
+            vec![(*b"GPOS", gpos), (*b"GDEF", gdef_marking_glyph_3())],
+        )
+        .expect("the font has a character map")
+    };
+    let (attached, moved) = (
+        marked(gpos_attaching_glyph_3_to_glyph_1()),
+        marked(gpos_moving_glyphs_1_and_3(*b"mark")),
+    );
+    let origins = |font: &Font, tracking: i32| {
+        let instance = FontInstance {
+            tracking,
+            ..FontInstance::with_point_size(font.clone(), 20.0)
+        };
+        shaped(&instance, "a\u{301}", 0.."a\u{301}".len()).map(|glyphs| {
+            let mut pen = 0.0;
+            glyphs
+                .iter()
+                .map(|glyph| {
+                    let origin = (glyph.id, pen + f64::from(glyph.x_offset), glyph.y_offset);
+                    pen += glyph.x_advance;
+                    (origin, glyph.x_advance)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let mark = ((3, 3.0, 10.0), 0.0);
+    assert_eq!(origins(&attached, 0), Ok(vec![((1, 0.0, 0.0), 2.0), mark]));
+    assert_eq!(
+        origins(&attached, 100),
+        Ok(vec![((1, 0.0, 0.0), 4.0), mark])
+    );
+    assert_eq!(
+        origins(&moved, 0),
+        Ok(vec![((1, 2.0, 4.0), 8.0), ((3, 10.0, 4.0), 0.0)])
+    );
+    assert_eq!(
+        origins(&moved, 100),
+        Ok(vec![((1, 2.0, 4.0), 10.0), ((3, 12.0, 4.0), 0.0)])
+    );
+}
+
+/// The table here gives 0 units at 10 points and 100 at 20, which interpolate from 20 points down
+/// to just below 45 at 14.5 points, so `e` advances 13 points there and not the 14 that 45 units
+/// would give.
 #[test]
 fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
     let emoji = |tables: Vec<([u8; 4], Vec<u8>)>| {
@@ -511,6 +630,7 @@ fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
                     (u32::from('b'), 1),
                     (u32::from('c'), 3),
                     (u32::from('d'), 5),
+                    (u32::from('e'), 7),
                 ]),
             )]),
             tables,
@@ -543,6 +663,7 @@ fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
     assert_eq!(advances("ab", 10.98, true), Ok(vec![14.0, 1.0]));
     assert_eq!(advances("c", 14.9, true), Ok(vec![7.0]));
     assert_eq!(advances("d", 52.5, true), Ok(vec![32.0]));
+    assert_eq!(advances("e", 14.5, true), Ok(vec![13.0]));
     assert_eq!(
         advances_in(&described, "ab", 32.0, true),
         Ok(vec![35.0, 6.0])
@@ -1250,14 +1371,11 @@ fn shaping_a_slanted_font_asks_for_each_table_once() {
 fn the_matrix_scales_tracking_like_the_advance_it_adds_to() {
     let tracked = font(
         character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
-        vec![
-            (*b"STAT", stat()),
-            (*b"trak", trak()),
-            (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"kern")),
-        ],
+        vec![(*b"GPOS", gpos_moving_glyphs_1_and_3(*b"kern"))],
     )
     .expect("the font has a character map");
     let instance = FontInstance {
+        tracking: 100,
         matrix: FontMatrix {
             c: 0.5,
             ..FontMatrix::IDENTITY

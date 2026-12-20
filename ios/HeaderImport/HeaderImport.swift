@@ -161,6 +161,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     state,
                     &source,
                     17,
+                    0,
                     variations,
                     variations.count,
                     features,

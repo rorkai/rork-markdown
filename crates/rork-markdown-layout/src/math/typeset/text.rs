@@ -249,10 +249,11 @@ impl Scaled<'_> {
             .fonts()
             .get(self.fonts.len()..)
             .unwrap_or_default();
-        self.fonts.extend(added.iter().map(|instance| FontInstance {
-            point_size: instance.point_size * scale,
-            ..instance.clone()
-        }));
+        self.fonts.extend(
+            added
+                .iter()
+                .map(|instance| instance.at_point_size(instance.point_size * scale)),
+        );
     }
 }
 

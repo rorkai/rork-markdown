@@ -607,11 +607,13 @@ package final class CoreFontState: Sendable {
             descent: -lines.descender,
             leading: lines.leading
         )
+        let enlargesSmallEmoji = Self.enlargesSmallEmoji(font)
         var index: UInt16 = 0
         let status = rmd_font_state_add_font(
             state,
             &source,
             Float(CTFontGetSize(font)),
+            enlargesSmallEmoji ? 0 : Self.tracking(of: font),
             variations,
             variations.count,
             features,
@@ -624,7 +626,7 @@ package final class CoreFontState: Sendable {
             ),
             characterSet,
             characterSet.count,
-            Self.enlargesSmallEmoji(font),
+            enlargesSmallEmoji,
             &metrics,
             &index
         )
@@ -632,6 +634,51 @@ package final class CoreFontState: Sendable {
             throw .status(status)
         }
         return index
+    }
+
+    /// Returns the tracking in font units that Core Text adds to the advance of each glyph of
+    /// `font`, which the core adds in turn.
+    ///
+    /// Core Text tracks its hidden system fonts, such as `.SFUI-Regular`, by their `trak` table,
+    /// and no public font, such as Helvetica or PingFangSC-Regular, even one with such a table, so
+    /// the test asks Core Text. A glyph's advance in Core Text, in font units before the matrix,
+    /// minus its advance in Core Graphics is the tracking plus a fraction below half a unit,
+    /// because Core Graphics rounds an advance that the font's variations move. The difference
+    /// nearest a whole number among the glyphs with an advance gives the tracking. On the iOS 27.2
+    /// simulator, `.SFUI-Regular` at 25 points gives 11.271, 10.545 and 10.908 for three of its
+    /// glyphs, and its `trak` table gives 11.5 there, which Core Text truncates to 11
+    /// (2026-12-20). A difference of half a unit leaves the tracking open, so the font takes none
+    /// when no difference lies nearer a whole number. `.SFArabic-Regular`, which has no `trak`
+    /// table, gives −0.5 at 22.5 points for its first eight glyphs with an advance and 0 for the
+    /// ninth (macOS 27.0.1, 2026-12-20).
+    private static func tracking(of font: CTFont) -> Int32 {
+        let graphics = CTFontCopyGraphicsFont(font, nil)
+        let scale = CTFontGetMatrix(font).a * CTFontGetSize(font) / CGFloat(graphics.unitsPerEm)
+        let count = min(CTFontGetGlyphCount(font), 64)
+        guard scale > 0, count > 1 else {
+            return 0
+        }
+        var glyphs = (1..<count).map { CGGlyph($0) }
+        var units = [Int32](repeating: 0, count: glyphs.count)
+        var advances = [CGSize](repeating: .zero, count: glyphs.count)
+        guard graphics.getGlyphAdvances(glyphs: &glyphs, count: glyphs.count, advances: &units)
+        else {
+            return 0
+        }
+        CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &advances, glyphs.count)
+        let differences = zip(units, advances)
+            .filter { units, _ in units != 0 }
+            .map { units, advance in advance.width / scale - CGFloat(units) }
+        guard
+            let nearest = differences.min(by: {
+                abs($0 - $0.rounded()) < abs($1 - $1.rounded())
+            }),
+            abs(nearest - nearest.rounded()) < 0.25,
+            let tracking = Int32(exactly: nearest.rounded())
+        else {
+            return 0
+        }
+        return tracking
     }
 
     /// Returns whether Core Text enlarges the font's small emoji, as it does for the installed
