@@ -296,8 +296,9 @@ extension FormulaAccessibility.SpokenToken {
 
 /// Reads the nodes that the core lends in preorder back into a tree.
 ///
-/// A count or a range that runs past the end of what the core lent reads as nothing, so a reader
-/// never touches memory outside it.
+/// A range that runs past the end of what the core lent reads as empty text, and a node stops
+/// reading children where the nodes end, so a reader never touches memory outside what the core
+/// lent and does work in proportion to the number of nodes.
 private struct Reader {
     let nodes: UnsafeBufferPointer<RmdMathExpressionNode>
     let bytes: UnsafeBufferPointer<UInt8>
@@ -343,14 +344,23 @@ private struct Reader {
         case RMD_MATH_EXPRESSION_UNDER_OVER:
             return .underOver(base: expression(), under: expression(), over: expression())
         case RMD_MATH_EXPRESSION_TABLE:
-            return .table((0..<max(count, 0)).map { _ in tableRow() })
+            return .table(items(count) { $0.tableRow() })
         default:
             return .text(content)
         }
     }
 
     private mutating func expressions(_ count: Int) -> [FormulaAccessibility.Expression] {
-        (0..<max(count, 0)).map { _ in expression() }
+        items(count) { $0.expression() }
+    }
+
+    /// Reads at most `count` items, and fewer once the nodes run out.
+    private mutating func items<Item>(_ count: Int, _ read: (inout Reader) -> Item) -> [Item] {
+        var items: [Item] = []
+        while items.count < count, next < nodes.count {
+            items.append(read(&self))
+        }
+        return items
     }
 
     /// Reads a row that stands for a list, such as a root's radicand, as the list's expressions.
@@ -368,7 +378,7 @@ private struct Reader {
         }
         let count = Int(nodes[next].child_count)
         next += 1
-        return (0..<max(count, 0)).map { _ in children() }
+        return items(count) { $0.children() }
     }
 
     /// Reads a node that only groups others, such as a cell of a table, as its children.

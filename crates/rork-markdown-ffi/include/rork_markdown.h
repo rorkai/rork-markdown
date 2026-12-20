@@ -898,7 +898,8 @@ typedef struct {
 
 /**
  * A base with scripts to its right, for `AXMathExpressionSubSuperscript`, whose three children
- * are rows of the base, the subscript and the superscript. A missing script is an empty row.
+ * are rows of the base, the subscript and the superscript. A missing script is a row that holds
+ * one empty row.
  */
 #define RMD_MATH_EXPRESSION_SUB_SUPERSCRIPT 8u
 
@@ -1337,9 +1338,10 @@ RmdStatus rmd_parser_free(RmdParser **parser);
  * `source` holds the formula's content as UTF-8, without its delimiters and, for an inline
  * formula, without the U+2066 and U+2069 around it in the paragraph's text. `display` is true for
  * a display formula and `closed` once the formula's closing delimiter has arrived, as in the
- * formula's `RmdFormula`. A formula past one of the limits that `docs/Math.md` sets lays out as
- * its source, so its tree is a row of one text node and its spoken form one text token, each
- * holding the whole source. A display list can show a formula as its source for other reasons,
+ * formula's `RmdFormula`. A formula past one of the limits that the math crate checks while it
+ * parses, such as the length of the source or the depth of its groups, lays out as its source, so
+ * its tree is a row of one text node and its spoken form one text token, each holding the whole
+ * source. A display list can show a formula as its source for other reasons,
  * such as its `shows_source`, and this call still reads such a formula's tree, so the host gives
  * each formula that `rmd_display_list_formulas_shown_as_source` names that row of text itself.
  *
@@ -1350,8 +1352,9 @@ RmdStatus rmd_parser_free(RmdParser **parser);
  *
  * # Safety
  *
- * `source` points to `len` readable bytes unless `len` is 0. `out_accessibility` is null or
- * points to aligned storage for a pointer, which may be uninitialized.
+ * `source` points to `len` readable bytes that stay unchanged during the call and do not overlap
+ * `out_accessibility`, unless `len` is 0. `out_accessibility` is null or points to aligned storage
+ * for a pointer, which may be uninitialized.
  */
 RmdStatus rmd_formula_accessibility_create(const uint8_t *source,
                                            size_t len,
