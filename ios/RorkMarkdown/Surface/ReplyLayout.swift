@@ -461,7 +461,7 @@ package final class ReplyLayout {
     private var entries: [Entry] = []
     private var positions: [Key: Int] = [:]
     private var blockCount = 0
-    private var plainTextStarts: [Int] = []
+    private var plainTextChunks: [PlainTextChunk] = []
     private var plainTextEnd = 0
     private var pending: [Key: Int] = [:]
     private var isLayingOut = false
@@ -1040,7 +1040,7 @@ package final class ReplyLayout {
         let anchorLocation = locateAnchor()
         forgetBlocks()
         layoutGeneration += 1
-        plainTextStarts = []
+        plainTextChunks = []
         plainTextEnd = 0
         awaitedText = TextCounts(of: text)
         restack(from: 0)
@@ -1681,7 +1681,7 @@ package final class ReplyLayout {
         entries = replacement
         Self.release(consume dropped)
         blockCount = blocks.count
-        plainTextStarts = []
+        plainTextChunks = []
         plainTextEnd = 0
         pending = replacementPending
         positions = [:]
@@ -1769,19 +1769,19 @@ package final class ReplyLayout {
             return removePlainText()
         }
         var firstChanged = entries.count
-        if plainTextStarts.first != start || end < plainTextEnd {
+        if plainTextChunks.first?.start != start || end < plainTextEnd {
             firstChanged = removePlainText()
-            plainTextStarts = [start]
+            plainTextChunks = [PlainTextChunk(start: start)]
         } else if plainTextEnd == end {
             return entries.count
         }
         var lines = 0
-        var index = plainTextStarts[plainTextStarts.count - 1]
+        var index = plainTextChunks[plainTextChunks.count - 1].start
         while index < end {
             if source[index] == 0x0A || (source[index] == 0x0D && source[safe: index + 1] != 0x0A) {
                 lines += 1
                 if lines == Self.plainTextLinesPerBlock, index + 1 < end {
-                    plainTextStarts.append(index + 1)
+                    plainTextChunks.append(PlainTextChunk(start: index + 1))
                     lines = 0
                 }
             }
@@ -1789,16 +1789,12 @@ package final class ReplyLayout {
         }
         plainTextEnd = end
         let existing = entries.count - blockCount
-        for (chunk, chunkStart) in plainTextStarts.enumerated() where chunk >= max(0, existing - 1)
-        {
-            let chunkEnd = chunk + 1 < plainTextStarts.count ? plainTextStarts[chunk + 1] : end
+        for chunk in min(max(0, existing - 1), plainTextChunks.count)..<plainTextChunks.count {
+            let chunkEnd =
+                chunk + 1 < plainTextChunks.count ? plainTextChunks[chunk + 1].start : end
+            plainTextChunks[chunk].count(upTo: chunkEnd, of: source)
             let key = Key(id: UInt64(chunk), isPlainText: true)
-            let block = Self.plainTextBlock(
-                id: key.id,
-                start: chunkStart,
-                end: chunkEnd,
-                source: source
-            )
+            let block = Self.plainTextBlock(id: key.id, chunk: plainTextChunks[chunk])
             if let index = positions[key] {
                 update(at: index, to: block, source: source, from: 0)
                 firstChanged = min(firstChanged, index)
@@ -1814,7 +1810,7 @@ package final class ReplyLayout {
 
     private func removePlainText() -> Int {
         guard entries.count > blockCount else {
-            plainTextStarts = []
+            plainTextChunks = []
             return entries.count
         }
         for entry in entries[blockCount...] {
@@ -1824,21 +1820,15 @@ package final class ReplyLayout {
         let dropped = Array(entries[blockCount...])
         entries.removeSubrange(blockCount...)
         Self.release(consume dropped)
-        plainTextStarts = []
+        plainTextChunks = []
         plainTextEnd = 0
         return blockCount
     }
 
-    private static func plainTextBlock(
-        id: UInt64,
-        start: Int,
-        end: Int,
-        source: [UInt16]
-    ) -> PatchBlock {
-        let text = String(decoding: source[start..<end], as: UTF16.self)
-        let halfEms = UInt32(clamping: TextCounts(of: text).halfEms)
-        let start = UInt32(start)
-        let end = UInt32(end)
+    private static func plainTextBlock(id: UInt64, chunk: PlainTextChunk) -> PatchBlock {
+        let halfEms = UInt32(clamping: chunk.halfEms)
+        let start = UInt32(chunk.start)
+        let end = UInt32(chunk.end)
         return PatchBlock(
             id: id,
             records: [
@@ -3668,6 +3658,36 @@ private struct ChangeObserver {
 
     /// Called with the distance in points that the content at the reply's anchor moved down.
     let handler: (_ anchorShift: CGFloat) -> Void
+}
+
+/// A block of the plain text tail, with the width of its text in half ems.
+///
+/// The text of a chunk only grows until the tail starts again, so each update counts only the
+/// text that it adds.
+private struct PlainTextChunk {
+    /// The offset of the chunk's first UTF-16 code unit in the reply's source.
+    let start: Int
+
+    /// The end of the chunk, up to which its width is counted.
+    private(set) var end: Int
+
+    /// The width of the text from `start` to `end` in half ems.
+    private(set) var halfEms = 0
+
+    init(start: Int) {
+        self.start = start
+        end = start
+    }
+
+    /// Adds the width of the text from the current end up to a later one.
+    mutating func count(upTo end: Int, of source: [UInt16]) {
+        guard end > self.end else {
+            return
+        }
+        let added = String(decoding: source[self.end..<end], as: UTF16.self)
+        halfEms += TextCounts(of: added).halfEms
+        self.end = end
+    }
 }
 
 /// The counts of a text that estimate its height before its blocks are known.
