@@ -26,7 +26,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 | Decision | What settles it | Blocks |
 | --- | --- | --- |
-| How VoiceOver reads a formula's label inside paragraph text and in braille | The rest of the check on a phone, which [Accessibility](#accessibility) lists | Step 4 |
+| Which voice reads a formula's label next to text in another language, whether a formula that streams while VoiceOver focuses it announces its finished form, and how braille shows a formula | The rest of the check on a phone, which [Accessibility](#accessibility) lists | Step 4 |
 | Whether a `\tag` on a row of an alignment typesets, as [Formulas in a paragraph](#formulas-in-a-paragraph) designs it | Replies that hold one, until which such a formula shows its source | No step |
 
 ## What readers see today
@@ -555,14 +555,13 @@ VoiceOver moves through the structure of MathML on the web ([Apple](https://supp
 
 VoiceOver spoke the label word for word, such as "start binomial n choose k end binomial", also on an element that had an expression, and never said "math" first. It said nothing for an element that had only an expression, in either shape. So the label carries every formula. The check did not try the full-screen view of a formula, the rotor or flick navigation, so they may still use an expression.
 
-The rest of the check covers the label inside paragraph text.
+The rest of the check ran on the same phone with elements that carry only the label (2026-12-20). In a sentence, VoiceOver read each run of text and each formula as a stop of its own, in order, such as "The roots", "x subscript 1 baseline" and "and". A formula wrapped across two lines, as one element whose path covers both pieces, read once and whole. Next to Russian text, the formulas read with the same words whether their element named Russian or no language. A formula that VoiceOver had focused read its first label and nothing after it. Changing the label in place, posting a layout notification and replacing the element brought no new speech, even with focus moved to the new element. In a web view, VoiceOver read the MathML of a square root as "square root of x + 1, end of root, Math" and offered the full-screen view, in its own words rather than the spoken form's.
 
-- Swiping through a sentence with several inline formulas.
-- Formulas inside text in another language.
-- Focus while a formula streams.
-- Moving across the pieces of a wrapped formula.
-- The same formulas as MathML in a web view, for comparison.
-- Braille.
+Three questions stay open.
+
+- Which voice reads a formula's label next to text in another language. The caption panel shows no voice, so this needs someone to listen.
+- Whether a formula that streams while VoiceOver focuses it announces its finished form.
+- How braille shows a formula.
 
 On Android, TalkBack reads a content description that the platform assembles from the math crate's spoken form. The crate emits it as tokens, such as the start of a fraction, "over" and a superscript, and the Android library turns them into words from its string resources, so another language needs no change to the core. English comes first.
 
