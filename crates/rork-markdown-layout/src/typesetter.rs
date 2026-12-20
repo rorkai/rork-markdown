@@ -990,7 +990,7 @@ impl Typesetter {
             let hidden = text[..tab]
                 .char_indices()
                 .rev()
-                .take_while(|&(_, character)| hangs(character) && !character.is_whitespace())
+                .take_while(|&(_, character)| hangs_invisibly(character))
                 .last()
                 .map_or(tab, |(hidden, _)| hidden);
             self.tabs.push(offset_of(tab));
@@ -3321,15 +3321,15 @@ impl Typesetter {
         let window_joins = self
             .window
             .is_none_or(|window| window.start != start || window.joins);
-        if end < window_end
-            || end == window_end && (!window_joins || self.hyphenates(text, start, end))
-        {
+        let hyphenated = self.hyphenates(text, start, end);
+        if end < window_end || end == window_end && (!window_joins || hyphenated) {
             let own = self.own_width(text, fonts, (start..end, true), content_end)?;
             return Ok(measure(own + hyphen, false, true));
         }
         let width = hyphen + self.advance_before(start, window_end, content_end).total();
-        let open_end =
-            content_end > window_end && end > window_end && !self.keeps_line_end(start, end);
+        let open_end = content_end > window_end
+            && end > window_end
+            && !self.keeps_line_end(text, (start, end), hyphenated);
         Ok(measure(width, open_end, window_joins))
     }
 
@@ -3556,7 +3556,7 @@ impl Typesetter {
     ) -> Result<f64, Error> {
         let hyphenated = self.hyphenates(text, range.start, range.end);
         let context = if starts_line {
-            self.line_context(range.start, range.end)
+            self.line_context(text, (range.start, range.end), hyphenated)
         } else {
             (None, None)
         };
@@ -3577,12 +3577,13 @@ impl Typesetter {
     /// search looks no further than [`MAX_REACH`] boundaries in a row whose content is too wide, as
     /// [`Self::check`] counts them. The line then takes the grapheme clusters right after its end,
     /// up to `word.end`, whose characters all hang, such as spaces or a soft hyphen, as long as its
-    /// content still fits without a hyphen. When the glyphs
-    /// that measure such a line cannot join, the line's own glyphs check it, at most [`MAX_REACH`]
-    /// times per line. A line whose first cluster does not fit takes all of them, so that they hang
-    /// instead of filling a line of their own. A line that cannot end where none fits, as
-    /// [`Self::can_end_at`] tells, ends at [`Self::allowed_end`]. `length` is the length of the
-    /// text.
+    /// content still fits without a hyphen. When the glyphs that measure such a line cannot join,
+    /// the line's own glyphs check it, at most [`MAX_REACH`] times per line. A cluster whose
+    /// characters draw nothing, as [`hangs_invisibly`] tells, needs no check, since the line keeps
+    /// the same content and, as [`Self::keeps_line_end`] tells, the same glyphs at its end. A line
+    /// whose first cluster does not fit takes all of them, so that they hang instead of filling a
+    /// line of their own. A line that cannot end where none fits, as [`Self::can_end_at`] tells,
+    /// ends at [`Self::allowed_end`]. `length` is the length of the text.
     ///
     /// When `spaces_hang` is false, a space counts toward the width wherever it lies, and the line
     /// takes no space after its end. TextKit 2 so breaks a line that fits up to a soft hyphen in
@@ -3658,7 +3659,7 @@ impl Typesetter {
             if !self.can_end_at(next) || !text[bytes(&(end..next))].chars().all(hanging) {
                 break;
             }
-            if fitting.is_some() {
+            if fitting.is_some() && !text[bytes(&(end..next))].chars().all(hangs_invisibly) {
                 let candidate = LineEnd {
                     end: next,
                     content_end,
@@ -3997,38 +3998,59 @@ impl Typesetter {
 
     /// Returns whether the line from `start` keeps the whole text's glyphs at its end `end`, which
     /// it does where they can be cut and where [`Self::keeps_glyphs`] holds, unless the line starts
-    /// inside a cluster, as [`Self::starts_cluster`] tells.
+    /// inside a cluster, as [`Self::starts_cluster`] tells. A line that ends with at most
+    /// [`MAX_REACH`] characters that hang and draw nothing, as [`hangs_invisibly`] tells, after
+    /// which a shaped cluster starts, also keeps them where [`Self::keeps_glyphs`] holds before
+    /// those characters. A soft hyphen counts among them only when the line is not `hyphenated`,
+    /// since a line draws its hyphen otherwise.
     ///
-    /// TextKit 2 shapes such a line again as a whole. In Helvetica at 40 points and 106 points
-    /// wide, `ddddfiAVAVAVAVAV` breaks inside the ligature of `fi`, and the next line, `iAVA`, is
-    /// 83.03 points wide without the kerning of its last `A` against the `V` after it, while the
-    /// line after that, `VAVA`, keeps the kerning and is 94.92 points wide. A line that starts at
-    /// the U+200C of `"b \u{200C}AVAVAVAVAV"` at 95 points wide loses it the same way
-    /// (macOS 27.0.1, 2026-12-20).
-    fn keeps_line_end(&self, start: u32, end: u32) -> bool {
-        self.is_safe(end) || self.keeps_glyphs(end) && self.starts_cluster(start)
+    /// TextKit 2 shapes a line that starts inside a cluster again as a whole. In Helvetica at 40
+    /// points and 106 points wide, `ddddfiAVAVAVAVAV` breaks inside the ligature of `fi`, and the
+    /// next line, `iAVA`, is 83.03 points wide without the kerning of its last `A` against the `V`
+    /// after it, while the line after that, `VAVA`, keeps the kerning and is 94.92 points wide. A
+    /// line that starts at the U+200C of `"b \u{200C}AVAVAVAVAV"` at 95 points wide loses it the
+    /// same way. A line that ends after a zero-width space keeps the kerning across it, so at 100
+    /// points wide, the first line of `"AVAV\u{200B}AVAV"` keeps the kerning of its last `V`
+    /// against the `A` after the space and is 94.92 points wide. At 95 points wide,
+    /// `"AVAV\u{AD}AVAV"` breaks after its soft hyphen without drawing the hyphen, and its first
+    /// line is as wide (macOS 27.0.1, 2026-12-20).
+    fn keeps_line_end(&self, text: &str, (start, end): (u32, u32), hyphenated: bool) -> bool {
+        self.is_safe(end)
+            || self.starts_cluster(start)
+                && (self.keeps_glyphs(end)
+                    || !hyphenated
+                        && self.starts_cluster(end)
+                        && invisible_suffix(text, start..end)
+                            .is_some_and(|suffix| self.keeps_glyphs(suffix)))
     }
 
     /// Returns where the text that the line from `start` to `end` is shaped with begins before
     /// `start` and ends after `end`, when the line keeps the whole text's glyphs at that edge though
     /// they cannot be cut there. That text is the shaped cluster on the other side of the edge, so
     /// that a line shaped again for its other edge keeps what that cluster gives the glyphs at
-    /// this one, as [`Self::keeps_glyphs`] and [`Self::keeps_line_end`] tell.
-    fn line_context(&self, start: u32, end: u32) -> (Option<u32>, Option<u32>) {
+    /// this one, as [`Self::keeps_glyphs`] and [`Self::keeps_line_end`] tell. `hyphenated` tells
+    /// whether the line draws the soft hyphen at its end.
+    fn line_context(
+        &self,
+        text: &str,
+        (start, end): (u32, u32),
+        hyphenated: bool,
+    ) -> (Option<u32>, Option<u32>) {
         let before = (!self.is_safe(start) && self.keeps_glyphs(start)).then(|| {
             let index = self
                 .boundaries
                 .partition_point(|boundary| boundary.offset < start);
             self.boundaries[index.saturating_sub(1)].offset
         });
-        let after = (!self.is_safe(end) && self.keeps_line_end(start, end)).then(|| {
-            let index = self
-                .boundaries
-                .partition_point(|boundary| boundary.offset <= end);
-            self.boundaries
-                .get(index)
-                .map_or(end, |boundary| boundary.offset)
-        });
+        let after = (!self.is_safe(end) && self.keeps_line_end(text, (start, end), hyphenated))
+            .then(|| {
+                let index = self
+                    .boundaries
+                    .partition_point(|boundary| boundary.offset <= end);
+                self.boundaries
+                    .get(index)
+                    .map_or(end, |boundary| boundary.offset)
+            });
         (before, after)
     }
 
@@ -4053,7 +4075,9 @@ impl Typesetter {
     /// is drawn. [`Self::write_line`] passes the end that the checks chose. With a line end, a
     /// part is shaped again too when it holds the mark whose place the line's end decides, because
     /// no glyph of the item tells that. A part that stops before the end of its item holds such a
-    /// mark when the line ends within the mark's reach or when the part starts the line with it.
+    /// mark when the line ends within the reach of a mark in the part, as
+    /// [`shape::line_end_reach`] finds it, whether the item records that mark or the part starts
+    /// the line with it.
     ///
     /// TextKit 2 also measures a mark that starts a line after a space where the paragraph's
     /// shaping puts it, beside the space, and moves it only on the line that it draws. A mark after
@@ -4099,7 +4123,7 @@ impl Typesetter {
                 .map(|(offset, mark, _)| line_start + offset_of(offset + mark.len_utf8()))
         });
         let context = if line_start.is_none() {
-            self.line_context(range.start, range.end)
+            self.line_context(text, (range.start, range.end), hyphenated)
         } else {
             (None, None)
         };
@@ -4125,7 +4149,8 @@ impl Typesetter {
                                     bytes(&(start..end)),
                                 ))
                 };
-            let reshapes_end = (end < item.range.end && !self.keeps_line_end(range.start, end))
+            let reshapes_end = (end < item.range.end
+                && !self.keeps_line_end(text, (range.start, end), hyphenated))
                 || line_end_places_mark;
             let reshape = reshapes_end
                 || line_start == Some(start)
@@ -7775,6 +7800,29 @@ pub(crate) fn can_hang(character: char) -> bool {
 /// break before it, as on macOS 27.0.1 (2026-12-18).
 fn hangs_as_space(character: char) -> bool {
     character != '\t' && character.is_whitespace()
+}
+
+/// Whether a character hangs past the end of any line, as [`hangs`] tells, and draws nothing, as
+/// a zero-width space or U+200E does.
+fn hangs_invisibly(character: char) -> bool {
+    hangs(character) && !character.is_whitespace()
+}
+
+/// Returns where the characters at the end of `range` of `text` that hang and draw nothing, as
+/// [`hangs_invisibly`] tells, start, when from one to [`MAX_REACH`] of them lie there, so that a
+/// long run of them costs no more than a short one.
+fn invisible_suffix(text: &str, range: Range<u32>) -> Option<u32> {
+    let (count, length) = text[bytes(&range)]
+        .chars()
+        .rev()
+        .take(MAX_REACH + 1)
+        .take_while(|&character| hangs_invisibly(character))
+        .fold((0, 0), |(count, length), character| {
+            (count + 1, length + character.len_utf8())
+        });
+    (1..=MAX_REACH)
+        .contains(&count)
+        .then(|| range.end - offset_of(length))
 }
 
 /// Whether a character hangs past the end of any line when only such characters follow it.

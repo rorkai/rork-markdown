@@ -9721,3 +9721,23 @@ fn a_line_that_starts_where_it_breaks_a_word_draws_the_kerning_that_measured_it(
     assert_eq!(line_widths(text, &fonts, &width(16.0))?, [14.0, 16.0, 5.0]);
     Ok(())
 }
+
+#[test]
+fn a_line_that_ends_after_a_zero_width_space_or_an_undrawn_soft_hyphen_keeps_the_kerning_across_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 250), ("\u{2010}", 500)])
+        .table(*b"GPOS", kerning(1, 1, -50))
+        .instance()?];
+    for text in ["aaaa\u{200B}aaaa", "aaaa\u{AD}aaaa"] {
+        let groups = laid_out(text, &one_run(text), &fonts, &width(18.2))?;
+        assert_eq!(line_ranges(&groups), [(0, 5), (5, 3), (8, 1)], "{text:?}");
+        assert_eq!(
+            line_widths(text, &fonts, &width(18.2))?,
+            [18.0, 13.5, 5.0],
+            "{text:?}"
+        );
+    }
+    let text = "aaaa\u{200B}aaaa";
+    assert_eq!(line_widths(text, &fonts, &width(20.0))?, [18.0, 18.5]);
+    Ok(())
+}
