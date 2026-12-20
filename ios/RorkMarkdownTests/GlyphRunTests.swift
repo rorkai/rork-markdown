@@ -141,12 +141,12 @@ func blocksThatRunsCannotDrawFallBack() throws {
     }
     let samples =
         try LayoutSamples.all().filter {
-            ["task list", "inline styles"].contains($0.name)
+            ["inline styles"].contains($0.name)
         } + [
             softHyphens, longWord, supplementary, isolateInQuote, reorderedLink,
             markAfterCodeSpan, markAfterCodeSpanInQuote,
         ] + outlinesFromEmojiFont
-    #expect(samples.count == 14)
+    #expect(samples.count == 13)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -183,6 +183,158 @@ func blocksWithEmojiDrawFromRuns() throws {
         )
     }
 }
+
+@TextRenderActor
+@Test(
+    "Task boxes draw from runs as the tiles draw them at each text size, at 2x and 3x, in light and dark"
+)
+func taskBoxesDrawLikeTiles() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let fontInstances = FontInstances()
+    let renderer = try await GlyphRenderer(
+        device: device,
+        colorPixelFormat: .bgra8Unorm,
+        sampleCount: 1,
+        atlas: GlyphAtlas(
+            device: device,
+            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
+        ),
+        fontInstances: fontInstances
+    )
+    let queue = try #require(device.makeCommandQueue())
+    let samples = try LayoutSamples.all().filter { $0.name == "task list" } + taskListSamples
+    var boxes = 0
+    var checkMarks = 0
+    for size in TextSize.allCases {
+        for scale in [2, 3] as [CGFloat] {
+            for appearance in [UIUserInterfaceStyle.light, .dark] {
+                let traits = UITraitCollection.traits(appearance, size.category)
+                    .replacing(UITraitDisplayScale.self, value: scale)
+                let style = LayoutStyle.standard(for: traits)
+                for sample in samples {
+                    let name = "\(sample.name), \(size), \(scale)x, \(traits.userInterfaceStyle)"
+                    for layout in sample.layouts(style: style) {
+                        #expect(layout.isDrawableFromRuns, "\(name)")
+                        let lines = 0..<layout.lines.count
+                        let runs = layout.glyphRuns(lines: lines)
+                        let rectangles = layout.rectangles(lines: lines)
+                        boxes += rectangles.count { $0.kind != .background && $0.kind != .rule }
+                        checkMarks += rectangles.count { $0.kind == .checkMark }
+                        let expected = InkCanvas(layout, traits: traits, scale: scale)
+                        let margin = InkCanvas.margin
+                        let drawn = try drawRGBA(
+                            runs.map { $0.offsetBy(dx: margin, dy: margin) },
+                            rectangles: rectangles.map { rectangle in
+                                var rectangle = rectangle
+                                rectangle.frame = rectangle.frame.offsetBy(dx: margin, dy: margin)
+                                return rectangle
+                            },
+                            width: expected.pixelWidth,
+                            height: expected.pixelHeight,
+                            scale: scale,
+                            traits: traits,
+                            renderer: renderer,
+                            queue: queue
+                        )
+                        let snapshot = InkCanvas(
+                            width: layout.width,
+                            height: layout.height,
+                            scale: scale
+                        ) { context in
+                            traits.performAsCurrent {
+                                GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
+                            }
+                        }
+                        let width = expected.pixelWidth
+                        #expect(
+                            pixelsDiffering(drawn, expected.pixels, width: width) == 0,
+                            "Metal, \(name)"
+                        )
+                        #expect(
+                            pixelsDiffering(snapshot.pixels, expected.pixels, width: width) == 0,
+                            "Core Graphics, \(name)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+    #expect(boxes > 0)
+    #expect(checkMarks > 0)
+}
+
+/// Returns the number of pixels that differ by more than two levels in some channel, in two
+/// images of the same width.
+///
+/// Rows whose bytes are equal are skipped with `memcmp`, because a loop over every byte takes
+/// most of the test's time in a Debug build.
+private func pixelsDiffering(_ drawn: [UInt8], _ expected: [UInt8], width: Int) -> Int {
+    let rowLength = width * 4
+    let length = min(drawn.count, expected.count)
+    return drawn.withUnsafeBufferPointer { drawn in
+        expected.withUnsafeBufferPointer { expected in
+            guard let drawnBase = drawn.baseAddress, let expectedBase = expected.baseAddress else {
+                return 0
+            }
+            var count = 0
+            for row in stride(from: 0, to: length, by: rowLength) {
+                let end = min(row + rowLength, length)
+                guard memcmp(drawnBase + row, expectedBase + row, end - row) != 0 else {
+                    continue
+                }
+                for start in stride(from: row, to: end, by: 4) {
+                    var isDifferent = false
+                    for index in start..<start + 4 {
+                        isDifferent =
+                            isDifferent || abs(Int(drawn[index]) - Int(expected[index])) > 2
+                    }
+                    count += isDifferent ? 1 : 0
+                }
+            }
+            return count
+        }
+    }
+}
+
+/// Task lists nested in a list and a quote and running right to left, which put their boxes at
+/// other places within a pixel than the task list of ``LayoutSamples``.
+private let taskListSamples: [LayoutSample] = [
+    LayoutSample(
+        name: "nested task list in a quote",
+        document: TestDocument([
+            .quote([
+                .list(
+                    TestList(items: [
+                        (
+                            false,
+                            [
+                                .paragraph([.text("Pack for the trip")]),
+                                .list(
+                                    TestList(items: [
+                                        (true, [.paragraph([.text("Passport and tickets")])]),
+                                        (false, [.paragraph([.text("A light coat")])]),
+                                    ])
+                                ),
+                            ]
+                        ),
+                        (true, [.paragraph([.text("Book the hotel. " + LayoutSamples.latin)])]),
+                    ])
+                )
+            ])
+        ])
+    ),
+    LayoutSample(
+        name: "right-to-left task list",
+        document: TestDocument([
+            .list(
+                TestList(items: [
+                    (true, [.paragraph([.text("לקנות לחם טרי וגבינה לארוחת הבוקר של מחר")])]),
+                    (false, [.paragraph([.text("להשקות את העציצים")])]),
+                ])
+            )
+        ])
+    ),
+]
 
 @MainActor
 @Test("A paragraph longer than the limit draws from runs only if the layout prepares them")
@@ -407,17 +559,19 @@ private let drawingSamples: [LayoutSample] = {
             name: "warning sign with a variation selector before a non-joiner",
             document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
         ),
-    ]
+    ] + taskListSamples
 }()
 
-/// Draws runs and rectangles at the scale of ``InkCanvas`` and returns premultiplied RGBA
-/// pixels from the top row down.
+/// Draws runs and rectangles with the renderer and returns premultiplied RGBA pixels from the top
+/// row down.
 @TextRenderActor
 private func drawRGBA(
     _ runs: [GlyphRun],
     rectangles: [TextRectangle],
     width: Int,
     height: Int,
+    scale: CGFloat = InkCanvas.scale,
+    traits: UITraitCollection = .standard,
     renderer: GlyphRenderer,
     queue: any MTLCommandQueue
 ) throws -> [UInt8] {
@@ -437,15 +591,12 @@ private func drawRGBA(
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
     let encoder = try #require(commandBuffer.makeRenderCommandEncoder(descriptor: pass))
-    UITraitCollection.standard.performAsCurrent {
+    traits.performAsCurrent {
         renderer.render(
             runs,
             rectangles: rectangles,
-            viewportSize: CGSize(
-                width: CGFloat(width) / InkCanvas.scale,
-                height: CGFloat(height) / InkCanvas.scale
-            ),
-            scale: InkCanvas.scale,
+            viewportSize: CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale),
+            scale: scale,
             commandBuffer: commandBuffer,
             turn: 1,
             renderCommandEncoder: encoder

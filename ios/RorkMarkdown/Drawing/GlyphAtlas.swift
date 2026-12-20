@@ -39,7 +39,8 @@ private final class FrameCompletions: Sendable {
     let isEvictionWaiting = Mutex(false)
 }
 
-/// Glyph bitmaps in Metal textures, which the atlas evicts a page at a time.
+/// The bitmaps of glyphs and task boxes in Metal textures, which the atlas evicts a page at a
+/// time.
 ///
 /// The gray and the color pages each have a budget, and the atlas goes over it for as long as
 /// frames keep drawing from the extra pages. The atlas counts rendered frames, and all frames
@@ -80,8 +81,8 @@ package final class GlyphAtlas {
     /// The number of pages the atlas has evicted since it was created.
     package private(set) var evictionCount = 0
 
-    /// The number of glyphs that ``entry(for:in:)`` returned `nil` for since the atlas was
-    /// created, because the glyph had no bitmap or Metal did not create a page for it.
+    /// The number of glyphs and task boxes that ``entry(for:in:)`` returned `nil` for since the
+    /// atlas was created, because they had no bitmap or Metal did not create a page for them.
     package private(set) var failedGlyphs = 0
 
     /// The bytes of the pages that hold coverage of outline glyphs.
@@ -99,7 +100,7 @@ package final class GlyphAtlas {
     private var pages: [Int: Page] = [:]
     private var openGrayPages: [Page] = []
     private var openColorPages: [Page] = []
-    private var entries: [GlyphKey: Entry] = [:]
+    private var entries: [AtlasKey: Entry] = [:]
     private var nextPage = 0
     private var nextFrame = 0
     private var renderedFrameCount = 0
@@ -136,7 +137,7 @@ package final class GlyphAtlas {
     }
 
     deinit {
-        cache.noteEvicted(entries.keys)
+        cache.noteEvicted(entries.keys.compactMap(\.glyph))
     }
 
     /// Starts a frame, and tells the atlas when the GPU finishes it through its command buffer.
@@ -274,13 +275,33 @@ package final class GlyphAtlas {
     ///   Core Graphics or Metal cannot allocate the memory it needs. After `nil`, a later call
     ///   tries again.
     package func entry(for key: GlyphKey, in frame: GlyphAtlasFrame) -> Entry? {
+        entry(for: .glyph(key), in: frame) { cache.take(key) }
+    }
+
+    /// Returns where a task box or a check mark lies in the atlas, and rasterizes its bitmap into
+    /// a page if the atlas lacks it.
+    ///
+    /// The page that holds the bitmap stays in the atlas until `frame` completes. Pass a frame that
+    /// this atlas started.
+    ///
+    /// - Returns: The entry, or `nil` if the bitmap is too large, or Core Graphics or Metal
+    ///   cannot allocate the memory it needs. After `nil`, a later call tries again.
+    package func entry(for key: TaskBoxKey, in frame: GlyphAtlasFrame) -> Entry? {
+        entry(for: .taskBox(key), in: frame) { GlyphRasterizer.bitmap(for: key) }
+    }
+
+    private func entry(
+        for key: AtlasKey,
+        in frame: GlyphAtlasFrame,
+        bitmap makeBitmap: () -> GlyphBitmap?
+    ) -> Entry? {
         if let entry = entries[key] {
             if let identifier = entry.page, let page = pages[identifier] {
                 noteSampled(page, by: frame)
             }
             return entry
         }
-        guard let bitmap = cache.take(key) else {
+        guard let bitmap = makeBitmap() else {
             failedGlyphs += 1
             return nil
         }
@@ -297,7 +318,9 @@ package final class GlyphAtlas {
                 isColor: metrics.isColor
             )
         else {
-            cache.noteEvicted([key])
+            if let glyph = key.glyph {
+                cache.noteEvicted([glyph])
+            }
             failedGlyphs += 1
             return nil
         }
@@ -408,7 +431,7 @@ package final class GlyphAtlas {
             for key in page.keys {
                 entries[key] = nil
             }
-            cache.noteEvicted(page.keys)
+            cache.noteEvicted(page.keys.compactMap(\.glyph))
             if isColor {
                 colorAllocatedSize -= page.bytes
             } else {
@@ -416,6 +439,20 @@ package final class GlyphAtlas {
             }
             evictionCount += 1
         }
+    }
+}
+
+/// Identifies a bitmap in the atlas, which the glyph bitmap cache hands over for a glyph and the
+/// atlas rasterizes itself for a task box.
+private enum AtlasKey: Hashable {
+    case glyph(GlyphKey)
+    case taskBox(TaskBoxKey)
+
+    var glyph: GlyphKey? {
+        guard case .glyph(let key) = self else {
+            return nil
+        }
+        return key
     }
 }
 
@@ -427,7 +464,7 @@ private final class Page {
     let isColor: Bool
     let width: Int
     let height: Int
-    var keys: [GlyphKey] = []
+    var keys: [AtlasKey] = []
 
     /// The last rendered frame that drew from the page, or the one in which the atlas created it.
     private(set) var lastDrawnFrame: Int
