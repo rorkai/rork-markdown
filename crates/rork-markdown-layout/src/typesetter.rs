@@ -1605,7 +1605,7 @@ impl Typesetter {
                 shape_text(
                     &fonts[usize::from(item.font)],
                     text,
-                    item.range.start..shaped_end,
+                    item.range.clone(),
                     (&item.properties(), &item.line((None, None), false)),
                     &mut self.glyphs,
                 )?;
@@ -4035,7 +4035,7 @@ impl Typesetter {
                     shape_text(
                         &fonts[usize::from(item.font)],
                         text,
-                        start..line_break_start(text, &(start..end)),
+                        start..end,
                         (
                             &item.properties(),
                             &item.line((line_start, line_end), hyphenated),
@@ -7053,20 +7053,20 @@ fn shape_alone(
         formulas.shape(formula, range, starts_line, glyphs);
         return Ok(());
     }
+    let line = item.line((None, hyphenated.then_some(range.end)), hyphenated);
     shape_text(
         &fonts[usize::from(item.font)],
         text,
-        range.start..line_break_start(text, &range),
-        (
-            &item.properties(),
-            &item.line((None, hyphenated.then_some(range.end)), hyphenated),
-        ),
+        range,
+        (&item.properties(), &line),
         glyphs,
     )
 }
 
 /// Shapes `range` of `text` with `properties` on the line that `line` describes after the glyphs in
-/// `glyphs`, leaving each tab without an advance, which the line that holds the tab gives it.
+/// `glyphs`, leaving each tab without an advance, which the line that holds the tab gives it, and
+/// leaving out the characters that end a line at the end of `range`, as
+/// [`shape_with_line_end`] shapes them.
 ///
 /// A tab, which ends the item that holds it, shapes with the glyphs before it, so that they keep
 /// their kerning against the tab's glyph, as in TextKit 2. Shaping can give part of that kerning
@@ -7088,8 +7088,19 @@ fn shape_text(
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
     let first = glyphs.len();
-    shape::shape_line(instance, text, bytes(&range), properties, line, glyphs)
-        .map_err(shaping_error)?;
+    let line_end = line_break_start(text, &range);
+    let line_end_character = text[bytes(&(line_end..range.end))].chars().next();
+    let range = range.start..line_end;
+    if !shape_with_line_end(
+        instance,
+        text,
+        (range.clone(), line_end_character),
+        (properties, line),
+        glyphs,
+    )? {
+        shape::shape_line(instance, text, bytes(&range), properties, line, glyphs)
+            .map_err(shaping_error)?;
+    }
     if let Some(tab) = joined_tab(text, range.clone(), &glyphs[first..]) {
         glyphs.truncate(first);
         let mut parts = [range.start..tab, tab..range.end];
@@ -7139,6 +7150,61 @@ fn shape_text(
         at = end;
     }
     Ok(())
+}
+
+/// Shapes `range` of `text` together with `line_end`, the character that ends a line right after
+/// it, and leaves out that character's glyphs, so that the glyphs before it keep their kerning
+/// against it. Returns whether it shaped them, which it does not when `range` is empty, no such
+/// character follows it, the line that `line` describes ends before that character, or shaping
+/// joins the character to the glyphs before it. Then `glyphs` stay as they were.
+///
+/// Core Text shapes a character that ends a line as the glyph that the font maps to it, or as the
+/// space glyph when the font maps none, and draws that glyph without an advance, but the glyph
+/// before it takes the kerning of the pair. In `.SFNS-Regular` at 53 points, the period of `To.`
+/// that a line feed ends advances 9.109 points, and 11.697 without the line feed, because the font
+/// kerns a period and a space by −100 units at that size. The period that ends `بعداً بخوانم.`
+/// right to left narrows the same, while U+2028, which the font maps to a glyph of its own, leaves
+/// the period at 11.697 (macOS 27.0.1, 2026-12-20).
+fn shape_with_line_end(
+    instance: &FontInstance,
+    text: &str,
+    (range, line_end): (Range<u32>, Option<char>),
+    (properties, line): (&SegmentProperties, &LineProperties),
+    glyphs: &mut Vec<ShapedGlyph>,
+) -> Result<bool, Error> {
+    let Some(line_end) = line_end.filter(|_| !range.is_empty()) else {
+        return Ok(false);
+    };
+    let end = range.end + offset_of(line_end.len_utf8());
+    if line.line_end.is_some_and(|line_end| line_end < index(end)) {
+        return Ok(false);
+    }
+    let first = glyphs.len();
+    shape::shape_line(
+        instance,
+        text,
+        bytes(&(range.start..end)),
+        properties,
+        line,
+        glyphs,
+    )
+    .map_err(shaping_error)?;
+    if !glyphs[first..]
+        .iter()
+        .any(|glyph| glyph.cluster == range.end)
+    {
+        glyphs.truncate(first);
+        return Ok(false);
+    }
+    let mut kept = first;
+    for at in first..glyphs.len() {
+        if glyphs[at].cluster < range.end {
+            glyphs[kept] = glyphs[at];
+            kept += 1;
+        }
+    }
+    glyphs.truncate(kept);
+    Ok(true)
 }
 
 /// Returns the tab that ends the shaped `range` of the text when none of `glyphs`, the glyphs
