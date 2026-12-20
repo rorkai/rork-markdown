@@ -5,7 +5,7 @@ import RorkMarkdown
 ///
 /// Each step reveals more of the source. A block keeps only its records that start in the
 /// revealed text, with their ranges cut where the text ends, so the last block grows at its end
-/// as it would while a reply streams. Like a patch consumer, a step changes the records of the
+/// as it would while a reply streams. A cut text segment carries the width of the text it shows. Like a patch consumer, a step changes the records of the
 /// last block in place, so its time grows with the text it reveals and not with the block.
 struct StreamedDocument {
     let document: TestDocument
@@ -93,6 +93,16 @@ struct StreamedDocument {
             var record = full[position]
             record.end = min(record.end, cut)
             record.size = UInt32(min(Int(record.size), newCount - position))
+            if record.kind == .text, record.end < full[position].end {
+                let shown = position < oldCount ? blocks[index].records[position] : nil
+                let counted = shown.map { Int($0.end) } ?? Int(record.start)
+                let added = String(
+                    decoding: document.source[counted..<Int(record.end)],
+                    as: UTF16.self
+                )
+                record.values[2] =
+                    (shown?.values[2] ?? 0) + UInt32(TextCounts(of: added).halfEms)
+            }
             if position < oldCount {
                 blocks[index].records[position] = record
             } else {
