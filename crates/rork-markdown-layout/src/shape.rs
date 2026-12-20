@@ -859,9 +859,10 @@ pub(crate) fn shape_line(
     marked
 }
 
-/// Shapes `input` as [`shape_line`] shaped it into `shaped`, with `features`, in the font of
-/// `instance` without what its `GPOS` and `kerx` tables add and with kerning off, and returns the
-/// buffer, or `None` when its glyphs differ from those of `shaped`.
+/// Shapes `input` as [`shape_line`] shaped it into `shaped`, with `features` and kerning off, in
+/// the font that [`Font::unpositioned`] gives for the font of `instance`, or in that font itself
+/// when it gives none, and returns the buffer, or `None` when its glyphs differ from those of
+/// `shaped`.
 ///
 /// # Errors
 ///
