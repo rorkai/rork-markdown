@@ -253,11 +253,14 @@ extension FormulaAccessibility.Language {
         }
     }
 
-    /// Returns the name of an operator name such as `sin`, or the name as written when it is
-    /// not one that TeX defines.
+    /// Returns the name of an operator name such as `sin`, the name of its character when it is
+    /// one character, such as the `𝔼` of `\operatorname*{\mathbb{E}}`, or the name as written.
     private func operatorName(_ name: String) -> String {
         if let names = Self.operatorNames[name] {
             return self == .english ? names.english : names.russian
+        }
+        if name.count == 1, let character = name.first {
+            return self.name(of: character)
         }
         return name.replacing("\u{2009}", with: " ")
     }

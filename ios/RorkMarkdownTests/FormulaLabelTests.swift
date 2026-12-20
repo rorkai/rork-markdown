@@ -78,6 +78,11 @@ private let labelExamples = [
         russian: "предел снизу икс стрелка вправо 0 конец индексов синус икс"
     ),
     LabelExample(
+        tex: "\\operatorname*{\\mathbb{E}}_x X",
+        english: "double struck upper E underscript x endscripts upper X",
+        russian: "двойная заглавная е снизу икс конец индексов заглавная икс"
+    ),
+    LabelExample(
         tex: "\\limsup_n a_n",
         english: "limit sup underscript n endscripts a subscript n baseline",
         russian: "верхний предел снизу эн конец индексов а нижний индекс эн конец индекса"
