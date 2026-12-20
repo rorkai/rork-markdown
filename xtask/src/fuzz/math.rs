@@ -129,6 +129,9 @@ const TOKENS: &[&str] = &[
     "\\end{align}",
     "\\begin{alignat}{2}",
     "\\end{alignat}",
+    "\\substack{",
+    "\\begin{subarray}{l}",
+    "\\end{subarray}",
     "\\hline",
     "\\hdashline",
     "\\tag{",
@@ -180,6 +183,7 @@ const REPEATS: &[(&str, &str, &str, usize)] = &[
         "\\end{array}",
         1023,
     ),
+    ("\\substack{", "x\\\\", "}", 1023),
     ("", "\\alpha", "", 0),
     ("", "😀", "", 0),
 ];

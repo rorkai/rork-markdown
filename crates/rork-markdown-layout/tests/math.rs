@@ -190,8 +190,8 @@ enum Reason {
     /// amsmath sets the rows of its alignments 15 points apart unless they come closer than its
     /// `\lineskiplimit` of 3 points, and then puts its `\lineskip` of 4 points between them. The
     /// MathML pads each row with `\jot`, 3 points, so tall rows sit a point closer. It keeps the
-    /// rows of `smallmatrix` apart with a strut above each row, so a row sits farther below a row
-    /// with a descender than TeX's 6 points.
+    /// rows of `smallmatrix` and `subarray` apart with a strut above each row, so a row sits
+    /// farther below a row with a descender than TeX puts it.
     LineSkip,
     /// TeX takes a negative length after `\\` off the space below its row, and CSS padding cannot
     /// be negative, so the MathML takes off no more than the padding under the row.

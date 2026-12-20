@@ -1179,3 +1179,115 @@ $x_1 \le \dots \le x_n$	width	+0.0720	script alternates
 $x_1 \le \dots \le x_n$	x of glyph 2	+0.0098	script alternates
 $x_1 \le \dots \le x_n$	top of glyph 1	-0.0196	script alternates
 $x_1 \le \dots \le x_n$	top of glyph 6	-0.0266	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	width	+0.3437	italic correction, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 2	+0.0595	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 3	+0.0364	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 4	+0.0504	italic correction, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 5	+0.0364	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 6	-0.1743	italic correction, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 7	+0.0595	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 8	+0.0364	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 9	+0.0574	italic correction, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 10	+0.0364	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 11	+0.0707	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 12	+0.0350	italic correction
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 14	+0.0200	italic correction
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	x of glyph 16	+0.0200	italic correction
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	y of glyph 0	+0.0090	operator axis
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 1	+0.0189	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 1	+0.0392	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 2	+0.0161	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 2	+0.0574	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 3	+0.0378	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 4	+0.0161	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 4	+0.0574	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 5	+0.0112	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 5	+0.0378	script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 6	+0.0483	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 6	+0.0686	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 7	+0.0455	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 7	+0.0868	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 8	+0.0294	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 8	+0.0679	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 9	+0.0455	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 9	+0.0868	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	top of glyph 10	+0.0406	line skip, script alternates
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$	bottom of glyph 10	+0.0672	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	width	+0.3437	italic correction, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 0	+0.1344	italic correction, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 1	-0.1344	italic correction, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 2	+0.0595	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 3	+0.0364	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 4	+0.0504	italic correction, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 5	+0.0364	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 6	-0.1743	italic correction, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 7	+0.0595	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 8	+0.0364	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 9	+0.0574	italic correction, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 10	+0.0364	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 11	+0.0707	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 12	+0.0350	italic correction
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 14	+0.0200	italic correction
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	x of glyph 16	+0.0200	italic correction
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 1	+0.0189	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 1	+0.0392	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 2	+0.0161	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 2	+0.0574	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 3	+0.0378	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 4	+0.0161	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 4	+0.0574	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 5	+0.0112	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 5	+0.0378	script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 6	+0.0483	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 6	+0.0686	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 7	+0.0455	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 7	+0.0868	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 8	+0.0294	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 8	+0.0679	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 9	+0.0455	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 9	+0.0868	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	top of glyph 10	+0.0406	line skip, script alternates
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$	bottom of glyph 10	+0.0672	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	width	+0.2408	italic correction, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	x of glyph 2	+0.0504	italic correction, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	x of glyph 3	+0.0210	script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	x of glyph 4	-0.0714	italic correction, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	x of glyph 5	+0.0574	italic correction, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	x of glyph 6	+0.0574	italic correction, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	x of glyph 7	+0.0210	script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	bottom of glyph 1	+0.0378	script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	top of glyph 2	+0.0245	script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	bottom of glyph 2	+0.0399	script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	top of glyph 3	+0.0042	script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	bottom of glyph 3	+0.0378	script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	top of glyph 4	+0.0119	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	bottom of glyph 4	+0.0504	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	top of glyph 5	+0.0119	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	bottom of glyph 5	+0.0504	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	top of glyph 6	+0.0364	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	bottom of glyph 6	+0.0518	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	top of glyph 7	+0.0175	line skip, script alternates
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$	bottom of glyph 7	+0.0497	line skip, script alternates
+$\substack{y \\ g}$	width	+0.0763	italic correction, script alternates
+$\substack{y \\ g}$	x of glyph 1	+0.0116	italic correction, script alternates
+$\substack{y \\ g}$	top of glyph 0	+0.0546	line skip, script alternates
+$\substack{y \\ g}$	bottom of glyph 0	+0.0791	line skip, script alternates
+$\substack{y \\ g}$	top of glyph 1	-0.0791	line skip, script alternates
+$\substack{y \\ g}$	bottom of glyph 1	-0.0546	line skip, script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	width	+0.1127	italic correction, script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	x of glyph 0	+0.0230	italic correction, script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	x of glyph 1	-0.0040	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	x of glyph 2	-0.0190	italic correction, script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	x of glyph 3	+0.0525	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	left of rule 0	+0.0230	italic correction, script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	top of rule 0	-0.0122	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	right of rule 0	+0.0896	italic correction, script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	bottom of rule 0	-0.0122	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	top of glyph 0	-0.0513	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	bottom of glyph 0	-0.0105	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	top of glyph 1	-0.0529	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	bottom of glyph 1	-0.0110	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	top of glyph 2	-0.0110	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	bottom of glyph 2	+0.0513	script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	top of glyph 3	-0.0128	operator axis, script alternates
+$\substack{\frac{a}{b} \\ \sum x}$	bottom of glyph 3	+0.0138	operator axis, script alternates

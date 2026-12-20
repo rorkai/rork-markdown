@@ -61,31 +61,6 @@ struct LineSpacing {
 }
 
 impl LineSpacing {
-    /// Returns the spacing of the rows of an alignment of `kind`, in points of `em`.
-    ///
-    /// LaTeX's `array` sets `\baselineskip` and `\lineskip` to zero, so its rows touch. amsmath
-    /// spreads its alignments of lines by `\jot`, 3 points, as mathtools spreads its cases, which
-    /// makes their `\baselineskip` 15 points, their `\lineskip` 4 and their `\lineskiplimit` 3.
-    /// `smallmatrix` sets a `\baselineskip` of 6 points and a `\lineskip` and `\lineskiplimit` of
-    /// 1.5.
-    fn of(kind: AlignmentKind, em: f64) -> Self {
-        let (baseline_skip, line_skip, line_skip_limit) = match kind {
-            AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => (0.0, 0.0, 0.0),
-            AlignmentKind::SmallMatrix => (0.6, 0.15, 0.15),
-            AlignmentKind::Aligned
-            | AlignmentKind::AlignedAt
-            | AlignmentKind::Gathered
-            | AlignmentKind::Equation
-            | AlignmentKind::MathtoolsCases => (1.5, 0.4, 0.3),
-        };
-        Self {
-            baseline_skip: baseline_skip * em,
-            line_skip: line_skip * em,
-            line_skip_limit: line_skip_limit * em,
-            rounding: ROUNDING * em,
-        }
-    }
-
     /// Returns the glue between a row of `depth` and the row of `height` below it.
     fn glue(self, depth: f64, height: f64) -> f64 {
         let glue = self.baseline_skip - depth - height;
@@ -98,6 +73,44 @@ impl LineSpacing {
 }
 
 impl Typesetter<'_> {
+    /// Returns the spacing of the rows of an alignment of `kind`, in points of `em`.
+    ///
+    /// LaTeX's `array` sets `\baselineskip` and `\lineskip` to zero, so its rows touch. amsmath
+    /// spreads its alignments of lines by `\jot`, 3 points, as mathtools spreads its cases, which
+    /// makes their `\baselineskip` 15 points, their `\lineskip` 4 and their `\lineskiplimit` 3.
+    /// `smallmatrix` sets a `\baselineskip` of 6 points and a `\lineskip` and `\lineskiplimit` of
+    /// 1.5. `subarray` puts its baselines as far apart as the two parts of `\atop` in script style
+    /// and sets its `\lineskip` and `\lineskiplimit` to the least gap between them, which amsmath
+    /// reads from the `StackTopShiftUp`, `StackBottomShiftDown` and `StackGapMin` of an OpenType
+    /// font in script style.
+    fn line_spacing(&self, kind: AlignmentKind, em: f64) -> LineSpacing {
+        let (baseline_skip, line_skip, line_skip_limit) = match kind {
+            AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => (0.0, 0.0, 0.0),
+            AlignmentKind::SmallMatrix => (0.6 * em, 0.15 * em, 0.15 * em),
+            AlignmentKind::Subarray => {
+                let script = MathStyle {
+                    style: Style::Script,
+                    cramped: false,
+                };
+                let gap = self.length(MathConstant::StackGapMin, script);
+                let baseline_skip = self.length(MathConstant::StackTopShiftUp, script)
+                    + self.length(MathConstant::StackBottomShiftDown, script);
+                (baseline_skip, gap, gap)
+            }
+            AlignmentKind::Aligned
+            | AlignmentKind::AlignedAt
+            | AlignmentKind::Gathered
+            | AlignmentKind::Equation
+            | AlignmentKind::MathtoolsCases => (1.5 * em, 0.4 * em, 0.3 * em),
+        };
+        LineSpacing {
+            baseline_skip,
+            line_skip,
+            line_skip_limit,
+            rounding: ROUNDING * em,
+        }
+    }
+
     /// Typesets an alignment centered on the math axis of `style`, as LaTeX's `\vcenter` sets it.
     ///
     /// Each cell is a list of its own in the alignment's style, and each column is as wide as its
@@ -164,7 +177,8 @@ impl Typesetter<'_> {
             .iter()
             .map(|row| self.space(row.space_after, text))
             .collect();
-        let stack = Stack::of(alignment, &rows, &lengths, &columns, em);
+        let spacing = self.line_spacing(alignment.kind, em);
+        let stack = Stack::of(alignment, &rows, &lengths, &columns, spacing, em);
         let top = stack.height / 2.0 + self.length(MathConstant::AxisHeight, style);
         let mut table = MathBox::kern(columns.width.max(0.0));
         for line in &stack.rules {
@@ -309,8 +323,9 @@ struct Stack {
 }
 
 impl Stack {
-    /// Stacks the rows of an alignment whose cells, row by row, are `rows`, in points of `em`.
-    /// `lengths` holds the length in points after the `\\` that ends each row.
+    /// Stacks the rows of an alignment whose cells, row by row, are `rows`, with the glue that
+    /// `spacing` puts between them, in points of `em`. `lengths` holds the length in points after
+    /// the `\\` that ends each row.
     ///
     /// The rows stack as TeX stacks boxes with the environment's spacing, each at least as tall
     /// and as deep as its strut. A positive length makes a row of an `array`, of `cases` or of a
@@ -330,10 +345,10 @@ impl Stack {
         rows: &[Vec<MathBox>],
         lengths: &[f64],
         columns: &Columns,
+        spacing: LineSpacing,
         em: f64,
     ) -> Self {
         let (strut_height, strut_depth) = strut(alignment);
-        let spacing = LineSpacing::of(alignment.kind, em);
         let thickness = RULE_THICKNESS * em;
         let mut rules = Vec::new();
         let mut baselines = Vec::with_capacity(rows.len());
@@ -518,11 +533,11 @@ fn count(steps: usize) -> f64 {
 }
 
 /// Returns the height and depth in ems of the strut in each row of `alignment`, which is none for
-/// `smallmatrix`. The `\arraystretch` of the alignment scales the strut of an `array` and of the
-/// environments that amsmath builds on one.
+/// `smallmatrix` and `subarray`. The `\arraystretch` of the alignment scales the strut of an
+/// `array` and of the environments that amsmath builds on one.
 fn strut(alignment: &Alignment) -> (f64, f64) {
     match alignment.kind {
-        AlignmentKind::SmallMatrix => (0.0, 0.0),
+        AlignmentKind::SmallMatrix | AlignmentKind::Subarray => (0.0, 0.0),
         AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => {
             let stretch = f64::from(alignment.array_stretch) / 65_536.0;
             (STRUT.0 * stretch, STRUT.1 * stretch)
@@ -539,11 +554,12 @@ fn strut(alignment: &Alignment) -> (f64, f64) {
 ///
 /// An `array` puts `\arraycolsep` on each side of every column, and a matrix drops it at the outer
 /// edges, as amsmath's negative `\arraycolsep` around the matrix does. `smallmatrix` puts
-/// `\thickspace` before each column but the first. `cases` puts a quad after its first column,
-/// whose template holds it, so the quad stays when no row has a second cell. mathtools' cases put
-/// the quad at the start of the second column's template instead, so it comes only with a second
-/// column. `aligned` puts `\minalignsep` before each pair of columns but the first, because amsmath
-/// takes the space after the last pair back, and `alignedat` puts nothing between its pairs.
+/// `\thickspace` before each column but the first, and `subarray` puts none beside its one column.
+/// `cases` puts a quad after its first column, whose template holds it, so the quad stays when no
+/// row has a second cell. mathtools' cases put the quad at the start of the second column's
+/// template instead, so it comes only with a second column. `aligned` puts `\minalignsep` before
+/// each pair of columns but the first, because amsmath takes the space after the last pair back,
+/// and `alignedat` puts nothing between its pairs.
 fn column_spaces(kind: AlignmentKind, column: usize, columns: usize) -> (f64, f64) {
     let first = column == 0;
     let last = column + 1 == columns;
@@ -557,7 +573,7 @@ fn column_spaces(kind: AlignmentKind, column: usize, columns: usize) -> (f64, f6
         AlignmentKind::Cases => (0.0, if first { QUAD } else { 0.0 }),
         AlignmentKind::MathtoolsCases => (if column == 1 { QUAD } else { 0.0 }, 0.0),
         AlignmentKind::Aligned if column.is_multiple_of(2) => (inner(first, PAIR_SPACE), 0.0),
-        AlignmentKind::Aligned | AlignmentKind::AlignedAt => (0.0, 0.0),
+        AlignmentKind::Subarray | AlignmentKind::Aligned | AlignmentKind::AlignedAt => (0.0, 0.0),
     }
 }
 
@@ -568,7 +584,7 @@ fn column_alignment(alignment: &Alignment, column: usize) -> ColumnAlignment {
         | AlignmentKind::SmallMatrix
         | AlignmentKind::Gathered
         | AlignmentKind::Equation => ColumnAlignment::Center,
-        AlignmentKind::Array => alignment
+        AlignmentKind::Array | AlignmentKind::Subarray => alignment
             .columns
             .get(column)
             .map_or(ColumnAlignment::Center, |column| column.alignment),

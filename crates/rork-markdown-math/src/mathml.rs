@@ -22,6 +22,18 @@ use crate::{Class, Formula, Mode, Variant};
 /// The width of TeX's null delimiter space, 1.2 points, in ems of a 10 point font times 65,536.
 const NULL_DELIMITER_SPACE: i32 = 7_864;
 
+/// The gap below each row of `subarray` that another row follows, in ems of the text size, from
+/// the MATH table of STIX Two Math, the font that the web draws math with. amsmath puts the
+/// baselines of the rows as far apart as the two parts of `\atop` in script style, the font's
+/// `StackTopShiftUp` and `StackBottomShiftDown` of 470 and 385 units of 1,000 at 70%, and lets
+/// the rows come no closer than its `StackGapMin` of 150 units. The gap is that least distance.
+const SUBARRAY_ROW_GAP: &str = "0.105em";
+
+/// The height of the strut of each row of `subarray` right below another row, which with
+/// [`SUBARRAY_ROW_GAP`] puts the baselines of rows without descenders as far apart as amsmath
+/// puts them.
+const SUBARRAY_STRUT: &str = "0.4935em";
+
 /// The empty `mtd` before each row of a display with tags, which takes half its width so that the
 /// rows stay centered.
 const SPACER_CELL: &str = "<mtd style=\"padding:0;width:50%\"></mtd>";
@@ -858,9 +870,10 @@ impl Writer<'_> {
     /// size around the table, so that they are as wide as the padding of the cells. The space
     /// before a tag takes the place of the right margin, and a table that spans the display, whose
     /// padding stays even on both sides, needs no margins. `smallmatrix` has a thin space on each
-    /// side and sets its cells in script style, as amsmath does. The table's line height is 0,
-    /// because Firefox gives each cell a line box as tall as the line height of the cell's font,
-    /// which makes a row taller than its strut and its cells (Firefox 162, 2026-12-17).
+    /// side, and it and `subarray` set their cells in script style, as amsmath does. The table's
+    /// line height is 0, because Firefox gives each cell a line box as tall as the line height of
+    /// the cell's font, which makes a row taller than its strut and its cells (Firefox 162,
+    /// 2026-12-17).
     ///
     /// An alignment with a tagged row has a cell after each row for its tag. When the alignment is
     /// the whole display, the table spans the width of the display with an empty cell before each
@@ -965,7 +978,7 @@ impl Writer<'_> {
         if table.spans {
             self.push(SPACER_CELL);
         }
-        let small = alignment.kind == AlignmentKind::SmallMatrix;
+        let script = alignment.style == Style::Script;
         let gap = if alignment
             .rows
             .get(index + 1)
@@ -1008,12 +1021,12 @@ impl Writer<'_> {
                 self.push(&strut);
             }
             if let Some(cell) = row.cells.get(column) {
-                if small {
+                if script {
                     self.push("<mstyle scriptlevel=\"1\">");
                     self.depth = 1;
                 }
                 self.row(cell, alignment.style);
-                if small {
+                if script {
                     self.push("</mstyle>");
                     self.depth = 0;
                 }
@@ -1259,8 +1272,8 @@ fn rule(rules: &[Rule]) -> Option<&'static str> {
 /// amsmath sets the rows of `smallmatrix` without a strut, 6 points from baseline to baseline
 /// unless they come closer than 1.5 points. Each row right below another row has a strut of 4.5
 /// points above its baseline instead, so that with the row gap it keeps rows without descenders
-/// 6 points apart and taller rows 1.5 points apart. A row below a horizontal rule needs none,
-/// because TeX puts no glue next to a rule.
+/// 6 points apart and taller rows 1.5 points apart. `subarray` does the same with its own
+/// distances. A row below a horizontal rule needs none, because TeX puts no glue next to a rule.
 fn strut(alignment: &Alignment, below_row: bool, deeper: Option<Dimension>) -> Option<String> {
     let stretched = |stretch: f64| {
         format!(
@@ -1270,8 +1283,9 @@ fn strut(alignment: &Alignment, below_row: bool, deeper: Option<Dimension>) -> O
         )
     };
     let mut strut = match alignment.kind {
-        AlignmentKind::SmallMatrix if !below_row => return None,
+        AlignmentKind::SmallMatrix | AlignmentKind::Subarray if !below_row => return None,
         AlignmentKind::SmallMatrix => "<mspace height=\"0.45em\"".to_owned(),
+        AlignmentKind::Subarray => format!("<mspace height=\"{SUBARRAY_STRUT}\""),
         AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => {
             stretched(f64::from(alignment.array_stretch) / 65_536.0)
         }
@@ -1290,7 +1304,7 @@ fn strut(alignment: &Alignment, below_row: bool, deeper: Option<Dimension>) -> O
 
 /// Returns the space below a row of an alignment that another row follows with no horizontal
 /// rule between them, which is amsmath's `\jot` in the alignments of lines and mathtools' cases
-/// and the `\lineskip` of `smallmatrix`, 3 and 1.5 points. The rows of an array touch, as LaTeX
+/// and the `\lineskip` of `smallmatrix` and of `subarray`. The rows of an array touch, as LaTeX
 /// stacks them, and TeX puts no glue next to a rule.
 fn row_gap(kind: AlignmentKind) -> Option<&'static str> {
     match kind {
@@ -1300,6 +1314,7 @@ fn row_gap(kind: AlignmentKind) -> Option<&'static str> {
         | AlignmentKind::Equation
         | AlignmentKind::MathtoolsCases => Some("0.3em"),
         AlignmentKind::SmallMatrix => Some("0.15em"),
+        AlignmentKind::Subarray => Some(SUBARRAY_ROW_GAP),
         AlignmentKind::Matrix | AlignmentKind::Array | AlignmentKind::Cases => None,
     }
 }
@@ -1325,14 +1340,15 @@ fn padding_below(gap: Option<&str>, space: Dimension) -> String {
 /// Returns the CSS of the cell at `column` of a row with `cells` cells, which sets how it aligns,
 /// the space on each side and its vertical rules.
 ///
-/// The space follows LaTeX. An `array` puts `\arraycolsep`, 5 points, on each side of every
-/// column, and a vertical rule sits on the middle of the space between two columns and takes no
-/// width, so the padding beside a rule leaves out half of its border. A matrix drops the space at
-/// the outer edges unless `table` keeps it for a horizontal rule, `smallmatrix` puts amsmath's
-/// `\thickspace` between its columns, and `cases` puts a quad after its first column, whose
-/// template holds it. mathtools' cases put the quad at the start of the second column instead, so
-/// cases without a second column have none. An `aligned` alignment puts 1em before each pair of
-/// columns after the first, and `alignedat` puts nothing between its pairs.
+/// The space follows LaTeX. An `array` puts `\arraycolsep`, 5 points, on each side of every column,
+/// and a vertical rule sits on the middle of the space between two columns and takes no width, so
+/// the padding beside a rule leaves out half of its border. A matrix drops the space at the outer
+/// edges unless `table` keeps it for a horizontal rule, `smallmatrix` puts amsmath's `\thickspace`
+/// between its columns, `subarray` puts no space beside its one column, and `cases` puts a quad
+/// after its first column, whose template holds it. mathtools' cases put the quad at the start of
+/// the second column instead, so cases without a second column have none. An `aligned` alignment
+/// puts 1em before each pair of columns after the first, and `alignedat` puts nothing between its
+/// pairs.
 ///
 /// A rule is a border of the cell whose template LaTeX's preamble puts it in, which is the
 /// first cell for the rules before the first column and the cell before the rules otherwise,
@@ -1353,6 +1369,14 @@ fn cell_style(alignment: &Alignment, column: usize, table: Table, cells: usize) 
             outer(last, "0.5em"),
         ),
         AlignmentKind::SmallMatrix => (ColumnAlignment::Center, outer(first, "0.2777em"), "0"),
+        AlignmentKind::Subarray => (
+            alignment
+                .columns
+                .first()
+                .map_or(ColumnAlignment::Center, |column| column.alignment),
+            "0",
+            "0",
+        ),
         AlignmentKind::Array => (
             alignment
                 .columns

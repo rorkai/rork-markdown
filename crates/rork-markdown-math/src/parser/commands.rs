@@ -495,6 +495,7 @@ impl Parser<'_> {
                 }
                 misplaced(items, range.start..self.position);
             }
+            "substack" => self.substack(items, range, font),
             "boxed" => {
                 let list = self.argument(font);
                 push_atom(
