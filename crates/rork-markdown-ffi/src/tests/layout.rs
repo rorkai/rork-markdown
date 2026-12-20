@@ -378,7 +378,7 @@ fn add(
     source: Option<&RmdFontSource>,
     variations: &[RmdVariation],
 ) -> (RmdStatus, u16) {
-    add_instance(state, source, variations, &[], IDENTITY)
+    add_instance(state, source, variations, &[], IDENTITY, None)
 }
 
 /// Calls `rmd_font_state_add_font` at 10 points with an output that holds a stale index.
@@ -388,6 +388,7 @@ fn add_instance(
     variations: &[RmdVariation],
     features: &[RmdFeature],
     matrix: RmdFontMatrix,
+    metrics: Option<&RmdFontMetrics>,
 ) -> (RmdStatus, u16) {
     let mut index = MaybeUninit::new(u16::MAX);
     // SAFETY: `variations` and `features` hold as many readable values as their lengths say, and
@@ -405,6 +406,7 @@ fn add_instance(
             ptr::null(),
             0,
             false,
+            metrics,
             Some(&mut index),
         )
     };
@@ -635,6 +637,7 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
                 character_set,
                 1,
                 false,
+                None,
                 Some(&mut index),
             )
         };
@@ -655,6 +658,7 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
             ptr::null(),
             0,
             false,
+            None,
             None,
         )
     };
@@ -711,6 +715,7 @@ fn a_matrix_or_a_feature_value_that_shaping_does_not_support_is_rejected() {
                 &[],
                 &[],
                 matrix,
+                None,
             ));
         }
     }
@@ -728,6 +733,7 @@ fn a_matrix_or_a_feature_value_that_shaping_does_not_support_is_rejected() {
             &[],
             &[],
             matrix,
+            None,
         ));
     }
     let alternate = RmdFeature {
@@ -740,7 +746,58 @@ fn a_matrix_or_a_feature_value_that_shaping_does_not_support_is_rejected() {
         &[],
         &[alternate],
         IDENTITY,
+        None,
     ));
+}
+
+#[test]
+fn line_metrics_that_are_not_finite_are_rejected() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    let metrics = RmdFontMetrics {
+        ascent: 8.5,
+        descent: 1.75,
+        leading: -0.5,
+    };
+    let mut released = 0;
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for invalid in [
+            RmdFontMetrics {
+                ascent: value,
+                ..metrics
+            },
+            RmdFontMetrics {
+                descent: value,
+                ..metrics
+            },
+            RmdFontMetrics {
+                leading: value,
+                ..metrics
+            },
+        ] {
+            let added = add_instance(
+                fonts.state(),
+                Some(&source.source()),
+                &[],
+                &[],
+                IDENTITY,
+                Some(&invalid),
+            );
+            released += 1;
+            assert_eq!(added, (RMD_INVALID_ARGUMENT, 0));
+            assert_eq!(source.contexts_released(), released);
+        }
+    }
+    let added = add_instance(
+        fonts.state(),
+        Some(&source.source()),
+        &[],
+        &[],
+        IDENTITY,
+        Some(&metrics),
+    );
+    assert_eq!(added, (RMD_OK, 0));
 }
 
 #[test]
@@ -1379,6 +1436,7 @@ fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font(
             first_half.as_ptr(),
             first_half.len(),
             false,
+            None,
             Some(&mut index),
         )
     };
@@ -1405,7 +1463,14 @@ fn a_font_matrix_scales_the_advances_of_a_paragraph_with_a_language() {
         value: 1,
     }];
     let wide = RmdFontMatrix { a: 2.0, ..IDENTITY };
-    let added = add_instance(fonts.state(), Some(&source.source()), &[], &features, wide);
+    let added = add_instance(
+        fonts.state(),
+        Some(&source.source()),
+        &[],
+        &features,
+        wide,
+        None,
+    );
     assert_eq!(added, (RMD_OK, 0));
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 1));
     let language = "zh-Hans";

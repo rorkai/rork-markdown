@@ -565,7 +565,21 @@ enum PanicChecks {
         _ source: inout RmdFontSource,
         _ index: inout UInt16
     ) -> RmdStatus {
-        rmd_font_state_add_font(state, &source, 17, nil, 0, nil, 0, identity, nil, 0, false, &index)
+        rmd_font_state_add_font(
+            state,
+            &source,
+            17,
+            nil,
+            0,
+            nil,
+            0,
+            identity,
+            nil,
+            0,
+            false,
+            nil,
+            &index
+        )
     }
 
     /// Returns a source that reads the tables of the system font through `CTFontCopyTable`, and
