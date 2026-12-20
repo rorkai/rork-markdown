@@ -516,16 +516,39 @@ func inklessGlyphsHaveEmptyBitmaps() throws {
     #expect(bitmap.metrics.width == 0 && bitmap.pixels.isEmpty)
 }
 
-@Test("A bitmap stays within the maximum side with its padding and holds any ink that fits it")
-func bitmapsStayWithinTheMaximumSide() throws {
-    let font = CTFontCreateWithName("Georgia-Italic" as CFString, 334, nil)
-    let side = GlyphRasterizer.maximumSide
-    for glyph in glyphs(of: "M", in: font) {
-        let bitmap = GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 3)
-        #expect(bitmap.map { $0.metrics.width <= side && $0.metrics.height <= side } ?? true)
+@Test(
+    "A bitmap stays within the maximum byte count with its padding and holds any ink that fits it",
+    arguments: [("Georgia-Italic", "M", CGFloat(811)), ("AppleColorEmoji", "\u{1F600}", 340)]
+)
+func bitmapsStayWithinTheMaximumByteCount(name: String, text: String, fittingSize: CGFloat) throws {
+    let fitting = CTFontCreateWithName(name as CFString, fittingSize, nil)
+    let larger = CTFontCreateWithName(name as CFString, fittingSize + 1, nil)
+    for (glyph, largerGlyph) in zip(glyphs(of: text, in: fitting), glyphs(of: text, in: larger)) {
+        let bitmap = try #require(
+            GlyphRasterizer.bitmap(of: glyph, in: fitting, subpixelPosition: 0, scale: 3)
+        )
+        #expect(bitmap.metrics.width <= GlyphRasterizer.maximumSide)
+        #expect(bitmap.metrics.height <= GlyphRasterizer.maximumSide)
+        #expect(bitmap.pixels.count <= GlyphRasterizer.maximumByteCount)
+        #expect(bitmap.pixels.count > GlyphRasterizer.maximumByteCount * 99 / 100)
+        #expect(
+            GlyphRasterizer.bitmap(of: largerGlyph, in: larger, subpixelPosition: 0, scale: 3)
+                == nil
+        )
     }
-    let fitting = CTFontCreateWithName("Georgia-Italic" as CFString, 333, nil)
-    try expectInkKept(of: "M", in: fitting, scale: 3, baseline: 300, points: 420)
+}
+
+@Test("A bitmap wider and taller than 1,024 pixels holds all of its glyph's ink")
+func bitmapsLargerThan1024PixelsHoldAllInk() throws {
+    let font = CTFontCreateWithName("Georgia-Italic" as CFString, 520, nil)
+    for glyph in glyphs(of: "M", in: font) {
+        let bitmap = try #require(
+            GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 3)
+        )
+        #expect(bitmap.metrics.width > 1_024)
+        #expect(bitmap.metrics.height > 1_024)
+    }
+    try expectInkKept(of: "M", in: font, scale: 3, baseline: 420, points: 600)
 }
 
 @Test("A glyph too large for any bitmap returns nil instead of trapping")

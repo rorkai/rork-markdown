@@ -49,6 +49,11 @@ package protocol UnitLayout: AnyObject {
     /// rectangles has bounds.
     var horizontalInkExtent: ClosedRange<CGFloat>? { get }
 
+    /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
+    /// lines, which tell whether a glyph atlas holds their bitmaps, or `nil` until the layout
+    /// measures its ink.
+    var largestGlyphInk: LargestGlyphInk? { get }
+
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
     /// of the unit.
     func top(ofLines range: Range<Int>) -> CGFloat

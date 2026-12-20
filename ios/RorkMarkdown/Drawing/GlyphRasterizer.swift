@@ -216,8 +216,19 @@ package struct GlyphBitmap: Sendable {
 
 /// Rasterizes glyphs with Core Text, and task boxes with Core Graphics, on any thread.
 package enum GlyphRasterizer {
-    /// The largest width or height of a bitmap, in device pixels.
-    package static let maximumSide = 1024
+    /// The largest width or height of a bitmap in device pixels, which is the longest side of a
+    /// texture that Metal creates on every device that the package supports.
+    package static let maximumSide = Int(StripRenderer.maximumPixelWidth)
+
+    /// The most bytes that a bitmap holds, at one byte for each pixel of an outline glyph and
+    /// four for each pixel of a color glyph.
+    ///
+    /// The atlas gives a glyph whose bitmap does not fit a shared page a page of the bitmap's
+    /// size, so no glyph takes a larger page than this. It is the size of a color bitmap 1,024
+    /// pixels square, and an outline glyph's bitmap can be 2,048 pixels square. In the default
+    /// styles at the largest text size and 3x, no glyph of the system fonts, their fallback fonts
+    /// or STIX Two Math had a bitmap larger than 238 KB (iOS 27.2 simulator, 2026-12-20).
+    package static let maximumByteCount = 4 << 20
 
     /// The number of steps in a device pixel that a color glyph's image can lie at.
     ///
@@ -229,7 +240,11 @@ package enum GlyphRasterizer {
 
     /// The largest width or height in device pixels of the temporary bitmap that an outline
     /// glyph is drawn into before its ink is cropped.
-    private static let drawingLimit = 2 * maximumSide
+    private static let drawingSideLimit = 2 * maximumSide
+
+    /// The most bytes of the temporary bitmap that a glyph is drawn into before its ink is
+    /// cropped, four times as many as the largest bitmap holds.
+    private static let drawingByteLimit = 4 * maximumByteCount
 
     /// The transparent pixels around a glyph's ink, so that sampling at a bitmap's edge reads none.
     static let padding = 2
@@ -373,22 +388,25 @@ package enum GlyphRasterizer {
     /// glyph is drawn into those bounds with half the font size added on each side, scaled by
     /// the font's matrix. A color glyph is drawn into the bounds of its image.
     ///
-    /// The ink can lie far from both bounds, and the two bounds can each fit within
-    /// ``maximumSide`` while their union does not, as for a lone regional indicator in Apple Color
-    /// Emoji at 360 points and 3x (iOS 26.1 and 27.2 simulators, 2026-12-16). An outline glyph is
-    /// therefore drawn into a temporary bitmap of up to twice ``maximumSide`` on each side, and
-    /// only the ink cropped from it has to fit within ``maximumSide``. On each axis, the margin
-    /// stops where the temporary bitmap would grow past that. If the union of the bounds is wider
-    /// or taller than that, the glyph is drawn into its outline's bounds alone.
+    /// The ink can lie far from both bounds, and the two bounds can lie apart, so that their union
+    /// is larger than either, as for a lone regional indicator in Apple Color Emoji (iOS 26.1 and
+    /// 27.2 simulators, 2026-12-16). An outline glyph is therefore drawn into a temporary bitmap of
+    /// up to twice ``maximumSide`` on each side and four times ``maximumByteCount`` in all, and
+    /// only the ink cropped from it has to fit within ``maximumSide`` and ``maximumByteCount``. On
+    /// each axis, the margin stops where the temporary bitmap would grow past twice
+    /// ``maximumSide``, and the glyph gets no margin if the margins would take the bitmap past four
+    /// times ``maximumByteCount``. If the union of the bounds does not fit those limits, the glyph
+    /// is drawn into its outline's bounds alone.
     ///
     /// Other fonts can draw outside both bounds too. On iOS 26.1, PingFang SC drew part of a glyph
     /// of `文字` outside them at 17 points (simulator, 2026-12-16). If an outline glyph's ink
     /// reaches an edge of the area it was drawn into, the glyph is drawn again with that edge
     /// moved out, up to three times. If the ink stays clear of the opposite edge, that edge moves
     /// in toward the ink, so the area shifts toward the side the ink spills over. On each axis,
-    /// the edges stop moving out where the temporary bitmap would exceed twice ``maximumSide``.
-    /// If the ink still reaches an edge of that widest area, the bitmap keeps the ink inside it
-    /// and loses the rest.
+    /// the edges stop moving out where the temporary bitmap would exceed twice ``maximumSide``,
+    /// and the glyph is not drawn again if the moved edges would take the bitmap past four times
+    /// ``maximumByteCount``. If the ink still reaches an edge of the last area, the bitmap keeps
+    /// the ink inside it and loses the rest.
     ///
     /// - Parameters:
     ///   - glyph: The glyph's index in `font`.
@@ -399,9 +417,9 @@ package enum GlyphRasterizer {
     ///     ``imageSubpixelPosition(forLineAt:scale:)``. An outline glyph ignores it.
     ///   - scale: The number of device pixels in a point.
     /// - Returns: The bitmap. It is empty for a glyph that paints no pixel. It is `nil` if the
-    ///   cropped bitmap or a color glyph's image would not fit within ``maximumSide`` with its
-    ///   padding, if an outline glyph's bounds would not fit within twice ``maximumSide``, or if
-    ///   Core Graphics cannot create its context.
+    ///   cropped bitmap would not fit within ``maximumSide`` and ``maximumByteCount`` with its
+    ///   padding, if a color glyph's image would be wider or taller than ``maximumSide``, if the
+    ///   temporary bitmap would not fit its limits, or if Core Graphics cannot create its context.
     package static func bitmap(
         of glyph: CGGlyph,
         in font: CTFont,
@@ -419,8 +437,8 @@ package enum GlyphRasterizer {
             return emptyBitmap(isColor: isColor)
         }
         let step = glyphBounds.step
-        let side = CGFloat(drawingLimit - 4 * padding - 2) / scale
-        if let outlineBounds = glyphBounds.outline, max(bounds.width, bounds.height) > side {
+        let side = CGFloat(drawingSideLimit - drawingRoom) / scale
+        if let outlineBounds = glyphBounds.outline, !fitsDrawing(bounds, scale: scale) {
             bounds = outlineBounds
         }
         let room = CGSize(width: side - bounds.width, height: side - bounds.height)
@@ -429,6 +447,9 @@ package enum GlyphRasterizer {
             let x = max(0, min(step, room.width / 2))
             let y = max(0, min(step, room.height / 2))
             margins = Margins(minX: x, maxX: x, minY: y, maxY: y)
+            if !fitsDrawing(margins.area(around: bounds), scale: scale) {
+                margins = .zero
+            }
         }
         guard
             var drawn = Self.drawing(
@@ -464,6 +485,7 @@ package enum GlyphRasterizer {
             let wider = Margins(minX: x.low, maxX: x.high, minY: y.low, maxY: y.high)
             guard
                 wider != margins,
+                fitsDrawing(wider.area(around: bounds), scale: scale),
                 let next = Self.drawing(
                     glyph,
                     in: font,
@@ -483,12 +505,40 @@ package enum GlyphRasterizer {
             return emptyBitmap(isColor: isColor)
         }
         guard
-            ink.columns.count + 2 * padding <= maximumSide,
-            ink.rows.count + 2 * padding <= maximumSide
+            fits(
+                width: ink.columns.count + 2 * padding,
+                height: ink.rows.count + 2 * padding,
+                isColor: isColor
+            )
         else {
             return nil
         }
         return cropped(drawn.bitmap, to: ink)
+    }
+
+    /// Returns whether a bitmap of a size fits within ``maximumSide`` and ``maximumByteCount``.
+    ///
+    /// - Parameters:
+    ///   - width: The bitmap's width in pixels, with its padding.
+    ///   - height: The bitmap's height in pixels, with its padding.
+    ///   - isColor: Whether the bitmap holds a color glyph, at four bytes for each pixel.
+    /// - Returns: Whether the bitmap fits.
+    static func fits(width: Int, height: Int, isColor: Bool) -> Bool {
+        width <= maximumSide && height <= maximumSide
+            && width * height * (isColor ? 4 : 1) <= maximumByteCount
+    }
+
+    /// The pixels that drawing a glyph's area can add to its width or height, for its padding and
+    /// for rounding its edges out to whole pixels.
+    private static let drawingRoom = 4 * padding + 2
+
+    /// Returns whether an outline glyph drawn into an area in points fits within
+    /// ``drawingSideLimit`` and ``drawingByteLimit`` at a scale.
+    private static func fitsDrawing(_ area: CGRect, scale: CGFloat) -> Bool {
+        let width = area.width * scale + CGFloat(drawingRoom)
+        let height = area.height * scale + CGFloat(drawingRoom)
+        let side = CGFloat(drawingSideLimit)
+        return width <= side && height <= side && width * height <= CGFloat(drawingByteLimit)
     }
 
     /// Returns the rectangle around a glyph's origin that drawing the glyph can paint, in points
@@ -572,7 +622,7 @@ package enum GlyphRasterizer {
     ///   - glyph: The index of an outline glyph in `font`.
     ///   - scale: The number of pixels in a point.
     /// - Returns: `nil` if the glyph covers no pixel by 18 to 237 levels, as a space does, or if
-    ///   its bitmap would be larger than ``maximumSide``.
+    ///   its bitmap would not fit within ``maximumSide`` and ``maximumByteCount``.
     package static func mergesOverlappingGlyphs(
         in font: CTFont,
         drawing glyph: CGGlyph,
@@ -587,6 +637,9 @@ package enum GlyphRasterizer {
         }
         let width = Int(inkWidth) + 2 * padding + 1
         let height = Int(inkHeight) + 2 * padding + 1
+        guard fits(width: width, height: height, isColor: false) else {
+            return nil
+        }
         func pixels(drawingTimes count: Int) -> [UInt8]? {
             var pixels = [UInt8](repeating: 0, count: width * height)
             let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -677,9 +730,9 @@ package enum GlyphRasterizer {
     /// The bitmap covers every pixel that the key's rectangle touches, with ``padding`` around it.
     ///
     /// - Parameter key: The key of the bitmap.
-    /// - Returns: The bitmap, or `nil` if it would be larger than ``maximumSide`` or Core
-    ///   Graphics cannot create its context. Its origin is the pixel that holds the rectangle's
-    ///   top-left corner.
+    /// - Returns: The bitmap, or `nil` if it would not fit within ``maximumSide`` and
+    ///   ``maximumByteCount`` or Core Graphics cannot create its context. Its origin is the pixel
+    ///   that holds the rectangle's top-left corner.
     package static func bitmap(for key: TaskBoxKey) -> GlyphBitmap? {
         let scale = CGFloat(key.scale)
         let right = (key.x + key.width * scale).rounded(.up)
@@ -694,6 +747,9 @@ package enum GlyphRasterizer {
         }
         let width = Int(right) + 2 * padding
         let height = Int(bottom) + 2 * padding
+        guard fits(width: width, height: height, isColor: false) else {
+            return nil
+        }
         var pixels = [UInt8](repeating: 0, count: width * height)
         let isDrawn = pixels.withUnsafeMutableBytes { buffer in
             guard
@@ -814,8 +870,9 @@ package enum GlyphRasterizer {
     }
 
     /// Draws a glyph into an area in points, with ``padding`` around it, or returns `nil` if the
-    /// area is wider or taller than ``maximumSide`` for a color glyph or ``drawingLimit`` for an
-    /// outline glyph, or if Core Graphics cannot create its context.
+    /// area is wider or taller than ``maximumSide`` for a color glyph or ``drawingSideLimit`` for
+    /// an outline glyph, if its pixels would take more than ``drawingByteLimit``, or if Core
+    /// Graphics cannot create its context.
     private static func drawing(
         _ glyph: CGGlyph,
         in font: CTFont,
@@ -833,7 +890,7 @@ package enum GlyphRasterizer {
             height: bounds.height * scale
         )
         let limit = coordinateLimit
-        let side = CGFloat(isColor ? maximumSide : drawingLimit)
+        let side = CGFloat(isColor ? maximumSide : drawingSideLimit)
         guard
             deviceBounds.width <= side, deviceBounds.height <= side,
             abs(deviceBounds.minX) < limit, abs(deviceBounds.minY) < limit
@@ -862,6 +919,9 @@ package enum GlyphRasterizer {
         let top = Int((deviceBounds.maxY + shiftY).rounded(.up)) + padding
         let width = right - left
         let height = top - bottom
+        guard width * height * (isColor ? 4 : 1) <= drawingByteLimit else {
+            return nil
+        }
         let metrics = GlyphMetrics(
             width: width,
             height: height,

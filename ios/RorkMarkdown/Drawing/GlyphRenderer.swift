@@ -394,10 +394,10 @@ package final class GlyphRenderer {
     /// over any other earlier glyph. Glyphs of other fonts, of different runs, and color glyphs
     /// draw over the glyphs before them, as Core Graphics draws them. A rectangle's edge that
     /// falls inside a pixel covers that pixel in proportion to its area, as Core Graphics fills
-    /// it. A glyph or a task box that the atlas cannot hold, such as one whose bitmap would be
-    /// larger than ``GlyphRasterizer/maximumSide``, is not drawn. Dynamic colors resolve with the
-    /// current trait collection, so call this method inside `performAsCurrent(_:)` of the traits
-    /// to draw with.
+    /// it. A glyph or a task box that the atlas cannot hold, such as one whose bitmap would not
+    /// fit within ``GlyphRasterizer/maximumSide`` and ``GlyphRasterizer/maximumByteCount``, is not
+    /// drawn. Dynamic colors resolve with the current trait collection, so call this method
+    /// inside `performAsCurrent(_:)` of the traits to draw with.
     ///
     /// Before it draws, the renderer sets this state of the encoder and leaves it set.
     ///
