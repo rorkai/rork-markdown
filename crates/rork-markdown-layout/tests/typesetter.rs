@@ -9629,3 +9629,95 @@ fn runs_of_text_that_hangs_past_the_end_of_a_line_say_so() -> Result<(), Box<dyn
     );
     Ok(())
 }
+
+#[test]
+fn a_line_that_starts_inside_a_ligature_takes_no_glyph_of_the_text_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "ffff";
+    let fonts = [TestFont::new(&[("f", 500), ("", 900)])
+        .table(*b"GSUB", ligature(1, 1, 2))
+        .table(*b"GPOS", kerning(2, 2, -50))
+        .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(5.0))?;
+    assert_eq!(line_glyphs(&groups), [vec![1], vec![1], vec![1], vec![1]]);
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_inside_a_ligature_breaks_a_word_without_the_kerning_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("dddfi{}", "a".repeat(12));
+    let fonts = [
+        TestFont::new(&[("d", 500), ("f", 500), ("i", 500), ("a", 500), ("", 900)])
+            .table(*b"GSUB", ligature(2, 3, 5))
+            .table(*b"GPOS", kerning(4, 4, -50))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(23.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 4), (8, 5), (13, 4)]);
+    assert_eq!(
+        line_widths(&text, &fonts, &width(23.0))?,
+        [20.0, 19.0, 22.5, 18.5]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_at_a_joiner_after_a_space_breaks_a_word_without_the_kerning_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("b \u{200C}{}", "a".repeat(12));
+    let fonts = [
+        TestFont::new(&[("b", 500), (" ", 250), ("\u{200C}", 0), ("a", 500)])
+            .table(*b"GPOS", kerning(4, 4, -50))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(22.6))?;
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 5), (7, 5), (12, 3)]);
+    assert_eq!(
+        line_widths(&text, &fonts, &width(22.6))?,
+        [5.0, 18.5, 22.5, 14.0]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_with_a_mark_draws_the_kerning_where_it_breaks_a_word()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("\u{301}{}", "a".repeat(12));
+    let fonts = [TestFont::new(&[("\u{301}", 0), ("a", 500)])
+        .table(*b"GPOS", kerning(2, 2, -50))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(22.6))?;
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 5), (11, 2)]);
+    assert_eq!(line_widths(&text, &fonts, &width(22.6))?, [22.5, 22.5, 9.5]);
+    Ok(())
+}
+
+#[test]
+fn a_line_longer_than_its_start_window_keeps_the_kerning_inside_and_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("b {}", "a".repeat(40));
+    let fonts = [TestFont::new(&[("a ", 500), ("b", 500)])
+        .table(*b"GPOS", kerning(1, 1, -50))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(76.6))?;
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 17), (19, 17), (36, 6)]);
+    assert_eq!(
+        line_widths(&text, &fonts, &width(76.6))?,
+        [5.0, 76.5, 76.5, 27.5]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_where_it_breaks_a_word_draws_the_kerning_that_measured_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "aaaabbb a";
+    let fonts = [TestFont::new(&[("a ", 500), ("b", 400)])
+        .table(*b"GPOS", kerning_on_second(1, 1, -100))
+        .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(16.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 3), (3, 5), (8, 1)]);
+    assert_eq!(line_widths(text, &fonts, &width(16.0))?, [14.0, 16.0, 5.0]);
+    Ok(())
+}

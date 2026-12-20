@@ -45,7 +45,9 @@
 //! feed or a form feed, which has no glyph, as it has no width in TextKit. A line can end where
 //! HarfRust marks a break unsafe, or inside a shaped cluster such as a ligature. The text on each
 //! side of such a break is then shaped again on its own, so that each line holds the glyphs of its
-//! own text. To find where a line ends, only the text at its unsafe ends is shaped again, and the
+//! own text. A line that breaks a word between shaped clusters, where no break opportunity lies,
+//! keeps the whole text's glyphs on each side instead, as TextKit 2 does, unless the line starts
+//! inside a cluster. To find where a line ends, only the text at its unsafe ends is shaped again, and the
 //! whole text's glyphs measure the rest. That text reaches to the nearest shaped cluster boundary
 //! where both sets of glyphs allow them to join, as HarfRust's flags for unsafe concatenation tell,
 //! but at most 16 shaped clusters away. When no such boundary lies that close, the measured width
@@ -3293,9 +3295,9 @@ impl Typesetter {
     /// the line's own glyphs in [`Self::start_window`] and the whole text's glyphs after it,
     /// adding the hyphen that the line draws when it ends at a soft hyphen. A line that draws one
     /// at the end of its start window is shaped again, because the window was shaped without it.
-    /// A line that ends in its start window or at its end where [`Self::keeps_glyphs`] holds is
-    /// measured with the window's glyphs before that end, which were shaped with the text after
-    /// it, because TextKit 2 keeps those glyphs where a line breaks a word.
+    /// A line that keeps the whole text's glyphs at its end, as [`Self::keeps_line_end`] tells, is
+    /// measured with them there, and the start window of such a line that ends inside the window
+    /// is shaped together with the text after the line, as [`Self::own_width`] shapes it.
     fn measure(
         &mut self,
         text: &str,
@@ -3319,17 +3321,16 @@ impl Typesetter {
         let window_joins = self
             .window
             .is_none_or(|window| window.start != start || window.joins);
-        let cut = end <= window_end && !self.is_safe(end) && self.keeps_glyphs(end);
-        if !cut
-            && (end < window_end
-                || end == window_end && (!window_joins || self.hyphenates(text, start, end)))
+        if end < window_end
+            || end == window_end && (!window_joins || self.hyphenates(text, start, end))
         {
             let own = self.own_width(text, fonts, (start..end, true), content_end)?;
             return Ok(measure(own + hyphen, false, true));
         }
         let width = hyphen + self.advance_before(start, window_end, content_end).total();
-        let open_end = content_end > window_end && end > window_end && !self.keeps_glyphs(end);
-        Ok(measure(width, open_end, window_joins || cut))
+        let open_end =
+            content_end > window_end && end > window_end && !self.keeps_line_end(start, end);
+        Ok(measure(width, open_end, window_joins))
     }
 
     /// Returns the advance of the glyphs of the line from `start` before `cut` while the line goes
@@ -3502,7 +3503,7 @@ impl Typesetter {
                 (&self.items, &self.formulas),
                 text,
                 fonts,
-                start..beyond,
+                (start..beyond, (None, None)),
                 (true, false),
                 &mut self.window_glyphs,
             )?;
@@ -3545,7 +3546,7 @@ impl Typesetter {
     /// Shapes `range`, which one item holds and which ends a candidate line, on its own into
     /// [`Self::edge_glyphs`] as [`Self::build_portions`] shapes it for a check, and returns the
     /// advance of its glyphs before `content_end`. `starts_line` tells whether the range also
-    /// starts the line.
+    /// starts the line, which then takes the text around it that [`Self::line_context`] finds.
     fn own_width(
         &mut self,
         text: &str,
@@ -3554,11 +3555,16 @@ impl Typesetter {
         content_end: u32,
     ) -> Result<f64, Error> {
         let hyphenated = self.hyphenates(text, range.start, range.end);
+        let context = if starts_line {
+            self.line_context(range.start, range.end)
+        } else {
+            (None, None)
+        };
         shape_alone(
             (&self.items, &self.formulas),
             text,
             fonts,
-            range,
+            (range, context),
             (starts_line, hyphenated),
             &mut self.edge_glyphs,
         )?;
@@ -3981,6 +3987,51 @@ impl Typesetter {
         })
     }
 
+    /// Returns whether a line that starts at `start` starts a grapheme cluster and a shaped cluster.
+    fn starts_cluster(&self, start: u32) -> bool {
+        self.analysis.is_grapheme_boundary(start)
+            && self
+                .boundary(start)
+                .is_some_and(|boundary| boundary.offset == start)
+    }
+
+    /// Returns whether the line from `start` keeps the whole text's glyphs at its end `end`, which
+    /// it does where they can be cut and where [`Self::keeps_glyphs`] holds, unless the line starts
+    /// inside a cluster, as [`Self::starts_cluster`] tells.
+    ///
+    /// TextKit 2 shapes such a line again as a whole. In Helvetica at 40 points and 106 points
+    /// wide, `ddddfiAVAVAVAVAV` breaks inside the ligature of `fi`, and the next line, `iAVA`, is
+    /// 83.03 points wide without the kerning of its last `A` against the `V` after it, while the
+    /// line after that, `VAVA`, keeps the kerning and is 94.92 points wide. A line that starts at
+    /// the U+200C of `"b \u{200C}AVAVAVAVAV"` at 95 points wide loses it the same way
+    /// (macOS 27.0.1, 2026-12-20).
+    fn keeps_line_end(&self, start: u32, end: u32) -> bool {
+        self.is_safe(end) || self.keeps_glyphs(end) && self.starts_cluster(start)
+    }
+
+    /// Returns where the text that the line from `start` to `end` is shaped with begins before
+    /// `start` and ends after `end`, when the line keeps the whole text's glyphs at that edge though
+    /// they cannot be cut there. That text is the shaped cluster on the other side of the edge, so
+    /// that a line shaped again for its other edge keeps what that cluster gives the glyphs at
+    /// this one, as [`Self::keeps_glyphs`] and [`Self::keeps_line_end`] tell.
+    fn line_context(&self, start: u32, end: u32) -> (Option<u32>, Option<u32>) {
+        let before = (!self.is_safe(start) && self.keeps_glyphs(start)).then(|| {
+            let index = self
+                .boundaries
+                .partition_point(|boundary| boundary.offset < start);
+            self.boundaries[index.saturating_sub(1)].offset
+        });
+        let after = (!self.is_safe(end) && self.keeps_line_end(start, end)).then(|| {
+            let index = self
+                .boundaries
+                .partition_point(|boundary| boundary.offset <= end);
+            self.boundaries
+                .get(index)
+                .map_or(end, |boundary| boundary.offset)
+        });
+        (before, after)
+    }
+
     fn boundary(&self, offset: u32) -> Option<&Boundary> {
         let index = self
             .boundaries
@@ -4026,9 +4077,9 @@ impl Typesetter {
     /// the text's glyphs can be cut before it, as before U+200C or U+2066.
     ///
     /// Any other part is shaped again where the whole text's glyphs cannot be cut at its start or
-    /// its end, other than where [`Self::keeps_glyphs`] holds and the part keeps them. A line that
-    /// starts where they cannot be cut and ends where it keeps them takes the glyphs of its start
-    /// window and then the whole text's glyphs, as [`Self::shape_again`] describes.
+    /// its end, other than where [`Self::keeps_glyphs`] and [`Self::keeps_line_end`] hold and the
+    /// part keeps them. A part shaped again for one edge of the line takes the text around the
+    /// other edge that [`Self::line_context`] finds, as [`shape_with_context`] shapes it.
     fn build_portions(
         &mut self,
         text: &str,
@@ -4047,11 +4098,11 @@ impl Typesetter {
             shape::leading_mark(font, &text[index(line_start)..])
                 .map(|(offset, mark, _)| line_start + offset_of(offset + mark.len_utf8()))
         });
-        let kept_after =
-            (line_start.is_none() && !self.is_safe(range.end) && self.keeps_glyphs(range.end))
-                .then(|| self.start_window(text, fonts, range.start))
-                .transpose()?
-                .filter(|&window_end| window_end > range.start);
+        let context = if line_start.is_none() {
+            self.line_context(range.start, range.end)
+        } else {
+            (None, None)
+        };
         for index in first..self.items.len() {
             let item = &self.items[index];
             if item.range.start >= range.end {
@@ -4068,14 +4119,14 @@ impl Typesetter {
                             .line_end_mark
                             .is_some_and(|(mark, reach)| start <= mark && end <= reach)
                             || start == range.start
-                                && shape::leading_mark(
+                                && line_end_places_leading_mark(
                                     &fonts[usize::from(item.font)].font,
-                                    &text[bytes(&(start..end))],
-                                )
-                                .is_some())
+                                    text,
+                                    bytes(&(start..end)),
+                                ))
                 };
-            let reshapes_end =
-                (end < item.range.end && !self.keeps_glyphs(end)) || line_end_places_mark;
+            let reshapes_end = (end < item.range.end && !self.keeps_line_end(range.start, end))
+                || line_end_places_mark;
             let reshape = reshapes_end
                 || line_start == Some(start)
                 || mark_end.is_some_and(|mark_end| start < mark_end)
@@ -4087,10 +4138,28 @@ impl Typesetter {
                     self.formulas
                         .shape(formula, start..end, starts_line, &mut self.reshaped);
                 } else {
-                    let window_end = kept_after
-                        .filter(|_| start == range.start && end == range.end && !reshapes_end);
-                    let line = item.line((line_start, line_end), hyphenated);
-                    self.shape_again(text, fonts, (index, start..end), window_end, &line)?;
+                    let context = if line_end_places_mark {
+                        (None, None)
+                    } else {
+                        (
+                            context.0.filter(|_| start == range.start),
+                            context.1.filter(|_| end == range.end && !reshapes_end),
+                        )
+                    };
+                    let instance = &fonts[usize::from(item.font)];
+                    let shaping = (
+                        &item.properties(),
+                        &item.line((line_start, line_end), hyphenated),
+                    );
+                    if !shape_with_context(
+                        instance,
+                        text,
+                        (start..end, context),
+                        shaping,
+                        &mut self.reshaped,
+                    )? {
+                        shape_text(instance, text, start..end, shaping, &mut self.reshaped)?;
+                    }
                 }
                 first_glyph..self.reshaped.len()
             } else {
@@ -4107,62 +4176,6 @@ impl Typesetter {
                 reshaped: reshape,
                 glyphs,
             });
-        }
-        Ok(())
-    }
-
-    /// Shapes `range` of the item at `index` again into [`Self::reshaped`] on the line that `line`
-    /// describes. `window_end` holds the end of the line's start window when the line keeps the
-    /// whole text's glyphs at the end of `range`, as [`Self::keeps_glyphs`] tells, while its start
-    /// takes glyphs of its own. Only the window is then shaped again and the whole text's glyphs
-    /// follow it, or the window's glyphs alone hold the line when the line ends inside the window,
-    /// so that the line draws the glyphs that [`Self::measure`] measured it with.
-    fn shape_again(
-        &mut self,
-        text: &str,
-        fonts: &[FontInstance],
-        (index, range): (usize, Range<u32>),
-        window_end: Option<u32>,
-        line: &LineProperties,
-    ) -> Result<(), Error> {
-        let item = &self.items[index];
-        let Some(window_end) = window_end else {
-            return shape_text(
-                &fonts[usize::from(item.font)],
-                text,
-                range,
-                (&item.properties(), line),
-                &mut self.reshaped,
-            );
-        };
-        if window_end >= range.end {
-            self.reshaped.extend(
-                self.window_glyphs
-                    .iter()
-                    .filter(|glyph| glyph.cluster < range.end)
-                    .copied(),
-            );
-            return Ok(());
-        }
-        let right_to_left = is_right_to_left(item.level);
-        let kept = cluster_slice(
-            &self.glyphs,
-            item.glyphs.clone(),
-            right_to_left,
-            window_end..range.end,
-        );
-        if right_to_left {
-            self.reshaped.extend_from_slice(&self.glyphs[kept.clone()]);
-        }
-        shape_text(
-            &fonts[usize::from(item.font)],
-            text,
-            range.start..window_end,
-            (&item.properties(), line),
-            &mut self.reshaped,
-        )?;
-        if !right_to_left {
-            self.reshaped.extend_from_slice(&self.glyphs[kept]);
         }
         Ok(())
     }
@@ -7141,12 +7154,14 @@ fn group_clusters(
 /// Shapes `range` on its own into `glyphs`, replacing what they held, with the properties of the
 /// item in `items` that holds it, and leaves out the characters at its end that end a line. When
 /// `hyphenated` is set, the range ends a line that draws the soft hyphen at its end as a hyphen.
-/// When `starts_line` is set, the range starts a line, which only a formula's glyphs tell.
+/// When `starts_line` is set, the range starts a line, which only a formula's glyphs tell. Text
+/// of the item that `context` names before or after the range is shaped with it, as
+/// [`shape_with_context`] shapes it.
 fn shape_alone(
     (items, formulas): (&[Item], &Formulas),
     text: &str,
     fonts: &[FontInstance],
-    range: Range<u32>,
+    (range, context): (Range<u32>, (Option<u32>, Option<u32>)),
     (starts_line, hyphenated): (bool, bool),
     glyphs: &mut Vec<ShapedGlyph>,
 ) -> Result<(), Error> {
@@ -7159,13 +7174,69 @@ fn shape_alone(
         return Ok(());
     }
     let line = item.line((None, hyphenated.then_some(range.end)), hyphenated);
-    shape_text(
-        &fonts[usize::from(item.font)],
-        text,
-        range,
-        (&item.properties(), &line),
-        glyphs,
-    )
+    let instance = &fonts[usize::from(item.font)];
+    let shaping = (&item.properties(), &line);
+    if shape_with_context(instance, text, (range.clone(), context), shaping, glyphs)? {
+        return Ok(());
+    }
+    shape_text(instance, text, range, shaping, glyphs)
+}
+
+/// Shapes `range` of `text` after the glyphs in `glyphs` together with the text from `before` to
+/// its start and from its end to `after`, and leaves out the glyphs of that text again, so that the
+/// glyphs at each edge keep what the text beyond the edge gives them. With `after`, the line that
+/// `line` describes runs on past the range. Returns whether it shaped them, which it does not when
+/// neither is set or the shaping starts no cluster at an edge that takes text beyond it, and then
+/// `glyphs` stay as they were.
+fn shape_with_context(
+    instance: &FontInstance,
+    text: &str,
+    (range, (before, after)): (Range<u32>, (Option<u32>, Option<u32>)),
+    (properties, line): (&SegmentProperties, &LineProperties),
+    glyphs: &mut Vec<ShapedGlyph>,
+) -> Result<bool, Error> {
+    if before.is_none() && after.is_none() {
+        return Ok(false);
+    }
+    let line = if after.is_some() {
+        LineProperties {
+            line_end: None,
+            hyphenated: false,
+            ..*line
+        }
+    } else {
+        *line
+    };
+    let first = glyphs.len();
+    let shaped = before.unwrap_or(range.start)..after.unwrap_or(range.end);
+    shape_text(instance, text, shaped, (properties, &line), glyphs)?;
+    let starts = |offset: u32| glyphs[first..].iter().any(|glyph| glyph.cluster == offset);
+    if before.is_some() && !starts(range.start) || after.is_some() && !starts(range.end) {
+        glyphs.truncate(first);
+        return Ok(false);
+    }
+    retain_clusters(glyphs, first, range);
+    Ok(true)
+}
+
+/// Returns whether the end of a line at the end of `range` can decide where the mark that starts
+/// `range` in `font` goes, because it lies within the reach that [`shape::line_end_reach`] finds.
+fn line_end_places_leading_mark(font: &Font, text: &str, range: Range<usize>) -> bool {
+    shape::leading_mark(font, &text[range.clone()]).is_some_and(|(offset, mark, _)| {
+        range.end <= shape::line_end_reach(font, text, range.start + offset + mark.len_utf8())
+    })
+}
+
+/// Keeps the glyphs from `first` on in `glyphs` whose clusters start in `range`, in their order.
+fn retain_clusters(glyphs: &mut Vec<ShapedGlyph>, first: usize, range: Range<u32>) {
+    let mut kept = first;
+    for at in first..glyphs.len() {
+        if range.contains(&glyphs[at].cluster) {
+            glyphs[kept] = glyphs[at];
+            kept += 1;
+        }
+    }
+    glyphs.truncate(kept);
 }
 
 /// Shapes `range` of `text` with `properties` on the line that `line` describes after the glyphs in
@@ -7301,14 +7372,7 @@ fn shape_with_line_end(
         glyphs.truncate(first);
         return Ok(false);
     }
-    let mut kept = first;
-    for at in first..glyphs.len() {
-        if glyphs[at].cluster < range.end {
-            glyphs[kept] = glyphs[at];
-            kept += 1;
-        }
-    }
-    glyphs.truncate(kept);
+    retain_clusters(glyphs, first, range);
     Ok(true)
 }
 
