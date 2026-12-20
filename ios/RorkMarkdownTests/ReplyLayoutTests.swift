@@ -1223,6 +1223,130 @@ func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
     #expect(first.top <= reply.anchor + 0.5)
 }
 
+@MainActor
+@Test("Blocks below a block without units move when a style change grows its padding")
+func blocksBelowMoveWhenAStyleGrowsThePaddingOfABlockWithoutUnits() throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.bottom += 300
+    let code = TestBlock.code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
+    let rows = TestList(items: (0..<90).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let codeHeight = unlaidOut(TestDocument([code]), jobs: HeldJobs()).height
+    let document = TestDocument([code, .paragraph([.text("B")]), .list(rows)])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: (codeHeight + 4)..<(codeHeight + 204))
+    reply.didDraw()
+    let paragraph = try #require(reply.allUnits().first { $0.layout.text == "B" })
+    let distance = paragraph.top - reply.anchor
+    reply.setStyle(padded)
+    let whole = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    let moved = try #require(reply.allUnits().first { $0.id == paragraph.id })
+
+    #expect(card.frame.maxY < moved.top)
+    #expect(abs(moved.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("A style change that grows the top padding of a block without units keeps the anchor in it")
+func anchorInThePaddingOfABlockWithoutUnitsStaysWhenAStyleGrowsIt() {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.top += 100
+    let code = TestBlock.code(info: "swift", lines: (0..<8).map { "let value\($0) = \($0)" })
+    let reply = unlaidOut(TestDocument([code]), jobs: HeldJobs())
+    reply.anchor = 1
+    reply.setStyle(padded)
+
+    #expect(reply.anchor == 1)
+}
+
+@MainActor
+@Test("A view that UIKit moves to the end of shorter content does not scroll to the end")
+func viewMovedToTheEndOfShorterContentDoesNotScrollToTheEnd() async throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.bottom += 100
+    var tall = TextSize.standard.style
+    tall.code.lineHeight = .exact(points: 64)
+    let lines = (0..<12).map { String(repeating: "a", count: 200) + "\($0)" }
+    let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let jobs = HeldJobs()
+    let document = TestDocument([.list(rows), .code(info: "swift", lines: lines)])
+    let reply = unlaidOut(document, style: padded, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<4_000)
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    resize()
+    scrollView.contentOffset.y = reply.height - window.bounds.height - 60
+    surface.layoutIfNeeded()
+    reply.setStyle(tall)
+    resize()
+    let clamped = scrollView.contentOffset.y
+    try #require(abs(clamped + window.bounds.height - scrollView.contentSize.height) < 1)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    resize()
+
+    #expect(abs(clamped - (reply.height - window.bounds.height)) > 100)
+    #expect(abs(scrollView.contentOffset.y - clamped) < 1)
+}
+
+@MainActor
+@Test("A view that a reset moves to the end of shorter content follows the next reply")
+func viewMovedToTheEndByAResetFollowsTheNextReply() throws {
+    let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let document = TestDocument([.list(rows)])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    resize()
+    scrollView.contentOffset.y = 300
+    surface.layoutIfNeeded()
+    var reset = PatchChanges()
+    reset.isFullReplacement = true
+    reset.startsNewGeneration = true
+    reply.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    resize()
+    try #require(scrollView.contentOffset.y == 0)
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    resize()
+
+    #expect(scrollView.contentSize.height > window.bounds.height + 300)
+    #expect(
+        abs(scrollView.contentOffset.y + window.bounds.height - scrollView.contentSize.height) < 1
+    )
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor

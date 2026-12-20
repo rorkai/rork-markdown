@@ -427,9 +427,10 @@ struct Cells<'a> {
 /// The open cell of a row.
 #[derive(Clone, Debug)]
 struct Cell {
-    /// Whether the table's scanner reads the cell's inline content, which a cell that holds only
-    /// spaces and tabs lacks, and so does a cell past the table's columns.
-    reads: bool,
+    /// The end of the cell's inline content that arrived, before the spaces and tabs after it, or
+    /// `None` when the table's scanner does not read the cell. A cell that holds only spaces and
+    /// tabs has no inline content, and neither has a cell past the table's columns.
+    content_end: Option<usize>,
 }
 
 /// A blank line after indented code, which shows once a code line follows it.
@@ -1675,7 +1676,7 @@ impl Blocks {
                 {
                     inlines
                         .get_or_insert_with(|| Inlines::new(content.start))
-                        .feed(model, source, references, content.end);
+                        .feed(model, source, references, content.end, to);
                 }
                 model.raise(at(source, to));
             }
@@ -2600,7 +2601,7 @@ impl Paragraph {
         }
         self.read = to;
         if let Some(inlines) = &mut self.inlines {
-            inlines.feed(model, source, references, self.last.content_end);
+            inlines.feed(model, source, references, self.last.content_end, to);
             model.raise(at(source, to));
         } else {
             model.raise_to(reach, at(source, to));
@@ -2692,10 +2693,16 @@ impl Paragraph {
             .map(|line| line.first)
             .chain([self.last.first]);
         for (&line, next) in self.hidden.iter().zip(starts) {
-            inlines.feed(model, source, references, line.content_end);
+            inlines.feed(model, source, references, line.content_end, line.end);
             inlines.line_break(model, source, references, line, next);
         }
-        inlines.feed(model, source, references, self.last.content_end);
+        inlines.feed(
+            model,
+            source,
+            references,
+            self.last.content_end,
+            self.last.end,
+        );
         self.starts
             .extend(self.hidden.drain(..).map(|line| line.first));
     }
@@ -2878,12 +2885,16 @@ impl Row {
         {
             self.start_cell(model, source, cells, Some(self.read + first));
         }
-        if let Some(last) = last
-            && let Some(Cell { reads: true }) = self.cell
+        if let Some(Cell {
+            content_end: Some(content_end),
+        }) = &mut self.cell
         {
+            if let Some(last) = last {
+                *content_end = self.read + last + 1;
+            }
             cells
                 .scanner
-                .feed(model, source, references, self.read + last + 1);
+                .feed(model, source, references, *content_end, end);
         }
         self.read = end;
         if self.cells > 0 {
@@ -2912,7 +2923,7 @@ impl Row {
         let column = self.cells;
         self.cells += 1;
         let Some(&alignment) = cells.alignments.get(column) else {
-            self.cell = Some(Cell { reads: false });
+            self.cell = Some(Cell { content_end: None });
             return;
         };
         let start = at(source, self.next);
@@ -2923,7 +2934,7 @@ impl Row {
             cells.scanner.restart(content);
         }
         self.cell = Some(Cell {
-            reads: content.is_some(),
+            content_end: content,
         });
     }
 
@@ -2940,7 +2951,7 @@ impl Row {
         let Some(cell) = self.cell.take() else {
             return;
         };
-        if cell.reads {
+        if cell.content_end.is_some() {
             scanner.finish(model, source, references);
         }
         model.raise(at(source, end));

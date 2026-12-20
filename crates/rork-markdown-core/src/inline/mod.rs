@@ -99,8 +99,13 @@ pub struct Inlines {
     lines: VecDeque<Span>,
     /// The first byte of the current line.
     first: usize,
-    /// The end of the bytes of the current line received so far.
+    /// The end of the content of the current line received so far, before any spaces and tabs
+    /// at its end.
     read: usize,
+    /// The end of the bytes of the current line received so far, after the spaces and tabs that
+    /// end it. Those bytes do not show while the line is the last one that arrived, but they can
+    /// already decide a construct.
+    received: usize,
     /// Whether the current line ended, so that no more of its bytes arrive.
     ended: bool,
     /// The bytes before the cursor are read, and the model shows them.
@@ -333,6 +338,7 @@ impl Inlines {
             lines: VecDeque::new(),
             first,
             read: first,
+            received: first,
             ended: false,
             cursor: first,
             run: Run::new(first),
@@ -373,6 +379,7 @@ impl Inlines {
             lines,
             first: line_first,
             read,
+            received,
             ended,
             cursor,
             run,
@@ -396,6 +403,7 @@ impl Inlines {
         lines.clear();
         *line_first = first;
         *read = first;
+        *received = first;
         *ended = false;
         *cursor = first;
         *run = Run::new(first);
@@ -436,15 +444,19 @@ impl Inlines {
             })
     }
 
-    /// Reads the current line up to `to` and lets the model show it.
+    /// Reads the content of the current line up to `to` and lets the model show it. The bytes
+    /// of the line that arrived end at `received`, after any spaces and tabs that follow the
+    /// content.
     pub fn feed(
         &mut self,
         model: &mut Model,
         source: &Source,
         references: &mut References,
         to: usize,
+        received: usize,
     ) {
         self.read = self.read.max(to);
+        self.received = self.received.max(received).max(self.read);
         self.scan(model, source, references);
     }
 
@@ -475,6 +487,7 @@ impl Inlines {
         self.lines.push_back(line);
         self.first = next;
         self.read = next;
+        self.received = next;
         self.ended = false;
         if let Some(mut tail) = self.tail {
             soft_break(model, source, &mut tail, line);
@@ -619,7 +632,7 @@ impl Inlines {
     /// Reads on in a URL without angle brackets that starts at the cursor.
     fn url(&mut self, source: &Source, url: Url) -> Outcome {
         let text = source.text();
-        match url.read(text.as_bytes(), self.cursor, self.limit(), self.closed()) {
+        match url.read(text.as_bytes(), self.cursor, self.limit(), self.settled()) {
             Read::Wait(url) => self.wait(Pending::Url(url)),
             Read::Fail { dead } => {
                 if let Some(end) = dead {
@@ -640,10 +653,10 @@ impl Inlines {
         let text = source.text();
         let bytes = text.as_bytes();
         let limit = self.limit();
-        let closed = self.closed();
+        let settled = self.settled();
         let mut ends = None;
         loop {
-            match email.read(bytes, self.cursor, limit, closed, ends.take()) {
+            match email.read(bytes, self.cursor, limit, settled, ends.take()) {
                 Mail::Wait(email) => return self.wait(Pending::Email(email)),
                 Mail::Fail => return Outcome::Act(Act::Text(self.cursor + 1)),
                 Mail::Found { end, closer } => {
@@ -666,7 +679,7 @@ impl Inlines {
                     end,
                     after,
                 } => {
-                    if after == limit && !closed {
+                    if after == limit && !settled {
                         return self.wait(Pending::Email(waiting));
                     }
                     let before = text[..at].chars().next_back();
@@ -683,7 +696,7 @@ impl Inlines {
                         Read::Fail { dead: None }
                     } else {
                         let url = waiting.url.take().unwrap_or_else(|| Url::new(at));
-                        url.read(bytes, at, limit, closed)
+                        url.read(bytes, at, limit, settled)
                     };
                     ends = match read {
                         Read::Wait(url) => {
@@ -750,7 +763,7 @@ impl Inlines {
                 Act::Text(next)
             });
         }
-        if self.terminators.is_some() {
+        if self.terminators.is_some() || self.received > self.read {
             return Outcome::Act(Act::Text(next));
         }
         self.wait(Pending::Again)
@@ -765,7 +778,7 @@ impl Inlines {
                 Act::Text(next)
             });
         }
-        if self.closed() {
+        if self.settled() {
             return Outcome::Act(Act::Text(next));
         }
         self.wait(Pending::Again)
@@ -795,7 +808,7 @@ impl Inlines {
                 }
             }
         }
-        if self.closed() {
+        if self.settled() {
             return Outcome::Act(Act::Text(self.cursor + 1));
         }
         self.wait(Pending::Again)
@@ -824,7 +837,7 @@ impl Inlines {
                 next += 1;
             }
         }
-        if next == limit && !self.closed() {
+        if next == limit && !self.settled() {
             return self.wait(Pending::Run {
                 length: end - self.cursor,
                 tildes: next - end,
@@ -875,7 +888,7 @@ impl Inlines {
         }
         loop {
             let position = at;
-            match self.next_byte(bytes, &mut at) {
+            match self.next_received_byte(bytes, &mut at) {
                 Some(b'`') => count += 1,
                 Some(_) if count == length => {
                     return Outcome::Act(Act::Code {
@@ -902,7 +915,7 @@ impl Inlines {
             {
                 return fail;
             }
-            match self.next_byte(bytes, &mut at) {
+            match self.next_received_byte(bytes, &mut at) {
                 Some(byte) => {
                     if let Some(found) = tag.step(byte) {
                         return Outcome::Act(Act::Tag { found, end: at });
@@ -938,7 +951,7 @@ impl Inlines {
             };
             return Outcome::Moved;
         }
-        if self.closed() {
+        if self.settled() {
             return self.bracket_label(references, At::on_cursor_line(next));
         }
         self.wait(Pending::Again)
@@ -959,7 +972,7 @@ impl Inlines {
             {
                 return self.bracket_label(references, fallback);
             }
-            match self.next_byte(bytes, &mut at) {
+            match self.next_received_byte(bytes, &mut at) {
                 Some(byte) => match tail.step(byte) {
                     Step::Continue => {}
                     Step::Fail => return self.bracket_label(references, fallback),
@@ -1420,6 +1433,12 @@ impl Inlines {
         !self.lines.is_empty() || self.ended || self.terminators.is_some()
     }
 
+    /// Returns whether the byte after the content of the cursor's line that arrived is known,
+    /// because the line ended or a space or a tab follows the content.
+    fn settled(&self) -> bool {
+        self.closed() || self.received > self.read
+    }
+
     /// Returns the byte of the content at `at` and moves `at` past it, or returns `None` at the
     /// end of the bytes received so far.
     fn next_byte(&self, bytes: &[u8], at: &mut At) -> Option<u8> {
@@ -1440,6 +1459,20 @@ impl Inlines {
         } else {
             None
         }
+    }
+
+    /// Returns the byte at `at` and moves `at` past it as [`next_byte`](Self::next_byte) does, and
+    /// also reads the spaces and tabs that end the current line so far. They are the next bytes
+    /// whether more of the line arrives or it ends, so a construct that shows only once its end
+    /// arrives reads them at once.
+    fn next_received_byte(&self, bytes: &[u8], at: &mut At) -> Option<u8> {
+        if let Some(byte) = self.next_byte(bytes, at) {
+            return Some(byte);
+        }
+        (at.line == self.lines.len() && at.offset < self.received).then(|| {
+            at.offset += 1;
+            bytes[at.offset - 1]
+        })
     }
 
     /// Finds where each kind of closing text last occurs from the cursor to the end.

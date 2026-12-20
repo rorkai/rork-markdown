@@ -186,6 +186,27 @@ fn emphasis_shows_once_the_byte_after_it_arrives_and_no_bracket_before_it_waits(
 }
 
 #[test]
+fn a_space_after_an_inline_construct_settles_it_before_more_text_arrives() {
+    assert_eq!(
+        [
+            "a *b* ",
+            "a `b` ",
+            "x <`b` ",
+            "x https://a.b/c ",
+            "x a@b.c\t"
+        ]
+        .map(|text| parsed(text, false)),
+        [
+            "block 1\n  paragraph 0..6\n    text 0..2 \"a \"\n    emphasis 2..5\n      text 3..4 \"b\"\n",
+            "block 1\n  paragraph 0..6\n    text 0..2 \"a \"\n    code-span 2..5\n      text 3..4 \"b\"\n",
+            "block 1\n  paragraph 0..7\n    text 0..3 \"x <\"\n    code-span 3..6\n      text 4..5 \"b\"\n",
+            "block 1\n  paragraph 0..16\n    text 0..2 \"x \"\n    link 2..15 flags=1 destination=\"https://a.b/c\" title=\"\"\n      text 2..15 \"https://a.b/c\"\n",
+            "block 1\n  paragraph 0..8\n    text 0..2 \"x \"\n    link 2..7 flags=1 destination=\"mailto:a@b.c\" title=\"\"\n      text 2..7 \"a@b.c\"\n",
+        ]
+    );
+}
+
+#[test]
 fn tildes_strike_through_only_between_runs_of_one_length() {
     assert_eq!(
         parsed("~~a~~ ~b~ ~~~c~~~", true),
