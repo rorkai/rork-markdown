@@ -644,10 +644,13 @@ package final class CoreFontState: Sendable {
     /// the test asks Core Text. A glyph's advance in Core Text, in font units before the matrix,
     /// minus its advance in Core Graphics is the tracking plus a fraction below half a unit,
     /// because Core Graphics rounds an advance that the font's variations move. The difference
-    /// nearest a whole number among the first few glyphs with an advance gives the tracking. On
-    /// the iOS 27.2 simulator, `.SFUI-Regular` at 25 points gives 11.271, 10.545 and 10.908 for
-    /// three of its glyphs, and its `trak` table gives 11.5 there, which Core Text truncates to 11
-    /// (2026-12-20).
+    /// nearest a whole number among the glyphs with an advance gives the tracking. On the iOS 27.2
+    /// simulator, `.SFUI-Regular` at 25 points gives 11.271, 10.545 and 10.908 for three of its
+    /// glyphs, and its `trak` table gives 11.5 there, which Core Text truncates to 11
+    /// (2026-12-20). A difference of half a unit leaves the tracking open, so the font takes none
+    /// when no difference lies nearer a whole number. `.SFArabic-Regular`, which has no `trak`
+    /// table, gives −0.5 at 22.5 points for its first eight glyphs with an advance and 0 for the
+    /// ninth (macOS 27.0.1, 2026-12-20).
     private static func tracking(of font: CTFont) -> Int32 {
         let graphics = CTFontCopyGraphicsFont(font, nil)
         let scale = CTFontGetMatrix(font).a * CTFontGetSize(font) / CGFloat(graphics.unitsPerEm)
@@ -665,12 +668,12 @@ package final class CoreFontState: Sendable {
         CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &advances, glyphs.count)
         let differences = zip(units, advances)
             .filter { units, _ in units != 0 }
-            .prefix(8)
             .map { units, advance in advance.width / scale - CGFloat(units) }
         guard
             let nearest = differences.min(by: {
                 abs($0 - $0.rounded()) < abs($1 - $1.rounded())
             }),
+            abs(nearest - nearest.rounded()) < 0.25,
             let tracking = Int32(exactly: nearest.rounded())
         else {
             return 0

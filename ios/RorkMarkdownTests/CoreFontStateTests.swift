@@ -50,6 +50,29 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                 text: "let total = input.reduce(0, +) * 42"
             ),
             ShapingSample(
+                name: "the system font's Devanagari face at 14 points, with marks",
+                font: { fallback(for: "\u{915}", size: 14) },
+                text: "\u{92E}\u{947}\u{902} \u{915}\u{947}\u{915} \u{915}\u{941}\u{915}\u{941} "
+                    + "\u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940} \u{92A}\u{902}\u{915}"
+            ),
+            ShapingSample(
+                name: "the system font's Devanagari face at 17 points, with marks",
+                font: { fallback(for: "\u{915}", size: 17) },
+                text: "\u{92E}\u{947}\u{902} \u{915}\u{947}\u{915} \u{915}\u{941}\u{915}\u{941} "
+                    + "\u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940} \u{92A}\u{902}\u{915}"
+            ),
+            ShapingSample(
+                name: "the system font's Gurmukhi face at 17 points, with marks",
+                font: { fallback(for: "\u{A17}", size: 17) },
+                text: "\u{A17}\u{A4B}\u{A32} \u{A16}\u{A47}"
+            ),
+            ShapingSample(
+                name: "the system font's Arabic face at 22.5 points",
+                font: { fallback(for: "\u{645}", size: 22.5) },
+                text:
+                    "\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}"
+            ),
+            ShapingSample(
                 name: "the system font with monospaced digits",
                 font: { UIFont.monospacedDigitSystemFont(ofSize: 17, weight: .regular) },
                 text: "Totals of 1,111.11 and 8,888.88 over 0123456789 days."
@@ -416,6 +439,15 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
             UIFont(name: "GeezaPro", size: 17) ?? .systemFont(ofSize: 17)
         },
     ]
+}
+
+/// Returns the font that Core Text picks after the system font at `size` points for `character`.
+private func fallback(for character: String, size: CGFloat) -> CTFont {
+    CTFontCreateForString(
+        UIFont.systemFont(ofSize: size),
+        character as CFString,
+        CFRange(location: 0, length: (character as NSString).length)
+    )
 }
 
 /// Returns a font with a matrix that transforms its glyphs.

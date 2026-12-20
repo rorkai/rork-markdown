@@ -1440,8 +1440,10 @@ fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> R
 /// script, which the host never sizes, takes what the table gives at the script's size when the
 /// host's tracking is what the table gives at the instance's size, and the host's tracking
 /// otherwise. The table here gives 0 units at 14 points, the size of a script at 20 points, and
-/// 100 units at 20 points. An instance that enlarges small emoji takes the table's tracking at each
-/// size once, from a table that here gives 100 units at 14 points and 0 at 20 points.
+/// 100 units at 20 points. A table that gives 20 units at 17 points and 0 at 28 gives 18 at 18.1
+/// points, as Core Text adds to `.SFDevanagari-Regular` there, although `f64` interpolates it to
+/// just below 18. An instance that enlarges small emoji takes the table's tracking at each size
+/// once, from a table that here gives 100 units at 14 points and 0 at 20 points.
 #[test]
 fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
     let fonts = fonts()?;
@@ -1451,8 +1453,9 @@ fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
         tracked.insert(*b"trak", TableData::from_owner(trak(sizes)));
         Font::from_tables(move |tag| tracked.get(&tag).cloned()).map_err(|error| error.to_string())
     };
-    let (font, emoji) = (
+    let (font, interpolated, emoji) = (
         with_trak(&[(14, 0), (20, 100)])?,
+        with_trak(&[(17, 20), (28, 0)])?,
         with_trak(&[(14, 100), (20, 0)])?,
     );
     let advance_in =
@@ -1489,6 +1492,13 @@ fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
                 "{tex} with {tracking} units advances {laid_out} instead of {expected}"
             ));
         }
+    }
+    let tracked_script = advance_in(&interpolated, script, 18.1, 18, false)?;
+    let expected = advance_in(&interpolated, script, 18.1, 0, false)? + units(20.0, 18.1 * 0.7);
+    if (tracked_script - expected).abs() > 1e-4 {
+        return Err(format!(
+            "{script} at 18.1 points advances {tracked_script} instead of {expected}"
+        ));
     }
     let (in_script, at_script_size) = (
         advance_in(&emoji, script, 20.0, 0, true)?,

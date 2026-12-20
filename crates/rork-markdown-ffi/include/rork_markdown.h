@@ -1507,7 +1507,9 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * it creates from the same file (2026-12-18), so the platform measures the instance it passes.
  * The core then lays out the font's glyphs at the size that Core Text draws them at, adds the
  * tracking of the font's `trak` table to each advance that is not zero and rounds the advance to
- * a whole point, as the layout crate's `FontInstance` describes.
+ * a whole point, as the layout crate's `FontInstance` describes. The platform passes a `tracking`
+ * of 0 for such an instance, because that table's tracking is the one that Core Text applies to
+ * it and the core adds it already.
  *
  * `metrics` points to the ascent, descent and leading that the platform gives the instance. A line
  * holds the largest ascent of its fonts above the baseline and the largest sum of a descent and a

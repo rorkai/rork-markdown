@@ -1162,14 +1162,23 @@ fn without_lookups(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Returns `value` without its fraction, held to the range of an `i16`.
+///
+/// A value within a billionth of a whole number counts as that number, because interpolating
+/// between the sizes of a `trak` table in `f64` can fall just short of it. The table of
+/// `.SFDevanagari-Regular` gives 20 units at 17 points and 0 at 28, which interpolate to
+/// 17.999999999999996 at 18.1 points, where Core Text adds 18 (macOS 27.0.1, 2026-12-20).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "the value lies between two values of a font's `trak` table, which are 16-bit"
 )]
 fn whole_units(value: f64) -> i32 {
-    value
-        .trunc()
-        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
+    let nearest = value.round();
+    let whole = if (value - nearest).abs() < 1e-9 {
+        nearest
+    } else {
+        value.trunc()
+    };
+    whole.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
 }
 
 /// Returns the header of the `kerx` table `data` with a subtable count of 0, or `None` when the
