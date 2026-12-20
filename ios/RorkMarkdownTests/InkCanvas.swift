@@ -17,13 +17,17 @@ struct InkCanvas: Equatable {
     let pixelWidth: Int
     let pixelHeight: Int
 
+    /// The canvas's pixels per point.
+    let scale: CGFloat
+
     /// The pixels as RGBA, premultiplied, from the top row down.
     let pixels: [UInt8]
 
     /// Draws into a new canvas for a block of the given size.
-    init(width: CGFloat, height: CGFloat, draw: (CGContext) -> Void) {
-        pixelWidth = Int(((width + 2 * Self.margin) * Self.scale).rounded(.up))
-        pixelHeight = Int(((height + 2 * Self.margin) * Self.scale).rounded(.up))
+    init(width: CGFloat, height: CGFloat, scale: CGFloat = Self.scale, draw: (CGContext) -> Void) {
+        self.scale = scale
+        pixelWidth = Int(((width + 2 * Self.margin) * scale).rounded(.up))
+        pixelHeight = Int(((height + 2 * Self.margin) * scale).rounded(.up))
         var pixels = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
         let width = pixelWidth
         let height = pixelHeight
@@ -42,7 +46,7 @@ struct InkCanvas: Equatable {
                 return
             }
             context.translateBy(x: 0, y: CGFloat(height))
-            context.scaleBy(x: Self.scale, y: -Self.scale)
+            context.scaleBy(x: scale, y: -scale)
             context.translateBy(x: Self.margin, y: Self.margin)
             draw(context)
         }
@@ -50,8 +54,9 @@ struct InkCanvas: Equatable {
     }
 
     /// Draws a whole block.
-    init(_ layout: BlockLayout, traits: UITraitCollection = .standard) {
-        self.init(width: layout.width, height: layout.height) { context in
+    init(_ layout: BlockLayout, traits: UITraitCollection = .standard, scale: CGFloat = Self.scale)
+    {
+        self.init(width: layout.width, height: layout.height, scale: scale) { context in
             layout.draw(in: context, for: traits)
         }
     }
@@ -82,10 +87,10 @@ struct InkCanvas: Equatable {
             return nil
         }
         return CGRect(
-            x: CGFloat(left) / Self.scale - Self.margin,
-            y: CGFloat(top) / Self.scale - Self.margin,
-            width: CGFloat(right - left + 1) / Self.scale,
-            height: CGFloat(bottom - top + 1) / Self.scale
+            x: CGFloat(left) / scale - Self.margin,
+            y: CGFloat(top) / scale - Self.margin,
+            width: CGFloat(right - left + 1) / scale,
+            height: CGFloat(bottom - top + 1) / scale
         )
     }
 
