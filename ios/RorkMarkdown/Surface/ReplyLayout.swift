@@ -1155,25 +1155,23 @@ package final class ReplyLayout {
     ///
     /// A built-in block with laid-out text keeps that layout and its style until a layout job lays
     /// it out again. Until then, the block keeps the places of its text, and a view that shows more
-    /// of the block lays out the new part in that style. The views that renderers of the app draw
-    /// for code blocks do not wait for the layout job. They need a new measurement, and the lines
-    /// of a streaming block are built again in the new code style.
+    /// of the block lays out the new part in that style. A block without laid-out text takes the
+    /// new padding and spacing at once, so the reply places every block again and reports how far
+    /// the text at the anchor moved. The views that renderers of the app draw for code blocks do
+    /// not wait for the layout job. They need a new measurement, and the lines of a streaming block
+    /// are built again in the new code style.
     package func setStyle(_ style: LayoutStyle) {
+        let anchorLocation = locateAnchor()
         self.style = style
         styleReference = StyleReference(style)
-        let anchorLocation = locateAnchor()
-        var hasCustomBlocks = false
         for index in entries.indices where entries[index].custom != nil {
             entries[index].custom?.heights = [:]
             entries[index].custom?.heightsAhead = [:]
             forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
-            hasCustomBlocks = true
         }
-        if hasCustomBlocks {
-            restack(from: 0)
-            report(anchorLocation)
-        }
+        restack(from: 0)
+        report(anchorLocation)
         invalidateLayout()
     }
 

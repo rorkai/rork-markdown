@@ -67,6 +67,8 @@ package final class MarkdownSurfaceView: UIView {
             removeAllLayers()
             forgetCodeBlocks()
             pendingScroll = .none
+            reachedEndByClamp = false
+            resetsAtLastScroll = nil
             clearSelection()
             replyDidChange(anchorShift: 0)
         }
@@ -97,10 +99,12 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// If the scroll view showed the end of its content before the change, it scrolls to the new
     /// end, unless the reader touches the scroll view first or holds a selection in one of its
-    /// Markdown views. Otherwise it scrolls by the distance that the change moved the text at the
-    /// top of the visible area. It scrolls in the layout pass that gives
-    /// the view the reply's new height, so the text stays where it is in every frame. Turn this on
-    /// when the host sizes the view to its intrinsic height, as SwiftUI does.
+    /// Markdown views. If UIKit moved the offset to the end because the content got shorter while
+    /// the reader was above the end, that end does not count until the reader scrolls or the
+    /// reply resets. Otherwise the view scrolls by the distance that the change moved the text at
+    /// the top of the visible area. It scrolls in the layout pass that gives the view the reply's
+    /// new height, so the text stays where it is in every frame. Turn this on when the host sizes
+    /// the view to its intrinsic height, as SwiftUI does.
     package var keepsVisibleContentInPlace = false
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
@@ -463,6 +467,31 @@ package final class MarkdownSurfaceView: UIView {
     /// on the main actor.
     private var offsetObservation: NSKeyValueObservation?
 
+    /// Observes the enclosing scroll view's content size, so that the view can tell an offset
+    /// that UIKit moves to the end of shorter content from an offset that the reader picks.
+    ///
+    /// UIKit moves the offset inside the content size setter, between the notifications before
+    /// and after the change (2026-12-20). UIKit changes a scroll view's content size only on the
+    /// main thread, so the observer runs on the main actor.
+    private var contentSizeObservation: NSKeyValueObservation?
+
+    /// Whether the scroll view showed the end of its content just before its content size
+    /// started to change, or `nil` if the content size does not change.
+    private var showedEndBeforeResize: Bool?
+
+    /// Whether the scroll view shows the end only because UIKit moved the offset there when the
+    /// content got shorter while the reader was above the end.
+    ///
+    /// The value stays until the reader, the app or a view scrolls again.
+    private var reachedEndByClamp = false
+
+    /// The reply's ``ReplyLayout/resets`` when the reader, the app or a view last scrolled, or
+    /// `nil` if the view has shown another reply since.
+    ///
+    /// After a reset, the reader's place in the earlier text no longer keeps the view from
+    /// following the end of the new text.
+    private var resetsAtLastScroll: UInt64?
+
     private struct TileKey: Hashable {
         var serial: UInt64
         var run: Int
@@ -633,8 +662,16 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Whether the enclosing scroll view shows the end of its content.
+    ///
+    /// If UIKit moved the offset to the end of shorter content while the reader was above the
+    /// end, the reader did not pick the end, so this returns `false` until the reader scrolls or
+    /// the reply resets. If a reply reports a shorter height and then a taller one, a reader who
+    /// was above the end is then not scrolled to the end.
     private var showsEndOfScrollView: Bool {
         guard let scrollView else {
+            return false
+        }
+        if reachedEndByClamp, resetsAtLastScroll == reply?.resets {
             return false
         }
         let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
@@ -1288,13 +1325,32 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingScroll = .none
+            showedEndBeforeResize = nil
+            reachedEndByClamp = false
         }
         scrollView = enclosing
-        offsetObservation = enclosing?.observe(\.contentOffset, options: []) {
-            [weak self] _, _ in
+        contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
+            [weak self] _, change in
+            let isPrior = change.isPrior
             MainActor.assumeIsolated {
                 guard let self else {
                     return
+                }
+                self.showedEndBeforeResize = isPrior ? self.showsEndOfScrollView : nil
+            }
+        }
+        offsetObservation = enclosing?.observe(\.contentOffset, options: [.old, .new]) {
+            [weak self] _, change in
+            let moves = change.oldValue?.y != change.newValue?.y
+            MainActor.assumeIsolated {
+                guard let self else {
+                    return
+                }
+                if moves, let showedEnd = self.showedEndBeforeResize {
+                    self.reachedEndByClamp = self.reachedEndByClamp || !showedEnd
+                } else if moves {
+                    self.reachedEndByClamp = false
+                    self.resetsAtLastScroll = self.reply?.resets
                 }
                 self.updateAnchor()
                 if case .by(let scroll, _) = self.pendingScroll, let scrollView = self.scrollView,
