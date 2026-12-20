@@ -1526,6 +1526,14 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
  * name the instance by. The state keeps the instance until it is freed.
  *
+ * `tracking` is the tracking in font units that the platform applies to the instance. Shaping
+ * adds it to each advance that the font gives a glyph, when that advance is not zero, before the
+ * font's positioning, as Core Text does. The core takes no tracking from the font's `trak` table,
+ * because Core Text tracks only its hidden system fonts by that table (iOS 27.2 simulator,
+ * 2026-12-20). A platform that tracks no font passes 0. Where a formula scales the instance for
+ * its scripts, the scaled instance takes what the `trak` table gives at its size when `tracking`
+ * is what the table gives at `point_size`, and keeps `tracking` otherwise.
+ *
  * `character_set` points to `character_set_count` ranges of the code points that the platform
  * limits the font to, as Core Text limits a font whose descriptor holds a character set to the
  * characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
@@ -1539,7 +1547,9 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * it creates from the same file (2026-12-18), so the platform measures the instance it passes.
  * The core then lays out the font's glyphs at the size that Core Text draws them at, adds the
  * tracking of the font's `trak` table to each advance that is not zero and rounds the advance to
- * a whole point, as the layout crate's `FontInstance` describes.
+ * a whole point, as the layout crate's `FontInstance` describes. The platform passes a `tracking`
+ * of 0 for such an instance, because that table's tracking is the one that Core Text applies to
+ * it and the core adds it already.
  *
  * `metrics` points to the ascent, descent and leading that the platform gives the instance. A line
  * holds the largest ascent of its fonts above the baseline and the largest sum of a descent and a
@@ -1595,6 +1605,7 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
 RmdStatus rmd_font_state_add_font(const RmdFontState *state,
                                   const RmdFontSource *source,
                                   float point_size,
+                                  int32_t tracking,
                                   const RmdVariation *variations,
                                   size_t variation_count,
                                   const RmdFeature *features,
@@ -1680,15 +1691,18 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
  *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
  * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
- * while it runs, and it keeps no pointer to them. The same holds for the formulas that
- * `formulas` points to and the tab stops that `style` points to, which the caller owns. It may
- * call the state's fallback provider, the `sized_font` of `formulas`, and the sources of the
- * fonts that the runs and the formulas name or that the callbacks give. The display list's glyph
- * runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core
- * keeps the font that `sized_font` gives for each font and point size for as long as the state
- * lives, so once it has an answer it does not ask about that font and size again, unless layouts
- * on several threads ask at about the same time. It asks again after `sized_font` returns false,
- * so a later call can give the font.
+ * while it runs, and it keeps no pointer to them. The same holds for the formulas that `formulas`
+ * points to and the tab stops that `style` points to, which the caller owns. It may call the
+ * state's fallback provider, the `sized_font` of `formulas`, and the sources of the fonts that the
+ * runs and the formulas name or that the callbacks give. Text that a formula sets at a size other
+ * than its font's, as in a script or where the math font lacks a character, can also make it ask
+ * the source of each font in the state for its `trak` table, once for each font while the state
+ * lives, to find the tracking of that font at that size. The display list's glyph runs name the
+ * fonts that their text took, which `RmdFallbackProvider` describes. The core keeps the font that
+ * `sized_font` gives for each font and point size for as long as the state lives, so once it has
+ * an answer it does not ask about that font and size again, unless layouts on several threads ask
+ * at about the same time. It asks again after `sized_font` returns false, so a later call can give
+ * the font.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
  * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB

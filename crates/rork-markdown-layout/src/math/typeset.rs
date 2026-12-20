@@ -1285,6 +1285,7 @@ impl Typesetter<'_> {
         let instance = FontInstance {
             font: self.font.font().clone(),
             point_size: narrow(points),
+            tracking: 0,
             features: alternate
                 .map(|value| FeatureSetting {
                     tag: *b"ssty",

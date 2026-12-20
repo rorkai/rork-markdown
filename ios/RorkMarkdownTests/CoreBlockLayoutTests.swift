@@ -72,8 +72,8 @@ enum KnownDifference: String, CaseIterable, Sendable {
     /// plain TextKit 2 does neither.
     case inkRule = "ink rule"
 
-    /// The layouts end lines at other places in some scripts, such as Devanagari, Hebrew and
-    /// Chinese. Issue #94 records it.
+    /// The layouts end lines at other places in some scripts, such as Hebrew, Persian and
+    /// Japanese. Issue #94 records it.
     case scriptLineBreaks = "script line breaks"
 
     /// TextKit 2 sums line heights with a rounding error, so a block whose lines end on a whole
@@ -82,7 +82,7 @@ enum KnownDifference: String, CaseIterable, Sendable {
 
     /// Scripts whose text the layouts break at other places.
     private static let scriptsWithOtherBreaks: Set<Substring> = [
-        "devanagari", "hebrew", "persian", "chinese", "japanese",
+        "hebrew", "persian", "japanese",
     ]
 
     /// Scripts whose samples hold combining marks or characters that a font picked by fallback
@@ -223,26 +223,26 @@ private var widthStep: Int {
 /// between iOS releases, so each version keeps its own floors.
 private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
     "26.5": [
-        "system smallest": (499, 435),
-        "system standard": (501, 421),
-        "system largest": (440, 338),
-        "helvetica smallest": (492, 402),
-        "helvetica standard": (496, 387),
-        "helvetica largest": (502, 376),
-        "times smallest": (492, 427),
-        "times standard": (496, 420),
-        "times largest": (502, 408),
+        "system smallest": (504, 435),
+        "system standard": (504, 422),
+        "system largest": (441, 338),
+        "helvetica smallest": (504, 403),
+        "helvetica standard": (504, 389),
+        "helvetica largest": (503, 377),
+        "times smallest": (504, 428),
+        "times standard": (504, 422),
+        "times largest": (503, 409),
     ],
     "27.2": [
-        "system smallest": (499, 435),
-        "system standard": (501, 421),
-        "system largest": (440, 338),
-        "helvetica smallest": (492, 402),
-        "helvetica standard": (496, 387),
-        "helvetica largest": (502, 376),
-        "times smallest": (492, 427),
-        "times standard": (496, 420),
-        "times largest": (502, 408),
+        "system smallest": (504, 435),
+        "system standard": (504, 422),
+        "system largest": (441, 338),
+        "helvetica smallest": (504, 403),
+        "helvetica standard": (504, 389),
+        "helvetica largest": (503, 377),
+        "times smallest": (504, 428),
+        "times standard": (504, 422),
+        "times largest": (503, 409),
     ],
 ]
 
