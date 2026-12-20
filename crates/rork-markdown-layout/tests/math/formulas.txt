@@ -281,3 +281,8 @@ $\Ա + x$
 $a_1 + a_2 + \dots + a_n$
 $x_1, x_2, \dots, x_n$
 $x_1 \le \dots \le x_n$
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$
+$$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j)$$
+$x_{\begin{subarray}{l} i \in A \\ jj \in B \end{subarray}}$
+$\substack{y \\ g}$
+$\substack{\frac{a}{b} \\ \sum x}$

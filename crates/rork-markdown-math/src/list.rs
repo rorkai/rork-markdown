@@ -256,8 +256,8 @@ pub struct Alignment {
     pub kind: AlignmentKind,
     /// The style of the cells.
     pub style: Style,
-    /// The columns that an `array` declares. It is empty for the other environments, whose
-    /// columns follow from their kind.
+    /// The columns that an `array` declares, or the one column of a `subarray`. It is empty for
+    /// the other environments, whose columns follow from their kind.
     pub columns: Vec<Column>,
     /// The vertical rules after the last column that an `array` declares, in order.
     pub rules_after_columns: Vec<Rule>,
@@ -303,6 +303,10 @@ pub enum AlignmentKind {
     /// Centered columns of cells in script style, closer together than a matrix's, as in
     /// `smallmatrix`.
     SmallMatrix,
+    /// One column of cells in script style, centered or aligned to the left, whose rows sit as far
+    /// apart as the two parts of `\atop` in script style, as in amsmath's `subarray` and
+    /// `\substack`.
+    Subarray,
     /// The columns that an `array` declares.
     Array,
     /// Two columns aligned to the left with a quad after the first column, as in amsmath's
