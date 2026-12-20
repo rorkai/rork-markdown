@@ -15,33 +15,27 @@ extension FormulaAccessibility {
 
         /// Tells the language of the paragraph that holds a formula.
         ///
-        /// The content of each inline formula, from U+2066 to the U+2069 that closes it, takes no
-        /// part, so TeX does not read as English. Isolates inside a formula nest within it. A
+        /// The paragraph's inline formulas take no part, so TeX does not read as English. A
         /// paragraph in a language without words here, or in a language that cannot be told,
         /// gives English.
         ///
-        /// - Parameter text: The paragraph's rendered text.
-        package init(of text: String) {
-            var prose = String.UnicodeScalarView()
-            var depth = 0
-            for scalar in text.unicodeScalars {
-                switch scalar {
-                case "\u{2066}":
-                    depth += 1
-                case "\u{2067}" where depth > 0, "\u{2068}" where depth > 0:
-                    depth += 1
-                case "\u{2069}" where depth > 0:
-                    depth -= 1
-                    if depth == 0 {
-                        prose.append(" ")
-                    }
-                case _ where depth == 0:
-                    prose.append(scalar)
-                default:
-                    break
-                }
+        /// - Parameters:
+        ///   - text: The paragraph's rendered text.
+        ///   - formulas: The paragraph's formulas, whose ranges the text leaves out.
+        package init(of text: String, formulas: [CoreFontState.Formula]) {
+            let utf8 = Array(text.utf8)
+            var prose: [UInt8] = []
+            var position = 0
+            for formula in formulas {
+                let range = formula.range.clamped(to: position..<utf8.count)
+                prose += utf8[position..<range.lowerBound]
+                prose.append(UInt8(ascii: " "))
+                position = range.upperBound
             }
-            let language = NLLanguageRecognizer.dominantLanguage(for: String(prose))
+            prose += utf8[position...]
+            let language = NLLanguageRecognizer.dominantLanguage(
+                for: String(decoding: prose, as: UTF8.self)
+            )
             self = language.flatMap { Self(rawValue: $0.rawValue) } ?? .english
         }
     }
@@ -75,7 +69,12 @@ extension FormulaAccessibility.Language {
             isAccentBelow = false
             switch token {
             case .symbol(let character):
-                words.append(name(of: character))
+                let spoken = name(of: character)
+                if let first = spoken.unicodeScalars.first, Self.isMark(first), !words.isEmpty {
+                    words[words.count - 1] += spoken
+                } else {
+                    words.append(spoken)
+                }
             case .number(let digits):
                 words.append(numberName(digits))
             case .name(let name):
@@ -185,13 +184,23 @@ extension FormulaAccessibility.Language {
         return (styles + [name(of: base)]).joined(separator: " ")
     }
 
-    /// Returns a number, with the words for the style of its digits first when they come from a
-    /// mathematical alphabet, as `\mathbb{1}` reads as "double struck 1".
+    /// Returns a number, with the words for the style of its digits before each run of digits
+    /// from a mathematical alphabet, as `\mathbb{1}` reads as "double struck 1".
+    ///
+    /// A character that is not a digit, such as a decimal point, joins the run beside it.
     private func numberName(_ digits: String) -> String {
-        guard let first = digits.unicodeScalars.first, let styles = styleWords(of: first) else {
-            return digits
+        var runs: [(styles: [String]?, text: String)] = []
+        for scalar in digits.unicodeScalars {
+            let styles = styleWords(of: scalar) ?? (scalar.properties.numericType == nil ? nil : [])
+            let plain = String(scalar).decomposedStringWithCompatibilityMapping
+            if let last = runs.last, styles == nil || last.styles == nil || styles == last.styles {
+                runs[runs.count - 1] = (last.styles ?? styles, last.text + plain)
+            } else {
+                runs.append((styles, plain))
+            }
         }
-        return (styles + [digits.decomposedStringWithCompatibilityMapping]).joined(separator: " ")
+        return runs.map { (($0.styles ?? []) + [$0.text]).joined(separator: " ") }
+            .joined(separator: " ")
     }
 
     /// Returns the words for the style of a character of a mathematical alphabet, such as
@@ -199,23 +208,24 @@ extension FormulaAccessibility.Language {
     ///
     /// The style comes from the character's Unicode name, which names it for the characters of
     /// the Mathematical Alphanumeric Symbols and the letters of Letterlike Symbols, such as
-    /// "DOUBLE-STRUCK CAPITAL R". A letter that is only italic reads without "italic", because
-    /// math letters are italic already, and Russian leaves out the styles that MathCAT does not
-    /// name.
+    /// "DOUBLE-STRUCK CAPITAL R". Math letters are italic already, so English says "italic" for a
+    /// letter only beside another style, as in "bold italic a", and Russian never says it for a
+    /// letter. Russian leaves out the other styles that MathCAT does not name.
     private func styleWords(of scalar: Unicode.Scalar) -> [String]? {
         guard let unicodeName = scalar.properties.name,
             unicodeName.hasPrefix("MATHEMATICAL ") || (0x2100...0x214F).contains(scalar.value)
         else {
             return nil
         }
+        let isEnglish = self == .english
         let styleNames = unicodeName.split(separator: " ").filter { style(named: $0) != nil }
         guard !styleNames.isEmpty else {
             return nil
         }
-        guard styleNames != ["ITALIC"] else {
-            return []
-        }
-        return styleNames.compactMap(style(named:)).filter { !$0.isEmpty }
+        let saysItalic = !scalar.properties.isAlphabetic || (isEnglish && styleNames != ["ITALIC"])
+        return styleNames.filter { saysItalic || $0 != "ITALIC" }
+            .compactMap(style(named:))
+            .filter { !$0.isEmpty }
     }
 
     /// Returns the words for a style that a word of a Unicode name gives, which are empty for a
@@ -224,13 +234,22 @@ extension FormulaAccessibility.Language {
         let isEnglish = self == .english
         return switch word {
         case "BOLD": isEnglish ? "bold" : "жирная"
-        case "ITALIC": isEnglish ? "italic" : ""
+        case "ITALIC": isEnglish ? "italic" : "курсивная"
         case "SCRIPT": isEnglish ? "script" : "рукописная"
         case "FRAKTUR", "BLACK-LETTER": isEnglish ? "fraktur" : "фрактурная"
         case "DOUBLE-STRUCK": isEnglish ? "double struck" : "двойная"
         case "SANS-SERIF": isEnglish ? "sans serif" : ""
         case "MONOSPACE": isEnglish ? "monospace" : ""
         default: nil
+        }
+    }
+
+    /// Returns whether a character is a combining mark, which reads with the word before it when
+    /// it has no name of its own, so it stays on its base.
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: true
+        default: false
         }
     }
 

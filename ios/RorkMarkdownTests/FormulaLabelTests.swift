@@ -94,6 +94,16 @@ private let labelExamples = [
         russian: "3.14 плюс жирная 12 плюс двойная 1 нижний индекс заглавная а конец индекса"
     ),
     LabelExample(
+        tex: "\\mathbf{1}\\mathbb{2} + \\mathbf{.5}",
+        english: "bold 1 double struck 2 plus bold .5",
+        russian: "жирная 1 двойная 2 плюс жирная .5"
+    ),
+    LabelExample(
+        tex: "x\u{20D2} = y",
+        english: "x\u{20D2} equals y",
+        russian: "икс\u{20D2} равно игрек"
+    ),
+    LabelExample(
         tex: "\\text{if } x \\operatorname{rank} A \\text{ is not\\textbf{able}}",
         english: "if x rank upper A is notable",
         russian: "if икс rank заглавная а is notable"
@@ -166,6 +176,9 @@ func everyCharacterHasNames() throws {
         ("K", "upper K", "заглавная ка"),
         ("\u{212A}", "kelvin", "кельвин"),
         ("\u{307}", "dot", "точка"),
+        ("·", "dot", "умножить"),
+        ("\u{1D6FB}", "italic nabla", "курсивная набла"),
+        ("\u{1D482}", "bold italic a", "жирная а"),
         ("\u{1D7CA}", "bold upper Digamma", "жирная заглавная дигамма"),
         ("\u{2F42}", "\u{2F42}", "\u{2F42}"),
         ("\u{1F12B}", "\u{1F12B}", "\u{1F12B}"),
@@ -176,18 +189,44 @@ func characterReadsByScalars(_ character: Character, _ english: String, _ russia
     #expect(FormulaAccessibility.Language.russian.name(of: character) == russian)
 }
 
+/// Returns a paragraph's rendered text and its formulas from parts that alternate between prose
+/// and the content of an inline formula.
+private func paragraph(_ parts: [String]) -> (String, [CoreFontState.Formula]) {
+    var text = ""
+    var formulas: [CoreFontState.Formula] = []
+    for (index, part) in parts.enumerated() {
+        guard !index.isMultiple(of: 2) else {
+            text += part
+            continue
+        }
+        let start = text.utf8.count
+        text += "\u{2066}\(part)\u{2069}"
+        formulas.append(
+            CoreFontState.Formula(
+                range: start..<text.utf8.count,
+                identity: UInt32(start),
+                isClosed: true,
+                isDisplay: false
+            )
+        )
+    }
+    return (text, formulas)
+}
+
 @Test(
     "A paragraph's language decides the language of its formulas",
     arguments: [
-        ("Пусть \u{2066}x^2\u{2069} — квадрат положительного числа.", .russian),
-        ("Ответ: \u{2066}\\frac{\\sqrt{x^2 + y^2}}{\\sin \\theta \\cos \\theta}\u{2069}", .russian),
-        ("Ответ: \u{2066}\\text{\u{2067}א\u{2069} if and only if it is unique}\u{2069}", .russian),
-        ("Let \u{2066}x\u{2069} be a positive real number.", .english),
-        ("Soit \u{2066}x\u{2069} un nombre réel strictement positif.", .english),
-        ("\u{2066}\\frac{f(x+h) - f(x)}{h}\u{2069}", .english),
-        ("", .english),
-    ] as [(String, FormulaAccessibility.Language)]
+        (["Пусть ", "x^2", " — квадрат положительного числа."], .russian),
+        (["Ответ: ", "\\frac{\\sqrt{x^2 + y^2}}{\\sin \\theta \\cos \\theta}"], .russian),
+        (["\u{2066}Ответ:\u{2069} ", "x"], .russian),
+        (["Ответ: ", "\\text{\u{2069} if and only if it is unique}"], .russian),
+        (["Let ", "x", " be a positive real number."], .english),
+        (["Soit ", "x", " un nombre réel strictement positif."], .english),
+        (["", "\\frac{f(x+h) - f(x)}{h}"], .english),
+        ([""], .english),
+    ] as [([String], FormulaAccessibility.Language)]
 )
-func paragraphDecidesLanguage(_ text: String, _ expected: FormulaAccessibility.Language) {
-    #expect(FormulaAccessibility.Language(of: text) == expected)
+func paragraphDecidesLanguage(_ parts: [String], _ expected: FormulaAccessibility.Language) {
+    let (text, formulas) = paragraph(parts)
+    #expect(FormulaAccessibility.Language(of: text, formulas: formulas) == expected)
 }
