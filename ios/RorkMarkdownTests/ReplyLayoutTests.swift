@@ -1223,6 +1223,106 @@ func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
     #expect(first.top <= reply.anchor + 0.5)
 }
 
+@MainActor
+@Test("Blocks below a block without units move when a style change grows its padding")
+func blocksBelowMoveWhenAStyleGrowsThePaddingOfABlockWithoutUnits() throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.bottom += 300
+    let code = TestBlock.code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
+    let rows = TestList(items: (0..<90).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let codeHeight = unlaidOut(TestDocument([code]), jobs: HeldJobs()).height
+    let document = TestDocument([code, .paragraph([.text("B")]), .list(rows)])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: (codeHeight + 4)..<(codeHeight + 204))
+    reply.didDraw()
+    let paragraph = try #require(reply.allUnits().first { $0.layout.text == "B" })
+    let distance = paragraph.top - reply.anchor
+    reply.setStyle(padded)
+    let whole = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
+    let card = try #require(reply.codeBlocks(in: whole).first)
+    let moved = try #require(reply.allUnits().first { $0.id == paragraph.id })
+
+    #expect(card.frame.maxY < moved.top)
+    #expect(abs(moved.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("A view that keeps text in place shows the earlier layout until the host resizes it")
+func viewShowsTheEarlierLayoutUntilTheHostResizesIt() async throws {
+    let jobs = HeldJobs()
+    let reply = unlaidOut(paragraphAboveItems(), jobs: jobs)
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: 1_500..<2_300)
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.stripWaitLimit = .infinity
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    resize()
+    scrollView.contentOffset.y = 1_500
+    resize()
+    let item = try #require(reply.allUnits().first { $0.top >= scrollView.contentOffset.y })
+    let place = item.top - scrollView.contentOffset.y
+    let shown = layerFrames(of: surface)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    surface.layoutIfNeeded()
+    let held = layerFrames(of: surface)
+    resize()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(held == shown)
+    #expect(abs(after.top - scrollView.contentOffset.y - place) < 0.5)
+}
+
+private final class DraggedScrollView: UIScrollView {
+    override var isTracking: Bool { true }
+}
+
+@MainActor
+@Test("A view at the end of a scroll view that the reader drags lays out only its visible area")
+func viewAtTheEndOfADraggedScrollViewLaysOutItsVisibleArea() throws {
+    let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let items = TestList(items: (0..<50).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
+    let top = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs()).height + 10
+    let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: top..<(top + 1))
+    let window = try makeWindow()
+    let scrollView = DraggedScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let size = CGSize(width: window.bounds.width, height: reply.height)
+    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: size))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    scrollView.contentSize = size
+    scrollView.contentOffset.y = size.height - window.bounds.height
+    surface.layoutIfNeeded()
+    let visible = scrollView.contentOffset.y..<(scrollView.contentOffset.y + window.bounds.height)
+    let laidOut = reply.allUnits().filter { $0.layout.text.contains("Item") }
+
+    #expect(!laidOut.isEmpty)
+    #expect(laidOut.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor
@@ -1514,4 +1614,16 @@ private func countLines(of text: String) -> TextCounts {
         followsText = holdsText
     }
     return counts
+}
+
+/// Returns the frames of every layer below a view, in the view's coordinates, from the top.
+@MainActor
+private func layerFrames(of view: UIView) -> [CGRect] {
+    var frames: [CGRect] = []
+    var layers = view.layer.sublayers ?? []
+    while let layer = layers.popLast() {
+        frames.append(layer.convert(layer.bounds, to: view.layer))
+        layers += layer.sublayers ?? []
+    }
+    return frames.sorted { ($0.minY, $0.minX, $0.height) < ($1.minY, $1.minX, $1.height) }
 }

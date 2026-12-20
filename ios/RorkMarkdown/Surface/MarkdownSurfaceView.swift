@@ -50,6 +50,10 @@ package import UIKit
 /// its height, strips, tiles, code cards, backgrounds and selection. The wait ends early after
 /// ``stripWaitLimit``, and when a scroll shows a part of the view that its layers did not draw.
 /// Tiles then draw the visible units whose strips are not ready.
+///
+/// A view that keeps the visible text in place also keeps showing the layout before a change,
+/// with strips or tiles, until the host gives it the reply's new height. It then scrolls and
+/// shows the new layout in one layout pass. That wait ends under the same rules.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The reply that the view draws.
@@ -64,6 +68,7 @@ package final class MarkdownSurfaceView: UIView {
                 self?.replyDidChange(anchorShift: shift)
             }
             cancelStripWait()
+            endHostResizeWait()
             removeAllLayers()
             forgetCodeBlocks()
             pendingScroll = .none
@@ -98,9 +103,11 @@ package final class MarkdownSurfaceView: UIView {
     /// If the scroll view showed the end of its content before the change, it scrolls to the new
     /// end, unless the reader touches the scroll view first or holds a selection in one of its
     /// Markdown views. Otherwise it scrolls by the distance that the change moved the text at the
-    /// top of the visible area. It scrolls in the layout pass that gives
-    /// the view the reply's new height, so the text stays where it is in every frame. Turn this on
-    /// when the host sizes the view to its intrinsic height, as SwiftUI does.
+    /// top of the visible area. It scrolls in the layout pass that gives the view the reply's new
+    /// height, and it keeps showing the layout from before the change until then, so the text
+    /// stays where it is in every frame. If the host takes longer than ``stripWaitLimit``, the
+    /// view shows the new layout before it scrolls. Turn this on when the host sizes the view to
+    /// its intrinsic height, as SwiftUI does.
     package var keepsVisibleContentInPlace = false
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
@@ -176,9 +183,29 @@ package final class MarkdownSurfaceView: UIView {
     /// That happens when a wait for strips ends, and when ``onAnchorShift`` receives the distance
     /// of a change that needs no wait, because the host scrolls by that distance at once. Until
     /// that pass, a change of the reply or of the colors starts no wait. The height and the
-    /// scroll that the view reported then stay, and the reader sees an earlier layout no longer
-    /// than ``stripWaitLimit`` after the change that started a wait.
+    /// scroll that the view reported then stay. A pass that waits for the host to give the view
+    /// that height keeps this `true`, so no wait for strips starts until the host does. The
+    /// reader therefore sees an earlier layout no longer than ``stripWaitLimit`` after the change
+    /// that started a wait, and no longer than that again while the view waits for the host.
     private var showsLatestLayoutInNextPass = false
+
+    /// When the view started to keep showing the layout that its layers show until the host gives
+    /// it the reply's latest height, or `nil` while it does not wait for the host.
+    ///
+    /// The view then scrolls as ``keepsVisibleContentInPlace`` describes and shows the latest
+    /// layout in the same layout pass, so no frame shows that layout at the offset from before the
+    /// scroll.
+    private var hostResizeWaitStart: CFTimeInterval?
+
+    /// Asks for a layout pass at ``stripWaitLimit`` after the start of a wait for the host, which
+    /// then shows the reply's latest layout.
+    private var hostResizeWaitTimer: Timer?
+
+    /// Whether the next layout pass shows the reply's latest layout even if the host has not given
+    /// the view its new height.
+    ///
+    /// A copy and a selection gesture set it, so that they find the text on screen.
+    private var showsLatestLayoutBeforeHostResize = false
 
     /// Ends a wait for strips at ``stripWaitLimit`` unless the strips end it first.
     private var stripWaitTimer: Timer?
@@ -519,6 +546,7 @@ package final class MarkdownSurfaceView: UIView {
         super.didMoveToWindow()
         if window == nil {
             endStripWait(.other)
+            endHostResizeWait()
             removeStrips()
         }
         observeScrollView()
@@ -531,7 +559,8 @@ package final class MarkdownSurfaceView: UIView {
     /// While the view waits for the strips of the reply's latest layout, it keeps every layer
     /// where it is and only draws the tiles that a scroll brings on screen. A pass that ends the
     /// wait also makes the scroll that ``performPendingScroll()`` makes before a pass without
-    /// one.
+    /// one. The view keeps its layers the same way while the scroll waits for the host to give
+    /// the view its new height, as ``waitsForHostResize()`` describes.
     package override func layoutSubviews() {
         super.layoutSubviews()
         isUpdatingLayers = true
@@ -548,14 +577,21 @@ package final class MarkdownSurfaceView: UIView {
         if stripWaitStart != nil {
             drawTilesComingOnScreen()
         } else {
-            showsLatestLayoutInNextPass = false
             reply?.releaseHeight(for: self)
             if waitedForStrips {
                 performPendingScroll()
             }
             showLatestLayout()
-            updateTiles()
-            showLatestLayout()
+            if waitsForHostResize() {
+                showsLatestLayoutInNextPass = true
+                drawTilesComingOnScreen()
+            } else {
+                showsLatestLayoutInNextPass = false
+                showsLatestLayoutBeforeHostResize = false
+                endHostResizeWait()
+                updateTiles()
+                showLatestLayout()
+            }
         }
         if let reply, window != nil, reply.waitsForFirstScreen {
             prepareCodeViews(for: reply)
@@ -569,9 +605,11 @@ package final class MarkdownSurfaceView: UIView {
     /// view has the reply's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
-    /// scrolling earlier would move the visible text for a frame. If the reader scrolled since
-    /// the change, the scroll starts where the reader left the offset, which the observer of the
-    /// offset records. An offset that UIKit clamps after the content shrinks does not count.
+    /// scrolling earlier would move the visible text for a frame. The view keeps showing the
+    /// layout from before the change meanwhile, as ``waitsForHostResize()`` describes. If the
+    /// reader scrolled since the change, the scroll starts where the reader left the offset,
+    /// which the observer of the offset records. An offset that UIKit clamps after the content
+    /// shrinks does not count.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale else {
@@ -632,6 +670,24 @@ package final class MarkdownSurfaceView: UIView {
         return max(-scrollView.adjustedContentInset.top, target)
     }
 
+    /// Returns the content offset from which a change to the reply makes the view scroll to the
+    /// end of the scroll view, or `nil` if the change makes it scroll by the distance that the
+    /// visible text moved.
+    ///
+    /// The view scrolls to the end while the scroll view shows the end of its content. It keeps
+    /// the scroll to the end that an earlier change picked while that scroll waits and the offset
+    /// stays where it was.
+    private func scrollToEndStart() -> CGFloat? {
+        guard let scrollView else {
+            return nil
+        }
+        let offset = scrollView.contentOffset.y
+        if case .toEnd(let start) = pendingScroll, abs(offset - start) < 1 {
+            return start
+        }
+        return showsEndOfScrollView ? offset : nil
+    }
+
     /// Whether the enclosing scroll view shows the end of its content.
     private var showsEndOfScrollView: Bool {
         guard let scrollView else {
@@ -663,10 +719,11 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns the link that the reader sees at a point of the view.
     ///
     /// While the strips show an earlier layout than the reply's latest one, a link of the latest
-    /// layout counts only if a shown strip draws the link's unit where the latest layout places
-    /// it. That holds from the change until the layout pass that shows the latest layout, also
-    /// after the wait for its strips ended, so that a tap never opens a link that has not
-    /// appeared yet.
+    /// layout counts only if a shown strip or tile draws the link's unit where the latest layout
+    /// places it. That holds from the change until the layout pass that shows the latest layout,
+    /// also after the wait for its strips ended, so that a tap never opens a link that has not
+    /// appeared yet. It holds the same way while the view waits for the host to give it the
+    /// reply's latest height.
     ///
     /// - Parameter point: The point in the view's coordinates.
     /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
@@ -674,12 +731,15 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply else {
             return nil
         }
-        guard drawsWithStrips, let presentation, presentation.revision != reply.revision else {
+        guard drawsWithStrips || hostResizeWaitStart != nil, let presentation,
+            presentation.revision != reply.revision
+        else {
             return reply.link(at: point)
         }
-        let pixel = 1 / max(1, traitCollection.displayScale)
+        let scale = max(1, traitCollection.displayScale)
+        let pixel = 1 / scale
         return reply.link(at: point) { unit in
-            self.stripLayers.values.contains { strip in
+            let isInStrip = self.stripLayers.values.contains { strip in
                 guard !strip.isHidden, strip.frame.contains(point),
                     let units = strip.signature?.units
                 else {
@@ -689,6 +749,20 @@ package final class MarkdownSurfaceView: UIView {
                     shown.serial == unit.serial && abs(strip.top + shown.top - unit.top) <= pixel
                 }
             }
+            return isInStrip || self.tileShows(unit, of: reply, scale: scale)
+        }
+    }
+
+    /// Returns whether a tile draws a line of a unit where the reply's latest layout places it.
+    private func tileShows(_ unit: PlacedUnit, of reply: ReplyLayout, scale: CGFloat) -> Bool {
+        let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
+        return tiles.contains { key, tile in
+            guard key.serial == unit.serial, unit.lineRuns.indices.contains(key.run) else {
+                return false
+            }
+            let lines = unit.lineRuns[key.run]
+            let top = Self.round(unitTop + unit.layout.top(ofLines: lines), scale: scale)
+            return abs(layer.convert(tile.frame, from: tile.superlayer).minY - top) <= 1 / scale
         }
     }
 
@@ -707,20 +781,14 @@ package final class MarkdownSurfaceView: UIView {
         setNeedsLayout()
         selectionDidMove()
         if keepsVisibleContentInPlace, let scrollView {
-            let offset = scrollView.contentOffset.y
-            switch pendingScroll {
-            case .toEnd(let from) where abs(offset - from) < 1:
-                break
-            case _ where showsEndOfScrollView:
-                pendingScroll = .toEnd(from: offset)
-            case .by(let scroll, let distance):
+            if let start = scrollToEndStart() {
+                pendingScroll = .toEnd(from: start)
+            } else if case .by(let scroll, let distance) = pendingScroll {
                 pendingScroll = .by(scroll, distance: distance + anchorShift)
-            case .none, .toEnd:
-                if anchorShift != 0 {
-                    pendingScroll = .by(SharedScroll.current(in: scrollView), distance: anchorShift)
-                } else {
-                    pendingScroll = .none
-                }
+            } else if anchorShift != 0 {
+                pendingScroll = .by(SharedScroll.current(in: scrollView), distance: anchorShift)
+            } else {
+                pendingScroll = .none
             }
         }
         anchorShiftDuringWait += anchorShift
@@ -746,11 +814,13 @@ package final class MarkdownSurfaceView: UIView {
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
-    /// the scroll that it waits for, and the anchor moves to the top of that part. If the view
-    /// draws with strips and has not chosen yet to show the latest layout, the reply reports the
-    /// height of the shown layout meanwhile, so that a host resizes only once the view has chosen
-    /// to show the new layout or to wait for its strips. A view that draws only tiles never
-    /// waits, so its reply reports each new height at once.
+    /// the scroll that it waits for, and the anchor moves to the top of that part. The part moves
+    /// with the text at its top only if a change makes the view scroll by the distance that the
+    /// text moved. If a change makes it scroll to the end of the scroll view instead, the part
+    /// stays where it is. If the view draws with strips and has not chosen yet to show the latest
+    /// layout, the reply reports the height of the shown layout meanwhile, so that a host resizes
+    /// only once the view has chosen to show the new layout or to wait for its strips. A view
+    /// that draws only tiles never waits for strips, so its reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -765,10 +835,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         reply.anchor = shown.minY
         reply.anchorOwner = self
-        reply.ensureLayout(
-            in: heights,
-            followsAnchor: onAnchorShift != nil || (keepsVisibleContentInPlace && scrollView != nil)
-        )
+        let scrollsByShift =
+            keepsVisibleContentInPlace && scrollView != nil && scrollToEndStart() == nil
+        reply.ensureLayout(in: heights, followsAnchor: onAnchorShift != nil || scrollsByShift)
     }
 
     /// Why a view stops waiting for the strips of the reply's latest layout.
@@ -1131,6 +1200,70 @@ package final class MarkdownSurfaceView: UIView {
         showsLatestLayoutInNextPass = false
     }
 
+    /// Returns whether the view keeps showing the layout that its layers show until the host
+    /// gives it the reply's latest height.
+    ///
+    /// The view waits while the scroll that keeps the visible text in place waits for that
+    /// height, as ``performPendingScroll()`` describes, if that scroll moves the visible area by
+    /// half a pixel or more. Showing the latest layout before it would
+    /// show the visible text where the change moved it, until the host resizes the view and the
+    /// scroll moves the text back. The wait ends under the rules of a wait for strips. It ends
+    /// after ``stripWaitLimit``, when a scroll shows a part of the view whose units the shown
+    /// layout did not lay out, and when the reader copies or selects text. A view whose width,
+    /// scale or colors changed does not wait, nor does a view that holds a selection or shows the
+    /// SwiftUI view of a streaming block.
+    private func waitsForHostResize() -> Bool {
+        guard case .by = pendingScroll, !showsLatestLayoutBeforeHostResize, let reply,
+            let presentation, window != nil, presentation.revision != reply.revision,
+            presentation.width == bounds.width, reply.width == bounds.width,
+            presentation.scale == max(1, traitCollection.displayScale),
+            Self.drawsAlike(presentation.traits, traitCollection),
+            selection == nil, !isTrackingTextInteraction, !reply.waitsForFirstScreen,
+            showsDrawnArea(of: presentation),
+            !showsLiveSwiftUIView(
+                latestArea: latestVisibleRect(of: reply),
+                shownArea: visibleRect(),
+                of: reply
+            )
+        else {
+            return false
+        }
+        let scale = max(1, traitCollection.displayScale)
+        guard abs(latestVisibleRect(of: reply).minY - visibleRect().minY) * scale >= 0.5 else {
+            return false
+        }
+        let now = currentTime()
+        guard let start = hostResizeWaitStart else {
+            beginHostResizeWait(at: now)
+            return true
+        }
+        return now - start < stripWaitLimit
+    }
+
+    /// Starts to keep showing the layout that the layers show until the host gives the view the
+    /// reply's latest height, and asks for a layout pass at ``stripWaitLimit``.
+    private func beginHostResizeWait(at start: CFTimeInterval) {
+        hostResizeWaitStart = start
+        guard stripWaitLimit.isFinite else {
+            return
+        }
+        let timer = Timer(timeInterval: stripWaitLimit, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.setNeedsLayout()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hostResizeWaitTimer = timer
+    }
+
+    /// Stops waiting for the host, so that the next layout pass that shows a change starts a new
+    /// wait.
+    private func endHostResizeWait() {
+        hostResizeWaitStart = nil
+        hostResizeWaitTimer?.invalidate()
+        hostResizeWaitTimer = nil
+    }
+
     /// Resolves the colors of the code cards and of the views of renderers with the traits of
     /// the shown layout while the view waits for the strips of new traits.
     private func holdColors() {
@@ -1173,7 +1306,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Draws the tiles that wait for spare time once a scroll brings them on screen, while the
-    /// view waits for strips.
+    /// view waits for strips or for the host.
     private func drawTilesComingOnScreen() {
         let visible = visibleRect()
         for tile in tiles.values where tile.waitsToDraw {
@@ -1186,16 +1319,17 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns the number of visible strips that show other text than the reply's layout in the
     /// view's colors, or no text where the layout has some.
     ///
-    /// While the view waits for the strips of a new layout, the strips show the layout before
-    /// it. The method then counts each visible strip whose text, colors or frame differ from what
-    /// the layout pass that showed that layout left, and returns 1 if a scroll shows a part of
-    /// the view that its layers did not draw. Otherwise it also counts each visible strip past
-    /// the end of the reply. A view that draws its text in tiles returns 0.
+    /// While the view waits for the strips of a new layout or for the host to give it the new
+    /// height, the strips show the layout before it. The method then counts each visible strip
+    /// whose text, colors or frame differ from what the layout pass that showed that layout left,
+    /// and returns 1 if a scroll shows a part of the view that its layers did not draw. Otherwise
+    /// it also counts each visible strip past the end of the reply. A view that draws its text in
+    /// tiles returns 0.
     package func countStaleVisibleStrips() -> Int {
         guard let reply, window != nil, drawsWithStrips, let presentation else {
             return 0
         }
-        if stripWaitStart != nil {
+        if stripWaitStart != nil || hostResizeWaitStart != nil {
             guard showsDrawnArea(of: presentation) else {
                 return 1
             }
@@ -1488,6 +1622,8 @@ package final class MarkdownSurfaceView: UIView {
                 )
             }
             drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
+        } else {
+            drawn = laidOutPart(of: area, around: visible, in: reply)
         }
         var shownStrips: [Int: ShownStrip] = [:]
         if stripsDraw {
@@ -2086,6 +2222,22 @@ package final class MarkdownSurfaceView: UIView {
         Self.isDrawnByStrips(unit, width: bounds.width)
     }
 
+    /// Returns the part of an area around the visible area in which the tiles draw every unit.
+    ///
+    /// The part reaches past the visible area on a side only if the reply has no estimated
+    /// height between the visible area and the area's edge on that side.
+    private func laidOutPart(
+        of area: CGRect,
+        around visible: CGRect,
+        in reply: ReplyLayout
+    ) -> CGRect {
+        let lower = min(max(area.minY, visible.minY), area.maxY)
+        let upper = max(lower, min(area.maxY, visible.maxY))
+        let top = reply.needsLayout(in: area.minY..<lower) ? lower : area.minY
+        let bottom = reply.needsLayout(in: upper..<area.maxY) ? upper : area.maxY
+        return CGRect(x: area.minX, y: top, width: area.width, height: bottom - top)
+    }
+
     /// Returns the part of the reply within half a screen of the visible area.
     private func nearArea(of visible: CGRect, in reply: ReplyLayout) -> CGRect {
         visible.insetBy(dx: 0, dy: -visible.height / 2).intersection(
@@ -2634,6 +2786,7 @@ package final class MarkdownSurfaceView: UIView {
     private func codeBlockDidScroll(_ id: UInt64, to offset: CGFloat) {
         codeOffsets[id] = offset
         endStripWait(.other)
+        endHostResizeWait()
         isUpdatingLayers = true
         updateTiles()
         isUpdatingLayers = false
@@ -2674,12 +2827,17 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Stops waiting for strips and shows the reply's latest layout in a layout pass now.
+    /// Stops waiting for strips or for the host and shows the reply's latest layout in a layout
+    /// pass now.
     ///
     /// A copy and a selection gesture call it first, so that the text they find is the text on
     /// screen from this frame on. Tiles draw the text whose strips are not ready.
     func showLatestLayoutNow() {
         endStripWait(.other)
+        if let reply, presentation?.revision != reply.revision {
+            showsLatestLayoutBeforeHostResize = true
+            setNeedsLayout()
+        }
         layoutIfNeeded()
     }
 
@@ -3280,12 +3438,12 @@ extension MarkdownSurfaceView: SpareTimeWork {
     /// last step gives the reply the height. A turn then pays for at most one of these costs of a
     /// new view, unless a layout pass in it also brings a view on screen up to date.
     ///
-    /// The view takes no step while it waits for strips, so that no view of the layout it shows
-    /// is replaced. It takes none while the views wait for the environment that
+    /// The view takes no step while it waits for strips or for the host, so that no view of the
+    /// layout it shows is replaced. It takes none while the views wait for the environment that
     /// ``setRendererEnvironment(_:)`` set last either, so that no view is measured in the
     /// environment it is about to lose.
     func doNextPiece() {
-        guard stripWaitStart == nil, !hasEnvironmentToShow else {
+        guard stripWaitStart == nil, hostResizeWaitStart == nil, !hasEnvironmentToShow else {
             return
         }
         guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
