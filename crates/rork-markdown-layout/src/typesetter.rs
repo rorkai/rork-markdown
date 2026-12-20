@@ -257,19 +257,23 @@
 //! other end of such a line, so a line that fits that way holds all of that text however many
 //! shorter ends do not fit.
 //!
-//! The tabs and whitespace at the end of a line's content move the pen no further than the width
-//! together, and unlike the whitespace that hangs, they count toward the width of the line. A line
-//! that ends before a tab past the last stop draws no hyphen at a soft hyphen. The layout does all
-//! of this the same way. It differs from TextKit 2 where TextKit 2 measures
-//! a tab by the advance of its glyph, which the layout never does. TextKit 2 lays out a line that
-//! draws a hyphen at a soft hyphen again without tab stops, so that its tabs advance by their
-//! glyphs. It also ends a line before a tab past the last stop whenever the text before that tab
-//! fits the width with every tab at the advance of its glyph, and lets that line run past the
-//! width. The layout keeps the tab stops on the first line and breaks the second where its tabs
-//! fit. On a line that follows a line separator and whose box starts past the left edge of the
-//! width, TextKit 2 also keeps a tab that no stop lies past, at a place that observations on macOS
-//! 27.0.1 (2026-12-18) do not explain. The layout ends the line before that tab, as TextKit 2 does
-//! on the first line of a paragraph.
+//! Unlike the whitespace that hangs, the tabs and whitespace at the end of a line's content count
+//! toward the width of the line, but only as far as the end of the line's box. On a left-to-right
+//! line, such a tab or whitespace that no other content follows in visual order still moves the pen
+//! on past the box, as far as a finite width of the paragraph, so that a tab reaches its stop
+//! there, as TextKit 2 selects it. Where rule L2 of UAX #9 puts other content after it, it moves
+//! the pen no further than the end of the box, so that content stays where it is. On a line that
+//! holds a formula, all of them do. A line that ends before a tab past the last stop draws no
+//! hyphen at a soft hyphen. The layout does all of this the same way. It differs from TextKit 2
+//! where TextKit 2 measures a tab by the advance of its glyph, which the layout never does.
+//! TextKit 2 lays out a line that draws a hyphen at a soft hyphen again without tab stops, so that
+//! its tabs advance by their glyphs. It also ends a line before a tab past the last stop whenever
+//! the text before that tab fits the width with every tab at the advance of its glyph, and lets
+//! that line run past the width. The layout keeps the tab stops on the first line and breaks the
+//! second where its tabs fit. On a line that follows a line separator and whose box starts past the
+//! left edge of the width, TextKit 2 also keeps a tab that no stop lies past, at a place that
+//! observations on macOS 27.0.1 (2026-12-18) do not explain. The layout ends the line before that
+//! tab, as TextKit 2 does on the first line of a paragraph.
 //!
 //! An inline formula, which [`InlineFormula`] describes, is a left-to-right isolate. The analysis
 //! keeps its U+2066 and U+2069 and reads every character between them as a neutral one, so the
@@ -649,6 +653,8 @@ pub struct Typesetter {
     separators: Vec<Range<u32>>,
     segments: Vec<Segment>,
     order: Vec<usize>,
+    after_content: Vec<bool>,
+    visual_clusters: Vec<usize>,
     clusters: Vec<(u32, usize)>,
     staged_runs: Vec<StagedRun>,
     staged_glyphs: Vec<StagedGlyph>,
@@ -4056,10 +4062,10 @@ impl Typesetter {
         };
         let direction = self.direction_at(range.start);
         let paragraph_level = u8::from(direction == WritingDirection::RightToLeft);
-        self.place_tabs(text, fonts, range.clone(), content_end, frame.width)?;
         self.find_separators(text, range.clone(), content_end, hyphenated);
         self.build_segments(paragraph_level, content_end);
         self.reorder();
+        self.place_tabs(text, fonts, range.clone(), (content_end, hyphenated), frame)?;
         self.fill_utf16(text, range.clone());
 
         let alignment = if line_height == LineHeight::AfterEmptyParagraph {
@@ -4154,17 +4160,25 @@ impl Typesetter {
     /// tabs take the stops that the check found whichever glyphs it read. A tab past the last tab stop or past [`Self::most_placed_tabs`],
     /// which only a line that cannot end before it holds, advances by nothing.
     ///
-    /// The tabs and whitespace at the end of the line's content, when they hold a tab, move the pen
-    /// no further than `width` together, as in TextKit 2, which tabs that hang, tabs that start a
-    /// line and the last tab of a right-to-left line can need. They stay in [`Self::suffix`] for
-    /// staging.
+    /// The tabs and whitespace at the end of the line's content, when they hold a tab, count toward
+    /// the width of the line only as far as the end of `frame`, as in TextKit 2, which tabs that
+    /// hang, tabs that start a line and the last tab of a right-to-left line can need. On a
+    /// left-to-right line, such a tab or whitespace that no other content follows in visual order
+    /// still moves the pen on past `frame`, as far as a finite width of the paragraph, so a tab
+    /// still reaches its stop and whitespace that hangs after it starts there, as TextKit 2 selects
+    /// them. Where rule L2 of UAX #9 puts other content after it, it moves the pen no further than
+    /// the end of `frame`, so that content stays where it is. A hyphen that the line draws at its
+    /// end, as `hyphenated` tells, is such content. On a line that holds a formula, none of them
+    /// moves the pen past `frame`, because the box of a formula can move the line's start, and the
+    /// stops do not move with it. The next tab in the text that no content follows takes back what
+    /// it lost, so that tab still reaches its stop. They stay in [`Self::suffix`] for staging.
     fn place_tabs(
         &mut self,
         text: &str,
         fonts: &[FontInstance],
         range: Range<u32>,
-        content_end: u32,
-        width: f64,
+        (content_end, hyphenated): (u32, bool),
+        frame: Frame,
     ) -> Result<(), Error> {
         self.tab_advances.clear();
         self.suffix.range = content_end..content_end;
@@ -4227,7 +4241,22 @@ impl Typesetter {
             }
         }
         self.tab_widths = widths;
-        let mut clusters = std::mem::take(&mut self.suffix.clusters);
+        let width = frame.width + self.indents.past_box(frame);
+        self.find_after_content(suffix);
+        self.fill_suffix(
+            suffix..content_end,
+            (before_suffix, frame.width, width),
+            !right_to_left && !hyphenated && !self.formulas.any_in(&range),
+        );
+        Ok(())
+    }
+
+    /// Puts in [`Self::suffix`] the tabs and whitespace in `range` at the end of the line's
+    /// content, with the advances of the line's glyphs and of [`Self::tab_advances`], as
+    /// [`Suffix::new`] takes them with `bounds`. They can move the pen past the line's box only
+    /// when `past_box` tells so.
+    fn fill_suffix(&mut self, range: Range<u32>, bounds: (f64, f64, f64), past_box: bool) {
+        let mut clusters = mem::take(&mut self.suffix.clusters);
         clusters.clear();
         for portion in &self.portions {
             let glyphs = if portion.reshaped {
@@ -4238,34 +4267,81 @@ impl Typesetter {
             clusters.extend(
                 glyphs
                     .iter()
-                    .filter(|glyph| (suffix..content_end).contains(&glyph.cluster))
-                    .map(|glyph| (glyph.cluster, glyph.x_advance)),
+                    .filter(|glyph| range.contains(&glyph.cluster))
+                    .map(|glyph| SuffixCluster::new(glyph.cluster, glyph.x_advance)),
             );
         }
         clusters.extend(
             self.tab_advances
                 .iter()
-                .filter(|&&(tab, _)| tab >= suffix)
-                .map(|&(tab, advance)| (tab, advance)),
+                .filter(|&&(tab, _)| range.contains(&tab))
+                .map(|&(tab, advance)| SuffixCluster::new(tab, advance)),
         );
-        clusters.sort_by_key(|&(cluster, _)| cluster);
-        clusters.dedup_by(|(cluster, advance), (kept, total)| {
-            let same = cluster == kept;
+        clusters.sort_by_key(|cluster| cluster.start);
+        clusters.dedup_by(|cluster, previous| {
+            let same = cluster.start == previous.start;
             if same {
-                *total += *advance;
+                previous.moves += cluster.moves;
+                previous.backward += cluster.backward;
             }
             same
         });
-        let mut room = (width - before_suffix).max(0.0);
-        for (_, advance) in &mut clusters {
-            *advance = advance.min(room);
-            room -= *advance;
+        let mut visual = mem::take(&mut self.visual_clusters);
+        visual.clear();
+        for &index in &self.order {
+            let segment = &self.segments[index];
+            let first = clusters.partition_point(|cluster| cluster.start < segment.range.start);
+            let end = clusters.partition_point(|cluster| cluster.start < segment.range.end);
+            if is_right_to_left(segment.level) {
+                visual.extend((first..end).rev());
+            } else {
+                visual.extend(first..end);
+            }
         }
-        self.suffix = Suffix {
-            range: suffix..content_end,
-            clusters,
-        };
-        Ok(())
+        let mut tabs = mem::take(&mut self.tab_advances);
+        self.suffix = Suffix::new(range, (clusters, &visual), bounds, &mut tabs, |at| {
+            past_box && (self.at_paragraph_level(at) || self.follows_content(at))
+        });
+        self.tab_advances = tabs;
+        self.visual_clusters = visual;
+    }
+
+    /// Records in [`Self::after_content`] whether each segment of the line comes after the rest of
+    /// the line's content, which ends before `suffix`, in the visual order of [`Self::order`], so
+    /// that no other content follows it.
+    fn find_after_content(&mut self, suffix: u32) {
+        self.after_content.clear();
+        self.after_content.resize(self.segments.len(), false);
+        let mut content_after = false;
+        for &index in self.order.iter().rev() {
+            let segment = &self.segments[index];
+            let holds_content = !segment.trailing && segment.range.start < suffix;
+            let reversed = is_right_to_left(segment.level);
+            self.after_content[index] = !(content_after || (reversed && holds_content));
+            content_after |= holds_content;
+        }
+    }
+
+    /// Returns whether the character at `offset` comes after the rest of the line's content in
+    /// visual order, as [`Self::find_after_content`] found it for the segment that holds it.
+    fn follows_content(&self, offset: u32) -> bool {
+        let segment = self
+            .segments
+            .partition_point(|segment| segment.range.end <= offset);
+        self.after_content.get(segment).copied().unwrap_or(false)
+    }
+
+    /// Returns whether the character at `offset` of a left-to-right line takes the paragraph's
+    /// level, because the analysis resolved it so or rule L1 gives it that level, as
+    /// [`Self::find_separators`] found it. Among the tabs and whitespace at the end of the line's
+    /// content, such a character comes after the rest of the content in visual order, which
+    /// [`Self::follows_content`] finds for the others.
+    fn at_paragraph_level(&self, offset: u32) -> bool {
+        let separator = self.separators[self
+            .separators
+            .partition_point(|separator| separator.end <= offset)..]
+            .first();
+        separator.is_some_and(|separator| separator.start <= offset) || self.level_at(offset) == 0
     }
 
     /// Draws the soft hyphen before `end`, where the line ends, as a hyphen, putting the
@@ -4684,10 +4760,12 @@ impl Typesetter {
     /// the width of the line's box and the direction that aligns the line, which place the tag of
     /// a display formula.
     ///
-    /// The content reaches from the pen position where its first segment in visual order starts
-    /// to where its last one ends, which leaves out the whitespace that hangs at the visual end.
-    /// Taking pen positions instead of each segment's extent keeps the edges the same however
-    /// style runs split the content, even when a glyph has a negative advance.
+    /// The content reaches from the pen position where its first segment in visual order starts to
+    /// where its last one ends, which leaves out the whitespace that hangs at the visual end.
+    /// Taking pen positions instead of each segment's extent keeps the edges the same however style
+    /// runs split the content, even when a glyph has a negative advance. The content's end also
+    /// leaves out how far the tabs at the end of a left-to-right line reach past the line's box, as
+    /// [`Suffix`] keeps it, because rule L1 of UAX #9 puts them last in visual order.
     fn stage(
         &mut self,
         fonts: &[FontInstance],
@@ -4699,20 +4777,26 @@ impl Typesetter {
         self.staged_pieces.clear();
         self.staged_rules.clear();
         self.staged_origin = None;
-        let mut pen = 0.0;
+        let (mut pen, mut content_pen) = (0.0, 0.0);
         let mut content: Option<(f64, f64)> = None;
         for position in 0..self.order.len() {
             let index = self.order[position];
             let formula = self.items[self.portions[self.segments[index].portion].item].formula;
-            let advance = match formula {
-                Some(formula) => self.stage_formula(fonts, formulas, (index, formula), pen, line),
-                None => self.stage_segment(fonts, index, pen),
+            let (advance, inside) = match formula {
+                Some(formula) => {
+                    let advance = self.stage_formula(fonts, formulas, (index, formula), pen, line);
+                    (advance, advance)
+                }
+                None => self.stage_segment(fonts, index, (pen, content_pen)),
             };
             if !self.segments[index].trailing {
-                content =
-                    Some(content.map_or((pen, pen + advance), |(first, _)| (first, pen + advance)));
+                content = Some((
+                    content.map_or(content_pen, |(first, _)| first),
+                    content_pen + inside,
+                ));
             }
             pen += advance;
+            content_pen += inside;
         }
         let content = content.map(|(first, last)| (first.min(last), first.max(last)));
         let content = self.staged_pieces.iter().fold(content, |content, piece| {
@@ -4723,9 +4807,16 @@ impl Typesetter {
         (pen, content)
     }
 
-    /// Places the glyphs of segment `index` in visual order from x = `pen`, splits them into
-    /// glyph runs, and returns their advance.
-    fn stage_segment(&mut self, fonts: &[FontInstance], index: usize, pen: f64) -> f64 {
+    /// Places the glyphs of segment `index` in visual order from x = `pen`, which lies at
+    /// `content_pen` without what the glyphs before it reach past the line's box, splits them into
+    /// glyph runs, and returns their advance with the part of it that lies inside the box, as
+    /// [`Suffix`] tells.
+    fn stage_segment(
+        &mut self,
+        fonts: &[FontInstance],
+        index: usize,
+        (pen, content_pen): (f64, f64),
+    ) -> (f64, f64) {
         let segment = &self.segments[index];
         let portion = &self.portions[segment.portion];
         let item = &self.items[portion.item];
@@ -4763,7 +4854,7 @@ impl Typesetter {
 
         let instance = &fonts[usize::from(item.font)];
         let mut chunk: Option<Chunk> = None;
-        let mut advance = 0.0;
+        let (mut advance, mut kept) = (0.0, 0.0);
         let mut position = 0;
         for (cluster, &(cluster_start, count)) in self.clusters.iter().enumerate() {
             let end = cluster_end(cluster);
@@ -4794,12 +4885,8 @@ impl Typesetter {
                     chunk.range.start = chunk.range.start.min(cluster_start);
                     chunk.range.end = chunk.range.end.max(end);
                 }
-                let ink = info.ink.map(|(highest, lowest)| {
-                    let top = -glyph.y_offset - highest;
-                    let bottom = -glyph.y_offset - lowest;
-                    (top.min(bottom), top.max(bottom))
-                });
-                let x_advance = self.suffix.spend(
+                let ink = info.ink_below(-glyph.y_offset);
+                let (x_advance, inside) = self.suffix.spend(
                     glyph.cluster,
                     self.tab_advances
                         .binary_search_by_key(&glyph.cluster, |&(tab, _)| tab)
@@ -4813,12 +4900,15 @@ impl Typesetter {
                     cluster_end: end,
                     starts_cluster: nth == 0,
                     pen: pen + advance,
+                    content_pen: content_pen + kept,
                     x_offset: glyph.x_offset,
                     advance: x_advance,
+                    inside,
                     y_offset: glyph.y_offset,
                     ink,
                 });
                 advance += x_advance;
+                kept += inside;
             }
             position += count;
         }
@@ -4826,7 +4916,7 @@ impl Typesetter {
             let end = self.staged_glyphs.len();
             self.staged_runs.push(chunk.into_run(item, segment, end));
         }
-        advance
+        (advance, kept)
     }
 
     /// Places the pieces of the held formula `formula` that segment `index` holds from x = `pen`,
@@ -4987,19 +5077,17 @@ impl Typesetter {
                     formula: true,
                 });
             }
-            let ink = info.ink.map(|(highest, lowest)| {
-                let top = y - highest;
-                let bottom = y - lowest;
-                (top.min(bottom), top.max(bottom))
-            });
+            let ink = info.ink_below(y);
             self.staged_glyphs.push(StagedGlyph {
                 id: math.id,
                 cluster: range.start,
                 cluster_end,
                 starts_cluster: nth == 0,
                 pen: x,
+                content_pen: x,
                 x_offset: 0.0,
                 advance: f64::from(math.advance),
+                inside: f64::from(math.advance),
                 y_offset: -y,
                 ink,
             });
@@ -5249,6 +5337,16 @@ impl Indents {
             head: style.head_indent,
             tail: style.tail_indent,
             mirrored: style.direction == Some(WritingDirection::RightToLeft),
+        }
+    }
+
+    /// Returns how far a finite width reaches past the end of `frame`, or 0 when the width is
+    /// infinite or ends inside the box.
+    fn past_box(&self, frame: Frame) -> f64 {
+        if self.width.is_finite() {
+            (self.width - frame.left - frame.width).max(0.0)
+        } else {
+            0.0
         }
     }
 
@@ -5744,34 +5842,155 @@ struct Following {
 }
 
 /// The tabs and whitespace at the end of a line's content that hold a tab, with how far each of
-/// their clusters can still move the pen, which the clusters before it in the text leave of the
-/// room up to the width.
+/// their clusters can still move the pen and how much of that lies inside the line's box.
+///
+/// Each cluster keeps only as much of its advance inside the box as the clusters before it in the
+/// text leave of the room up to the box's end. A cluster that no other content follows in visual
+/// order keeps its advance past the box too, as far as a finite width of the paragraph. A tab among
+/// those clusters also takes back what the clusters before it lost to the box's end or the width,
+/// so that it still reaches its stop where the width leaves room, but that part never lies inside
+/// the box. Any other cluster moves the pen only as far as the box's end, so that the content after
+/// it in visual order stays where it is.
+///
 #[derive(Clone, Debug, Default)]
 struct Suffix {
     range: Range<u32>,
-    clusters: Vec<(u32, f64)>,
+    clusters: Vec<SuffixCluster>,
+}
+
+/// A cluster of shaped glyphs in a [`Suffix`], with its advances in points. It can hold more than
+/// one grapheme cluster where a ligature joins them.
+#[derive(Clone, Copy, Debug)]
+struct SuffixCluster {
+    /// The UTF-8 offset in the paragraph's text where the cluster starts.
+    start: u32,
+    /// How far the glyphs of the cluster still move the pen.
+    moves: f64,
+    /// How much of that lies inside the line's box.
+    kept: f64,
+    /// The sum of the backward advances of the glyphs still to come, which those glyphs always
+    /// take in full.
+    backward: f64,
+}
+
+impl SuffixCluster {
+    /// Returns the cluster that starts at `start`, with the glyph that advances by `advance` and
+    /// nothing kept inside the box yet.
+    fn new(start: u32, advance: f64) -> Self {
+        Self {
+            start,
+            moves: advance,
+            kept: 0.0,
+            backward: advance.min(0.0),
+        }
+    }
 }
 
 impl Suffix {
+    /// Returns the tabs and whitespace in `range`.
+    ///
+    /// Each entry of `clusters` comes in, in the order of the text, with the advance of its cluster
+    /// in `moves`, and leaves with how far that cluster moves the pen and how much of that lies
+    /// inside the box, as [`Suffix`] describes. `visual` lists the indices of `clusters` in visual
+    /// order. `tabs` holds each tab of the line with its advance, sorted by offset.
+    ///
+    /// The values `pen`, `end` and `width` lie in points from the left edge of the line's box. The
+    /// pen reaches the clusters at `pen`, and the box ends at `end`. `width` is where a finite
+    /// width of the paragraph ends, or `end` where that lies further right or the width is
+    /// infinite. The clusters keep no more inside the box together than the room before `end`, in
+    /// the order of the text.
+    ///
+    /// `comes_last` tells the clusters that no other content follows in visual order, which come
+    /// after all the others. In visual order, none of them moves the pen forward past `width`. A
+    /// tab among them takes back what the clusters before it lost to `end` or `width`, so that it
+    /// still reaches its stop where a negative advance makes room again, and gets the larger
+    /// advance in `tabs`, so that staging moves the pen by it.
+    ///
+    /// When negative advances end the content before the line's start, the line starts that much
+    /// further right. The pen then stops that much before `width`, and the first tab among the
+    /// clusters that come last moves that much less, so that it and the tabs after it still end at
+    /// their stops.
+    fn new(
+        range: Range<u32>,
+        (mut clusters, visual): (Vec<SuffixCluster>, &[usize]),
+        (pen, end, width): (f64, f64, f64),
+        tabs: &mut [(u32, f64)],
+        comes_last: impl Fn(u32) -> bool,
+    ) -> Self {
+        let mut room = (end - pen).max(0.0);
+        let (mut content, mut before, mut behind) = (pen, 0.0, 0.0);
+        let find = |tabs: &[(u32, f64)], cluster: u32| {
+            tabs.binary_search_by_key(&cluster, |&(tab, _)| tab).ok()
+        };
+        for cluster in &mut clusters {
+            let advance = cluster.moves;
+            cluster.kept = advance.min(room);
+            room -= cluster.kept;
+            content += cluster.kept;
+            if !comes_last(cluster.start) {
+                cluster.moves = cluster.kept;
+                before += cluster.kept;
+                behind += advance - cluster.kept;
+            } else if find(tabs, cluster.start).is_some() {
+                cluster.moves = advance + behind;
+                behind = 0.0;
+            }
+        }
+        let mut shift = -content.min(0.0);
+        let mut reach = width - shift - pen - before;
+        let mut lost = 0.0;
+        for &index in visual {
+            let cluster = &mut clusters[index];
+            if comes_last(cluster.start) {
+                if find(tabs, cluster.start).is_some() {
+                    let restored = cluster.moves + lost;
+                    cluster.moves = (restored - shift).max(0.0);
+                    shift -= restored - cluster.moves;
+                    lost = 0.0;
+                }
+                let wanted = cluster.moves;
+                cluster.moves = wanted.min(reach.max(0.0));
+                lost += wanted - cluster.moves;
+                reach -= cluster.moves;
+            }
+        }
+        for cluster in &clusters {
+            if let Some(found) = find(tabs, cluster.start) {
+                tabs[found].1 = tabs[found].1.max(cluster.moves);
+            }
+        }
+        Self { range, clusters }
+    }
+
     /// Returns the advance that a glyph of the cluster at `cluster`, whose own advance is
-    /// `advance`, takes in the line. The glyphs of a cluster in the range share the advance
-    /// kept for that cluster, so each glyph takes its own advance or the part of that advance
-    /// that the glyphs before it left, whichever is less, and that part shrinks by what it
-    /// takes.
-    fn spend(&mut self, cluster: u32, advance: f64) -> f64 {
+    /// `advance`, takes in the line, with the part of it that lies inside the line's box. The
+    /// glyphs of a cluster in the range share what the cluster keeps of both. A glyph that advances
+    /// backward takes its own advance, and any other glyph takes its own advance or the part that
+    /// the glyphs before it left beyond what the backward glyphs after it take back, whichever is
+    /// less. So together they move the pen as far as the cluster moves it.
+    fn spend(&mut self, cluster: u32, advance: f64) -> (f64, f64) {
         if !self.range.contains(&cluster) {
-            return advance;
+            return (advance, advance);
         }
         let Ok(found) = self
             .clusters
-            .binary_search_by_key(&cluster, |&(cluster, _)| cluster)
+            .binary_search_by_key(&cluster, |cluster| cluster.start)
         else {
-            return advance;
+            return (advance, advance);
         };
-        let left = &mut self.clusters[found].1;
-        let spent = advance.min(*left);
-        *left -= spent;
-        spent
+        let cluster = &mut self.clusters[found];
+        let (spent, inside) = if advance < 0.0 {
+            cluster.backward -= advance;
+            (advance, advance)
+        } else {
+            (
+                advance.min(cluster.moves - cluster.backward),
+                advance.min(cluster.kept - cluster.backward),
+            )
+        };
+        cluster.moves -= spent;
+        cluster.kept -= inside;
+        (spent, inside)
     }
 }
 
@@ -5814,6 +6033,10 @@ struct StagedRun {
 
 /// A glyph of a line, with the byte offsets of the grapheme cluster that holds it and its
 /// position from the line's start, and whether it is the first glyph of that cluster.
+///
+/// `inside` is the part of `advance` that counts toward the line's content, and `content_pen` is
+/// where `pen` lies without what the glyphs before it reach past the line's box. Both leave out how
+/// far a tab at the end of a left-to-right line reaches past the box, as [`Suffix`] keeps it.
 #[derive(Clone, Copy, Debug)]
 struct StagedGlyph {
     id: u16,
@@ -5821,8 +6044,10 @@ struct StagedGlyph {
     cluster_end: u32,
     starts_cluster: bool,
     pen: f64,
+    content_pen: f64,
     x_offset: f32,
     advance: f64,
+    inside: f64,
     y_offset: f32,
     ink: Option<(f32, f32)>,
 }
@@ -5833,6 +6058,17 @@ struct StagedGlyph {
 struct GlyphInfo {
     ink: Option<(f32, f32)>,
     color: bool,
+}
+
+impl GlyphInfo {
+    /// Returns the top and the bottom of the glyph's ink measured down from the baseline, where
+    /// the glyph lies `y` points below the baseline, or `None` when the glyph has no ink.
+    fn ink_below(self, y: f32) -> Option<(f32, f32)> {
+        self.ink.map(|(highest, lowest)| {
+            let (top, bottom) = (y - highest, y - lowest);
+            (top.min(bottom), top.max(bottom))
+        })
+    }
 }
 
 /// Hashes the key of a glyph in [`Typesetter::glyph_info`], which is its font's index and its id.
@@ -6087,6 +6323,16 @@ impl Formulas {
             .get(found)
             .filter(|formula| formula.range.start == offset)
             .map(|_| found)
+    }
+
+    /// Returns whether a held formula lies at least partly in `range`.
+    fn any_in(&self, range: &Range<u32>) -> bool {
+        let found = self
+            .held
+            .partition_point(|formula| formula.range.end <= range.start);
+        self.held
+            .get(found)
+            .is_some_and(|formula| formula.range.start < range.end)
     }
 
     /// Returns where the first held formula that starts after `offset` starts, or `limit` when
@@ -6587,6 +6833,23 @@ struct Part {
     ink: Option<(f32, f32)>,
 }
 
+impl Part {
+    /// Ends the content where the glyphs `glyphs` of a run end on a line whose origin lies at
+    /// `origin`, leaving out how far they reach past the line's box as [`StagedGlyph`] tells, and
+    /// starts it where they start when it is still empty.
+    fn add_content(&mut self, origin: f64, glyphs: &[StagedGlyph]) {
+        let Some(first) = glyphs.first() else {
+            return;
+        };
+        let start = narrow(origin + first.content_pen);
+        let inside = narrow(glyphs.iter().map(|glyph| glyph.inside).sum());
+        self.content = Some((
+            self.content.map_or(start, |(first, _)| first),
+            start + inside,
+        ));
+    }
+}
+
 /// Writes the glyphs `glyphs` of a staged run as one run of `group`, and adds what they cover to
 /// `part`.
 ///
@@ -6696,7 +6959,7 @@ fn write_run(
         part.text.start.min(covered.start)..part.text.end.max(covered.end)
     };
     if !run.trailing && !run.formula {
-        part.content = Some((part.content.map_or(x, |(first, _)| first), x + advance));
+        part.add_content(line.origin, glyphs);
     }
     Ok(())
 }
@@ -7193,12 +7456,12 @@ fn vertical_metrics(model: &model::Font) -> (f64, f64, f64) {
     )
 }
 
-/// Whether `character` can stand among the tabs and whitespace at the end of a line's content
-/// that hang or move the pen no further than the width together, as in TextKit 2. Besides a tab
-/// and the characters that hang, these are the figure space, the narrow no-break space, and the
-/// nonspacing marks that shaping hides because they are default ignorable code points, such as
-/// U+034F and the variation selectors.
-fn is_tab_whitespace(character: char) -> bool {
+/// Whether `character` can stand among the tabs and whitespace at the end of a line's content that
+/// hang or count toward the width of the line only as far as the end of its box, as in TextKit 2.
+/// Besides a tab and the characters that hang, these are the figure space, the narrow no-break
+/// space, and the nonspacing marks that shaping hides because they are default ignorable code
+/// points, such as U+034F and the variation selectors.
+pub(crate) fn is_tab_whitespace(character: char) -> bool {
     matches!(character, '\t' | '\u{2007}' | '\u{202F}')
         || hangs(character)
         || CodePointMapData::<GeneralCategory>::new().get(character)

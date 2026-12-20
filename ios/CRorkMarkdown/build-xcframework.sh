@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
+unset GREP_OPTIONS GREP_COLOR GREP_COLORS
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 build=.build/xcframework
 header=crates/rork-markdown-ffi/include/rork_markdown.h
 minimum=26.0
@@ -17,7 +18,56 @@ exports="$build/exports.txt"
 grep -E '^[A-Za-z].*[ *]rmd_[a-z0-9_]+\(' "$header" | sed -E 's/^.*[ *](rmd_[a-z0-9_]+)\(.*$/_\1/' | sort -u > "$exports"
 count=$(wc -l < "$exports" | tr -d ' ')
 
-IPHONEOS_DEPLOYMENT_TARGET=$minimum cargo build --quiet --locked --release --package rork-markdown-ffi \
+. scripts/machine-paths.sh
+metadata=$(cargo metadata --quiet --locked --format-version 1 $(for target in $targets; do echo "--filter-platform $target"; done))
+if printf '%s' "$metadata" | grep -Eq '"(manifest_path|workspace_root)":"[^"]*\\'; then
+    echo "cargo metadata gives a package path with a character that JSON escapes, which this script cannot read." >&2
+    exit 1
+fi
+workspace_root=$(printf '%s' "$metadata" | grep -o '"workspace_root":"[^"]*"' | sed 's#^"workspace_root":"##; s#"$##')
+package_roots=$(printf '%s' "$metadata" | grep -o '"manifest_path":"[^"]*"' | sed 's#^"manifest_path":"##; s#/Cargo.toml"$##' | sort -u)
+separator=$(printf '\037')
+newline='
+'
+saved_ifs=$IFS
+if [ -n "${CARGO_ENCODED_RUSTFLAGS+set}" ]; then
+    flags=$CARGO_ENCODED_RUSTFLAGS
+else
+    flags=
+    IFS=' '
+    set -f
+    for flag in ${RUSTFLAGS-}; do
+        while :; do
+            case $flag in
+            [[:space:]]*) flag=${flag#?} ;;
+            *[[:space:]]) flag=${flag%?} ;;
+            *) break ;;
+            esac
+        done
+        [ -z "$flag" ] || flags=${flags:+$flags$separator}$flag
+    done
+    set +f
+fi
+IFS=$newline
+set -f
+for path in $root_paths $workspace_root; do
+    flags=${flags:+$flags$separator}--remap-path-prefix=$path=.
+done
+dependency_roots=
+for path in $package_roots; do
+    case $path in
+    "$workspace_root" | "$workspace_root"/*) ;;
+    *)
+        dependency_roots=$dependency_roots$path$newline
+        flags=${flags:+$flags$separator}--remap-path-prefix=$path=/cargo/deps/$(printf '%s' "${path##*/}" | tr = _)
+        ;;
+    esac
+done
+set +f
+IFS=$saved_ifs
+
+IPHONEOS_DEPLOYMENT_TARGET=$minimum CARGO_ENCODED_RUSTFLAGS=$flags \
+    cargo build --quiet --locked --release --package rork-markdown-ffi \
     $(for target in $targets; do echo "--target $target"; done) --target-dir "$build/target"
 
 for target in $targets; do
@@ -31,7 +81,7 @@ for target in $targets; do
     slice="$build/slices/$target"
     library="$slice/librork_markdown.a"
     mkdir -p "$slice"
-    xcrun ld -r -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
+    xcrun ld -r -S -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
         -exported_symbols_list "$exports" $(sed 's/^/-u /' "$exports") \
         "$build/target/$target/release/librork_markdown_ffi.a" -o "$slice/rork_markdown.o"
     "$objcopy" --wildcard --remove-section='__LLVM,*' "$slice/rork_markdown.o"
@@ -67,4 +117,16 @@ xcodebuild -create-xcframework \
     -library "$build/slices/catalyst/librork_markdown.a" -headers "$build/headers" \
     -output "$build/CRorkMarkdown.xcframework" > /dev/null
 cp LICENSE NOTICE "$build/CRorkMarkdown.xcframework/"
+set --
+IFS=$newline
+set -f
+for path in $workspace_root $dependency_roots; do
+    set -- "$@" --prefix "$path"
+done
+set +f
+IFS=$saved_ifs
+if ! scripts/check-build-paths.sh "$@" -- "$build/CRorkMarkdown.xcframework"; then
+    rm -rf "$build/CRorkMarkdown.xcframework"
+    exit 1
+fi
 echo "Built $build/CRorkMarkdown.xcframework. Each of its libraries exports only the $count functions of the C API."

@@ -623,7 +623,57 @@ struct ParagraphSelectionSample: CustomTestStringConvertible, Sendable {
             firstLineHeadIndent: 16,
             tailIndent: -16
         )
-        return [
+        let tabs = trailingTabSamples.map { paragraph in
+            ParagraphSelectionSample(
+                paragraph: paragraph,
+                range: 0..<paragraph.text.utf16.prefix { $0 != 0x0A }.count
+            )
+        }
+        let lineFeeds = hangingSamples.compactMap { paragraph in
+            Array(paragraph.text.utf16).firstIndex(of: 0x0A).map { offset in
+                ParagraphSelectionSample(paragraph: paragraph, range: offset..<offset + 1)
+            }
+        }
+        let lineSeparator = ParagraphStyleSample(
+            name: "spaces past a tail indent before a line separator",
+            text: "ab       \u{2028}cd",
+            width: 50,
+            tailIndent: -15,
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        )
+        let paragraphSeparator = ParagraphStyleSample(
+            name: "spaces past a tail indent before a paragraph separator",
+            text: "ab       \u{2029}cd",
+            width: 50,
+            tailIndent: -15,
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        )
+        let wrappedSpaces = ParagraphStyleSample(
+            name: "spaces past a tail indent before a wrap",
+            text: "ab       cd",
+            width: 50,
+            tailIndent: -15,
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        )
+        let wrappedTab = ParagraphStyleSample(
+            name: "a space after a tab past a tail indent before a wrap",
+            text: "\t cd",
+            width: 60,
+            tailIndent: -15,
+            tabStops: [70],
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        )
+        return tabs + lineFeeds + [
+            ParagraphSelectionSample(paragraph: spaceAfterTabBeforeLineFeed, range: 3..<5),
+            ParagraphSelectionSample(paragraph: lineSeparator, range: 8..<10),
+            ParagraphSelectionSample(paragraph: lineSeparator, range: 8..<11),
+            ParagraphSelectionSample(paragraph: paragraphSeparator, range: 8..<10),
+            ParagraphSelectionSample(paragraph: wrappedSpaces, range: 8..<10),
+            ParagraphSelectionSample(paragraph: wrappedTab, range: 1..<4),
             ParagraphSelectionSample(paragraph: words, range: 1..<7),
             ParagraphSelectionSample(paragraph: words, range: 3..<7),
             ParagraphSelectionSample(paragraph: indented, range: 0..<8),
@@ -723,53 +773,60 @@ func selectionsCoverLinesAsTextKitDoes(sample: ParagraphSelectionSample) throws 
 
 /// Left-to-right paragraphs whose lines end in whitespace or a tab that reaches past a tail
 /// indent, where TextKit 2 puts the carets at the end of the line's box.
-private let hangingSamples: [ParagraphStyleSample] = [
-    ParagraphStyleSample(
-        name: "a space past a tail indent",
-        text: "abc def",
-        width: 50,
-        tailIndent: -20
-    ),
-    ParagraphStyleSample(
-        name: "a space past a tail indent from the start edge",
-        text: "abc def",
-        width: 50,
-        tailIndent: 30
-    ),
-    ParagraphStyleSample(
-        name: "a space past a tail indent at an infinite width",
-        text: "abc def",
-        width: .infinity,
-        tailIndent: 30
-    ),
-    ParagraphStyleSample(
-        name: "spaces that end the text after a first-line indent",
-        text: "abcdef     ",
-        width: 80,
-        firstLineHeadIndent: 5,
-        tailIndent: -16
-    ),
-    ParagraphStyleSample(
-        name: "spaces in Courier New",
-        text: "abcdef   g",
-        width: 100,
-        tailIndent: -60,
-        fontName: "CourierNewPSMT",
-        pointSize: 10
-    ),
-    ParagraphStyleSample(
-        name: "spaces past the tail indent and short of the width",
-        text: "a          b",
-        width: 60,
-        tailIndent: -30
-    ),
-    ParagraphStyleSample(
-        name: "a space after a tab",
-        text: "abcd\t ",
-        width: 70,
-        tailIndent: -20,
-        fontName: "HelveticaNeue"
-    ),
+private let hangingSamples: [ParagraphStyleSample] =
+    [
+        ParagraphStyleSample(
+            name: "a space past a tail indent",
+            text: "abc def",
+            width: 50,
+            tailIndent: -20
+        ),
+        ParagraphStyleSample(
+            name: "a space past a tail indent from the start edge",
+            text: "abc def",
+            width: 50,
+            tailIndent: 30
+        ),
+        ParagraphStyleSample(
+            name: "a space past a tail indent at an infinite width",
+            text: "abc def",
+            width: .infinity,
+            tailIndent: 30
+        ),
+        ParagraphStyleSample(
+            name: "spaces that end the text after a first-line indent",
+            text: "abcdef     ",
+            width: 80,
+            firstLineHeadIndent: 5,
+            tailIndent: -16
+        ),
+        ParagraphStyleSample(
+            name: "spaces in Courier New",
+            text: "abcdef   g",
+            width: 100,
+            tailIndent: -60,
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        ),
+        ParagraphStyleSample(
+            name: "spaces past the tail indent and short of the width",
+            text: "a          b",
+            width: 60,
+            tailIndent: -30
+        ),
+        ParagraphStyleSample(
+            name: "spaces past a tail indent before a line feed",
+            text: "ab       \ncd",
+            width: 60,
+            tailIndent: -15,
+            fontName: "CourierNewPSMT",
+            pointSize: 10
+        ),
+    ] + trailingTabSamples
+
+/// Paragraphs whose first line ends in a tab to a stop past a tail indent, which TextKit 2 keeps
+/// at its stop for the selection while it puts the carets at the end of the line's box.
+private let trailingTabSamples: [ParagraphStyleSample] = [
     ParagraphStyleSample(
         name: "a tab to a stop past a tail indent",
         text: "ab\t",
@@ -780,7 +837,79 @@ private let hangingSamples: [ParagraphStyleSample] = [
         fontName: "CourierNewPSMT",
         pointSize: 10
     ),
+    ParagraphStyleSample(
+        name: "a tab to a stop past the width",
+        text: "ab\t",
+        width: 60,
+        tailIndent: -15,
+        tabStops: [70],
+        fontName: "CourierNewPSMT",
+        pointSize: 10
+    ),
+    ParagraphStyleSample(
+        name: "a tab to a default stop past a tail indent",
+        text: "abcd\t",
+        width: 70,
+        tailIndent: -20,
+        fontName: "HelveticaNeue"
+    ),
+    ParagraphStyleSample(
+        name: "a space after a tab",
+        text: "abcd\t ",
+        width: 70,
+        tailIndent: -20,
+        fontName: "HelveticaNeue"
+    ),
+    ParagraphStyleSample(
+        name: "a tab past a tail indent before a line feed",
+        text: "ab\t\ncd",
+        width: 60,
+        tailIndent: -15,
+        tabStops: [55],
+        fontName: "CourierNewPSMT",
+        pointSize: 10
+    ),
+    ParagraphStyleSample(
+        name: "a tab to a stop past the width before a line feed",
+        text: "ab\t\ncd",
+        width: 60,
+        tailIndent: -15,
+        tabStops: [70],
+        fontName: "CourierNewPSMT",
+        pointSize: 10
+    ),
+    spaceAfterTabBeforeLineFeed,
+    ParagraphStyleSample(
+        name: "a no-break space between tabs past a tail indent",
+        text: "ab\t\u{A0}\t",
+        width: 50,
+        tailIndent: -15,
+        tabStops: [40, 48],
+        fontName: "CourierNewPSMT",
+        pointSize: 10
+    ),
+    ParagraphStyleSample(
+        name: "two tabs past a tail indent",
+        text: "a\t\t",
+        width: 60,
+        tailIndent: -15,
+        tabStops: [30, 55],
+        fontName: "CourierNewPSMT",
+        pointSize: 10
+    ),
 ]
+
+/// A paragraph whose first line ends in a tab past a tail indent and a space that hangs after it,
+/// before a line feed.
+private let spaceAfterTabBeforeLineFeed = ParagraphStyleSample(
+    name: "a space after a tab before a line feed",
+    text: "ab\t \ncd",
+    width: 50,
+    tailIndent: -15,
+    tabStops: [55],
+    fontName: "CourierNewPSMT",
+    pointSize: 10
+)
 
 /// Returns the carets that TextKit 2 places on every line of the sample, with x measured from the
 /// text container's left edge.
