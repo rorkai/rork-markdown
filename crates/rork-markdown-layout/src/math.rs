@@ -75,18 +75,18 @@
 //! relatives grow to 1.2, 1.8, 2.4 and 3 ems, the sizes that plain TeX gives them in a 10 point
 //! font. Every delimiter is centered on the math axis.
 //!
-//! An alignment follows LaTeX's `array` and the environments of amsmath. Each cell is a list of
-//! its own at the text size, or at the script size in `smallmatrix`, even when the alignment
-//! sits in a script, as TeX sets the cells of `\halign`, and the alignment is centered on the
-//! math axis, as `\vcenter` centers it. Each column is as wide as its widest cell, and the
-//! columns sit as far apart as the environment's preamble puts them. The rows stack as TeX
-//! stacks boxes, with the environment's `\baselineskip`, `\lineskip` and `\lineskiplimit`, and
-//! each row is at least as tall and as deep as the environment's strut. The rules of an `array`
-//! take no width between columns and their own thickness between rows, as LaTeX's `|` and
-//! `\hline` do. LaTeX's preamble puts a vertical rule in the template of the cell before it, or
-//! of the first cell for a rule before the first column, so a row draws the rule only when it
-//! has that cell. `\boxed` sets its subformula in display style inside a frame of `\fboxrule`
-//! at `\fboxsep` from it, as amsmath's `\fbox` draws it.
+//! An alignment follows LaTeX's `array` and the environments of amsmath. Each cell is a list of its
+//! own at the text size, or at the script size in `smallmatrix` and `subarray`, even when the
+//! alignment sits in a script, as TeX sets the cells of `\halign`, and the alignment is centered on
+//! the math axis, as `\vcenter` centers it. Each column is as wide as its widest cell, and the
+//! columns sit as far apart as the environment's preamble puts them. The rows stack as TeX stacks
+//! boxes, with the environment's `\baselineskip`, `\lineskip` and `\lineskiplimit`, and each row is
+//! at least as tall and as deep as the environment's strut. The rules of an `array` take no width
+//! between columns and their own thickness between rows, as LaTeX's `|` and `\hline` do. LaTeX's
+//! preamble puts a vertical rule in the template of the cell before it, or of the first cell for a
+//! rule before the first column, so a row draws the rule only when it has that cell. `\boxed` sets
+//! its subformula in display style inside a frame of `\fboxrule` at `\fboxsep` from it, as
+//! amsmath's `\fbox` draws it.
 //!
 //! The text of `\text` and its relatives takes the fonts of the paragraph around the formula,
 //! which [`TextFonts`] names, so it reads like the words around it. Each stretch of the text

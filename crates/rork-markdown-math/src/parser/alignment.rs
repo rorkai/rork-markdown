@@ -279,12 +279,20 @@ impl Parser<'_> {
     }
 
     /// Reads the argument of `subarray` and returns its one column, which is centered for `c` and
-    /// aligned to the left for anything else, as amsmath's `\ifx c#1` decides.
+    /// aligned to the left for anything else, as amsmath's `\ifx c#1` decides once TeX has dropped
+    /// the comments.
     fn subarray_column(&mut self) -> Column {
         let centered = self
             .raw_argument()
             .and_then(|argument| self.source.get(argument))
-            .is_some_and(|argument| argument.trim() == "c");
+            .is_some_and(|argument| {
+                argument
+                    .lines()
+                    .map(|line| line.split_once('%').map_or(line, |(code, _)| code))
+                    .collect::<String>()
+                    .trim()
+                    == "c"
+            });
         Column {
             alignment: if centered {
                 ColumnAlignment::Center
