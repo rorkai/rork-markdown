@@ -287,7 +287,7 @@ impl Parser<'_> {
             .and_then(|argument| self.source.get(argument))
             .is_some_and(|argument| {
                 argument
-                    .lines()
+                    .split(['\n', '\r'])
                     .map(|line| line.split_once('%').map_or(line, |(code, _)| code))
                     .collect::<String>()
                     .trim()
