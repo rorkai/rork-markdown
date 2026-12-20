@@ -156,7 +156,7 @@ impl Parser {
         self.note(replaced);
         self.blocks.take_changed();
         self.blocks
-            .measure_widths(RecordPosition::START, &self.source);
+            .measure_segments(RecordPosition::START, &self.source);
         Ok(self.writer.replace(self.blocks.document()))
     }
 
@@ -222,7 +222,7 @@ impl Parser {
     fn write(&mut self, replaced: Vec<Range<usize>>) -> Option<Vec<u8>> {
         self.note(replaced);
         let changed = self.blocks.take_changed()?;
-        self.blocks.measure_widths(changed, &self.source);
+        self.blocks.measure_segments(changed, &self.source);
         self.writer.write(self.blocks.document(), changed)
     }
 

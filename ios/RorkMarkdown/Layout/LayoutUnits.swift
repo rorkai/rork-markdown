@@ -303,8 +303,7 @@ package struct LayoutUnit: Sendable {
         retainedBytes = 2 * range.count + Self.byteCount(of: records)
         (halfEms, paragraphs, lineBreaks) = Self.textCounts(
             of: block.records[...],
-            rootKind: root?.kind,
-            source: source
+            rootKind: root?.kind
         )
     }
 
@@ -331,8 +330,7 @@ package struct LayoutUnit: Sendable {
         retainedBytes = 2 * range.count + Self.byteCount(of: unitRecords)
         (halfEms, paragraphs, lineBreaks) = Self.textCounts(
             of: block.records[records],
-            rootKind: root.kind,
-            source: source
+            rootKind: root.kind
         )
     }
 
@@ -356,10 +354,11 @@ package struct LayoutUnit: Sendable {
         }
     }
 
+    /// Counts a line break at each line ending that a text segment keeps outside code, because the
+    /// renderer starts a line there as it does at a hard line break.
     private static func textCounts(
         of records: ArraySlice<PatchRecord>,
-        rootKind: RecordKind?,
-        source: [UInt16]
+        rootKind: RecordKind?
     ) -> (halfEms: Int, paragraphs: Int, lineBreaks: Int) {
         var halfEms = 0
         var paragraphs = 0
@@ -371,8 +370,7 @@ package struct LayoutUnit: Sendable {
                 if rootKind == .code {
                     paragraphs += 1
                 } else {
-                    let range = Int(record.start)..<Int(record.end)
-                    lineBreaks += softLineBreaks(in: range, of: source)
+                    lineBreaks += Int(record.values[3])
                 }
             case .replaced:
                 halfEms += Int(record.values[2])
@@ -386,22 +384,6 @@ package struct LayoutUnit: Sendable {
             }
         }
         return (halfEms, paragraphs, lineBreaks)
-    }
-
-    /// Counts the line endings in a range of the source, with a CRLF as one.
-    ///
-    /// The renderer starts a line at each line ending that a text segment keeps, as it does at a
-    /// hard line break.
-    private static func softLineBreaks(in range: Range<Int>, of source: [UInt16]) -> Int {
-        let range = range.clamped(to: source.indices)
-        var count = 0
-        for index in range {
-            let next = index + 1 < range.upperBound ? source[index + 1] : 0
-            if source[index] == 0x0A || (source[index] == 0x0D && next != 0x0A) {
-                count += 1
-            }
-        }
-        return count
     }
 }
 

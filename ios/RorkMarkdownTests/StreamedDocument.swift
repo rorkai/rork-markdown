@@ -102,6 +102,7 @@ struct StreamedDocument {
                 )
                 record.values[2] =
                     (shown?.values[2] ?? 0) + UInt32(TextCounts(of: added).halfEms)
+                record.values[3] = (shown?.values[3] ?? 0) + TestDocument.lineEndings(in: added)
             }
             if position < oldCount {
                 blocks[index].records[position] = record

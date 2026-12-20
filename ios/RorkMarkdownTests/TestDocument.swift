@@ -103,9 +103,16 @@ struct TestDocument {
     }
 
     private mutating func segment(_ text: String) {
-        let index = open(.text, values: [0, 0, UInt32(TextCounts(of: text).halfEms), 0])
+        let halfEms = UInt32(TextCounts(of: text).halfEms)
+        let index = open(.text, values: [0, 0, halfEms, Self.lineEndings(in: text)])
         write(text)
         close(index)
+    }
+
+    /// Returns the number of line endings in text, with a CRLF as one, as value 3 of a text
+    /// segment counts them.
+    static func lineEndings(in text: String) -> UInt32 {
+        UInt32(text.filter { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }.count)
     }
 
     private mutating func add(_ block: TestBlock) {

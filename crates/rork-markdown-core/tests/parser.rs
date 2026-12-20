@@ -558,8 +558,8 @@ fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
 }
 
 #[test]
-fn each_segment_carries_the_width_of_its_text_after_every_byte_and_a_reset() {
-    let text = "日本語の*文章*と English, ﾊﾝｶｸ 한국어 Ａ🍰 &amp; α\\\nβ &#x4E00;\n\n- 項目\n";
+fn each_segment_carries_the_width_and_line_endings_of_its_text_after_every_byte_and_a_reset() {
+    let text = "日本語の*文章*と English,\r\nﾊﾝｶｸ\r한국어\nＡ🍰 &amp; α\\\nβ &#x4E00;\n\n- 項目\n";
     let mut parser = Parser::new();
     let mut consumer = Consumer::new();
     let mut length = 0;
@@ -567,7 +567,7 @@ fn each_segment_carries_the_width_of_its_text_after_every_byte_and_a_reset() {
         let patch = parser.push(&text.as_bytes()[end - 1..end]);
         deliver(&mut consumer, &parser, &mut length, patch.as_deref());
         assert_eq!(
-            widths(&consumer, parser.text()),
+            miscounted(&consumer, parser.text()),
             Vec::new(),
             "after {end} bytes"
         );
@@ -576,7 +576,7 @@ fn each_segment_carries_the_width_of_its_text_after_every_byte_and_a_reset() {
     let mut consumer = Consumer::new();
     consumer.reset(2, text);
     consumer.receive(&reset);
-    assert_eq!(widths(&consumer, text), Vec::new(), "after the reset");
+    assert_eq!(miscounted(&consumer, text), Vec::new(), "after the reset");
     let segments = consumer
         .blocks()
         .flat_map(|(_, records)| records)
@@ -586,11 +586,12 @@ fn each_segment_carries_the_width_of_its_text_after_every_byte_and_a_reset() {
 }
 
 /// Returns each segment of the consumer's model whose value 2 is not the width of the text it
-/// shows in half ems, with the width it should have.
+/// shows in half ems, or whose value 3 is not the number of line endings in it, with the values
+/// it carries and the values it should carry.
 ///
 /// The characters of the test's text whose `East_Asian_Width` is Wide or Fullwidth are kana,
 /// ideographs, Hangul syllables, the fullwidth Ａ and 🍰. Halfwidth katakana and Greek are not.
-fn widths(consumer: &Consumer, text: &str) -> Vec<(String, u32, u32)> {
+fn miscounted(consumer: &Consumer, text: &str) -> Vec<(String, [u32; 2], [u32; 2])> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let width = |shown: &str| {
         shown
@@ -612,13 +613,25 @@ fn widths(consumer: &Consumer, text: &str) -> Vec<(String, u32, u32)> {
         .blocks()
         .flat_map(|(_, records)| records)
         .filter_map(|record| {
-            let shown = match record.kind {
-                32 => String::from_utf16_lossy(&units[record.start as usize..record.end as usize]),
-                33 => record.strings.first()?.clone(),
+            let (shown, carried) = match record.kind {
+                32 => (
+                    String::from_utf16_lossy(&units[record.start as usize..record.end as usize]),
+                    [record.values[2], record.values[3]],
+                ),
+                33 => (record.strings.first()?.clone(), [record.values[2], 0]),
                 _ => return None,
             };
-            let expected = width(&shown);
-            (record.values[2] != expected).then(|| (shown, record.values[2], expected))
+            let line_endings = if record.kind == 32 {
+                shown
+                    .replace("\r\n", "\n")
+                    .chars()
+                    .map(|character| u32::from(matches!(character, '\n' | '\r')))
+                    .sum()
+            } else {
+                0
+            };
+            let expected = [width(&shown), line_endings];
+            (carried != expected).then_some((shown, carried, expected))
         })
         .collect()
 }

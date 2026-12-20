@@ -36,21 +36,45 @@ pub struct Model {
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
     stream: Vec<Record>,
     opened: Vec<(usize, Wrap)>,
-    /// The width of the last text segment that [`Model::measure_widths`] counted.
-    last_width: Option<SegmentWidth>,
+    /// The counts of the last text segment that [`Model::measure_segments`] counted.
+    last_counts: Option<SegmentCounts>,
 }
 
-/// The width in half ems of a text segment, with the range of the source that it counts.
+/// The width in half ems and the line endings of a text segment, with the range of the source
+/// that they count.
 #[derive(Clone, Copy, Debug)]
-struct SegmentWidth {
+struct SegmentCounts {
     start: u32,
     end: Position,
     half_ems: u32,
+    line_endings: u32,
 }
 
 /// Returns the width of text in half ems, at most `u32::MAX`.
 fn half_ems_of(text: &[u8]) -> u32 {
     u32::try_from(characters::width_in_half_ems(text)).unwrap_or(u32::MAX)
+}
+
+/// Returns the number of line endings in text, with a CRLF as one, at most `u32::MAX`.
+fn line_endings_in(text: &[u8]) -> u32 {
+    let (mut feeds, mut returns) = (0_usize, 0_usize);
+    for chunk in text.chunks(usize::from(u8::MAX)) {
+        let (chunk_feeds, chunk_returns) =
+            chunk.iter().fold((0_u8, 0_u8), |(feeds, returns), &byte| {
+                (
+                    feeds + u8::from(byte == b'\n'),
+                    returns + u8::from(byte == b'\r'),
+                )
+            });
+        feeds += usize::from(chunk_feeds);
+        returns += usize::from(chunk_returns);
+    }
+    let pairs = if returns == 0 {
+        0
+    } else {
+        text.windows(2).filter(|pair| pair == b"\r\n").count()
+    };
+    u32::try_from(feeds + returns - pairs).unwrap_or(u32::MAX)
 }
 
 /// The state of a [`Model`] that [`Model::rewind`] restores, which drops every record added
@@ -112,7 +136,7 @@ impl Model {
             path: Vec::new(),
             stream: Vec::new(),
             opened: Vec::new(),
-            last_width: None,
+            last_counts: None,
         }
     }
 
@@ -121,68 +145,89 @@ impl Model {
     }
 
     /// Sets value 2 of each `text` and `replaced` segment from `from` on to the width of the text
-    /// that the segment shows, in half ems.
+    /// that the segment shows, in half ems, and value 3 of each `text` segment to the number of
+    /// line endings in it, with a CRLF as one.
     ///
     /// The parser calls this before each patch from the first record that changed, so every
-    /// segment that a patch carries has its width, and the records before `from` kept theirs.
+    /// segment that a patch carries has its counts, and the records before `from` kept theirs.
     ///
     /// A text segment shows its range of the source, and the source only grows. If a segment
-    /// starts where the last one counted starts and ends no earlier, its width is that count plus
-    /// the width of the text after it. A paragraph that streams in then costs each patch only
-    /// the text that the patch adds.
-    pub fn measure_widths(&mut self, from: RecordPosition, source: &Source) {
+    /// starts where the last one counted starts and ends no earlier, its counts are those counts
+    /// plus the counts of the text after it. A paragraph that streams in then costs each patch
+    /// only the text that the patch adds. The source holds back a CR at its end until it knows
+    /// whether an LF follows, so a CRLF never falls across the place where a count stopped.
+    pub fn measure_segments(&mut self, from: RecordPosition, source: &Source) {
         let Document {
             blocks, strings, ..
         } = &mut self.document;
         let text = source.text().as_bytes();
         let mut position = Position::default();
-        let mut last = self.last_width;
+        let mut last = self.last_counts;
         for (index, block) in blocks.iter_mut().enumerate().skip(from.block) {
             let first = if index == from.block { from.record } else { 0 };
             for record in block.records.iter_mut().skip(first) {
-                record.values[2] = match record.kind {
-                    RecordKind::Text if record.end as usize <= source.ascii_prefix() => {
-                        let end = record.end as usize;
-                        position = Position {
-                            byte: end,
-                            units: end,
-                        };
-                        let half_ems = record.end - record.start;
-                        last = Some(SegmentWidth {
-                            start: record.start,
-                            end: position,
-                            half_ems,
-                        });
-                        half_ems
-                    }
+                match record.kind {
                     RecordKind::Text => {
-                        let (start, counted) = match last {
-                            Some(width)
-                                if width.start == record.start
-                                    && width.end.units <= record.end as usize =>
+                        let end = record.end as usize;
+                        let ascii = end <= source.ascii_prefix();
+                        let counted = match last {
+                            Some(counts)
+                                if counts.start == record.start && counts.end.units <= end =>
                             {
-                                (width.end, width.half_ems)
+                                counts
                             }
-                            _ => (source.position(position, record.start as usize), 0),
+                            _ => SegmentCounts {
+                                start: record.start,
+                                end: if ascii {
+                                    Position {
+                                        byte: record.start as usize,
+                                        units: record.start as usize,
+                                    }
+                                } else {
+                                    source.position(position, record.start as usize)
+                                },
+                                half_ems: 0,
+                                line_endings: 0,
+                            },
                         };
-                        position = source.position(start, record.end as usize);
-                        let added = text.get(start.byte..position.byte).unwrap_or_default();
-                        let half_ems = counted.saturating_add(half_ems_of(added));
-                        last = Some(SegmentWidth {
+                        position = if ascii {
+                            Position {
+                                byte: end,
+                                units: end,
+                            }
+                        } else {
+                            source.position(counted.end, end)
+                        };
+                        let added = text
+                            .get(counted.end.byte..position.byte)
+                            .unwrap_or_default();
+                        let added_half_ems = if ascii {
+                            u32::try_from(added.len()).unwrap_or(u32::MAX)
+                        } else {
+                            half_ems_of(added)
+                        };
+                        let counts = SegmentCounts {
                             start: record.start,
                             end: position,
-                            half_ems,
-                        });
-                        half_ems
+                            half_ems: counted.half_ems.saturating_add(added_half_ems),
+                            line_endings: counted
+                                .line_endings
+                                .saturating_add(line_endings_in(added)),
+                        };
+                        record.values[2] = counts.half_ems;
+                        record.values[3] = counts.line_endings;
+                        last = Some(counts);
                     }
                     RecordKind::Replaced => {
-                        half_ems_of(strings.get(record.values[0]).map_or_default(str::as_bytes))
+                        record.values[2] = half_ems_of(
+                            strings.get(record.values[0]).map_or_default(str::as_bytes),
+                        );
                     }
-                    _ => continue,
-                };
+                    _ => {}
+                }
             }
         }
-        self.last_width = last;
+        self.last_counts = last;
     }
 
     /// Returns the bytes that the document and the open records reserve on the heap.

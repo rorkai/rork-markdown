@@ -181,7 +181,7 @@ The records section is an array of 36-byte records. An Insert names the records 
 | 10 | `cell` | | Value 0 is the alignment, which is 0 for none, 1 for left, 2 for center and 3 for right |
 | 11 | `thematic-break` | | |
 | 12 | `html` | | |
-| 32 | `text` | | Value 2 is the width of the text that the segment shows, in half ems |
+| 32 | `text` | | Value 2 is the width of the text that the segment shows, in half ems, and value 3 is the number of line endings in it, with a CRLF as one |
 | 33 | `replaced` | | Values 0 and 1 reference the text that the segment shows, and value 2 is its width in half ems |
 | 34 | `emphasis` | | |
 | 35 | `strong` | | |
