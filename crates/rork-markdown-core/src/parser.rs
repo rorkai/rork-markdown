@@ -23,12 +23,12 @@ use crate::writer::Writer;
 /// The parser reads quotes, lists and leaf blocks, and the inline syntax inside paragraphs,
 /// headings and table cells. From GitHub Flavored Markdown it also reads tables and task list
 /// items, and strikethrough and links for bare URLs and email addresses. An inline construct shows once the bytes that decide it arrive, and until then its
-/// text shows as it is. A code span waits for the first byte after its closing backticks that is
-/// not a space or a tab, or for the line ending, and a hard break waits for the next line of its
-/// paragraph. Emphasis and strikethrough wait for the byte after their closing delimiters, and
-/// either one inside brackets also waits until the brackets make a link or cannot make one. A URL
-/// or an email address without angle brackets waits for the first byte after it that cannot be
-/// part of it, or for the end of its line. A link to a reference
+/// text shows as it is. A code span waits for the byte after its closing backticks, and a hard
+/// break waits for the next line of its paragraph. Emphasis and strikethrough wait for the byte
+/// after their closing delimiters, and either one inside brackets also waits until the brackets
+/// make a link or cannot make one. A URL or an email address without angle brackets waits for the
+/// first byte after it that cannot be part of it, or for the end of its line. A space or a tab
+/// that ends the text so far decides these, although it does not show yet. A link to a reference
 /// definition that comes later in the reply shows at the finish, which then reads the whole reply
 /// again. The destinations and titles that reference links copy from their definitions add up to
 /// at most the length of the reply up to the link, or 100,000 bytes when that is more, and a
