@@ -671,11 +671,11 @@ package final class CoreFontState: Sendable {
             let nearest = differences.min(by: {
                 abs($0 - $0.rounded()) < abs($1 - $1.rounded())
             }),
-            nearest.isFinite
+            let tracking = Int32(exactly: nearest.rounded())
         else {
             return 0
         }
-        return Int32(clamping: Int(nearest.rounded()))
+        return tracking
     }
 
     /// Returns whether Core Text enlarges the font's small emoji, as it does for the installed

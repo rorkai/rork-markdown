@@ -183,10 +183,13 @@ impl FontInstance {
     ///
     /// When the instance's tracking is what the font's `trak` table gives at its point size, as
     /// for a font that Core Text tracks, the new instance takes what the table gives at the new
-    /// size. Any other tracking stays as it is.
+    /// size. Any other tracking stays as it is, and so does the tracking of an instance that
+    /// enlarges small emoji, which takes the table's tracking at each size on top of it.
     #[must_use]
     pub(crate) fn at_point_size(&self, point_size: f32) -> Self {
-        let tracking = if self.tracking == self.font.table_tracking(decimal(self.point_size)) {
+        let tracking = if !self.enlarges_small_emoji
+            && self.tracking == self.font.table_tracking(decimal(self.point_size))
+        {
             self.font.table_tracking(decimal(point_size))
         } else {
             self.tracking
@@ -1628,6 +1631,16 @@ impl<'a> Placement<'a> {
     /// across the baseline scales by d. `unpositioned` is `None` when the matrix does not slant,
     /// or when its glyphs differ, and then every position scales by a.
     ///
+    /// In left-to-right text, a glyph without an advance that positioning moves, such as a mark
+    /// that the font attaches to its base, keeps its place from the nearest glyph before it in its
+    /// cluster that has an advance, so the tracking of that glyph does not move it. Core Text
+    /// draws the vowel sign of `"के"` in `.SFDevanagari-Regular` at 14 points where it draws it
+    /// without tracking, and moves a glyph that positioning leaves in place, such as the anusvara
+    /// of `"पं"`, with the tracking. In 1,968 cases of a consonant, a sign and a consonant in seven
+    /// scripts of India, the layout places every glyph where Core Text does in 1,964 at each of
+    /// five sizes from 11 to 53 points, against 1,692 without this rule (macOS 27.0.1,
+    /// 2026-12-20).
+    ///
     /// On a face whose emoji Core Text enlarges, a glyph with an advance that HarfRust offsets
     /// back over the glyph before it in its cluster starts at that glyph's origin instead, and the
     /// glyph before it gives up the advance that the offset took back. Core Text places the two
@@ -1665,6 +1678,7 @@ impl<'a> Placement<'a> {
             overlaid.then_some(position.x_offset)
         };
         let start = glyphs.len();
+        let mut base_tracking: Option<(u32, i32)> = None;
         for (index, ((info, position), plain)) in
             infos.iter().zip(positions).zip(plain_positions).enumerate()
         {
@@ -1682,16 +1696,32 @@ impl<'a> Placement<'a> {
             let back = overlay(index + 1).filter(|&offset| offset < 0);
             let forward = overlay(index).filter(|&offset| offset > 0);
             let given_up = back.unwrap_or(0).saturating_sub(forward.unwrap_or(0));
+            let shaped_advance = position.x_advance.saturating_add(given_up);
             let (advance, plain_advance) = (
-                tracked(position.x_advance.saturating_add(given_up)),
+                tracked(shaped_advance),
                 tracked(plain.x_advance.saturating_add(given_up)),
             );
+            let moved = position.x_offset != 0 || position.y_offset != 0;
+            let base_tracked = match base_tracking {
+                Some((cluster, added))
+                    if self.direction == WritingDirection::LeftToRight
+                        && cluster == info.cluster
+                        && position.x_advance == 0
+                        && moved =>
+                {
+                    added
+                }
+                _ => 0,
+            };
+            if position.x_advance != 0 {
+                base_tracking = Some((info.cluster, advance.saturating_sub(shaped_advance)));
+            }
             let (x, plain_x) = if overlay(index).is_some() {
                 (0.0, 0.0)
             } else {
                 (
-                    narrow(self.points(position.x_offset)),
-                    narrow(self.points(plain.x_offset)),
+                    narrow(self.points(position.x_offset.saturating_sub(base_tracked))),
+                    narrow(self.points(plain.x_offset.saturating_sub(base_tracked))),
                 )
             };
             let x_advance = if let Some((drawn_size, subunits_per_em)) = self.whole_points {

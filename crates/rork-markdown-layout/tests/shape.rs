@@ -531,6 +531,41 @@ fn the_instance_gives_the_tracking_that_each_glyph_with_an_advance_takes() {
     assert_eq!(advances(-50), Ok(vec![(1, 1.0), (0, 6.0)]));
 }
 
+/// Core Text adds the tracking of `.SFDevanagari-Regular` to the advance of क and draws the vowel
+/// sign of के where it draws it without tracking. The test font's `GPOS` table moves the mark,
+/// glyph 3, and its base, glyph 1.
+#[test]
+fn a_mark_that_positioning_moves_keeps_its_place_when_its_base_takes_tracking() {
+    let marked = font(
+        character_map(&[((3, 10), format_12(&[(u32::from('a'), 1), (0x0301, 3)]))]),
+        vec![
+            (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"mark")),
+            (*b"GDEF", gdef_marking_glyph_3()),
+        ],
+    )
+    .expect("the font has a character map");
+    let origins = |tracking: i32| {
+        let instance = FontInstance {
+            tracking,
+            ..FontInstance::with_point_size(marked.clone(), 20.0)
+        };
+        shaped(&instance, "a\u{301}", 0.."a\u{301}".len()).map(|glyphs| {
+            let mut pen = 0.0;
+            glyphs
+                .iter()
+                .map(|glyph| {
+                    let origin = (glyph.id, pen + f64::from(glyph.x_offset), glyph.y_offset);
+                    pen += glyph.x_advance;
+                    (origin, glyph.x_advance)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let mark = ((3, 10.0, 4.0), 0.0);
+    assert_eq!(origins(0), Ok(vec![((1, 2.0, 4.0), 8.0), mark]));
+    assert_eq!(origins(100), Ok(vec![((1, 2.0, 4.0), 10.0), mark]));
+}
+
 #[test]
 fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
     let emoji = |tables: Vec<([u8; 4], Vec<u8>)>| {
