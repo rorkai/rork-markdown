@@ -38,7 +38,7 @@ package struct LinkArea: Equatable, Sendable {
 ///
 /// Nested quotes and lists stop indenting at half the width, so deeply nested text stays inside
 /// the block.
-package final class BlockLayout {
+package final class BlockLayout: UnitLayout {
     /// The width in points of the area that the block fills.
     ///
     /// Lines wrap at this width when ``wrapsLines`` is true.

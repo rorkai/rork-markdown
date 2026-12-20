@@ -10,7 +10,7 @@ package struct PlacedUnit {
     package let id: ReplyUnitID
 
     /// The unit's layout.
-    package let layout: BlockLayout
+    package let layout: any UnitLayout
 
     /// Runs of the layout's lines, each at most ``ReplyLayout/maximumTileHeight`` tall.
     package let lineRuns: [Range<Int>]
@@ -694,7 +694,7 @@ package final class ReplyLayout {
 
     private struct Unit {
         let serial: UInt64
-        let layout: BlockLayout
+        let layout: any UnitLayout
         let lineRuns: [Range<Int>]
 
         /// The distance in points from the top of the block.
@@ -750,7 +750,7 @@ package final class ReplyLayout {
         let previousRevision: UInt64?
         let unitCount: Int
         let firstUnit: Int
-        let units: [(layout: BlockLayout, lineRuns: [Range<Int>])]
+        let units: [(layout: any UnitLayout, lineRuns: [Range<Int>])]
 
         var isComplete: Bool {
             firstUnit + units.count == unitCount
@@ -890,7 +890,7 @@ package final class ReplyLayout {
     }
 
     /// Hands layouts that the reply dropped to ``BackgroundRelease``.
-    private static func release(_ dropped: consuming [BlockLayout]) {
+    private static func release(_ dropped: consuming [any UnitLayout]) {
         BackgroundRelease.shared.release(consume dropped) { $0.retainedBytes }
     }
 
@@ -2709,7 +2709,7 @@ package final class ReplyLayout {
         }
         let anchorLocation = locateAnchor()
         var firstMoved = entries.count
-        var dropped: [BlockLayout] = []
+        var dropped: [any UnitLayout] = []
         for result in results {
             guard let index = positions[result.key], entries[index].version == result.version
             else {
@@ -2733,7 +2733,7 @@ package final class ReplyLayout {
     ///
     /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
     ///   it does not show. The caller releases them with `release(_:)`.
-    private func install(_ result: consuming LaidOutBlock, at index: Int) -> [BlockLayout] {
+    private func install(_ result: consuming LaidOutBlock, at index: Int) -> [any UnitLayout] {
         guard !entries[index].isCustom else {
             return result.units.map(\.layout)
         }
@@ -2846,7 +2846,7 @@ package final class ReplyLayout {
         maximumUnitLength: Int = .max,
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
     ) -> LaidOutBlock {
-        var units: [(layout: BlockLayout, lineRuns: [Range<Int>])] = []
+        var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
         var offset: CGFloat = 0
         while units.count < work.units.count,
             units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
@@ -2884,7 +2884,7 @@ package final class ReplyLayout {
         spacingBelow: CGFloat?,
         while shouldContinue: (_ height: CGFloat) -> Bool
     ) -> LaidOutBlock {
-        var units: [(layout: BlockLayout, lineRuns: [Range<Int>])] = []
+        var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
         var height: CGFloat = 0
         var spacing = spacingBelow
         var position = work.units.count
@@ -2914,7 +2914,7 @@ package final class ReplyLayout {
         of work: Work,
         width: CGFloat,
         style: LayoutStyle
-    ) -> (layout: BlockLayout, lineRuns: [Range<Int>]) {
+    ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
         let unit = work.units[position]
         let layout = BlockLayout(
             block: unit.block,
