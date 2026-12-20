@@ -95,6 +95,33 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Whether the run still has to select the text of its last message.
     private var selectsLastMessage = false
 
+    /// Whether the run counts the moves of the text at the top of the screen.
+    private var measuresReadingPlace = false
+
+    /// Whether the rows keep the text at the top of the screen in place, as `scroll-up-transcript`
+    /// describes.
+    private var keepsReadingPlace = false
+
+    /// The row at the top of the screen and the distance in points from the top of that row to
+    /// the top of the screen, which the run keeps while rows change, or `nil` when the rows do not
+    /// keep the text at the top of the screen in place.
+    ///
+    /// The run sets it after each of its own scrolls. A shift of the text in that row moves the
+    /// distance with the text. A change of a row's height only puts the row back where the place
+    /// says, so a change that an invalidation applies before its handler runs moves nothing twice.
+    private var readingPlace: (item: Int, offsetInRow: CGFloat)?
+
+    /// The unit at the top of the screen when the run last compared its place, or `nil` before
+    /// the first comparison.
+    private var reference: ScreenPlace?
+
+    /// The distance that the run scrolled since that comparison, without the scrolls that keep
+    /// text in place.
+    private var scrolledSinceReference: CGFloat = 0
+
+    /// The frames in which the text at the top of the screen moved by more than the run scrolled.
+    private var jumps = VisibleJumps()
+
     /// The surface that holds the run's selection, or `nil` before the run selects.
     private weak var selectedSurface: MarkdownSurfaceView?
 
@@ -199,9 +226,51 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         rowHeights.heightChanges += 1
+        let heightChange = abs(change.newHeight - change.oldHeight)
+        rowHeights.heightChangePoints += heightChange
+        rowHeights.largestHeightChangePoints = max(
+            rowHeights.largestHeightChangePoints,
+            heightChange
+        )
         let context = UICollectionViewFlowLayoutInvalidationContext()
         context.invalidateFlowLayoutDelegateMetrics = true
         collectionView.collectionViewLayout.invalidateLayout(with: context)
+        if keepsReadingPlace {
+            collectionView.layoutIfNeeded()
+            keepReadingPlace()
+        }
+    }
+
+    /// Returns the row at the top of the screen and the distance in points from the top of the
+    /// row to the top of the screen, or `nil` if no row shows there.
+    private func placeAtScreenTop() -> (item: Int, offsetInRow: CGFloat)? {
+        let screen = collectionView.bounds
+        let row = collectionView.collectionViewLayout.layoutAttributesForElements(in: screen)?
+            .filter { $0.representedElementCategory == .cell && $0.frame.maxY > screen.minY }
+            .min { $0.frame.minY < $1.frame.minY }
+        return row.map { ($0.indexPath.item, screen.minY - $0.frame.minY) }
+    }
+
+    /// Moves the reading place with the text of its row that shifted down by `shift` points.
+    private func moveReadingPlace(of item: Int, by shift: CGFloat) {
+        guard var place = readingPlace, place.item == item else {
+            return
+        }
+        place.offsetInRow += shift
+        readingPlace = place
+        keepReadingPlace()
+    }
+
+    /// Scrolls the collection view so that the top of the screen is at the reading place.
+    private func keepReadingPlace() {
+        guard let place = readingPlace,
+            let row = collectionView.layoutAttributesForItem(
+                at: IndexPath(item: place.item, section: 0)
+            )
+        else {
+            return
+        }
+        collectionView.contentOffset.y = row.frame.minY + place.offsetInRow
     }
 
     func collectionView(
@@ -230,6 +299,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if let cell = cell as? MessageCell {
             let document = document(of: messages[indexPath.item], at: indexPath.item)
             cell.surface.reply = document.reply.layout
+            let item = indexPath.item
+            cell.surface.onAnchorShift =
+                keepsReadingPlace
+                ? { [weak self] shift in self?.moveReadingPlace(of: item, by: shift) } : nil
         }
         return cell
     }
@@ -274,7 +347,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         for message in next {
             message.renderers = renderers
         }
-        guard scenario.kind == .scrollTranscriptCold else {
+        guard scenario.kind.laysOutWhileMeasuring else {
             let layoutStart = CACurrentMediaTime()
             for (item, message) in next.enumerated() {
                 _ = document(of: message, at: item)
@@ -299,6 +372,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         messages = next
         rowHeights = RowHeights()
         staleStrips = StaleStrips()
+        measuresReadingPlace = scenario.kind == .scrollUpTranscript
+        keepsReadingPlace = measuresReadingPlace && scenario.keepsReadingPlace
+        readingPlace = nil
+        reference = nil
+        scrolledSinceReference = 0
+        jumps = VisibleJumps()
         observeUpdates()
         collectionView.reloadData()
         collectionView.layoutIfNeeded()
@@ -317,6 +396,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if scenario.kind == .darkModeTranscript {
             scrollDirection = 0
             collectionView.contentOffset.y = collectionView.contentSize.height / 3
+        }
+        if scenario.kind == .scrollUpTranscript {
+            scrollDirection = -1
+            collectionView.contentOffset.y = max(
+                collectionView.contentOffset.y,
+                collectionView.contentSize.height + collectionView.adjustedContentInset.bottom
+                    - collectionView.bounds.height
+            )
+            readingPlace = keepsReadingPlace ? placeAtScreenTop() : nil
         }
         startMeasuring(streams: followsEnd)
     }
@@ -438,6 +526,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
         case .scrollTranscript, .scrollTranscriptCold, .flingTranscript, .darkModeTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
+        case .scrollUpTranscript:
+            return BenchmarkDocuments.scrollUpTranscript().map(Message.init)
         case .flingReversal:
             return BenchmarkDocuments.reversalTranscript().map(Message.init)
         case .scrollLong, .restyleLong:
@@ -530,7 +620,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             offset = bottom
             scrollDirection = -1
         }
+        let start = collectionView.contentOffset.y
         collectionView.contentOffset.y = min(max(top, offset), bottom)
+        let scrolled = collectionView.contentOffset.y - start
+        scrolledSinceReference += scrolled
+        if keepsReadingPlace {
+            readingPlace =
+                placeAtScreenTop() ?? readingPlace.map { ($0.item, $0.offsetInRow + scrolled) }
+        }
         prepareStripsAhead(at: link.targetTimestamp)
         if (scrollDirection < 0 && offset <= top) || elapsed > scenario.seconds + 1 {
             finish()
@@ -860,6 +957,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 return
             }
             rowHeights.countFrame(showing: staleRows())
+            if measuresReadingPlace {
+                compareReadingPlace()
+            }
             let start = CACurrentMediaTime()
             let stale = visibleSurfaces().reduce(0) { $0 + $1.countStaleVisibleStrips() }
             staleStrips.countFrame(
@@ -870,6 +970,85 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         link.isEnabled = true
         updateLink = link
+    }
+
+    /// Compares where the unit at the top of the screen is now with where the run's own scroll
+    /// alone would have put it, then takes the unit at the top of the screen for the next
+    /// comparison.
+    ///
+    /// While a visible row shows an earlier layout and the strips of a newer one draw, the
+    /// row's layout is not what the screen shows. The comparison then waits and spans those
+    /// frames.
+    private func compareReadingPlace() {
+        let showsEarlierLayout = collectionView.indexPathsForVisibleItems.contains { indexPath in
+            guard indexPath.item < messages.count,
+                let reply = messages[indexPath.item].existingDocument?.reply.layout
+            else {
+                return false
+            }
+            return reply.shownHeight != reply.height
+        }
+        guard !showsEarlierLayout else {
+            jumps.framesShowingEarlierLayouts += 1
+            return
+        }
+        if let reference {
+            if let place = place(of: reference.unit, in: reference.item) {
+                jumps.count(
+                    from: reference,
+                    to: place,
+                    scrolled: scrolledSinceReference,
+                    inWarmUp: stripsAfterWarmUp == nil
+                )
+            } else {
+                jumps.lostUnits += 1
+            }
+        }
+        reference = placeAtTopOfScreen()
+        scrolledSinceReference = 0
+    }
+
+    /// Returns the place of the first laid-out unit that shows at the top of the screen, or `nil`
+    /// if no visible row has one.
+    private func placeAtTopOfScreen() -> ScreenPlace? {
+        let top = collectionView.bounds.minY
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+            guard indexPath.item < messages.count,
+                let reply = messages[indexPath.item].existingDocument?.reply.layout,
+                let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
+                row.maxY > top
+            else {
+                continue
+            }
+            let area = CGRect(
+                x: 0,
+                y: max(0, top - row.minY),
+                width: row.width,
+                height: collectionView.bounds.maxY - max(top, row.minY)
+            )
+            if let unit = reply.units(in: area).first {
+                return place(of: unit.id, in: indexPath.item)
+            }
+        }
+        return nil
+    }
+
+    /// Returns the place of a unit of a row's reply, or `nil` if the reply has no such laid-out
+    /// unit.
+    private func place(of unit: ReplyUnitID, in item: Int) -> ScreenPlace? {
+        guard item < messages.count,
+            let reply = messages[item].existingDocument?.reply.layout,
+            let row = collectionView.layoutAttributesForItem(at: IndexPath(item: item, section: 0)),
+            let placed = reply.allUnits().first(where: { $0.id == unit })
+        else {
+            return nil
+        }
+        return ScreenPlace(
+            item: item,
+            unit: unit,
+            unitTop: placed.top,
+            screenTop: row.frame.minY + placed.top - collectionView.contentOffset.y
+        )
     }
 
     /// Returns the surfaces of the rows or the SwiftUI views that the run shows on screen.
@@ -1043,6 +1222,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 footprint: footprint,
                 rows: rows,
                 highlighter: highlighter?.calls,
+                jumps: measuresReadingPlace ? jumps : nil,
                 colorLag: lags.isEmpty
                     ? nil
                     : ColorLag(
@@ -1097,6 +1277,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The calls of the run's highlighter, or `nil` when the run colors no code.
         var highlighter: BenchmarkHighlighter.Calls?
 
+        /// The frames in which the text at the top of the screen moved by more than the run
+        /// scrolled, or `nil` when the run does not count them.
+        var jumps: VisibleJumps?
+
         /// How long the code lines that ended during the run waited for a highlighter call to
         /// return with them, or `nil` when the run colors no code.
         var colorLag: ColorLag?
@@ -1121,12 +1305,18 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The changes of a document's height that resized its row.
         var heightChanges = 0
 
+        /// The sum of those changes in points, each counted without its sign.
+        var heightChangePoints: CGFloat = 0
+
+        /// The largest of those changes in points, without its sign.
+        var largestHeightChangePoints: CGFloat = 0
+
         /// The number of frames in a row that each stale row has stayed stale, by item.
         private var staleFrames: [Int: Int] = [:]
 
         private enum CodingKeys: String, CodingKey {
             case staleRowFrames, longestStaleFrames, staleRowsAtEnd, estimatedRowsAtEnd
-            case heightChanges
+            case heightChanges, heightChangePoints, largestHeightChangePoints
         }
 
         /// Counts a UI update that committed some stale rows.
@@ -1175,6 +1365,77 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             } else {
                 frames += 1
                 strips += stale
+            }
+        }
+    }
+
+    /// Where a laid-out unit of a row was when a UI update committed.
+    private struct ScreenPlace {
+        var item: Int
+        var unit: ReplyUnitID
+
+        /// The distance in points from the top of the row's reply to the top of the unit.
+        var unitTop: CGFloat
+
+        /// The distance in points from the top of the collection view's bounds to the top of the
+        /// unit.
+        var screenTop: CGFloat
+    }
+
+    /// The frames in which the text at the top of the screen moved by more than the run scrolled.
+    private struct VisibleJumps: Encodable {
+        /// The comparisons, from the start of the run.
+        ///
+        /// They include the first second, because the rows of a conversation that opens settle
+        /// their heights mostly then.
+        var comparisons = 0
+
+        /// The comparisons in which the text moved by more than a point.
+        var frames = 0
+
+        /// Those of the frames in which the text moved inside its row and not only with the row.
+        var framesInRow = 0
+
+        /// Those of the frames in the first second of the run.
+        var framesInWarmUp = 0
+
+        /// The largest of the moves, in points.
+        var largestPoints: CGFloat = 0
+
+        /// The sum of the moves, in points.
+        var totalPoints: CGFloat = 0
+
+        /// The comparisons that found the unit no longer laid out.
+        var lostUnits = 0
+
+        /// The frames in which a visible row showed an earlier layout while strips drew, which
+        /// the comparisons span.
+        var framesShowingEarlierLayouts = 0
+
+        /// Counts a comparison.
+        ///
+        /// - Parameters:
+        ///   - reference: Where the unit was at the comparison before.
+        ///   - place: Where the unit is now.
+        ///   - scrolled: The distance that the run scrolled since the comparison before.
+        ///   - inWarmUp: Whether the run's warm-up has not ended yet.
+        mutating func count(
+            from reference: ScreenPlace,
+            to place: ScreenPlace,
+            scrolled: CGFloat,
+            inWarmUp: Bool
+        ) {
+            comparisons += 1
+            let move = abs(place.screenTop - (reference.screenTop - scrolled))
+            guard move > 1 else {
+                return
+            }
+            frames += 1
+            framesInWarmUp += inWarmUp ? 1 : 0
+            largestPoints = max(largestPoints, move)
+            totalPoints += move
+            if abs(place.unitTop - reference.unitTop) > 1 {
+                framesInRow += 1
             }
         }
     }
