@@ -6,9 +6,10 @@ package import UIKit
 ///
 /// Offsets count UTF-16 code units of the paragraph's text, as `NSString` and `UITextInput` do.
 /// Points and rectangles are in points from the paragraph's top left corner, with y growing down.
-/// The caret stops are the boundaries between grapheme clusters, and no query returns an offset
-/// inside a grapheme cluster. A query reads only the lines it needs, never lays out again, and may
-/// run on any thread at the same time as the others.
+/// The caret stops are the boundaries between grapheme clusters. A line can also start inside a
+/// grapheme cluster, between a space and a combining mark or joiner after it, and that line start
+/// is the one offset inside a grapheme cluster that a query returns. A query reads only the lines
+/// it needs, never lays out again, and may run on any thread at the same time as the others.
 package final class CoreDisplayList: Sendable {
     /// Which of the two caret positions of an offset a ``TextPosition`` means.
     ///
@@ -139,14 +140,15 @@ package final class CoreDisplayList: Sendable {
     /// Returns the caret of a position, a rectangle 0 points wide that crosses its line's band and
     /// ink.
     ///
-    /// An offset inside a grapheme cluster means the start of the cluster, and an offset past the
-    /// end of the text means its end. The offset after a character that ends a line, such as a line
-    /// feed, has its caret only at the start of the next line. Whitespace that hangs at the end of
-    /// a left-to-right line, and a tab that ends the line's content and that no other content
-    /// follows in visual order, have their carets no further right than the end of the line's box,
-    /// where the tail indent puts it, or than the width when a head indent puts the box past it.
-    /// That limit never moves a caret back past the right edge of the line's content or of a
-    /// formula on it. A paragraph without lines gives `.zero`.
+    /// An offset inside a grapheme cluster means the start of the cluster, or the start of the line
+    /// when a line starts inside the cluster at or before the offset, and an offset past the end of
+    /// the text means its end. The offset after a character that ends a line, such as a line feed,
+    /// has its caret only at the start of the next line. Whitespace that hangs at the end of a
+    /// left-to-right line, and a tab that ends the line's content and that no other content follows
+    /// in visual order, have their carets no further right than the end of the line's box, where
+    /// the tail indent puts it, or than the width when a head indent puts the box past it. That
+    /// limit never moves a caret back past the right edge of the line's content or of a formula on
+    /// it. A paragraph without lines gives `.zero`.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core fails.
     package func caretRect(for position: TextPosition) throws(CoreFontState.Failure) -> CGRect {

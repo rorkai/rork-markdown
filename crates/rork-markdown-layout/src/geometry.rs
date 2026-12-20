@@ -4,8 +4,11 @@
 //! An offset counts UTF-16 code units of the paragraph's rendered text, as the text ranges of the
 //! display list do and as `UITextInput` and Android's text APIs do. A [`Position`] is an offset
 //! with an [`Affinity`]. The boundaries between grapheme clusters are the caret stops, with the
-//! extended grapheme clusters of UAX #29 as ICU4X finds them, and no query returns an offset inside
-//! a grapheme cluster. A query that takes an offset inside one treats it as the cluster's start.
+//! extended grapheme clusters of UAX #29 as ICU4X finds them. A line can also start inside a
+//! grapheme cluster, between a space and a combining mark or joiner after it. The start of such a
+//! line is a caret stop, and it is the one offset inside a grapheme cluster that a query returns. A
+//! query that takes another offset inside a cluster treats it as the cluster's start, or as the
+//! line's start when a line starts inside the cluster before the offset.
 //!
 //! A caret lies on an edge of the glyphs of a grapheme cluster. When one shaped cluster holds
 //! several grapheme clusters, as the ligature of the Arabic lam and alef does, its advance is
@@ -841,12 +844,12 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             })
     }
 
-    /// Returns a range within the paragraph's text whose ends lie between grapheme clusters and
-    /// outside formulas.
+    /// Returns a range within the paragraph's text whose ends are caret stops outside formulas.
     ///
-    /// An end inside a grapheme cluster moves to the cluster's start, so a range inside one
-    /// cluster is empty. A range that holds part of a formula grows to hold all of it, as
-    /// Math.md asks of a selection.
+    /// An end inside a grapheme cluster moves to the cluster's start, or to the line's start when a
+    /// line starts inside the cluster at or before the end, so a range inside one cluster on one
+    /// line is empty. A range that holds part of a formula grows to hold all of it, as Math.md asks
+    /// of a selection.
     fn clamp(&self, range: Range<u32>) -> Range<u32> {
         let start = self.normalize(range.start);
         if range.end <= range.start {
