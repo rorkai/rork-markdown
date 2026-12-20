@@ -2019,7 +2019,10 @@ package final class ReplyLayout {
     ///
     /// If the visible area follows the anchor, units above the laid-out text at the anchor go in
     /// from the bottom up, so that text stays in place. The visible area then moves with it, and
-    /// blocks above that it reaches are laid out from their bottom up too.
+    /// blocks above that it reaches are laid out from their bottom up too. If estimated space stays
+    /// above those units in the visible area and they come out shorter than their estimates, that
+    /// space takes the difference instead. The text in view then stays where it was, so the
+    /// anchor cannot cross the estimated space to text above it before a job lays it out.
     ///
     /// While no frame has shown the first screen that a job laid out for the blocks of a parse
     /// off the main actor, this lays out the visible blocks in another such job instead, and the
@@ -2041,6 +2044,7 @@ package final class ReplyLayout {
         let anchorLocation =
             followsAnchor ? locateAnchor(visibleBottom: visible.upperBound) : locateAnchor()
         let followedAnchor = followsAnchor ? anchorLocation : nil
+        let requested = visible
         let clock = ContinuousClock()
         let deadline =
             isFirstScreen && !arrivedWithEstimates
@@ -2080,8 +2084,19 @@ package final class ReplyLayout {
             }
             index -= 1
         }
+        if visible.lowerBound < requested.lowerBound,
+            let grown = growEstimatedSpace(
+                above: start,
+                in: visible,
+                by: requested.lowerBound - visible.lowerBound
+            )
+        {
+            visible = requested
+            firstChange = min(firstChange ?? grown, grown)
+            movesVisibleArea = true
+        }
         if movesVisibleArea, let firstChange {
-            for index in (firstChange + 1)..<start {
+            for index in (firstChange + 1)..<max(firstChange + 1, start) {
                 place(at: index)
             }
             layoutVisibleBlocks()
@@ -2352,6 +2367,50 @@ package final class ReplyLayout {
         entry.isCustom || (!entry.units.isEmpty && entry.firstUnitIndex == 0)
     }
 
+    /// Adds height to the estimated space nearest above the laid-out text at the anchor, so that
+    /// this text stays in place.
+    ///
+    /// The search goes up from the anchored block while the blocks reach into the visible area.
+    /// A block without laid-out units has that space, and so has the estimated end of a block
+    /// above the anchored one and the estimated top of any of them.
+    ///
+    /// - Parameters:
+    ///   - start: The index of the anchored block.
+    ///   - visible: The visible heights, in points from the top of the reply.
+    ///   - height: The height in points to add.
+    /// - Returns: The index of the block that got the height. It is `nil` if laid-out text fills
+    ///   the visible area above the anchor, or if the space is above units that another view
+    ///   shows.
+    private func growEstimatedSpace(
+        above start: Int,
+        in visible: Range<CGFloat>,
+        by height: CGFloat
+    ) -> Int? {
+        var index = start
+        while index >= 0, entries[index].top + entries[index].height > visible.lowerBound {
+            let entry = entries[index]
+            let hasUnits = entry.laidOutRevision == entry.revision && !entry.units.isEmpty
+            let hasEstimatedEnd = entry.firstUnitIndex + entry.units.count < entry.plan.count
+            if entry.isCustom {
+                index -= 1
+            } else if !hasUnits || (index < start && hasEstimatedEnd) {
+                entries[index].estimate += height
+                return index
+            } else if entry.firstUnitIndex > 0 {
+                guard !showsInSeveralViews else {
+                    return nil
+                }
+                for position in entry.units.indices {
+                    entries[index].units[position].offset += height
+                }
+                return index
+            } else {
+                index -= 1
+            }
+        }
+        return nil
+    }
+
     /// Lays out the visible part of a block above the anchor from its bottom up.
     ///
     /// The view keeps the text at the anchor in place, so the block grows or shrinks at its top.
@@ -2390,12 +2449,8 @@ package final class ReplyLayout {
     /// a height in points or reach a unit too long to lay out on the main actor.
     ///
     /// If the block's laid-out units of its current plan start at that unit, they stay and follow
-    /// the new units. Otherwise the new units replace them.
-    ///
-    /// If units above the new ones keep their estimates and the new units fit below the estimated
-    /// place of the first of them, the new units end where the units below them start. The space
-    /// left over goes to the estimates above, so nothing below moves while those units wait for
-    /// a job. Otherwise the new units start at the estimated place of the first of them.
+    /// the new units. Otherwise the new units replace them. The new units start at the estimated
+    /// place of the first of them.
     ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
@@ -2433,7 +2488,8 @@ package final class ReplyLayout {
         }
         for unit in result.units {
             let offset =
-                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing } ?? 0
+                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
+                ?? tops[result.firstUnit]
             units.append(
                 Unit(
                     serial: nextSerial,
@@ -2443,17 +2499,6 @@ package final class ReplyLayout {
                 )
             )
             nextSerial += 1
-        }
-        let last = units[units.count - 1]
-        let runHeight =
-            unitsBelow.first.map { last.offset + last.layout.advance + $0.layout.leadingSpacing }
-            ?? last.offset + last.layout.height
-        let endingTop = (unitsBelow.first?.offset ?? tops[end]) - runHeight
-        let firstTop =
-            result.firstUnit > 0 && endingTop >= tops[result.firstUnit]
-            ? endingTop : tops[result.firstUnit]
-        for position in units.indices {
-            units[position].offset += firstTop
         }
         for var unit in unitsBelow {
             if let previous = units.last {

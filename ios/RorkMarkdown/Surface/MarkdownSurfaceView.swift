@@ -585,7 +585,7 @@ package final class MarkdownSurfaceView: UIView {
         case .by(let scroll, let distance):
             if let scrollView {
                 scroll.target = target(of: scroll, by: distance, in: scrollView)
-                scrollView.contentOffset.y = scroll.target
+                scrollView.contentOffset.y = contentOffset(showing: scroll.target, in: scrollView)
             }
         case .toEnd(let offset):
             if let scrollView, !scrollView.isTracking,
@@ -601,12 +601,12 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the content offset that keeps the visible text in place after a change moved it.
+    /// Returns the target that keeps the visible text in place after a change moved it.
     ///
-    /// The scroll adds the distance that the text moved to the shared target, or to the offset
-    /// where the reader holds the scroll view while they drag it or it decelerates. It stops at
-    /// the top of the scroll view, so text that moved up by more than the content above it moves
-    /// up with the content.
+    /// The target adds the distance that the text moved to the shared target, or to the offset
+    /// where the reader holds the scroll view while they drag it or it decelerates. It can lie
+    /// above the top of the scroll view, so that the changes of several views add up to the same
+    /// target in any order.
     private func target(
         of scroll: SharedScroll,
         by distance: CGFloat,
@@ -615,7 +615,15 @@ package final class MarkdownSurfaceView: UIView {
         let start =
             scrollView.isTracking || scrollView.isDecelerating
             ? scrollView.contentOffset.y : scroll.target
-        return max(-scrollView.adjustedContentInset.top, start + distance)
+        return start + distance
+    }
+
+    /// Returns the content offset that shows a target, which stops at the top of the scroll
+    /// view.
+    ///
+    /// Text that moved up by more than the content above it then moves up with the content.
+    private func contentOffset(showing target: CGFloat, in scrollView: UIScrollView) -> CGFloat {
+        max(-scrollView.adjustedContentInset.top, target)
     }
 
     /// Whether the enclosing scroll view shows the end of its content.
@@ -1012,8 +1020,9 @@ package final class MarkdownSurfaceView: UIView {
             visible.origin.y += endScrollDistance(from: offset, of: reply)
         case .by(let scroll, let distance):
             if let scrollView {
+                let target = target(of: scroll, by: distance, in: scrollView)
                 visible.origin.y +=
-                    target(of: scroll, by: distance, in: scrollView) - scrollView.contentOffset.y
+                    contentOffset(showing: target, in: scrollView) - scrollView.contentOffset.y
             } else {
                 visible.origin.y += distance
             }

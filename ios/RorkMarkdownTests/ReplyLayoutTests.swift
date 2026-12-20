@@ -1122,6 +1122,62 @@ func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
     #expect(abs(after.top - reply.anchor - distance) < 0.5)
 }
 
+@MainActor
+@Test("Text in view stays in place when the units above it reach a block too long to lay out")
+func textInViewStaysWhenUnitsAboveItReachABlockTooLongToLayOut() async throws {
+    let opening: [TestInline] = (0..<6).flatMap { line -> [TestInline] in
+        line < 5 ? [.text("x"), .lineBreak] : [.text("x")]
+    }
+    let lines: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph([.text("Item number \($0) in the list")])]) }
+    )
+    let document = TestDocument([.paragraph(opening), .paragraph(lines + longLink()), .list(items)])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<120)
+    ensureLayoutAsAView(reply, in: 850..<1450)
+    ensureLayoutAsAView(reply, in: 410..<1010)
+    let item = try #require(reply.allUnits().first { $0.layout.text.contains("number 16 ") })
+    let distance = item.top - reply.anchor
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when the units above it reach a block with an estimated end")
+func textInViewStaysWhenUnitsAboveItReachABlockWithAnEstimatedEnd() async throws {
+    let breaks: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let firstList = TestList(
+        items: (0..<7).map {
+            (nil, [.paragraph(($0 == 6 ? breaks + longLink() : []) + [.text("Item \($0)")])])
+        }
+    )
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph([.text("Item number \($0) in the list")])]) }
+    )
+    let jobs = HeldJobs()
+    let reply = unlaidOut(TestDocument([.list(firstList), .list(items)]), jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<120)
+    reply.ensureLayout(in: 850..<1450)
+    let item = try #require(reply.allUnits().first { $0.top > 790 })
+    ensureLayoutAsAView(reply, in: 400..<1000)
+    let shown = try #require(reply.allUnits().first { $0.id == item.id })
+    let distance = shown.top - reply.anchor
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor
