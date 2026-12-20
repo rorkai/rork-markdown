@@ -1843,6 +1843,11 @@ package final class ReplyLayout {
 
     /// Moves a block to follow the block above it in the style of its layout.
     private func place(at index: Int) {
+        entries[index].top = placedTop(at: index)
+    }
+
+    /// Returns the top of a block that follows the block above it in the style of its layout.
+    private func placedTop(at index: Int) -> CGFloat {
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
             if top > 0 {
@@ -1850,7 +1855,7 @@ package final class ReplyLayout {
             }
             top += padding(of: entries[index]).top
         }
-        entries[index].top = top
+        return top
     }
 
     /// Returns the padding around a block's text, which a block that a renderer's view shows
@@ -2075,9 +2080,11 @@ package final class ReplyLayout {
         while index >= 0, index + 1 < entries.count, hasLaidOutTop(entries[index + 1]),
             entries[index].top + entries[index].height > visible.lowerBound
         {
-            let bottom = entries[index].top + entries[index].height
+            let topBelow = entries[index + 1].top
             if layoutUnitsAboveAnchor(at: index, in: visible) {
-                let shift = entries[index].top + entries[index].height - bottom
+                place(at: index)
+                place(at: index + 1)
+                let shift = entries[index + 1].top - topBelow
                 visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
                 firstChange = min(firstChange ?? index, index)
                 movesVisibleArea = movesVisibleArea || shift != 0
@@ -2371,8 +2378,9 @@ package final class ReplyLayout {
     /// this text stays in place.
     ///
     /// The search goes up from the anchored block while the blocks reach into the visible area.
-    /// A block without laid-out units has that space, and so has the estimated end of a block
-    /// above the anchored one and the estimated top of any of them.
+    /// A block without units has that space, and so has the estimated end of a block above the
+    /// anchored one and the estimated top of any of them. Units laid out for an earlier width or
+    /// style still show text, so they count as laid out.
     ///
     /// - Parameters:
     ///   - start: The index of the anchored block.
@@ -2389,11 +2397,10 @@ package final class ReplyLayout {
         var index = start
         while index >= 0, entries[index].top + entries[index].height > visible.lowerBound {
             let entry = entries[index]
-            let hasUnits = entry.laidOutRevision == entry.revision && !entry.units.isEmpty
             let hasEstimatedEnd = entry.firstUnitIndex + entry.units.count < entry.plan.count
             if entry.isCustom {
                 index -= 1
-            } else if !hasUnits || (index < start && hasEstimatedEnd) {
+            } else if entry.units.isEmpty || (index < start && hasEstimatedEnd) {
                 entries[index].estimate += height
                 return index
             } else if entry.firstUnitIndex > 0 {
@@ -2417,6 +2424,10 @@ package final class ReplyLayout {
     /// If its laid-out units reach its end, the new units go above them. Otherwise the new units
     /// replace them, from the last unit of the block up.
     ///
+    /// The units fill the space down to where the block must end for the block below it to stay
+    /// in place, with the padding and spacing of the latest style of both. A block keeps its
+    /// place from before a style change until the reply places the blocks again.
+    ///
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - visible: The visible heights, in points from the top of the reply.
@@ -2433,8 +2444,9 @@ package final class ReplyLayout {
         }
         let reachesEnd =
             hasCurrentUnits && entry.firstUnitIndex + entry.units.count == entry.plan.count
-        let space =
-            entry.top + (reachesEnd ? entry.units[0].offset : entry.height) - visible.lowerBound
+        let gapBelow = placedTop(at: index + 1) - entry.top - entry.height
+        let top = entries[index + 1].top - gapBelow - entry.height
+        let space = top + (reachesEnd ? entry.units[0].offset : entry.height) - visible.lowerBound
         guard space > 0 else {
             return false
         }

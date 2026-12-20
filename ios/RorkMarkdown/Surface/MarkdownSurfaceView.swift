@@ -622,8 +622,14 @@ package final class MarkdownSurfaceView: UIView {
     /// view.
     ///
     /// Text that moved up by more than the content above it then moves up with the content.
+    /// While the reader drags the scroll view or it decelerates, the offset is the target itself,
+    /// so the changes of several views that start from the offset add up the same in any order,
+    /// and the scroll view bounces back to the top on its own.
     private func contentOffset(showing target: CGFloat, in scrollView: UIScrollView) -> CGFloat {
-        max(-scrollView.adjustedContentInset.top, target)
+        guard !scrollView.isTracking, !scrollView.isDecelerating else {
+            return target
+        }
+        return max(-scrollView.adjustedContentInset.top, target)
     }
 
     /// Whether the enclosing scroll view shows the end of its content.

@@ -1178,6 +1178,51 @@ func textInViewStaysWhenUnitsAboveItReachABlockWithAnEstimatedEnd() async throws
     #expect(abs(after.top - reply.anchor - distance) < 0.5)
 }
 
+@MainActor
+@Test("Paragraphs drawn at an earlier width keep their spacing when the units above them shrink")
+func paragraphsAtAnEarlierWidthKeepTheirSpacing() throws {
+    let first = TestBlock.paragraph([.text(String(repeating: "i", count: 900))])
+    let rows = TestList(items: (0..<90).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let firstHeight = unlaidOut(TestDocument([first]), jobs: HeldJobs()).height
+    let document = TestDocument([
+        first, .paragraph([.text("B")]), .paragraph([.text("C")]), .list(rows),
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: (firstHeight + 1)..<(firstHeight + 201))
+    let spacing =
+        try #require(reply.allUnits().first { $0.layout.text == "C" }).top
+        - (try #require(reply.allUnits().first { $0.layout.text == "B" })).top
+    reply.didDraw()
+    reply.setWidth(345)
+    ensureLayoutAsAView(reply, in: (firstHeight - 80)..<(firstHeight + 250))
+    let b = try #require(reply.allUnits().first { $0.layout.text == "B" })
+    let c = try #require(reply.allUnits().first { $0.layout.text == "C" })
+
+    #expect(abs(c.top - b.top - spacing) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays laid out when a block above it changes its padding with the style")
+func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.bottom += 136
+    let code = TestBlock.code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
+    let rows = TestList(items: (0..<90).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let codeHeight = unlaidOut(TestDocument([code]), style: padded, jobs: HeldJobs()).height
+    let document = TestDocument([code, .paragraph([.text("B")]), .list(rows)])
+    let reply = unlaidOut(document, style: padded, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: (codeHeight + 4)..<(codeHeight + 204))
+    reply.didDraw()
+    reply.setStyle(TextSize.standard.style)
+    let top = codeHeight - padded.codeBlockPadding.bottom - 600
+    ensureLayoutAsAView(reply, in: top..<(top + 600 + padded.codeBlockPadding.bottom + 150))
+    let first = try #require(reply.firstUnit)
+
+    #expect(first.top <= reply.anchor + 0.5)
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor
