@@ -86,6 +86,9 @@ pub fn is_wide(character: char) -> bool {
 /// through a table one by one.
 #[must_use]
 pub fn width_in_half_ems(text: &[u8]) -> usize {
+    if text.is_ascii() {
+        return text.len();
+    }
     let (words, rest) = text.as_chunks::<8>();
     let words = words
         .iter()

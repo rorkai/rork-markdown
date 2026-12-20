@@ -5,7 +5,7 @@ use crate::characters;
 use crate::document::{Block, Document, Record, RecordKind, Strings};
 use crate::math::MathDelimiters;
 use crate::memory;
-use crate::source::Source;
+use crate::source::{Position, Source};
 use crate::writer::RecordPosition;
 
 /// The deepest that a record may sit below its block's root, so that the 64 ancestor entries of a
@@ -114,14 +114,19 @@ impl Model {
             blocks, strings, ..
         } = &mut self.document;
         let text = source.text().as_bytes();
+        let mut position = Position::default();
         for (index, block) in blocks.iter_mut().enumerate().skip(from.block) {
             let first = if index == from.block { from.record } else { 0 };
             for record in block.records.iter_mut().skip(first) {
                 let shown = match record.kind {
+                    RecordKind::Text if record.end as usize <= source.ascii_prefix() => {
+                        record.values[2] = record.end - record.start;
+                        continue;
+                    }
                     RecordKind::Text => {
-                        let start = source.byte_offset(record.start as usize);
-                        let end = source.byte_offset(record.end as usize);
-                        text.get(start..end).unwrap_or_default()
+                        let start = source.position(position, record.start as usize);
+                        position = source.position(start, record.end as usize);
+                        text.get(start.byte..position.byte).unwrap_or_default()
                     }
                     RecordKind::Replaced => {
                         strings.get(record.values[0]).map_or_default(str::as_bytes)

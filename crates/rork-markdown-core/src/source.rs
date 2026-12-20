@@ -5,6 +5,17 @@ use crate::memory;
 /// The byte distance between two checkpoints of the UTF-16 index.
 const STRIDE: usize = 64;
 
+/// The most UTF-16 code units that [`Source::position`] scans past an earlier place before it
+/// starts from a checkpoint instead.
+const NEARBY: usize = 16 * STRIDE;
+
+/// A place in the text, given both as a byte offset and as the UTF-16 offset of the same place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Position {
+    pub(crate) byte: usize,
+    pub(crate) units: usize,
+}
+
 /// The source text of a reply, decoded from UTF-8 that arrives in chunks of any size.
 ///
 /// A chunk may end inside a UTF-8 sequence or right after a CR. The source keeps those bytes, at
@@ -68,6 +79,12 @@ impl Source {
         self.units
     }
 
+    /// Returns the length of the ASCII run that starts the text, which is the same in bytes and
+    /// in UTF-16 code units.
+    pub(crate) fn ascii_prefix(&self) -> usize {
+        self.ascii_prefix
+    }
+
     /// Returns the byte offset of a UTF-16 offset into the text, which undoes
     /// [`utf16_offset`](Self::utf16_offset).
     ///
@@ -88,27 +105,68 @@ impl Source {
     /// ```
     #[must_use]
     pub fn byte_offset(&self, units: usize) -> usize {
+        self.scan(self.checkpoint(units), units).byte
+    }
+
+    /// Returns the place of a UTF-16 offset, with the same byte offset as
+    /// [`byte_offset`](Self::byte_offset).
+    ///
+    /// If the offset lies past the ASCII prefix and a short way after `after`, the scan starts at
+    /// `after` instead of at a checkpoint. Converting offsets in the order of the text then reads
+    /// each byte after the prefix about once.
+    pub(crate) fn position(&self, after: Position, units: usize) -> Position {
+        let from =
+            if units > self.ascii_prefix && (after.units..=after.units + NEARBY).contains(&units) {
+                after
+            } else {
+                self.checkpoint(units)
+            };
+        self.scan(from, units)
+    }
+
+    /// Returns the last place at or before a UTF-16 offset that the index knows without a scan.
+    fn checkpoint(&self, units: usize) -> Position {
         let from = self.ascii_prefix;
         if units <= from {
-            return units;
+            return Position { byte: units, units };
         }
         if units >= self.units {
-            return self.text.len();
+            return Position {
+                byte: self.text.len(),
+                units: self.units,
+            };
         }
         let passed = self.checkpoints.partition_point(|&count| count <= units);
-        let (mut byte, mut count) = match passed.checked_sub(1) {
-            Some(index) => (from + passed * STRIDE, self.checkpoints[index]),
-            None => (from, from),
-        };
-        let bytes = self.text.as_bytes();
-        while count < units || !self.text.is_char_boundary(byte) {
-            let first = bytes[byte];
-            if first & 0xC0 != 0x80 {
-                count += 1 + usize::from(first >= 0xF0);
-            }
-            byte += 1;
+        match passed.checked_sub(1) {
+            Some(index) => Position {
+                byte: from + passed * STRIDE,
+                units: self.checkpoints[index],
+            },
+            None => Position {
+                byte: from,
+                units: from,
+            },
         }
-        byte
+    }
+
+    /// Moves forward from a place at or before a UTF-16 offset to the first character boundary
+    /// before which the text holds at least that many UTF-16 code units.
+    ///
+    /// A byte adds at most one code unit, except the first byte of a character of two code units.
+    /// Each step therefore reads as many bytes as code units are still missing and never passes
+    /// the boundary it looks for. If a step ends inside a character, it has counted that character
+    /// whole, and the scan moves on to its end.
+    fn scan(&self, mut position: Position, units: usize) -> Position {
+        let bytes = self.text.as_bytes();
+        while position.units < units && position.byte < bytes.len() {
+            let end = bytes.len().min(position.byte + units - position.units);
+            position.units += self::units(&bytes[position.byte..end]);
+            position.byte = end;
+        }
+        while !self.text.is_char_boundary(position.byte) {
+            position.byte += 1;
+        }
+        position
     }
 
     /// Decodes a chunk of UTF-8 and appends it to the text.
@@ -248,4 +306,43 @@ fn units(bytes: &[u8]) -> usize {
 /// Returns whether bytes form the start of a UTF-8 sequence that more bytes could complete.
 fn is_incomplete(bytes: &[u8]) -> bool {
     !bytes.is_empty() && std::str::from_utf8(bytes).is_err_and(|error| error.error_len().is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Position, Source};
+
+    #[test]
+    fn a_scan_from_any_earlier_place_stops_at_the_first_boundary_that_holds_the_offset() {
+        let mut source = Source::new();
+        source.push(&[b'x'; 70]);
+        let line =
+            "caf\u{E9} \u{6F22}\u{5B57} \u{1F600}\u{1F469}\u{200D}\u{1F467} a\u{302}\u{301}\r\n";
+        source.push(line.repeat(90).as_bytes());
+        source.finish();
+        let text = source.text();
+        let boundaries: Vec<Position> = text
+            .char_indices()
+            .map(|(byte, _)| byte)
+            .chain([text.len()])
+            .map(|byte| Position {
+                byte,
+                units: text[..byte].encode_utf16().count(),
+            })
+            .collect();
+        for &after in boundaries.iter().step_by(13) {
+            for units in 0..=source.len_utf16() + 2 {
+                let expected = boundaries
+                    .iter()
+                    .find(|boundary| boundary.units >= units)
+                    .copied()
+                    .unwrap_or(boundaries[boundaries.len() - 1]);
+                assert_eq!(
+                    source.position(after, units),
+                    expected,
+                    "{after:?} to {units}"
+                );
+            }
+        }
+    }
 }
