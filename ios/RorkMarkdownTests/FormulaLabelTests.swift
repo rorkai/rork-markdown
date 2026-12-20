@@ -181,6 +181,7 @@ func everyCharacterHasNames() throws {
         ("K", "upper K", "заглавная ка"),
         ("\u{212A}", "kelvin", "кельвин"),
         ("\u{307}", "dot", "точка"),
+        ("\u{20D7}", "right arrow", "стрелка вправо сверху"),
         ("·", "dot", "умножить"),
         ("\u{1D6FB}", "italic nabla", "курсивная набла"),
         ("\u{1D482}", "bold italic a", "жирная а"),
