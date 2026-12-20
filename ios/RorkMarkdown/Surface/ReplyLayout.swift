@@ -498,6 +498,13 @@ package final class ReplyLayout {
     /// A view that keeps state for a block by its id drops that state when the count changes.
     package private(set) var resets: UInt64 = 0
 
+    /// Whether the last reset removed the text at ``anchor``.
+    ///
+    /// It is `false` if the anchor lay above or below the reply, because the reset then only
+    /// moved the text at the anchor. It is also `false` if the reply had no blocks, as while it
+    /// waits for the blocks of a parse off the main actor.
+    package private(set) var lastResetRemovedTextAtAnchor = false
+
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The number of highlighter calls that have not returned yet.
@@ -1072,7 +1079,7 @@ package final class ReplyLayout {
     /// Until a view has drawn the reply, the call also drops the layouts at the old width and
     /// estimates each block's height at the new one. A view that measures the reply at several
     /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the
-    /// width it shows.
+    /// width it shows. The call reports how far those heights moved the text at the anchor.
     package func setWidth(_ width: CGFloat) {
         guard width != self.width else {
             return
@@ -1100,7 +1107,6 @@ package final class ReplyLayout {
         }
         if firstResized < entries.count {
             restack(from: firstResized)
-            report(anchorLocation)
         }
         if !hasBeenDrawn {
             var dropped: [Unit] = []
@@ -1121,6 +1127,9 @@ package final class ReplyLayout {
             hasLaidOutFirstScreen = false
             leftBlocksForFirstScreen = false
             restack(from: 0)
+        }
+        if firstResized < entries.count || !hasBeenDrawn {
+            report(anchorLocation)
         }
         for index in entries.indices where !entries[index].isCustom {
             entries[index].revision += 1
@@ -1653,6 +1662,7 @@ package final class ReplyLayout {
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
+        lastResetRemovedTextAtAnchor = !entries.isEmpty && anchor >= 0 && anchor < height
         stripOrigin = 0
         let dropped = entries
         entries = []
@@ -2035,9 +2045,9 @@ package final class ReplyLayout {
     ///
     /// - Parameters:
     ///   - visible: The visible heights, in points from the top of the reply.
-    ///   - followsAnchor: Whether the visible area starts at ``anchor`` and moves with the text
-    ///     there. Pass `true` only from a view that scrolls by the distance that ``onChange``
-    ///     reports. A fixed area keeps the default, `false`.
+    ///   - followsAnchor: Whether the visible area moves with the text at ``anchor``, which lies
+    ///     at the top of the area or below it. Pass `true` only from a view that scrolls by the
+    ///     distance that ``onChange`` reports. A fixed area keeps the default, `false`.
     package func ensureLayout(in visible: Range<CGFloat>, followsAnchor: Bool = false) {
         if firstScreenFollowsGeneration == layoutGeneration, startFirstScreenJob(in: visible) {
             return
