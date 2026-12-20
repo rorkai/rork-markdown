@@ -1,0 +1,437 @@
+import CoreText
+import UIKit
+
+/// The strikethroughs and underlines of one line, which ``rectangles(scale:)`` places where
+/// TextKit draws them on a display with a given number of pixels per point.
+struct TextDecorations {
+    /// The part of a strikethrough or an underline over the glyphs of one Core Text run that
+    /// share a color.
+    private struct Segment {
+        var isUnderline: Bool
+        var font: UIFont
+        var color: UIColor
+
+        /// The pen position of the first glyph, in the block's coordinates, which is left of
+        /// where a mark sits when the font moves the mark onto its base.
+        var minX: CGFloat
+
+        /// The sum of the glyphs' base advances, which runs from ``minX`` to the next pen position.
+        var width: CGFloat
+
+        /// Whether the segment is white space at the end of the line, whose font counts toward
+        /// where a strikethrough or an underline sits but which neither covers.
+        var isTrailingWhiteSpace: Bool
+
+        /// The glyphs that reach below the baseline, which an underline can break around.
+        var glyphs: [CGGlyph] = []
+
+        /// Where those glyphs sit on the baseline, in the block's coordinates.
+        var positions: [CGPoint] = []
+
+        var maxX: CGFloat { minX + width }
+    }
+
+    /// The baseline in the block's coordinates.
+    private let baseline: CGFloat
+
+    /// The segments from left to right.
+    private let segments: [Segment]
+
+    /// Whether a strikethrough crosses text in a font whose x-height is not positive, which
+    /// gives no height to place the strikethrough at.
+    var strikesThroughFontWithoutXHeight: Bool {
+        segments.contains { !$0.isUnderline && $0.font.xHeight <= 0 }
+    }
+
+    /// The number of segments, which ``BlockLayout/retainedBytes`` counts like runs.
+    var segmentCount: Int { segments.count }
+
+    /// The number of glyphs that the segments keep, which ``BlockLayout/retainedBytes`` counts
+    /// like the glyphs of runs.
+    var glyphCount: Int { segments.reduce(0) { $0 + $1.glyphs.count } }
+
+    /// Finds the struck and underlined text of a Core Text line, or returns `nil` if it has none.
+    ///
+    /// - Parameters:
+    ///   - line: The line.
+    ///   - origin: Where the line starts on its baseline, in the block's coordinates.
+    ///   - string: The attributed string of the line's paragraph, which the line's string range
+    ///     indexes.
+    init?(line: CTLine, origin: CGPoint, string: NSAttributedString) {
+        let lineRange = CTLineGetStringRange(line)
+        let text = string.string as NSString
+        var end = lineRange.location + lineRange.length
+        while end > lineRange.location,
+            let scalar = Unicode.Scalar(text.character(at: end - 1)),
+            scalar.properties.isWhitespace
+        {
+            end -= 1
+        }
+        var attributes: [NSAttributedString.Key: Any] = [:]
+        var attributesRange = NSRange(location: NSNotFound, length: 0)
+        var segments: [Segment] = []
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            let runAttributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any]
+            guard count > 0, let font = runAttributes?[.font] as? UIFont else {
+                continue
+            }
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var advances = [CGSize](repeating: .zero, count: count)
+            var offsets = [CGPoint](repeating: .zero, count: count)
+            var indices = [CFIndex](repeating: 0, count: count)
+            var bounds = [CGRect](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            CTRunGetBaseAdvancesAndOrigins(run, CFRange(), &advances, &offsets)
+            CTRunGetStringIndices(run, CFRange(), &indices)
+            CTFontGetBoundingRectsForGlyphs(font as CTFont, .horizontal, glyphs, &bounds, count)
+            for isUnderline in [false, true] {
+                let key: NSAttributedString.Key =
+                    isUnderline ? .underlineStyle : .strikethroughStyle
+                var segment: Segment?
+                for glyph in 0..<count {
+                    let index = indices[glyph]
+                    if !NSLocationInRange(index, attributesRange) {
+                        attributes = string.attributes(at: index, effectiveRange: &attributesRange)
+                    }
+                    guard (attributes[key] as? Int ?? 0) != 0 else {
+                        segment.map { segments.append($0) }
+                        segment = nil
+                        continue
+                    }
+                    let color = attributes[.foregroundColor] as? UIColor ?? .black
+                    let isTrailingWhiteSpace = index >= end
+                    let x = origin.x + positions[glyph].x
+                    let pen = x - offsets[glyph].x
+                    if let current = segment,
+                        !current.color.isEqual(color)
+                            || current.isTrailingWhiteSpace != isTrailingWhiteSpace
+                    {
+                        segments.append(current)
+                        segment = nil
+                    }
+                    var current =
+                        segment.take()
+                        ?? Segment(
+                            isUnderline: isUnderline,
+                            font: font,
+                            color: color,
+                            minX: pen,
+                            width: 0,
+                            isTrailingWhiteSpace: isTrailingWhiteSpace
+                        )
+                    current.width += advances[glyph].width
+                    if isUnderline, bounds[glyph].minY < 0, !bounds[glyph].isEmpty,
+                        !Self.underlineCrossesInk(at: index, in: text)
+                    {
+                        current.glyphs.append(glyphs[glyph])
+                        current.positions.append(
+                            CGPoint(x: x, y: origin.y - positions[glyph].y)
+                        )
+                    }
+                    segment = current
+                }
+                segment.map { segments.append($0) }
+            }
+        }
+        guard !segments.isEmpty else {
+            return nil
+        }
+        baseline = origin.y
+        self.segments = segments.sorted { $0.minX < $1.minX }
+    }
+
+    /// Returns the rectangles that draw the strikethroughs and then the underlines.
+    ///
+    /// - Parameter scale: The pixels per point of the display that the rectangles draw on.
+    /// - Returns: The rectangles in the block's coordinates.
+    func rectangles(scale: CGFloat) -> [TextRectangle] {
+        strikethroughs(scale: scale) + underlines(scale: scale)
+    }
+
+    /// Returns the rectangles of the strikethroughs.
+    ///
+    /// Each segment strikes through its font's x-height at half height. Segments that touch,
+    /// share a color and center on the same pixel row draw as one rectangle, as thick as the
+    /// thickest of them.
+    private func strikethroughs(scale: CGFloat) -> [TextRectangle] {
+        var rectangles: [TextRectangle] = []
+        var pieces: [(segments: [Segment], center: CGFloat, thickness: CGFloat)] = []
+        for segment in segments where !segment.isUnderline {
+            let thickness = Self.thickness(of: segment.font, scale: scale)
+            let top = (-segment.font.xHeight / 2 * scale - thickness / 2).rounded()
+            let center = top + thickness / 2
+            if let last = pieces.indices.last, pieces[last].center == center,
+                Self.continues(pieces[last].segments, with: segment)
+            {
+                pieces[last].segments.append(segment)
+                pieces[last].thickness = max(pieces[last].thickness, thickness)
+            } else {
+                pieces.append(([segment], center, thickness))
+            }
+        }
+        for piece in pieces {
+            guard let extent = Self.extent(of: piece.segments) else {
+                continue
+            }
+            rectangles.append(
+                TextRectangle(
+                    kind: .strikethrough,
+                    frame: CGRect(
+                        x: extent.minX,
+                        y: baseline + (piece.center - piece.thickness / 2) / scale,
+                        width: extent.maxX - extent.minX,
+                        height: piece.thickness / scale
+                    ),
+                    color: piece.segments[0].color
+                )
+            )
+        }
+        return rectangles
+    }
+
+    /// Returns the rectangles of the underlines.
+    ///
+    /// Underlined segments that touch and share a color share one underline. It is as thick as
+    /// the thickest underline of their fonts, and centered where the lowest of those underlines
+    /// would be centered. The underline then breaks around the ink of the glyphs.
+    private func underlines(scale: CGFloat) -> [TextRectangle] {
+        var rectangles: [TextRectangle] = []
+        var pieces: [[Segment]] = []
+        for segment in segments where segment.isUnderline {
+            if let last = pieces.indices.last, Self.continues(pieces[last], with: segment) {
+                pieces[last].append(segment)
+            } else {
+                pieces.append([segment])
+            }
+        }
+        for piece in pieces {
+            guard let extent = Self.extent(of: piece) else {
+                continue
+            }
+            var thickness: CGFloat = 0
+            var center = -CGFloat.infinity
+            for segment in piece {
+                let ownThickness = Self.thickness(of: segment.font, scale: scale)
+                let position = -CTFontGetUnderlinePosition(segment.font) * scale
+                let ownTop = max(ownThickness, (position - ownThickness / 2).rounded())
+                thickness = max(thickness, ownThickness)
+                center = max(center, ownTop + ownThickness / 2)
+            }
+            let band = (
+                top: baseline + (center - thickness / 2) / scale,
+                bottom: baseline + (center + thickness / 2) / scale
+            )
+            let gap = thickness / scale
+            var inked: [(minX: CGFloat, maxX: CGFloat)] = []
+            for segment in piece {
+                for (glyph, position) in zip(segment.glyphs, segment.positions) {
+                    guard
+                        let ink = Self.inkExtent(
+                            of: glyph,
+                            in: segment.font,
+                            at: position,
+                            between: band.top,
+                            and: band.bottom
+                        )
+                    else {
+                        continue
+                    }
+                    inked.append((ink.minX - gap, ink.maxX + gap))
+                }
+            }
+            inked.sort { $0.minX < $1.minX }
+            var start = extent.minX
+            let end = extent.maxX
+            func draw(to stop: CGFloat) {
+                guard stop - start >= gap * 0.75 else {
+                    return
+                }
+                rectangles.append(
+                    TextRectangle(
+                        kind: .underline,
+                        frame: CGRect(
+                            x: start,
+                            y: band.top,
+                            width: stop - start,
+                            height: band.bottom - band.top
+                        ),
+                        color: piece[0].color
+                    )
+                )
+            }
+            for ink in inked where ink.maxX > start && ink.minX < end {
+                if ink.minX > start {
+                    draw(to: ink.minX)
+                }
+                start = max(start, ink.maxX)
+            }
+            if start < end {
+                draw(to: end)
+            }
+        }
+        return rectangles
+    }
+
+    /// Returns where a strikethrough or an underline over some touching segments starts and ends,
+    /// or `nil` if they are all white space at the end of the line.
+    ///
+    /// It starts where the first segment that is not such white space starts, and is as wide as
+    /// those segments rounded up to whole points.
+    private static func extent(of segments: [Segment]) -> (minX: CGFloat, maxX: CGFloat)? {
+        let covered = segments.filter { !$0.isTrailingWhiteSpace }
+        guard let first = covered.first, let last = covered.last else {
+            return nil
+        }
+        return (first.minX, first.minX + wholePoints(last.maxX - first.minX))
+    }
+
+    /// Returns whether a segment touches the last of some segments and shares its color.
+    private static func continues(_ segments: [Segment], with segment: Segment) -> Bool {
+        guard let last = segments.last else {
+            return false
+        }
+        return last.color.isEqual(segment.color)
+            && abs(last.maxX - segment.minX) < touchingDistance
+    }
+
+    /// How close two segments can be and still count as touching, in points.
+    private static let touchingDistance: CGFloat = 0.01
+
+    /// Returns a width rounded up to whole points, as TextKit sizes a strikethrough or an
+    /// underline, without rounding up a width that is whole up to the error of adding advances.
+    private static func wholePoints(_ width: CGFloat) -> CGFloat {
+        (width - 0.0001).rounded(.up)
+    }
+
+    /// Returns a font's underline thickness rounded up to whole pixels, in pixels.
+    private static func thickness(of font: UIFont, scale: CGFloat) -> CGFloat {
+        max(1, (CTFontGetUnderlineThickness(font) * scale).rounded(.up))
+    }
+
+    /// Returns whether TextKit draws an underline through the ink of the character at an index
+    /// rather than breaking the underline around it.
+    ///
+    /// TextKit drew underlines through Han, kana and Hangul, and broke them around Chinese and
+    /// Japanese punctuation, fullwidth Latin letters and symbols such as ㈱ (iOS 27.2 simulator,
+    /// 2026-12-20).
+    private static func underlineCrossesInk(at index: Int, in text: NSString) -> Bool {
+        let cluster = text.rangeOfComposedCharacterSequence(at: index)
+        guard let scalar = text.substring(with: cluster).unicodeScalars.first else {
+            return false
+        }
+        if scalar.properties.isIdeographic {
+            return true
+        }
+        switch scalar.value {
+        case 0x1100...0x11FF, 0x3041...0x3096, 0x309D...0x309F, 0x30A1...0x30FA, 0x30FD...0x30FF,
+            0x3131...0x318E, 0x31F0...0x31FF, 0x3200...0x321E, 0x3260...0x327E, 0x32D0...0x32FE,
+            0x3300...0x3357, 0xA960...0xA97F, 0xAC00...0xD7A3, 0xD7B0...0xD7FB, 0xFF66...0xFF6F,
+            0xFF71...0xFF9D, 0xFFA0...0xFFDC, 0x1B000...0x1B16F:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Returns the leftmost and rightmost ink of a glyph between two heights, in the block's
+    /// coordinates, or `nil` if the glyph has no ink there.
+    ///
+    /// Curves split into ``curveSteps`` lines. Core Graphics intersects paths with curves
+    /// flattened more coarsely, which put the ink of a 53-point glyph 0.01 points inside
+    /// where TextKit breaks an underline (iOS 27.2 simulator, 2026-12-20).
+    private static func inkExtent(
+        of glyph: CGGlyph,
+        in font: UIFont,
+        at position: CGPoint,
+        between top: CGFloat,
+        and bottom: CGFloat
+    ) -> (minX: CGFloat, maxX: CGFloat)? {
+        guard let path = CTFontCreatePathForGlyph(font as CTFont, glyph, nil) else {
+            return nil
+        }
+        let low = position.y - bottom
+        let high = position.y - top
+        let bounds = path.boundingBoxOfPath
+        guard bounds.minY <= high, bounds.maxY >= low else {
+            return nil
+        }
+        var minX = CGFloat.infinity
+        var maxX = -CGFloat.infinity
+        var current = CGPoint.zero
+        var start = CGPoint.zero
+        func line(to point: CGPoint) {
+            defer { current = point }
+            guard current.y != point.y else {
+                if current.y >= low, current.y <= high {
+                    minX = min(minX, current.x, point.x)
+                    maxX = max(maxX, current.x, point.x)
+                }
+                return
+            }
+            let first = (low - current.y) / (point.y - current.y)
+            let second = (high - current.y) / (point.y - current.y)
+            let entry = max(0, min(first, second))
+            let exit = min(1, max(first, second))
+            guard entry <= exit else {
+                return
+            }
+            for t in [entry, exit] {
+                let x = current.x + (point.x - current.x) * t
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+            }
+        }
+        path.applyWithBlock { element in
+            let points = element.pointee.points
+            switch element.pointee.type {
+            case .moveToPoint:
+                current = points[0]
+                start = current
+            case .addLineToPoint:
+                line(to: points[0])
+            case .addQuadCurveToPoint:
+                let from = current
+                for step in 1...curveSteps {
+                    let t = CGFloat(step) / CGFloat(curveSteps)
+                    let u = 1 - t
+                    line(
+                        to: CGPoint(
+                            x: u * u * from.x + 2 * u * t * points[0].x + t * t * points[1].x,
+                            y: u * u * from.y + 2 * u * t * points[0].y + t * t * points[1].y
+                        )
+                    )
+                }
+            case .addCurveToPoint:
+                let from = current
+                for step in 1...curveSteps {
+                    let t = CGFloat(step) / CGFloat(curveSteps)
+                    let u = 1 - t
+                    let a = u * u * u
+                    let b = 3 * u * u * t
+                    let c = 3 * u * t * t
+                    let d = t * t * t
+                    line(
+                        to: CGPoint(
+                            x: a * from.x + b * points[0].x + c * points[1].x + d * points[2].x,
+                            y: a * from.y + b * points[0].y + c * points[1].y + d * points[2].y
+                        )
+                    )
+                }
+            case .closeSubpath:
+                line(to: start)
+            @unknown default:
+                break
+            }
+        }
+        guard minX <= maxX else {
+            return nil
+        }
+        return (position.x + minX, position.x + maxX)
+    }
+
+    /// The lines that ``inkExtent(of:in:at:between:and:)`` splits each curve into.
+    private static let curveSteps = 32
+}

@@ -78,6 +78,12 @@ package struct TextRectangle: Sendable {
         /// A rule, such as the one beside a quote, which draws above the glyphs.
         case rule
 
+        /// A strikethrough, which draws above the glyphs.
+        case strikethrough
+
+        /// A part of an underline, which draws above the glyphs.
+        case underline
+
         /// The box of an unchecked task list item, which draws above the glyphs as an outline one
         /// point wide just inside the rectangle, with rounded corners.
         case uncheckedTaskBox(cornerRadius: CGFloat)
@@ -116,7 +122,7 @@ package struct TextRectangle: Sendable {
 
 extension TextRectangle.Kind {
     /// Draws a task box or a check mark into a rectangle with Core Graphics, as a block's tiles
-    /// draw it, and draws nothing for a background or a rule.
+    /// draw it, and draws nothing for a rectangle that only fills.
     ///
     /// A corner radius larger than half the rectangle's width draws as half its width. The check
     /// mark is an eighth of the box's width wide, and at least 1.5 points, with round caps and
@@ -131,7 +137,7 @@ extension TextRectangle.Kind {
         context.saveGState()
         defer { context.restoreGState() }
         switch self {
-        case .background, .rule:
+        case .background, .rule, .strikethrough, .underline:
             return
         case .uncheckedTaskBox(let cornerRadius):
             let radius = min(cornerRadius, frame.width / 2)
@@ -339,7 +345,7 @@ package final class GlyphRenderer {
         where (rectangle.kind == .background) == belowGlyphs && !rectangle.frame.isEmpty {
             let color = cgColor(of: rectangle.color)
             switch rectangle.kind {
-            case .background, .rule:
+            case .background, .rule, .strikethrough, .underline:
                 var frame = rectangle.frame
                 if snapsToPixels {
                     let pixels = context.convertToDeviceSpace(frame)
@@ -604,7 +610,7 @@ package final class GlyphRenderer {
         for rectangle in rectangles where (rectangle.kind == .background) == belowGlyphs {
             let color = Self.components(of: rectangle.color)
             switch rectangle.kind {
-            case .background, .rule:
+            case .background, .rule, .strikethrough, .underline:
                 guard let edges = Self.pixelEdges(of: rectangle, scale: scale) else {
                     continue
                 }
@@ -683,9 +689,14 @@ package final class GlyphRenderer {
         let column = left.rounded(.down)
         let row = top.rounded(.down)
         let limit = GlyphRasterizer.coordinateLimit
-        guard rectangle.kind != .background, rectangle.kind != .rule, frame.width > 0,
-            frame.height > 0, frame.maxX.isFinite, frame.maxY.isFinite, abs(column) < limit,
-            abs(row) < limit
+        switch rectangle.kind {
+        case .uncheckedTaskBox, .checkedTaskBox, .checkMark:
+            break
+        case .background, .rule, .strikethrough, .underline:
+            return nil
+        }
+        guard frame.width > 0, frame.height > 0, frame.maxX.isFinite, frame.maxY.isFinite,
+            abs(column) < limit, abs(row) < limit
         else {
             return nil
         }

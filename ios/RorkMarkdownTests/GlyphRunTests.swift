@@ -31,7 +31,8 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
             let lines = 0..<layout.lines.count
             let margin = InkCanvas.margin
             let runs = layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: margin, dy: margin) }
-            let rectangles = layout.rectangles(lines: lines).map { rectangle in
+            let rectangles = layout.rectangles(lines: lines, scale: InkCanvas.scale).map {
+                rectangle in
                 TextRectangle(
                     kind: rectangle.kind,
                     frame: rectangle.frame.offsetBy(dx: margin, dy: margin),
@@ -89,7 +90,7 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
 @Test(
     "A block that runs cannot draw as TextKit does keeps its tiles"
 )
-func blocksThatRunsCannotDrawFallBack() throws {
+func blocksThatRunsCannotDrawFallBack() {
     let style = LayoutStyle.standard(for: .standard)
     let words = Array(repeating: "Dinner\u{00AD}time", count: 12).joined()
     let softHyphens = LayoutSample(
@@ -140,13 +141,11 @@ func blocksThatRunsCannotDrawFallBack() throws {
         LayoutSample(name: name, document: TestDocument([.paragraph([.text(text)])]))
     }
     let samples =
-        try LayoutSamples.all().filter {
-            ["inline styles"].contains($0.name)
-        } + [
+        [
             softHyphens, longWord, supplementary, isolateInQuote, reorderedLink,
             markAfterCodeSpan, markAfterCodeSpanInQuote,
         ] + outlinesFromEmojiFont
-    #expect(samples.count == 13)
+    #expect(samples.count == 12)
     for sample in samples {
         #expect(
             sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
@@ -189,6 +188,49 @@ func blocksWithEmojiDrawFromRuns() throws {
     "Task boxes draw from runs as the tiles draw them at each text size, at 2x and 3x, in light and dark"
 )
 func taskBoxesDrawLikeTiles() async throws {
+    let samples = try LayoutSamples.all().filter { $0.name == "task list" } + taskListSamples
+    let kinds = try await expectDrawingLikeTiles(samples) { LayoutStyle.standard(for: $0) }
+    #expect(
+        kinds.contains {
+            switch $0 {
+            case .uncheckedTaskBox, .checkedTaskBox: true
+            default: false
+            }
+        }
+    )
+    #expect(kinds.contains(.checkMark))
+}
+
+@TextRenderActor
+@Test(
+    "Strikethroughs and underlines draw from runs as the tiles draw them at each text size, at 2x and 3x, in light and dark"
+)
+func textDecorationsDrawLikeTiles() async throws {
+    let kinds = try await expectDrawingLikeTiles(textDecorationSamples) { traits in
+        var style = LayoutStyle.standard(for: traits)
+        style.link.isUnderlined = true
+        return style
+    }
+    #expect(kinds.contains(.strikethrough))
+    #expect(kinds.contains(.underline))
+}
+
+/// Expects each layout of some samples to draw from runs, and Metal and Core Graphics to draw
+/// its runs and rectangles as its tiles draw it, at each text size, at 2x and 3x, in light and
+/// dark.
+///
+/// The layouts in dark draw from prepared runs, so both ways of getting the runs are compared.
+///
+/// - Parameters:
+///   - samples: The samples to lay out.
+///   - style: The style to lay out with for some traits.
+/// - Returns: The kinds of the rectangles that were drawn.
+/// - Throws: An error when the device has no Metal or the renderer cannot draw a sample.
+@TextRenderActor
+private func expectDrawingLikeTiles(
+    _ samples: [LayoutSample],
+    style: (UITraitCollection) -> LayoutStyle
+) async throws -> [TextRectangle.Kind] {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let fontInstances = FontInstances()
     let renderer = try await GlyphRenderer(
@@ -202,24 +244,24 @@ func taskBoxesDrawLikeTiles() async throws {
         fontInstances: fontInstances
     )
     let queue = try #require(device.makeCommandQueue())
-    let samples = try LayoutSamples.all().filter { $0.name == "task list" } + taskListSamples
-    var boxes = 0
-    var checkMarks = 0
+    var kinds: [TextRectangle.Kind] = []
     for size in TextSize.allCases {
         for scale in [2, 3] as [CGFloat] {
             for appearance in [UIUserInterfaceStyle.light, .dark] {
                 let traits = UITraitCollection.traits(appearance, size.category)
                     .replacing(UITraitDisplayScale.self, value: scale)
-                let style = LayoutStyle.standard(for: traits)
+                let style = style(traits)
                 for sample in samples {
                     let name = "\(sample.name), \(size), \(scale)x, \(traits.userInterfaceStyle)"
                     for layout in sample.layouts(style: style) {
+                        if appearance == .dark {
+                            layout.prepareGlyphRuns()
+                        }
                         #expect(layout.isDrawableFromRuns, "\(name)")
                         let lines = 0..<layout.lines.count
                         let runs = layout.glyphRuns(lines: lines)
-                        let rectangles = layout.rectangles(lines: lines)
-                        boxes += rectangles.count { $0.kind != .background && $0.kind != .rule }
-                        checkMarks += rectangles.count { $0.kind == .checkMark }
+                        let rectangles = layout.rectangles(lines: lines, scale: scale)
+                        kinds += rectangles.map(\.kind)
                         let expected = InkCanvas(layout, traits: traits, scale: scale)
                         let margin = InkCanvas.margin
                         let drawn = try drawRGBA(
@@ -259,8 +301,7 @@ func taskBoxesDrawLikeTiles() async throws {
             }
         }
     }
-    #expect(boxes > 0)
-    #expect(checkMarks > 0)
+    return kinds
 }
 
 /// Returns the number of pixels that differ by more than two levels in some channel, in two
@@ -336,6 +377,107 @@ private let taskListSamples: [LayoutSample] = [
     ),
 ]
 
+/// Struck text and links in many fonts and directions, at line breaks and beside glyphs that
+/// reach below the baseline, which the tests also lay out with underlined links.
+private let textDecorationSamples: [LayoutSample] = {
+    let link = "https://example.com"
+    let mixed: [TestInline] = [
+        .text("the gjpqy jar, "), .strong([.text("the bold box")]), .text(" and "),
+        .emphasis([.text("a slanted figure")]), .text(" with "), .code("make test"),
+    ]
+    return [
+        LayoutSample(
+            name: "struck and underlined text across lines",
+            document: TestDocument([
+                .paragraph([
+                    .text("Pack "), .strikethrough(mixed), .text(" then "),
+                    .link(link, [.text("read the typography guide, page 12, quickly")]),
+                    .text(" or "), .strikethrough([.link(link, [.text("an older guide")])]),
+                    .text(". " + LayoutSamples.latin),
+                ])
+            ])
+        ),
+        LayoutSample(
+            name: "struck heading",
+            document: TestDocument([
+                .heading(2, [.text("Plans for "), .strikethrough([.text("Monday, July 4 🎉")])])
+            ])
+        ),
+        LayoutSample(
+            name: "links in several fonts",
+            document: TestDocument([
+                .paragraph([
+                    .link(link, [.text("Plain "), .strong([.text("bold")]), .code("code")]),
+                    .text(" and "),
+                    .link(link, [.strong([.text("Bold")]), .text(" plain"), .code("gyp")]),
+                    .text(" or "),
+                    .link(link, [.emphasis([.text("quietly")]), .text(" typed")]),
+                ])
+            ])
+        ),
+        LayoutSample(
+            name: "struck and underlined emoji and Han",
+            document: TestDocument([
+                .paragraph([
+                    .strikethrough([.text("Party 🎉 at 漢字かな, quickly")]), .text(" and "),
+                    .link(link, [.text("party 🎉 time, 漢字 jpg")]),
+                ])
+            ])
+        ),
+        LayoutSample(
+            name: "links in Chinese, Japanese and Korean",
+            document: TestDocument([
+                .paragraph([
+                    .link(link, [.text("文")]), .text(" "), .link(link, [.text("（文）")]),
+                    .text(" と "), .link(link, [.text("かがみ、カタログ。")]), .text(" "),
+                    .link(link, [.text("한국어")]),
+                ])
+            ])
+        ),
+        LayoutSample(
+            name: "struck right-to-left text",
+            document: TestDocument([
+                .paragraph([
+                    .text("Q "), .strikethrough([.text("abc שלום עולם def")]), .text(" Q "),
+                    .link(link, [.text("abc שלום עולם def")]),
+                ]),
+                .paragraph([
+                    .text("אל "), .strikethrough([.text("תשכחו לבדוק")]), .text(" את "),
+                    .link(link, [.text("מזג האוויר")]), .text(" לפני היציאה."),
+                ]),
+                .paragraph([
+                    .strikethrough([.text("שָׁלוֹם")]), .text(" ו"),
+                    .link(link, [.text("שָׁלוֹם")]),
+                ]),
+            ])
+        ),
+        LayoutSample(
+            name: "descenders beside links",
+            document: TestDocument([
+                .paragraph([
+                    .link(link, [.text("ab")]), .text("gy "), .text("gy"),
+                    .link(link, [.text("ab")]), .text(" "), .strikethrough([.text("f")]),
+                    .text("f"), .link(link, [.text("(y)")]), .text(" _"),
+                    .link(link, [.text("_")]),
+                ])
+            ])
+        ),
+        LayoutSample(
+            name: "struck items in a quote",
+            document: TestDocument([
+                .quote([
+                    .list(
+                        TestList(items: [
+                            (nil, [.paragraph([.strikethrough([.text("Buy jam and yogurt")])])]),
+                            (nil, [.paragraph([.link(link, [.text("Pay the gym fee")])])]),
+                        ])
+                    )
+                ])
+            ])
+        ),
+    ]
+}()
+
 @MainActor
 @Test("A paragraph longer than the limit draws from runs only if the layout prepares them")
 func longParagraphDrawsFromPreparedRuns() {
@@ -405,8 +547,8 @@ func preparedRunsMatchRunsBuiltForEachRequest() throws {
                         },
                     "\(sample.name), lines \(lines)"
                 )
-                let builtRectangles = built.rectangles(lines: lines)
-                let preparedRectangles = prepared.rectangles(lines: lines)
+                let builtRectangles = built.rectangles(lines: lines, scale: 3)
+                let preparedRectangles = prepared.rectangles(lines: lines, scale: 3)
                 #expect(
                     builtRectangles.count == preparedRectangles.count
                         && zip(builtRectangles, preparedRectangles).allSatisfy {
@@ -559,7 +701,7 @@ private let drawingSamples: [LayoutSample] = {
             name: "warning sign with a variation selector before a non-joiner",
             document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
         ),
-    ] + taskListSamples
+    ] + taskListSamples + textDecorationSamples
 }()
 
 /// Draws runs and rectangles with the renderer and returns premultiplied RGBA pixels from the top
@@ -633,7 +775,7 @@ func coreGraphicsDrawsBlocksLikeTextKit() throws {
         for layout in sample.layouts(style: style) where layout.isDrawableFromRuns {
             let lines = 0..<layout.lines.count
             let runs = layout.glyphRuns(lines: lines)
-            let rectangles = layout.rectangles(lines: lines)
+            let rectangles = layout.rectangles(lines: lines, scale: InkCanvas.scale)
             let expected = InkCanvas(layout)
             let textMatrix = CGAffineTransform(translationX: 25, y: 30)
             var restoredTextMatrix = CGAffineTransform.identity
