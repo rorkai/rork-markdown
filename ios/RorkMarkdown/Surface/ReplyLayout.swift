@@ -501,7 +501,8 @@ package final class ReplyLayout {
     /// Whether the last reset removed the text at ``anchor``.
     ///
     /// It is `false` if the anchor lay above or below the reply, because the reset then only
-    /// moved the text at the anchor.
+    /// moved the text at the anchor. It is also `false` if the reply had no blocks, as while it
+    /// waits for the blocks of a parse off the main actor.
     package private(set) var lastResetRemovedTextAtAnchor = false
 
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
@@ -1661,7 +1662,7 @@ package final class ReplyLayout {
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
-        lastResetRemovedTextAtAnchor = anchor >= 0 && anchor < height
+        lastResetRemovedTextAtAnchor = !entries.isEmpty && anchor >= 0 && anchor < height
         stripOrigin = 0
         let dropped = entries
         entries = []

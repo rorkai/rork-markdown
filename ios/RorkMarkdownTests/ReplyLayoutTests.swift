@@ -2167,6 +2167,28 @@ func readerOfTheFirstLineOfAClearedReplyFollowsTheNextReply() throws {
     #expect(host.scrollView.contentOffset.y == host.end)
 }
 
+@MainActor
+@Test(
+    "A reader at the end of an empty reply follows the text that a parse off the main actor brings"
+)
+func readerAtTheEndOfAnEmptyReplyFollowsTheTextOfAParse() throws {
+    let reply = unlaidOut(TestDocument([]), jobs: HeldJobs())
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let document = TestDocument([.list(rows)])
+    reply.waitForBlocks(of: String(repeating: "Row\n\n", count: 60))
+    var parsed = PatchChanges()
+    parsed.isFullReplacement = true
+    parsed.startsNewGeneration = true
+    reply.apply(parsed, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    host.resize()
+
+    #expect(host.end > 0)
+    #expect(host.scrollView.contentOffset.y == host.end)
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor
