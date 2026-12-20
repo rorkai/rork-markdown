@@ -197,7 +197,7 @@ enum BenchmarkDocuments {
         }
     }
 
-    /// Returns the conversation of ``transcript(messages:)`` with every 32nd reply replaced by a
+    /// Returns the conversation of ``transcript(messages:)`` with every 16th reply replaced by a
     /// list of six Japanese paragraphs of 1,000 to 2,000 characters.
     ///
     /// Each paragraph is one layout unit, short enough for the main thread to lay out.
