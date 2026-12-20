@@ -223,6 +223,16 @@ impl Hold {
         }
     }
 
+    /// Returns where the part that the core holds back starts once spaces or tabs that do not
+    /// show follow the source. They end a control word, but a backslash before them stays held,
+    /// because the control space that it makes with them would not show.
+    pub fn start_before_spaces(&self) -> Option<usize> {
+        match self.state {
+            State::Word(_) if self.names() == 0 => None,
+            _ => self.start(),
+        }
+    }
+
     /// Returns how many arguments of the latest control word name something.
     fn names(&self) -> usize {
         match self.name.get(..self.length) {

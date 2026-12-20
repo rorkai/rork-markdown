@@ -99,8 +99,13 @@ pub struct Inlines {
     lines: VecDeque<Span>,
     /// The first byte of the current line.
     first: usize,
-    /// The end of the bytes of the current line received so far.
+    /// The end of the content of the current line received so far, before any spaces and tabs
+    /// at its end.
     read: usize,
+    /// The end of the bytes of the current line received so far, after the spaces and tabs that
+    /// end it. Those bytes show nothing until more content follows them on the line, but they
+    /// can decide a construct, because they are not part of one.
+    received: usize,
     /// Whether the current line ended, so that no more of its bytes arrive.
     ended: bool,
     /// The bytes before the cursor are read, and the model shows them.
@@ -333,6 +338,7 @@ impl Inlines {
             lines: VecDeque::new(),
             first,
             read: first,
+            received: first,
             ended: false,
             cursor: first,
             run: Run::new(first),
@@ -373,6 +379,7 @@ impl Inlines {
             lines,
             first: line_first,
             read,
+            received,
             ended,
             cursor,
             run,
@@ -396,6 +403,7 @@ impl Inlines {
         lines.clear();
         *line_first = first;
         *read = first;
+        *received = first;
         *ended = false;
         *cursor = first;
         *run = Run::new(first);
@@ -436,15 +444,19 @@ impl Inlines {
             })
     }
 
-    /// Reads the current line up to `to` and lets the model show it.
+    /// Reads the content of the current line up to `to` and lets the model show it. The bytes
+    /// of the line that arrived end at `received`, after any spaces and tabs that follow the
+    /// content.
     pub fn feed(
         &mut self,
         model: &mut Model,
         source: &Source,
         references: &mut References,
         to: usize,
+        received: usize,
     ) {
         self.read = self.read.max(to);
+        self.received = self.received.max(received).max(self.read);
         self.scan(model, source, references);
     }
 
@@ -475,6 +487,7 @@ impl Inlines {
         self.lines.push_back(line);
         self.first = next;
         self.read = next;
+        self.received = next;
         self.ended = false;
         if let Some(mut tail) = self.tail {
             soft_break(model, source, &mut tail, line);
@@ -1418,6 +1431,12 @@ impl Inlines {
     /// Returns whether no more content of the cursor's line arrives.
     fn closed(&self) -> bool {
         !self.lines.is_empty() || self.ended || self.terminators.is_some()
+    }
+
+    /// Returns whether the byte after the content of the cursor's line that arrived is known,
+    /// because the line ended or a space or a tab follows the content.
+    fn settled(&self) -> bool {
+        self.closed() || self.received > self.read
     }
 
     /// Returns the byte of the content at `at` and moves `at` past it, or returns `None` at the
