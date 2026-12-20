@@ -1,5 +1,6 @@
 package import SwiftUI
 package import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// A view that draws a ``ReplyLayout`` in tiles near the visible area.
 ///
@@ -58,6 +59,7 @@ package final class MarkdownSurfaceView: UIView {
             guard reply !== oldValue else {
                 return
             }
+            let change = oldValue.map(placeChange(replacing:)) ?? (shift: 0, removesPlace: false)
             oldValue?.removeChangeObserver(self)
             oldValue?.releaseHeight(for: self)
             reply?.addChangeObserver(self) { [weak self] shift in
@@ -69,7 +71,7 @@ package final class MarkdownSurfaceView: UIView {
             pendingShift = nil
             shownResets = reply?.resets ?? 0
             clearSelection()
-            replyDidChange(anchorShift: 0, startsOver: oldValue != nil && reply != nil)
+            replyDidChange(anchorShift: change.shift, startsOver: change.removesPlace)
         }
     }
 
@@ -280,7 +282,11 @@ package final class MarkdownSurfaceView: UIView {
         didSet {
             holdSelectedUnitTexts()
             if selection != nil {
+                let takesHold = Self.selectingView !== self
                 Self.selectingView = self
+                if takesHold, let scrollView {
+                    readerPlace?.readerTookHold(in: scrollView)
+                }
             } else if Self.selectingView === self {
                 Self.selectingView = nil
             }
@@ -653,14 +659,15 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// - Parameters:
     ///   - anchorShift: The distance that the change moved the text at the anchor.
-    ///   - startsOver: Whether the view shows another reply now. A reset of the reply starts
-    ///     over too.
+    ///   - startsOver: Whether the view shows another reply in place of the one that held the
+    ///     reader's place. A reset that removes the text at the place starts over too.
     private func replyDidChange(anchorShift: CGFloat, startsOver: Bool = false) {
         cachedElements = nil
         setNeedsLayout()
         selectionDidMove()
         let resets = reply?.resets ?? shownResets
-        let startsOver = startsOver || resets != shownResets
+        let startsOver =
+            startsOver || (resets != shownResets && reply?.lastResetRemovedTextAtAnchor == true)
         shownResets = resets
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
             readerPlace.changeDidArrive(
@@ -1000,6 +1007,29 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
+    /// Returns how showing ``reply`` in place of `oldReply` moves the reader's place.
+    ///
+    /// - Parameter oldReply: The reply that the view showed.
+    /// - Returns: The distance that the text below the view moves if the place lies below
+    ///   `oldReply`, and whether the place lay in the text of `oldReply`.
+    private func placeChange(
+        replacing oldReply: ReplyLayout
+    ) -> (shift: CGFloat, removesPlace: Bool) {
+        guard keepsVisibleContentInPlace, oldReply.anchorOwner === self, oldReply.anchor > 0 else {
+            return (0, false)
+        }
+        guard oldReply.anchor >= oldReply.height else {
+            return (0, true)
+        }
+        return ((reply?.height ?? 0) - oldReply.height, false)
+    }
+
+    /// Moves the anchor to the reader's place after the reader takes hold of the scroll view.
+    fileprivate func readerTookHold() {
+        updateAnchor()
+        setNeedsLayout()
+    }
+
     /// Starts to show the layout that the layers show at its height while the strips of the
     /// latest one draw.
     ///
@@ -1223,8 +1253,12 @@ package final class MarkdownSurfaceView: UIView {
         if enclosing !== scrollView {
             pendingShift = nil
         }
+        readerPlace?.remove(self)
         scrollView = enclosing
         readerPlace = enclosing.map(ReaderPlace.shared(by:))
+        if let enclosing {
+            readerPlace?.add(self, in: enclosing, observesTouches: keepsVisibleContentInPlace)
+        }
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
             [weak self] _, change in
             let isPrior = change.isPrior
@@ -3208,6 +3242,9 @@ private final class ReaderPlace {
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
 
+    /// The Markdown views in the scroll view.
+    private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
+
     private static let places = NSMapTable<UIScrollView, ReaderPlace>.weakToWeakObjects()
 
     /// Returns the place that the Markdown views in `scrollView` share.
@@ -3220,6 +3257,44 @@ private final class ReaderPlace {
         let place = ReaderPlace()
         places.setObject(place, forKey: scrollView)
         return place
+    }
+
+    /// Adds a Markdown view in `scrollView`, which then moves its anchor when the reader takes
+    /// hold of the scroll view.
+    ///
+    /// - Parameters:
+    ///   - view: The Markdown view.
+    ///   - scrollView: The scroll view that encloses `view`.
+    ///   - observesTouches: Whether the place learns from then on when a touch lands in
+    ///     `scrollView`, which a view that keeps the visible content in place needs.
+    func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView, observesTouches: Bool) {
+        views.add(view)
+        guard observesTouches else {
+            return
+        }
+        let recognizers = scrollView.gestureRecognizers ?? []
+        if let recognizer = recognizers.lazy.compactMap({ $0 as? TouchDownRecognizer }).first {
+            recognizer.place = self
+        } else {
+            let recognizer = TouchDownRecognizer()
+            recognizer.place = self
+            scrollView.addGestureRecognizer(recognizer)
+        }
+    }
+
+    /// Removes a Markdown view that leaves the scroll view.
+    func remove(_ view: MarkdownSurfaceView) {
+        views.remove(view)
+    }
+
+    /// Takes the place from the scroll view when the reader takes hold of it by a touch or by
+    /// starting a selection, and moves the anchor of every Markdown view to that place.
+    func readerTookHold(in scrollView: UIScrollView) {
+        take(from: scrollView)
+        observedOffset = scrollView.contentOffset.y
+        for view in views.allObjects {
+            view.readerTookHold()
+        }
     }
 
     /// Takes the place from the scroll view after the reader or the app scrolled it.
@@ -3239,21 +3314,20 @@ private final class ReaderPlace {
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
-    ///   - startsOver: Whether the reply starts over, which leaves the reader no place in it.
-    ///     The scroll after this change starts from the current offset and does not follow the
-    ///     end, and the next change takes the place from the scroll view.
-    ///   - isHeld: Whether the reader holds the scroll view. The place is then the current
-    ///     offset, and the reader stops following the end.
+    ///   - startsOver: Whether the reply that holds the place starts over, which leaves the
+    ///     reader no place in it. The scroll after this change starts from the current offset and
+    ///     does not follow the end, and the next change takes the place from the scroll view.
+    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
     func changeDidArrive(in scrollView: UIScrollView, startsOver: Bool, isHeld: Bool) {
         let current = scrollView.contentOffset.y
         if startsOver {
             offset = current
             followsEnd = false
             takesNextChange = true
-        } else if takesNextChange || current != observedOffset {
+        } else if takesNextChange {
             take(from: scrollView)
-        } else if followsEnd || isHeld {
-            offset = current
+        } else {
+            takeUnobservedScroll(in: scrollView)
         }
         followsEnd = followsEnd && !isHeld
         observedOffset = current
@@ -3311,6 +3385,7 @@ private final class ReaderPlace {
     ///   - shift: The distance that the changes moved the text at the anchor.
     ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
     func scroll(_ scrollView: UIScrollView, by shift: CGFloat, isHeld: Bool) {
+        takeUnobservedScroll(in: scrollView)
         let target = target(in: scrollView, shift: shift, growth: 0, isHeld: isHeld)
         followsEnd = followsEnd && !isHeld
         offset = followsEnd ? target : offset + shift
@@ -3328,6 +3403,15 @@ private final class ReaderPlace {
         takesNextChange = false
     }
 
+    /// Takes the place from the scroll view if its offset moved without a notification, as it
+    /// does when the app sets the bounds of the scroll view.
+    private func takeUnobservedScroll(in scrollView: UIScrollView) {
+        if scrollView.contentOffset.y != observedOffset {
+            take(from: scrollView)
+        }
+        observedOffset = scrollView.contentOffset.y
+    }
+
     /// Returns the largest content offset at which the scroll view rests once its content has
     /// grown by `growth` points.
     private static func end(of scrollView: UIScrollView, growth: CGFloat) -> CGFloat {
@@ -3336,6 +3420,38 @@ private final class ReaderPlace {
             -insets.top,
             scrollView.contentSize.height + growth + insets.bottom - scrollView.bounds.height
         )
+    }
+}
+
+/// A recognizer that tells the reader's place when a touch lands in its scroll view, and then
+/// fails, so that every other recognizer handles the touch as it would without it.
+///
+/// A Markdown view that keeps the visible content in place adds one to its scroll view.
+@MainActor
+package final class TouchDownRecognizer: UIGestureRecognizer {
+    fileprivate weak var place: ReaderPlace?
+
+    fileprivate init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let scrollView = view as? UIScrollView {
+            place?.readerTookHold(in: scrollView)
+        }
+        state = .failed
+    }
+
+    package override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+
+    package override func canBePrevented(
+        by preventingGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        false
     }
 }
 

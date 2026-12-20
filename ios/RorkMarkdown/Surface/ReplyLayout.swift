@@ -498,6 +498,12 @@ package final class ReplyLayout {
     /// A view that keeps state for a block by its id drops that state when the count changes.
     package private(set) var resets: UInt64 = 0
 
+    /// Whether the last reset removed the text at ``anchor``.
+    ///
+    /// It is `false` if the anchor lay above or below the reply, because the reset then only
+    /// moved the text at the anchor.
+    package private(set) var lastResetRemovedTextAtAnchor = false
+
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The number of highlighter calls that have not returned yet.
@@ -1653,6 +1659,12 @@ package final class ReplyLayout {
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
+        switch locateAnchor() {
+        case nil, .below:
+            lastResetRemovedTextAtAnchor = false
+        case .aboveText, .inside:
+            lastResetRemovedTextAtAnchor = true
+        }
         stripOrigin = 0
         let dropped = entries
         entries = []

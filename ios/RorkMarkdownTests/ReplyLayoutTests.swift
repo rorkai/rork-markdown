@@ -1450,6 +1450,44 @@ func resetOfAReplyAboveTheVisibleAreaMovesTheOffsetOnce() throws {
 }
 
 @MainActor
+@Test(
+    "Replacing a reply above the visible area with a taller one moves the offset by the difference"
+)
+func replacingAReplyAboveTheVisibleAreaMovesTheOffsetByTheDifference() throws {
+    func notes(_ count: Int) -> ReplyLayout {
+        let list = TestList(items: (0..<count).map { (nil, [.paragraph([.text("Note \($0)")])]) })
+        let reply = unlaidOut(TestDocument([.list(list)]), jobs: HeldJobs())
+        reply.ensureLayout(in: 0..<1_000)
+        return reply
+    }
+    let rows = TestList(items: (0..<70).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let below = unlaidOut(TestDocument([.list(rows)]), jobs: HeldJobs())
+    below.ensureLayout(in: 0..<4_000)
+    let host = try ScrolledReply(notes(4))
+    let view = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: below.width, height: 1))
+    view.keepsVisibleContentInPlace = true
+    view.drawsTextWithMetal = false
+    view.reply = below
+    host.viewBelow = view
+    host.attach()
+    host.scrollView.addSubview(view)
+    host.resize()
+    host.scroll(to: view.frame.minY + 300)
+    func top(of unit: PlacedUnit) throws -> CGFloat {
+        let latest = try #require(below.allUnits().first { $0.id == unit.id })
+        return view.frame.minY + latest.top - host.scrollView.contentOffset.y
+    }
+    let offset = host.scrollView.contentOffset.y
+    let row = try #require(below.allUnits().first { view.frame.minY + $0.top > offset })
+    let distance = try top(of: row)
+    host.surface.reply = notes(14)
+    host.resize()
+    let after = try top(of: row)
+
+    #expect(abs(after - distance) < 0.5)
+}
+
+@MainActor
 @Test("A reader returns to their text when the text above it moves while the content is shorter")
 func readerReturnsToTheirTextWhenTheTextAboveItMovesWhileTheContentIsShorter() async throws {
     var padded = TextSize.standard.style
@@ -1499,10 +1537,34 @@ func dragAfterUIKitMovedTheOffsetToAShorterEndKeepsTheOffset() async throws {
     host.resize()
     let offset = host.scrollView.contentOffset.y
     try #require(abs(offset - host.end) < 0.5)
-    scrollView.isDragged = true
+    try scrollView.touchDown()
     jobs.isHolding = false
     jobs.startNext()
     await reply.laidOut()
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y == offset)
+}
+
+@MainActor
+@Test("A drag that starts after a change and before the host resizes keeps the offset")
+func dragThatStartsBeforeTheResizeKeepsTheOffset() async throws {
+    let jobs = HeldJobs()
+    let (reply, tall) = rowsAndCode(jobs: jobs)
+    let scrollView = DraggedScrollView()
+    scrollView.isDragged = false
+    let host = try ScrolledReply(reply, in: scrollView)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end - 60)
+    reply.setStyle(tall)
+    host.resize()
+    let offset = host.scrollView.contentOffset.y
+    try #require(abs(offset - host.end) < 0.5)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    try scrollView.touchDown()
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == offset)
@@ -1524,6 +1586,21 @@ func scrollThatSetsTheBoundsMovesTheReadersPlace() async throws {
     jobs.isHolding = false
     jobs.startNext()
     await reply.laidOut()
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y == 100)
+}
+
+@MainActor
+@Test("A scroll that sets the bounds after a change and before the host resizes moves the place")
+func scrollThatSetsTheBoundsBeforeTheResizeMovesThePlace() throws {
+    let (reply, tall) = rowsAndCode(jobs: HeldJobs())
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: 300)
+    reply.setStyle(tall)
+    host.scrollView.bounds.origin.y = 100
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == 100)
@@ -1620,6 +1697,69 @@ extension SelectionTests {
 
         #expect(abs(after - top) < 0.5)
     }
+
+    @Test("A selection held at the end moves once for two changes that arrive before the scroll")
+    func selectionHeldAtTheEndMovesOnceForTwoChangesBeforeTheScroll() throws {
+        var padded = TextSize.standard.style
+        padded.codeBlockPadding.bottom += 100
+        let lines = (0..<12).map { String(repeating: "a", count: 200) + "\($0)" }
+        let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+        let document = TestDocument([.code(info: "swift", lines: lines), .list(rows)])
+        let reply = unlaidOut(document, style: padded, jobs: HeldJobs())
+        reply.synchronousBudget = .zero
+        reply.ensureLayout(in: 0..<4_000)
+        let host = try ScrolledReply(reply)
+        host.attach()
+        host.resize()
+        host.scroll(to: host.end)
+        let point = CGPoint(x: 2, y: host.scrollView.contentOffset.y + 100)
+        let start = try #require(host.surface.closestPosition(to: point))
+        let end = try #require(host.surface.position(from: start, offset: 3))
+        host.surface.selectedTextRange = host.surface.textRange(from: start, to: end)
+        func selectionTop() throws -> CGFloat {
+            let range = try #require(host.surface.selectedTextRange)
+            return host.surface.firstRect(for: range).minY - host.scrollView.contentOffset.y
+        }
+        let top = try selectionTop()
+        let offset = host.scrollView.contentOffset.y
+        reply.setStyle(TextSize.standard.style)
+        host.surface.frame.size.height = host.surface.intrinsicContentSize.height
+        host.scrollView.contentSize.height = host.surface.frame.maxY
+        try #require(host.scrollView.contentOffset.y < offset - 50)
+        reply.setStyle(padded)
+        host.resize()
+        let after = try selectionTop()
+
+        #expect(abs(after - top) < 0.5)
+    }
+
+    @Test("A selection that starts while the end keeps the offset above the place moves the anchor")
+    func selectionStartedAboveThePlaceMovesTheAnchorToTheTextInView() throws {
+        var padded = TextSize.standard.style
+        padded.codeBlockPadding.bottom += 300
+        let lines = (0..<12).map { String(repeating: "a", count: 200) + "\($0)" }
+        let rows = TestList(items: (0..<40).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+        let document = TestDocument([
+            .list(rows), .heading(1, [.text("Title")]), .code(info: "swift", lines: lines),
+        ])
+        let reply = unlaidOut(document, style: padded, jobs: HeldJobs())
+        reply.synchronousBudget = .zero
+        reply.ensureLayout(in: 0..<4_000)
+        let host = try ScrolledReply(reply)
+        host.attach()
+        host.resize()
+        let heading = try #require(reply.allUnits().first { $0.layout.text == "Title" })
+        host.scroll(to: heading.top + 20)
+        reply.setStyle(TextSize.standard.style)
+        host.resize()
+        try #require(reply.anchor > host.scrollView.contentOffset.y + 100)
+        let point = CGPoint(x: 2, y: host.scrollView.contentOffset.y + 10)
+        let start = try #require(host.surface.closestPosition(to: point))
+        let end = try #require(host.surface.position(from: start, offset: 3))
+        host.surface.selectedTextRange = host.surface.textRange(from: start, to: end)
+
+        #expect(reply.anchor == host.scrollView.contentOffset.y)
+    }
 }
 
 @MainActor
@@ -1651,6 +1791,13 @@ private final class DraggedScrollView: UIScrollView {
     var isDragged = true
 
     override var isTracking: Bool { isDragged }
+
+    /// Starts a drag with a touch that lands in the scroll view, as the reader's finger does.
+    func touchDown() throws {
+        let recognizer = try #require(gestureRecognizers?.first { $0 is TouchDownRecognizer })
+        isDragged = true
+        recognizer.touchesBegan([], with: UIEvent())
+    }
 }
 
 /// A Markdown view that keeps the reader's place in a scroll view whose host gives the view the
