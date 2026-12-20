@@ -588,7 +588,10 @@ package final class MarkdownSurfaceView: UIView {
                 scrollView.contentOffset.y = contentOffset(showing: scroll.target, in: scrollView)
             }
         case .toEnd(let offset):
-            if let scrollView, scrollsToEnd(from: offset) {
+            if let scrollView, !scrollView.isTracking,
+                Self.selectingView?.scrollView !== scrollView,
+                abs(scrollView.contentOffset.y - offset) < 1
+            {
                 let insets = scrollView.adjustedContentInset
                 scrollView.contentOffset.y = max(
                     -insets.top,
@@ -645,20 +648,6 @@ package final class MarkdownSurfaceView: UIView {
             return start
         }
         return showsEndOfScrollView ? offset : nil
-    }
-
-    /// Returns whether a scroll to the end of the scroll view that a change picked at an offset
-    /// can happen now.
-    ///
-    /// It cannot while the reader touches the scroll view or holds a selection in one of its
-    /// Markdown views, or once the offset has moved. The layout pass that finds it so drops the
-    /// scroll instead of keeping it for later.
-    private func scrollsToEnd(from offset: CGFloat) -> Bool {
-        guard let scrollView else {
-            return false
-        }
-        return !scrollView.isTracking && Self.selectingView?.scrollView !== scrollView
-            && abs(scrollView.contentOffset.y - offset) < 1
     }
 
     /// Whether the enclosing scroll view shows the end of its content.
@@ -1079,7 +1068,10 @@ package final class MarkdownSurfaceView: UIView {
     ///   - reply: The reply that the view shows.
     /// - Returns: The distance in points, which is negative if the content shrinks.
     private func endScrollDistance(from offset: CGFloat, of reply: ReplyLayout) -> CGFloat {
-        guard let scrollView, scrollsToEnd(from: offset) else {
+        guard let scrollView, !scrollView.isTracking,
+            Self.selectingView?.scrollView !== scrollView,
+            abs(scrollView.contentOffset.y - offset) < 1
+        else {
             return 0
         }
         let growth = reply.height - (presentation?.height ?? reply.height)

@@ -2248,12 +2248,6 @@ package final class ReplyLayout {
     /// stays in place, and the visible area moves with the anchor. If it then ends below the
     /// laid-out units, more units follow them to its end.
     ///
-    /// If the visible area reaches the laid-out units from above without following them, the new
-    /// units go from where it starts down to the laid-out units, which then follow them, and more
-    /// units follow those to the end of the visible area. If the new units fill the visible area
-    /// first, they replace the laid-out units. If they reach a unit too long to lay out on the main
-    /// actor first, they start below the last such unit instead, so the laid-out units stay.
-    ///
     /// Otherwise the new units replace the block's units, and the part of the block above them
     /// keeps its height as an estimate, so a block that the visible area meets deep inside does
     /// not lay out everything above on the main actor. The next job lays out the whole block.
@@ -2297,11 +2291,9 @@ package final class ReplyLayout {
         } else if hasCurrentUnits, showsInSeveralViews {
             return false
         }
-        let reachesUnits =
+        let fillsAboveUnits =
             hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
             && blockTop + tops[firstUnit] < visible.upperBound
-        let fillsAboveUnits =
-            reachesUnits
             && anchor?.followsUnits(of: key, version: entries[index].version) == true
         if fillsAboveUnits {
             let space = blockTop + tops[firstUnit] - visible.lowerBound
@@ -2322,32 +2314,12 @@ package final class ReplyLayout {
         if extendsUnits, let last = entries[index].units.last {
             top = blockTop + last.offset + last.layout.advance
         }
-        var result = Self.layout(
-            work(at: index, fromUnit: startUnit, toUnit: reachesUnits ? firstUnit : .max),
+        let result = Self.layout(
+            work(at: index, fromUnit: startUnit),
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { top + $0 < visible.upperBound }
-        let resultEnd = result.firstUnit + result.units.count
-        if reachesUnits, resultEnd < firstUnit, top + Self.bottom(of: result) < visible.upperBound,
-            let longUnit = (resultEnd..<firstUnit).last(where: {
-                plan[$0].sourceLength > Self.largestSynchronousUnit
-            })
-        {
-            Self.release([result])
-            startUnit = longUnit + 1
-            guard startUnit < firstUnit else {
-                pending[key] = 0
-                return layoutUnitsBelow(at: index, in: visible, anchor: anchor)
-            }
-            top = blockTop + tops[startUnit]
-            result = Self.layout(
-                work(at: index, fromUnit: startUnit, toUnit: firstUnit),
-                width: width,
-                style: unitsStyle.style,
-                maximumUnitLength: Self.largestSynchronousUnit
-            ) { top + $0 < visible.upperBound }
-        }
         guard !result.units.isEmpty else {
             pending[key] = 0
             return false
@@ -2356,13 +2328,9 @@ package final class ReplyLayout {
             Self.release(install(consume result, at: index))
             return true
         }
-        let keepsUnitsBelow = reachesUnits && result.firstUnit + result.units.count == firstUnit
         var units: [Unit] = []
-        var unitsBelow: [Unit] = []
         if extendsUnits {
             swap(&units, &entries[index].units)
-        } else if keepsUnitsBelow {
-            swap(&unitsBelow, &entries[index].units)
         }
         for unit in result.units {
             let offset =
@@ -2378,13 +2346,7 @@ package final class ReplyLayout {
             )
             nextSerial += 1
         }
-        for var unit in unitsBelow {
-            if let previous = units.last {
-                unit.offset = previous.offset + previous.layout.advance + unit.layout.leadingSpacing
-            }
-            units.append(unit)
-        }
-        let end = result.firstUnit + result.units.count + unitsBelow.count
+        let end = result.firstUnit + result.units.count
         let replaced = entries[index].units
         entries[index].units = units
         Self.release(consume replaced)
@@ -2398,9 +2360,6 @@ package final class ReplyLayout {
         entries[index].estimate = estimateHeight(of: entries[index], units: end..<plan.count)
         pending[key] = 0
         hasLaidOut = true
-        if keepsUnitsBelow {
-            _ = layoutUnitsBelow(at: index, in: visible, anchor: anchor)
-        }
         return true
     }
 
@@ -2586,20 +2545,6 @@ package final class ReplyLayout {
         let firstTop = min(entry.top + (entry.units.first?.offset ?? 0), visible.upperBound)
         var below = max(visible.lowerBound, firstTop)..<visible.upperBound
         return layoutVisibleUnits(at: index, in: &below, anchor: anchor)
-    }
-
-    /// Returns the distance in points from the top of the first new unit to the bottom of the
-    /// last, as ``layout(_:width:style:maximumUnitLength:while:)`` measures it, or 0 if there are
-    /// none.
-    private static func bottom(of result: LaidOutBlock) -> CGFloat {
-        guard let last = result.units.last else {
-            return 0
-        }
-        var offset: CGFloat = 0
-        for (previous, unit) in zip(result.units, result.units.dropFirst()) {
-            offset += previous.layout.advance + unit.layout.leadingSpacing
-        }
-        return offset + last.layout.height
     }
 
     /// Returns the distance in points from the top of a block to the top of each of its units,

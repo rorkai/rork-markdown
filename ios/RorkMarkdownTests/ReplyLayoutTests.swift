@@ -1296,65 +1296,6 @@ func anchorInThePaddingOfABlockWithoutUnitsStaysWhenAStyleGrowsIt() {
 }
 
 @MainActor
-@Test("A fixed visible area that grows upward past a unit too long to lay out keeps its units")
-func fixedAreaThatGrowsUpwardPastALongUnitKeepsItsUnits() throws {
-    let items = TestList(
-        items: (0..<60).map { item in
-            (nil, [.paragraph(item == 49 ? longLink() : [.text("Item \(item)")])])
-        }
-    )
-    let reply = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs())
-    reply.synchronousBudget = .zero
-    reply.ensureLayout(in: (reply.height - 130)..<reply.height)
-    let shown = reply.allUnits().map(\.id)
-    try #require(reply.allUnits().contains { $0.layout.text.contains("Item 59") })
-    reply.ensureLayout(in: (reply.height - 520)..<reply.height)
-    let laidOut = Set(reply.allUnits().map(\.id))
-
-    #expect(shown.allSatisfy(laidOut.contains))
-    #expect(reply.allUnits().contains { $0.layout.text.contains("Item 50") })
-}
-
-@MainActor
-@Test("A fixed visible area that fills before a unit too long to lay out lays out its top")
-func fixedAreaThatFillsBeforeALongUnitLaysOutItsTop() {
-    let lines: [TestInline] = (0..<40).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
-    let items = TestList(
-        items: (0..<14).map { item in
-            let text: [TestInline] =
-                switch item {
-                case 0: lines + [.text("Item 0")]
-                case 9: longLink()
-                default: [.text("Item \(item)")]
-                }
-            return (nil, [.paragraph(text)])
-        }
-    )
-    let reply = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs())
-    reply.synchronousBudget = .zero
-    reply.ensureLayout(in: (reply.height - 48)..<reply.height)
-    reply.ensureLayout(in: 0..<520)
-
-    #expect(reply.allUnits().contains { $0.layout.text.hasSuffix("Item 0") })
-}
-
-@MainActor
-@Test("A fixed visible area that reaches laid-out units from above lays out only what it shows")
-func fixedAreaThatReachesLaidOutUnitsLaysOutOnlyWhatItShows() {
-    let lines: [TestInline] = (0..<10).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
-    let items = TestList(items: (0..<60).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
-    let reply = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs())
-    reply.synchronousBudget = .zero
-    reply.ensureLayout(in: (reply.height - 130)..<reply.height)
-    let visible = (reply.height - 520)..<reply.height
-    reply.ensureLayout(in: visible)
-    let laidOut = reply.allUnits()
-
-    #expect(!laidOut.isEmpty)
-    #expect(laidOut.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
-}
-
-@MainActor
 @Test("A view at the end of a scroll view that nobody holds reaches its height in one resize")
 func viewAtTheEndOfAnIdleScrollViewReachesItsHeightInOneResize() throws {
     let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
