@@ -924,7 +924,7 @@ const SHAPE_PLAN_LIMIT: usize = 32;
 
 impl ShapePlans {
     /// Returns the plan that shapes `buffer` in `font`, a font of this face, with `features`,
-    /// which it compiles only the first time.
+    /// and compiles it when none of the plans it keeps matches.
     fn plan(
         &self,
         font: &ShaperFont<'_, '_>,
