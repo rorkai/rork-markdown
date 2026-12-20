@@ -19,7 +19,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Text against a UIKit view beside it | 0 frames apart |
 | Time to the first text of a reply, end to end | No later than today's renderer |
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
-| Gray atlas | 4 MB, in pages of 512 by 512 pixels. The atlas stays above it only with pages that a frame drew from in the last 120 rendered frames or that a frame in flight samples. |
+| Gray atlas | 4 MB, in pages of 512 by 512 pixels. The atlas stays above it only with pages that a strip drew from in the last 120 strips or that a strip in flight samples. |
 | Color atlas | 8 MB, in pages of 512 by 512 pixels, above which the gray atlas's rule applies. The [measurement](#atlas-page-age) sets the age. |
 | Layout of a reply on one core | No slower than TextKit |
 
@@ -581,18 +581,35 @@ The emoji of these replies are 17 points. In headings at the largest accessibili
 
 ## Atlas page age
 
-A build of the benchmark app logged, for each page that a frame drew from, how many rendered frames had passed since a frame last drew from it, on the iOS 26.1 simulator (2026-12-17). It ran the five motions that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, the benchmark's scrolls and two of its streamed replies. A last run scrolled down and back up through 40 paragraphs of 108 distinct emoji each. On `main`, a block that holds an emoji keeps its tiles, so for that run only, the build let such blocks draw from runs.
+A build of the benchmark app at fc1d8a0 logged, for each page that a strip drew from, how many strips had drawn since a strip last drew from that page. A page counts as drawn from again whenever a later strip draws from it, including the first strip after a measurement of ink created it. It also logged the most pages the atlas held and the bitmaps that the render queue rasterized. Each run launched the app on its own, and these counters cover the whole launch, including the atlas's first fill and the first second that the benchmark's strip and hitch statistics leave out. The build ran in Release on the iPhone 17 Pro simulator with iOS 27.2 on a Mac (2026-12-19). Each run lasted 20 seconds, or until its stream ended. A megabyte in this section is 1,048,576 bytes.
 
-| Run | Rendered frames | Pages drawn from again | Longest gap in rendered frames |
-| --- | --- | --- | --- |
-| The five motions | 89 | 150 | 8 |
-| Scroll through the conversation | 288 | 490 | 25 |
-| Scroll through the 318 KB reply | 265 | 593 | 50 |
-| The 318 KB reply streamed | 245 | 573 | 29 |
-| Japanese and Burmese streamed | 176 | 351 | 156 |
-| The emoji reply scrolled | 76 | 1,201 | 6 |
+| Run | Strips | Pages drawn from again | Longest gap in strips | Most gray pages |
+| --- | --- | --- | --- | --- |
+| Scroll through the conversation | 365 | 519 | 24 | 0.75 MB |
+| Fling through the conversation | 323 | 462 | 24 | 0.75 MB |
+| Fling reversal | 888 | 1,461 | 33 | 0.75 MB |
+| Scroll through the 318 KB reply | 336 | 549 | 22 | 0.75 MB |
+| The 318 KB reply restyled while it scrolls | 671 | 1,115 | 47 | 1.25 MB |
+| The 318 KB reply streamed | 356 | 609 | 82 | 0.75 MB |
+| Japanese and Burmese streamed | 428 | 773 | 3 | 0.5 MB |
+| Light and dark mode switched | 126 | 126 | 1 | 0.25 MB |
 
-A page in use came back within 50 rendered frames in every run. The one longer gap was a single page among 351 that the Japanese and Burmese stream returned to after 156 frames. The atlas waits 120 rendered frames, more than twice the longest gap of a page in use. That is one second when every refresh at 120 Hz draws. In the drag on the phone the layer drew 39 times in 2 seconds, so a page lasts about 6 seconds of dragging. The emoji reply held 19 MB of color pages and evicted none. A memory warning brought it to 8.0 MB, and so did a move to the background in another run.
+None of these runs drew a color glyph or went over a budget, so no page left the atlas and the age limit never applied.
+
+Three replies built to fill the atlas do go over a budget. The emoji reply is the last one of [Emoji off the pixel grid](#emoji-off-the-pixel-grid), 250 lines of four emoji in one paragraph. The distinct emoji reply has 40 paragraphs of 108 emoji, taken in turn from those with emoji presentation between U+1F300 and U+1FAFF. The Chinese reply has 500 paragraphs of 200 characters picked at random from the 6,000 that start at U+4E00, 100,000 characters in all. Each reply was scrolled at 2,400 points a second, down to its end and back up, for at most 20 seconds. Both emoji replies made the round trip in under 5 seconds, and the Chinese reply went down for all 20 seconds, about 50,000 points, without coming back. Each reply also took the place of both long replies that the fling reversal puts among its 40 messages. The same build read the age limit at launch and ran each at 120, 32, 16, 8 and 0 strips. Each cell is one run. A second run of the same matrix gave counts of bitmaps within 4% of these, but the times are single samples, not the five alternating pairs that [Testing.md](Testing.md#benchmarks) asks for. Each cell gives the largest size of the pages that went over their budget, color for the emoji and gray for the Chinese reply, then the bitmaps that the render queue rasterized and the time they took.
+
+| Run | 120 strips | 32 strips | 16 strips | 8 strips | 0 strips |
+| --- | --- | --- | --- | --- | --- |
+| Emoji reply scrolled | 23 MB, 1,019 in 76 ms | 19 MB, 1,328 in 87 ms | 12 MB, 1,459 in 115 ms | 9 MB, 1,459 in 99 ms | 9 MB, 1,459 in 102 ms |
+| Emoji reply in the fling reversal | 23 MB, 2,165 in 166 ms | 21 MB, 8,867 in 567 ms | 13 MB, 9,694 in 658 ms | 9 MB, 9,708 in 543 ms | 9 MB, 9,756 in 531 ms |
+| Distinct emoji scrolled | 24 MB, 1,107 in 70 ms | 23 MB, 1,107 in 65 ms | 24 MB, 1,413 in 86 ms | 21 MB, 6,137 in 460 ms | 11 MB, 6,314 in 460 ms |
+| Distinct emoji in the fling reversal | 23 MB, 1,592 in 97 ms | 23 MB, 9,841 in 672 ms | 24 MB, 16,602 in 922 ms | 23 MB, 36,822 in 2,284 ms | 12 MB, 44,529 in 1,930 ms |
+| Chinese reply scrolled | 16 MB, 5,999 in 457 ms | 16 MB, 5,999 in 497 ms | 16 MB, 5,999 in 521 ms | 16 MB, 5,999 in 519 ms | 4.5 MB, 39,222 in 2,465 ms |
+| Chinese reply in the fling reversal | 16 MB, 6,106 in 487 ms | 16.25 MB, 13,502 in 859 ms | 16.25 MB, 17,512 in 1,083 ms | 15.5 MB, 32,555 in 2,014 ms | 4.75 MB, 101,392 in 5,668 ms |
+
+At the limit of 120 strips, the emoji reply holds 23 MB of color pages against the budget of 8 MB, and the Chinese reply holds 16 MB of gray pages against the budget of 4 MB. In the test of [Emoji off the pixel grid](#emoji-off-the-pixel-grid), the emoji reply's 1,000 bitmaps took 16.2 MB, so 30% of its pages' area stays empty, which is what tighter packing in the pages could take. A lower limit brings the emoji reply's peak down to 9 MB. The distinct emoji and the Chinese reply peaked within 3 MB of their peaks at 120 strips down to a limit of 8, and at 28% to 52% of them at 0. A strip that draws again needs each of its bitmaps that left the atlas rasterized again, unless the strip cache still holds the strip. Over the whole fling reversal, limits of 32 strips or fewer rasterized 4 to 4.5 times as many bitmaps in all for the emoji reply, 6 to 28 times as many for the distinct emoji and 2 to 17 times as many for the Chinese reply. The Chinese reply's scroll, which only went down, rasterized 6.5 times as many at 0 strips too. On its way down, the Chinese reply draws from each gray page again within 4 strips, so in that scroll only the limit of 0 brought its pages down. At 8 and 0 strips, the distinct emoji in the fling reversal also fell back to tiles in 1 and 3 layout passes and hitched for 2.5 and 4.8 ms a second. At 0 strips the Chinese reply fell back in 12 layout passes and hitched for 19.3 ms a second, and at 32 strips it hitched for 0.8 ms a second. Only replies like these went over a budget, and at every lower limit the runs over them rasterized more bitmaps in all, which costs the render queue time and works against drawing without slow frames. The limit therefore stays at 120 strips. All the timings come from the simulator on a Mac, and no phone ran these replies.
+
+A memory warning or a move to the background brings the atlas down to its budgets at any limit. Before strips drew emoji, a block that held one kept its tiles, so a build for this measurement alone let such blocks draw from runs. In it, 40 paragraphs of 108 distinct emoji held 19 MB of color pages, and a memory warning brought them to 8.0 MB, as a move to the background did in another run (iOS 26.1 simulator, 2026-12-17).
 
 ## Prototype
 

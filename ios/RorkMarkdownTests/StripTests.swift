@@ -10,14 +10,14 @@ import UIKit
 @Suite(.serialized)
 struct StripTests {
     @Test(
-        "A surface draws plain units in strips, keeps tiles for a task list and draws again on change"
+        "A surface draws plain units in strips, keeps tiles for a directional isolate and draws again on change"
     )
     func surfaceDrawsPlainUnitsInStrips() async throws {
         try await loadStripRenderer()
         let text = """
             A first paragraph that wraps onto a second line, because it is longer than the view.
 
-            - [ ] A task
+            A paragraph with an \u{2066}isolate\u{2069} in it.
 
             > A quote of one line.
 
@@ -184,6 +184,36 @@ struct StripTests {
         }
         #expect(ink > 10_000)
         #expect(different == 0)
+    }
+
+    @Test("Strips draw task boxes as tiles do, and draw a box again when a change checks it")
+    func stripsDrawTaskBoxesLikeTiles() async throws {
+        try await loadStripRenderer()
+        let open = """
+            - [ ] Water the plants
+            - [x] Buy milk
+            """
+        let checked = open.replacingOccurrences(of: "[ ]", with: "[x]")
+        let tiles = try await HostedSurface(text: open, drawsTextWithMetal: false)
+        let strips = try await HostedSurface(text: open, drawsTextWithMetal: true)
+        #expect(!strips.surface.stripFrames.isEmpty)
+        #expect(strips.tileCount == 0)
+        let openPixels = tiles.renderedPixels()
+        #expect(differentPixels(strips.renderedPixels(), openPixels) == 0)
+        let rendered = StripCache.shared.statistics.stripsRendered
+        for hosted in [tiles, strips] {
+            hosted.document.update(text: checked, isComplete: true)
+            await hosted.document.layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+        }
+        await StripCache.shared.rendersFinished()
+        strips.surface.layoutIfNeeded()
+        CATransaction.flush()
+        #expect(StripCache.shared.statistics.stripsRendered > rendered)
+        #expect(strips.tileCount == 0)
+        let checkedPixels = tiles.renderedPixels()
+        #expect(differentPixels(checkedPixels, openPixels) > 50)
+        #expect(differentPixels(strips.renderedPixels(), checkedPixels) == 0)
     }
 
     @Test(
@@ -1194,6 +1224,13 @@ private struct HostedSurface {
 
     var tileCount: Int {
         countTiles(of: surface)
+    }
+}
+
+/// Returns the number of pixels that differ by more than two levels in some channel.
+private func differentPixels(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
+    stride(from: 0, to: min(drawn.count, expected.count), by: 4).count { start in
+        (start..<start + 4).contains { abs(Int(drawn[$0]) - Int(expected[$0])) > 2 }
     }
 }
 
