@@ -360,6 +360,22 @@ block 1
     text 76..82 " later"
 ````````````````````````````````
 
+```````````````````````````````` example unfinished
+Pay $aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa→
+.
+block 1
+  paragraph 0..69
+    text 0..68 "Pay $aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+````````````````````````````````
+
+```````````````````````````````` example unfinished
+Pay 5 $→
+.
+block 1
+  paragraph 0..8
+    text 0..7 "Pay 5 $"
+````````````````````````````````
+
 ## Held back
 
 ```````````````````````````````` example unfinished
@@ -415,6 +431,26 @@ block 1
 .
 block 1
   paragraph 0..5
+    inline-math 0..5 flags=1 values=3,0,0,0
+      replaced 0..2 "<LRI>"
+      text 2..4 "a "
+````````````````````````````````
+
+```````````````````````````````` example unfinished
+\(\alpha→
+.
+block 1
+  paragraph 0..9
+    inline-math 0..8 flags=1 values=3,0,0,0
+      replaced 0..2 "<LRI>"
+      text 2..8 "\\alpha"
+````````````````````````````````
+
+```````````````````````````````` example unfinished
+\(a \→
+.
+block 1
+  paragraph 0..6
     inline-math 0..5 flags=1 values=3,0,0,0
       replaced 0..2 "<LRI>"
       text 2..4 "a "

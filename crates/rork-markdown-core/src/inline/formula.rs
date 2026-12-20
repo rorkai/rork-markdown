@@ -97,9 +97,10 @@ impl Inlines {
         let bytes = text.as_bytes();
         let limit = self.limit();
         let line_ended = self.closed();
+        let settled = self.settled();
         let fail = Outcome::Act(Act::Text(self.cursor + 1));
         if let Some(closer) = formula.closer {
-            return match closes(bytes, closer, limit, line_ended) {
+            return match closes(bytes, closer, limit, settled) {
                 Some(true) => closed_at(Opener::Dollar, closer + 1),
                 Some(false) => fail,
                 None => self.wait(Pending::Formula(formula)),
@@ -108,7 +109,7 @@ impl Inlines {
         let mut offset = formula.at.offset;
         if offset == self.cursor + 1 {
             if offset == limit {
-                return if line_ended {
+                return if settled {
                     fail
                 } else {
                     self.wait(Pending::Formula(formula))
@@ -133,7 +134,7 @@ impl Inlines {
                     .chars()
                     .next_back()
                     .is_some_and(char::is_whitespace);
-                return match closes(bytes, closer, limit, line_ended) {
+                return match closes(bytes, closer, limit, settled) {
                     _ if spaced => fail,
                     Some(true) => closed_at(Opener::Dollar, closer + 1),
                     Some(false) => fail,
@@ -194,7 +195,7 @@ impl Inlines {
         formula: Formula,
     ) {
         let waits =
-            source.utf16_offset(self.read) - source.utf16_offset(self.cursor + 1) < WAIT_LIMIT;
+            source.utf16_offset(self.received) - source.utf16_offset(self.cursor + 1) < WAIT_LIMIT;
         let same = match (self.shown, formula.opener, formula.closer) {
             (Some(Shown::Closed(shown)), _, Some(closer)) => shown == closer,
             (Some(Shown::Waiting { .. }), Opener::Dollar, None) => waits,
@@ -226,7 +227,9 @@ impl Inlines {
                 model.close(depth);
             }
             Some(Shown::Open { record, run, end }) => {
-                let target = formula.content_end(source, self.cursor);
+                let spaced =
+                    formula.at.line == self.lines.len() && self.received > formula.at.offset;
+                let target = formula.content_end(source, self.cursor, spaced);
                 let depth = model.depth();
                 model.reopen(*record);
                 let mut position = *end;
@@ -339,12 +342,15 @@ impl Formula {
     /// Returns where the content that shows ends while the formula is open, which leaves out
     /// what the core holds back. Once the source from the opener at `start` on is past
     /// [`SOURCE_LIMIT`], that is only a backslash that may begin the closing delimiter.
-    fn content_end(&self, source: &Source, start: usize) -> At {
+    /// `spaced` says that spaces or tabs that do not show follow what the formula read.
+    fn content_end(&self, source: &Source, start: usize, spaced: bool) -> At {
         let end = self.at;
-        let held = if source.utf16_offset(end.offset) - source.utf16_offset(start) <= SOURCE_LIMIT {
-            self.hold.start()
-        } else {
+        let held = if source.utf16_offset(end.offset) - source.utf16_offset(start) > SOURCE_LIMIT {
             self.escaped.then(|| end.offset - 1)
+        } else if spaced {
+            self.hold.start_before_spaces()
+        } else {
+            self.hold.start()
         };
         held.map_or(end, |offset| At { offset, ..end })
     }
@@ -360,18 +366,19 @@ fn closed_at(opener: Opener, end: usize) -> Outcome {
 }
 
 /// Returns whether a `$` at `closer` closes the formula before it, or `None` while the bytes
-/// after it that decide have not arrived.
+/// after it that decide have not arrived. `settled` says that the line ended or that a space or
+/// a tab follows the content up to `limit`.
 ///
 /// A closing `$` cannot come right before an ASCII letter or digit, `_`, `{`, `(`, `@`, `#`,
 /// another `$` or a period followed by a digit.
-fn closes(bytes: &[u8], closer: usize, limit: usize, line_ended: bool) -> Option<bool> {
+fn closes(bytes: &[u8], closer: usize, limit: usize, settled: bool) -> Option<bool> {
     let next = closer + 1;
     if next >= limit {
-        return line_ended.then_some(true);
+        return settled.then_some(true);
     }
     match bytes[next] {
         b'$' | b'_' | b'{' | b'(' | b'@' | b'#' => Some(false),
-        b'.' if next + 1 >= limit => line_ended.then_some(true),
+        b'.' if next + 1 >= limit => settled.then_some(true),
         b'.' => Some(!bytes[next + 1].is_ascii_digit()),
         byte => Some(!byte.is_ascii_alphanumeric()),
     }
