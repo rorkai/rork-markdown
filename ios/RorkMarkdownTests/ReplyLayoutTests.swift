@@ -1261,48 +1261,349 @@ func anchorInThePaddingOfABlockWithoutUnitsStaysWhenAStyleGrowsIt() {
 }
 
 @MainActor
-@Test("A view that UIKit moves to the end of shorter content does not scroll to the end")
-func viewMovedToTheEndOfShorterContentDoesNotScrollToTheEnd() async throws {
+@Test("A reader whom UIKit moves to the end of shorter content returns to their text when it grows")
+func readerMovedToTheEndOfShorterContentReturnsWhenItGrows() async throws {
+    let jobs = HeldJobs()
+    let (reply, tall) = rowsAndCode(jobs: jobs)
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end - 60)
+    let place = host.scrollView.contentOffset.y
+    let row = try host.firstVisibleUnit()
+    let distance = try host.distance(to: row)
+    reply.setStyle(tall)
+    host.resize()
+    try #require(host.scrollView.contentOffset.y < place - 1)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    host.resize()
+    let after = try host.distance(to: row)
+
+    #expect(host.scrollView.contentOffset.y == place)
+    #expect(abs(after - distance) < 0.5)
+}
+
+@MainActor
+@Test("A reader stays where they are when the end of shorter content lands on their offset")
+func readerStaysWhenTheEndOfShorterContentLandsOnTheirOffset() async throws {
+    let jobs = HeldJobs()
+    let (reply, tall) = rowsAndCode(jobs: jobs)
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end - 100)
+    let place = host.scrollView.contentOffset.y
+    reply.setStyle(tall)
+    host.resize()
+    try #require(abs(host.scrollView.contentOffset.y - host.end) < 0.5)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y == place)
+}
+
+@MainActor
+@Test("A view added to a scroll view that the reader already scrolled keeps their place")
+func viewAddedAfterTheReaderScrolledKeepsTheirPlace() async throws {
+    let jobs = HeldJobs()
+    let (reply, tall) = rowsAndCode(jobs: jobs)
+    let host = try ScrolledReply(reply)
+    host.scrollView.contentSize = CGSize(width: reply.width, height: reply.height)
+    host.scrollView.contentOffset.y = host.end - 60
+    host.attach()
+    host.resize()
+    let place = host.scrollView.contentOffset.y
+    reply.setStyle(tall)
+    host.resize()
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y == place)
+}
+
+@MainActor
+@Test("A view that joins the scroll view after its content got shorter keeps the reader's place")
+func viewJoiningAfterTheContentGotShorterKeepsTheReadersPlace() async throws {
+    let jobs = HeldJobs()
+    let (reply, tall) = rowsAndCode(jobs: jobs)
+    let next = ReplyDocument(width: reply.width, style: TextSize.standard.style)
+    next.update(text: "First\n\n", isComplete: false)
+    await next.layout.laidOut()
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.viewBelow = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
+    host.viewBelow?.keepsVisibleContentInPlace = true
+    host.viewBelow?.drawsTextWithMetal = false
+    host.viewBelow?.reply = next.layout
+    host.resize()
+    host.scroll(to: host.end - 60)
+    let place = host.scrollView.contentOffset.y
+    reply.setStyle(tall)
+    host.resize()
+    try #require(host.scrollView.contentOffset.y < place - 1)
+    host.scrollView.addSubview(try #require(host.viewBelow))
+    next.append("Second\n\n")
+    await next.layout.laidOut()
+    host.resize()
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y == place)
+}
+
+@MainActor
+@Test("A scroll that keeps text in view in place stops at the end of the scroll view")
+func scrollThatKeepsTextInPlaceStopsAtTheEnd() throws {
+    let (reply, tall) = rowsAndCode(codeAbove: true, jobs: HeldJobs())
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end - 60)
+    reply.setStyle(tall)
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y <= host.end)
+}
+
+@MainActor
+@Test("Text in view stays in place when a change moves it past the end of shorter content")
+func textInViewStaysWhenAChangeMovesItPastTheEndOfShorterContent() async throws {
+    let jobs = HeldJobs()
+    let (reply, tall) = rowsAndCode(codeAbove: true, jobs: jobs)
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end - 60)
+    let row = try host.firstVisibleUnit()
+    let distance = try host.distance(to: row)
+    reply.setStyle(tall)
+    host.resize()
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    host.resize()
+    let after = try host.distance(to: row)
+
+    #expect(abs(after - distance) < 0.5)
+}
+
+@MainActor
+@Test(
+    "A reset in the same update as a style change takes the reader's place from the scroll view",
+    arguments: [false, true]
+)
+func resetWithAStyleChangeTakesThePlaceFromTheScrollView(toLongerText: Bool) throws {
+    let (reply, tall) = rowsAndCode(codeAbove: true, jobs: HeldJobs())
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end - 60)
+    let place = host.scrollView.contentOffset.y
+    reply.setStyle(tall)
+    let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let document = TestDocument(toLongerText ? [.list(rows), .list(rows)] : [])
+    var reset = PatchChanges()
+    reset.isFullReplacement = true
+    reset.startsNewGeneration = true
+    reply.apply(reset, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y == (toLongerText ? place : 0))
+}
+
+@MainActor
+@Test("A reader at the top stays there when the reply fits the scroll view for a moment")
+func readerAtTheTopStaysWhenTheReplyFitsForAMoment() async throws {
+    let jobs = HeldJobs()
+    let (reply, tall) = rowsAndCode(rows: 18, jobs: jobs)
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end - 20)
+    host.scroll(to: 0)
+    reply.setStyle(tall)
+    host.resize()
+    try #require(host.scrollView.contentSize.height <= host.scrollView.bounds.height)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    host.resize()
+    try #require(host.end > 0)
+
+    #expect(host.scrollView.contentOffset.y == 0)
+}
+
+@MainActor
+@Test("A selection held at the end of the scroll view stays in place when the text above it moves")
+func selectionHeldAtTheEndStaysWhenTheTextAboveItMoves() async throws {
+    let style = TextSize.standard.style
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let reply = document.layout
+    let paragraphs = String(repeating: "Hello hello\n\n", count: 45)
+    document.update(text: "# Title\n\n" + paragraphs, isComplete: false)
+    await reply.laidOut()
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.footer = 100
+    host.resize()
+    host.scroll(to: host.end)
+    host.footer = 0
+    host.resize()
+    let point = CGPoint(x: 2, y: host.scrollView.contentOffset.y + 100)
+    let start = try #require(host.surface.closestPosition(to: point))
+    let end = try #require(host.surface.position(from: start, offset: 5))
+    host.surface.selectedTextRange = host.surface.textRange(from: start, to: end)
+    func selectionTop() throws -> CGFloat {
+        let range = try #require(host.surface.selectedTextRange)
+        return host.surface.firstRect(for: range).minY - host.scrollView.contentOffset.y
+    }
+    let top = try selectionTop()
+    document.append(String(repeating: "Some more\n\n", count: 10))
+    await reply.laidOut()
+    host.resize()
+    var tall = style
+    tall.headingPadding = style.headingPadding.map { _ in BlockPadding(top: 200, bottom: 0) }
+    reply.setStyle(tall)
+    await reply.laidOut()
+    host.resize()
+    let after = try selectionTop()
+
+    #expect(abs(after - top) < 0.5)
+}
+
+@MainActor
+@Test("A view at the end of a scroll view that the reader drags lays out only its visible area")
+func viewAtTheEndOfADraggedScrollViewLaysOutItsVisibleArea() throws {
+    let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let items = TestList(items: (0..<50).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
+    let top = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs()).height + 10
+    let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: top..<(top + 1))
+    let host = try ScrolledReply(reply, in: DraggedScrollView())
+    host.attach()
+    host.scrollView.contentSize = CGSize(width: reply.width, height: reply.height)
+    host.surface.frame.size.height = reply.height
+    host.scrollView.contentOffset.y = host.end
+    host.surface.layoutIfNeeded()
+    host.resize()
+    let offset = host.scrollView.contentOffset.y
+    let visible = offset..<(offset + host.scrollView.bounds.height)
+    let laidOut = reply.allUnits().filter { $0.layout.text.contains("Item") }
+
+    #expect(!laidOut.isEmpty)
+    #expect(laidOut.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
+}
+
+private final class DraggedScrollView: UIScrollView {
+    override var isTracking: Bool { true }
+}
+
+/// A Markdown view that keeps the reader's place in a scroll view whose host gives the view the
+/// reply's height in its next layout pass.
+@MainActor
+private final class ScrolledReply {
+    let reply: ReplyLayout
+    let window: UIWindow
+    let scrollView: UIScrollView
+    let surface: MarkdownSurfaceView
+
+    /// A second Markdown view right below the first one, which counts in the content even
+    /// before it joins the scroll view.
+    var viewBelow: MarkdownSurfaceView?
+
+    /// The height of the content below the Markdown views.
+    var footer: CGFloat = 0
+
+    init(_ reply: ReplyLayout, in scrollView: UIScrollView = UIScrollView()) throws {
+        self.reply = reply
+        self.scrollView = scrollView
+        window = try makeWindow()
+        scrollView.frame = window.bounds
+        scrollView.contentInsetAdjustmentBehavior = .never
+        window.addSubview(scrollView)
+        window.isHidden = false
+        surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
+        surface.keepsVisibleContentInPlace = true
+        surface.drawsTextWithMetal = false
+        surface.reply = reply
+    }
+
+    /// The largest content offset at which the scroll view rests.
+    var end: CGFloat {
+        max(0, scrollView.contentSize.height - scrollView.bounds.height)
+    }
+
+    /// Adds the Markdown view to the scroll view.
+    func attach() {
+        scrollView.addSubview(surface)
+    }
+
+    /// Gives the Markdown views their heights and lays them out, as the host does.
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        var bottom = surface.frame.maxY
+        if let viewBelow {
+            let height = viewBelow.intrinsicContentSize.height
+            viewBelow.frame = CGRect(x: 0, y: bottom, width: reply.width, height: height)
+            bottom = viewBelow.frame.maxY
+        }
+        scrollView.contentSize = CGSize(width: reply.width, height: bottom + footer)
+        surface.layoutIfNeeded()
+        viewBelow?.layoutIfNeeded()
+    }
+
+    /// Scrolls the scroll view as the reader does and lays out the Markdown view.
+    func scroll(to offset: CGFloat) {
+        scrollView.contentOffset.y = offset
+        surface.layoutIfNeeded()
+    }
+
+    /// Returns the first unit that starts below the top of the visible area.
+    func firstVisibleUnit() throws -> PlacedUnit {
+        let top = scrollView.contentOffset.y
+        return try #require(reply.allUnits().first { $0.top > top })
+    }
+
+    /// Returns the distance from the top of the visible area to a unit, in its latest layout.
+    func distance(to unit: PlacedUnit) throws -> CGFloat {
+        let latest = try #require(reply.allUnits().first { $0.id == unit.id })
+        return latest.top - scrollView.contentOffset.y
+    }
+}
+
+/// Returns a laid-out reply of rows and a code block in a style that pads the bottom of code
+/// blocks by 100 more points, and the standard style with code lines 64 points tall.
+///
+/// The reply lays out the code lines of the second style in a job of `jobs`. If `codeAbove` is
+/// `true`, a second code block comes before the rows.
+@MainActor
+private func rowsAndCode(
+    rows: Int = 60,
+    codeAbove: Bool = false,
+    jobs: HeldJobs
+) -> (reply: ReplyLayout, style: LayoutStyle) {
     var padded = TextSize.standard.style
     padded.codeBlockPadding.bottom += 100
     var tall = TextSize.standard.style
     tall.code.lineHeight = .exact(points: 64)
     let lines = (0..<12).map { String(repeating: "a", count: 200) + "\($0)" }
-    let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
-    let jobs = HeldJobs()
-    let document = TestDocument([.list(rows), .code(info: "swift", lines: lines)])
-    let reply = unlaidOut(document, style: padded, jobs: jobs)
+    let code = TestBlock.code(info: "swift", lines: lines)
+    let list = TestList(items: (0..<rows).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let blocks: [TestBlock] = codeAbove ? [code, .list(list), code] : [.list(list), code]
+    let reply = unlaidOut(TestDocument(blocks), style: padded, jobs: jobs)
     reply.synchronousBudget = .zero
     reply.ensureLayout(in: 0..<4_000)
-    let window = try makeWindow()
-    let scrollView = UIScrollView(frame: window.bounds)
-    scrollView.contentInsetAdjustmentBehavior = .never
-    window.addSubview(scrollView)
-    window.isHidden = false
-    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
-    surface.keepsVisibleContentInPlace = true
-    surface.drawsTextWithMetal = false
-    surface.reply = reply
-    scrollView.addSubview(surface)
-    func resize() {
-        surface.frame.size.height = surface.intrinsicContentSize.height
-        scrollView.contentSize = surface.frame.size
-        surface.layoutIfNeeded()
-    }
-    resize()
-    scrollView.contentOffset.y = reply.height - window.bounds.height - 60
-    surface.layoutIfNeeded()
-    reply.setStyle(tall)
-    resize()
-    let clamped = scrollView.contentOffset.y
-    try #require(abs(clamped + window.bounds.height - scrollView.contentSize.height) < 1)
-    jobs.isHolding = false
-    jobs.startNext()
-    await reply.laidOut()
-    resize()
-
-    #expect(abs(clamped - (reply.height - window.bounds.height)) > 100)
-    #expect(abs(scrollView.contentOffset.y - clamped) < 1)
+    return (reply, tall)
 }
 
 @MainActor

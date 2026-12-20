@@ -66,11 +66,10 @@ package final class MarkdownSurfaceView: UIView {
             cancelStripWait()
             removeAllLayers()
             forgetCodeBlocks()
-            pendingScroll = .none
-            reachedEndByClamp = false
-            resetsAtLastScroll = nil
+            pendingShift = nil
+            shownResets = reply?.resets ?? 0
             clearSelection()
-            replyDidChange(anchorShift: 0)
+            replyDidChange(anchorShift: 0, startsOver: oldValue != nil && reply != nil)
         }
     }
 
@@ -95,16 +94,12 @@ package final class MarkdownSurfaceView: UIView {
     package var setsReplyWidth = true
 
     /// Whether the view scrolls the enclosing scroll view after a change to the reply, so that
-    /// the reader keeps seeing the same text.
+    /// the reader keeps their place or keeps following the end.
     ///
-    /// If the scroll view showed the end of its content before the change, it scrolls to the new
-    /// end, unless the reader touches the scroll view first or holds a selection in one of its
-    /// Markdown views. If UIKit moved the offset to the end because the content got shorter while
-    /// the reader was above the end, that end does not count until the reader scrolls or the
-    /// reply resets. Otherwise the view scrolls by the distance that the change moved the text at
-    /// the top of the visible area. It scrolls in the layout pass that gives the view the reply's
-    /// new height, so the text stays where it is in every frame. Turn this on when the host sizes
-    /// the view to its intrinsic height, as SwiftUI does.
+    /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule. The view
+    /// scrolls in the layout pass that gives it the reply's new height, so the text stays where
+    /// it is in every frame. Turn this on when the host sizes the view to its intrinsic height,
+    /// as SwiftUI does.
     package var keepsVisibleContentInPlace = false
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
@@ -353,23 +348,15 @@ package final class MarkdownSurfaceView: UIView {
     private var textInteraction: UITextInteraction?
     private var waitsToAddTextInteraction = false
 
-    private var pendingScroll = PendingScroll.none
+    /// The distance that the changes since the view last scrolled moved the text at the anchor,
+    /// or `nil` if no change waits for a scroll.
+    private var pendingShift: CGFloat?
 
-    /// How the view scrolls the enclosing scroll view once it has the reply's new height.
-    private enum PendingScroll {
-        case none
+    /// The reader's place in the enclosing scroll view, which every Markdown view in it shares.
+    private var readerPlace: ReaderPlace?
 
-        /// Adds `distance`, the distance that this view's changes moved the visible text, to the
-        /// target of `scroll` and scrolls there.
-        ///
-        /// While the reader drags the scroll view, the view scrolls by `distance` from where the
-        /// reader took it instead.
-        case by(SharedScroll, distance: CGFloat)
-
-        /// Scrolls to the end if the content offset is still the one it was when the view chose
-        /// to.
-        case toEnd(from: CGFloat)
-    }
+    /// The reply's ``ReplyLayout/resets`` when the view last saw a change of it.
+    private var shownResets: UInt64 = 0
 
     private let linkTap = UITapGestureRecognizer()
     private var tiles: [TileKey: TileLayer] = [:]
@@ -467,30 +454,13 @@ package final class MarkdownSurfaceView: UIView {
     /// on the main actor.
     private var offsetObservation: NSKeyValueObservation?
 
-    /// Observes the enclosing scroll view's content size, so that the view can tell an offset
-    /// that UIKit moves to the end of shorter content from an offset that the reader picks.
+    /// Observes the enclosing scroll view's content size, so that the reader's place ignores the
+    /// moves of the offset that UIKit makes while the content size changes.
     ///
     /// UIKit moves the offset inside the content size setter, between the notifications before
     /// and after the change (2026-12-20). UIKit changes a scroll view's content size only on the
     /// main thread, so the observer runs on the main actor.
     private var contentSizeObservation: NSKeyValueObservation?
-
-    /// Whether the scroll view showed the end of its content just before its content size
-    /// started to change, or `nil` if the content size does not change.
-    private var showedEndBeforeResize: Bool?
-
-    /// Whether the scroll view shows the end only because UIKit moved the offset there when the
-    /// content got shorter while the reader was above the end.
-    ///
-    /// The value stays until the reader, the app or a view scrolls again.
-    private var reachedEndByClamp = false
-
-    /// The reply's ``ReplyLayout/resets`` when the reader, the app or a view last scrolled, or
-    /// `nil` if the view has shown another reply since.
-    ///
-    /// After a reset, the reader's place in the earlier text no longer keeps the view from
-    /// following the end of the new text.
-    private var resetsAtLastScroll: UInt64?
 
     private struct TileKey: Hashable {
         var serial: UInt64
@@ -598,84 +568,25 @@ package final class MarkdownSurfaceView: UIView {
     /// view has the reply's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
-    /// scrolling earlier would move the visible text for a frame. If the reader scrolled since
-    /// the change, the scroll starts where the reader left the offset, which the observer of the
-    /// offset records. An offset that UIKit clamps after the content shrinks does not count.
+    /// scrolling earlier would move the visible text for a frame.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
-        guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale else {
+        guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale,
+            let shift = pendingShift
+        else {
             return
         }
-        let request = pendingScroll
-        pendingScroll = .none
-        switch request {
-        case .none:
-            return
-        case .by(let scroll, let distance):
-            if let scrollView {
-                scroll.target = target(of: scroll, by: distance, in: scrollView)
-                scrollView.contentOffset.y = contentOffset(showing: scroll.target, in: scrollView)
-            }
-        case .toEnd(let offset):
-            if let scrollView, !scrollView.isTracking,
-                Self.selectingView?.scrollView !== scrollView,
-                abs(scrollView.contentOffset.y - offset) < 1
-            {
-                let insets = scrollView.adjustedContentInset
-                scrollView.contentOffset.y = max(
-                    -insets.top,
-                    scrollView.contentSize.height + insets.bottom - scrollView.bounds.height
-                )
-            }
+        pendingShift = nil
+        if let scrollView, let readerPlace {
+            readerPlace.scroll(scrollView, by: shift, isHeld: isHeld(scrollView))
         }
     }
 
-    /// Returns the target that keeps the visible text in place after a change moved it.
-    ///
-    /// The target adds the distance that the text moved to the shared target, or to the offset
-    /// where the reader holds the scroll view while they drag it or it decelerates. It can lie
-    /// above the top of the scroll view, so that the changes of several views add up to the same
-    /// target in any order.
-    private func target(
-        of scroll: SharedScroll,
-        by distance: CGFloat,
-        in scrollView: UIScrollView
-    ) -> CGFloat {
-        let start =
-            scrollView.isTracking || scrollView.isDecelerating
-            ? scrollView.contentOffset.y : scroll.target
-        return start + distance
-    }
-
-    /// Returns the content offset that shows a target, which stops at the top of the scroll
-    /// view.
-    ///
-    /// Text that moved up by more than the content above it then moves up with the content.
-    /// While the reader drags the scroll view or it decelerates, the offset is the target itself,
-    /// so the changes of several views that start from the offset add up the same in any order,
-    /// and the scroll view bounces back to the top on its own.
-    private func contentOffset(showing target: CGFloat, in scrollView: UIScrollView) -> CGFloat {
-        guard !scrollView.isTracking, !scrollView.isDecelerating else {
-            return target
-        }
-        return max(-scrollView.adjustedContentInset.top, target)
-    }
-
-    /// Whether the enclosing scroll view shows the end of its content.
-    ///
-    /// If UIKit moved the offset to the end of shorter content while the reader was above the
-    /// end, the reader did not pick the end, so this returns `false` until the reader scrolls or
-    /// the reply resets. If a reply reports a shorter height and then a taller one, a reader who
-    /// was above the end is then not scrolled to the end.
-    private var showsEndOfScrollView: Bool {
-        guard let scrollView else {
-            return false
-        }
-        if reachedEndByClamp, resetsAtLastScroll == reply?.resets {
-            return false
-        }
-        let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
-        return scrollView.contentOffset.y + scrollView.bounds.height >= end - 1
+    /// Returns whether the reader holds the scroll view, by dragging it, by a deceleration that
+    /// has not ended or by a selection in one of its Markdown views.
+    private func isHeld(_ scrollView: UIScrollView) -> Bool {
+        scrollView.isTracking || scrollView.isDecelerating
+            || Self.selectingView?.scrollView === scrollView
     }
 
     /// Returns whether a tap starts on a link, so taps elsewhere reach the views below.
@@ -739,25 +650,25 @@ package final class MarkdownSurfaceView: UIView {
     /// the code cards, the selection that UIKit draws and the scroll that keeps the visible text
     /// in place then wait with it. The selection itself moves with its text at once, so that a
     /// copy during the wait copies the text that the selection covers.
-    private func replyDidChange(anchorShift: CGFloat) {
+    ///
+    /// - Parameters:
+    ///   - anchorShift: The distance that the change moved the text at the anchor.
+    ///   - startsOver: Whether the view shows another reply now. A reset of the reply starts
+    ///     over too.
+    private func replyDidChange(anchorShift: CGFloat, startsOver: Bool = false) {
         cachedElements = nil
         setNeedsLayout()
         selectionDidMove()
-        if keepsVisibleContentInPlace, let scrollView {
-            let offset = scrollView.contentOffset.y
-            switch pendingScroll {
-            case .toEnd(let from) where abs(offset - from) < 1:
-                break
-            case _ where showsEndOfScrollView:
-                pendingScroll = .toEnd(from: offset)
-            case .by(let scroll, let distance):
-                pendingScroll = .by(scroll, distance: distance + anchorShift)
-            case .none, .toEnd:
-                if anchorShift != 0 {
-                    pendingScroll = .by(SharedScroll.current(in: scrollView), distance: anchorShift)
-                } else {
-                    pendingScroll = .none
-                }
+        let resets = reply?.resets ?? shownResets
+        let startsOver = startsOver || resets != shownResets
+        shownResets = resets
+        if keepsVisibleContentInPlace, let scrollView, let readerPlace {
+            if startsOver {
+                readerPlace.clear()
+                pendingShift = anchorShift
+            } else {
+                readerPlace.recordIfCleared(from: scrollView)
+                pendingShift = (pendingShift ?? 0) + anchorShift
             }
         }
         anchorShiftDuringWait += anchorShift
@@ -1053,54 +964,24 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns the part of the view that will be visible once the view shows the reply's latest
     /// layout.
     ///
-    /// The part follows the text only if ``keepsVisibleContentInPlace`` or ``onAnchorShift``
-    /// scrolls by the distance that the text moved. It moves to the end of the scroll view only
-    /// if the view will scroll there.
+    /// The part moves where ``performPendingScroll()`` will scroll if
+    /// ``keepsVisibleContentInPlace`` is on, and it follows the text if ``onAnchorShift`` scrolls
+    /// by the distance that the text moved. The content then has grown by the difference between
+    /// the reply's latest height and the shown one.
     private func latestVisibleRect(of reply: ReplyLayout) -> CGRect {
         var visible = visibleRect()
-        switch pendingScroll {
-        case .toEnd(let offset):
-            visible.origin.y += endScrollDistance(from: offset, of: reply)
-        case .by(let scroll, let distance):
-            if let scrollView {
-                let target = target(of: scroll, by: distance, in: scrollView)
-                visible.origin.y +=
-                    contentOffset(showing: target, in: scrollView) - scrollView.contentOffset.y
-            } else {
-                visible.origin.y += distance
-            }
-        case .none where onAnchorShift != nil:
+        if let shift = pendingShift, let scrollView, let readerPlace {
+            let target = readerPlace.target(
+                in: scrollView,
+                shift: shift,
+                growth: reply.height - (presentation?.height ?? reply.height),
+                isHeld: isHeld(scrollView)
+            )
+            visible.origin.y += target - scrollView.contentOffset.y
+        } else if onAnchorShift != nil {
             visible.origin.y += anchorShiftDuringWait
-        case .none:
-            break
         }
         return visible
-    }
-
-    /// Returns the distance that a scroll to the end of the scroll view will take once the view
-    /// shows the reply's latest layout, or 0 if the view will not scroll there.
-    ///
-    /// The view scrolls there under the conditions of ``performPendingScroll()``, to the end of
-    /// the content that has grown by the difference between the latest and the shown heights.
-    ///
-    /// - Parameters:
-    ///   - offset: The offset at which the scroll view showed the end before the change.
-    ///   - reply: The reply that the view shows.
-    /// - Returns: The distance in points, which is negative if the content shrinks.
-    private func endScrollDistance(from offset: CGFloat, of reply: ReplyLayout) -> CGFloat {
-        guard let scrollView, !scrollView.isTracking,
-            Self.selectingView?.scrollView !== scrollView,
-            abs(scrollView.contentOffset.y - offset) < 1
-        else {
-            return 0
-        }
-        let growth = reply.height - (presentation?.height ?? reply.height)
-        let insets = scrollView.adjustedContentInset
-        let end = max(
-            -insets.top,
-            scrollView.contentSize.height + growth + insets.bottom - scrollView.bounds.height
-        )
-        return end - scrollView.contentOffset.y
     }
 
     /// Starts to show the layout that the layers show at its height while the strips of the
@@ -1324,40 +1205,28 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         if enclosing !== scrollView {
-            pendingScroll = .none
-            showedEndBeforeResize = nil
-            reachedEndByClamp = false
+            pendingShift = nil
         }
         scrollView = enclosing
+        readerPlace = enclosing.map(ReaderPlace.shared(by:))
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
             [weak self] _, change in
             let isPrior = change.isPrior
             MainActor.assumeIsolated {
-                guard let self else {
-                    return
-                }
-                self.showedEndBeforeResize = isPrior ? self.showsEndOfScrollView : nil
+                self?.readerPlace?.isResizing = isPrior
             }
         }
         offsetObservation = enclosing?.observe(\.contentOffset, options: [.old, .new]) {
-            [weak self] _, change in
+            [weak self] scrollView, change in
             let moves = change.oldValue?.y != change.newValue?.y
             MainActor.assumeIsolated {
                 guard let self else {
                     return
                 }
-                if moves, let showedEnd = self.showedEndBeforeResize {
-                    self.reachedEndByClamp = self.reachedEndByClamp || !showedEnd
-                } else if moves {
-                    self.reachedEndByClamp = false
-                    self.resetsAtLastScroll = self.reply?.resets
+                if moves {
+                    self.readerPlace?.offsetDidMove(in: scrollView)
                 }
                 self.updateAnchor()
-                if case .by(let scroll, _) = self.pendingScroll, let scrollView = self.scrollView,
-                    scrollView.isTracking || scrollView.isDecelerating
-                {
-                    scroll.target = scrollView.contentOffset.y
-                }
                 if self.stripWaitStart != nil {
                     self.updateStripWait()
                 }
@@ -3282,35 +3151,132 @@ final class BackgroundLayer: CALayer {
     }
 }
 
-/// The content offset that the Markdown views in one scroll view scroll to after their changes.
+/// The reader's place in one scroll view, which every Markdown view in it shares.
 ///
-/// A scroll view moves its offset itself when its content gets shorter, before the views scroll.
-/// So the views do not scroll by their distances from the offset they find. Each view adds its
-/// distance to a target that the views share and scrolls to the target. The changes of several
-/// views then count once each, and a view whose new height the host never applies adds nothing.
+/// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule that the views
+/// follow with it.
 @MainActor
-private final class SharedScroll {
-    /// The offset that the last view scrolled to, or the offset when the first view changed.
-    var target: CGFloat
+private final class ReaderPlace {
+    /// Whether the place holds a record of the reader's place.
+    private var isRecorded = false
 
-    private static let scrolls = NSMapTable<UIScrollView, SharedScroll>.weakToWeakObjects()
+    /// The content offset of the reader's place.
+    ///
+    /// It can lie above the top or below the end of the content, where the offset stops.
+    private var offset: CGFloat = 0
 
-    private init(target: CGFloat) {
-        self.target = target
+    /// Whether the reader follows the end of the content.
+    private var followsEnd = false
+
+    /// Whether the content size of the scroll view is changing.
+    var isResizing = false
+
+    /// Whether a Markdown view scrolls the scroll view.
+    private var isScrolling = false
+
+    private static let places = NSMapTable<UIScrollView, ReaderPlace>.weakToWeakObjects()
+
+    /// Returns the place that the Markdown views in `scrollView` share.
+    ///
+    /// The views hold the place, so it lasts while one of them shows in the scroll view. A new
+    /// place holds no record.
+    static func shared(by scrollView: UIScrollView) -> ReaderPlace {
+        if let place = places.object(forKey: scrollView) {
+            return place
+        }
+        let place = ReaderPlace()
+        places.setObject(place, forKey: scrollView)
+        return place
     }
 
-    /// Returns the target of the views that wait to scroll `scrollView`.
+    /// Records the place after the reader or the app scrolled the scroll view.
     ///
-    /// If no view waits, or the reader or the app moved the scroll view away from the target since,
-    /// this returns a new target at the current offset.
-    static func current(in scrollView: UIScrollView) -> SharedScroll {
-        let offset = scrollView.contentOffset.y
-        if let scroll = scrolls.object(forKey: scrollView), abs(scroll.target - offset) < 0.5 {
-            return scroll
+    /// A move that UIKit makes while the content size changes and a scroll by a Markdown view do
+    /// not count.
+    func offsetDidMove(in scrollView: UIScrollView) {
+        guard !isResizing, !isScrolling else {
+            return
         }
-        let scroll = SharedScroll(target: offset)
-        scrolls.setObject(scroll, forKey: scrollView)
-        return scroll
+        record(scrollView)
+    }
+
+    /// Records the place from the scroll view as it is before the host applies a change, if the
+    /// place holds no record.
+    func recordIfCleared(from scrollView: UIScrollView) {
+        if !isRecorded {
+            record(scrollView)
+        }
+    }
+
+    /// Clears the record, because the text at the place is gone.
+    func clear() {
+        isRecorded = false
+    }
+
+    /// Returns the content offset that the Markdown views scroll to after their changes.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroll view.
+    ///   - shift: The distance that the changes moved the text at the anchor.
+    ///   - growth: The points by which the content will have grown when the view scrolls.
+    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
+    /// - Returns: The end of the content if the reader follows the end. Otherwise the place moved
+    ///   by `shift`, which stops at the top and at the end of the content unless the reader drags
+    ///   the scroll view or it decelerates, so that UIKit bounces it back. Without a record, or
+    ///   if the reader holds the scroll view while following the end, the place is the offset.
+    func target(
+        in scrollView: UIScrollView,
+        shift: CGFloat,
+        growth: CGFloat,
+        isHeld: Bool
+    ) -> CGFloat {
+        let end = Self.end(of: scrollView, growth: growth)
+        if isRecorded, followsEnd, !isHeld {
+            return end
+        }
+        let place = isRecorded && !followsEnd ? offset : scrollView.contentOffset.y
+        if scrollView.isTracking || scrollView.isDecelerating {
+            return place + shift
+        }
+        return max(-scrollView.adjustedContentInset.top, min(place + shift, end))
+    }
+
+    /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroll view.
+    ///   - shift: The distance that the changes moved the text at the anchor.
+    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
+    func scroll(_ scrollView: UIScrollView, by shift: CGFloat, isHeld: Bool) {
+        let target = target(in: scrollView, shift: shift, growth: 0, isHeld: isHeld)
+        if isRecorded, followsEnd, isHeld {
+            followsEnd = false
+            offset = scrollView.contentOffset.y + shift
+        } else if isRecorded {
+            offset = followsEnd ? target : offset + shift
+        }
+        guard scrollView.contentOffset.y != target else {
+            return
+        }
+        isScrolling = true
+        defer { isScrolling = false }
+        scrollView.contentOffset.y = target
+    }
+
+    private func record(_ scrollView: UIScrollView) {
+        offset = scrollView.contentOffset.y
+        followsEnd = abs(offset - Self.end(of: scrollView, growth: 0)) <= 1
+        isRecorded = true
+    }
+
+    /// Returns the largest content offset at which the scroll view rests once its content has
+    /// grown by `growth` points.
+    private static func end(of scrollView: UIScrollView, growth: CGFloat) -> CGFloat {
+        let insets = scrollView.adjustedContentInset
+        return max(
+            -insets.top,
+            scrollView.contentSize.height + growth + insets.bottom - scrollView.bounds.height
+        )
     }
 }
 
