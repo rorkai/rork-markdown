@@ -23,7 +23,7 @@ use std::str::FromStr;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use harfrust::{
-    Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
+    Advances, Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
     GlyphPosition, Language, Script, ShapeOptions, ShapePlan, ShapePlanKey, ShaperFont, Tag,
 };
 use icu_normalizer::properties::{
@@ -38,7 +38,6 @@ use read_fonts::TableProvider;
 use read_fonts::model::metrics::GlyphExtents as OutlineExtents;
 use read_fonts::tables::gdef::ClassDef;
 use read_fonts::tables::glyf::Glyph;
-use read_fonts::tables::hmtx::Hmtx;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -57,13 +56,15 @@ pub struct FontInstance {
     /// The tracking in font units that the platform adds to the advance of each glyph that has
     /// one, which shaping never takes from the font's `trak` table.
     ///
-    /// A glyph takes it when both its advance in the font's `hmtx` table and its advance after
-    /// shaping are not 0. Core Text tracks its hidden system fonts, such as `.SFUI-Regular`, by
-    /// their `trak` table at the point size without the fraction, and tracks no public font, such
-    /// as Helvetica or PingFangSC-Regular, so the platform tells the tracking rather than the
-    /// font's tables. In Devanagari at 14 points, Core Text adds 30 units to the vowel signs ा and
-    /// ि but not to the headstroke, which has no advance, or to the vowel sign े, which has none in
-    /// the `hmtx` table and takes one from kerning (iOS 27.2 simulator, 2026-12-20).
+    /// Shaping adds it to each advance that the font gives before its positioning, as Core Text
+    /// does, so kerning adds to the tracked advance and a mark that the font attaches keeps its
+    /// place on its base. A mark that shaping gives no advance takes none. Core Text tracks its
+    /// hidden system fonts, such as `.SFUI-Regular`, by their `trak` table at the point size
+    /// without the fraction, and tracks no public font, such as Helvetica or PingFangSC-Regular,
+    /// so the platform tells the tracking rather than the font's tables. In Devanagari at 14
+    /// points, Core Text adds 30 units to the vowel signs ा and ि but not to the headstroke, which
+    /// has no advance, or to the vowel sign े, which has none in the `hmtx` table and takes one
+    /// from kerning (iOS 27.2 simulator, 2026-12-20).
     pub tracking: i32,
     /// The OpenType features that shaping sets apart from its defaults, such as `tnum` for
     /// tabular digits, as `kCTFontFeatureSettingsAttribute` holds them in their OpenType form. A
@@ -822,10 +823,10 @@ pub(crate) fn shape_line(
         return Ok(());
     }
 
-    let character_map = CharacterMap(&instance.font);
+    let functions = FontFunctions::of(instance);
     let units_per_em = instance.font.model().units_per_em().max(1);
     let font = ShaperFont::new(instance.font.model())
-        .with_font_funcs(Some(&character_map))
+        .with_font_funcs(Some(&functions))
         .with_scale(i32::from(units_per_em) * SUBUNITS);
     let features: Vec<Feature> = [b"frac", b"numr", b"dnom"]
         .map(|tag| Feature::new(Tag::new(tag), 0, ..))
@@ -904,10 +905,10 @@ fn shape_unpositioned(
         .font
         .unpositioned()
         .unwrap_or_else(|| (instance.font.model(), instance.font.plans()));
-    let character_map = CharacterMap(&instance.font);
+    let functions = FontFunctions::of(instance);
     let units_per_em = instance.font.model().units_per_em().max(1);
     let font = ShaperFont::new(model)
-        .with_font_funcs(Some(&character_map))
+        .with_font_funcs(Some(&functions))
         .with_scale(i32::from(units_per_em) * SUBUNITS);
     let unkerned = [features, &[Feature::new(Tag::new(b"kern"), 0, ..)]].concat();
     let unpositioned = shape_buffer((&font, plans), input, instance.point_size, &unkerned)?;
@@ -1582,37 +1583,27 @@ fn extend_canonical_decomposition(character: char, characters: &mut Vec<char>) {
 }
 
 /// How [`shape`] turns HarfRust's positions into points after the font's matrix.
-struct Placement<'a> {
+struct Placement {
     matrix: FontMatrix,
     /// Points to a font unit.
     scale: f64,
     /// The subunits that each advance with a width grows by.
     tracking: i32,
-    /// The advances of the font's `hmtx` table, when [`Self::tracking`] is not 0, because a glyph
-    /// without an advance there takes no tracking.
-    nominal_advances: Option<Hmtx<'a>>,
     /// The drawn size in points and the subunits to an em, when each advance rounds to a whole
     /// point.
     whole_points: Option<(f64, f64)>,
     direction: WritingDirection,
 }
 
-impl<'a> Placement<'a> {
+impl Placement {
     /// Returns how the glyphs that `instance` shapes in `direction` take their places.
-    fn of(instance: &'a FontInstance, direction: WritingDirection) -> Self {
+    fn of(instance: &FontInstance, direction: WritingDirection) -> Self {
         let units_per_em = instance.font.model().units_per_em().max(1);
         let drawn_size = instance.drawn_size();
-        let tracking = instance
-            .tracking
-            .saturating_add(instance.emoji_tracking())
-            .saturating_mul(SUBUNITS);
         Self {
             matrix: instance.matrix,
             scale: drawn_size / f64::from(units_per_em),
-            tracking,
-            nominal_advances: (tracking != 0)
-                .then(|| instance.font.model().tables().hmtx().ok())
-                .flatten(),
+            tracking: instance.emoji_tracking() * SUBUNITS,
             whole_points: instance
                 .enlarges_small_emoji
                 .then(|| (drawn_size, f64::from(units_per_em) * f64::from(SUBUNITS))),
@@ -1630,16 +1621,6 @@ impl<'a> Placement<'a> {
     /// a + c. An offset
     /// across the baseline scales by d. `unpositioned` is `None` when the matrix does not slant,
     /// or when its glyphs differ, and then every position scales by a.
-    ///
-    /// In left-to-right text, a glyph without an advance that positioning moves, such as a mark
-    /// that the font attaches to its base, keeps its place from the nearest glyph before it in its
-    /// cluster that has an advance, so the tracking of that glyph does not move it. Core Text
-    /// draws the vowel sign of `"के"` in `.SFDevanagari-Regular` at 14 points where it draws it
-    /// without tracking, and moves a glyph that positioning leaves in place, such as the anusvara
-    /// of `"पं"`, with the tracking. In 1,968 cases of a consonant, a sign and a consonant in seven
-    /// scripts of India, the layout places every glyph where Core Text does in 1,964 at each of
-    /// five sizes from 11 to 53 points, against 1,692 without this rule (macOS 27.0.1,
-    /// 2026-12-20).
     ///
     /// On a face whose emoji Core Text enlarges, a glyph with an advance that HarfRust offsets
     /// back over the glyph before it in its cluster starts at that glyph's origin instead, and the
@@ -1678,17 +1659,12 @@ impl<'a> Placement<'a> {
             overlaid.then_some(position.x_offset)
         };
         let start = glyphs.len();
-        let mut base_tracking: Option<(u32, i32)> = None;
         for (index, ((info, position), plain)) in
             infos.iter().zip(positions).zip(plain_positions).enumerate()
         {
-            let nominal = self
-                .nominal_advances
-                .as_ref()
-                .map_or(Some(1), |hmtx| hmtx.advance(GlyphId::new(info.glyph_id)));
             let tracked = |advance: i32| {
-                if advance == 0 || nominal == Some(0) {
-                    advance
+                if advance == 0 {
+                    0
                 } else {
                     advance.saturating_add(self.tracking)
                 }
@@ -1696,32 +1672,16 @@ impl<'a> Placement<'a> {
             let back = overlay(index + 1).filter(|&offset| offset < 0);
             let forward = overlay(index).filter(|&offset| offset > 0);
             let given_up = back.unwrap_or(0).saturating_sub(forward.unwrap_or(0));
-            let shaped_advance = position.x_advance.saturating_add(given_up);
             let (advance, plain_advance) = (
-                tracked(shaped_advance),
+                tracked(position.x_advance.saturating_add(given_up)),
                 tracked(plain.x_advance.saturating_add(given_up)),
             );
-            let moved = position.x_offset != 0 || position.y_offset != 0;
-            let base_tracked = match base_tracking {
-                Some((cluster, added))
-                    if self.direction == WritingDirection::LeftToRight
-                        && cluster == info.cluster
-                        && position.x_advance == 0
-                        && moved =>
-                {
-                    added
-                }
-                _ => 0,
-            };
-            if position.x_advance != 0 {
-                base_tracking = Some((info.cluster, advance.saturating_sub(shaped_advance)));
-            }
             let (x, plain_x) = if overlay(index).is_some() {
                 (0.0, 0.0)
             } else {
                 (
-                    narrow(self.points(position.x_offset.saturating_sub(base_tracked))),
-                    narrow(self.points(plain.x_offset.saturating_sub(base_tracked))),
+                    narrow(self.points(position.x_offset)),
+                    narrow(self.points(plain.x_offset)),
                 )
             };
             let x_advance = if let Some((drawn_size, subunits_per_em)) = self.whole_points {
@@ -4158,13 +4118,50 @@ fn points(subunits: i32, scale: f64) -> f64 {
     f64::from(subunits) / f64::from(SUBUNITS) * scale
 }
 
-/// The character map that shaping reads, which is the one that [`Font::glyph`] reads.
-struct CharacterMap<'a>(&'a Font);
+/// The font functions that shaping calls, which read the character map that [`Font::glyph`]
+/// reads and add the instance's tracking to each advance that is not 0.
+///
+/// HarfRust takes the advances before the font's positioning, which then attaches each mark to its
+/// base's tracked origin. Core Text draws the vowel sign of `"के"` in `.SFDevanagari-Regular` at
+/// 14 points where it draws it without tracking, and it moves the anusvara of `"में"`, which the
+/// font moves without attaching it, with the tracking (macOS 27.0.1, 2026-12-20).
+struct FontFunctions<'a> {
+    font: &'a Font,
+    /// The tracking in subunits.
+    tracking: i32,
+}
 
-impl FontFuncs for CharacterMap<'_> {
+impl<'a> FontFunctions<'a> {
+    /// Returns the font functions of `instance`.
+    fn of(instance: &'a FontInstance) -> Self {
+        Self {
+            font: &instance.font,
+            tracking: instance.tracking.saturating_mul(SUBUNITS),
+        }
+    }
+}
+
+impl FontFuncs for FontFunctions<'_> {
     fn nominal_glyph(&self, _: &ShaperFont<'_, '_>, character: u32) -> Option<GlyphId> {
-        let glyph = self.0.glyph(char::from_u32(character)?)?;
+        let glyph = self.font.glyph(char::from_u32(character)?)?;
         Some(GlyphId::from(glyph))
+    }
+
+    fn glyph_h_advance(&self, font: &ShaperFont<'_, '_>, glyph: GlyphId) -> i32 {
+        match font.default_glyph_h_advance(glyph) {
+            0 => 0,
+            advance => advance.saturating_add(self.tracking),
+        }
+    }
+
+    fn glyph_h_advances(&self, font: &ShaperFont<'_, '_>, advances: Advances<'_>) {
+        if self.tracking == 0 {
+            font.default_glyph_h_advances(advances);
+        } else {
+            for (glyph, advance) in advances {
+                *advance = self.glyph_h_advance(font, glyph);
+            }
+        }
     }
 
     fn variation_glyph(
@@ -4174,15 +4171,17 @@ impl FontFuncs for CharacterMap<'_> {
         selector: u32,
     ) -> Option<GlyphId> {
         let glyph = self
-            .0
+            .font
             .variation_glyph(char::from_u32(character)?, char::from_u32(selector)?)?;
         Some(GlyphId::from(glyph))
     }
 
     fn glyph_extents(&self, font: &ShaperFont<'_, '_>, glyph: GlyphId) -> Option<GlyphExtents> {
-        let sources = self.0.extents_sources(u16::try_from(glyph.to_u32()).ok()?);
+        let sources = self
+            .font
+            .extents_sources(u16::try_from(glyph.to_u32()).ok()?);
         let extents = self
-            .0
+            .font
             .model()
             .glyph_metrics()
             .scaled(font.scale())

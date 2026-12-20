@@ -264,6 +264,40 @@ fn gpos_advancing_glyph_0() -> Vec<u8> {
     )
 }
 
+/// Returns a `GPOS` table whose `mark` feature attaches glyph 3 by its anchor at the origin to the
+/// anchor of glyph 1 at 150 units to the right of its origin and 500 units above it.
+fn gpos_attaching_glyph_3_to_glyph_1() -> Vec<u8> {
+    lookups(
+        *b"mark",
+        4,
+        &bytes(&[
+            &1_u16.to_be_bytes(),
+            &12_u16.to_be_bytes(),
+            &18_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &24_u16.to_be_bytes(),
+            &36_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &3_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &6_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_i16.to_be_bytes(),
+            &0_i16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &4_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &150_i16.to_be_bytes(),
+            &500_i16.to_be_bytes(),
+        ]),
+    )
+}
+
 /// Returns a `GDEF` table that classes glyph 3 as a mark, which loses its advance in shaping.
 fn gdef_marking_glyph_3() -> Vec<u8> {
     bytes(&[
@@ -531,23 +565,28 @@ fn the_instance_gives_the_tracking_that_each_glyph_with_an_advance_takes() {
     assert_eq!(advances(-50), Ok(vec![(1, 1.0), (0, 6.0)]));
 }
 
-/// Core Text adds the tracking of `.SFDevanagari-Regular` to the advance of क and draws the vowel
-/// sign of के where it draws it without tracking. The test font's `GPOS` table moves the mark,
-/// glyph 3, and its base, glyph 1.
+/// Core Text adds the tracking of `.SFDevanagari-Regular` to the advance of क before the font's
+/// positioning, so the vowel sign of के that the font attaches to क stays where it is without
+/// tracking, and the anusvara of में that the font moves without attaching it moves with the
+/// tracking. In the test fonts, glyph 3 is a mark that one `GPOS` table attaches to glyph 1 and
+/// another moves along with glyph 1.
 #[test]
-fn a_mark_that_positioning_moves_keeps_its_place_when_its_base_takes_tracking() {
-    let marked = font(
-        character_map(&[((3, 10), format_12(&[(u32::from('a'), 1), (0x0301, 3)]))]),
-        vec![
-            (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"mark")),
-            (*b"GDEF", gdef_marking_glyph_3()),
-        ],
-    )
-    .expect("the font has a character map");
-    let origins = |tracking: i32| {
+fn tracking_moves_a_mark_only_when_the_font_does_not_attach_it() {
+    let marked = |gpos: Vec<u8>| {
+        font(
+            character_map(&[((3, 10), format_12(&[(u32::from('a'), 1), (0x0301, 3)]))]),
+            vec![(*b"GPOS", gpos), (*b"GDEF", gdef_marking_glyph_3())],
+        )
+        .expect("the font has a character map")
+    };
+    let (attached, moved) = (
+        marked(gpos_attaching_glyph_3_to_glyph_1()),
+        marked(gpos_moving_glyphs_1_and_3(*b"mark")),
+    );
+    let origins = |font: &Font, tracking: i32| {
         let instance = FontInstance {
             tracking,
-            ..FontInstance::with_point_size(marked.clone(), 20.0)
+            ..FontInstance::with_point_size(font.clone(), 20.0)
         };
         shaped(&instance, "a\u{301}", 0.."a\u{301}".len()).map(|glyphs| {
             let mut pen = 0.0;
@@ -561,9 +600,20 @@ fn a_mark_that_positioning_moves_keeps_its_place_when_its_base_takes_tracking() 
                 .collect::<Vec<_>>()
         })
     };
-    let mark = ((3, 10.0, 4.0), 0.0);
-    assert_eq!(origins(0), Ok(vec![((1, 2.0, 4.0), 8.0), mark]));
-    assert_eq!(origins(100), Ok(vec![((1, 2.0, 4.0), 10.0), mark]));
+    let mark = ((3, 3.0, 10.0), 0.0);
+    assert_eq!(origins(&attached, 0), Ok(vec![((1, 0.0, 0.0), 2.0), mark]));
+    assert_eq!(
+        origins(&attached, 100),
+        Ok(vec![((1, 0.0, 0.0), 4.0), mark])
+    );
+    assert_eq!(
+        origins(&moved, 0),
+        Ok(vec![((1, 2.0, 4.0), 8.0), ((3, 10.0, 4.0), 0.0)])
+    );
+    assert_eq!(
+        origins(&moved, 100),
+        Ok(vec![((1, 2.0, 4.0), 10.0), ((3, 12.0, 4.0), 0.0)])
+    );
 }
 
 #[test]

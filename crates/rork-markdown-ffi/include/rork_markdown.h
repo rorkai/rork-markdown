@@ -1486,13 +1486,13 @@ RmdStatus rmd_font_state_create(RmdFontState **out_state);
  * glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
  * name the instance by. The state keeps the instance until it is freed.
  *
- * `tracking` is the tracking in font units that the platform applies to the instance. The core
- * adds it to the advance of each glyph that has one both in the font's `hmtx` table and after
- * shaping, and takes no tracking from the font's `trak` table, because Core Text tracks only its
- * hidden system fonts by that table (iOS 27.2 simulator, 2026-12-20). A platform that tracks no
- * font passes 0. Where a formula scales the instance for its scripts, the scaled instance takes
- * what the `trak` table gives at its size when `tracking` is what the table gives at
- * `point_size`, and keeps `tracking` otherwise.
+ * `tracking` is the tracking in font units that the platform applies to the instance. Shaping
+ * adds it to each advance that the font gives a glyph, when that advance is not zero, before the
+ * font's positioning, as Core Text does. The core takes no tracking from the font's `trak` table,
+ * because Core Text tracks only its hidden system fonts by that table (iOS 27.2 simulator,
+ * 2026-12-20). A platform that tracks no font passes 0. Where a formula scales the instance for
+ * its scripts, the scaled instance takes what the `trak` table gives at its size when `tracking`
+ * is what the table gives at `point_size`, and keeps `tracking` otherwise.
  *
  * `character_set` points to `character_set_count` ranges of the code points that the platform
  * limits the font to, as Core Text limits a font whose descriptor holds a character set to the
