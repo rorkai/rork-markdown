@@ -36,8 +36,9 @@ pub struct Model {
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
     stream: Vec<Record>,
     opened: Vec<(usize, Wrap)>,
-    /// The counts of the last text segment that [`Model::measure_segments`] counted.
-    last_counts: Option<SegmentCounts>,
+    /// The counts of the first and the last text segment that the last pass of
+    /// [`Model::measure_segments`] counted.
+    counted: [Option<SegmentCounts>; 2],
 }
 
 /// The width in half ems and the line endings of a text segment, with the range of the source
@@ -136,7 +137,7 @@ impl Model {
             path: Vec::new(),
             stream: Vec::new(),
             opened: Vec::new(),
-            last_counts: None,
+            counted: [None; 2],
         }
     }
 
@@ -152,17 +153,22 @@ impl Model {
     /// segment that a patch carries has its counts, and the records before `from` kept theirs.
     ///
     /// A text segment shows its range of the source, and the source only grows. If a segment
-    /// starts where the last one counted starts and ends no earlier, its counts are those counts
-    /// plus the counts of the text after it. A paragraph that streams in then costs each patch
-    /// only the text that the patch adds. The source holds back a CR at its end until it knows
-    /// whether an LF follows, so a CRLF never falls across the place where a count stopped.
+    /// starts where the first or the last segment of the pass before starts and ends no earlier,
+    /// its counts are those counts plus the counts of the text after it. While a paragraph
+    /// streams in, the segment that grows is the last one that the pass before counted. When a
+    /// segment takes in a `$` that turned out to open no formula, it is the first one. Either
+    /// patch then costs only the text that it adds. The source holds back a CR at its end until
+    /// it knows whether an LF follows, so a CRLF never falls across the place where a count
+    /// stopped.
     pub fn measure_segments(&mut self, from: RecordPosition, source: &Source) {
         let Document {
             blocks, strings, ..
         } = &mut self.document;
         let text = source.text().as_bytes();
         let mut position = Position::default();
-        let mut last = self.last_counts;
+        let previous = self.counted;
+        let mut first_counts = None;
+        let mut last_counts = None;
         for (index, block) in blocks.iter_mut().enumerate().skip(from.block) {
             let first = if index == from.block { from.record } else { 0 };
             for record in block.records.iter_mut().skip(first) {
@@ -170,13 +176,13 @@ impl Model {
                     RecordKind::Text => {
                         let end = record.end as usize;
                         let ascii = end <= source.ascii_prefix();
-                        let counted = match last {
-                            Some(counts)
-                                if counts.start == record.start && counts.end.units <= end =>
-                            {
-                                counts
-                            }
-                            _ => SegmentCounts {
+                        let earlier = previous
+                            .into_iter()
+                            .flatten()
+                            .find(|counts| counts.start == record.start && counts.end.units <= end);
+                        let counted = match earlier {
+                            Some(counts) => counts,
+                            None => SegmentCounts {
                                 start: record.start,
                                 end: if ascii {
                                     Position {
@@ -216,7 +222,8 @@ impl Model {
                         };
                         record.values[2] = counts.half_ems;
                         record.values[3] = counts.line_endings;
-                        last = Some(counts);
+                        first_counts.get_or_insert(counts);
+                        last_counts = Some(counts);
                     }
                     RecordKind::Replaced => {
                         record.values[2] = half_ems_of(
@@ -227,7 +234,9 @@ impl Model {
                 }
             }
         }
-        self.last_counts = last;
+        if first_counts.is_some() {
+            self.counted = [first_counts, last_counts];
+        }
     }
 
     /// Returns the bytes that the document and the open records reserve on the heap.

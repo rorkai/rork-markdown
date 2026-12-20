@@ -4,7 +4,7 @@
 //! model until more text can no longer change its kind, and a part of a block that later text
 //! decides waits for that text.
 
-use rork_markdown_core::Parser;
+use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_oracle::{Consumer, Outcome};
 
 /// Streams chunks through a parser into the reference consumer and returns the consumer's blocks
@@ -559,8 +559,8 @@ fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
 
 #[test]
 fn each_segment_carries_the_width_and_line_endings_of_its_text_after_every_byte_and_a_reset() {
-    let text = "日本語の*文章*と English,\r\nﾊﾝｶｸ\r한국어\nＡ🍰 &amp; α\\\nβ &#x4E00;\n\n- 項目\n";
-    let mut parser = Parser::new();
+    let text = "日本語の*文章*と English,\r\nﾊﾝｶｸ\r한국어\nＡ🍰 &amp; α\\\nβ &#x4E00; 価格 $5 から $6 へ\n\n- 項目\n";
+    let mut parser = Parser::with_math(MathDelimiters::DOLLAR);
     let mut consumer = Consumer::new();
     let mut length = 0;
     for end in 1..=text.len() {
