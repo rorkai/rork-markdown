@@ -194,8 +194,11 @@ extension FormulaAccessibility.Language {
         for scalar in digits.unicodeScalars {
             let styles = styleWords(of: scalar) ?? (scalar.properties.numericType == nil ? nil : [])
             let plain = String(scalar).decomposedStringWithCompatibilityMapping
-            if let last = runs.last, styles == nil || last.styles == nil || styles == last.styles {
-                runs[runs.count - 1] = (last.styles ?? styles, last.text + plain)
+            if let index = runs.indices.last,
+                styles == nil || runs[index].styles == nil || styles == runs[index].styles
+            {
+                runs[index].text += plain
+                runs[index].styles = runs[index].styles ?? styles
             } else {
                 runs.append((styles, plain))
             }
