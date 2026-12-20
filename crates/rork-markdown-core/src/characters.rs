@@ -71,6 +71,70 @@ pub fn is_prepend(character: char) -> bool {
     in_ranges(&tables::PREPEND, character)
 }
 
+/// Returns whether a character's `East_Asian_Width` is Wide or Fullwidth, so that it takes about
+/// an em, twice the width of most other characters.
+#[must_use]
+pub fn is_wide(character: char) -> bool {
+    in_ranges(&tables::WIDE, character)
+}
+
+/// Returns the width of UTF-8 text in half ems, two for each Wide or Fullwidth character and one
+/// for every other character.
+///
+/// The width estimates how much of a line the text takes before it is laid out. Eight bytes of
+/// ASCII add eight half ems at once, so only text outside ASCII goes through its bytes one by one.
+#[must_use]
+pub fn width_in_half_ems(text: &[u8]) -> usize {
+    let (words, rest) = text.as_chunks::<8>();
+    let mut width = 0;
+    for (number, word) in words.iter().enumerate() {
+        if u64::from_le_bytes(*word) & HIGH_BITS == 0 {
+            width += 8;
+        } else {
+            width += (8 * number..8 * number + 8)
+                .map(|byte| half_ems_at(text, byte))
+                .sum::<usize>();
+        }
+    }
+    width
+        + (text.len() - rest.len()..text.len())
+            .map(|byte| half_ems_at(text, byte))
+            .sum::<usize>()
+}
+
+/// The high bit of each byte of a word of eight bytes.
+pub(crate) const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
+
+/// Returns the width in half ems of the character whose UTF-8 encoding starts at `index` of
+/// `text`, or 0 at a byte that continues a character.
+///
+/// A Wide or Fullwidth character takes two half ems and every other character one. Wide
+/// characters start at U+1100, so only a lead byte of three or four bytes needs the table. A lead
+/// byte whose sequence `text` cuts short or that does not encode a character takes one half em.
+pub(crate) fn half_ems_at(text: &[u8], index: usize) -> usize {
+    let Some(&lead) = text.get(index) else {
+        return 0;
+    };
+    if lead & 0xC0 == 0x80 {
+        return 0;
+    }
+    if lead < 0xE1 {
+        return 1;
+    }
+    let (length, bits) = if lead < 0xF0 {
+        (3, u32::from(lead & 0x0F))
+    } else {
+        (4, u32::from(lead & 0x07))
+    };
+    let Some(rest) = text.get(index + 1..index + length) else {
+        return 1;
+    };
+    let scalar = rest
+        .iter()
+        .fold(bits, |scalar, &byte| (scalar << 6) | u32::from(byte & 0x3F));
+    char::from_u32(scalar).map_or(1, |character| 1 + usize::from(is_wide(character)))
+}
+
 fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
     ranges
         .binary_search_by(|&(first, last)| {

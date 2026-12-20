@@ -56,7 +56,7 @@ use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rork_markdown_core::{MathDelimiters, Parser};
+use rork_markdown_core::{MathDelimiters, Parser, TextCounts};
 
 mod accessibility;
 #[cfg(feature = "panic-injection")]
@@ -141,7 +141,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 11_u32;
+pub const RMD_ABI_VERSION: u32 = 13_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -254,6 +254,7 @@ enum Function {
     FormulaAccessibilitySpokenForm,
     FormulaAccessibilityText,
     FormulaAccessibilityFree,
+    TextCounts,
 }
 
 /// Returns the version of this C ABI.
@@ -626,6 +627,62 @@ pub unsafe extern "C" fn rmd_parser_free(parser: Option<&mut *mut RmdParser>) ->
     })
 }
 
+/// The counts of a text that estimate its height before its blocks are known.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RmdTextCounts {
+    /// The width of the text in half ems, two for each character whose `East_Asian_Width` is Wide
+    /// or Fullwidth and one for every other character, line breaks included.
+    ///
+    /// Value 2 of each `text` and `replaced` segment in a patch counts the same way.
+    pub half_ems: usize,
+    /// The number of lines that hold more than spaces, ended by a line feed, a carriage return or
+    /// both.
+    pub lines: usize,
+    /// The number of runs of lines between lines that hold only spaces or nothing.
+    pub paragraphs: usize,
+}
+
+/// Counts the width, the lines and the paragraphs of UTF-8 text.
+///
+/// A host estimates the height of a reply from these counts before it parses the reply, and the
+/// width counts like the widths that a patch's segments carry, so the estimate agrees with one
+/// from the segments of the same text. Bytes that are not UTF-8 count one half em for each byte
+/// that does not continue a character. `bytes` may be null when `len` is 0. A null `out_counts`
+/// returns `RMD_INVALID_ARGUMENT`. The call reads `bytes` only while it runs, and a panic leaves
+/// `*out_counts` at zeros.
+///
+/// # Safety
+///
+/// `bytes` points to `len` readable bytes unless `len` is 0. `out_counts` is null or points to
+/// aligned storage for the counts, which may be uninitialized and which nothing else reads or
+/// writes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_text_counts(
+    bytes: *const u8,
+    len: usize,
+    out_counts: Option<&mut MaybeUninit<RmdTextCounts>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(out_counts) = clear(out_counts, RmdTextCounts::default()) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        // SAFETY: The caller guarantees that `bytes` points to `len` readable bytes unless `len`
+        // is 0, and `input` checks the null pointer.
+        let Some(bytes) = (unsafe { input(bytes, len) }) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::TextCounts);
+        let counts = TextCounts::new(bytes);
+        *out_counts = RmdTextCounts {
+            half_ems: counts.half_ems,
+            lines: counts.lines,
+            paragraphs: counts.paragraphs,
+        };
+        RMD_OK
+    })
+}
+
 /// Returns the TeX delimiters that the options of `rmd_parser_create` turn on, or `None` when
 /// `flags` holds a bit that no option uses.
 fn math_delimiters(flags: u32) -> Option<MathDelimiters> {
@@ -848,6 +905,7 @@ impl Function {
             Self::FormulaAccessibilitySpokenForm => "rmd_formula_accessibility_spoken_form",
             Self::FormulaAccessibilityText => "rmd_formula_accessibility_text",
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
+            Self::TextCounts => "rmd_text_counts",
         }
     }
 }

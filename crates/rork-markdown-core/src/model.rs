@@ -1,6 +1,7 @@
 //! The document that the parser shows, which grows only at its right edge while a reply streams
 //! in.
 
+use crate::characters;
 use crate::document::{Block, Document, Record, RecordKind, Strings};
 use crate::math::MathDelimiters;
 use crate::memory;
@@ -101,6 +102,36 @@ impl Model {
 
     pub fn document(&self) -> &Document {
         &self.document
+    }
+
+    /// Sets value 2 of each `text` and `replaced` segment from `from` on to the width of the text
+    /// that the segment shows, in half ems.
+    ///
+    /// The parser calls this before each patch from the first record that changed, so every
+    /// segment that a patch carries has its width, and the records before `from` kept theirs.
+    pub fn measure_widths(&mut self, from: RecordPosition, source: &Source) {
+        let Document {
+            blocks, strings, ..
+        } = &mut self.document;
+        let text = source.text().as_bytes();
+        for (index, block) in blocks.iter_mut().enumerate().skip(from.block) {
+            let first = if index == from.block { from.record } else { 0 };
+            for record in block.records.iter_mut().skip(first) {
+                let shown = match record.kind {
+                    RecordKind::Text => {
+                        let start = source.byte_offset(record.start as usize);
+                        let end = source.byte_offset(record.end as usize);
+                        text.get(start..end).unwrap_or_default()
+                    }
+                    RecordKind::Replaced => {
+                        strings.get(record.values[0]).map_or_default(str::as_bytes)
+                    }
+                    _ => continue,
+                };
+                record.values[2] =
+                    u32::try_from(characters::width_in_half_ems(shown)).unwrap_or(u32::MAX);
+            }
+        }
     }
 
     /// Returns the bytes that the document and the open records reserve on the heap.

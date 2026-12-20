@@ -60,10 +60,12 @@ CASE_FOLDING := .build/tables/unicode-$(UNICODE_VERSION)/CaseFolding.txt
 CASE_FOLDING_SHA256 := a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d
 GRAPHEME_BREAKS := .build/tables/unicode-$(UNICODE_VERSION)/GraphemeBreakProperty.txt
 GRAPHEME_BREAKS_SHA256 := 0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a
+EAST_ASIAN_WIDTHS := .build/tables/unicode-$(UNICODE_VERSION)/EastAsianWidth.txt
+EAST_ASIAN_WIDTHS_SHA256 := a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa
 ENTITIES_COMMIT := 0e5eabb91d82edb925bfc55f7106082d8bf807ba
 ENTITIES := .build/tables/html-build-$(ENTITIES_COMMIT)/entities.json
 ENTITIES_SHA256 := d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6
-TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES) $(GRAPHEME_BREAKS)
+TABLE_DATA := $(CATEGORIES) $(CASE_FOLDING) $(ENTITIES) $(GRAPHEME_BREAKS) $(EAST_ASIAN_WIDTHS)
 TABLES := crates/rork-markdown-core/src/characters/tables.rs
 MATH_BUILD := .build/math
 MATH_CLASSES := $(MATH_BUILD)/MathClass-15.txt
@@ -239,6 +241,9 @@ $(CASE_FOLDING):
 
 $(GRAPHEME_BREAKS):
 	$(call download,$(UNICODE_URL)/auxiliary/GraphemeBreakProperty.txt,$(GRAPHEME_BREAKS_SHA256))
+
+$(EAST_ASIAN_WIDTHS):
+	$(call download,$(UNICODE_URL)/EastAsianWidth.txt,$(EAST_ASIAN_WIDTHS_SHA256))
 
 $(ENTITIES):
 	$(call download,https://raw.githubusercontent.com/whatwg/html-build/$(ENTITIES_COMMIT)/entities/out/entities.json,$(ENTITIES_SHA256))

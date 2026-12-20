@@ -161,8 +161,11 @@ pub struct Record {
     pub start: u32,
     /// The end of the source range in UTF-16 code units, which the range does not include.
     pub end: u32,
-    /// Values whose meaning depends on the kind, with string ids for the kinds that reference
-    /// strings.
+    /// Values whose meaning depends on the kind, as a patch carries them, except that a reference
+    /// to a string is the string's id at value 0 or 1 in place of an offset and a length.
+    ///
+    /// Value 2 of a `text` or `replaced` segment is the width of the text that the segment shows,
+    /// in half ems. The parser sets it before each patch.
     pub values: [u32; 4],
 }
 

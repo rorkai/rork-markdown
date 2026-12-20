@@ -558,6 +558,72 @@ fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
 }
 
 #[test]
+fn each_segment_carries_the_width_of_its_text_after_every_byte_and_a_reset() {
+    let text = "日本語の*文章*と English, ﾊﾝｶｸ 한국어 Ａ🍰 &amp; α\\\nβ &#x4E00;\n\n- 項目\n";
+    let mut parser = Parser::new();
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    for end in 1..=text.len() {
+        let patch = parser.push(&text.as_bytes()[end - 1..end]);
+        deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        assert_eq!(
+            widths(&consumer, parser.text()),
+            Vec::new(),
+            "after {end} bytes"
+        );
+    }
+    let reset = parser.reset(2, text.as_bytes()).unwrap();
+    let mut consumer = Consumer::new();
+    consumer.reset(2, text);
+    consumer.receive(&reset);
+    assert_eq!(widths(&consumer, text), Vec::new(), "after the reset");
+    let segments = consumer
+        .blocks()
+        .flat_map(|(_, records)| records)
+        .filter(|record| record.kind == 32 || record.kind == 33)
+        .count();
+    assert!(segments > 8, "{segments}");
+}
+
+/// Returns each segment of the consumer's model whose value 2 is not the width of the text it
+/// shows in half ems, with the width it should have.
+///
+/// The characters of the test's text whose `East_Asian_Width` is Wide or Fullwidth are kana,
+/// ideographs, Hangul syllables, the fullwidth Ａ and 🍰. Halfwidth katakana and Greek are not.
+fn widths(consumer: &Consumer, text: &str) -> Vec<(String, u32, u32)> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let width = |shown: &str| {
+        shown
+            .chars()
+            .map(|character| {
+                let wide = matches!(
+                    character,
+                    '\u{3040}'..='\u{30FF}'
+                        | '\u{4E00}'..='\u{9FFF}'
+                        | '\u{AC00}'..='\u{D7A3}'
+                        | 'Ａ'
+                        | '🍰'
+                );
+                1 + u32::from(wide)
+            })
+            .sum::<u32>()
+    };
+    consumer
+        .blocks()
+        .flat_map(|(_, records)| records)
+        .filter_map(|record| {
+            let shown = match record.kind {
+                32 => String::from_utf16_lossy(&units[record.start as usize..record.end as usize]),
+                33 => record.strings.first()?.clone(),
+                _ => return None,
+            };
+            let expected = width(&shown);
+            (record.values[2] != expected).then(|| (shown, record.values[2], expected))
+        })
+        .collect()
+}
+
+#[test]
 fn a_reset_shows_what_a_new_parser_shows_and_takes_more_text_after_a_finish() {
     let mut parser = Parser::new();
     let _ = parser.push(b"- old\n> reply\n");

@@ -6,7 +6,7 @@ use crate::blocks::Blocks;
 use crate::document::Document;
 use crate::math::MathDelimiters;
 use crate::source::Source;
-use crate::writer::Writer;
+use crate::writer::{RecordPosition, Writer};
 
 /// Parses a reply while it streams in and returns the patches that show it on the platform.
 ///
@@ -155,6 +155,8 @@ impl Parser {
         self.blocks.advance(&self.source);
         self.note(replaced);
         self.blocks.take_changed();
+        self.blocks
+            .measure_widths(RecordPosition::START, &self.source);
         Ok(self.writer.replace(self.blocks.document()))
     }
 
@@ -220,6 +222,7 @@ impl Parser {
     fn write(&mut self, replaced: Vec<Range<usize>>) -> Option<Vec<u8>> {
         self.note(replaced);
         let changed = self.blocks.take_changed()?;
+        self.blocks.measure_widths(changed, &self.source);
         self.writer.write(self.blocks.document(), changed)
     }
 

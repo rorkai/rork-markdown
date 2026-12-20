@@ -576,6 +576,11 @@ impl Blocks {
         self.model.document()
     }
 
+    /// Sets value 2 of each segment from `from` on to the width in half ems of the text it shows.
+    pub(crate) fn measure_widths(&mut self, from: RecordPosition, source: &Source) {
+        self.model.measure_widths(from, source);
+    }
+
     /// Returns the bytes that the model and the state of the open blocks reserve on the heap.
     pub(crate) fn memory(&self) -> usize {
         self.model.memory()

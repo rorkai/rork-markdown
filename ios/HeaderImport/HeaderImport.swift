@@ -31,6 +31,7 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
     var message = [UInt8](repeating: 0, count: 64)
     let messageCapacity: Int = message.count
     let formats: [RmdExportFormat] = [RMD_EXPORT_PLAIN_TEXT, RMD_EXPORT_HTML]
+    var counts = RmdTextCounts(half_ems: 0, lines: 0, paragraphs: 0)
     return [
         version == RMD_ABI_VERSION ? RMD_OK : RMD_UNSUPPORTED,
         rmd_parser_create(flags, &parser),
@@ -42,6 +43,7 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
         rmd_parser_export(parser, start, end, formats[1], &buffer),
         rmd_buffer_bytes(buffer, &bytes, &length),
         rmd_parser_last_error(parser, &message, messageCapacity, &length),
+        rmd_text_counts(text, textCount, &counts),
         rmd_buffer_free(&buffer),
         rmd_parser_free(&parser),
     ]
