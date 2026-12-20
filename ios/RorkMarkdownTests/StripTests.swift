@@ -1046,7 +1046,7 @@ struct StripTests {
     @Test("A strip with a glyph too large for the atlas fails instead of leaving the glyph out")
     func stripWithAGlyphTooLargeForTheAtlasFails() async throws {
         try await loadStripRenderer()
-        let font = UIFont.systemFont(ofSize: 480)
+        let font = UIFont.systemFont(ofSize: 1_000)
         var character: UniChar = 87
         var glyph: CGGlyph = 0
         #expect(CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1))
@@ -1066,6 +1066,32 @@ struct StripTests {
         )
         let image = await StripRenderer.shared?.render(content)
         #expect(image == nil)
+    }
+
+    @Test("A glyph whose bitmap is wider than 1,024 pixels draws in strips as tiles draw it")
+    func glyphWiderThan1024PixelsDrawsInStrips() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.headings[0].font = try #require(UIFont(name: "STIXTwoMath-Regular", size: 240))
+        let text = "# \u{2A0C}\n\nA paragraph after the heading."
+        let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false, style: style)
+        let strips = try await HostedSurface(text: text, drawsTextWithMetal: true, style: style)
+        #expect(!strips.surface.stripFrames.isEmpty)
+        #expect(strips.tileCount == 0)
+        #expect(differentPixels(strips.renderedPixels(), tiles.renderedPixels()) == 0)
+    }
+
+    @Test("A unit with a glyph too large for the atlas draws in tiles beside units in strips")
+    func unitWithAGlyphTooLargeForTheAtlasDrawsInTiles() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.headings[0].font = UIFont.systemFont(ofSize: 360)
+        let text = "# \u{1F600}\n\nA paragraph after the heading."
+        let tiles = try await HostedSurface(text: text, drawsTextWithMetal: false, style: style)
+        let strips = try await HostedSurface(text: text, drawsTextWithMetal: true, style: style)
+        #expect(!strips.surface.stripFrames.isEmpty)
+        #expect(strips.tileCount == 1)
+        #expect(differentPixels(strips.renderedPixels(), tiles.renderedPixels()) == 0)
     }
 
     @Test("Asking for the strips of every height of a reply asks for each of its strips once")

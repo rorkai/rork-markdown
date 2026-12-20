@@ -119,7 +119,15 @@ package final class BlockLayout: UnitLayout {
     ///
     /// ``prepareGlyphRuns()`` measures the extent where the block is laid out. Otherwise the first
     /// read lays out each line again with Core Text.
-    package private(set) lazy var horizontalInkExtent = measureHorizontalInk()
+    package var horizontalInkExtent: ClosedRange<CGFloat>? { ink.extent }
+
+    /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
+    /// lines.
+    ///
+    /// It comes from the same measurement as ``horizontalInkExtent``.
+    package var largestGlyphInk: LargestGlyphInk { ink.largestGlyphs }
+
+    private lazy var ink = measureInk()
 
     private let style: LayoutStyle
     private let contentStorage = NSTextContentStorage()
@@ -256,11 +264,11 @@ package final class BlockLayout: UnitLayout {
         }
         isDrawableFromRuns = true
         preparedLines = drawings
-        horizontalInkExtent = measureHorizontalInk()
+        ink = measureInk()
         retainedBytes += 18 * glyphCount + 320 * runCount
     }
 
-    private func measureHorizontalInk() -> ClosedRange<CGFloat>? {
+    private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         if let preparedLines {
             for drawing in preparedLines {
@@ -286,7 +294,7 @@ package final class BlockLayout: UnitLayout {
         for box in taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
         }
-        return ink.drawnExtent
+        return (ink.drawnExtent, ink.largestGlyphs)
     }
 
     /// Adds the glyphs, backgrounds and decorations of a line to an extent of ink.

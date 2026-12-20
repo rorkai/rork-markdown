@@ -104,7 +104,15 @@ package final class CoreBlockLayout: UnitLayout {
     /// It counts the glyphs and rectangles as ``BlockLayout/horizontalInkExtent`` does, and
     /// reaches as far past them. The first read finds the bounds of each glyph that the style has
     /// not measured.
-    package private(set) lazy var horizontalInkExtent = measureHorizontalInk()
+    package var horizontalInkExtent: ClosedRange<CGFloat>? { ink.extent }
+
+    /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
+    /// lines.
+    ///
+    /// It comes from the same measurement as ``horizontalInkExtent``.
+    package var largestGlyphInk: LargestGlyphInk { ink.largestGlyphs }
+
+    private lazy var ink = measureInk()
 
     /// The rectangle that ``draw(lines:in:for:)`` may paint, in the block's coordinates.
     ///
@@ -1067,7 +1075,7 @@ package final class CoreBlockLayout: UnitLayout {
         return false
     }
 
-    private func measureHorizontalInk() -> ClosedRange<CGFloat>? {
+    private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         for index in lines.indices {
             ink.add(glyphRuns(lines: index..<(index + 1)))
@@ -1078,7 +1086,7 @@ package final class CoreBlockLayout: UnitLayout {
         for rule in quoteRules {
             ink.add(rule.minX...rule.maxX)
         }
-        return ink.drawnExtent
+        return (ink.drawnExtent, ink.largestGlyphs)
     }
 
     private func measureDrawingBounds() -> CGRect {

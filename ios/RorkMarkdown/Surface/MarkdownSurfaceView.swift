@@ -2009,7 +2009,8 @@ package final class MarkdownSurfaceView: UIView {
         let reach = stripReach
         let area = CGRect(x: 0, y: start - reach, width: width, height: height + 2 * reach)
         var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)] = []
-        for unit in reply.units(in: area) where isDrawnByStrips(unit, width: width) {
+        for unit in reply.units(in: area)
+        where isDrawnByStrips(unit, width: width, scale: scale) {
             var lines: Range<Int>?
             for line in unit.layout.lines.indices {
                 let lineTop = unit.top + unit.layout.top(ofLines: line..<line + 1)
@@ -2071,12 +2072,19 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns whether strips draw a unit.
     ///
-    /// Strips draw a unit outside code blocks if its layout's runs hold all that it draws and
-    /// what it draws stays within ``StripRenderer/horizontalMargin`` of the view's sides. The
-    /// unit's drawing bounds settle that when they stay within the margin, and otherwise its
-    /// ink does.
-    private static func isDrawnByStrips(_ unit: PlacedUnit, width: CGFloat) -> Bool {
-        guard unit.codeBlock == nil, unit.layout.isDrawableFromRuns else {
+    /// Strips draw a unit outside code blocks if its layout's runs hold all that it draws, the
+    /// glyph atlas holds the bitmaps of its glyphs at the view's scale, and what it draws stays
+    /// within ``StripRenderer/horizontalMargin`` of the view's sides. The unit's drawing bounds
+    /// settle that when they stay within the margin, and otherwise its ink does. Tiles draw a
+    /// unit whose glyph is too large for the atlas, so the strips of the other units stay.
+    private static func isDrawnByStrips(
+        _ unit: PlacedUnit,
+        width: CGFloat,
+        scale: CGFloat
+    ) -> Bool {
+        guard unit.codeBlock == nil, unit.layout.isDrawableFromRuns,
+            unit.layout.largestGlyphInk.fitsAtlas(atScale: scale)
+        else {
             return false
         }
         let margin = StripRenderer.horizontalMargin
@@ -2090,7 +2098,11 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     private func isDrawnByStrips(_ unit: PlacedUnit) -> Bool {
-        Self.isDrawnByStrips(unit, width: bounds.width)
+        Self.isDrawnByStrips(
+            unit,
+            width: bounds.width,
+            scale: max(1, traitCollection.displayScale)
+        )
     }
 
     /// Returns the part of the reply within half a screen of the visible area.
