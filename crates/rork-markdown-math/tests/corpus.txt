@@ -146,3 +146,5 @@ $x \rvert x \urcorner x \}$
 $a \cdotp b a \colon b a \ldotp b$
 $a \cdots b a \ddots b a \dots b a \dotsb b a \dotsc b a \dotsi b a \dotsm b a \dotso b a \ldots b a \mathellipsis b$
 $$\begin{aligned} a &= b \\[2pt] c &= d \\[-1ex] e &= f \end{aligned}$$
+$\sum_{\substack{0 < i < m \\ 0 < j < n}} P(i, j) + \begin{subarray}{l} i \\ \frac{a}{b} \end{subarray}$
+$$\prod_{\begin{subarray}{c} p \text{ prime} \\ p \le n \end{subarray}} p \quad \substack{a \\ b \\ c}$$

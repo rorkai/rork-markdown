@@ -73,6 +73,11 @@ enum Context {
     Left,
     /// A cell of an alignment.
     Cell,
+    /// A row of amsmath's `subarray`, which holds one cell, so `&` cannot stand in it.
+    SubarrayRow,
+    /// A row of `\substack`, which `\\` or the closing brace of the argument ends and which holds
+    /// one cell.
+    SubstackRow,
     /// A formula inside text, between dollar signs.
     TextMath,
 }
@@ -391,14 +396,18 @@ impl<'a> Parser<'a> {
         let mut items = items;
         let mut font = font;
         let mut numerator: Option<(Vec<Item>, Infix, Range<usize>)> = None;
-        let ends_rows =
-            context == Context::Cell || context == Context::Top && self.mode == Mode::Display;
+        let ends_rows = matches!(
+            context,
+            Context::Cell | Context::SubarrayRow | Context::SubstackRow
+        ) || context == Context::Top && self.mode == Mode::Display;
         let end = loop {
             let Some((token, range)) = self.token() else {
                 break End::Source;
             };
             match token {
-                Token::EndGroup if context == Context::Group => break End::Brace,
+                Token::EndGroup if matches!(context, Context::Group | Context::SubstackRow) => {
+                    break End::Brace;
+                }
                 Token::Character(']') if context == Context::Bracket => break End::Bracket,
                 Token::Tab if context == Context::Cell => break End::Tab,
                 Token::Dollar if context == Context::TextMath => break End::Dollar,
@@ -411,7 +420,7 @@ impl<'a> Parser<'a> {
                         range.start..self.position,
                     );
                 }
-                Token::Word("end") if context == Context::Cell => {
+                Token::Word("end") if matches!(context, Context::Cell | Context::SubarrayRow) => {
                     if self.closes_environment() {
                         break End::Environment;
                     }

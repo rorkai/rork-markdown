@@ -46,6 +46,7 @@ fn environment(name: &str) -> Option<Environment> {
     Some(match name {
         "matrix" => plain(AlignmentKind::Matrix, Style::Text),
         "smallmatrix" => plain(AlignmentKind::SmallMatrix, Style::Script),
+        "subarray" => plain(AlignmentKind::Subarray, Style::Script),
         "pmatrix" => matrix(Some('('), Some(')')),
         "bmatrix" => matrix(Some('['), Some(']')),
         "Bmatrix" => matrix(Some('{'), Some('}')),
@@ -97,6 +98,7 @@ impl Parser<'_> {
         };
         let (columns, rules_after_columns) = match name {
             "array" => self.column_specification(),
+            "subarray" => (vec![self.subarray_column()], Vec::new()),
             "alignat" | "alignat*" | "alignedat" => {
                 let _ = self.raw_argument();
                 (Vec::new(), Vec::new())
@@ -113,7 +115,12 @@ impl Parser<'_> {
             self.array_stretch
         };
         let outer_stretch = std::mem::replace(&mut self.array_stretch, array_stretch);
-        let mut rows = self.rows(environment.kind, font);
+        let context = if environment.kind == AlignmentKind::Subarray {
+            Context::SubarrayRow
+        } else {
+            Context::Cell
+        };
+        let mut rows = self.rows(environment.kind, context, font);
         self.environment = outer;
         self.array_stretch = outer_stretch;
         self.leave();
@@ -206,13 +213,14 @@ impl Parser<'_> {
         (columns, rules)
     }
 
-    /// Reads the rows of an alignment until its `\end` or the end of the source, including the
-    /// blank row after a final `\\`.
+    /// Reads the rows of an alignment, whose cells are lists in `context`, until its `\end`, the
+    /// closing brace of the argument of `\substack` or the end of the source, including the blank
+    /// row after a final `\\`.
     ///
     /// The second cell of each pair in an `aligned` or `alignedat` alignment starts with an empty
     /// ord atom, as amsmath's `{}` does, so that a relation or binary operator at its start keeps
     /// its space.
-    fn rows(&mut self, kind: AlignmentKind, font: Font) -> Vec<Row> {
+    fn rows(&mut self, kind: AlignmentKind, context: Context, font: Font) -> Vec<Row> {
         let outer_tag = std::mem::take(&mut self.row_tag);
         let mut rows: Vec<Row> = Vec::new();
         let mut finished = false;
@@ -241,7 +249,7 @@ impl Parser<'_> {
                         self.position..self.position,
                     );
                 }
-                let (cell, end) = self.list_after(start, Context::Cell, font);
+                let (cell, end) = self.list_after(start, context, font);
                 row.cells.push(cell);
                 match end {
                     End::Tab => {}
@@ -268,6 +276,63 @@ impl Parser<'_> {
         }
         self.row_tag = outer_tag;
         rows
+    }
+
+    /// Reads the argument of `subarray` and returns its one column, which is centered for `c` and
+    /// aligned to the left for anything else, as amsmath's `\ifx c#1` decides.
+    fn subarray_column(&mut self) -> Column {
+        let centered = self
+            .raw_argument()
+            .and_then(|argument| self.source.get(argument))
+            .is_some_and(|argument| argument.trim() == "c");
+        Column {
+            alignment: if centered {
+                ColumnAlignment::Center
+            } else {
+                ColumnAlignment::Left
+            },
+            rules_before: Vec::new(),
+        }
+    }
+
+    /// Reads `\substack`, whose `\` the parser has read, and its argument as the rows of a
+    /// `subarray` with a centered column, as amsmath defines it. An argument that is not in braces
+    /// is one row.
+    pub(super) fn substack(&mut self, items: &mut Vec<Item>, range: &Range<usize>, font: Font) {
+        self.skip_spaces();
+        let mut rows = if self.peek() == Some('{') {
+            self.bump();
+            if !self.enter() {
+                return;
+            }
+            let rows = self.rows(AlignmentKind::Subarray, Context::SubstackRow, font);
+            self.leave();
+            rows
+        } else {
+            vec![Row {
+                cells: vec![self.argument(font)],
+                ..Row::default()
+            }]
+        };
+        let rules_after_rows = drop_blank_row(&mut rows);
+        let alignment = Alignment {
+            kind: AlignmentKind::Subarray,
+            style: Style::Script,
+            columns: vec![Column {
+                alignment: ColumnAlignment::Center,
+                rules_before: Vec::new(),
+            }],
+            rules_after_columns: Vec::new(),
+            rows,
+            rules_after_rows,
+            array_stretch: self.array_stretch,
+        };
+        push_atom(
+            items,
+            Class::Ord,
+            Nucleus::Alignment(Box::new(alignment)),
+            range.start..self.position,
+        );
     }
 
     /// Reads the `\hline` and `\hdashline` commands at the start of a row and returns their
