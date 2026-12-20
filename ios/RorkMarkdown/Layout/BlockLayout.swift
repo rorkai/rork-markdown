@@ -131,14 +131,13 @@ package final class BlockLayout {
     /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:)`` hold everything that
     /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
     ///
-    /// It is false for a block with a task box or with text that has a strikethrough or an
-    /// underline, because the runs do not reproduce how TextKit draws those. It is false when
-    /// TextKit ends a line with a glyph that the text does not hold, such as the hyphen at a
-    /// break after a soft hyphen. It is also false when Core Text draws an outline glyph from a
-    /// font with color glyphs, such as the lone regional indicator of a flag that is still
-    /// streaming in. Core Graphics puts such a glyph on whole pixels by a rule of its own, which
-    /// moved a lone regional indicator a pixel away from its bitmap's place in most lines (iOS
-    /// 27.2 simulator, 2026-12-19).
+    /// It is false for a block with text that has a strikethrough or an underline, because the
+    /// runs do not reproduce how TextKit draws those. It is false when TextKit ends a line with a
+    /// glyph that the text does not hold, such as the hyphen at a break after a soft hyphen. It is
+    /// also false when Core Text draws an outline glyph from a font with color glyphs, such as the
+    /// lone regional indicator of a flag that is still streaming in. Core Graphics puts such a
+    /// glyph on whole pixels by a rule of its own, which moved a lone regional indicator a pixel
+    /// away from its bitmap's place in most lines (iOS 27.2 simulator, 2026-12-19).
     ///
     /// It is false for a block with a background, such as a code span's, and a default-ignorable
     /// character, such as a zero-width space or a right-to-left mark. TextKit counted the font of
@@ -159,8 +158,8 @@ package final class BlockLayout {
     /// with right-to-left text or with a character that can draw as emoji. A layout that never
     /// draws from runs does none of that work.
     package private(set) lazy var isDrawableFromRuns =
-        textLength <= Self.maximumLengthDrawnFromRuns && taskBoxes.isEmpty
-        && !hasTextThatRunsMiss() && !hasLinesThatCoreTextLaysOutDifferently()
+        textLength <= Self.maximumLengthDrawnFromRuns && !hasTextThatRunsMiss()
+        && !hasLinesThatCoreTextLaysOutDifferently()
 
     /// The most UTF-16 code units that a block can hold to draw from runs without
     /// ``prepareGlyphRuns()``.
@@ -190,7 +189,7 @@ package final class BlockLayout {
         guard preparedLines == nil else {
             return
         }
-        guard taskBoxes.isEmpty, !hasTextThatRunsMiss() else {
+        guard !hasTextThatRunsMiss() else {
             isDrawableFromRuns = false
             return
         }
@@ -588,7 +587,7 @@ package final class BlockLayout {
             in: context,
             for: traits,
             rules: Array(quoteRules.indices),
-            boxes: Array(taskBoxes.indices),
+            boxes: taskBoxes.indices,
             between: 0,
             and: height
         )
@@ -635,17 +634,11 @@ package final class BlockLayout {
         for line in range where line < quoteRulesByLine.count {
             rules.formUnion(quoteRulesByLine[line])
         }
-        var box = taskBoxes.partitioningIndex { $0.line >= first }
-        var boxes: [Int] = []
-        while box < taskBoxes.count, taskBoxes[box].line <= last {
-            boxes.append(box)
-            box += 1
-        }
         drawDecorations(
             in: context,
             for: traits,
             rules: rules.sorted(),
-            boxes: boxes,
+            boxes: taskBoxIndices(lines: first..<last + 1),
             between: top,
             and: bottom
         )
@@ -713,8 +706,8 @@ package final class BlockLayout {
         return runs
     }
 
-    /// Returns the backgrounds of the text on some of the block's lines and the quote rules
-    /// beside them.
+    /// Returns the backgrounds of the text on some of the block's lines, the quote rules beside
+    /// them and their task boxes.
     ///
     /// A background spans its run's advance, and from the ascent of the tallest font on the line
     /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A line
@@ -724,8 +717,8 @@ package final class BlockLayout {
     /// of its quote, also outside `range`.
     ///
     /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
-    /// - Returns: The backgrounds in the order of the lines, then the rules, in the block's
-    ///   coordinates.
+    /// - Returns: The backgrounds in the order of the lines, then the rules, then the task boxes,
+    ///   with the check mark of a checked box after it, in the block's coordinates.
     package func rectangles(lines range: Range<Int>) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
         if let preparedLines {
@@ -746,7 +739,41 @@ package final class BlockLayout {
                 TextRectangle(kind: .rule, frame: quoteRules[index], color: style.quoteRuleColor)
             )
         }
+        for index in taskBoxIndices(lines: range) {
+            rectangles += taskBoxRectangles(index)
+        }
         return rectangles
+    }
+
+    /// Returns the indices in ``taskBoxes`` of the boxes on some of the block's lines.
+    private func taskBoxIndices(lines range: Range<Int>) -> Range<Int> {
+        let start = taskBoxes.partitioningIndex { $0.line >= range.lowerBound }
+        let end = taskBoxes.partitioningIndex { $0.line >= range.upperBound }
+        return start..<end
+    }
+
+    /// Returns the rectangles that draw a task box, which are its box and, if it is checked, its
+    /// check mark.
+    private func taskBoxRectangles(_ index: Int) -> [TextRectangle] {
+        let box = taskBoxes[index]
+        let style = style.taskBox
+        guard box.isChecked else {
+            return [
+                TextRectangle(
+                    kind: .uncheckedTaskBox(cornerRadius: style.cornerRadius),
+                    frame: box.frame,
+                    color: style.borderColor
+                )
+            ]
+        }
+        return [
+            TextRectangle(
+                kind: .checkedTaskBox(cornerRadius: style.cornerRadius),
+                frame: box.frame,
+                color: style.fillColor
+            ),
+            TextRectangle(kind: .checkMark, frame: box.frame, color: style.checkColor),
+        ]
     }
 
     /// Returns the backgrounds of the text on a Core Text line.
@@ -1132,7 +1159,7 @@ package final class BlockLayout {
         in context: CGContext,
         for traits: UITraitCollection,
         rules: [Int],
-        boxes: [Int],
+        boxes: Range<Int>,
         between top: CGFloat,
         and bottom: CGFloat
     ) {
@@ -1147,51 +1174,14 @@ package final class BlockLayout {
             }
         }
         for index in boxes {
-            let box = taskBoxes[index]
-            drawTaskBox(box.frame, isChecked: box.isChecked, in: context, for: traits)
+            for rectangle in taskBoxRectangles(index) {
+                rectangle.kind.drawTaskBox(
+                    in: rectangle.frame,
+                    color: rectangle.color.resolvedColor(with: traits).cgColor,
+                    context: context
+                )
+            }
         }
-    }
-
-    private func drawTaskBox(
-        _ frame: CGRect,
-        isChecked: Bool,
-        in context: CGContext,
-        for traits: UITraitCollection
-    ) {
-        let box = style.taskBox
-        let radius = min(box.cornerRadius, frame.width / 2)
-        let outline = CGPath(
-            roundedRect: isChecked ? frame : frame.insetBy(dx: 0.5, dy: 0.5),
-            cornerWidth: radius,
-            cornerHeight: radius,
-            transform: nil
-        )
-        context.saveGState()
-        context.addPath(outline)
-        guard isChecked else {
-            context.setStrokeColor(box.borderColor.resolvedColor(with: traits).cgColor)
-            context.setLineWidth(1)
-            context.strokePath()
-            context.restoreGState()
-            return
-        }
-        context.setFillColor(box.fillColor.resolvedColor(with: traits).cgColor)
-        context.fillPath()
-        let check = CGMutablePath()
-        check.move(to: CGPoint(x: frame.minX + frame.width * 0.27, y: frame.midY))
-        check.addLine(
-            to: CGPoint(x: frame.minX + frame.width * 0.44, y: frame.maxY - frame.height * 0.29)
-        )
-        check.addLine(
-            to: CGPoint(x: frame.maxX - frame.width * 0.25, y: frame.minY + frame.height * 0.3)
-        )
-        context.addPath(check)
-        context.setStrokeColor(box.checkColor.resolvedColor(with: traits).cgColor)
-        context.setLineWidth(max(1.5, frame.width / 8))
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.strokePath()
-        context.restoreGState()
     }
 
     /// Gives each indented paragraph that runs right to left an explicit direction, with its

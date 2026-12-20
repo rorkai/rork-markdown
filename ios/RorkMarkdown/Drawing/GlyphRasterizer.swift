@@ -72,6 +72,46 @@ package struct ImageSubpixelPosition: Hashable, Sendable {
     }
 }
 
+/// Identifies the coverage bitmap of a task box or a check mark at one place within a pixel and
+/// one scale.
+package struct TaskBoxKey: Hashable, Sendable {
+    /// What the bitmap draws, which is a task box or a check mark.
+    package var kind: TextRectangle.Kind
+
+    /// The width of the rectangle that the bitmap draws in, in points.
+    package var width: CGFloat
+
+    /// The height of the rectangle that the bitmap draws in, in points.
+    package var height: CGFloat
+
+    /// How far right of the left edge of its pixel the rectangle's left edge lies, in device
+    /// pixels.
+    package var x: CGFloat
+
+    /// How far below the top edge of its pixel the rectangle's top edge lies, in device pixels.
+    package var y: CGFloat
+
+    /// The number of device pixels in a point.
+    package var scale: UInt8
+
+    /// Creates the key of a task box's bitmap.
+    package init(
+        kind: TextRectangle.Kind,
+        width: CGFloat,
+        height: CGFloat,
+        x: CGFloat,
+        y: CGFloat,
+        scale: UInt8
+    ) {
+        self.kind = kind
+        self.width = width
+        self.height = height
+        self.x = x
+        self.y = y
+        self.scale = scale
+    }
+}
+
 /// The size of a glyph's bitmap and where it goes relative to the glyph's origin.
 package struct GlyphMetrics: Equatable, Sendable {
     /// The width in device pixels.
@@ -174,7 +214,7 @@ package struct GlyphBitmap: Sendable {
     }
 }
 
-/// Rasterizes glyphs with Core Text on any thread.
+/// Rasterizes glyphs with Core Text, and task boxes with Core Graphics, on any thread.
 package enum GlyphRasterizer {
     /// The largest width or height of a bitmap, in device pixels.
     package static let maximumSide = 1024
@@ -464,6 +504,68 @@ package enum GlyphRasterizer {
             return nil
         }
         return cropped(drawn.bitmap, to: ink)
+    }
+
+    /// Returns the coverage of a task box or a check mark as
+    /// ``TextRectangle/Kind/drawTaskBox(in:color:context:)`` draws it at a key's place within a
+    /// pixel.
+    ///
+    /// The bitmap covers every pixel that the key's rectangle touches, with ``padding`` around it.
+    ///
+    /// - Parameter key: The key of the bitmap.
+    /// - Returns: The bitmap, or `nil` if it would be larger than ``maximumSide`` or Core
+    ///   Graphics cannot create its context. Its origin is the pixel that holds the rectangle's
+    ///   top-left corner.
+    package static func bitmap(for key: TaskBoxKey) -> GlyphBitmap? {
+        let scale = CGFloat(key.scale)
+        let right = (key.x + key.width * scale).rounded(.up)
+        let bottom = (key.y + key.height * scale).rounded(.up)
+        guard right.isFinite, bottom.isFinite,
+            max(right, bottom) <= CGFloat(maximumSide - 2 * padding)
+        else {
+            return nil
+        }
+        guard key.width > 0, key.height > 0 else {
+            return emptyBitmap(isColor: false)
+        }
+        let width = Int(right) + 2 * padding
+        let height = Int(bottom) + 2 * padding
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let isDrawn = pixels.withUnsafeMutableBytes { buffer in
+            guard
+                let context = context(
+                    for: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    isColor: false
+                )
+            else {
+                return false
+            }
+            context.translateBy(x: CGFloat(padding), y: CGFloat(height - padding))
+            context.scaleBy(x: scale, y: -scale)
+            let frame = CGRect(
+                x: key.x / scale,
+                y: key.y / scale,
+                width: key.width,
+                height: key.height
+            )
+            key.kind.drawTaskBox(in: frame, color: CGColor(gray: 1, alpha: 1), context: context)
+            return true
+        }
+        guard isDrawn else {
+            return nil
+        }
+        let metrics = GlyphMetrics(
+            width: width,
+            height: height,
+            left: -padding,
+            top: padding,
+            isColor: false,
+            imageLeft: 0,
+            imageBottom: 0
+        )
+        return GlyphBitmap(metrics: metrics, pixels: pixels)
     }
 
     /// The most times ``bitmap(of:in:subpixelPosition:imageSubpixelPosition:scale:)`` draws an

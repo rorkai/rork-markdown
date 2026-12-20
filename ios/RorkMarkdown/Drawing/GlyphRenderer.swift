@@ -65,10 +65,11 @@ package struct GlyphRun: Sendable {
     }
 }
 
-/// A filled rectangle that a renderer draws with glyph runs.
+/// A rectangle that a renderer fills, or draws a task box in, with glyph runs.
 package struct TextRectangle: Sendable {
-    /// What a rectangle stands for, which decides whether it draws below or above the glyphs.
-    package enum Kind: Sendable {
+    /// What a rectangle stands for, which decides what it draws and whether it draws below or
+    /// above the glyphs.
+    package enum Kind: Hashable, Sendable {
         /// The background of some text, such as inline code, which draws below the glyphs.
         ///
         /// Its left and right edges move left to whole pixels, as TextKit draws a background.
@@ -76,23 +77,36 @@ package struct TextRectangle: Sendable {
 
         /// A rule, such as the one beside a quote, which draws above the glyphs.
         case rule
+
+        /// The box of an unchecked task list item, which draws above the glyphs as an outline one
+        /// point wide just inside the rectangle, with rounded corners.
+        case uncheckedTaskBox(cornerRadius: CGFloat)
+
+        /// The box of a checked task list item, which draws above the glyphs as the rectangle
+        /// filled, with rounded corners.
+        case checkedTaskBox(cornerRadius: CGFloat)
+
+        /// The check mark of a checked task list item, which draws above the item's box and
+        /// inside the box's rectangle.
+        case checkMark
     }
 
-    /// Whether the rectangle draws below or above the glyphs.
+    /// What the rectangle draws.
     package var kind: Kind
 
     /// The rectangle in points from the top left of the drawn area.
     package var frame: CGRect
 
-    /// The fill color, which the renderer clamps to sRGB like a run's color.
+    /// The color that the rectangle draws in, which the renderer clamps to sRGB like a run's
+    /// color.
     package var color: UIColor
 
     /// Creates a rectangle.
     ///
     /// - Parameters:
-    ///   - kind: Whether the rectangle draws below or above the glyphs.
+    ///   - kind: What the rectangle draws.
     ///   - frame: The rectangle in points from the top left of the drawn area.
-    ///   - color: The fill color.
+    ///   - color: The color that the rectangle draws in.
     package init(kind: Kind, frame: CGRect, color: UIColor) {
         self.kind = kind
         self.frame = frame
@@ -100,11 +114,76 @@ package struct TextRectangle: Sendable {
     }
 }
 
+extension TextRectangle.Kind {
+    /// Draws a task box or a check mark into a rectangle with Core Graphics, as a block's tiles
+    /// draw it, and draws nothing for a background or a rule.
+    ///
+    /// A corner radius larger than half the rectangle's width draws as half its width. The check
+    /// mark is an eighth of the box's width wide, and at least 1.5 points, with round caps and
+    /// joins.
+    ///
+    /// - Parameters:
+    ///   - frame: The rectangle, in the context's user space.
+    ///   - color: The color to draw in.
+    ///   - context: The context to draw into, with its y axis pointing down. Its graphics state is
+    ///     the same after the call.
+    package func drawTaskBox(in frame: CGRect, color: CGColor, context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        switch self {
+        case .background, .rule:
+            return
+        case .uncheckedTaskBox(let cornerRadius):
+            let radius = min(cornerRadius, frame.width / 2)
+            context.addPath(
+                CGPath(
+                    roundedRect: frame.insetBy(dx: 0.5, dy: 0.5),
+                    cornerWidth: radius,
+                    cornerHeight: radius,
+                    transform: nil
+                )
+            )
+            context.setStrokeColor(color)
+            context.setLineWidth(1)
+            context.strokePath()
+        case .checkedTaskBox(let cornerRadius):
+            let radius = min(cornerRadius, frame.width / 2)
+            context.addPath(
+                CGPath(
+                    roundedRect: frame,
+                    cornerWidth: radius,
+                    cornerHeight: radius,
+                    transform: nil
+                )
+            )
+            context.setFillColor(color)
+            context.fillPath()
+        case .checkMark:
+            let check = CGMutablePath()
+            check.move(to: CGPoint(x: frame.minX + frame.width * 0.27, y: frame.midY))
+            check.addLine(
+                to: CGPoint(x: frame.minX + frame.width * 0.44, y: frame.maxY - frame.height * 0.29)
+            )
+            check.addLine(
+                to: CGPoint(x: frame.maxX - frame.width * 0.25, y: frame.minY + frame.height * 0.3)
+            )
+            context.addPath(check)
+            context.setStrokeColor(color)
+            context.setLineWidth(max(1.5, frame.width / 8))
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.strokePath()
+        }
+    }
+}
+
 /// Draws glyph runs and rectangles with Metal from a glyph atlas.
 ///
-/// The renderer draws backgrounds first, then glyphs in the order of their runs, then rules. It
-/// makes one draw call for each stretch of glyphs on the same atlas page and one for each kind of
-/// rectangle. Each call to
+/// The renderer draws backgrounds first, then glyphs in the order of their runs, then rules, task
+/// boxes and check marks in the order of their rectangles. It makes one draw call for each stretch
+/// of quads that sample the same atlas page, and one for each stretch of filled rectangles. A
+/// task box and a check mark draw as coverage from the atlas, in their rectangle's color. Each
+/// call to
 /// ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` is one
 /// frame of the atlas.
 /// The command buffer keeps the renderer, the pages the frame samples and its vertex buffer alive
@@ -197,7 +276,7 @@ package final class GlyphRenderer {
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the drawn area.
     ///   - rectangles: The rectangles to draw, in the same coordinates. Backgrounds draw below
-    ///     every glyph and rules above, each kind in the order of the array.
+    ///     every glyph and the other rectangles above, each in the order of the array.
     ///   - context: A context whose user space starts at the top left of the drawn area, with y
     ///     growing downward, as in a UIKit drawing context. Its graphics state and text matrix
     ///     are the same after the call.
@@ -212,7 +291,7 @@ package final class GlyphRenderer {
             context.restoreGState()
             context.textMatrix = textMatrix
         }
-        fill(rectangles, kind: .background, in: context)
+        draw(rectangles, belowGlyphs: true, in: context)
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.setTextDrawingMode(.fill)
         for run in runs where !run.glyphs.isEmpty && run.glyphs.count == run.positions.count {
@@ -240,33 +319,41 @@ package final class GlyphRenderer {
                 }
             }
         }
-        fill(rectangles, kind: .rule, in: context)
+        draw(rectangles, belowGlyphs: false, in: context)
     }
 
-    /// Fills the rectangles of one kind with Core Graphics.
+    /// Draws the backgrounds, or the other rectangles, with Core Graphics in the order of the
+    /// array.
     ///
     /// Backgrounds move to whole pixels only if the context neither rotates nor shears user
     /// space. Otherwise a pixel column does not follow the rectangle's edge, and the bounding box
     /// in device space would make the background larger.
-    nonisolated private static func fill(
+    nonisolated private static func draw(
         _ rectangles: [TextRectangle],
-        kind: TextRectangle.Kind,
+        belowGlyphs: Bool,
         in context: CGContext
     ) {
         let transform = context.userSpaceToDeviceSpaceTransform
-        let snapsToPixels = kind == .background && transform.b == 0 && transform.c == 0
-        for rectangle in rectangles where rectangle.kind == kind && !rectangle.frame.isEmpty {
-            var frame = rectangle.frame
-            if snapsToPixels {
-                let pixels = context.convertToDeviceSpace(frame)
-                let left = pixels.minX.rounded(.down)
-                let right = pixels.maxX.rounded(.down)
-                frame = context.convertToUserSpace(
-                    CGRect(x: left, y: pixels.minY, width: right - left, height: pixels.height)
-                )
+        let snapsToPixels = belowGlyphs && transform.b == 0 && transform.c == 0
+        for rectangle in rectangles
+        where (rectangle.kind == .background) == belowGlyphs && !rectangle.frame.isEmpty {
+            let color = cgColor(of: rectangle.color)
+            switch rectangle.kind {
+            case .background, .rule:
+                var frame = rectangle.frame
+                if snapsToPixels {
+                    let pixels = context.convertToDeviceSpace(frame)
+                    let left = pixels.minX.rounded(.down)
+                    let right = pixels.maxX.rounded(.down)
+                    frame = context.convertToUserSpace(
+                        CGRect(x: left, y: pixels.minY, width: right - left, height: pixels.height)
+                    )
+                }
+                context.setFillColor(color)
+                context.fill(frame)
+            case .uncheckedTaskBox, .checkedTaskBox, .checkMark:
+                rectangle.kind.drawTaskBox(in: rectangle.frame, color: color, context: context)
             }
-            context.setFillColor(cgColor(of: rectangle.color))
-            context.fill(frame)
         }
     }
 
@@ -286,10 +373,10 @@ package final class GlyphRenderer {
     ///
     /// A later glyph draws over an earlier one where their ink overlaps. A rectangle's edge that
     /// falls inside a pixel covers that pixel in proportion to its area, as Core Graphics fills
-    /// it. A glyph that the atlas cannot hold, such as one whose bitmap would be larger than
-    /// ``GlyphRasterizer/maximumSide``, is not drawn. Dynamic colors resolve with the current
-    /// trait collection, so call this method inside `performAsCurrent(_:)` of the traits to draw
-    /// with.
+    /// it. A glyph or a task box that the atlas cannot hold, such as one whose bitmap would be
+    /// larger than ``GlyphRasterizer/maximumSide``, is not drawn. Dynamic colors resolve with the
+    /// current trait collection, so call this method inside `performAsCurrent(_:)` of the traits
+    /// to draw with.
     ///
     /// Before it draws, the renderer sets this state of the encoder and leaves it set.
     ///
@@ -307,7 +394,7 @@ package final class GlyphRenderer {
     /// - Parameters:
     ///   - runs: The runs to draw, in points from the top left of the color attachment.
     ///   - rectangles: The rectangles to draw, in the same coordinates. Backgrounds draw below
-    ///     every glyph and rules above, each kind in the order of the array.
+    ///     every glyph and the other rectangles above, each in the order of the array.
     ///   - viewportSize: The size of the color attachment in points. The renderer sets the
     ///     encoder's viewport to cover all of it.
     ///   - scale: The number of pixels of the color attachment in a point. If
@@ -319,8 +406,9 @@ package final class GlyphRenderer {
     ///   - renderCommandEncoder: The encoder of a render pass whose attachments have the
     ///     renderer's pixel formats and sample count.
     /// - Returns: Whether the renderer encoded everything that it had to draw. It returns false
-    ///   if ``draws(atScale:)`` returns false for `scale`, if the atlas could not give a glyph a
-    ///   place, or if Metal could not create a vertex buffer, and then encodes nothing.
+    ///   if ``draws(atScale:)`` returns false for `scale`, if the atlas could not give a glyph or
+    ///   a task box a place, or if Metal could not create a vertex buffer, and then encodes
+    ///   nothing.
     @discardableResult
     package func render(
         _ runs: [GlyphRun],
@@ -338,11 +426,23 @@ package final class GlyphRenderer {
         let frame = atlas.beginFrame(commandBuffer: commandBuffer, turn: turn)
         let failedGlyphs = atlas.failedGlyphs
         var batches: [QuadBatch] = []
-        appendQuads(of: rectangles, kind: .background, scale: scale, to: &batches)
+        appendQuads(
+            of: rectangles,
+            belowGlyphs: true,
+            scale: pixelsPerPoint,
+            in: frame,
+            to: &batches
+        )
         for run in runs {
             appendQuads(of: run, scale: pixelsPerPoint, in: frame, to: &batches)
         }
-        appendQuads(of: rectangles, kind: .rule, scale: scale, to: &batches)
+        appendQuads(
+            of: rectangles,
+            belowGlyphs: false,
+            scale: pixelsPerPoint,
+            in: frame,
+            to: &batches
+        )
         guard atlas.failedGlyphs == failedGlyphs else {
             return false
         }
@@ -487,23 +587,30 @@ package final class GlyphRenderer {
         return (minX / scale)...(maxX / scale)
     }
 
-    /// Appends one quad for each rectangle of a kind that covers every pixel the rectangle
-    /// touches, with the rectangle's edges in pixels as its texture frame.
+    /// Appends a quad for each background, or for each of the other rectangles, in the order of
+    /// the array.
+    ///
+    /// The quad of a background or a rule covers every pixel that the rectangle touches, with the
+    /// rectangle's edges in pixels as its texture frame. The quad of a task box or a check mark
+    /// samples its coverage from the atlas.
     private func appendQuads(
         of rectangles: [TextRectangle],
-        kind: TextRectangle.Kind,
-        scale: CGFloat,
+        belowGlyphs: Bool,
+        scale pixelsPerPoint: UInt8,
+        in frame: GlyphAtlasFrame,
         to batches: inout [QuadBatch]
     ) {
-        var quads: [GlyphQuad] = []
-        for rectangle in rectangles where rectangle.kind == kind {
-            guard let edges = Self.pixelEdges(of: rectangle, scale: scale) else {
-                continue
-            }
-            let left = edges.minX.rounded(.down)
-            let top = edges.minY.rounded(.down)
-            quads.append(
-                GlyphQuad(
+        let scale = CGFloat(pixelsPerPoint)
+        for rectangle in rectangles where (rectangle.kind == .background) == belowGlyphs {
+            let color = Self.components(of: rectangle.color)
+            switch rectangle.kind {
+            case .background, .rule:
+                guard let edges = Self.pixelEdges(of: rectangle, scale: scale) else {
+                    continue
+                }
+                let left = edges.minX.rounded(.down)
+                let top = edges.minY.rounded(.down)
+                let quad = GlyphQuad(
                     frame: SIMD4(
                         Float(left),
                         Float(top),
@@ -516,14 +623,81 @@ package final class GlyphRenderer {
                         Float(edges.maxX),
                         Float(edges.maxY)
                     ),
-                    color: Self.components(of: rectangle.color),
+                    color: color,
                     isColor: 0
                 )
-            )
+                Self.append(quad, samplingPage: nil, to: &batches)
+            case .uncheckedTaskBox, .checkedTaskBox, .checkMark:
+                guard
+                    let (key, pixel) = Self.taskBoxKey(of: rectangle, scale: pixelsPerPoint),
+                    let entry = atlas.entry(for: key, in: frame),
+                    let page = entry.page
+                else {
+                    continue
+                }
+                let metrics = entry.metrics
+                let quad = GlyphQuad(
+                    frame: SIMD4(
+                        Float(pixel.x + metrics.left),
+                        Float(pixel.y - metrics.top),
+                        Float(metrics.width),
+                        Float(metrics.height)
+                    ),
+                    textureFrame: SIMD4(
+                        Float(entry.x),
+                        Float(entry.y),
+                        Float(metrics.width),
+                        Float(metrics.height)
+                    ),
+                    color: color,
+                    isColor: 0
+                )
+                Self.append(quad, samplingPage: page, to: &batches)
+            }
         }
-        if !quads.isEmpty {
-            batches.append(QuadBatch(page: nil, quads: quads))
+    }
+
+    /// Appends a quad to the last batch if it samples the same page, or to a new batch.
+    private static func append(
+        _ quad: GlyphQuad,
+        samplingPage page: Int?,
+        to batches: inout [QuadBatch]
+    ) {
+        if let last = batches.indices.last, batches[last].page == page {
+            batches[last].quads.append(quad)
+        } else {
+            batches.append(QuadBatch(page: page, quads: [quad]))
         }
+    }
+
+    /// Returns the key of the bitmap of a task box or a check mark and the pixel that holds the
+    /// top-left corner of its rectangle, or `nil` for another rectangle or one too far from the
+    /// origin.
+    private static func taskBoxKey(
+        of rectangle: TextRectangle,
+        scale: UInt8
+    ) -> (key: TaskBoxKey, pixel: (x: Int, y: Int))? {
+        let frame = rectangle.frame
+        let left = frame.minX * CGFloat(scale)
+        let top = frame.minY * CGFloat(scale)
+        let column = left.rounded(.down)
+        let row = top.rounded(.down)
+        let limit = GlyphRasterizer.coordinateLimit
+        guard rectangle.kind != .background, rectangle.kind != .rule, frame.width > 0,
+            frame.height > 0, frame.maxX.isFinite, frame.maxY.isFinite, abs(column) < limit,
+            abs(row) < limit
+        else {
+            return nil
+        }
+        let key = TaskBoxKey(
+            kind: rectangle.kind,
+            width: frame.width,
+            height: frame.height,
+            x: left - column,
+            y: top - row,
+            scale: scale
+        )
+        return (key, (Int(column), Int(row)))
     }
 
     /// Returns a rectangle's edges in pixels where its quad draws them, or `nil` if it draws
@@ -576,11 +750,7 @@ package final class GlyphRenderer {
                 color: metrics.isColor ? opaque : color,
                 isColor: metrics.isColor ? 1 : 0
             )
-            if batches.last?.page == page {
-                batches[batches.count - 1].quads.append(quad)
-            } else {
-                batches.append(QuadBatch(page: page, quads: [quad]))
-            }
+            Self.append(quad, samplingPage: page, to: &batches)
         }
     }
 
