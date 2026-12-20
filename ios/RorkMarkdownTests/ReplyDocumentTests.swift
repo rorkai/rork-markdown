@@ -328,3 +328,40 @@ func longTextLaysOutVisibleBlocksFirst() async {
     jobs.startNext()
     #expect(await shownText(of: document).count == 40)
 }
+
+@MainActor
+private func japaneseParagraph() throws -> String {
+    let japanese = try #require(LayoutSamples.corpus().first { $0.name == "japanese" }).text
+    return Array(repeating: japanese, count: 6).joined(separator: " ")
+}
+
+@MainActor
+@Test("Wide characters and hard line breaks are estimated within a tenth of their height")
+func wideTextEstimatesMatchLayout() async throws {
+    let lineBreaks = (1...8).map { "第\($0)行の短い詩です" }.joined(separator: "  \n")
+    for text in [try japaneseParagraph(), lineBreaks] {
+        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.layout.synchronousBudget = .zero
+        document.update(text: text, isComplete: true)
+        let estimate = document.layout.height
+        await document.layout.laidOut()
+        let height = document.layout.height
+        #expect(
+            abs(estimate - height) < height / 10,
+            "\(estimate) for \(height) of \(text.prefix(9))"
+        )
+    }
+}
+
+@MainActor
+@Test("A long Japanese text waits for its parse at a height within a tenth of its layout")
+func longWideTextWaitsNearItsHeight() async throws {
+    let text = Array(repeating: try japaneseParagraph(), count: 20).joined(separator: "\n\n")
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    try #require(text.utf8.count >= document.largeTextLength)
+    document.update(text: text, isComplete: true)
+    let waiting = document.layout.height
+    await document.layout.laidOut()
+    let height = document.layout.height
+    #expect(abs(waiting - height) < height / 10, "\(waiting) for \(height)")
+}

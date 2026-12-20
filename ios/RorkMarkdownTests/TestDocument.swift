@@ -11,6 +11,12 @@ enum TestInline {
 
     /// A hard line break, which the source writes as a backslash before the line ending.
     case lineBreak
+
+    /// A line separator, which the source writes as the character reference `&#x2028;`.
+    ///
+    /// It breaks the line as a hard line break does, but a height estimate does not count it as
+    /// the start of a line. Tests use it for units that lay out taller than their estimates.
+    case lineSeparator
 }
 
 /// A block of a test document.
@@ -97,7 +103,7 @@ struct TestDocument {
     }
 
     private mutating func segment(_ text: String) {
-        let index = open(.text)
+        let index = open(.text, values: [0, 0, UInt32(TextCounts(of: text).halfEms), 0])
         write(text)
         close(index)
     }
@@ -213,8 +219,12 @@ struct TestDocument {
                 write("](\(destination))")
                 close(index)
             case .lineBreak:
-                let index = open(.replaced, strings: ["\n"])
+                let index = open(.replaced, values: [0, 0, 1, 0], strings: ["\n"])
                 write("\\\n")
+                close(index)
+            case .lineSeparator:
+                let index = open(.replaced, values: [0, 0, 1, 0], strings: ["\u{2028}"])
+                write("&#x2028;")
                 close(index)
             }
         }

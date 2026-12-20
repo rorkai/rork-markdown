@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import UIKit
 
 /// A laid-out unit of a reply and where it sits.
@@ -87,9 +88,10 @@ package struct PlacedCodeBlock {
 /// The layout runs off the main actor, one job at a time. Changes that arrive while a job runs go
 /// into the next job together, and a unit keeps its earlier layout until its new one is ready.
 ///
-/// Until a reply is first laid out, its blocks have heights estimated from the length of their
-/// text. A view that is about to show the reply calls ``ensureLayout(in:followsAnchor:)``, which
-/// lays out the units in the visible area on the main actor, so the first frame already shows text.
+/// Until a reply is first laid out, its blocks have heights estimated from the width of their
+/// text, its paragraphs and its hard line breaks. A view that is about to show the reply calls
+/// ``ensureLayout(in:followsAnchor:)``, which lays out the units in the visible area on the main
+/// actor, so the first frame already shows text.
 /// While ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the
 /// rest and swaps in their exact heights at once. A view that takes its height from the reply calls
 /// ``layoutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
@@ -180,13 +182,40 @@ package final class ReplyLayout {
             guard !units.isEmpty else {
                 return 0
             }
-            let (characters, paragraphs) = plan.textCounts(ofUnits: units)
+            let (halfEms, paragraphs, lineBreaks) = plan.textCounts(ofUnits: units)
             if plan.rootKind == .code {
                 return (CGFloat(max(1, paragraphs)) * codeLineDistance).rounded(.up)
             }
-            let charactersPerLine = max(1, width / (bodyPointSize * 0.5))
-            let lines = CGFloat(max(1, paragraphs)) + CGFloat(characters) / charactersPerLine
+            let lines = Self.lineCount(
+                starts: max(1, paragraphs + lineBreaks),
+                halfEms: halfEms,
+                width: width,
+                pointSize: bodyPointSize
+            )
             return (lines * bodyLineHeight + CGFloat(paragraphs) * paragraphSpacing).rounded(.up)
+        }
+
+        /// Estimates how many lines a text fills when it wraps at a width.
+        ///
+        /// Each paragraph and hard line break starts a line, and on average the last line that
+        /// each start begins is half full. So the text fills half a line for each start plus its
+        /// width over the width of a line, and never fewer lines than it starts.
+        ///
+        /// - Parameters:
+        ///   - starts: The number of paragraphs and hard line breaks in the text.
+        ///   - halfEms: The width of the text in half ems.
+        ///   - width: The width in points that the text wraps at.
+        ///   - pointSize: The point size of the text's font.
+        /// - Returns: The number of lines, which can hold a fraction.
+        static func lineCount(
+            starts: Int,
+            halfEms: Int,
+            width: CGFloat,
+            pointSize: CGFloat
+        ) -> CGFloat {
+            let halfEmsPerLine = max(1, width / (pointSize * 0.5))
+            let starts = CGFloat(starts)
+            return max(starts, starts / 2 + CGFloat(halfEms) / halfEmsPerLine)
         }
     }
 
@@ -1022,8 +1051,12 @@ package final class ReplyLayout {
     /// if each run of lines between blank lines were one block.
     private func estimateHeight(of counts: TextCounts) -> CGFloat {
         let font = style.body.font
-        let charactersPerLine = max(1, width / (font.pointSize * 0.5))
-        let lines = CGFloat(counts.lines) + CGFloat(counts.characters) / charactersPerLine
+        let lines = HeightEstimator.lineCount(
+            starts: counts.lines,
+            halfEms: counts.halfEms,
+            width: width,
+            pointSize: font.pointSize
+        )
         let spacing = CGFloat(max(0, counts.paragraphs - 1)) * style.blockSpacing
         let paragraphSpacing = CGFloat(counts.lines) * style.paragraphSpacing
         return (lines * font.lineHeight + paragraphSpacing + spacing).rounded(.up)
@@ -1760,7 +1793,12 @@ package final class ReplyLayout {
         {
             let chunkEnd = chunk + 1 < plainTextStarts.count ? plainTextStarts[chunk + 1] : end
             let key = Key(id: UInt64(chunk), isPlainText: true)
-            let block = Self.plainTextBlock(id: key.id, start: chunkStart, end: chunkEnd)
+            let block = Self.plainTextBlock(
+                id: key.id,
+                start: chunkStart,
+                end: chunkEnd,
+                source: source
+            )
             if let index = positions[key] {
                 update(at: index, to: block, source: source, from: 0)
                 firstChanged = min(firstChanged, index)
@@ -1791,7 +1829,14 @@ package final class ReplyLayout {
         return blockCount
     }
 
-    private static func plainTextBlock(id: UInt64, start: Int, end: Int) -> PatchBlock {
+    private static func plainTextBlock(
+        id: UInt64,
+        start: Int,
+        end: Int,
+        source: [UInt16]
+    ) -> PatchBlock {
+        let text = String(decoding: source[start..<end], as: UTF16.self)
+        let halfEms = UInt32(clamping: TextCounts(of: text).halfEms)
         let start = UInt32(start)
         let end = UInt32(end)
         return PatchBlock(
@@ -1814,7 +1859,7 @@ package final class ReplyLayout {
                     size: 1,
                     start: start,
                     end: end,
-                    values: [],
+                    values: [0, 0, halfEms, 0],
                     strings: []
                 ),
             ]
@@ -3626,9 +3671,15 @@ private struct ChangeObserver {
 }
 
 /// The counts of a text that estimate its height before its blocks are known.
+///
+/// The core counts the width like the width that it gives each segment of a patch, so an
+/// estimate from these counts agrees with one from the blocks of the same text.
 package struct TextCounts: Equatable {
-    /// The number of characters, counted as Unicode scalars.
-    package var characters = 0
+    /// The width of the text in half ems.
+    ///
+    /// A character that is East Asian Wide or Fullwidth counts as two, and every other character,
+    /// line breaks included, as one.
+    package var halfEms = 0
 
     /// The number of lines that hold text, ended by a line feed, a carriage return or both.
     ///
@@ -3640,102 +3691,16 @@ package struct TextCounts: Equatable {
 
     /// Counts a text.
     ///
-    /// It reads the text eight bytes at a time. For a word of eight bytes without a line break,
-    /// bit operations on the whole word give its characters and whether it holds more than
-    /// spaces. Only a word with a line break goes through its bytes one by one, so the count is
-    /// fastest when lines are long.
+    /// The core reads the text eight bytes at a time, so the count is fastest when lines are long
+    /// and in ASCII. If the core fails, every count is 0.
     ///
     /// - Parameter text: The text to count.
     package init(of text: String) {
         var text = text
-        var lineCounter = LineCounter()
-        var continuations = 0
-        let byteCount = text.withUTF8 { bytes in
-            let raw = UnsafeRawBufferPointer(bytes)
-            var index = 0
-            while index + 8 <= raw.count {
-                let word = UInt64(
-                    littleEndian: raw.loadUnaligned(fromByteOffset: index, as: UInt64.self)
-                )
-                continuations += (word & ~(word << 1) & Self.highBits).nonzeroBitCount
-                if Self.word(word, holds: 0x0A) || Self.word(word, holds: 0x0D) {
-                    for shift in stride(from: 0, to: 64, by: 8) {
-                        lineCounter.read(UInt8(truncatingIfNeeded: word >> shift))
-                    }
-                } else {
-                    lineCounter.readWithoutBreak(holdsText: word != Self.spaces)
-                }
-                index += 8
-            }
-            while index < raw.count {
-                let byte = raw[index]
-                if byte & 0xC0 == 0x80 {
-                    continuations += 1
-                }
-                lineCounter.read(byte)
-                index += 1
-            }
-            return raw.count
-        }
-        lineCounter.end()
-        characters = byteCount - continuations
-        lines = lineCounter.lines
-        paragraphs = lineCounter.paragraphs
-    }
-
-    private static let lowBits: UInt64 = 0x0101_0101_0101_0101
-    private static let highBits: UInt64 = 0x8080_8080_8080_8080
-    private static let spaces: UInt64 = 0x2020_2020_2020_2020
-
-    /// Returns whether one of the eight bytes of a word equals a byte.
-    ///
-    /// A byte equal to `byte` is zero in `differences`. Subtracting one from each byte sets the
-    /// high bit of a zero byte, and the mask keeps only the high bits that were clear before.
-    /// Without a zero byte nothing borrows, so no other byte sets its high bit.
-    private static func word(_ word: UInt64, holds byte: UInt8) -> Bool {
-        let differences = word ^ (lowBits &* UInt64(byte))
-        return (differences &- lowBits) & ~differences & highBits != 0
-    }
-
-    /// Counts lines and paragraphs as their bytes arrive.
-    private struct LineCounter {
-        var lines = 0
-        var paragraphs = 0
-        private var isBlank = true
-        private var wasBlank = true
-        private var followsReturn = false
-
-        mutating func read(_ byte: UInt8) {
-            if byte == 0x0D || (byte == 0x0A && !followsReturn) {
-                endLine()
-            } else if byte != 0x20, byte != 0x0A {
-                isBlank = false
-            }
-            followsReturn = byte == 0x0D
-        }
-
-        /// Reads bytes that hold no line feed or carriage return.
-        mutating func readWithoutBreak(holdsText: Bool) {
-            if holdsText {
-                isBlank = false
-            }
-            followsReturn = false
-        }
-
-        /// Ends the last line, which a text can end without a line break.
-        mutating func end() {
-            if !isBlank {
-                lines += 1
-                if wasBlank {
-                    paragraphs += 1
-                }
-            }
-        }
-
-        private mutating func endLine() {
-            end()
-            wasBlank = isBlank
-            isBlank = true
-        }
+        var counts = RmdTextCounts()
+        _ = text.withUTF8 { rmd_text_counts($0.baseAddress, $0.count, &counts) }
+        halfEms = counts.half_ems
+        lines = counts.lines
+        paragraphs = counts.paragraphs
     }
 }
