@@ -10,7 +10,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use read_fonts::model::glyph::{GlyphSource, GlyphSourceOrder};
 use read_fonts::model::metrics::GlyphExtents;
@@ -31,6 +31,8 @@ use read_fonts::tables::name::MacRomanMapping;
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::types::{F48Dot16, GlyphId, Offset32, Tag};
 use read_fonts::{FontData, FontRead, ReadError, TableProvider};
+
+use crate::shape::ShapePlans;
 
 mod encodings;
 mod images;
@@ -141,6 +143,15 @@ pub struct Font {
     kern_table_offsets: Arc<OnceLock<bool>>,
     /// Whether the `head` table marks the font as a last-resort font.
     last_resort: bool,
+    /// The shape plans that HarfRust compiled for the font's face, which its clones and
+    /// variations share, because each plan records the variations that it was compiled for.
+    plans: Arc<ShapePlans>,
+    /// The shape plans compiled for the face of [`Self::unpositioned`], which the font's clones
+    /// and variations share.
+    unpositioned_plans: Arc<ShapePlans>,
+    /// The extents of each glyph that [`Self::extents`] has measured, which the font's clones
+    /// share and its variations do not, because a variation moves the outlines.
+    measured_extents: Arc<RwLock<HashMap<u16, Option<GlyphExtents<f32>>>>>,
 }
 
 /// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
@@ -288,6 +299,9 @@ impl Font {
             color_tables: Arc::default(),
             kern_table_offsets: Arc::default(),
             last_resort,
+            plans: Arc::default(),
+            unpositioned_plans: Arc::default(),
+            measured_extents: Arc::default(),
         };
         font.ascii = font.read_ascii();
         Ok(font)
@@ -600,6 +614,9 @@ impl Font {
             color_tables: Arc::clone(&self.color_tables),
             kern_table_offsets: Arc::clone(&self.kern_table_offsets),
             last_resort: self.last_resort,
+            plans: Arc::clone(&self.plans),
+            unpositioned_plans: Arc::clone(&self.unpositioned_plans),
+            measured_extents: Arc::default(),
         }
     }
 
@@ -608,14 +625,16 @@ impl Font {
     }
 
     /// Returns this font with a `GPOS` table whose features look nothing up and a `kerx` table
-    /// without subtables, or `None` when the font has neither table or one that cannot be read.
+    /// without subtables, with the shape plans that HarfRust compiled for it, or `None` when the
+    /// font has neither table or one that cannot be read.
     ///
     /// HarfRust picks how it normalizes text, whether it zeroes the advances of marks and which
     /// table positions glyphs by whether a font has these tables and a `mark` feature, not by
     /// what the lookups and subtables do. Shaping with the returned font therefore gives the same
     /// glyphs and advances as shaping with this one, apart from what the two tables add.
-    pub(crate) fn unpositioned(&self) -> Option<&model::Font> {
-        self.unpositioned
+    pub(crate) fn unpositioned(&self) -> Option<(&model::Font, &ShapePlans)> {
+        let font = self
+            .unpositioned
             .get_or_init(|| {
                 let default = self
                     .unpositioned_default
@@ -652,7 +671,8 @@ impl Font {
                         .build(),
                 )
             })
-            .as_ref()
+            .as_ref()?;
+        Some((font, &self.unpositioned_plans))
     }
 
     /// Whether every offset along the baseline that HarfRust gives a glyph with an advance in this
@@ -943,12 +963,31 @@ impl Font {
     }
 
     /// Returns the extents of `glyph` in font units, from the sources that
-    /// [`Self::extents_sources`] gives.
+    /// [`Self::extents_sources`] gives, which the font measures only the first time.
     pub(crate) fn extents(&self, glyph: u16) -> Option<GlyphExtents<f32>> {
-        self.model
+        let measured = &self.measured_extents;
+        if let Some(&extents) = measured
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&glyph)
+        {
+            return extents;
+        }
+        let extents = self
+            .model
             .glyph_metrics()
             .with_extents_source_order(self.extents_sources(glyph))
-            .extents(GlyphId::from(glyph))
+            .extents(GlyphId::from(glyph));
+        measured
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(glyph, extents);
+        extents
+    }
+
+    /// Returns the shape plans that HarfRust compiled for the font.
+    pub(crate) fn plans(&self) -> &ShapePlans {
+        &self.plans
     }
 
     /// Returns the height of the font's lowercase letters in font units, as Core Text's
