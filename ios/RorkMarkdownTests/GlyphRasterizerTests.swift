@@ -535,7 +535,19 @@ func hugeGlyphsReturnNil() {
         for glyph in glyphs(of: "AM", in: font) {
             let bitmap = GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2)
             #expect(bitmap == nil, "glyph \(glyph) of \(name) at \(size) points")
+            let merges = GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: glyph, scale: 2)
+            #expect(merges == nil, "glyph \(glyph) of \(name) at \(size) points")
         }
+    }
+}
+
+@Test("Glyphs with faint edges tell that a font blends them, as its other glyphs do")
+func faintGlyphsTellThatAFontBlends() throws {
+    let font = CTFontCreateWithName("Futura-CondensedExtraBold" as CFString, 7, nil)
+    for glyph in glyphs(of: "AI", in: font) {
+        #expect(
+            GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: glyph, scale: 2) == false
+        )
     }
 }
 
