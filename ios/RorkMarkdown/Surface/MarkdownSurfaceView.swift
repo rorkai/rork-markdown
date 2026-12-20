@@ -717,17 +717,17 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
-    /// While the view waits for strips, it lays out the part that will be visible once it shows
-    /// the latest layout, and the anchor moves to the top of that part. If the view draws with
-    /// strips and has not chosen yet to show the latest layout, the reply reports the height of
-    /// the shown layout meanwhile, so that a host resizes only once the view has chosen to show
-    /// the new layout or to wait for its strips. A view that draws only tiles never waits, so its
-    /// reply reports each new height at once.
+    /// The view lays out the part that will be visible once it shows the latest layout and makes
+    /// the scroll that it waits for, and the anchor moves to the top of that part. If the view
+    /// draws with strips and has not chosen yet to show the latest layout, the reply reports the
+    /// height of the shown layout meanwhile, so that a host resizes only once the view has chosen
+    /// to show the new layout or to wait for its strips. A view that draws only tiles never
+    /// waits, so its reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
         }
-        let shown = stripWaitStart == nil ? visibleRect() : latestVisibleRect(of: reply)
+        let shown = latestVisibleRect(of: reply)
         let heights = max(0, shown.minY)..<max(0, shown.maxY)
         guard reply.needsLayout(in: heights) else {
             return
@@ -1309,21 +1309,20 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Sets the reply's anchor, visible height and scroll end area from the visible area.
     ///
-    /// While the view waits for strips, it sets only the anchor, to the top of the part that will
-    /// be visible once it shows the latest layout, because the reply's other heights belong to
-    /// that layout.
+    /// The anchor goes to the top of the part that will be visible once the view shows the latest
+    /// layout and makes the scroll that it waits for. A change before the host resizes the view
+    /// then keeps the text there in place. While the view waits for strips, it sets only the
+    /// anchor, because the reply's other heights belong to that layout.
     private func updateAnchor() {
         guard let reply, window != nil else {
             return
         }
+        reply.anchor = latestVisibleRect(of: reply).minY
+        reply.anchorOwner = self
         guard stripWaitStart == nil else {
-            reply.anchor = latestVisibleRect(of: reply).minY
-            reply.anchorOwner = self
             return
         }
         let visible = visibleRect()
-        reply.anchor = visible.minY
-        reply.anchorOwner = self
         reply.visibleHeight = visible.height
         reply.scrollEndArea = scrollEndArea(of: reply)
     }

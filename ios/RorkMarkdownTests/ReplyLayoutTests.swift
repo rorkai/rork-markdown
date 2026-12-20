@@ -993,6 +993,50 @@ func visibleAreaBelowTheEndOfAReply() {
 }
 
 @MainActor
+@Test("The anchor stays on the text in view while the host has not yet resized the view")
+func anchorStaysOnTheTextUntilTheHostResizes() async throws {
+    let narrow = String(repeating: "i", count: 1_800)
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph([.text($0 == 50 ? narrow : "Item \($0)")])]) }
+    )
+    let jobs = HeldJobs()
+    let reply = unlaidOut(TestDocument([.list(items)]), jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: (reply.height - 1_400)..<(reply.height - 1_399))
+    while let first = reply.firstUnit, !first.layout.text.hasSuffix("Item 51") {
+        ensureLayoutAsAView(reply, in: (first.top - 1)..<first.top)
+    }
+    let item = try #require(reply.firstUnit)
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    scrollView.contentOffset.y = item.top - 1
+    resize()
+    let moved = try #require(reply.allUnits().first { $0.id == item.id })
+    #expect(abs(moved.top - reply.anchor - 1) < 0.5)
+    resize()
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    resize()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - scrollView.contentOffset.y - 1) < 0.5)
+}
+
+@MainActor
 @Test("Text in view stays in place when the first unit of its block is too long to lay out")
 func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
     let items = TestList(
