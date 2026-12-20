@@ -31,7 +31,7 @@ This document holds the standards that every change meets. It records what is se
 
 - The engine that measures text is the engine that draws it. A frame measured with one engine, such as `boundingRect` or Core Text, and drawn with TextKit 2 misplaces lines and clips glyphs. If two engines are unavoidable, a test compares their results on the text-correctness corpus.
 - Every offset names its unit. UTF-16 offsets, as in `NSRange` and TextKit, Unicode scalar offsets, UTF-8 offsets and `Character` offsets differ for any text outside ASCII. Convert at one boundary, and test the conversion with emoji, combining marks and CJK.
-- A range never splits a grapheme cluster. Streamed chunks, animated ranges, style runs and hit-test results start and end on cluster boundaries.
+- A range never splits a grapheme cluster. Streamed chunks, animated ranges, style runs and hit-test results start and end on cluster boundaries. The one exception is a line that starts inside a cluster, between a space and a combining mark or joiner after it, where a hit test can return the line's start.
 - Text identity is compared by Unicode scalars. Swift's `==` on `String` uses canonical equivalence, so some distinct characters compare equal.
 - A change of appearance, contrast or size class updates colors without parsing or laying out the document again.
 - Line height comes from the theme and scales with Dynamic Type. Fallback fonts for scripts such as Burmese, Tibetan and Devanagari are taller than the primary font, and their lines must neither overlap nor clip.

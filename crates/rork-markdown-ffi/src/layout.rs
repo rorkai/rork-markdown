@@ -1136,14 +1136,16 @@ pub unsafe extern "C" fn rmd_display_list_closest_position(
 /// Returns the caret of a text position, a rectangle 0 points wide that crosses its line's band
 /// and ink.
 ///
-/// An offset inside a grapheme cluster or a formula means the start of the cluster or the formula,
-/// and an offset past the end of the text means its end. The offset after a character that ends a
-/// line, such as a line feed, has its caret only at the start of the next line, whatever its
-/// affinity. Whitespace that hangs at the end of a left-to-right line, and a tab that ends the
-/// line's content and that no other content follows in visual order, have their carets no further
-/// right than the end of the line's box, where the tail indent puts it, or than the width when a
-/// head indent puts the box past it. That limit never moves a caret back past the right edge of the
-/// line's content or of a formula on it. A display list without lines gives a rectangle of zeros.
+/// An offset inside a formula means the start of the formula. An offset inside a grapheme cluster
+/// means the start of the cluster, or the start of the line when a line starts inside the cluster
+/// at or before the offset. An offset past the end of the text means its end. The offset after a
+/// character that ends a line, such as a line feed, has its caret only at the start of the next
+/// line, whatever its affinity. Whitespace that hangs at the end of a left-to-right line, and a tab
+/// that ends the line's content and that no other content follows in visual order, have their
+/// carets no further right than the end of the line's box, where the tail indent puts it, or than
+/// the width when a head indent puts the box past it. That limit never moves a caret back past the
+/// right edge of the line's content or of a formula on it. A display list without lines gives a
+/// rectangle of zeros.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_rect` is null, and when
 /// the position's affinity is not one of the `RMD_AFFINITY` values. It borrows `display_list`
@@ -1188,13 +1190,14 @@ pub unsafe extern "C" fn rmd_display_list_caret_rect(
 /// Finds the rectangles that a selection of the text from `start` to `end` covers.
 ///
 /// `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text means
-/// its end. An end inside a grapheme cluster moves to the cluster's start, and a selection that
-/// holds part of a formula holds all of it. Each rectangle covers the selected grapheme clusters of
-/// one line that lie side by side, run in one direction and follow one another in the text, across
-/// the line's band. A grapheme cluster that a negative advance puts inside the rectangle before it,
-/// or whose end edge it puts before its start edge, takes a rectangle of its own. The rectangles
-/// come line by line in the order of the text, and from left to right on each line. Only the lines
-/// whose bands meet `visible` and the lines that hold the start and the end give rectangles, so a
+/// its end. An end inside a grapheme cluster moves to the cluster's start, or to the line's start
+/// when a line starts inside the cluster at or before the end, and a selection that holds part of a
+/// formula holds all of it. Each rectangle covers the selected grapheme clusters of one line that
+/// lie side by side, run in one direction and follow one another in the text, across the line's
+/// band. A grapheme cluster that a negative advance puts inside the rectangle before it, or whose
+/// end edge it puts before its start edge, takes a rectangle of its own. The rectangles come line
+/// by line in the order of the text, and from left to right on each line. Only the lines whose
+/// bands meet `visible` and the lines that hold the start and the end give rectangles, so a
 /// selection of a long paragraph costs no more than the lines near `visible`. When the selection
 /// goes on past the end of a line, or holds the character that ends it, such as a line feed, it
 /// runs on to the width that the paragraph was laid out at, or to the left edge on a right-to-left
@@ -1270,12 +1273,13 @@ pub unsafe extern "C" fn rmd_display_list_selection_rects(
 
 /// Finds one rectangle for each line that the text from `start` to `end` reaches.
 ///
-/// `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text
-/// means its end. An end inside a grapheme cluster moves to the cluster's start, and text that
-/// holds part of a formula holds all of it. A rectangle spans the text's grapheme clusters on its
-/// line from the leftmost to the rightmost and crosses the line's band and ink, so it can frame a
-/// link or an accessibility element. Only the lines whose bands meet `visible` give rectangles, in
-/// the order of the text. Empty text gives no rectangles.
+/// `start` and `end` are offsets in UTF-16 code units, and an offset past the end of the text means
+/// its end. An end inside a grapheme cluster moves to the cluster's start, or to the line's start
+/// when a line starts inside the cluster at or before the end, and text that holds part of a
+/// formula holds all of it. A rectangle spans the text's grapheme clusters on its line from the
+/// leftmost to the rightmost and crosses the line's band and ink, so it can frame a link or an
+/// accessibility element. Only the lines whose bands meet `visible` give rectangles, in the order
+/// of the text. Empty text gives no rectangles.
 ///
 /// The call writes up to `capacity` rectangles to `out_rects` and sets `*out_count` to the number
 /// of rectangles that the text has, which can exceed `capacity`. A caller whose array was too
