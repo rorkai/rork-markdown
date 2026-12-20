@@ -2071,3 +2071,12 @@ Symbol('a')
 Name("sin")
 Text("if")
 ````````````````````````````````
+
+```````````````````````````````` example spoken
+\text{not\textbf{able}} \text{one \foo two}
+.
+Text("notable")
+Text("one ")
+Text("\\foo")
+Text("two")
+````````````````````````````````

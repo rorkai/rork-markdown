@@ -1,11 +1,15 @@
+import CoreText
 import Metal
 import RorkMarkdown
 import Testing
 import UIKit
 
 @TextRenderActor
-@Test("The glyph renderer draws the runs and rectangles of each sample as TextKit draws the block")
-func glyphRendererDrawsBlocksLikeTextKit() async throws {
+@Test(
+    "The glyph renderer draws the runs and rectangles of each sample as TextKit draws the block, at 2x and 3x",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func glyphRendererDrawsBlocksLikeTextKit(scale: CGFloat) async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let fontInstances = FontInstances()
     let renderer = try await GlyphRenderer(
@@ -19,7 +23,8 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
         fontInstances: fontInstances
     )
     let queue = try #require(device.makeCommandQueue())
-    let style = LayoutStyle.standard(for: .standard)
+    let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
+    let style = LayoutStyle.standard(for: traits)
     var checked = 0
     var backgrounds = 0
     var rules = 0
@@ -31,8 +36,7 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
             let lines = 0..<layout.lines.count
             let margin = InkCanvas.margin
             let runs = layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: margin, dy: margin) }
-            let rectangles = layout.rectangles(lines: lines, scale: InkCanvas.scale).map {
-                rectangle in
+            let rectangles = layout.rectangles(lines: lines, scale: scale).map { rectangle in
                 TextRectangle(
                     kind: rectangle.kind,
                     frame: rectangle.frame.offsetBy(dx: margin, dy: margin),
@@ -41,49 +45,149 @@ func glyphRendererDrawsBlocksLikeTextKit() async throws {
             }
             backgrounds += rectangles.count { $0.kind == .background }
             rules += rectangles.count { $0.kind == .rule }
-            let expected = InkCanvas(layout)
+            let expected = InkCanvas(layout, traits: traits, scale: scale)
             let drawn = try drawRGBA(
                 runs,
                 rectangles: rectangles,
                 width: expected.pixelWidth,
                 height: expected.pixelHeight,
+                scale: scale,
+                traits: traits,
                 renderer: renderer,
                 queue: queue
             )
-            var ink = 0
-            var different = 0
-            for start in stride(from: 0, to: drawn.count, by: 4) {
-                guard max(drawn[start + 3], expected.pixels[start + 3]) >= InkCanvas.inkAlpha else {
-                    continue
-                }
-                ink += 1
-                let isDifferent = (start..<start + 4).contains {
-                    abs(Int(drawn[$0]) - Int(expected.pixels[$0])) > 2
-                }
-                if isDifferent {
-                    different += 1
-                }
-            }
-            let allowance = allowedShareOfDifferentInk(sample.name)
-            #expect(
-                Double(different) <= allowance * Double(ink),
-                "\(sample.name): \(different) of \(ink) ink pixels differ"
-            )
-            let region = largestRegionOfStrongDifferences(
-                drawn,
-                expected.pixels,
-                width: expected.pixelWidth
-            )
-            #expect(
-                region <= 4,
-                "\(sample.name): \(region) adjacent pixels differ by more than 64 levels"
-            )
+            let different = pixelsDiffering(drawn, expected.pixels, width: expected.pixelWidth)
+            #expect(different == 0, "\(sample.name): \(different) pixels differ")
             checked += 1
         }
     }
     #expect(checked > 60)
     #expect(backgrounds > 0)
     #expect(rules > 0)
+}
+
+@TextRenderActor
+@Test(
+    "Overlapping glyphs of a run draw as Core Graphics draws the run, merged in a font that it merges them in and blended in one that it blends them in, on one atlas page or several, whatever runs come first",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func overlappingGlyphsDrawLikeCoreGraphics(scale: CGFloat) async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let queue = try #require(device.makeCommandQueue())
+    let merging = try #require(UIFont(name: "ArialMT", size: 40))
+    let blending = try #require(UIFont(name: "Helvetica", size: 40))
+    func glyphs(of text: String, in font: UIFont) -> [CGGlyph] {
+        let characters = Array(text.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        CTFontGetGlyphsForCharacters(font as CTFont, characters, &glyphs, characters.count)
+        return glyphs
+    }
+    let stackHeight = GlyphRenderer.overlapLimit + 3
+    var runs: [GlyphRun] = []
+    for (row, font) in [merging, blending].enumerated() {
+        let top = 50.3 + 100 * CGFloat(row)
+        let letters = glyphs(of: "Wmoxe", in: font)
+        runs.append(
+            GlyphRun(
+                font: font,
+                glyphs: letters,
+                positions: letters.indices.map { CGPoint(x: 10 + 13 * CGFloat($0), y: top) },
+                color: UIColor.red.withAlphaComponent(0.6)
+            )
+        )
+        runs.append(
+            GlyphRun(
+                font: font,
+                glyphs: letters.reversed(),
+                positions: letters.indices.map {
+                    CGPoint(x: 10.4 + 11 * CGFloat($0), y: top + 50.3)
+                },
+                color: .blue
+            )
+        )
+    }
+    runs.append(
+        GlyphRun(
+            font: merging,
+            glyphs: Array(repeating: glyphs(of: "o", in: merging)[0], count: stackHeight),
+            positions: Array(repeating: CGPoint(x: 150.2, y: 100.6), count: stackHeight),
+            color: UIColor.green.withAlphaComponent(0.5)
+        )
+    )
+    let system = UIFont.systemFont(ofSize: 17)
+    let translucent = UIColor.black.withAlphaComponent(0.6)
+    runs.append(
+        GlyphRun(
+            font: system,
+            glyphs: glyphs(of: "_a", in: system),
+            positions: [CGPoint(x: 110.3, y: 30.3), CGPoint(x: 125.3, y: 30.3)],
+            color: translucent
+        )
+    )
+    runs.append(
+        GlyphRun(
+            font: system,
+            glyphs: glyphs(of: "a\u{0338}b", in: system),
+            positions: [
+                CGPoint(x: 110.3, y: 60.3), CGPoint(x: 110.3, y: 60.3), CGPoint(x: 120.3, y: 60.3),
+            ],
+            color: translucent
+        )
+    )
+    let joining = try #require(UIFont(name: "AlNile", size: 13))
+    runs.append(
+        GlyphRun(
+            font: joining,
+            glyphs: glyphs(of: "\u{0640}\u{0640}\u{0640}", in: joining),
+            positions: (0..<3).map { CGPoint(x: 100.3 + 2 * CGFloat($0), y: 85.3) },
+            color: translucent
+        )
+    )
+    let expected = InkCanvas(width: 200, height: 200, scale: scale) { context in
+        UITraitCollection.standard.performAsCurrent {
+            GlyphRenderer.draw(runs, in: context)
+        }
+    }
+    let separate = InkCanvas(width: 200, height: 200, scale: scale) { context in
+        UITraitCollection.standard.performAsCurrent {
+            GlyphRenderer.draw(
+                runs.flatMap { run in
+                    zip(run.glyphs, run.positions).map {
+                        GlyphRun(font: run.font, glyphs: [$0], positions: [$1], color: run.color)
+                    }
+                },
+                in: context
+            )
+        }
+    }
+    let width = expected.pixelWidth
+    #expect(pixelsDiffering(separate.pixels, expected.pixels, width: width) > 0)
+    for pageSide in [512, 16] {
+        let fontInstances = FontInstances()
+        let renderer = try await GlyphRenderer(
+            device: device,
+            colorPixelFormat: .bgra8Unorm,
+            sampleCount: 1,
+            atlas: GlyphAtlas(
+                device: device,
+                cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20),
+                pageSide: pageSide
+            ),
+            fontInstances: fontInstances
+        )
+        let margin = InkCanvas.margin
+        let drawn = try drawRGBA(
+            runs.map { $0.offsetBy(dx: margin, dy: margin) },
+            rectangles: [],
+            width: width,
+            height: expected.pixelHeight,
+            scale: scale,
+            renderer: renderer,
+            queue: queue
+        )
+        let different = pixelsDiffering(drawn, expected.pixels, width: width)
+        #expect(different == 0, "\(different) pixels differ with pages of \(pageSide) pixels")
+    }
 }
 
 @MainActor
@@ -635,54 +739,6 @@ func preparedRunsMatchRunsBuiltForEachRequest() throws {
         }
     }
     #expect(compared > 60)
-}
-
-/// Returns the number of pixels in the largest group of adjacent pixels that each differ by more
-/// than 64 levels in some channel.
-///
-/// A missing or misplaced glyph leaves such a group, and anti-aliasing does not. Without this
-/// check, a missing letter in a long sample in a script with an allowance can pass.
-private func largestRegionOfStrongDifferences(
-    _ drawn: [UInt8],
-    _ expected: [UInt8],
-    width: Int
-) -> Int {
-    let count = drawn.count / 4
-    var isStrong = (0..<count).map { pixel in
-        (pixel * 4..<pixel * 4 + 4).contains { abs(Int(drawn[$0]) - Int(expected[$0])) > 64 }
-    }
-    var largest = 0
-    var stack: [Int] = []
-    for seed in 0..<count where isStrong[seed] {
-        isStrong[seed] = false
-        stack.append(seed)
-        var size = 0
-        while let pixel = stack.popLast() {
-            size += 1
-            let x = pixel % width
-            let neighbors = [
-                x > 0 ? pixel - 1 : nil,
-                x < width - 1 ? pixel + 1 : nil,
-                pixel >= width ? pixel - width : nil,
-                pixel + width < count ? pixel + width : nil,
-            ]
-            for case let neighbor? in neighbors where isStrong[neighbor] {
-                isStrong[neighbor] = false
-                stack.append(neighbor)
-            }
-        }
-        largest = max(largest, size)
-    }
-    return largest
-}
-
-/// Returns the share of ink pixels that may differ by more than two levels in some channel.
-///
-/// Text in Devanagari, Arabic and Persian differs from TextKit's drawing in up to 2.6% of ink
-/// pixels by more than one level, and by up to 62 levels (iOS 27.2 simulator, 2026-12-16).
-private func allowedShareOfDifferentInk(_ name: String) -> Double {
-    let scripts = ["devanagari", "arabic", "persian", "mixed-direction"]
-    return scripts.contains { name.hasPrefix($0) } ? 0.03 : 0
 }
 
 private let drawingSamples: [LayoutSample] = {

@@ -520,6 +520,106 @@ package enum GlyphRasterizer {
         return bounds.insetBy(dx: -glyphBounds.step, dy: -glyphBounds.step)
     }
 
+    /// Returns whether Core Graphics merges the glyphs that one call draws in a font where they
+    /// overlap, at a scale.
+    ///
+    /// In some fonts, Core Graphics draws the glyphs of a call into one mask that keeps the
+    /// largest coverage of each pixel. In the others, it blends each glyph over the ones before
+    /// it. No documentation describes which fonts merge. Of 312 fonts on the iOS 27.2 simulator,
+    /// the 39 that hold the letters of a joining script, such as Arabic or Mongolian, or of
+    /// Devanagari, Bengali or Gurmukhi merged, and 271 blended (2026-12-20). The glyphs of a font
+    /// drew alike, except that the system font merged only its underscore.
+    ///
+    /// The method asks ``mergesOverlappingGlyphs(in:drawing:scale:)`` about the font's outline
+    /// glyphs in the order of their indexes, among the first ``mergeProbeGlyphLimit``, and the
+    /// font merges only if the first three that answer all merge. The answer therefore depends
+    /// on the font and the scale alone, not on the text that a caller draws.
+    package static func mergesOverlappingGlyphs(in font: CTFont, scale: CGFloat) -> Bool {
+        let glyphCount = min(CTFontGetGlyphCount(font), mergeProbeGlyphLimit)
+        var mergingGlyphs = 0
+        for index in 1..<max(glyphCount, 1) {
+            let glyph = CGGlyph(index)
+            guard !isColorGlyph(glyph, in: font),
+                let merges = mergesOverlappingGlyphs(in: font, drawing: glyph, scale: scale)
+            else {
+                continue
+            }
+            guard merges else {
+                return false
+            }
+            mergingGlyphs += 1
+            if mergingGlyphs == 3 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// The number of glyph indexes, from 0, among which
+    /// ``mergesOverlappingGlyphs(in:scale:)`` looks for glyphs that tell whether a font merges.
+    package static let mergeProbeGlyphLimit = 64
+
+    /// Returns whether Core Graphics merges a glyph with itself where one call draws it twice at
+    /// the same place, or `nil` if drawing it cannot tell.
+    ///
+    /// The glyph merges if no pixel of the second drawing is more than two levels darker than
+    /// the first. A pixel that the first drawing covers by 18 to 237 of 255 levels would come out
+    /// at least 16 levels darker if Core Graphics blended the glyphs, so the method answers only
+    /// if the glyph covers such a pixel.
+    ///
+    /// - Parameters:
+    ///   - font: The font.
+    ///   - glyph: The index of an outline glyph in `font`.
+    ///   - scale: The number of pixels in a point.
+    /// - Returns: `nil` if the glyph covers no pixel by 18 to 237 levels, as a space does, or if
+    ///   its bitmap would be larger than ``maximumSide``.
+    package static func mergesOverlappingGlyphs(
+        in font: CTFont,
+        drawing glyph: CGGlyph,
+        scale: CGFloat
+    ) -> Bool? {
+        let bounds = glyphBounds(of: glyph, in: font).bounds
+        let largestInk = CGFloat(maximumSide - 2 * padding - 1)
+        let inkWidth = (bounds.width * scale).rounded(.up)
+        let inkHeight = (bounds.height * scale).rounded(.up)
+        guard !bounds.isEmpty, inkWidth <= largestInk, inkHeight <= largestInk else {
+            return nil
+        }
+        let width = Int(inkWidth) + 2 * padding + 1
+        let height = Int(inkHeight) + 2 * padding + 1
+        func pixels(drawingTimes count: Int) -> [UInt8]? {
+            var pixels = [UInt8](repeating: 0, count: width * height)
+            let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+                guard
+                    let context = context(
+                        for: buffer.baseAddress,
+                        width: width,
+                        height: height,
+                        isColor: false
+                    )
+                else {
+                    return false
+                }
+                context.translateBy(x: CGFloat(padding) + 0.3, y: CGFloat(padding))
+                context.scaleBy(x: scale, y: scale)
+                let glyphs = [CGGlyph](repeating: glyph, count: count)
+                let origin = CGPoint(x: -bounds.minX, y: -bounds.minY)
+                let origins = [CGPoint](repeating: origin, count: count)
+                CTFontDrawGlyphs(font, glyphs, origins, count, context)
+                return true
+            }
+            return isDrawn ? pixels : nil
+        }
+        guard
+            let once = pixels(drawingTimes: 1),
+            let twice = pixels(drawingTimes: 2),
+            once.contains(where: { (18...237).contains($0) })
+        else {
+            return nil
+        }
+        return !zip(once, twice).contains { Int($1) - Int($0) > 2 }
+    }
+
     /// What a glyph's font tells about where the glyph draws, in points around its origin with y
     /// pointing up.
     private struct GlyphBounds {
