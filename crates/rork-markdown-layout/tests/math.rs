@@ -1441,9 +1441,9 @@ fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> R
 /// host's tracking is what the table gives at the instance's size, and the host's tracking
 /// otherwise. The table here gives 0 units at 14 points, the size of a script at 20 points, and
 /// 100 units at 20 points. A table that gives 20 units at 17 points and 0 at 28 gives 18 at 18.1
-/// points, as Core Text adds to `.SFDevanagari-Regular` there, although `f64` interpolates it to
-/// just below 18. An instance that enlarges small emoji takes the table's tracking at each size
-/// once, from a table that here gives 100 units at 14 points and 0 at 20 points.
+/// points from 28 points down, as Core Text adds to `.SFDevanagari-Regular` there, and 17 from 17
+/// points up. An instance that enlarges small emoji takes the table's tracking at each size once,
+/// from a table that here gives 100 units at 14 points and 0 at 20 points.
 #[test]
 fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
     let fonts = fonts()?;

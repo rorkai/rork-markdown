@@ -638,10 +638,16 @@ impl Font {
     /// The tracking comes from the table's horizontal data, from the track whose value is 0, or
     /// the track nearest to 0 when the table has none, as Apple Color Emoji has only a track of
     /// -1 and the PingFang faces only one of 1. Its values are interpolated between the two sizes
-    /// of the table around `size`, hold beyond the first and the last size, and lose their
-    /// fraction. The advances of Apple Color Emoji at 55, 66.5 and 78.5 points in Core Text tell
-    /// that (macOS 27.0.1, 2026-12-18), and so do those of `.SFUI-Regular` at 25 and 53 points
-    /// (iOS 27.2 simulator, 2026-12-20).
+    /// of the table around `size`, from the larger size down, hold beyond the first and the last
+    /// size, and lose their fraction. The advances of Apple Color Emoji at 55, 66.5 and 78.5
+    /// points in Core Text tell that (macOS 27.0.1, 2026-12-18), and so do those of
+    /// `.SFUI-Regular` at 25 and 53 points (iOS 27.2 simulator, 2026-12-20).
+    ///
+    /// Interpolating from the larger size gives the tracking that Core Text adds to
+    /// `.SFNS-Regular`, `.SFDevanagari-Regular` and nine other tracked system fonts at every tenth
+    /// of a point from 6 to 80 points, and the advance of 😀 in Apple Color Emoji at every
+    /// twentieth of a point from 3 to 80 (macOS 27.0.1, 2026-12-20). From the smaller size it
+    /// gives `.SFDevanagari-Regular` 17 units at 18.1 points, where Core Text adds 18.
     pub(crate) fn table_tracking(&self, size: f64) -> i32 {
         let Some(table) = self.tables.get(*b"trak") else {
             return 0;
@@ -669,7 +675,7 @@ impl Font {
             Some(index) => {
                 let ((below, from), (above, to)) = (at(index - 1), at(index));
                 if above > below {
-                    (to - from).mul_add((size - below) / (above - below), from)
+                    to - (above - size) / (above - below) * (to - from)
                 } else {
                     to
                 }
@@ -1162,23 +1168,14 @@ fn without_lookups(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Returns `value` without its fraction, held to the range of an `i16`.
-///
-/// A value within a billionth of a whole number counts as that number, because interpolating
-/// between the sizes of a `trak` table in `f64` can fall just short of it. The table of
-/// `.SFDevanagari-Regular` gives 20 units at 17 points and 0 at 28, which interpolate to
-/// 17.999999999999996 at 18.1 points, where Core Text adds 18 (macOS 27.0.1, 2026-12-20).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "the value lies between two values of a font's `trak` table, which are 16-bit"
 )]
 fn whole_units(value: f64) -> i32 {
-    let nearest = value.round();
-    let whole = if (value - nearest).abs() < 1e-9 {
-        nearest
-    } else {
-        value.trunc()
-    };
-    whole.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
+    value
+        .trunc()
+        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
 }
 
 /// Returns the header of the `kerx` table `data` with a subtable count of 0, or `None` when the

@@ -922,15 +922,17 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 ///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
 /// `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
-/// while it runs, and it keeps no pointer to them. The same holds for the formulas that
-/// `formulas` points to and the tab stops that `style` points to, which the caller owns. It may
-/// call the state's fallback provider, the `sized_font` of `formulas`, and the sources of the
-/// fonts that the runs and the formulas name or that the callbacks give. The display list's glyph
-/// runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core
-/// keeps the font that `sized_font` gives for each font and point size for as long as the state
-/// lives, so once it has an answer it does not ask about that font and size again, unless layouts
-/// on several threads ask at about the same time. It asks again after `sized_font` returns false,
-/// so a later call can give the font.
+/// while it runs, and it keeps no pointer to them. The same holds for the formulas that `formulas`
+/// points to and the tab stops that `style` points to, which the caller owns. It may call the
+/// state's fallback provider, the `sized_font` of `formulas`, and the sources of the fonts that the
+/// runs and the formulas name or that the callbacks give. Text in a formula's script can also make
+/// it ask the source of each font in the state for its `trak` table, once for each font while the
+/// state lives, to find the tracking of that font at the script's size. The display list's glyph
+/// runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core keeps
+/// the font that `sized_font` gives for each font and point size for as long as the state lives, so
+/// once it has an answer it does not ask about that font and size again, unless layouts on several
+/// threads ask at about the same time. It asks again after `sized_font` returns false, so a later
+/// call can give the font.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
 /// when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB

@@ -616,6 +616,9 @@ fn tracking_moves_a_mark_only_when_the_font_does_not_attach_it() {
     );
 }
 
+/// The table here gives 0 units at 10 points and 100 at 20, which interpolate from 20 points down
+/// to just below 45 at 14.5 points, so `e` advances 13 points there and not the 14 that 45 units
+/// would give.
 #[test]
 fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
     let emoji = |tables: Vec<([u8; 4], Vec<u8>)>| {
@@ -627,6 +630,7 @@ fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
                     (u32::from('b'), 1),
                     (u32::from('c'), 3),
                     (u32::from('d'), 5),
+                    (u32::from('e'), 7),
                 ]),
             )]),
             tables,
@@ -659,6 +663,7 @@ fn an_instance_that_enlarges_small_emoji_tracks_and_rounds_its_advances() {
     assert_eq!(advances("ab", 10.98, true), Ok(vec![14.0, 1.0]));
     assert_eq!(advances("c", 14.9, true), Ok(vec![7.0]));
     assert_eq!(advances("d", 52.5, true), Ok(vec![32.0]));
+    assert_eq!(advances("e", 14.5, true), Ok(vec![13.0]));
     assert_eq!(
         advances_in(&described, "ab", 32.0, true),
         Ok(vec![35.0, 6.0])
