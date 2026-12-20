@@ -27,7 +27,6 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | Decision | What settles it | Blocks |
 | --- | --- | --- |
 | Whether VoiceOver reads an `AXMathExpression` on an element of a custom view the way it reads MathML in Safari, and how it reads a binomial | A check with VoiceOver and a braille display on a phone, which [Accessibility](#accessibility) lists | Step 4 |
-| Whether the rules for a single `$` hold in languages that write the amount before the sign, as in `100$` | A measurement of replies in such languages, such as Arabic, French and Portuguese, which the samples below barely hold | Step 4 |
 | Whether a `\tag` on a row of an alignment typesets, as [Formulas in a paragraph](#formulas-in-a-paragraph) designs it | Replies that hold one, until which such a formula shows its source | No step |
 
 ## What readers see today
@@ -64,6 +63,8 @@ No math fence appeared in any of them. Models differ in what they write, so a ch
 | Formulas that use only the 100 most frequent commands of their source | 99.87% for R1, 98.47% for Claude, 97.35% for Gemini |
 | Single `$` that starts a wait in 12,783 magpie-ultra replies outside math | 1,514, and none pairs into a formula |
 | Single `$` formulas in the 12,313 WildChat replies | 49, of which one is a user name and the others are math |
+| Dollar signs right after ASCII digits, with or without a space between, as in `100$` and `100 $`, in the WildChat replies of languages that write the amount before the sign | 1,972 signs in 604 replies, 970 of the signs in French replies. Two make one formula, and the others stay text. Pandoc's rule would make 70 formulas of them. |
+| Math formulas in those replies that the ban on an ASCII digit before an opening `$` costs | None |
 
 KaTeX's support table was read at version 0.19.1. Membership in it shows that a command exists in KaTeX, not that every environment and argument form typesets.
 
@@ -76,8 +77,9 @@ KaTeX's support table was read at version 0.19.1. Membership in it shows that a 
 | [s1K-1.1](https://huggingface.co/datasets/simplescaling/s1K-1.1) | `96c411f`, MIT | All 1,000 rows, `deepseek_attempt` |
 | [magpie-ultra-v1.0](https://huggingface.co/datasets/argilla/magpie-ultra-v1.0) | `218cd0a`, no license stated | Rows 0 to 4,999, every assistant turn, split by `primary_tag` into Math and the rest |
 | [WildChat-4.8M](https://huggingface.co/datasets/allenai/WildChat-4.8M) | `c827c6d`, ODC-BY | 76 windows of 100 conversations spread evenly over its 3,199,860 rows, every assistant turn, from 2023-04 to 2025-07 |
+| WildChat-4.8M, languages that write the amount before the sign | `c827c6d`, ODC-BY | Of all 3,199,860 rows, the conversations whose conversation-level `language` field names a language whose default locale in [CLDR 49](https://github.com/unicode-org/cldr-json) writes the currency sign after the amount, or Portuguese, whose locale for Portugal does, 42 languages in all. Of their 1,595,542 assistant turns, the 29,923 that hold a `$` were read. CLDR was read 2026-12-19. Latin and Tsonga, which its JSON distribution leaves out, inherit its root format, which writes the sign first. |
 
-The extraction first drops fenced code blocks and code spans. It then reads `\(…\)` anywhere, and `\[…\]` and `$$…$$` when they start a line after any indentation and container markers, each until its closing delimiter unless a blank line comes first. It reads the single `$` by the rules in [Prices and shell variables](#prices-and-shell-variables). A command is a backslash and ASCII letters. Lengths count the content without delimiters. Three counts come from passes of their own. The display formulas that do not start a line come from a pass that read `$$` and `\[` anywhere in a line, the display formulas that hold a blank line from a pass that let them run past blank lines, and the math fences from a pass over the text with its code blocks kept. The stream simulation in [Streaming](#streaming) cuts each reply into updates 80 ms apart at 300 and at 530 characters per second, and a frame is what a reader sees after an update. A character counts in the update that delivers it, and a formula counts as exposed only when a frame shows its source, so a formula whose closing `$` arrives in the update that passes the 64-unit bound is not exposed.
+The extraction first drops fenced code blocks and code spans. It then reads `\(…\)` anywhere, and `\[…\]` and `$$…$$` when they start a line after any indentation and container markers, each until its closing delimiter unless a blank line comes first. It reads the single `$` by the rules in [Prices and shell variables](#prices-and-shell-variables). A command is a backslash and ASCII letters. Lengths count the content without delimiters. Three counts come from passes of their own. The display formulas that do not start a line come from a pass that read `$$` and `\[` anywhere in a line, the display formulas that hold a blank line from a pass that let them run past blank lines, and the math fences from a pass over the text with its code blocks kept. The stream simulation in [Streaming](#streaming) cuts each reply into updates 80 ms apart at 300 and at 530 characters per second, and a frame is what a reader sees after an update. A character counts in the update that delivers it, and a formula counts as exposed only when a frame shows its source, so a formula whose closing `$` arrives in the update that passes the 64-unit bound is not exposed. The pass over languages that write the amount before the sign ran on 2026-12-19 and reads the original text of each reply with the parser itself, with every delimiter on, instead of the extraction above. It applies Pandoc's rule within each line, outside code and the formulas of the other delimiters.
 
 ## Syntax
 
@@ -114,10 +116,14 @@ The whitespace checks and the ban on a digit after the closing `$` are Pandoc's 
 
 A closing `$` may be followed by `?`, `!` or `*`, although the shell's `$?`, `$!` and `$*` start that way. Math replies often end a question or bold text with a formula, as in `Is $x = 2$?` and `**odd $n$**`, and banning the three cost them 50 formulas, while it kept no false formula out of the replies outside math. `$HOME/$?` therefore typesets HOME/ as a formula, and a reply keeps it text with `\$` or a code span, as it would for Pandoc.
 
+Many languages write the amount before the sign, as in `100$` and `100 $`. An ASCII digit right before a `$` keeps it from opening a formula, and whitespace right before it keeps it from closing one, so these prices stay text. In the WildChat replies of such languages, 2 of 1,972 dollar signs right after ASCII digits, with or without a space between, made one formula, while Pandoc's rule would make 70 formulas of them. The two come from one spacing. A sign after a space and before a character other than whitespace, as in `5 $.` or `5 $US`, opens a formula, and a later sign right after a digit on the same line, as in `10$`, can close it. One of the 604 replies holds it, so the rules keep it as a known limit. The ban covers ASCII digits only, and no measured reply writes a price with other digits, such as Arabic-Indic ones, before the sign.
+
 | Text | Result |
 | --- | --- |
 | `$5 and $10`, `$5-$10`, `$5–$.99` | Text |
 | `5$, 10$ and 15$`, `(100$) and (200$)`, `110$ and later 160$` | Text |
+| `5 $, 10 $ and 15 $` | Text |
+| `5 $. 10$` | The formula . 10 |
 | `US$, HK$ and S$` | Text |
 | `$HOME/$USER`, `${HOME}/${USER}`, `$(pwd)/$(ls)` | Text |
 | `$@ and $# and $* and $!` | Text |
@@ -664,7 +670,7 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 5. The web, once the web build exists.
 6. Android, once its renderer exists.
 
-Step 4 waits for the VoiceOver check and the measurement of `100$` in [Open decisions](#open-decisions), and for fixes of two bars that the iPhone missed in [Budgets](#budgets).
+Step 4 waits for the VoiceOver check in [Open decisions](#open-decisions), and for fixes of two bars that the iPhone missed in [Budgets](#budgets).
 
 - A profile of inline formula layout explains its cost of about 1.3 µs per code unit, and a fix brings the median of the benchmark's 20 joined inline formulas of up to 152 code units within 150 µs.
 - STIX Two Math is created and added to the font state off the main thread as soon as the first formula delimiter of a reply arrives, and no layout waits for it on the main thread. An open formula typesets on the append that brings its delimiter, so this fix also decides what the formula shows until the font is ready. Adding the font and the first layout took 2.4 ms on their own, so the cold bar can still fail after this fix.
