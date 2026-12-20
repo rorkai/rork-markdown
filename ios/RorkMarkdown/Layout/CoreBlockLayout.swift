@@ -1,7 +1,7 @@
+import CoreText
 package import UIKit
 
-/// One block laid out by the core at a fixed width, with lines and a height to compare with those
-/// that ``BlockLayout`` gives for the same block.
+/// One block laid out by the core at a fixed width, ready to draw, to select in and to hit-test.
 ///
 /// The layout builds the block's text as ``BlockLayout`` does and hands each paragraph of it to
 /// the core with the paragraph's style. It then stacks the paragraphs as TextKit 2 does. A line
@@ -12,11 +12,16 @@ package import UIKit
 /// The core keeps the ink of each line of a paragraph clear of the ink of the lines above it, and
 /// the layout keeps it clear of the ink of earlier paragraphs by the same rule. A line whose ink
 /// would reach into theirs grows by whole points above its glyphs. Ink can still reach past a
-/// line's box where it touches no other ink.
+/// line's box where it touches no other ink, and the layout draws it there.
+///
+/// The layout draws the glyphs of the core's runs, the backgrounds of text such as a code span's
+/// and the rules beside quotes. It draws no strikethroughs, underlines or task boxes yet, which
+/// ``hasUndrawnDecorations`` tells. Carets, selections and hit tests come from the core's
+/// geometry of each paragraph, and each is as tall as its line, as in ``BlockLayout``.
 ///
 /// You can build a layout on any thread, but only one thread may use it at a time. Layouts that
 /// share a font state can be built at the same time.
-package final class CoreBlockLayout {
+package final class CoreBlockLayout: UnitLayout {
     /// The width in points of the area that the block fills.
     ///
     /// Lines wrap at this width when ``wrapsLines`` is true.
@@ -53,11 +58,59 @@ package final class CoreBlockLayout {
     /// starts, before that unit's ``leadingSpacing``, as ``BlockLayout/advance`` gives it.
     package private(set) var advance: CGFloat = 0
 
-    /// The text as the reader sees it.
+    /// The text as the reader sees it, which VoiceOver reads.
     package let text: String
 
     /// The length of ``text`` in UTF-16 code units.
     package let textLength: Int
+
+    /// The width in points of the widest line and the padding after it, which is at least
+    /// ``width``.
+    ///
+    /// It is larger than ``width`` only when lines do not wrap. A line then counts the whitespace
+    /// at its end as far as ``BlockLayout/maximumUnwrappedWidth``, as in TextKit 2, though
+    /// ``lines`` leave it out of their bounds.
+    package private(set) var contentWidth: CGFloat = 0
+
+    /// The links in the order of the text.
+    ///
+    /// A link has a frame for each part of its text on one line that runs in one direction, as
+    /// tall as the line.
+    package private(set) var links: [LinkArea] = []
+
+    /// About how many bytes of memory the layout keeps.
+    ///
+    /// On an iOS 27.2 simulator (2026-12-20), the estimate lay between 14% below and 23% above
+    /// what the malloc statistics grew by for each of 95 sample blocks.
+    package private(set) var retainedBytes = 0
+
+    /// Whether the block's text has a strikethrough, an underline or a task box, which the layout
+    /// does not draw yet.
+    package private(set) var hasUndrawnDecorations = false
+
+    /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` hold everything that
+    /// ``draw(lines:in:for:)`` draws, where it draws it.
+    ///
+    /// It is false when a run draws an outline glyph from a font with color glyphs, such as the
+    /// lone regional indicator of a flag that is still streaming in, because Core Graphics puts
+    /// such a glyph on whole pixels by a rule of its own, as ``BlockLayout/isDrawableFromRuns``
+    /// describes. The first read checks the glyphs of every such run.
+    package private(set) lazy var isDrawableFromRuns = !drawsOutlineFromColorFont()
+
+    /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
+    /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` if
+    /// none of its glyphs and rectangles has bounds.
+    ///
+    /// It counts the glyphs and rectangles as ``BlockLayout/horizontalInkExtent`` does, and
+    /// reaches as far past them. The first read finds the bounds of each glyph that the style has
+    /// not measured.
+    package private(set) lazy var horizontalInkExtent = measureHorizontalInk()
+
+    /// The rectangle that ``draw(lines:in:for:)`` may paint, in the block's coordinates.
+    ///
+    /// It spans ``contentWidth`` and ``horizontalInkExtent`` across, and the height and the ink of
+    /// every line down, out to whole points.
+    package private(set) lazy var drawingBounds = measureDrawingBounds()
 
     /// The most in points that the ink of a line may reach into the ink of the lines above it
     /// before the line grows, which is the tolerance that the core uses inside a paragraph.
@@ -67,13 +120,38 @@ package final class CoreBlockLayout {
     private let style: LayoutStyle
     private var paragraphs: [Paragraph] = []
     private var lineParts: [[LinePart]] = []
+    private var placements: [LinePlacement] = []
+
+    /// The fonts of the core's font instances that the runs use.
+    private var instanceFonts: [UInt16: UIFont] = [:]
+
+    /// The color of the text up to each UTF-16 offset of ``text``, in the order of the text.
+    private var textColors: [(end: Int, color: UIColor)] = []
+
+    /// The font of the text up to each UTF-16 offset of ``text``, in the order of the text.
+    private var textFonts: [(end: Int, font: UIFont)] = []
+
+    /// The backgrounds of the text on each line.
+    private var lineBackgrounds: [[TextRectangle]] = []
+
+    private var quoteRules: [CGRect] = []
+    private var quoteRulesByLine: [[Int]] = []
 
     /// One paragraph of the block's text and the core's layout of it.
     private struct Paragraph {
         var displayList: CoreDisplayList
 
+        /// The index of the entry in ``paragraphs`` that first holds ``displayList``.
+        ///
+        /// It is the entry's own index, apart from the entry that holds only the empty line after
+        /// the separator at the end of the text.
+        var source: Int
+
         /// The UTF-16 offset of the paragraph's first character in ``text``.
         var start: Int
+
+        /// The length of the paragraph's text in UTF-16 code units, with its separator.
+        var length: Int
 
         /// The distance in points from the top of the block to the top of the paragraph's first
         /// line box, before the lines of earlier paragraphs grow to keep their ink apart.
@@ -89,6 +167,32 @@ package final class CoreBlockLayout {
         var paragraph: Int
         var group: Int
         var line: Int
+    }
+
+    /// Where a line of the block lies in the core's layout of its paragraph.
+    private struct LinePlacement {
+        /// The index in ``paragraphs`` of the paragraph whose display list holds the line, which
+        /// is that paragraph's ``Paragraph/source``.
+        var paragraph: Int
+
+        /// The top of the line's box in the coordinates of its paragraph's display list.
+        var coreTop: CGFloat
+
+        /// The distance in points that the line's glyphs and ink lie below where its paragraph's
+        /// display list puts them.
+        var glyphOffset: CGFloat
+
+        /// The top of the line's ink in the block's coordinates, or `nil` if it has no ink.
+        var inkTop: CGFloat?
+
+        /// The bottom of the line's ink in the block's coordinates, or `nil` if it has no ink.
+        var inkBottom: CGFloat?
+
+        /// Whether the line's paragraph runs right to left.
+        var isRightToLeft: Bool
+
+        /// The UTF-16 offset in ``text`` of the line's first character.
+        var start: Int
     }
 
     /// The characters whose words only a dictionary finds, which the core cannot break lines
@@ -162,6 +266,7 @@ package final class CoreBlockLayout {
         }
         measure()
         leadingSpacing = blockText.leadingSpacing + (paragraphs.isEmpty ? 0 : firstLineSpacing)
+        prepareDrawing(of: blockText)
     }
 
     private var firstLineSpacing: CGFloat = 0
@@ -317,7 +422,9 @@ package final class CoreBlockLayout {
             paragraphs.append(
                 Paragraph(
                     displayList: displayList,
+                    source: index,
                     start: start,
+                    length: range.length,
                     top: top,
                     spacingInFirstLine: spacingInFirstLine
                 )
@@ -343,7 +450,9 @@ package final class CoreBlockLayout {
                             paragraphs.append(
                                 Paragraph(
                                     displayList: displayList,
+                                    source: index,
                                     start: start,
+                                    length: range.length,
                                     top: top + paragraphStyle.paragraphSpacing
                                         + paragraphStyle.paragraphSpacingBefore,
                                     spacingInFirstLine: 0
@@ -430,9 +539,11 @@ package final class CoreBlockLayout {
             var inkTop = CGFloat.infinity
             var inkBottom = -CGFloat.infinity
             var first: LineGroup.Line?
+            var textStart = Int.max
             for part in parts {
                 let line = line(of: part)
                 first = first ?? line
+                textStart = min(textStart, line.textRange.lowerBound)
                 left = min(left, CGFloat(line.left))
                 right = max(right, CGFloat(line.right))
                 if line.inkBottom > line.inkTop {
@@ -463,6 +574,19 @@ package final class CoreBlockLayout {
                         height: CGFloat(first.height) + raise + spacing
                     ),
                     offset + CGFloat(first.baseline) + raise
+                )
+            )
+            let paragraph = paragraphs[currentParagraph]
+            let hasInk = inkBottom > inkTop
+            placements.append(
+                LinePlacement(
+                    paragraph: paragraph.source,
+                    coreTop: CGFloat(first.top),
+                    glyphOffset: offset + raise,
+                    inkTop: hasInk ? inkTop + raise : nil,
+                    inkBottom: hasInk ? inkBottom + raise : nil,
+                    isRightToLeft: first.writingDirection == .rightToLeft,
+                    start: paragraph.start + textStart
                 )
             )
             lowestInk = max(lowestInk, inkBottom + raise)
@@ -502,9 +626,7 @@ package final class CoreBlockLayout {
     /// The line groups of a line split over several hold its parts in visual order, so the part
     /// that starts the text can come after the others.
     private func start(ofLine index: Int) -> Int {
-        let parts = lineParts[index]
-        let start = parts.reduce(Int.max) { min($0, line(of: $1).textRange.lowerBound) }
-        return paragraphs[parts[0].paragraph].start + start
+        placements[index].start
     }
 
     /// Returns the UTF-16 range of ``text`` on the lines that overlap a band of heights.
@@ -523,5 +645,947 @@ package final class CoreBlockLayout {
     /// last line.
     private func start(ofLineOrEnd index: Int) -> Int {
         index < lineParts.count ? start(ofLine: index) : textLength
+    }
+
+    /// Reads what the layout draws from the block's text and places it on the lines.
+    ///
+    /// The core lays out every run of a paragraph in one text style, so the colors, the
+    /// backgrounds and the links come from the block's text and the core's geometry.
+    private func prepareDrawing(of blockText: BlockText) {
+        let string = blockText.string
+        let characters = string.string as NSString
+        let fullRange = NSRange(location: 0, length: string.length)
+        string.enumerateAttribute(.foregroundColor, in: fullRange) { value, range, _ in
+            textColors.append((NSMaxRange(range), value as? UIColor ?? .black))
+        }
+        string.enumerateAttribute(.font, in: fullRange) { value, range, _ in
+            textFonts.append((NSMaxRange(range), value as? UIFont ?? style.body.font))
+        }
+        var backgrounds: [(range: Range<Int>, color: UIColor)] = []
+        string.enumerateAttribute(.backgroundColor, in: fullRange) { value, range, _ in
+            if let color = value as? UIColor, range.length > 0 {
+                backgrounds.append((range.location..<NSMaxRange(range), color))
+            }
+        }
+        hasUndrawnDecorations =
+            !blockText.taskBoxes.isEmpty || Self.hasLineStyle(.strikethroughStyle, in: string)
+            || Self.hasLineStyle(.underlineStyle, in: string)
+        for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
+            for group in paragraph.displayList.lineGroups {
+                for runIndex in 0..<group.runCount {
+                    let instance = group.run(at: runIndex).fontInstance
+                    if instanceFonts[instance] == nil, let font = fonts.font(at: instance) {
+                        instanceFonts[instance] = font as UIFont
+                    }
+                }
+            }
+        }
+        lineBackgrounds = placeBackgrounds(backgrounds, characters: characters)
+        placeQuoteRules(blockText.quotes)
+        links = findLinks(in: string, characters: characters)
+        contentWidth = width
+        if !wrapsLines {
+            let trailing = style.padding(kind: .code, headingLevel: nil).right
+            let limit = BlockLayout.maximumUnwrappedWidth - trailing
+            let widestLine =
+                lines.indices.map {
+                    max(lines[$0].bounds.maxX, min(fullExtent(ofLine: $0), limit))
+                }.max() ?? 0
+            if widestLine + trailing > width {
+                contentWidth = (widestLine + trailing).rounded(.up)
+            }
+        }
+        retainedBytes = estimateRetainedBytes()
+    }
+
+    /// Returns how far right a line reaches in points from the left of the block, with the
+    /// whitespace at its end that its bounds leave out.
+    private func fullExtent(ofLine index: Int) -> CGFloat {
+        var extent = lines[index].bounds.maxX
+        for part in lineParts[index] {
+            let group = paragraphs[part.paragraph].displayList.lineGroups[part.group]
+            for runIndex in group.line(at: part.line).runIndices {
+                let run = group.run(at: runIndex)
+                extent = max(extent, CGFloat(run.x + run.advance))
+            }
+        }
+        return extent
+    }
+
+    /// Returns whether some of a text has a line style other than none for a key, such as a
+    /// strikethrough.
+    private static func hasLineStyle(
+        _ key: NSAttributedString.Key,
+        in string: NSAttributedString
+    ) -> Bool {
+        var found = false
+        string.enumerateAttribute(key, in: NSRange(location: 0, length: string.length)) {
+            value,
+            _,
+            stop in
+            if (value as? Int ?? 0) != 0 {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// Returns about how many bytes of memory the layout keeps.
+    private func estimateRetainedBytes() -> Int {
+        var bytes = 600 + 25 * textLength + 280 * lines.count
+        for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
+            bytes += 1_360 + 90 * paragraph.displayList.lineGroups.reduce(0) { $0 + $1.runCount }
+        }
+        return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
+    }
+
+    /// Returns the color of the character at a UTF-16 offset of ``text``.
+    private func color(at offset: Int) -> UIColor {
+        let index = textColors.partitioningIndex { $0.end > offset }
+        return index < textColors.count ? textColors[index].color : textColors.last?.color ?? .black
+    }
+
+    /// Returns the index of the line that holds a UTF-16 offset of ``text``.
+    private func line(containing offset: Int) -> Int? {
+        guard offset >= 0, !placements.isEmpty else {
+            return nil
+        }
+        let next = placements.partitioningIndex { $0.start > offset }
+        return next > 0 ? next - 1 : nil
+    }
+
+    /// Returns the index of the line that a height in a paragraph's display list falls on.
+    ///
+    /// - Parameters:
+    ///   - paragraph: The index in ``paragraphs`` of the paragraph that holds the display list.
+    ///   - y: A distance in points from the top of the display list.
+    /// - Returns: The last of the paragraph's lines whose box starts at or above `y`, its first
+    ///   line when `y` lies above them all, or `nil` when no line of the block comes from it.
+    private func lineIndex(paragraph: Int, coreY y: CGFloat) -> Int? {
+        let first = placements.partitioningIndex { $0.paragraph >= paragraph }
+        let end = placements.partitioningIndex { $0.paragraph > paragraph }
+        guard first < end else {
+            return nil
+        }
+        var low = first + 1
+        var high = end
+        while low < high {
+            let middle = (low + high) / 2
+            if placements[middle].coreTop <= y {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        return low - 1
+    }
+
+    /// Returns the index of the line at a height, or of the nearest line when no line holds it.
+    private func lineIndex(around y: CGFloat) -> Int? {
+        guard !lines.isEmpty else {
+            return nil
+        }
+        return min(lines.partitioningIndex { $0.bounds.maxY > y }, lines.count - 1)
+    }
+
+    /// Returns the indices of the lines that overlap a band of heights from the top of the block.
+    private func lineIndices(in heights: Range<CGFloat>) -> Range<Int> {
+        let first = lineReach.partitioningIndex { $0 > heights.lowerBound }
+        let end = lines.partitioningIndex { $0.bounds.minY >= heights.upperBound }
+        return first..<max(first, end)
+    }
+
+    /// Returns the band of a line in the coordinates of its paragraph's display list, as wide as
+    /// any line can reach.
+    private func coreBand(ofLine index: Int) -> CGRect {
+        let top = placements[index].coreTop
+        let line = line(of: lineParts[index][0])
+        let reach: CGFloat = 1_000_000
+        return CGRect(
+            x: -reach,
+            y: top,
+            width: 2 * reach,
+            height: max(0, CGFloat(line.top) + CGFloat(line.height) - top)
+        )
+    }
+
+    /// Returns the rectangles that the core gives for a range of text on one line, in the
+    /// coordinates of its paragraph's display list.
+    ///
+    /// Each rectangle covers grapheme clusters of the range that lie side by side and run in one
+    /// direction. A line break at the end of the range is left out, so that no rectangle runs on
+    /// to the end of the line.
+    private func coreRects(
+        of range: Range<Int>,
+        onLine index: Int,
+        characters: NSString
+    ) -> [CGRect] {
+        var range = range
+        while !range.isEmpty, Self.endsLine(characters.character(at: range.upperBound - 1)) {
+            range = range.lowerBound..<(range.upperBound - 1)
+        }
+        let placement = placements[index]
+        let paragraph = paragraphs[placement.paragraph]
+        guard !range.isEmpty,
+            let parts = try? paragraph.displayList.selectionRects(
+                for: (range.lowerBound - paragraph.start)..<(range.upperBound - paragraph.start),
+                in: coreBand(ofLine: index)
+            )
+        else {
+            return []
+        }
+        return parts.map(\.rect).filter {
+            lineIndex(paragraph: placement.paragraph, coreY: $0.midY) == index
+        }
+    }
+
+    /// Returns the indices of the lines that a range of ``text`` reaches.
+    private func lineIndices(holding range: Range<Int>) -> ClosedRange<Int>? {
+        guard !range.isEmpty, let first = line(containing: range.lowerBound),
+            let last = line(containing: range.upperBound - 1)
+        else {
+            return nil
+        }
+        return first...max(first, last)
+    }
+
+    /// Returns the part of a range of ``text`` that lies on a line.
+    private func range(_ range: Range<Int>, onLine index: Int) -> Range<Int> {
+        range.clamped(to: placements[index].start..<start(ofLineOrEnd: index + 1))
+    }
+
+    /// Places the backgrounds of the text on the lines.
+    ///
+    /// A background spans the grapheme clusters that it covers on a line, and reaches from the
+    /// ascent of the tallest font on the line above the baseline to the descent of the deepest one
+    /// below it, as TextKit draws it. The fonts are those that draw the line's glyphs, because
+    /// TextKit counts the font that a character falls back to rather than the one that the text
+    /// gives it. A line break's font does not count, and the font that the text gives a character
+    /// that draws nothing, such as a right-to-left mark, does.
+    private func placeBackgrounds(
+        _ backgrounds: [(range: Range<Int>, color: UIColor)],
+        characters: NSString
+    ) -> [[TextRectangle]] {
+        guard !backgrounds.isEmpty else {
+            return []
+        }
+        var placed = Array(repeating: [TextRectangle](), count: lines.count)
+        var metrics: [Int: (ascent: CGFloat, descent: CGFloat)] = [:]
+        for background in backgrounds {
+            guard let indices = lineIndices(holding: background.range) else {
+                continue
+            }
+            for index in indices {
+                let rects = coreRects(
+                    of: range(background.range, onLine: index),
+                    onLine: index,
+                    characters: characters
+                )
+                guard !rects.isEmpty else {
+                    continue
+                }
+                let (ascent, descent) =
+                    metrics[index] ?? ascentAndDescent(ofLine: index, characters: characters)
+                metrics[index] = (ascent, descent)
+                let baseline = lines[index].baseline
+                for rect in rects {
+                    placed[index].append(
+                        TextRectangle(
+                            kind: .background,
+                            frame: CGRect(
+                                x: rect.minX,
+                                y: baseline - ascent,
+                                width: rect.width,
+                                height: ascent + descent
+                            ),
+                            color: background.color
+                        )
+                    )
+                }
+            }
+        }
+        return placed
+    }
+
+    /// Returns the ascent of the tallest font and the descent of the deepest one on a line, as
+    /// TextKit sizes a background.
+    ///
+    /// The fonts are those of the core's runs on the line, apart from runs of line breaks, and
+    /// those that the text gives grapheme clusters of default-ignorable characters alone, such as
+    /// a right-to-left mark.
+    private func ascentAndDescent(
+        ofLine index: Int,
+        characters: NSString
+    ) -> (CGFloat, CGFloat) {
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        func add(_ font: UIFont) {
+            ascent = max(ascent, CTFontGetAscent(font as CTFont))
+            descent = max(descent, CTFontGetDescent(font as CTFont))
+        }
+        let lineRange = range(0..<textLength, onLine: index)
+        let holdsOnlyLineBreaks = { (range: Range<Int>) in
+            range.allSatisfy { Self.endsLine(characters.character(at: $0)) }
+        }
+        for part in lineParts[index] {
+            let paragraph = paragraphs[part.paragraph]
+            let group = paragraph.displayList.lineGroups[part.group]
+            for runIndex in group.line(at: part.line).runIndices {
+                let run = group.run(at: runIndex)
+                let runStart = paragraph.start + run.textRange.lowerBound
+                let runEnd = paragraph.start + run.textRange.upperBound
+                let runRange = runStart..<runEnd
+                if !holdsOnlyLineBreaks(runRange.clamped(to: 0..<textLength)),
+                    let font = instanceFonts[run.fontInstance]
+                {
+                    add(font)
+                }
+            }
+        }
+        let lineText = characters.substring(
+            with: NSRange(location: lineRange.lowerBound, length: lineRange.count)
+        )
+        var offset = lineRange.lowerBound
+        for cluster in lineText {
+            if cluster.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) {
+                add(font(at: offset))
+            }
+            offset += cluster.utf16.count
+        }
+        return (ascent, descent)
+    }
+
+    /// Returns the font that the block's text gives the character at a UTF-16 offset of ``text``.
+    private func font(at offset: Int) -> UIFont {
+        let index = textFonts.partitioningIndex { $0.end > offset }
+        return index < textFonts.count
+            ? textFonts[index].font : textFonts.last?.font ?? style.body.font
+    }
+
+    /// Places the rule beside each quote, from the top of its first line to the bottom of its
+    /// last, as ``BlockLayout`` places it.
+    ///
+    /// A quote whose lines change direction gets a rule for each stretch of lines in one
+    /// direction, on the side where those lines start.
+    private func placeQuoteRules(_ quotes: [QuoteSpan]) {
+        for quote in quotes {
+            guard
+                let indices = lineIndices(
+                    holding: quote.range.location..<NSMaxRange(quote.range)
+                )
+            else {
+                continue
+            }
+            if quoteRulesByLine.isEmpty {
+                quoteRulesByLine = Array(repeating: [], count: lines.count)
+            }
+            var start = indices.lowerBound
+            for end in indices {
+                let isRightToLeft = placements[start].isRightToLeft
+                guard
+                    end == indices.upperBound
+                        || placements[end + 1].isRightToLeft != isRightToLeft
+                else {
+                    continue
+                }
+                let top = lines[start].bounds.minY
+                let rule = CGRect(
+                    x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
+                    y: top,
+                    width: style.quoteRuleWidth,
+                    height: lines[end].bounds.maxY - top
+                )
+                for index in start...end {
+                    quoteRulesByLine[index].append(quoteRules.count)
+                }
+                quoteRules.append(rule)
+                start = end + 1
+            }
+        }
+    }
+
+    /// Finds each link's text on the lines.
+    private func findLinks(in string: NSAttributedString, characters: NSString) -> [LinkArea] {
+        var links: [LinkArea] = []
+        string.enumerateAttribute(
+            .markdownLinkDestination,
+            in: NSRange(location: 0, length: string.length)
+        ) { value, range, _ in
+            let linkRange = range.location..<NSMaxRange(range)
+            guard let destination = value as? String, let indices = lineIndices(holding: linkRange)
+            else {
+                return
+            }
+            var frames: [CGRect] = []
+            for index in indices {
+                let line = lines[index].bounds
+                for rect in coreRects(
+                    of: self.range(linkRange, onLine: index),
+                    onLine: index,
+                    characters: characters
+                ) {
+                    frames.append(
+                        CGRect(x: rect.minX, y: line.minY, width: rect.width, height: line.height)
+                    )
+                }
+            }
+            links.append(
+                LinkArea(
+                    destination: destination,
+                    text: string.attributedSubstring(from: range).string,
+                    frames: frames
+                )
+            )
+        }
+        return links
+    }
+
+    /// Returns whether a run of the core draws an outline glyph from a font with color glyphs.
+    private func drawsOutlineFromColorFont() -> Bool {
+        for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
+            for group in paragraph.displayList.lineGroups {
+                for runIndex in 0..<group.runCount {
+                    let run = group.run(at: runIndex)
+                    guard !run.hasColorGlyphs, let font = instanceFonts[run.fontInstance],
+                        CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+                    else {
+                        continue
+                    }
+                    let drawsOutline = run.glyphIndices.contains { glyphIndex in
+                        let glyph = group.glyph(at: glyphIndex).id
+                        return glyph != 0xFFFF
+                            && CTFontCreatePathForGlyph(font, glyph, nil).map { !$0.isEmpty }
+                                ?? false
+                    }
+                    if drawsOutline {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private func measureHorizontalInk() -> ClosedRange<CGFloat>? {
+        var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
+        for index in lines.indices {
+            ink.add(glyphRuns(lines: index..<(index + 1)))
+        }
+        for background in lineBackgrounds.joined() {
+            ink.add(background.frame.minX...background.frame.maxX)
+        }
+        for rule in quoteRules {
+            ink.add(rule.minX...rule.maxX)
+        }
+        return ink.drawnExtent
+    }
+
+    private func measureDrawingBounds() -> CGRect {
+        let ink = horizontalInkExtent
+        let minX = min(0, ink?.lowerBound ?? 0)
+        let maxX = max(contentWidth, ink?.upperBound ?? 0)
+        let minY = min(0, top(ofLines: lines.indices).rounded(.down))
+        let maxY = max(height, bottom(ofLines: lines.indices).rounded(.up))
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    /// Returns where the boxes of a run of lines start, in points from the top of the block.
+    private func boxTop(ofLines range: Range<Int>) -> CGFloat {
+        range.lowerBound <= 0 || range.lowerBound >= lines.count
+            ? 0 : lines[range.lowerBound].bounds.minY
+    }
+
+    /// Returns where the boxes of a run of lines end, in points from the top of the block.
+    private func boxBottom(ofLines range: Range<Int>) -> CGFloat {
+        range.upperBound < lines.count && range.upperBound > 0
+            ? lines[range.upperBound].bounds.minY : height
+    }
+
+    /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
+    /// of the block.
+    ///
+    /// It is the top of the run's boxes, or a whole point at or above the top of a background
+    /// where that lies higher. It is also no lower than a whole point at least 2 points above the
+    /// top of the run's ink, because antialiasing moves the drawn pixels past the ink.
+    package func top(ofLines range: Range<Int>) -> CGFloat {
+        var top = boxTop(ofLines: range)
+        for index in range.clamped(to: placements.indices) {
+            if let ink = placements[index].inkTop {
+                top = min(top, (ink - 2).rounded(.down))
+            }
+            for background in index < lineBackgrounds.count ? lineBackgrounds[index] : [] {
+                top = min(top, background.frame.minY.rounded(.down))
+            }
+        }
+        return top
+    }
+
+    /// Returns where ``draw(lines:in:for:)`` stops drawing a run of lines, in points from the top
+    /// of the block.
+    ///
+    /// It is the bottom of the run's boxes, or a whole point at or below the bottom of a
+    /// background or of a quote rule that ends in the run where that lies lower. It is also no
+    /// higher than a whole point at least 2 points below the bottom of the run's ink, because
+    /// antialiasing moves the drawn pixels past the ink.
+    package func bottom(ofLines range: Range<Int>) -> CGFloat {
+        var bottom = boxBottom(ofLines: range)
+        if let last = range.clamped(to: quoteRulesByLine.indices).last {
+            let next = last + 1 < quoteRulesByLine.count ? quoteRulesByLine[last + 1] : []
+            for rule in quoteRulesByLine[last] where !next.contains(rule) {
+                bottom = max(bottom, quoteRules[rule].maxY.rounded(.up))
+            }
+        }
+        for index in range.clamped(to: placements.indices) {
+            if let ink = placements[index].inkBottom {
+                bottom = max(bottom, (ink + 2).rounded(.up))
+            }
+            for background in index < lineBackgrounds.count ? lineBackgrounds[index] : [] {
+                bottom = max(bottom, background.frame.maxY.rounded(.up))
+            }
+        }
+        return bottom
+    }
+
+    /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
+    ///
+    /// A run of the core splits where the color of its text changes. A glyph takes the color of
+    /// the first character of its cluster.
+    ///
+    /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no glyphs.
+    /// - Returns: The runs in the order of the lines and of the core's runs on each line, with
+    ///   origins in the block's coordinates.
+    package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
+        var runs: [GlyphRun] = []
+        for index in range.clamped(to: lineParts.indices) {
+            let placement = placements[index]
+            var lineOrigin: CGPoint?
+            for part in lineParts[index] {
+                let paragraph = paragraphs[part.paragraph]
+                let group = paragraph.displayList.lineGroups[part.group]
+                let line = group.line(at: part.line)
+                let baseline = placement.glyphOffset + CGFloat(line.baseline)
+                for runIndex in line.runIndices {
+                    let run = group.run(at: runIndex)
+                    guard let font = instanceFonts[run.fontInstance], !run.glyphIndices.isEmpty
+                    else {
+                        continue
+                    }
+                    let origin = lineOrigin ?? CGPoint(x: CGFloat(run.x), y: baseline)
+                    lineOrigin = origin
+                    let textStart = paragraph.start + run.textRange.lowerBound
+                    var glyphRun: GlyphRun?
+                    for (order, glyphIndex) in run.glyphIndices.enumerated() {
+                        let glyph = group.glyph(at: glyphIndex)
+                        guard glyph.id != 0xFFFF else {
+                            continue
+                        }
+                        let down =
+                            run.verticalOffsetIndices.isEmpty
+                            ? 0
+                            : CGFloat(
+                                group.verticalOffset(
+                                    at: run.verticalOffsetIndices.lowerBound + order
+                                )
+                            )
+                        let color = color(at: textStart + Int(glyph.cluster))
+                        if let current = glyphRun, current.color != color {
+                            runs.append(current)
+                            glyphRun = nil
+                        }
+                        if glyphRun == nil {
+                            glyphRun = GlyphRun(
+                                font: font,
+                                glyphs: [],
+                                positions: [],
+                                lineOrigin: origin,
+                                color: color
+                            )
+                        }
+                        glyphRun?.glyphs.append(glyph.id)
+                        glyphRun?.positions.append(
+                            CGPoint(x: CGFloat(run.x + glyph.x), y: baseline + down)
+                        )
+                    }
+                    if let glyphRun {
+                        runs.append(glyphRun)
+                    }
+                }
+            }
+        }
+        return runs
+    }
+
+    /// Returns the backgrounds of the text on some of the block's lines and the quote rules beside
+    /// them.
+    ///
+    /// A rule spans the lines of its quote, also outside `range`.
+    ///
+    /// - Parameters:
+    ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
+    ///   - scale: The pixels per point of the display that the rectangles draw on, which these
+    ///     rectangles do not depend on.
+    /// - Returns: For each line in order, its backgrounds. Then the rules. All are in the block's
+    ///   coordinates.
+    package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
+        var rectangles = Array(
+            range.clamped(to: lineBackgrounds.indices).map {
+                lineBackgrounds[$0]
+            }.joined()
+        )
+        var rules: Set<Int> = []
+        for line in range.clamped(to: quoteRulesByLine.indices) {
+            rules.formUnion(quoteRulesByLine[line])
+        }
+        for index in rules.sorted() {
+            rectangles.append(
+                TextRectangle(kind: .rule, frame: quoteRules[index], color: style.quoteRuleColor)
+            )
+        }
+        return rectangles
+    }
+
+    /// Draws some of the block's lines with Core Graphics, with the parts of quote rules beside
+    /// them.
+    ///
+    /// The lines draw their glyph runs and backgrounds, also where their ink reaches past their
+    /// boxes. Where a quote rule goes on past `range`, it draws only beside the boxes of the lines
+    /// in `range`, so the rules of consecutive runs of lines meet without overlapping pixels. At
+    /// its own ends it draws whole, even where a line's box reaches below the top of the next.
+    ///
+    /// - Parameters:
+    ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.
+    ///   - context: The context to draw into, with its y axis pointing down.
+    ///   - traits: The traits that dynamic colors resolve with.
+    package func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
+    {
+        let range = range.clamped(to: lines.indices)
+        guard !range.isEmpty else {
+            return
+        }
+        let top = Self.pixelAligned(boxTop(ofLines: range), in: context)
+        let bottom = Self.pixelAligned(boxBottom(ofLines: range), in: context)
+        var rectangles = Array(
+            range.clamped(to: lineBackgrounds.indices).map {
+                lineBackgrounds[$0]
+            }.joined()
+        )
+        var rules: Set<Int> = []
+        for line in range.clamped(to: quoteRulesByLine.indices) {
+            rules.formUnion(quoteRulesByLine[line])
+        }
+        for index in rules.sorted() {
+            let rule = quoteRules[index]
+            let continuesAbove =
+                range.lowerBound > 0 && quoteRulesByLine[range.lowerBound - 1].contains(index)
+            let continuesBelow =
+                range.upperBound < quoteRulesByLine.count
+                && quoteRulesByLine[range.upperBound].contains(index)
+            let visibleTop = continuesAbove ? max(rule.minY, top) : rule.minY
+            let visibleBottom = continuesBelow ? min(rule.maxY, bottom) : rule.maxY
+            let visible = CGRect(
+                x: rule.minX,
+                y: visibleTop,
+                width: rule.width,
+                height: max(0, visibleBottom - visibleTop)
+            )
+            if !visible.isEmpty {
+                rectangles.append(
+                    TextRectangle(kind: .rule, frame: visible, color: style.quoteRuleColor)
+                )
+            }
+        }
+        let runs = glyphRuns(lines: range)
+        traits.performAsCurrent {
+            GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
+        }
+    }
+
+    /// Returns a y coordinate moved to the nearest pixel boundary of a context.
+    private static func pixelAligned(_ y: CGFloat, in context: CGContext) -> CGFloat {
+        let device = context.convertToDeviceSpace(CGPoint(x: 0, y: y))
+        return context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
+    }
+
+    /// Returns the paragraph that holds the caret positions of a UTF-16 offset of ``text``, with
+    /// the offset in the paragraph's text.
+    ///
+    /// The offset after a paragraph's separator belongs to the next paragraph, and the end of the
+    /// text to the last paragraph.
+    private func paragraphPosition(of offset: Int) -> (paragraph: Int, offset: Int)? {
+        guard let last = paragraphs.last?.source else {
+            return nil
+        }
+        let next = paragraphs.partitioningIndex { $0.start > offset }
+        let index = offset >= textLength ? last : max(0, next - 1)
+        let source = paragraphs[index].source
+        return (source, min(offset, textLength) - paragraphs[source].start)
+    }
+
+    /// Returns the UTF-16 offset in ``text`` of the caret position nearest to a point.
+    ///
+    /// The point's height picks the line whose box holds it, or the nearest line. The core then
+    /// finds the caret on that line nearest the point's x, at a height that lies above the next
+    /// line of the paragraph where the boxes of the two lines overlap.
+    ///
+    /// - Parameter point: A point in the block's coordinates.
+    /// - Returns: An offset from 0 to ``textLength``.
+    package func offset(closestTo point: CGPoint) -> Int {
+        guard let first = lines.first, let last = lines.last else {
+            return 0
+        }
+        let y = min(max(point.y, first.bounds.minY), last.bounds.maxY - 0.5)
+        guard let index = lineIndex(around: y) else {
+            return 0
+        }
+        let placement = placements[index]
+        let paragraph = paragraphs[placement.paragraph]
+        let line = line(of: lineParts[index][0])
+        var coreBottom = CGFloat(line.top) + CGFloat(line.height)
+        if index + 1 < placements.count, placements[index + 1].paragraph == placement.paragraph {
+            coreBottom = min(coreBottom, placements[index + 1].coreTop)
+        }
+        let coreY = (placement.coreTop + max(placement.coreTop, coreBottom)) / 2
+        guard
+            let position = try? paragraph.displayList.closestPosition(
+                to: CGPoint(x: point.x, y: coreY)
+            )
+        else {
+            return point.y < first.bounds.minY ? 0 : textLength
+        }
+        return min(max(0, paragraph.start + position.offset), textLength)
+    }
+
+    /// Returns the caret at a UTF-16 offset of ``text``, as tall as the line that holds it.
+    ///
+    /// The offset's caret comes from the core, at the start edge of the text after the offset, on
+    /// the last line that starts at or before the offset.
+    ///
+    /// - Parameter offset: An offset from 0 to ``textLength``.
+    /// - Returns: A rectangle 2 points wide in the block's coordinates.
+    package func caretRect(at offset: Int) -> CGRect {
+        guard let position = paragraphPosition(of: max(0, offset)),
+            let caret = try? paragraphs[position.paragraph].displayList.caretRect(
+                for: CoreDisplayList.TextPosition(offset: position.offset)
+            ),
+            let index = line(containing: min(max(0, offset), textLength))
+        else {
+            let line = lines.last?.bounds ?? .zero
+            return CGRect(x: line.maxX, y: line.minY, width: 2, height: line.height)
+        }
+        let line = lines[index].bounds
+        return CGRect(x: caret.minX, y: line.minY, width: 2, height: line.height)
+    }
+
+    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines that
+    /// overlap a band of heights.
+    ///
+    /// The work grows with the lines in the band, not with the range. Each rectangle is one that
+    /// ``selectionRects(in:)`` returns for the whole range, in the same order.
+    ///
+    /// - Parameters:
+    ///   - range: UTF-16 offsets of ``text``.
+    ///   - heights: Distances in points from the top of the block.
+    /// - Returns: The rectangles in the block's coordinates, with whether their paragraphs run
+    ///   right to left.
+    package func selectionRects(
+        in range: Range<Int>,
+        onLinesIn heights: Range<CGFloat>
+    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
+        selectionRects(in: range, onLines: lineIndices(in: heights))
+    }
+
+    /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as their
+    /// lines.
+    ///
+    /// A selection that holds a paragraph's separator runs on to the end of the paragraph's last
+    /// line. A rectangle that runs to the end of a line stops at ``contentWidth``.
+    ///
+    /// The rectangles come line by line from the top. On a line they come from left to right,
+    /// apart from the rectangles that hold the start and the end of the range. The first
+    /// rectangle holds the start and the last one holds the end, so that the selection's handles
+    /// sit at its ends where text of both directions shares a line.
+    ///
+    /// - Parameter range: UTF-16 offsets of ``text``.
+    /// - Returns: One rectangle for each part of a line that the range covers, in the block's
+    ///   coordinates, with whether its paragraph runs right to left.
+    package func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)] {
+        selectionRects(in: range, onLines: lines.indices)
+    }
+
+    /// Returns the rectangles that a selection of a range of ``text`` covers on some of the lines.
+    private func selectionRects(
+        in range: Range<Int>,
+        onLines kept: Range<Int>
+    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
+        let range = range.clamped(to: 0..<textLength)
+        let kept = kept.clamped(to: placements.indices)
+        guard !range.isEmpty, !kept.isEmpty else {
+            return []
+        }
+        var rects: [(rect: CGRect, isRightToLeft: Bool)] = []
+        let firstShown = placements[kept.lowerBound].paragraph
+        let lastShown = placements[kept.upperBound - 1].paragraph
+        var index = max(
+            firstShown,
+            paragraphs[max(0, paragraphs.partitioningIndex { $0.start > range.lowerBound } - 1)]
+                .source
+        )
+        while index <= lastShown, paragraphs[index].start < range.upperBound {
+            let paragraph = paragraphs[index]
+            index += 1
+            guard paragraph.source == index - 1 else {
+                continue
+            }
+            let localStart = max(range.lowerBound, paragraph.start) - paragraph.start
+            let localEnd =
+                min(range.upperBound, paragraph.start + paragraph.length) - paragraph.start
+            let local = localStart..<max(localStart, localEnd)
+            let first = placements.partitioningIndex { $0.paragraph >= paragraph.source }
+            let end = placements.partitioningIndex { $0.paragraph > paragraph.source }
+            let shown = (first..<end).clamped(to: kept)
+            guard !local.isEmpty, !shown.isEmpty else {
+                continue
+            }
+            let visible = coreBand(ofLine: shown.lowerBound).union(
+                coreBand(ofLine: shown.upperBound - 1)
+            )
+            guard
+                var parts = try? paragraph.displayList.selectionRects(for: local, in: visible)
+            else {
+                continue
+            }
+            if range.lowerBound < paragraph.start, shown.lowerBound == first {
+                coverIndent(beforeLine: first, in: &parts)
+            }
+            if range.lowerBound >= paragraph.start,
+                let start = parts.firstIndex(where: \.containsStart)
+            {
+                parts.insert(parts.remove(at: start), at: 0)
+            }
+            if range.upperBound <= paragraph.start + paragraph.length,
+                let end = parts.lastIndex(where: \.containsEnd)
+            {
+                parts.append(parts.remove(at: end))
+            }
+            for part in parts {
+                guard
+                    let line = lineIndex(paragraph: paragraph.source, coreY: part.rect.midY),
+                    shown.contains(line)
+                else {
+                    continue
+                }
+                let bounds = lines[line].bounds
+                let width = max(0, min(part.rect.maxX, contentWidth) - part.rect.minX)
+                rects.append(
+                    (
+                        CGRect(
+                            x: part.rect.minX,
+                            y: bounds.minY,
+                            width: width,
+                            height: bounds.height
+                        ),
+                        placements[line].isRightToLeft
+                    )
+                )
+            }
+        }
+        return rects
+    }
+
+    /// Runs the selection of a paragraph's first line over the indent before the line, from the
+    /// line's start to the edge of the width, for a selection that started in an earlier paragraph.
+    ///
+    /// The core covers that indent before each later line of a paragraph, but it lays out each
+    /// paragraph on its own and cannot tell that the selection started before the paragraph.
+    /// TextKit 2 covers it before the first line too. As in the core, the rectangle at the line's
+    /// start grows when its text runs in the paragraph's direction, and a rectangle of its own
+    /// covers the indent otherwise.
+    ///
+    /// - Parameters:
+    ///   - index: The index in ``lines`` of the paragraph's first line.
+    ///   - parts: The rectangles of the paragraph's selection from its display list, line by line
+    ///     and from left to right on each line.
+    private func coverIndent(
+        beforeLine index: Int,
+        in parts: inout [CoreDisplayList.SelectionRect]
+    ) {
+        let placement = placements[index]
+        let count = parts.prefix {
+            lineIndex(paragraph: placement.paragraph, coreY: $0.rect.midY) == index
+        }.count
+        guard count > 0 else {
+            return
+        }
+        let coreLines = lineParts[index].map { line(of: $0) }
+        let tolerance: CGFloat = 0.001
+        if placement.isRightToLeft {
+            let start = max(
+                coreLines.map { CGFloat($0.right) }.max() ?? 0,
+                parts[..<count].map(\.rect.maxX).max() ?? 0
+            )
+            guard start < contentWidth else {
+                return
+            }
+            let last = parts[count - 1]
+            if last.writingDirection == .rightToLeft, last.rect.maxX >= start - tolerance {
+                parts[count - 1].rect.size.width = contentWidth - last.rect.minX
+            } else {
+                parts.insert(
+                    CoreDisplayList.SelectionRect(
+                        rect: CGRect(
+                            x: start,
+                            y: last.rect.minY,
+                            width: contentWidth - start,
+                            height: last.rect.height
+                        ),
+                        writingDirection: .rightToLeft,
+                        containsStart: false,
+                        containsEnd: false
+                    ),
+                    at: count
+                )
+            }
+        } else {
+            let start = min(
+                coreLines.map { CGFloat($0.left) }.min() ?? 0,
+                parts[..<count].map(\.rect.minX).min() ?? 0
+            )
+            guard start > 0 else {
+                return
+            }
+            let first = parts[0]
+            if first.writingDirection == .leftToRight, first.rect.minX <= start + tolerance {
+                parts[0].rect = CGRect(
+                    x: 0,
+                    y: first.rect.minY,
+                    width: first.rect.maxX,
+                    height: first.rect.height
+                )
+            } else {
+                parts.insert(
+                    CoreDisplayList.SelectionRect(
+                        rect: CGRect(
+                            x: 0,
+                            y: first.rect.minY,
+                            width: start,
+                            height: first.rect.height
+                        ),
+                        writingDirection: .leftToRight,
+                        containsStart: false,
+                        containsEnd: false
+                    ),
+                    at: 0
+                )
+            }
+        }
+    }
+
+    /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.
+    package func isRightToLeft(at offset: Int) -> Bool {
+        guard let line = line(containing: min(max(0, offset), max(0, textLength - 1))) else {
+            return false
+        }
+        return placements[line].isRightToLeft
     }
 }

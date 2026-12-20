@@ -143,3 +143,41 @@ package protocol UnitLayout: AnyObject {
     /// - Returns: The rectangles in the unit's coordinates.
     func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle]
 }
+
+extension UnitLayout {
+    /// Returns the character of ``text`` that holds a UTF-16 offset.
+    ///
+    /// A character is a grapheme cluster as Swift counts it. An emoji with a skin tone, or a
+    /// letter with a combining accent or a zero-width non-joiner, is one character.
+    ///
+    /// - Parameter offset: A UTF-16 offset smaller than ``textLength``.
+    /// - Returns: The character's range in UTF-16 code units.
+    package func characterRange(containing offset: Int) -> Range<Int> {
+        let index = String.Index(utf16Offset: offset, in: text)
+        let end = text.index(after: index)
+        let start = text.index(before: end)
+        return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
+    }
+
+    /// Splits the lines into runs that each span at most a given height, so that a tall unit can
+    /// draw in tiles.
+    ///
+    /// A run spans from ``top(ofLines:)`` to ``bottom(ofLines:)`` of its lines. A line taller than
+    /// the height gets a run of its own.
+    ///
+    /// - Parameter maximumHeight: The largest height in points of a run.
+    /// - Returns: Ranges of indices in ``lines`` that cover every line in order.
+    package func lineRuns(upTo maximumHeight: CGFloat) -> [Range<Int>] {
+        var runs: [Range<Int>] = []
+        var start = 0
+        for index in lines.indices.dropFirst()
+        where bottom(ofLines: start..<index + 1) - top(ofLines: start..<index + 1) > maximumHeight {
+            runs.append(start..<index)
+            start = index
+        }
+        if start < lines.count {
+            runs.append(start..<lines.count)
+        }
+        return runs
+    }
+}
