@@ -19,14 +19,13 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Font](#the-math-font) | STIX Two Math 2.13 build 171, under the SIL Open Font License, at the size that matches its x-height to the text's. iOS uses the copy that the system ships, and Android and the web bundle it. |
 | [Text engine](#requests-to-the-text-engine) | Eleven numbered requests to the engine and the display list. [TextEngine.md](TextEngine.md#math) accepts all of them, and [DisplayList.md](DisplayList.md) specifies the formula pieces and strokes of requests 5 and 6. |
 | [Drawing](#drawing) | iOS and Android draw a formula from the display list like any other text. The web writes MathML Core with TeX's spacing. |
-| [Accessibility](#accessibility) | VoiceOver reads each formula as an `AXMathExpression`, TalkBack reads a spoken form, and the web exposes MathML. |
+| [Accessibility](#accessibility) | VoiceOver and TalkBack read each formula's spoken form, and the web exposes MathML. |
 | [Selection and copy](#selection-and-copy) | A formula selects as one unit and copies as its TeX source with its delimiters. |
 
 ### Open decisions
 
 | Decision | What settles it | Blocks |
 | --- | --- | --- |
-| Whether VoiceOver reads an `AXMathExpression` on an element of a custom view the way it reads MathML in Safari, and how it reads a binomial | A check with VoiceOver and a braille display on a phone, which [Accessibility](#accessibility) lists | Step 4 |
 | Whether a `\tag` on a row of an alignment typesets, as [Formulas in a paragraph](#formulas-in-a-paragraph) designs it | Replies that hold one, until which such a formula shows its source | No step |
 
 ## What readers see today
@@ -369,7 +368,7 @@ A new crate, `rork-markdown-math`, reads a formula's TeX into TeX's own model, a
 The crate writes three things from a math list.
 
 - MathML Core for the web, with the TeX source in an `annotation`.
-- The tree that iOS turns into an `AXMathExpression`.
+- The tree that iOS can turn into an `AXMathExpression`.
 - The spoken form that TalkBack reads and that iOS puts in an element's label.
 
 It is a crate of its own because the web's WebAssembly build needs it without the layout crate, the parser's append path never calls it, and it can be fuzzed alone. Like the core, it has no dependencies and forbids unsafe code. Parsing is linear in the length of the formula. An open formula is parsed again on each append, which the length limit bounds.
@@ -526,7 +525,9 @@ On the web, the browser would copy the characters of the MathML, so Firefox past
 
 ## Accessibility
 
-On iOS, each formula is an accessibility element of its own, in reading order, and a paragraph that holds inline formulas splits into elements for its runs of text and its formulas. A formula's element conforms to `AXMathExpressionProvider` and returns an `AXMathExpression`, which the Accessibility framework offers from iOS 18.2 on (iPhoneOS 27.3 SDK, read 2026-12-15). Its classes follow MathML, so most of the math list maps onto them directly.
+On iOS, each formula is an accessibility element of its own, in reading order, and a paragraph that holds inline formulas splits into elements for its runs of text and its formulas. A formula's element always takes its label from the math crate's spoken form, in the words that TalkBack uses, and sets `accessibilityLanguage` to `en`, because those words are English. Localizing the spoken form is later work. The element returns no `AXMathExpression` until a check shows that VoiceOver uses one, because the check below found that VoiceOver ignores it.
+
+The Swift package can still build an `AXMathExpression`, which the Accessibility framework offers from iOS 18.2 on (iPhoneOS 27.3 SDK, read 2026-12-15). Its classes follow MathML, so most of the math list maps onto them directly.
 
 | Math list | `AXMathExpression` |
 | --- | --- |
@@ -543,18 +544,19 @@ On iOS, each formula is an accessibility element of its own, in reading order, a
 | An alignment or a matrix | `AXMathExpressionTable`, with its rows and cells |
 | An argument that has not arrived | An empty `AXMathExpressionRow` |
 | An error | `AXMathExpressionText` with the source of the failed token |
+| A formula that its display list lays out as its source | An `AXMathExpressionRow` of one `AXMathExpressionText` with that source |
 
-VoiceOver can then move through the formula's structure, as it does for MathML on the web ([Apple](https://support.apple.com/guide/iphone/use-voiceover-in-apps-iphe4ee74be8/ios), read 2026-12-15). The element's label holds the math crate's spoken form, in the words that TalkBack uses, so a reader who gets no structure still hears the whole formula. The check on a phone covers these cases.
+The core lends the tree and the spoken form through `rmd_formula_accessibility_create`, as arrays of nodes in preorder and of tokens, and the Swift package builds the `AXMathExpression` from them. A formula that its display list lays out as its source reads as that source even when the math crate could read a tree from it, so VoiceOver speaks what the reader sees.
 
-- Speech and braille.
-- Focus while a formula streams.
-- Formulas inside text in another language.
-- Swiping through a sentence with several inline formulas.
-- Moving across the pieces of a wrapped formula.
-- How a square root and a binomial read.
-- Whether VoiceOver speaks both the label and the expression. If it does, the element keeps the expression and drops the label.
+On iOS 27.2, the `expressions` getters of `AXMathExpressionRow` and `AXMathExpressionTable` return an empty array, so the Swift tests check the package's own tree instead (2026-12-20).
 
-If VoiceOver gives no structure to a custom element, the label alone carries the formula.
+VoiceOver moves through the structure of MathML on the web ([Apple](https://support.apple.com/guide/iphone/use-voiceover-in-apps-iphe4ee74be8/ios), read 2026-12-15). A check on an iPhone 17 Pro with iOS 27.0.1 tested whether it does the same for an element of a custom view (2026-12-20). Seven formulas, from a square root and a binomial to a matrix, each sat on an element that adopts `AXMathExpressionProvider`. Each formula came in four forms. One had only an expression, one only the spoken form as its label, and one had both. The fourth had only an expression whose rows were `AXMathExpressionFenced` with empty delimiters, which keeps the empty getters out of the way. VoiceOver focus moved by a layout notification, and the speech was read from VoiceOver's caption panel.
+
+VoiceOver spoke the label word for word, such as "start binomial n choose k end binomial", also on an element that had an expression, and never said "math" first. It said nothing for an element that had only an expression, in either shape. So the label carries every formula. The check did not try the full-screen view of a formula, the rotor or flick navigation, so they may still use an expression.
+
+The rest of the check ran on the same phone with elements that carry only the label (2026-12-20). Focus again moved by notification in place of swipes, and the speech was read from a screen recording of the caption panel. In a sentence, VoiceOver read each run of text and each formula as a stop of its own, in order, such as "The roots", "x subscript 1 baseline" and "and". A formula wrapped across two lines, as one element whose path covers both pieces, read once and whole. Next to Russian text, the formulas read with the same words whether their element named Russian or no language. A formula that VoiceOver had focused read its first label and nothing after it. Changing the label in place, posting a layout notification and replacing the element brought no new speech, even with focus moved to the new element. In a web view, VoiceOver read the MathML of a square root as "square root of x + 1, end of root, Math" and offered the full-screen view, in its own words rather than the spoken form's.
+
+A formula that streams while VoiceOver focuses it posts no announcement, because an announcement interrupts other speech and a formula stays open for seconds. It keeps its first label until focus comes back to it. The check did not try the `updatesFrequently` trait. Braille was not checked, and it does not hold up Step 4.
 
 On Android, TalkBack reads a content description that the platform assembles from the math crate's spoken form. The crate emits it as tokens, such as the start of a fraction, "over" and a superscript, and the Android library turns them into words from its string resources, so another language needs no change to the core. English comes first.
 
@@ -655,7 +657,7 @@ The geometry tests cover these cases.
 - Content made only of rules.
 - Pieces in scrolled views.
 
-The accessibility tests compare each formula's `AXMathExpression` with the expected tree, and the copy tests compare the text of selections across formulas and across documents in a host. The demo app gains a `math` scenario that streams a reply with formulas in quotes, lists and tables, and with prices and shell variables in its prose. The benchmark gains a `stream-math` scenario.
+The accessibility tests compare each formula's label with its expected spoken form, and the copy tests compare the text of selections across formulas and across documents in a host. The demo app gains a `math` scenario that streams a reply with formulas in quotes, lists and tables, and with prices and shell variables in its prose. The benchmark gains a `stream-math` scenario.
 
 ## Steps
 
@@ -668,7 +670,7 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 5. The web, once the web build exists.
 6. Android, once its renderer exists.
 
-Step 4 waits for the VoiceOver check in [Open decisions](#open-decisions), and for a fix of the cold bar that the iPhone missed in [Budgets](#budgets). In that fix, STIX Two Math is created and added to the font state off the main thread as soon as the first formula delimiter of a reply arrives, and no layout waits for it on the main thread. An open formula typesets on the append that brings its delimiter, so the fix also decides what the formula shows until the font is ready. Adding the font and the first layout took 2.5 ms on their own, so the cold bar can still fail after this fix.
+Step 4 waits only for a fix of the cold bar that the iPhone missed in [Budgets](#budgets), which comes with `CoreBlockLayout` in the engine's step 5. In that fix, STIX Two Math is created and added to the font state off the main thread as soon as the first formula delimiter of a reply arrives, and no layout waits for it on the main thread. An open formula typesets on the append that brings its delimiter, so the fix also decides what the formula shows until the font is ready. Adding the font and the first layout took 2.5 ms on their own, so the cold bar can still fail after this fix.
 
 No reader waits for that font today, because the library creates it only once Step 4 draws math, and the benchmark created it on the main thread. If the platform created it lazily, the first layout that needs it would create it. Under [Threading](TextEngine.md#threading), that is usually a layout job. It is the main thread for a paragraph of at most 2,048 UTF-16 code units that crosses the visible area before its job reaches it, as before a reply first appears or when the reader scrolls to it.
 

@@ -723,9 +723,8 @@ struct StripTests {
     func styleChangeShowsEarlierStyleUntilItsStripsAreReady() async throws {
         try await loadStripRenderer()
         var style = TextSize.standard.style
-        style.link.isUnderlined = true
         let hosted = try await HostedSurface(
-            text: "A first paragraph.\n\nA [link](https://example.com) in a second one.",
+            text: "A first paragraph.\n\nA `code span`\u{200B} in a second one.",
             drawsTextWithMetal: true,
             style: style
         )
@@ -733,7 +732,7 @@ struct StripTests {
         let tiles = hosted.tileCount
         try #require(!frames.isEmpty)
         try #require(tiles >= 1)
-        style.link.isUnderlined = false
+        style.codeSpan.background = nil
         hosted.document.layout.setStyle(style)
         await hosted.document.layout.laidOut()
         hosted.surface.layoutIfNeeded()

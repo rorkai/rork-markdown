@@ -14,9 +14,13 @@ package enum GlyphShaders {
     /// the top left. A gray page holds coverage in its red channel, which the fragment function
     /// multiplies by the quad's color. A color page holds premultiplied BGRA, which the fragment
     /// function scales by the color's alpha. A rectangle's texture frame holds its left, top,
-    /// right and bottom edges in pixels instead, and its fragment function covers each pixel by
-    /// the area of the pixel inside those edges. All three write premultiplied color for
-    /// source-over blending.
+    /// right and bottom edges in pixels instead, and its fragment function covers each pixel as
+    /// Core Graphics fills a rectangle. Core Graphics rounds the edges to 1/256 of a pixel,
+    /// counts the area inside them in steps of 1/256 and stores one level less. That matched it
+    /// within a level for each of the 66,049 ways that two edges on that grid cut a pixel, while
+    /// the exact area drew a pixel where two struck runs meet 3 levels away from the tiles
+    /// (macOS 27 and the iOS 27.2 simulator, 2026-12-20). All three write premultiplied color
+    /// for source-over blending.
     package static let source = """
         #include <metal_stdlib>
         using namespace metal;
@@ -73,10 +77,12 @@ package enum GlyphShaders {
         }
 
         fragment float4 rectangleFragment(GlyphFragment input [[stage_in]]) {
-            float2 low = max(input.position.xy - 0.5, input.edges.xy);
-            float2 high = min(input.position.xy + 0.5, input.edges.zw);
+            float4 edges = rint(input.edges * 256.0) / 256.0;
+            float2 low = max(input.position.xy - 0.5, edges.xy);
+            float2 high = min(input.position.xy + 0.5, edges.zw);
             float2 covered = clamp(high - low, 0.0, 1.0);
-            float coverage = covered.x * covered.y * input.color.a;
+            float area = max(floor(covered.x * covered.y * 256.0) - 1.0, 0.0) / 255.0;
+            float coverage = area * input.color.a;
             return float4(input.color.rgb * coverage, coverage);
         }
         """

@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 10u
+#define RMD_ABI_VERSION 11u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -88,6 +88,13 @@ typedef struct RmdDisplayList RmdDisplayList;
 typedef struct RmdFontState RmdFontState;
 
 /**
+ * The accessibility tree and the spoken form of one formula, which
+ * `rmd_formula_accessibility_create` reads from the formula's TeX and
+ * `rmd_formula_accessibility_free` frees.
+ */
+typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
+
+/**
  * A streaming parser for one reply.
  *
  * Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
@@ -104,6 +111,74 @@ typedef uint32_t RmdStatus;
  * A format that `rmd_parser_export` writes.
  */
 typedef uint32_t RmdExportFormat;
+
+/**
+ * The kind of a node of a formula's accessibility tree, one of the `RMD_MATH_EXPRESSION_`
+ * constants, each named after the subclass of `AXMathExpression` that the node stands for.
+ */
+typedef uint32_t RmdMathExpressionKind;
+
+/**
+ * One node of a formula's accessibility tree.
+ *
+ * The nodes of a tree come in preorder, so each node is followed by its children, each with its
+ * own children before the next. The first node is the root, a row of the formula's expressions.
+ */
+typedef struct {
+  /**
+   * What the node is, one of the `RMD_MATH_EXPRESSION_` constants.
+   */
+  RmdMathExpressionKind kind;
+  /**
+   * The number of the node's children.
+   */
+  uint32_t child_count;
+  /**
+   * The byte offset of the node's text in the formula's UTF-8 text, for a number, an
+   * identifier, an operator and text, and 0 for every other kind.
+   */
+  uint32_t text_start;
+  /**
+   * The length of the node's text in bytes, which is 0 for a kind without text.
+   */
+  uint32_t text_length;
+} RmdMathExpressionNode;
+
+/**
+ * The kind of a token of a formula's spoken form, one of the `RMD_SPOKEN_` constants, each named
+ * after the MathSpeak word or the piece of the formula that it stands for.
+ */
+typedef uint32_t RmdSpokenTokenKind;
+
+/**
+ * One token of a formula's spoken form, which a platform turns into words in the reader's
+ * language.
+ */
+typedef struct {
+  /**
+   * What the token is, one of the `RMD_SPOKEN_` constants.
+   */
+  RmdSpokenTokenKind kind;
+  /**
+   * The byte offset of the token's text in the formula's UTF-8 text, for a symbol, a number, a
+   * name and text, and 0 for every other kind.
+   */
+  uint32_t text_start;
+  /**
+   * The length of the token's text in bytes, which is 0 for a kind without text.
+   */
+  uint32_t text_length;
+  /**
+   * The number of rows of a matrix that starts, or the number of the row that starts, counted
+   * from 1, and 0 for every other kind.
+   */
+  uint32_t rows;
+  /**
+   * The number of columns of a matrix that starts, or the number of the cell that starts,
+   * counted from 1, and 0 for every other kind.
+   */
+  uint32_t columns;
+} RmdSpokenToken;
 
 /**
  * One font table that a font source gives the core.
@@ -796,6 +871,233 @@ typedef struct {
 #define RMD_EXPORT_HTML 1u
 
 /**
+ * A number, for `AXMathExpressionNumber`, whose text is the number.
+ */
+#define RMD_MATH_EXPRESSION_NUMBER 0u
+
+/**
+ * An identifier such as a letter, for `AXMathExpressionIdentifier`, whose text is the
+ * identifier.
+ */
+#define RMD_MATH_EXPRESSION_IDENTIFIER 1u
+
+/**
+ * An operator, a delimiter or an accent, for `AXMathExpressionOperator`, whose text is the
+ * operator.
+ */
+#define RMD_MATH_EXPRESSION_OPERATOR 2u
+
+/**
+ * Text, from `\text` or from source that the core could not read, for `AXMathExpressionText`.
+ */
+#define RMD_MATH_EXPRESSION_TEXT 3u
+
+/**
+ * A row, for `AXMathExpressionRow`, whose children are its expressions.
+ */
+#define RMD_MATH_EXPRESSION_ROW 4u
+
+/**
+ * Expressions between two delimiters, for `AXMathExpressionFenced`.
+ *
+ * Its first child is an operator that holds the opening delimiter and its last child an
+ * operator that holds the closing one, and the children between them are its expressions. A
+ * null delimiter is an operator with empty text.
+ */
+#define RMD_MATH_EXPRESSION_FENCED 5u
+
+/**
+ * A fraction, for `AXMathExpressionFraction`, whose two children are its numerator and its
+ * denominator.
+ */
+#define RMD_MATH_EXPRESSION_FRACTION 6u
+
+/**
+ * A root, for `AXMathExpressionRoot`, whose two children are a row of the expressions under the
+ * radical sign and the index, which is the number `2` for a square root.
+ */
+#define RMD_MATH_EXPRESSION_ROOT 7u
+
+/**
+ * A base with scripts to its right, for `AXMathExpressionSubSuperscript`, whose three children
+ * are rows of the base, the subscript and the superscript. A missing script is a row that holds
+ * one empty row.
+ */
+#define RMD_MATH_EXPRESSION_SUB_SUPERSCRIPT 8u
+
+/**
+ * A base with limits or an accent above and below it, for `AXMathExpressionUnderOver`, whose
+ * three children are the base, what sits below it and what sits above it. A missing part is an
+ * empty row.
+ */
+#define RMD_MATH_EXPRESSION_UNDER_OVER 9u
+
+/**
+ * A table, for `AXMathExpressionTable`, whose children are its rows.
+ */
+#define RMD_MATH_EXPRESSION_TABLE 10u
+
+/**
+ * A row of a table, for `AXMathExpressionTableRow`, whose children are its cells.
+ */
+#define RMD_MATH_EXPRESSION_TABLE_ROW 11u
+
+/**
+ * A cell of a table, for `AXMathExpressionTableCell`, whose children are its expressions.
+ */
+#define RMD_MATH_EXPRESSION_TABLE_CELL 12u
+
+/**
+ * A character that the platform names, such as `+`, `x` or `α`, which is the token's text.
+ */
+#define RMD_SPOKEN_SYMBOL 0u
+
+/**
+ * A number, read as one number, which is the token's text.
+ */
+#define RMD_SPOKEN_NUMBER 1u
+
+/**
+ * An operator name in upright letters, such as `sin` or `lim`, read as a word, which is the
+ * token's text.
+ */
+#define RMD_SPOKEN_NAME 2u
+
+/**
+ * Text from `\text`, or source that the core could not read, read as written, which is the
+ * token's text.
+ */
+#define RMD_SPOKEN_TEXT 3u
+
+/**
+ * The negation that `\not` puts on the next symbol, which MathSpeak reads as "not".
+ */
+#define RMD_SPOKEN_NOT 4u
+
+/**
+ * The start of a fraction, MathSpeak's `StartFraction`.
+ */
+#define RMD_SPOKEN_START_FRACTION 5u
+
+/**
+ * The bar of a fraction between its numerator and its denominator, MathSpeak's "Over".
+ */
+#define RMD_SPOKEN_OVER 6u
+
+/**
+ * The end of a fraction, MathSpeak's `EndFraction`.
+ */
+#define RMD_SPOKEN_END_FRACTION 7u
+
+/**
+ * The start of a binomial coefficient, MathSpeak's `StartBinomialOrMatrix`.
+ */
+#define RMD_SPOKEN_START_BINOMIAL 8u
+
+/**
+ * The point between the two parts of a binomial coefficient, MathSpeak's "Choose".
+ */
+#define RMD_SPOKEN_CHOOSE 9u
+
+/**
+ * The end of a binomial coefficient, MathSpeak's `EndBinomialOrMatrix`.
+ */
+#define RMD_SPOKEN_END_BINOMIAL 10u
+
+/**
+ * The index of a root, which comes before the root, MathSpeak's `RootIndex`.
+ */
+#define RMD_SPOKEN_ROOT_INDEX 11u
+
+/**
+ * The start of a root, MathSpeak's `StartRoot`.
+ */
+#define RMD_SPOKEN_START_ROOT 12u
+
+/**
+ * The end of a root, MathSpeak's `EndRoot`.
+ */
+#define RMD_SPOKEN_END_ROOT 13u
+
+/**
+ * The start of a superscript, MathSpeak's "Superscript".
+ */
+#define RMD_SPOKEN_SUPERSCRIPT 14u
+
+/**
+ * The start of a subscript, MathSpeak's "Subscript".
+ */
+#define RMD_SPOKEN_SUBSCRIPT 15u
+
+/**
+ * The return from a script to the level of its base, MathSpeak's "Baseline".
+ */
+#define RMD_SPOKEN_BASELINE 16u
+
+/**
+ * The start of what sits below a base, MathSpeak's "Underscript".
+ */
+#define RMD_SPOKEN_UNDERSCRIPT 17u
+
+/**
+ * The start of what sits above a base, MathSpeak's "Overscript".
+ */
+#define RMD_SPOKEN_OVERSCRIPT 18u
+
+/**
+ * The end of what sits above or below a base, MathSpeak's "Endscripts".
+ */
+#define RMD_SPOKEN_ENDSCRIPTS 19u
+
+/**
+ * The start of a base that carries an accent above it, MathSpeak's `ModifyingAbove`.
+ */
+#define RMD_SPOKEN_MODIFYING_ABOVE 20u
+
+/**
+ * The start of a base that carries an accent below it, MathSpeak's `ModifyingBelow`.
+ */
+#define RMD_SPOKEN_MODIFYING_BELOW 21u
+
+/**
+ * The point between a base and its accent, MathSpeak's "With".
+ */
+#define RMD_SPOKEN_WITH 22u
+
+/**
+ * The start of a matrix, MathSpeak's `Start 2 By 3 Matrix`, whose size the token's `rows` and
+ * `columns` give.
+ */
+#define RMD_SPOKEN_START_MATRIX 23u
+
+/**
+ * The end of a matrix, MathSpeak's `EndMatrix`.
+ */
+#define RMD_SPOKEN_END_MATRIX 24u
+
+/**
+ * The start of a set of aligned lines, such as `aligned` or `cases`, MathSpeak's `StartLayout`.
+ */
+#define RMD_SPOKEN_START_LAYOUT 25u
+
+/**
+ * The end of a set of aligned lines, MathSpeak's `EndLayout`.
+ */
+#define RMD_SPOKEN_END_LAYOUT 26u
+
+/**
+ * The start of a row of a matrix or a line of a layout, MathSpeak's `1st Row`, whose number the
+ * token's `rows` gives, counted from 1.
+ */
+#define RMD_SPOKEN_ROW 27u
+
+/**
+ * The start of a cell of a matrix or of cases, MathSpeak's `1st Column`, whose number the
+ * token's `columns` gives, counted from 1.
+ */
+#define RMD_SPOKEN_COLUMN 28u
+
+/**
  * Left to right, as in Latin text.
  */
 #define RMD_WRITING_DIRECTION_LEFT_TO_RIGHT 0u
@@ -1051,6 +1353,115 @@ RmdStatus rmd_parser_last_error(const RmdParser *parser,
  * no other thread is using and nothing else frees.
  */
 RmdStatus rmd_parser_free(RmdParser **parser);
+
+/**
+ * Reads the accessibility tree and the spoken form of one formula from its TeX.
+ *
+ * `source` holds the formula's content as UTF-8, without its delimiters and, for an inline
+ * formula, without the U+2066 and U+2069 around it in the paragraph's text. `display` is true for
+ * a display formula and `closed` once the formula's closing delimiter has arrived, as in the
+ * formula's `RmdFormula`. A formula past one of the limits that the math crate checks while it
+ * parses, such as the length of the source or the depth of its groups, lays out as its source, so
+ * its tree is a row of one text node and its spoken form one text token, each holding the whole
+ * source. A display list can show a formula as its source for other reasons,
+ * such as its `shows_source`, and this call still reads such a formula's tree, so the host gives
+ * each formula that `rmd_display_list_formulas_shown_as_source` names that row of text itself.
+ *
+ * On `RMD_OK`, `*out_accessibility` holds an object that the caller owns and frees with
+ * `rmd_formula_accessibility_free`. The call returns `RMD_INVALID_ARGUMENT` when
+ * `out_accessibility` is null, when `source` is null with a nonzero `len` and when the bytes are
+ * not UTF-8. It reads `source` only while it runs. A panic leaves `*out_accessibility` null.
+ *
+ * # Safety
+ *
+ * `source` points to `len` readable bytes that stay unchanged during the call and do not overlap
+ * `out_accessibility`, unless `len` is 0. `out_accessibility` is null or points to aligned storage
+ * for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_formula_accessibility_create(const uint8_t *source,
+                                           size_t len,
+                                           bool display,
+                                           bool closed,
+                                           RmdFormulaAccessibility **out_accessibility);
+
+/**
+ * Returns a pointer to the nodes of a formula's accessibility tree and their count.
+ *
+ * The nodes come in preorder, as `RmdMathExpressionNode` describes, and there is always at least
+ * the root. The text of a node lies in the bytes that `rmd_formula_accessibility_text` returns.
+ * `*out_nodes` points into the object, which still owns the nodes, so the caller never frees that
+ * pointer. The nodes stay valid and unchanged until the object is freed. The call borrows
+ * `accessibility` only while it runs. A panic leaves both outputs empty.
+ *
+ * # Safety
+ *
+ * `accessibility` is null or an object from `rmd_formula_accessibility_create` that is not being
+ * freed. `out_nodes` and `out_count` are null or point to aligned storage for their types, which
+ * may be uninitialized. The two outputs do not overlap, and nothing else reads or writes them
+ * during the call.
+ */
+RmdStatus rmd_formula_accessibility_expression(const RmdFormulaAccessibility *accessibility,
+                                               const RmdMathExpressionNode **out_nodes,
+                                               size_t *out_count);
+
+/**
+ * Returns a pointer to the tokens of a formula's spoken form and their count.
+ *
+ * A formula with no content has no tokens. The text of a token lies in the bytes that
+ * `rmd_formula_accessibility_text` returns. `*out_tokens` points into the object, which still
+ * owns the tokens, so the caller never frees that pointer. The tokens stay valid and unchanged
+ * until the object is freed. The call borrows `accessibility` only while it runs. A panic leaves
+ * both outputs empty.
+ *
+ * # Safety
+ *
+ * `accessibility` is null or an object from `rmd_formula_accessibility_create` that is not being
+ * freed. `out_tokens` and `out_count` are null or point to aligned storage for their types,
+ * which may be uninitialized. The two outputs do not overlap, and nothing else reads or writes
+ * them during the call.
+ */
+RmdStatus rmd_formula_accessibility_spoken_form(const RmdFormulaAccessibility *accessibility,
+                                                const RmdSpokenToken **out_tokens,
+                                                size_t *out_count);
+
+/**
+ * Returns a pointer to the UTF-8 text that the nodes and tokens of a formula point into, and its
+ * length in bytes.
+ *
+ * The range of each node and token starts and ends on a character boundary. `*out_bytes` points
+ * into the object, which still owns the bytes, so the caller never frees that pointer. The bytes
+ * stay valid and unchanged until the object is freed. The call borrows `accessibility` only
+ * while it runs. A panic leaves both outputs empty.
+ *
+ * # Safety
+ *
+ * `accessibility` is null or an object from `rmd_formula_accessibility_create` that is not being
+ * freed. `out_bytes` and `out_len` are null or point to aligned storage for their types, which
+ * may be uninitialized. The two outputs do not overlap, and nothing else reads or writes them
+ * during the call.
+ */
+RmdStatus rmd_formula_accessibility_text(const RmdFormulaAccessibility *accessibility,
+                                         const uint8_t **out_bytes,
+                                         size_t *out_len);
+
+/**
+ * Frees a formula's accessibility and sets the caller's pointer to null.
+ *
+ * The call takes ownership of the object that `*accessibility` holds, and the pointer is invalid
+ * once the call begins, whatever status it returns.
+ *
+ * If `accessibility` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a
+ * null pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same
+ * cleared pointer is safe. If freeing the object panics, the call returns `RMD_PANIC` and the
+ * rest of it leaks.
+ *
+ * # Safety
+ *
+ * `accessibility` is null or points to a pointer that is null or holds an object from
+ * `rmd_formula_accessibility_create`. No other thread is using that object, nothing else frees
+ * it, and no pointer that its other calls returned is read once the call begins.
+ */
+RmdStatus rmd_formula_accessibility_free(RmdFormulaAccessibility **accessibility);
 
 /**
  * Creates an empty font state.
