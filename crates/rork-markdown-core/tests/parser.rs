@@ -585,6 +585,104 @@ fn each_segment_carries_the_width_and_line_endings_of_its_text_after_every_byte_
     assert!(segments > 8, "{segments}");
 }
 
+#[test]
+fn long_segments_keep_their_counts_while_dollar_signs_open_and_close_formulas() {
+    let wide = "本".repeat(63);
+    let patterns = [
+        vec!["東京都の価格が変わります $5".to_owned()],
+        vec!["本日の価格は $5".to_owned(), " です".to_owned()],
+        vec!["$".to_owned(), format!("5{wide}")],
+    ];
+    for (pattern, pieces) in patterns.iter().enumerate() {
+        let mut parser = Parser::with_math(MathDelimiters::DOLLAR);
+        let mut consumer = Consumer::new();
+        let mut length = 0;
+        let patch = parser.push("価格".as_bytes());
+        deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        let mut appends = 0;
+        while parser.text().len() < 6 * 1024 {
+            for piece in pieces {
+                let patch = parser.push(piece.as_bytes());
+                deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+                appends += 1;
+                assert_eq!(
+                    miscounted(&consumer, parser.text()),
+                    Vec::new(),
+                    "pattern {pattern} after {appends} appends"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn segment_counts_match_a_recount_after_every_append_of_random_formulas_and_line_endings() {
+    const PIECES: [&str; 13] = [
+        "$", "$", "$$", "5", " ", "x", "本", "かな", "word ", "\n", "\r\n", "\r", "\n\n",
+    ];
+    let crlf_at_checkpoint = format!("{}\r\n{}", "x".repeat(2047), "本".repeat(700));
+    recount_while_streaming(&crlf_at_checkpoint, &mut |_| 4, "a CRLF at byte 2,047");
+    for seed in 0..8_u64 {
+        let mut random = seed;
+        let mut next = move |bound: usize| {
+            random = random.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut value = random;
+            value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            usize::try_from((value ^ (value >> 31)) % u64::try_from(bound).unwrap_or(1))
+                .unwrap_or_default()
+        };
+        let mut text = String::new();
+        while text.len() < 6 * 1024 {
+            if next(40) == 0 {
+                text.push_str(&"本".repeat(700 + next(200)));
+            } else {
+                text.push_str(PIECES[next(PIECES.len())]);
+            }
+        }
+        recount_while_streaming(&text, &mut |_| 1 + next(12), &format!("seed {seed}"));
+    }
+}
+
+/// Checks the counts of every segment of text with single and double dollar math after one
+/// append of the whole text, then streams it in appends of the sizes that `size` returns and
+/// checks them after each append and after the finish.
+fn recount_while_streaming(text: &str, size: &mut dyn FnMut(usize) -> usize, context: &str) {
+    let math = MathDelimiters::DOLLAR | MathDelimiters::DOUBLE_DOLLAR;
+    let mut parser = Parser::with_math(math);
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    let patch = parser.push(text.as_bytes());
+    deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(
+        miscounted(&consumer, parser.text()),
+        Vec::new(),
+        "{context} in one append"
+    );
+    let mut parser = Parser::with_math(math);
+    let mut consumer = Consumer::new();
+    let mut length = 0;
+    let mut end = 0;
+    while end < text.len() {
+        let start = end;
+        end = (end + size(end)).min(text.len());
+        let patch = parser.push(&text.as_bytes()[start..end]);
+        deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+        assert_eq!(
+            miscounted(&consumer, parser.text()),
+            Vec::new(),
+            "{context} after {end} bytes"
+        );
+    }
+    let patch = parser.finish();
+    deliver(&mut consumer, &parser, &mut length, patch.as_deref());
+    assert_eq!(
+        miscounted(&consumer, parser.text()),
+        Vec::new(),
+        "{context} finished"
+    );
+}
+
 /// Returns each segment of the consumer's model whose value 2 is not the width of the text it
 /// shows in half ems, or whose value 3 is not the number of line endings in it, with the values
 /// it carries and the values it should carry.
