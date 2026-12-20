@@ -632,7 +632,7 @@ impl Inlines {
     /// Reads on in a URL without angle brackets that starts at the cursor.
     fn url(&mut self, source: &Source, url: Url) -> Outcome {
         let text = source.text();
-        match url.read(text.as_bytes(), self.cursor, self.limit(), self.closed()) {
+        match url.read(text.as_bytes(), self.cursor, self.limit(), self.settled()) {
             Read::Wait(url) => self.wait(Pending::Url(url)),
             Read::Fail { dead } => {
                 if let Some(end) = dead {
@@ -653,10 +653,10 @@ impl Inlines {
         let text = source.text();
         let bytes = text.as_bytes();
         let limit = self.limit();
-        let closed = self.closed();
+        let settled = self.settled();
         let mut ends = None;
         loop {
-            match email.read(bytes, self.cursor, limit, closed, ends.take()) {
+            match email.read(bytes, self.cursor, limit, settled, ends.take()) {
                 Mail::Wait(email) => return self.wait(Pending::Email(email)),
                 Mail::Fail => return Outcome::Act(Act::Text(self.cursor + 1)),
                 Mail::Found { end, closer } => {
@@ -679,7 +679,7 @@ impl Inlines {
                     end,
                     after,
                 } => {
-                    if after == limit && !closed {
+                    if after == limit && !settled {
                         return self.wait(Pending::Email(waiting));
                     }
                     let before = text[..at].chars().next_back();
@@ -696,7 +696,7 @@ impl Inlines {
                         Read::Fail { dead: None }
                     } else {
                         let url = waiting.url.take().unwrap_or_else(|| Url::new(at));
-                        url.read(bytes, at, limit, closed)
+                        url.read(bytes, at, limit, settled)
                     };
                     ends = match read {
                         Read::Wait(url) => {
@@ -763,7 +763,7 @@ impl Inlines {
                 Act::Text(next)
             });
         }
-        if self.terminators.is_some() {
+        if self.terminators.is_some() || self.received > self.read {
             return Outcome::Act(Act::Text(next));
         }
         self.wait(Pending::Again)
@@ -778,7 +778,7 @@ impl Inlines {
                 Act::Text(next)
             });
         }
-        if self.closed() {
+        if self.settled() {
             return Outcome::Act(Act::Text(next));
         }
         self.wait(Pending::Again)
@@ -808,7 +808,7 @@ impl Inlines {
                 }
             }
         }
-        if self.closed() {
+        if self.settled() {
             return Outcome::Act(Act::Text(self.cursor + 1));
         }
         self.wait(Pending::Again)
@@ -837,7 +837,7 @@ impl Inlines {
                 next += 1;
             }
         }
-        if next == limit && !self.closed() {
+        if next == limit && !self.settled() {
             return self.wait(Pending::Run {
                 length: end - self.cursor,
                 tildes: next - end,
@@ -897,7 +897,7 @@ impl Inlines {
                     });
                 }
                 Some(_) => count = 0,
-                None if count == length && (self.ended || self.terminators.is_some()) => {
+                None if count == length && self.content_ends() => {
                     return Outcome::Act(Act::Code { length, end: at });
                 }
                 None if self.terminators.is_some() => return fail,
@@ -951,7 +951,7 @@ impl Inlines {
             };
             return Outcome::Moved;
         }
-        if self.closed() {
+        if self.settled() {
             return self.bracket_label(references, At::on_cursor_line(next));
         }
         self.wait(Pending::Again)
@@ -1436,7 +1436,13 @@ impl Inlines {
     /// Returns whether the byte after the content of the cursor's line that arrived is known,
     /// because the line ended or a space or a tab follows the content.
     fn settled(&self) -> bool {
-        self.closed() || self.received > self.read
+        !self.lines.is_empty() || self.content_ends()
+    }
+
+    /// Returns whether the byte after the content that arrived is known, because the text or its
+    /// last line ended or a space or a tab follows the content.
+    const fn content_ends(&self) -> bool {
+        self.ended || self.terminators.is_some() || self.received > self.read
     }
 
     /// Returns the byte of the content at `at` and moves `at` past it, or returns `None` at the
