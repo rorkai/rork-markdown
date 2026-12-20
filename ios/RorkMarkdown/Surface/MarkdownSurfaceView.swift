@@ -2019,7 +2019,7 @@ package final class MarkdownSurfaceView: UIView {
             for run in unit.layout.glyphRuns(lines: lines) {
                 runs.append(run.offsetBy(dx: 0, dy: offset))
             }
-            for var rectangle in unit.layout.rectangles(lines: lines) {
+            for var rectangle in unit.layout.rectangles(lines: lines, scale: scale) {
                 rectangle.frame = rectangle.frame.offsetBy(dx: 0, dy: offset)
                 rectangles.append(rectangle)
             }

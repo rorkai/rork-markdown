@@ -118,26 +118,27 @@ package final class BlockLayout {
     private var quoteRulesByLine: [[Int]] = []
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
 
-    /// The glyph runs and text backgrounds of each line, by line, after
-    /// ``prepareGlyphRuns()`` found that the block draws from runs.
+    /// The glyph runs, text backgrounds, strikethroughs and underlines of each line, by line,
+    /// after ``prepareGlyphRuns()`` found that the block draws from runs.
     private var preparedLines: [LineDrawing]?
 
-    /// The glyph runs and text backgrounds of one line, in the block's coordinates.
+    /// The glyph runs, text backgrounds, strikethroughs and underlines of one line, in the block's
+    /// coordinates.
     private struct LineDrawing {
         var runs: [GlyphRun]
         var backgrounds: [TextRectangle]
+        var decorations: TextDecorations?
     }
 
-    /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:)`` hold everything that
+    /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` hold everything that
     /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
     ///
-    /// It is false for a block with text that has a strikethrough or an underline, because the
-    /// runs do not reproduce how TextKit draws those. It is false when TextKit ends a line with a
-    /// glyph that the text does not hold, such as the hyphen at a break after a soft hyphen. It is
-    /// also false when Core Text draws an outline glyph from a font with color glyphs, such as the
-    /// lone regional indicator of a flag that is still streaming in. Core Graphics puts such a
-    /// glyph on whole pixels by a rule of its own, which moved a lone regional indicator a pixel
-    /// away from its bitmap's place in most lines (iOS 27.2 simulator, 2026-12-19).
+    /// It is false when TextKit ends a line with a glyph that the text does not hold, such as the
+    /// hyphen at a break after a soft hyphen. It is also false when Core Text draws an outline
+    /// glyph from a font with color glyphs, such as the lone regional indicator of a flag that is
+    /// still streaming in. Core Graphics puts such a glyph on whole pixels by a rule of its own,
+    /// which moved a lone regional indicator a pixel away from its bitmap's place in most lines
+    /// (iOS 27.2 simulator, 2026-12-19).
     ///
     /// It is false for a block with a background, such as a code span's, and a default-ignorable
     /// character, such as a zero-width space or a right-to-left mark. TextKit counted the font of
@@ -171,20 +172,22 @@ package final class BlockLayout {
     /// 5.0 ms (Debug build on the iOS 27.2 simulator, 2026-12-16).
     package static let maximumLengthDrawnFromRuns = 2_048
 
-    /// Sets ``isDrawableFromRuns`` and, if the block draws from runs, keeps the glyph runs and
-    /// text backgrounds of every line for ``glyphRuns(lines:)`` and ``rectangles(lines:)``.
+    /// Sets ``isDrawableFromRuns`` and, if the block draws from runs, keeps the glyph runs, text
+    /// backgrounds, strikethroughs and underlines of every line for ``glyphRuns(lines:)`` and
+    /// ``rectangles(lines:scale:)``.
     ///
     /// Core Text lays out each line once, and the same line serves the checks behind
     /// ``isDrawableFromRuns`` and the runs. Without this call, the first read of
-    /// ``isDrawableFromRuns``, ``glyphRuns(lines:)`` and ``rectangles(lines:)`` each lay out the
-    /// lines again. Call it where the block is laid out, off the main thread, so that drawing
+    /// ``isDrawableFromRuns``, ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` each lay out
+    /// the lines again. Call it where the block is laid out, off the main thread, so that drawing
     /// the block on the main thread only copies the runs. A block of any length can then draw
     /// from runs, because no part of the work is left for the main thread.
     ///
     /// ``retainedBytes`` counts the runs as 18 bytes for each glyph and 320 for each run. On an
     /// iOS 27.2 simulator (2026-12-17), the malloc statistics grew by 26 bytes for each glyph of
     /// a Latin paragraph, with 40 glyphs to a run, and by 56 bytes for each glyph of the text
-    /// correctness samples, with 8.5 glyphs to a run.
+    /// correctness samples, with 8.5 glyphs to a run. It counts each part of a strikethrough or
+    /// an underline as a run, and each glyph that an underline keeps to break around as a glyph.
     package func prepareGlyphRuns() {
         guard preparedLines == nil else {
             return
@@ -214,17 +217,18 @@ package final class BlockLayout {
                 return
             }
             let (fragment, index) = lineFragments[position]
+            let string = fragment.textLineFragments[index].attributedString
             let runs = Self.glyphRuns(of: coreTextLine, at: origin)
-            glyphCount += runs.reduce(0) { $0 + $1.glyphs.count }
-            runCount += runs.count
+            let decorations =
+                hasStruckOrUnderlinedText
+                ? TextDecorations(line: coreTextLine, origin: origin, string: string) : nil
+            glyphCount += runs.reduce(0) { $0 + $1.glyphs.count } + (decorations?.glyphCount ?? 0)
+            runCount += runs.count + (decorations?.segmentCount ?? 0)
             drawings.append(
                 LineDrawing(
                     runs: runs,
-                    backgrounds: Self.backgrounds(
-                        of: coreTextLine,
-                        at: origin,
-                        in: fragment.textLineFragments[index].attributedString
-                    )
+                    backgrounds: Self.backgrounds(of: coreTextLine, at: origin, in: string),
+                    decorations: decorations
                 )
             )
         }
@@ -706,28 +710,39 @@ package final class BlockLayout {
         return runs
     }
 
-    /// Returns the backgrounds of the text on some of the block's lines, the quote rules beside
-    /// them and their task boxes.
+    /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
+    /// lines, the quote rules beside them and their task boxes.
     ///
     /// A background spans its run's advance, and from the ascent of the tallest font on the line
     /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A line
     /// break's font does not count, and the font of a character without a glyph does. The
     /// advance starts at the pen position of the run's first glyph, which can differ from where
-    /// the glyph sits when it is a combining mark that the font offsets. A rule spans the lines
-    /// of its quote, also outside `range`.
+    /// the glyph sits when it is a combining mark that the font offsets. Strikethroughs and
+    /// underlines sit on whole pixels from the baseline, as TextKit draws them on a display with
+    /// `scale` pixels per point. A rule spans the lines of its quote, also outside `range`.
     ///
-    /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
-    /// - Returns: The backgrounds in the order of the lines, then the rules, then the task boxes,
-    ///   with the check mark of a checked box after it, in the block's coordinates.
-    package func rectangles(lines range: Range<Int>) -> [TextRectangle] {
+    /// - Parameters:
+    ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
+    ///   - scale: The pixels per point of the display that the rectangles draw on.
+    /// - Returns: For each line in order, its backgrounds, then its strikethroughs, then its
+    ///   underlines. Then the rules, then the task boxes, with the check mark of a checked box
+    ///   after it. All are in the block's coordinates.
+    package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
         if let preparedLines {
-            rectangles = range.clamped(to: preparedLines.indices).flatMap {
-                preparedLines[$0].backgrounds
+            for line in range.clamped(to: preparedLines.indices) {
+                rectangles += preparedLines[line].backgrounds
+                rectangles += preparedLines[line].decorations?.rectangles(scale: scale) ?? []
             }
         } else {
+            let hasStruckOrUnderlinedText = hasStruckOrUnderlinedText
             forEachCoreTextLine(lines: range) { line, origin, string in
                 rectangles += Self.backgrounds(of: line, at: origin, in: string)
+                if hasStruckOrUnderlinedText {
+                    rectangles +=
+                        TextDecorations(line: line, origin: origin, string: string)?
+                        .rectangles(scale: scale) ?? []
+                }
             }
         }
         var rules: Set<Int> = []
@@ -958,8 +973,28 @@ package final class BlockLayout {
         return (coreTextLine, origin)
     }
 
-    /// Returns whether the text has a strikethrough, an underline, a directional formatting
-    /// character, or a background together with a default-ignorable character.
+    /// Whether some of the text has a strikethrough or an underline.
+    private lazy var hasStruckOrUnderlinedText: Bool = {
+        guard let string = contentStorage.attributedString else {
+            return false
+        }
+        var found = false
+        string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) {
+            attributes,
+            _,
+            stop in
+            if (attributes[.strikethroughStyle] as? Int ?? 0) != 0
+                || (attributes[.underlineStyle] as? Int ?? 0) != 0
+            {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }()
+
+    /// Returns whether the text has a directional formatting character, or a background together
+    /// with a default-ignorable character.
     private func hasTextThatRunsMiss() -> Bool {
         guard let string = contentStorage.attributedString else {
             return true
@@ -975,15 +1010,15 @@ package final class BlockLayout {
                 }
             }
         }
+        guard hasDefaultIgnorableCharacter else {
+            return false
+        }
         var found = false
-        string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) {
-            attributes,
-            _,
-            stop in
-            let isStruck = (attributes[.strikethroughStyle] as? Int ?? 0) != 0
-            let isUnderlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
-            let hasBackground = attributes[.backgroundColor] != nil
-            if isStruck || isUnderlined || (hasBackground && hasDefaultIgnorableCharacter) {
+        string.enumerateAttribute(
+            .backgroundColor,
+            in: NSRange(location: 0, length: string.length)
+        ) { value, _, stop in
+            if value != nil {
                 found = true
                 stop.pointee = true
             }
