@@ -225,7 +225,7 @@ private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
     "26.5": [
         "system smallest": (504, 435),
         "system standard": (504, 422),
-        "system largest": (441, 338),
+        "system largest": (442, 338),
         "helvetica smallest": (504, 403),
         "helvetica standard": (504, 389),
         "helvetica largest": (503, 377),
@@ -236,7 +236,7 @@ private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
     "27.2": [
         "system smallest": (504, 435),
         "system standard": (504, 422),
-        "system largest": (441, 338),
+        "system largest": (442, 338),
         "helvetica smallest": (504, 403),
         "helvetica standard": (504, 389),
         "helvetica largest": (503, 377),
