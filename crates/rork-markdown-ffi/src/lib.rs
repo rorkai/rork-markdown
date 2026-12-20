@@ -64,8 +64,8 @@ pub use layout::{
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdCascadeFontCallback, RmdCodePointRange,
     RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature,
-    RmdFontMatrix, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas,
-    RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback, RmdSelectionRect,
+    RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula,
+    RmdFormulas, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback, RmdSelectionRect,
     RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts, RmdTextPosition,
     RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
     rmd_display_list_closest_position, rmd_display_list_create,
@@ -118,7 +118,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 9_u32;
+pub const RMD_ABI_VERSION: u32 = 10_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.

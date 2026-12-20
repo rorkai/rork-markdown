@@ -575,35 +575,147 @@ func reportedSettingKeepsItsValue() {
     )
 }
 
-@Test(
-    "A line box holds the ascent and descent that Core Text computes for its font, rounded",
-    arguments: [
-        ("AvenirNext-Regular", 15, 0.9),
-        ("AvenirNext-Regular", 18, 0.75),
-        ("AvenirNext-Regular", 30, 1.05),
-        ("Zapfino", 32.8, 1),
-    ] as [(String, CGFloat, CGFloat)]
-)
-func lineBoxRoundsCoreTextMetrics(name: String, size: CGFloat, d: CGFloat) throws {
-    let font = transformed(
-        UIFont(name: name, size: size) ?? .systemFont(ofSize: size),
-        CGAffineTransform(a: 1, b: 0, c: 0, d: d, tx: 0, ty: 0)
+/// A font whose lines the core and TextKit 2 stack, and the text that fills them.
+///
+/// The emoji of a sample stay on one line, because the core grows a line whose ink reaches into
+/// the ink of the line above, which TextKit 2 does not do on the iOS 26.5 and 27.2 simulators
+/// (2026-12-20).
+struct LineBoxSample: CustomTestStringConvertible, Sendable {
+    let name: String
+    let font: @Sendable () -> UIFont
+    var text = "Hamburgefonstiv quick brown foxes jump over the lazy dogs"
+
+    var testDescription: String { name }
+
+    static let all: [LineBoxSample] =
+        [
+            ("AvenirNext-Regular", 15, 0.9),
+            ("AvenirNext-Regular", 18, 0.75),
+            ("AvenirNext-Regular", 30, 1.05),
+            ("Zapfino", 32.8, 1),
+            ("Helvetica", 17, 1),
+            ("TimesNewRomanPSMT", 17, 1),
+        ].map { (name: String, size: CGFloat, d: CGFloat) in
+            LineBoxSample(name: "\(name) at \(size) points, heightened by \(d)") {
+                let font = transformed(
+                    UIFont(name: name, size: size) ?? .systemFont(ofSize: size),
+                    CGAffineTransform(a: 1, b: 0, c: 0, d: d, tx: 0, ty: 0)
+                )
+                return font as UIFont
+            }
+        }
+        + [
+            (UIFont.TextStyle.body, UIContentSizeCategory.extraSmall),
+            (.body, .large),
+            (.body, .accessibilityExtraExtraExtraLarge),
+            (.footnote, .large),
+            (.title1, .extraExtraExtraLarge),
+        ].map { style, size in
+            LineBoxSample(name: "the \(style.rawValue) style at \(size.rawValue)") {
+                UIFont.preferredFont(
+                    forTextStyle: style,
+                    compatibleWith: UITraitCollection(preferredContentSizeCategory: size)
+                )
+            }
+        }
+        + [12, 17].map { (size: CGFloat) in
+            LineBoxSample(
+                name: "the system font at \(Int(size)) points with emoji",
+                font: { .systemFont(ofSize: size) },
+                text: "Hamburgefonstiv \u{1F600} quick brown foxes jump over the lazy dogs"
+            )
+        }
+        + [
+            LineBoxSample(
+                name: "the system font with Devanagari and Hangul",
+                font: { .systemFont(ofSize: 17) },
+                text: "Hamburgefonstiv \u{0915}\u{094D}\u{0937} quick \u{D55C}\u{AE00} jump over"
+            ),
+            LineBoxSample(
+                name: "Helvetica with emoji",
+                font: { UIFont(name: "Helvetica", size: 17) ?? .systemFont(ofSize: 17) },
+                text: "Hamburgefonstiv \u{1F600} quick brown foxes jump over the lazy dogs"
+            ),
+        ]
+}
+
+/// Returns the top, the height and the baseline of each line that TextKit 2 lays the text out in.
+///
+/// The text's attributes name the fonts that fallback picks, as in the renderer, because TextKit 2
+/// counts the metrics of a font only when the attributes name it.
+private func textKitLineBoxes(
+    _ text: String,
+    font: UIFont,
+    minimumLineHeight: CGFloat,
+    width: CGFloat
+) -> [[CGFloat]] {
+    let storage = NSTextContentStorage()
+    let layoutManager = NSTextLayoutManager()
+    storage.addTextLayoutManager(layoutManager)
+    let container = NSTextContainer(size: CGSize(width: width, height: 0))
+    container.lineFragmentPadding = 0
+    layoutManager.textContainer = container
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.minimumLineHeight = minimumLineHeight
+    let string = NSMutableAttributedString(
+        string: text,
+        attributes: [.font: font, .paragraphStyle: paragraph]
     )
+    string.fixAttributes(in: NSRange(location: 0, length: string.length))
+    storage.attributedString = string
+    var boxes: [[CGFloat]] = []
+    let start = layoutManager.documentRange.location
+    layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+        for line in fragment.textLineFragments {
+            let top = fragment.layoutFragmentFrame.minY + line.typographicBounds.minY
+            boxes.append([top, line.typographicBounds.height, top + line.glyphOrigin.y])
+        }
+        return true
+    }
+    return boxes
+}
+
+/// Compares the top, height and baseline of each line with those of TextKit 2.
+///
+/// Lines without a minimum line height are checked only for a font whose leading is not negative,
+/// because TextKit 2 then moves each line after the first up by the leading, while the core counts
+/// it as 0. The renderer always sets a minimum of at least the font's line height, under which
+/// TextKit 2 ignores a negative leading too.
+@Test(
+    "A line box holds the ascent, descent and leading that UIKit gives the fonts of its text",
+    arguments: LineBoxSample.all
+)
+func lineBoxesStackAsTextKitStacksThem(sample: LineBoxSample) throws {
+    let font = sample.font()
     let state = try CoreFontState()
     let instance = try state.add(font)
-    let text = "Hamburgefonstiv"
-    let lineGroups = try state.displayList(
-        for: text,
-        runs: [
-            CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
-        ],
-        style: CoreFontState.ParagraphStyle(width: .infinity)
-    ).lineGroups
-    let line = try #require(lineGroups.first?.lines.first)
-    let ascent = CTFontGetAscent(font).rounded()
-    let height = ascent + CTFontGetDescent(font).rounded() + max(CTFontGetLeading(font), 0)
-    #expect(CGFloat(line.baseline - line.top) == ascent)
-    #expect(abs(CGFloat(line.height) - height) < 0.001)
+    let width: CGFloat = 180
+    let minimums = CTFontGetLeading(font) < 0 ? [font.lineHeight] : [0, font.lineHeight]
+    for minimum in minimums {
+        let lines = try state.displayList(
+            for: sample.text,
+            runs: [
+                CoreFontState.StyleRun(
+                    range: 0..<sample.text.utf8.count,
+                    fontInstance: instance,
+                    textStyle: 0
+                )
+            ],
+            style: CoreFontState.ParagraphStyle(width: width, minimumLineHeight: minimum)
+        ).lineGroups.flatMap(\.lines)
+        let core = lines.map { [CGFloat($0.top), CGFloat($0.height), CGFloat($0.baseline)] }
+        let expected = textKitLineBoxes(
+            sample.text,
+            font: font,
+            minimumLineHeight: minimum,
+            width: width
+        )
+        #expect(core.count == expected.count, "\(core) instead of \(expected)")
+        let matches = zip(core, expected).allSatisfy { line, textKit in
+            zip(line, textKit).allSatisfy { abs($0 - $1) <= 0.01 }
+        }
+        #expect(matches, "\(core) instead of \(expected) with a minimum of \(minimum)")
+    }
 }
 
 /// Text in the system font at 17 points that needs fonts the system font lacks, with an optional

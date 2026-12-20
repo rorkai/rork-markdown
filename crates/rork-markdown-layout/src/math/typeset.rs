@@ -79,6 +79,8 @@ pub(super) fn typeset<'a>(
         },
         cramped: false,
     };
+    let mut paragraphs = crate::typesetter::Typesetter::new();
+    paragraphs.table_metrics = true;
     let mut typesetter = Typesetter {
         font,
         source: formula.source(),
@@ -88,7 +90,7 @@ pub(super) fn typeset<'a>(
         items_left: MAX_ITEMS,
         fallback,
         text_fonts: text,
-        paragraphs: crate::typesetter::Typesetter::new(),
+        paragraphs,
         line_groups: Vec::new(),
         source_analysis: None,
     };
@@ -1296,6 +1298,7 @@ impl Typesetter<'_> {
                 .collect(),
             matrix: FontMatrix::IDENTITY,
             enlarges_small_emoji: false,
+            metrics: None,
         };
         let properties = SegmentProperties {
             direction: WritingDirection::LeftToRight,

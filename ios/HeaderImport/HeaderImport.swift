@@ -130,6 +130,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 language_len: languageLength
             )
             var state: OpaquePointer?
+            var metrics = RmdFontMetrics(ascent: 16, descent: 4, leading: 2)
             var index: UInt16 = 0
             var displayList: OpaquePointer?
             var count: Int = 0
@@ -168,6 +169,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     characterSet,
                     characterSet.count,
                     false,
+                    &metrics,
                     &index
                 ),
                 rmd_font_state_set_fallback_provider(state, &provider),
