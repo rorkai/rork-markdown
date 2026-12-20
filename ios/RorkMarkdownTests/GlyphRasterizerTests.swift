@@ -535,8 +535,21 @@ func hugeGlyphsReturnNil() {
         for glyph in glyphs(of: "AM", in: font) {
             let bitmap = GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 2)
             #expect(bitmap == nil, "glyph \(glyph) of \(name) at \(size) points")
+            let merges = GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: glyph, scale: 2)
+            #expect(merges == nil, "glyph \(glyph) of \(name) at \(size) points")
         }
     }
+}
+
+@Test(
+    "A glyph whose partly covered pixels are too faint to tell merging from blending gives no answer"
+)
+func faintGlyphsDoNotTellWhetherAFontMerges() throws {
+    let font = CTFontCreateWithName("Futura-CondensedExtraBold" as CFString, 7, nil)
+    let blended = try #require(glyphs(of: "A", in: font).first)
+    #expect(GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: blended, scale: 2) == false)
+    let faint = try #require(glyphs(of: "I", in: font).first)
+    #expect(GlyphRasterizer.mergesOverlappingGlyphs(in: font, drawing: faint, scale: 2) == nil)
 }
 
 @Test("Far and nonfinite origins get no pixel and never trap")

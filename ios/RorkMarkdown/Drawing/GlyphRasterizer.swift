@@ -530,28 +530,30 @@ package enum GlyphRasterizer {
     /// or of Devanagari, Bengali or Gurmukhi merged, and the other 261 blended, whatever glyph
     /// was drawn (2026-12-20). The method therefore draws `glyph` once, and twice at the same
     /// place in one call, and the font merges if no pixel of the second drawing is more than two
-    /// levels darker.
+    /// levels darker. A pixel that the first drawing covers by a quarter to three quarters would
+    /// come out at least 47 levels darker if the font blended, so the method answers only if the
+    /// glyph covers such a pixel.
     ///
     /// - Parameters:
     ///   - font: The font.
     ///   - glyph: The index of an outline glyph in `font`.
     ///   - scale: The number of pixels in a point.
-    /// - Returns: `nil` if the glyph covers no pixel in part, as a space does, or if its bitmap
-    ///   would be larger than ``maximumSide``.
+    /// - Returns: `nil` if the glyph covers no pixel by a quarter to three quarters, as a space
+    ///   does, or if its bitmap would be larger than ``maximumSide``.
     package static func mergesOverlappingGlyphs(
         in font: CTFont,
         drawing glyph: CGGlyph,
         scale: CGFloat
     ) -> Bool? {
         let bounds = glyphBounds(of: glyph, in: font).bounds
-        guard bounds.width.isFinite, bounds.height.isFinite, !bounds.isEmpty else {
+        let largestInk = CGFloat(maximumSide - 2 * padding - 1)
+        let inkWidth = (bounds.width * scale).rounded(.up)
+        let inkHeight = (bounds.height * scale).rounded(.up)
+        guard !bounds.isEmpty, inkWidth <= largestInk, inkHeight <= largestInk else {
             return nil
         }
-        let width = Int((bounds.width * scale).rounded(.up)) + 2 * padding + 1
-        let height = Int((bounds.height * scale).rounded(.up)) + 2 * padding + 1
-        guard width <= maximumSide, height <= maximumSide else {
-            return nil
-        }
+        let width = Int(inkWidth) + 2 * padding + 1
+        let height = Int(inkHeight) + 2 * padding + 1
         func pixels(drawingTimes count: Int) -> [UInt8]? {
             var pixels = [UInt8](repeating: 0, count: width * height)
             let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -578,7 +580,7 @@ package enum GlyphRasterizer {
         guard
             let once = pixels(drawingTimes: 1),
             let twice = pixels(drawingTimes: 2),
-            once.contains(where: { $0 > 0 && $0 < 255 })
+            once.contains(where: { (64...191).contains($0) })
         else {
             return nil
         }

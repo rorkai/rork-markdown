@@ -532,11 +532,6 @@ package final class GlyphRenderer {
                     .copyMemory(from: base, byteCount: overlapsLength)
             }
         }
-        renderCommandEncoder.setFragmentBuffer(
-            buffer,
-            offset: overlaps.isEmpty ? 0 : overlapsOffset,
-            index: 0
-        )
         var offset = 0
         var drawsGlyphs: Bool?
         for batch in batches {
@@ -548,6 +543,11 @@ package final class GlyphRenderer {
                 }
                 if drawsGlyphs != true {
                     renderCommandEncoder.setRenderPipelineState(pipelines.glyphs)
+                    renderCommandEncoder.setFragmentBuffer(
+                        buffer,
+                        offset: overlaps.isEmpty ? 0 : overlapsOffset,
+                        index: 0
+                    )
                     drawsGlyphs = true
                 }
                 let slots = GlyphShaders.pagesPerDrawCall
