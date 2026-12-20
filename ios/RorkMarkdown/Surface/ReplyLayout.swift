@@ -1827,6 +1827,7 @@ package final class ReplyLayout {
 
     private static func plainTextBlock(id: UInt64, chunk: PlainTextChunk) -> PatchBlock {
         let halfEms = UInt32(clamping: chunk.halfEms)
+        let lineEndings = UInt32(clamping: chunk.lineEndings)
         let start = UInt32(chunk.start)
         let end = UInt32(chunk.end)
         return PatchBlock(
@@ -1849,7 +1850,7 @@ package final class ReplyLayout {
                     size: 1,
                     start: start,
                     end: end,
-                    values: [0, 0, halfEms, 0],
+                    values: [0, 0, halfEms, lineEndings],
                     strings: []
                 ),
             ]
@@ -3674,26 +3675,37 @@ private struct PlainTextChunk {
     /// The width of the text from `start` to `end` in half ems.
     private(set) var halfEms = 0
 
+    /// The number of line endings from `start` to `end`, with a CRLF as one.
+    private(set) var lineEndings = 0
+
     init(start: Int) {
         self.start = start
         end = start
     }
 
-    /// Adds the width of the text from the current end up to a later one.
+    /// Adds the width and the line endings of the text from the current end up to a later one.
+    ///
+    /// A CR counts as a line ending and an LF counts unless a CR comes right before it, so a CRLF
+    /// that arrives in two updates still counts once.
     mutating func count(upTo end: Int, of source: [UInt16]) {
         guard end > self.end else {
             return
         }
         let added = String(decoding: source[self.end..<end], as: UTF16.self)
         halfEms += TextCounts(of: added).halfEms
+        for index in self.end..<end
+        where source[index] == 0x0D || (source[index] == 0x0A && source[safe: index - 1] != 0x0D) {
+            lineEndings += 1
+        }
         self.end = end
     }
 }
 
 /// The counts of a text that estimate its height before its blocks are known.
 ///
-/// The core counts the width like the width that it gives each segment of a patch, so an
-/// estimate from these counts agrees with one from the blocks of the same text.
+/// The core counts the width like the width that it gives each segment of a patch, and a line
+/// at each line ending. An estimate from these counts then starts as many lines of the same
+/// width as one from the blocks of the same text.
 package struct TextCounts: Equatable {
     /// The width of the text in half ems.
     ///

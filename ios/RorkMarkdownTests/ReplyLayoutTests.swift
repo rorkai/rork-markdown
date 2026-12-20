@@ -598,6 +598,20 @@ func fullReplacementReplacesPlainText() async {
 }
 
 @MainActor
+@Test("A plain text tail is estimated with a line for each line ending, a CRLF counting once")
+func plainTextTailEstimateCountsLineEndings() async {
+    let text = (1...8).map { "Line \($0) of a short poem" }.joined(separator: "\r\n")
+    let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    reply.synchronousBudget = .zero
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: [], source: Array(text.utf16), plainTextFrom: 0)
+    let estimate = reply.height
+    await reply.laidOut()
+    #expect(abs(estimate - reply.height) < reply.height / 10, "\(estimate) for \(reply.height)")
+}
+
+@MainActor
 @Test("A first screen leaves a paragraph too long to lay out within a frame to the next job")
 func firstScreenLeavesLongParagraphToTheJob() async {
     let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)

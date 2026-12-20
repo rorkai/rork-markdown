@@ -112,7 +112,7 @@ struct TestDocument {
     /// Returns the number of line endings in text, with a CRLF as one, as value 3 of a text
     /// segment counts them.
     static func lineEndings(in text: String) -> UInt32 {
-        UInt32(text.filter { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }.count)
+        UInt32(text.count { $0 == "\n" || $0 == "\r" || $0 == "\r\n" })
     }
 
     private mutating func add(_ block: TestBlock) {
