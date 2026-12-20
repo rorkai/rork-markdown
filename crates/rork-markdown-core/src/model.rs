@@ -36,6 +36,21 @@ pub struct Model {
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
     stream: Vec<Record>,
     opened: Vec<(usize, Wrap)>,
+    /// The width of the last text segment that [`Model::measure_widths`] counted.
+    last_width: Option<SegmentWidth>,
+}
+
+/// The width in half ems of a text segment, with the range of the source that it counts.
+#[derive(Clone, Copy, Debug)]
+struct SegmentWidth {
+    start: u32,
+    end: Position,
+    half_ems: u32,
+}
+
+/// Returns the width of text in half ems, at most `u32::MAX`.
+fn half_ems_of(text: &[u8]) -> u32 {
+    u32::try_from(characters::width_in_half_ems(text)).unwrap_or(u32::MAX)
 }
 
 /// The state of a [`Model`] that [`Model::rewind`] restores, which drops every record added
@@ -97,6 +112,7 @@ impl Model {
             path: Vec::new(),
             stream: Vec::new(),
             opened: Vec::new(),
+            last_width: None,
         }
     }
 
@@ -109,34 +125,64 @@ impl Model {
     ///
     /// The parser calls this before each patch from the first record that changed, so every
     /// segment that a patch carries has its width, and the records before `from` kept theirs.
+    ///
+    /// A text segment shows its range of the source, and the source only grows. If a segment
+    /// starts where the last one counted starts and ends no earlier, its width is that count plus
+    /// the width of the text after it. A paragraph that streams in then costs each patch only
+    /// the text that the patch adds.
     pub fn measure_widths(&mut self, from: RecordPosition, source: &Source) {
         let Document {
             blocks, strings, ..
         } = &mut self.document;
         let text = source.text().as_bytes();
         let mut position = Position::default();
+        let mut last = self.last_width;
         for (index, block) in blocks.iter_mut().enumerate().skip(from.block) {
             let first = if index == from.block { from.record } else { 0 };
             for record in block.records.iter_mut().skip(first) {
-                let shown = match record.kind {
+                record.values[2] = match record.kind {
                     RecordKind::Text if record.end as usize <= source.ascii_prefix() => {
-                        record.values[2] = record.end - record.start;
-                        continue;
+                        let end = record.end as usize;
+                        position = Position {
+                            byte: end,
+                            units: end,
+                        };
+                        let half_ems = record.end - record.start;
+                        last = Some(SegmentWidth {
+                            start: record.start,
+                            end: position,
+                            half_ems,
+                        });
+                        half_ems
                     }
                     RecordKind::Text => {
-                        let start = source.position(position, record.start as usize);
+                        let (start, counted) = match last {
+                            Some(width)
+                                if width.start == record.start
+                                    && width.end.units <= record.end as usize =>
+                            {
+                                (width.end, width.half_ems)
+                            }
+                            _ => (source.position(position, record.start as usize), 0),
+                        };
                         position = source.position(start, record.end as usize);
-                        text.get(start.byte..position.byte).unwrap_or_default()
+                        let added = text.get(start.byte..position.byte).unwrap_or_default();
+                        let half_ems = counted.saturating_add(half_ems_of(added));
+                        last = Some(SegmentWidth {
+                            start: record.start,
+                            end: position,
+                            half_ems,
+                        });
+                        half_ems
                     }
                     RecordKind::Replaced => {
-                        strings.get(record.values[0]).map_or_default(str::as_bytes)
+                        half_ems_of(strings.get(record.values[0]).map_or_default(str::as_bytes))
                     }
                     _ => continue,
                 };
-                record.values[2] =
-                    u32::try_from(characters::width_in_half_ems(shown)).unwrap_or(u32::MAX);
             }
         }
+        self.last_width = last;
     }
 
     /// Returns the bytes that the document and the open records reserve on the heap.
