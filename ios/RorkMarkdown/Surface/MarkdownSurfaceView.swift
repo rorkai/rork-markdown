@@ -97,10 +97,12 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// If the scroll view showed the end of its content before the change, it scrolls to the new
     /// end, unless the reader touches the scroll view first or holds a selection in one of its
-    /// Markdown views. Otherwise it scrolls by the distance that the change moved the text at the
-    /// top of the visible area. It scrolls in the layout pass that gives
-    /// the view the reply's new height, so the text stays where it is in every frame. Turn this on
-    /// when the host sizes the view to its intrinsic height, as SwiftUI does.
+    /// Markdown views. If UIKit moved the offset to the end because the content got shorter, the
+    /// view checks for the end where the reader left the offset instead. Otherwise it scrolls by
+    /// the distance that the change moved the text at the top of the visible area. It scrolls in
+    /// the layout pass that gives the view the reply's new height, so the text stays where it is
+    /// in every frame. Turn this on when the host sizes the view to its intrinsic height, as
+    /// SwiftUI does.
     package var keepsVisibleContentInPlace = false
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
@@ -463,6 +465,23 @@ package final class MarkdownSurfaceView: UIView {
     /// on the main actor.
     private var offsetObservation: NSKeyValueObservation?
 
+    /// Observes the enclosing scroll view's content size, so that the view can tell an offset
+    /// that UIKit moves to the end of shorter content from an offset that the reader picks.
+    ///
+    /// UIKit moves the offset inside the content size setter, between the notifications before
+    /// and after the change (2026-12-20).
+    private var contentSizeObservation: NSKeyValueObservation?
+
+    /// Whether the scroll view showed the end of its content just before its content size
+    /// started to change, or `nil` if the content size does not change.
+    private var showedEndBeforeResize: Bool?
+
+    /// Whether the scroll view showed the end of its content where the reader left the offset,
+    /// or `nil` if UIKit has not moved the offset to the end of shorter content since.
+    ///
+    /// The value stays until the reader, the app or the view scrolls again.
+    private var showedEndBeforeClamp: Bool?
+
     private struct TileKey: Hashable {
         var serial: UInt64
         var run: Int
@@ -632,28 +651,18 @@ package final class MarkdownSurfaceView: UIView {
         return max(-scrollView.adjustedContentInset.top, target)
     }
 
-    /// Returns the content offset from which a change to the reply makes the view scroll to the
-    /// end of the scroll view, or `nil` if the change makes it scroll by the distance that the
-    /// visible text moved.
-    ///
-    /// The view scrolls to the end while the scroll view shows the end of its content. It keeps
-    /// the scroll to the end that an earlier change picked while that scroll waits and the offset
-    /// stays where it was.
-    private func scrollToEndStart() -> CGFloat? {
-        guard let scrollView else {
-            return nil
-        }
-        let offset = scrollView.contentOffset.y
-        if case .toEnd(let start) = pendingScroll, abs(offset - start) < 1 {
-            return start
-        }
-        return showsEndOfScrollView ? offset : nil
-    }
-
     /// Whether the enclosing scroll view shows the end of its content.
+    ///
+    /// If UIKit moved the offset to the end of shorter content, the reader did not pick the end.
+    /// The view then reports whether the scroll view showed the end before that move. If a reply
+    /// reports a shorter height and then a taller one, a reader who was above the end is not
+    /// scrolled to the end.
     private var showsEndOfScrollView: Bool {
         guard let scrollView else {
             return false
+        }
+        if let showedEndBeforeClamp {
+            return showedEndBeforeClamp
         }
         let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
         return scrollView.contentOffset.y + scrollView.bounds.height >= end - 1
@@ -725,14 +734,20 @@ package final class MarkdownSurfaceView: UIView {
         setNeedsLayout()
         selectionDidMove()
         if keepsVisibleContentInPlace, let scrollView {
-            if let start = scrollToEndStart() {
-                pendingScroll = .toEnd(from: start)
-            } else if case .by(let scroll, let distance) = pendingScroll {
+            let offset = scrollView.contentOffset.y
+            switch pendingScroll {
+            case .toEnd(let from) where abs(offset - from) < 1:
+                break
+            case _ where showsEndOfScrollView:
+                pendingScroll = .toEnd(from: offset)
+            case .by(let scroll, let distance):
                 pendingScroll = .by(scroll, distance: distance + anchorShift)
-            } else if anchorShift != 0 {
-                pendingScroll = .by(SharedScroll.current(in: scrollView), distance: anchorShift)
-            } else {
-                pendingScroll = .none
+            case .none, .toEnd:
+                if anchorShift != 0 {
+                    pendingScroll = .by(SharedScroll.current(in: scrollView), distance: anchorShift)
+                } else {
+                    pendingScroll = .none
+                }
             }
         }
         anchorShiftDuringWait += anchorShift
@@ -758,15 +773,11 @@ package final class MarkdownSurfaceView: UIView {
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
-    /// the scroll that it waits for, and the anchor moves to the top of that part. The part moves
-    /// with the text at its top if the view or the host scrolls after a change. While the reader
-    /// drags the scroll view at its end, the view scrolls neither by the distance that the text
-    /// moved nor to the end, so the part stays where it is. A selection in the scroll view keeps
-    /// the part moving with the text, because a part that stays can replace the units that the
-    /// selection needs. If the view draws with strips and has not chosen yet to show the latest
-    /// layout, the reply reports the height of the shown layout meanwhile, so that a host resizes
-    /// only once the view has chosen to show the new layout or to wait for its strips. A view
-    /// that draws only tiles never waits, so its reply reports each new height at once.
+    /// the scroll that it waits for, and the anchor moves to the top of that part. If the view
+    /// draws with strips and has not chosen yet to show the latest layout, the reply reports the
+    /// height of the shown layout meanwhile, so that a host resizes only once the view has chosen
+    /// to show the new layout or to wait for its strips. A view that draws only tiles never
+    /// waits, so its reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -781,11 +792,10 @@ package final class MarkdownSurfaceView: UIView {
         }
         reply.anchor = shown.minY
         reply.anchorOwner = self
-        let readerDragsAtEnd =
-            scrollToEndStart() != nil && scrollView?.isTracking == true
-            && Self.selectingView?.scrollView !== scrollView
-        let scrolls = keepsVisibleContentInPlace && scrollView != nil && !readerDragsAtEnd
-        reply.ensureLayout(in: heights, followsAnchor: onAnchorShift != nil || scrolls)
+        reply.ensureLayout(
+            in: heights,
+            followsAnchor: onAnchorShift != nil || (keepsVisibleContentInPlace && scrollView != nil)
+        )
     }
 
     /// Why a view stops waiting for the strips of the reply's latest layout.
@@ -1305,13 +1315,31 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingScroll = .none
+            showedEndBeforeResize = nil
+            showedEndBeforeClamp = nil
         }
         scrollView = enclosing
-        offsetObservation = enclosing?.observe(\.contentOffset, options: []) {
-            [weak self] _, _ in
+        contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
+            [weak self] _, change in
+            let isPrior = change.isPrior
             MainActor.assumeIsolated {
                 guard let self else {
                     return
+                }
+                self.showedEndBeforeResize = isPrior ? self.showsEndOfScrollView : nil
+            }
+        }
+        offsetObservation = enclosing?.observe(\.contentOffset, options: [.old, .new]) {
+            [weak self] _, change in
+            let moves = change.oldValue != change.newValue
+            MainActor.assumeIsolated {
+                guard let self else {
+                    return
+                }
+                if moves, let showedEnd = self.showedEndBeforeResize {
+                    self.showedEndBeforeClamp = self.showedEndBeforeClamp ?? showedEnd
+                } else if moves {
+                    self.showedEndBeforeClamp = nil
                 }
                 self.updateAnchor()
                 if case .by(let scroll, _) = self.pendingScroll, let scrollView = self.scrollView,

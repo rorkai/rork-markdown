@@ -1247,41 +1247,6 @@ func blocksBelowMoveWhenAStyleGrowsThePaddingOfABlockWithoutUnits() throws {
     #expect(abs(moved.top - reply.anchor - distance) < 0.5)
 }
 
-private final class DraggedScrollView: UIScrollView {
-    override var isTracking: Bool { true }
-}
-
-@MainActor
-@Test("A view at the end of a scroll view that the reader drags lays out only its visible area")
-func viewAtTheEndOfADraggedScrollViewLaysOutItsVisibleArea() throws {
-    let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
-    let items = TestList(items: (0..<50).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
-    let top = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs()).height + 10
-    let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
-    let reply = unlaidOut(document, jobs: HeldJobs())
-    reply.synchronousBudget = .zero
-    reply.ensureLayout(in: top..<(top + 1))
-    let window = try makeWindow()
-    let scrollView = DraggedScrollView(frame: window.bounds)
-    scrollView.contentInsetAdjustmentBehavior = .never
-    window.addSubview(scrollView)
-    window.isHidden = false
-    let size = CGSize(width: window.bounds.width, height: reply.height)
-    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: size))
-    surface.keepsVisibleContentInPlace = true
-    surface.drawsTextWithMetal = false
-    surface.reply = reply
-    scrollView.addSubview(surface)
-    scrollView.contentSize = size
-    scrollView.contentOffset.y = size.height - window.bounds.height
-    surface.layoutIfNeeded()
-    let visible = scrollView.contentOffset.y..<(scrollView.contentOffset.y + window.bounds.height)
-    let laidOut = reply.allUnits().filter { $0.layout.text.contains("Item") }
-
-    #expect(!laidOut.isEmpty)
-    #expect(laidOut.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
-}
-
 @MainActor
 @Test("A style change that grows the top padding of a block without units keeps the anchor in it")
 func anchorInThePaddingOfABlockWithoutUnitsStaysWhenAStyleGrowsIt() {
@@ -1296,38 +1261,48 @@ func anchorInThePaddingOfABlockWithoutUnitsStaysWhenAStyleGrowsIt() {
 }
 
 @MainActor
-@Test("A view at the end of a scroll view that nobody holds reaches its height in one resize")
-func viewAtTheEndOfAnIdleScrollViewReachesItsHeightInOneResize() throws {
-    let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
-    let items = TestList(items: (0..<50).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
-    let top = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs()).height + 10
-    let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
-    let reply = unlaidOut(document, jobs: HeldJobs())
+@Test("A view that UIKit moves to the end of shorter content does not scroll to the end")
+func viewMovedToTheEndOfShorterContentDoesNotScrollToTheEnd() async throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.bottom += 100
+    var tall = TextSize.standard.style
+    tall.code.lineHeight = .exact(points: 64)
+    let lines = (0..<12).map { String(repeating: "a", count: 200) + "\($0)" }
+    let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let jobs = HeldJobs()
+    let document = TestDocument([.list(rows), .code(info: "swift", lines: lines)])
+    let reply = unlaidOut(document, style: padded, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.ensureLayout(in: top..<(top + 1))
+    reply.ensureLayout(in: 0..<4_000)
     let window = try makeWindow()
     let scrollView = UIScrollView(frame: window.bounds)
     scrollView.contentInsetAdjustmentBehavior = .never
     window.addSubview(scrollView)
     window.isHidden = false
-    let size = CGSize(width: window.bounds.width, height: reply.height)
-    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: size))
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
     surface.keepsVisibleContentInPlace = true
     surface.drawsTextWithMetal = false
     surface.reply = reply
     scrollView.addSubview(surface)
-    scrollView.contentSize = size
-    scrollView.contentOffset.y = size.height - window.bounds.height
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    resize()
+    scrollView.contentOffset.y = reply.height - window.bounds.height - 60
     surface.layoutIfNeeded()
-    surface.frame.size.height = surface.intrinsicContentSize.height
-    scrollView.contentSize = surface.frame.size
-    surface.layoutIfNeeded()
-    let end = scrollView.contentSize.height - window.bounds.height
-    let visible = scrollView.contentOffset.y..<(scrollView.contentOffset.y + window.bounds.height)
+    reply.setStyle(tall)
+    resize()
+    let clamped = scrollView.contentOffset.y
+    try #require(abs(clamped + window.bounds.height - scrollView.contentSize.height) < 1)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    resize()
 
-    #expect(abs(scrollView.contentOffset.y - end) < 0.5)
-    #expect(abs(surface.intrinsicContentSize.height - surface.frame.height) < 0.5)
-    #expect(!reply.needsLayout(in: visible))
+    #expect(abs(clamped - (reply.height - window.bounds.height)) > 100)
+    #expect(abs(scrollView.contentOffset.y - clamped) < 1)
 }
 
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
