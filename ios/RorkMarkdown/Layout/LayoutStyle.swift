@@ -250,6 +250,9 @@ package struct LayoutStyle: Sendable {
     /// The faces that strong and emphasized text take in the style's fonts.
     package let faces = FontFaces()
 
+    /// The ink bounds of the glyphs that the style's text draws.
+    package let glyphInkBounds = GlyphInkBounds()
+
     /// Creates a layout style.
     package init(
         body: TextStyle,

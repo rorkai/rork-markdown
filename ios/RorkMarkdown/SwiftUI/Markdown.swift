@@ -98,7 +98,8 @@ public struct Markdown: View {
     /// - Core Text orders its right-to-left text differently from TextKit.
     /// - TextKit adds a hyphen at one of its line breaks.
     /// - It is longer than 2,048 UTF-16 code units and lays out on the main thread.
-    /// - It draws more than 64 points past a side of the view.
+    /// - Its ink reaches more than 64 points past a side of the view, as the swash of a script
+    ///   font can.
     ///
     /// The built-in cards of code blocks at the top level of the reply always draw their text in
     /// tiles. A whole view keeps its tiles at a display scale that is not a whole number, and when

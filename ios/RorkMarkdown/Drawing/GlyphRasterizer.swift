@@ -409,38 +409,23 @@ package enum GlyphRasterizer {
         imageSubpixelPosition: ImageSubpixelPosition = .zero,
         scale: CGFloat
     ) -> GlyphBitmap? {
-        var glyph = glyph
-        var bounds = CGRect.zero
-        let isColor = isColorGlyph(glyph, in: font)
-        CTFontGetBoundingRectsForGlyphs(
-            isColor ? imageFont(for: font) : font,
-            .horizontal,
-            &glyph,
-            &bounds,
-            1
-        )
-        var outlineBounds: CGRect?
-        if !isColor, let outline = CTFontCreatePathForGlyph(font, glyph, nil), !outline.isEmpty {
-            let pathBounds = outline.boundingBoxOfPath
-            outlineBounds = pathBounds
-            bounds = bounds.isEmpty ? pathBounds : bounds.union(pathBounds)
-        }
+        let glyphBounds = glyphBounds(of: glyph, in: font)
+        let isColor = glyphBounds.isColor
+        var bounds = glyphBounds.bounds
         guard bounds.width.isFinite, bounds.height.isFinite else {
             return nil
         }
         guard !bounds.isEmpty else {
             return emptyBitmap(isColor: isColor)
         }
-        let matrix = CTFontGetMatrix(font)
-        let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
-        let step = CTFontGetSize(font) * stretch / 2
+        let step = glyphBounds.step
         let side = CGFloat(drawingLimit - 4 * padding - 2) / scale
-        if let outlineBounds, max(bounds.width, bounds.height) > side {
+        if let outlineBounds = glyphBounds.outline, max(bounds.width, bounds.height) > side {
             bounds = outlineBounds
         }
         let room = CGSize(width: side - bounds.width, height: side - bounds.height)
         var margins = Margins.zero
-        if !isColor, CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
+        if glyphBounds.isOutlineOfColorFont {
             let x = max(0, min(step, room.width / 2))
             let y = max(0, min(step, room.height / 2))
             margins = Margins(minX: x, maxX: x, minY: y, maxY: y)
@@ -504,6 +489,85 @@ package enum GlyphRasterizer {
             return nil
         }
         return cropped(drawn.bitmap, to: ink)
+    }
+
+    /// Returns the rectangle around a glyph's origin that drawing the glyph can paint, in points
+    /// with y pointing up.
+    ///
+    /// It holds the area that ``bitmap(of:in:subpixelPosition:imageSubpixelPosition:scale:)``
+    /// first draws the glyph into at any scale. That area is a color glyph's image, or an outline
+    /// glyph's reported bounds joined with its outline, with any slant that the font's matrix adds
+    /// and with margins around an outline glyph of a font with color glyphs. A glyph too large for
+    /// that method's drawing limit at a scale is first drawn into less. Only ink that a font draws
+    /// outside both of its bounds, which that method finds by drawing the glyph again, lies
+    /// outside the rectangle. A glyph can paint nothing inside it, as U+0338 does in Hoefler Text
+    /// (iOS 27.2 simulator, 2026-12-20).
+    ///
+    /// - Parameters:
+    ///   - glyph: The glyph's index in `font`.
+    ///   - font: The font that draws the glyph.
+    /// - Returns: The rectangle in points from the glyph's origin, or a null rectangle if the
+    ///   glyph's bounds are empty or not finite, so that the rasterizer draws nothing.
+    package static func inkBounds(of glyph: CGGlyph, in font: CTFont) -> CGRect {
+        let glyphBounds = glyphBounds(of: glyph, in: font)
+        let bounds = glyphBounds.bounds
+        guard bounds.width.isFinite, bounds.height.isFinite, !bounds.isEmpty else {
+            return .null
+        }
+        guard glyphBounds.isOutlineOfColorFont else {
+            return bounds
+        }
+        return bounds.insetBy(dx: -glyphBounds.step, dy: -glyphBounds.step)
+    }
+
+    /// What a glyph's font tells about where the glyph draws, in points around its origin with y
+    /// pointing up.
+    private struct GlyphBounds {
+        /// Whether the glyph is a color image.
+        var isColor: Bool
+
+        /// The bounds that the font reports, joined with ``outline`` if the glyph has one.
+        var bounds: CGRect
+
+        /// The bounds of the glyph's outline, or `nil` for a color glyph or a glyph without one.
+        var outline: CGRect?
+
+        /// Half the font's size, stretched by the font's matrix, which is how far the area that
+        /// the glyph is drawn into grows on a side.
+        var step: CGFloat
+
+        /// Whether the glyph is an outline glyph of a font with color glyphs, which such a font
+        /// can draw away from both bounds.
+        var isOutlineOfColorFont: Bool
+    }
+
+    private static func glyphBounds(of glyph: CGGlyph, in font: CTFont) -> GlyphBounds {
+        var glyph = glyph
+        var bounds = CGRect.zero
+        let isColor = isColorGlyph(glyph, in: font)
+        CTFontGetBoundingRectsForGlyphs(
+            isColor ? imageFont(for: font) : font,
+            .horizontal,
+            &glyph,
+            &bounds,
+            1
+        )
+        var outlineBounds: CGRect?
+        if !isColor, let outline = CTFontCreatePathForGlyph(font, glyph, nil), !outline.isEmpty {
+            let pathBounds = outline.boundingBoxOfPath
+            outlineBounds = pathBounds
+            bounds = bounds.isEmpty ? pathBounds : bounds.union(pathBounds)
+        }
+        let matrix = CTFontGetMatrix(font)
+        let stretch = max(hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d))
+        return GlyphBounds(
+            isColor: isColor,
+            bounds: bounds,
+            outline: outlineBounds,
+            step: CTFontGetSize(font) * stretch / 2,
+            isOutlineOfColorFont: !isColor
+                && CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+        )
     }
 
     /// Returns the coverage of a task box or a check mark as

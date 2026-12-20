@@ -522,6 +522,79 @@ func preparedRunsOfAVeryLongParagraphMatchTextKit() throws {
     #expect(abs(drawn - laidOut) < 0.5)
 }
 
+@TextRenderActor
+@Test(
+    "The ink that a layout measures holds the ink of its glyph bitmaps and rectangles at each text size, at 1x, 2x and 3x"
+)
+func measuredInkHoldsDrawnInk() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let fontInstances = FontInstances()
+    let renderer = try await GlyphRenderer(
+        device: device,
+        colorPixelFormat: .bgra8Unorm,
+        sampleCount: 1,
+        atlas: GlyphAtlas(
+            device: device,
+            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
+        ),
+        fontInstances: fontInstances
+    )
+    let samples = try LayoutSamples.all() + drawingSamples
+    var checked = 0
+    for size in TextSize.allCases {
+        var style = size.style
+        style.link.isUnderlined = true
+        for sample in samples {
+            for layout in sample.layouts(style: style) where layout.isDrawableFromRuns {
+                let lines = 0..<layout.lines.count
+                for scale: CGFloat in [1, 2, 3] {
+                    guard
+                        let drawn = renderer.horizontalInkExtent(
+                            of: layout.glyphRuns(lines: lines),
+                            rectangles: layout.rectangles(lines: lines, scale: scale),
+                            scale: scale
+                        )
+                    else {
+                        continue
+                    }
+                    let measured = try #require(layout.horizontalInkExtent, "\(sample.name)")
+                    #expect(
+                        measured.lowerBound <= drawn.lowerBound
+                            && drawn.upperBound <= measured.upperBound,
+                        "\(sample.name) at \(size) and \(scale)x: \(measured) holds no \(drawn)"
+                    )
+                    checked += 1
+                }
+            }
+        }
+    }
+    #expect(checked > 300)
+}
+
+@Test(
+    "The ink that a layout measures holds the strikethrough of text in a font that mirrors glyphs"
+)
+func measuredInkHoldsMirroredStrikethrough() throws {
+    var matrix = CGAffineTransform(scaleX: -1, y: 1)
+    var style = LayoutStyle.standard(for: .standard)
+    style.body.font = CTFontCreateWithName("Helvetica" as CFString, 26, &matrix) as UIFont
+    let document = TestDocument([.paragraph([.strikethrough([.text("a word")])])])
+    let block = try #require(document.blocks.first)
+    let layout = BlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width
+    )
+    layout.prepareGlyphRuns()
+    let ink = try #require(layout.horizontalInkExtent)
+    let frames = layout.rectangles(lines: 0..<layout.lines.count, scale: 2).map(\.frame)
+    #expect(!frames.isEmpty)
+    for frame in frames {
+        #expect(ink.lowerBound <= frame.minX && frame.maxX <= ink.upperBound, "\(frame)")
+    }
+}
+
 @Test(
     "Runs that the layout prepares in one pass equal the runs and rectangles that it builds for each request"
 )
@@ -535,6 +608,7 @@ func preparedRunsMatchRunsBuiltForEachRequest() throws {
             guard built.isDrawableFromRuns else {
                 continue
             }
+            #expect(prepared.horizontalInkExtent == built.horizontalInkExtent, "\(sample.name)")
             let count = built.lines.count
             for lines in [0..<count, 1..<max(1, count - 1), max(0, count - 1)..<count + 2] {
                 let builtRuns = built.glyphRuns(lines: lines)
