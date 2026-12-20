@@ -1659,12 +1659,7 @@ package final class ReplyLayout {
     /// width still leaves the layout alone.
     private func forgetBlocks() {
         resets += 1
-        switch locateAnchor() {
-        case nil, .below:
-            lastResetRemovedTextAtAnchor = false
-        case .aboveText, .inside:
-            lastResetRemovedTextAtAnchor = true
-        }
+        lastResetRemovedTextAtAnchor = anchor >= 0 && anchor < height
         stripOrigin = 0
         let dropped = entries
         entries = []

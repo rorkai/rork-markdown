@@ -59,6 +59,9 @@ package final class MarkdownSurfaceView: UIView {
             guard reply !== oldValue else {
                 return
             }
+            if keepsVisibleContentInPlace, let scrollView {
+                readerPlace?.takeUnobservedScroll(in: scrollView)
+            }
             let change = oldValue.map(placeChange(replacing:)) ?? (shift: 0, removesPlace: false)
             oldValue?.removeChangeObserver(self)
             oldValue?.releaseHeight(for: self)
@@ -68,7 +71,9 @@ package final class MarkdownSurfaceView: UIView {
             cancelStripWait()
             removeAllLayers()
             forgetCodeBlocks()
-            pendingShift = nil
+            if change.removesPlace {
+                pendingShift = nil
+            }
             shownResets = reply?.resets ?? 0
             clearSelection()
             replyDidChange(anchorShift: change.shift, startsOver: change.removesPlace)
@@ -667,7 +672,9 @@ package final class MarkdownSurfaceView: UIView {
         selectionDidMove()
         let resets = reply?.resets ?? shownResets
         let startsOver =
-            startsOver || (resets != shownResets && reply?.lastResetRemovedTextAtAnchor == true)
+            startsOver
+            || (resets != shownResets && reply?.anchorOwner === self
+                && reply?.lastResetRemovedTextAtAnchor == true)
         shownResets = resets
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
             readerPlace.changeDidArrive(
@@ -1009,19 +1016,31 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns how showing ``reply`` in place of `oldReply` moves the reader's place.
     ///
+    /// If the place lies below `oldReply`, the anchor of ``reply`` lies the same distance below
+    /// it from then on, so that its later changes of height move the place too.
+    ///
     /// - Parameter oldReply: The reply that the view showed.
     /// - Returns: The distance that the text below the view moves if the place lies below
     ///   `oldReply`, and whether the place lay in the text of `oldReply`.
     private func placeChange(
         replacing oldReply: ReplyLayout
     ) -> (shift: CGFloat, removesPlace: Bool) {
-        guard keepsVisibleContentInPlace, oldReply.anchorOwner === self, oldReply.anchor > 0 else {
+        guard keepsVisibleContentInPlace, scrollView != nil else {
             return (0, false)
         }
-        guard oldReply.anchor >= oldReply.height else {
+        let place = latestVisibleRect(of: oldReply).minY + readerPlaceBelowTop(of: oldReply)
+        guard place >= 0 else {
+            return (0, false)
+        }
+        guard place >= oldReply.height else {
             return (0, true)
         }
-        return ((reply?.height ?? 0) - oldReply.height, false)
+        guard let reply else {
+            return (-oldReply.height, false)
+        }
+        reply.anchor = reply.height + place - oldReply.height
+        reply.anchorOwner = self
+        return (reply.height - oldReply.height, false)
     }
 
     /// Moves the anchor to the reader's place after the reader takes hold of the scroll view.
@@ -1260,9 +1279,12 @@ package final class MarkdownSurfaceView: UIView {
             readerPlace?.add(self, in: enclosing, observesTouches: keepsVisibleContentInPlace)
         }
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
-            [weak self] _, change in
+            [weak self] scrollView, change in
             let isPrior = change.isPrior
             MainActor.assumeIsolated {
+                if isPrior {
+                    self?.readerPlace?.takeUnobservedScroll(in: scrollView)
+                }
                 self?.readerPlace?.isResizing = isPrior
             }
         }
@@ -1276,7 +1298,9 @@ package final class MarkdownSurfaceView: UIView {
                 if moves {
                     self.readerPlace?.offsetDidMove(in: scrollView)
                 }
-                self.updateAnchor()
+                if !self.keepsVisibleContentInPlace || self.readerPlace?.isResizing != true {
+                    self.updateAnchor()
+                }
                 if self.stripWaitStart != nil {
                     self.updateStripWait()
                 }
@@ -3405,7 +3429,7 @@ private final class ReaderPlace {
 
     /// Takes the place from the scroll view if its offset moved without a notification, as it
     /// does when the app sets the bounds of the scroll view.
-    private func takeUnobservedScroll(in scrollView: UIScrollView) {
+    func takeUnobservedScroll(in scrollView: UIScrollView) {
         if scrollView.contentOffset.y != observedOffset {
             take(from: scrollView)
         }
