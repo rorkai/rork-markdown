@@ -89,7 +89,7 @@ package struct PlacedCodeBlock {
 /// into the next job together, and a unit keeps its earlier layout until its new one is ready.
 ///
 /// Until a reply is first laid out, its blocks have heights estimated from the width of their
-/// text, its paragraphs and its hard line breaks. A view that is about to show the reply calls
+/// text, its paragraphs and its line breaks. A view that is about to show the reply calls
 /// ``ensureLayout(in:followsAnchor:)``, which lays out the units in the visible area on the main
 /// actor, so the first frame already shows text.
 /// While ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the
@@ -197,12 +197,12 @@ package final class ReplyLayout {
 
         /// Estimates how many lines a text fills when it wraps at a width.
         ///
-        /// Each paragraph and hard line break starts a line, and on average the last line that
+        /// Each paragraph and line break starts a line, and on average the last line that
         /// each start begins is half full. So the text fills half a line for each start plus its
         /// width over the width of a line, and never fewer lines than it starts.
         ///
         /// - Parameters:
-        ///   - starts: The number of paragraphs and hard line breaks in the text.
+        ///   - starts: The number of paragraphs and line breaks in the text.
         ///   - halfEms: The width of the text in half ems.
         ///   - width: The width in points that the text wraps at.
         ///   - pointSize: The point size of the text's font.

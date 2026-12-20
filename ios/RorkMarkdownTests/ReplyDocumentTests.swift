@@ -354,6 +354,30 @@ func wideTextEstimatesMatchLayout() async throws {
 }
 
 @MainActor
+@Test("Soft line breaks, which the renderer starts a line at, are estimated near their height")
+func softLineBreakEstimatesMatchLayout() async throws {
+    let lines = (1...8).map { "Line \($0) of a short poem" }
+    let japanese = (1...8).map { "第\($0)行の短い詩です" }
+    let texts = [
+        lines.joined(separator: "\n"),
+        lines.joined(separator: "\r\n"),
+        japanese.joined(separator: "\n"),
+    ]
+    for text in texts {
+        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.layout.synchronousBudget = .zero
+        document.update(text: text, isComplete: true)
+        let estimate = document.layout.height
+        await document.layout.laidOut()
+        let height = document.layout.height
+        #expect(
+            abs(estimate - height) < height / 10,
+            "\(estimate) for \(height) of \(text.prefix(9).debugDescription)"
+        )
+    }
+}
+
+@MainActor
 @Test("A long Japanese text waits for its parse at a height within a tenth of its layout")
 func longWideTextWaitsNearItsHeight() async throws {
     let text = Array(repeating: try japaneseParagraph(), count: 20).joined(separator: "\n\n")

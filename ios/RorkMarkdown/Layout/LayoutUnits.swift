@@ -131,7 +131,7 @@ package struct LayoutUnits: Sendable {
     }
 
     /// Returns the width of the text in a run of units in half ems, and the number of paragraphs,
-    /// lines of code and hard line breaks in it.
+    /// lines of code and line breaks in it.
     package func textCounts(
         ofUnits range: Range<Int>
     ) -> (halfEms: Int, paragraphs: Int, lineBreaks: Int) {
@@ -288,7 +288,7 @@ package struct LayoutUnit: Sendable {
     /// The number of paragraphs, headings, table rows and lines of code in the unit.
     let paragraphs: Int
 
-    /// The number of hard line breaks in the unit.
+    /// The number of line breaks in the unit's text, hard or soft, with a CRLF as one.
     let lineBreaks: Int
 
     init(wholeBlock block: PatchBlock, source: [UInt16]) {
@@ -303,7 +303,8 @@ package struct LayoutUnit: Sendable {
         retainedBytes = 2 * range.count + Self.byteCount(of: records)
         (halfEms, paragraphs, lineBreaks) = Self.textCounts(
             of: block.records[...],
-            rootKind: root?.kind
+            rootKind: root?.kind,
+            source: source
         )
     }
 
@@ -330,7 +331,8 @@ package struct LayoutUnit: Sendable {
         retainedBytes = 2 * range.count + Self.byteCount(of: unitRecords)
         (halfEms, paragraphs, lineBreaks) = Self.textCounts(
             of: block.records[records],
-            rootKind: root.kind
+            rootKind: root.kind,
+            source: source
         )
     }
 
@@ -356,7 +358,8 @@ package struct LayoutUnit: Sendable {
 
     private static func textCounts(
         of records: ArraySlice<PatchRecord>,
-        rootKind: RecordKind?
+        rootKind: RecordKind?,
+        source: [UInt16]
     ) -> (halfEms: Int, paragraphs: Int, lineBreaks: Int) {
         var halfEms = 0
         var paragraphs = 0
@@ -367,6 +370,9 @@ package struct LayoutUnit: Sendable {
                 halfEms += Int(record.values[2])
                 if rootKind == .code {
                     paragraphs += 1
+                } else {
+                    let range = Int(record.start)..<Int(record.end)
+                    lineBreaks += softLineBreaks(in: range, of: source)
                 }
             case .replaced:
                 halfEms += Int(record.values[2])
@@ -380,6 +386,22 @@ package struct LayoutUnit: Sendable {
             }
         }
         return (halfEms, paragraphs, lineBreaks)
+    }
+
+    /// Counts the line endings in a range of the source, with a CRLF as one.
+    ///
+    /// The renderer starts a line at each line ending that a text segment keeps, as it does at a
+    /// hard line break.
+    private static func softLineBreaks(in range: Range<Int>, of source: [UInt16]) -> Int {
+        let range = range.clamped(to: source.indices)
+        var count = 0
+        for index in range {
+            let next = index + 1 < range.upperBound ? source[index + 1] : 0
+            if source[index] == 0x0A || (source[index] == 0x0D && next != 0x0A) {
+                count += 1
+            }
+        }
+        return count
     }
 }
 
