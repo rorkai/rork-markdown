@@ -44,7 +44,7 @@ use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::math::{
     Error, FormulaLayout, GlyphFont, MathFont, MathGlyph, MathRule, TextFonts,
 };
-use rork_markdown_layout::shape::FontInstance;
+use rork_markdown_layout::shape::{FontInstance, FontMetrics};
 use rork_markdown_math::{Formula, Mode};
 
 /// The point size of the layouts, whose em is 1,000 points.
@@ -1389,6 +1389,48 @@ fn right_to_left_text_keeps_its_glyphs_in_the_order_of_its_styles() -> Result<()
             .collect();
         if !matches!(order[..], [(_, alef), (_, bet)] if bet < alef) {
             return Err(format!("the glyphs of {text:?} are {order:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> Result<(), String> {
+    let fonts = fonts()?;
+    let regular = fonts.text.first().ok_or("STIX Two Text is missing")?;
+    let plain = [FontInstance::with_point_size(regular.font.clone(), 17.0)];
+    for ascent in [
+        11.425_781_25,
+        13.330_078_125,
+        16.186_523_437_5,
+        20.947_265_625,
+        26.66,
+    ] {
+        let measured = [FontInstance {
+            metrics: Some(FontMetrics {
+                ascent,
+                descent: ascent / 4.0,
+                leading: 1.712_890_625,
+            }),
+            ..plain[0].clone()
+        }];
+        for tex in [
+            "\\text{gh}",
+            "\\scriptstyle\\text{gh}",
+            "x^{\\text{jog}}",
+            "\\text{Typography}",
+        ] {
+            let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+            let lay_out = |instances: &[FontInstance]| {
+                fonts
+                    .math
+                    .lay_out(&formula, 18.0, instances, TextFonts::default())
+                    .map_err(|error| error.to_string())
+            };
+            let (expected, laid_out) = (lay_out(&plain)?, lay_out(&measured)?);
+            if laid_out != expected {
+                return Err(format!("{tex} gives {laid_out:?} instead of {expected:?}"));
+            }
         }
     }
     Ok(())

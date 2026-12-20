@@ -14,7 +14,9 @@ use rork_markdown_layout::display_list::{
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
 use rork_markdown_layout::math::{self, FormulaLayout, MathGlyph, MathRule};
-use rork_markdown_layout::shape::{FontInstance, FontMatrix, SegmentProperties, shape};
+use rork_markdown_layout::shape::{
+    FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
+};
 use rork_markdown_layout::typesetter::{
     DisplayFormula, Error, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
     Typesetter,
@@ -1269,6 +1271,109 @@ fn a_line_box_takes_the_largest_rounded_metrics_of_its_fonts()
         ..style
     };
     assert_eq!(boxes(&style)?[1].1, 30.1);
+    Ok(())
+}
+
+#[test]
+fn a_line_box_takes_the_metrics_that_the_host_gives_its_fonts_as_they_are()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "ab\ncd";
+    let fonts = [
+        FontInstance {
+            metrics: Some(FontMetrics {
+                ascent: 8.5,
+                descent: 1.75,
+                leading: -1.5,
+            }),
+            ..latin_and_hebrew()?
+        },
+        FontInstance {
+            metrics: Some(FontMetrics {
+                ascent: 12.25,
+                descent: 2.375,
+                leading: 3.125,
+            }),
+            ..TestFont::new(&[("abcd", 500), (" ", 500)])
+                .line(1230, -230, 300)
+                .instance()?
+        },
+    ];
+    let runs = [
+        StyleRun {
+            range: 0..1,
+            font: 0,
+            style: 0,
+        },
+        StyleRun {
+            range: 1..3,
+            font: 1,
+            style: 0,
+        },
+        StyleRun {
+            range: 3..5,
+            font: 0,
+            style: 0,
+        },
+    ];
+    let style = ParagraphStyle {
+        line_spacing: 4.0,
+        ..ParagraphStyle::default()
+    };
+    let boxes: Vec<_> = laid_out(text, &runs, &fonts, &style)?[0]
+        .lines
+        .iter()
+        .map(|line| (line.top, line.height, line.baseline))
+        .collect();
+    assert_eq!(boxes, [(0.0, 17.75, 12.25), (21.75, 10.25, 30.25)]);
+    Ok(())
+}
+
+#[test]
+fn a_font_whose_metrics_are_not_finite_fails_the_layout() -> Result<(), Box<dyn std::error::Error>>
+{
+    let text = "ab";
+    let metrics = FontMetrics {
+        ascent: 8.5,
+        descent: 1.75,
+        leading: 0.0,
+    };
+    for invalid in [
+        FontMetrics {
+            ascent: f64::NAN,
+            ..metrics
+        },
+        FontMetrics {
+            descent: f64::INFINITY,
+            ..metrics
+        },
+        FontMetrics {
+            leading: f64::NEG_INFINITY,
+            ..metrics
+        },
+    ] {
+        let fonts = [FontInstance {
+            metrics: Some(invalid),
+            ..latin_and_hebrew()?
+        }];
+        let laid_out = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default());
+        assert_eq!(laid_out.err(), Some(Error::InvalidMetrics));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_line_without_host_metrics_keeps_its_minimum_height_at_sizes_past_whole_f32_points()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [FontInstance {
+        point_size: 11_184_811.0,
+        ..TestFont::new(&[("a", 500)]).line(0, -1500, 0).instance()?
+    }];
+    let style = ParagraphStyle {
+        minimum_line_height: 16_777_218.0,
+        ..ParagraphStyle::default()
+    };
+    let groups = laid_out("a", &one_run("a"), &fonts, &style)?;
+    assert_eq!(groups[0].lines[0].height, 16_777_218.0);
     Ok(())
 }
 

@@ -555,6 +555,11 @@ package final class CoreFontState: Sendable {
     }
 
     /// Adds a font to the core and returns the index that the core gave it.
+    ///
+    /// The core takes the font's line metrics from UIKit, because TextKit 2 stacks lines with them.
+    /// They hold the leading of the Dynamic Type text styles, which the font's tables lack, and
+    /// UIKit raises the ascender of Helvetica by 0.15 em over the one that Core Text gives, as on
+    /// the iOS 27.2 simulator (2026-12-20).
     private func addToCore(_ font: CTFont) throws(Failure) -> UInt16 {
         var source = RmdFontSource(
             context: Unmanaged.passRetained(font).toOpaque(),
@@ -587,6 +592,12 @@ package final class CoreFontState: Sendable {
         let features = Self.features(of: font)
         let matrix = CTFontGetMatrix(font)
         let characterSet = Self.characterSet(of: font)
+        let lines = font as UIFont
+        var metrics = RmdFontMetrics(
+            ascent: lines.ascender,
+            descent: -lines.descender,
+            leading: lines.leading
+        )
         var index: UInt16 = 0
         let status = rmd_font_state_add_font(
             state,
@@ -605,6 +616,7 @@ package final class CoreFontState: Sendable {
             characterSet,
             characterSet.count,
             Self.enlargesSmallEmoji(font),
+            &metrics,
             &index
         )
         guard status == RMD_OK else {

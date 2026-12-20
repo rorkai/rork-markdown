@@ -81,10 +81,48 @@ pub struct FontInstance {
     /// tracking at 800 units to the em at that size advance 23 points, as on macOS 27.0.1 and the
     /// iOS 26.5 and 27.2 simulators (2026-12-18).
     pub enlarges_small_emoji: bool,
+    /// The ascent, descent and leading that the platform gives the instance, which a line box
+    /// takes as they are, or `None` for the values of the font's tables.
+    ///
+    /// A line still holds at least 0 above and below its baseline, and a negative leading counts
+    /// as 0, as the typesetter's module docs describe.
+    ///
+    /// The ascent and the descent from the tables are rounded to whole points, as TextKit 2
+    /// rounds them on macOS 27.0.1, and the leading is the line gap. They leave out what a
+    /// platform adds to a font. UIKit gives the system font's body style at the default size a
+    /// leading of 1.71 points that the font's `hhea` table does not hold, and TextKit 2 on the iOS
+    /// 27.2 simulator adds it below each line and leaves the ascent and descent unrounded
+    /// (2026-12-19).
+    pub metrics: Option<FontMetrics>,
+}
+
+/// How far a font's lines reach above and below the baseline and the space the font asks for
+/// below them, in points, for the font at its size and matrix, as UIKit's `ascender`,
+/// `descender` and `leading` give them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontMetrics {
+    /// The distance from the baseline up to the top of the font's line, positive for most fonts.
+    pub ascent: f64,
+    /// The distance from the baseline down to the bottom of the font's line, positive for most
+    /// fonts, which is the negated `descender` of UIKit.
+    pub descent: f64,
+    /// The space below the descent that the font asks for between its lines. A negative leading
+    /// counts as 0.
+    pub leading: f64,
+}
+
+impl FontMetrics {
+    /// Returns whether the ascent, the descent and the leading are all finite, which a layout
+    /// requires of the metrics of each font that it uses.
+    #[must_use]
+    pub const fn is_finite(self) -> bool {
+        self.ascent.is_finite() && self.descent.is_finite() && self.leading.is_finite()
+    }
 }
 
 impl FontInstance {
-    /// Returns the font at `point_size` points, with no feature settings and the identity matrix.
+    /// Returns the font at `point_size` points, with no feature settings, the identity matrix and
+    /// the metrics of the font's tables.
     #[must_use]
     pub const fn with_point_size(font: Font, point_size: f32) -> Self {
         Self {
@@ -93,6 +131,7 @@ impl FontInstance {
             features: Vec::new(),
             matrix: FontMatrix::IDENTITY,
             enlarges_small_emoji: false,
+            metrics: None,
         }
     }
 
@@ -243,8 +282,9 @@ pub struct FeatureSetting {
 /// offsets along the baseline scale by a, and what positioning features such as `kern`, `palt`
 /// and `mark` add to them scales by a + c. A mark that they attach to a base keeps its distance
 /// from the base's origin scaled by a + c, and an offset across the baseline scales by d. The
-/// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
-/// the font's ascent, descent and line gap by the magnitude of d. A mark that starts a line moves
+/// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph. It scales the
+/// ascent, descent and line gap from the font's tables by the magnitude of d, but it takes
+/// [`FontInstance::metrics`] as they are. A mark that starts a line moves
 /// until the box that the matrix makes of its bounding box starts at the pen, as Core Text
 /// measures it, so a slanted mark can move further than its outline needs.
 ///
