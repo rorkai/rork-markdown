@@ -356,10 +356,6 @@ package struct LayoutUnit: Sendable {
 
     /// Counts a line break at each line ending that a text segment keeps outside code, because the
     /// renderer starts a line there as it does at a hard line break.
-    ///
-    /// Each segment of a code or HTML block holds one line. A code line counts as a paragraph,
-    /// and an HTML line counts as a line break, because HTML has no paragraphs whose spacing it
-    /// would add.
     private static func textCounts(
         of records: ArraySlice<PatchRecord>,
         rootKind: RecordKind?
@@ -371,12 +367,9 @@ package struct LayoutUnit: Sendable {
             switch record.kind {
             case .text:
                 halfEms += Int(record.values[2])
-                switch rootKind {
-                case .code:
+                if rootKind == .code {
                     paragraphs += 1
-                case .html:
-                    lineBreaks += 1
-                default:
+                } else {
                     lineBreaks += Int(record.values[3])
                 }
             case .replaced:

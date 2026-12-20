@@ -1379,9 +1379,9 @@ RmdStatus rmd_parser_free(RmdParser **parser);
 /**
  * Counts the width, the lines and the paragraphs of UTF-8 text.
  *
- * A host estimates the height of a reply from these counts before it parses the reply, and the
- * width counts like the widths that a patch's segments carry, so the estimate agrees with one
- * from the segments of the same text. Bytes that are not UTF-8 count one half em for each byte
+ * A host estimates the height of a reply from these counts before it parses the reply. Each
+ * character counts as it counts in the widths that a patch's segments carry. The count reads the
+ * Markdown source, so it also counts the syntax that segments leave out. Bytes that are not UTF-8 count one half em for each byte
  * that does not continue a character. `bytes` may be null when `len` is 0. A null `out_counts`
  * returns `RMD_INVALID_ARGUMENT`. The call reads `bytes` only while it runs, and a panic leaves
  * `*out_counts` at zeros.
@@ -1392,7 +1392,9 @@ RmdStatus rmd_parser_free(RmdParser **parser);
  * aligned storage for the counts, which may be uninitialized and which nothing else reads or
  * writes during the call.
  */
-RmdStatus rmd_text_counts(const uint8_t *bytes, size_t len, RmdTextCounts *out_counts);
+RmdStatus rmd_text_counts(const uint8_t *bytes,
+                          size_t len,
+                          RmdTextCounts *out_counts);
 
 /**
  * Reads the accessibility tree and the spoken form of one formula from its TeX.

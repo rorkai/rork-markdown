@@ -3703,9 +3703,9 @@ private struct PlainTextChunk {
 
 /// The counts of a text that estimate its height before its blocks are known.
 ///
-/// The core counts the width like the width that it gives each segment of a patch, and a line
-/// at each line ending. An estimate from these counts then starts as many lines of the same
-/// width as one from the blocks of the same text.
+/// Each character counts as it counts in the width that the core gives each segment of a patch.
+/// The count reads the Markdown source, so it also counts the syntax that segments leave out,
+/// such as the `*` around emphasis.
 package struct TextCounts: Equatable {
     /// The width of the text in half ems.
     ///

@@ -102,12 +102,16 @@ struct StreamedDocument {
                 )
                 record.values[2] =
                     (shown?.values[2] ?? 0) + UInt32(TextCounts(of: added).halfEms)
-                record.values[3] = TestDocument.lineEndings(
-                    in: String(
-                        decoding: document.source[Int(record.start)..<Int(record.end)],
-                        as: UTF16.self
-                    )
-                )
+                var lineEndings = shown?.values[3] ?? 0
+                for index in counted..<Int(record.end) {
+                    let unit = document.source[index]
+                    let afterReturn =
+                        index > Int(record.start) && document.source[index - 1] == 0x0D
+                    if unit == 0x0D || (unit == 0x0A && !afterReturn) {
+                        lineEndings += 1
+                    }
+                }
+                record.values[3] = lineEndings
             }
             if position < oldCount {
                 blocks[index].records[position] = record

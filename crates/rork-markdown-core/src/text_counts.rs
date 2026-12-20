@@ -4,8 +4,9 @@ use crate::characters::{self, HIGH_BITS};
 
 /// The counts of a text that estimate its height before its blocks are known.
 ///
-/// The width counts like the width that the text segments of a patch carry, so an estimate from
-/// these counts and one from the segments of the same text agree.
+/// Each character counts as it counts in the width that the text segments of a patch carry. The
+/// count reads the Markdown source, so it also counts the syntax that segments leave out, such as
+/// the `*` around emphasis.
 ///
 /// ```
 /// use rork_markdown_core::TextCounts;
