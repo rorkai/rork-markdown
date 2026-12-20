@@ -88,10 +88,10 @@ package struct PlacedCodeBlock {
 /// into the next job together, and a unit keeps its earlier layout until its new one is ready.
 ///
 /// Until a reply is first laid out, its blocks have heights estimated from the length of their
-/// text. A view that is about to show the reply calls ``ensureLayout(in:)``, which lays out
-/// the units in the visible area on the main actor, so the first frame already shows text. While
-/// ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the rest and
-/// swaps in their exact heights at once. A view that takes its height from the reply calls
+/// text. A view that is about to show the reply calls ``ensureLayout(in:followsAnchor:)``, which
+/// lays out the units in the visible area on the main actor, so the first frame already shows text.
+/// While ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the
+/// rest and swaps in their exact heights at once. A view that takes its height from the reply calls
 /// ``layoutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
 /// scroll can show blocks with estimated heights before the job reaches them, and the view then
 /// lays out their visible units the same way. If changes start a new generation, the reply drops
@@ -481,8 +481,8 @@ package final class ReplyLayout {
     /// The layout generation whose blocks a parse off the main actor gave, until a frame after
     /// the job for their first screen ends, or `nil` after that.
     ///
-    /// Until then, ``ensureLayout(in:)`` lays out the visible area in another such job
-    /// instead of on the main actor, because no frame has shown the reply yet and a scroll view
+    /// Until then, ``ensureLayout(in:followsAnchor:)`` lays out the visible area in another such
+    /// job instead of on the main actor, because no frame has shown the reply yet and a scroll view
     /// can move to blocks with estimated heights in the frame that installs the job's results.
     private var firstScreenFollowsGeneration: UInt64?
 
@@ -703,7 +703,8 @@ package final class ReplyLayout {
         let unitCount: Int
         let firstUnit: Int
 
-        /// The units of the block from ``firstUnit`` to the end.
+        /// The units of the block to lay out, from ``firstUnit`` to the end or to a unit that
+        /// the work stops before.
         let units: [LayoutUnit]
 
         /// The colors of the lines of a code block.
@@ -755,7 +756,8 @@ package final class ReplyLayout {
         ///
         /// If a laid-out unit ends below the anchor, `unit` is the index of the first such unit in
         /// the block's plan. The distance below its top is then `distanceBelowUnit`, and it is
-        /// negative if the anchor is above the unit.
+        /// negative if the anchor is above the unit. The anchor can also lie in blocks above the
+        /// block that have no laid-out units, and both distances are then negative.
         case inside(
             y: CGFloat,
             key: Key,
@@ -783,6 +785,23 @@ package final class ReplyLayout {
             case .inside, .aboveText: true
             case .below: false
             }
+        }
+
+        /// The block whose place the anchor follows, or `nil` if the anchor is below the reply.
+        var key: Key? {
+            switch self {
+            case let .inside(_, key, _, _, _, _), let .aboveText(_, key, _, _): key
+            case .below: nil
+            }
+        }
+
+        /// Returns whether the anchor keeps its distance to the laid-out units of a block when
+        /// units above them change.
+        func followsUnits(of key: Key, version: UInt64) -> Bool {
+            guard case let .inside(_, anchorKey, anchorVersion, unit, _, _) = self else {
+                return false
+            }
+            return anchorKey == key && anchorVersion == version && unit != nil
         }
     }
 
@@ -1824,6 +1843,11 @@ package final class ReplyLayout {
 
     /// Moves a block to follow the block above it in the style of its layout.
     private func place(at index: Int) {
+        entries[index].top = placedTop(at: index)
+    }
+
+    /// Returns the top of a block that follows the block above it in the style of its layout.
+    private func placedTop(at index: Int) -> CGFloat {
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
             if top > 0 {
@@ -1831,7 +1855,7 @@ package final class ReplyLayout {
             }
             top += padding(of: entries[index]).top
         }
-        entries[index].top = top
+        return top
     }
 
     /// Returns the padding around a block's text, which a block that a renderer's view shows
@@ -1905,7 +1929,8 @@ package final class ReplyLayout {
     /// the visible area needs no layout and stays blank where those blocks are.
     ///
     /// - Parameter visible: The visible heights, in points from the top of the reply.
-    /// - Returns: `true` if the view should call ``ensureLayout(in:)`` before it draws.
+    /// - Returns: `true` if the view should call ``ensureLayout(in:followsAnchor:)`` before it
+    ///   draws.
     package func needsLayout(in visible: Range<CGFloat>) -> Bool {
         if waitsForFirstScreen {
             return false
@@ -1949,11 +1974,11 @@ package final class ReplyLayout {
     /// A view whose height is the reply's height calls this before it reports its size, so a
     /// reply that fits in the budget has its exact height in the first frame. If the budget ends
     /// first, the rest of the reply keeps its estimated height, and the view's first draw still
-    /// lays out the visible area with ``ensureLayout(in:)``. A block that the budget ends
-    /// inside keeps its estimated height as well, so that the first draw can lay out the part of
-    /// it that is visible. After the first layout, this does nothing, and neither does it for
-    /// blocks that came from a parse off the main actor, whose estimated heights add up to the
-    /// height that the reply kept while it waited for them.
+    /// lays out the visible area with ``ensureLayout(in:followsAnchor:)``. A block that the
+    /// budget ends inside keeps its estimated height as well, so that the first draw can lay out
+    /// the part of it that is visible. After the first layout, this does nothing, and neither does
+    /// it for blocks that came from a parse off the main actor, whose estimated heights add up to
+    /// the height that the reply kept while it waited for them.
     package func layoutFromTop() {
         guard needsFirstLayout, !arrivedWithEstimates else {
             return
@@ -1997,37 +2022,91 @@ package final class ReplyLayout {
     /// block with an estimated height before then, the view calls this again for the new area.
     /// Each later call calls ``onChange`` only if it lays out new units.
     ///
+    /// If the visible area follows the anchor, units above the laid-out text at the anchor go in
+    /// from the bottom up, so that text stays in place. The visible area then moves with it, and
+    /// blocks above that it reaches are laid out from their bottom up too. If estimated space stays
+    /// above those units in the visible area and they come out shorter than their estimates, that
+    /// space takes the difference instead. The text in view then stays where it was, so the
+    /// anchor cannot cross the estimated space to text above it before a job lays it out.
+    ///
     /// While no frame has shown the first screen that a job laid out for the blocks of a parse
     /// off the main actor, this lays out the visible blocks in another such job instead, and the
     /// view draws nothing of the reply until it ends. It still lays out here when no job laid out
     /// the first screen, and when the area meets only blocks deep inside, which a job does not
     /// take.
     ///
-    /// - Parameter visible: The visible heights, in points from the top of the reply.
-    package func ensureLayout(in visible: Range<CGFloat>) {
+    /// - Parameters:
+    ///   - visible: The visible heights, in points from the top of the reply.
+    ///   - followsAnchor: Whether the visible area starts at ``anchor`` and moves with the text
+    ///     there. Pass `true` only from a view that scrolls by the distance that ``onChange``
+    ///     reports. A fixed area keeps the default, `false`.
+    package func ensureLayout(in visible: Range<CGFloat>, followsAnchor: Bool = false) {
         if firstScreenFollowsGeneration == layoutGeneration, startFirstScreenJob(in: visible) {
             return
         }
         let isFirstScreen = !hasLaidOutFirstScreen
         hasLaidOutFirstScreen = true
-        let anchorLocation = locateAnchor()
+        let anchorLocation =
+            followsAnchor ? locateAnchor(visibleBottom: visible.upperBound) : locateAnchor()
+        let followedAnchor = followsAnchor ? anchorLocation : nil
+        let requested = visible
         let clock = ContinuousClock()
         let deadline =
             isFirstScreen && !arrivedWithEstimates
             ? firstLayoutDeadline(from: clock.now) : clock.now
         var firstChange: Int? = isFirstScreen ? 0 : nil
-        var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
-        while index < entries.count {
-            if let firstChange, firstChange < index {
+        var visible = visible
+        let firstShown = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
+        let anchored = followedAnchor?.key.flatMap { positions[$0] }
+        let start = max(firstShown, anchored ?? firstShown)
+        func layoutVisibleBlocks() {
+            var index = start
+            while index < entries.count {
+                if let firstChange, firstChange < index {
+                    place(at: index)
+                }
+                guard entries[index].top < visible.upperBound else {
+                    break
+                }
+                if layoutVisibleUnits(at: index, in: &visible, anchor: followedAnchor) {
+                    firstChange = firstChange ?? index
+                }
+                index += 1
+            }
+        }
+        layoutVisibleBlocks()
+        var index = start - 1
+        var movesVisibleArea = false
+        while index >= 0, index + 1 < entries.count, hasLaidOutTop(entries[index + 1]),
+            entries[index].top + entries[index].height > visible.lowerBound
+        {
+            let topBelow = entries[index + 1].top
+            if layoutUnitsAboveAnchor(at: index, in: visible) {
+                place(at: index)
+                place(at: index + 1)
+                let shift = entries[index + 1].top - topBelow
+                visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
+                firstChange = min(firstChange ?? index, index)
+                movesVisibleArea = movesVisibleArea || shift != 0
+            }
+            index -= 1
+        }
+        if visible.lowerBound < requested.lowerBound,
+            let grown = growEstimatedSpace(
+                above: start,
+                in: visible,
+                by: requested.lowerBound - visible.lowerBound
+            )
+        {
+            visible = requested
+            firstChange = min(firstChange ?? grown, grown)
+            movesVisibleArea = true
+        }
+        if movesVisibleArea, let firstChange {
+            for index in (firstChange + 1)..<max(firstChange + 1, start) {
                 place(at: index)
             }
-            guard entries[index].top < visible.upperBound else {
-                break
-            }
-            if layoutVisibleUnits(at: index, in: visible) {
-                firstChange = firstChange ?? index
-            }
-            index += 1
+            layoutVisibleBlocks()
         }
         index = 0
         while index < entries.count, clock.now < deadline {
@@ -2162,17 +2241,35 @@ package final class ReplyLayout {
     /// The new units take the style of the block's units, or the latest style if it has none, so
     /// the block keeps its place and its padding until a job lays it out in the latest style.
     /// The new units take the places that their units have now, so the visible text does not move.
-    /// If the visible area starts in units that are laid out, the new units follow them. Otherwise
-    /// they replace the block's units, and the part of the block above them keeps its height as an
-    /// estimate, so a block that the visible area meets deep inside does not lay out everything
-    /// above on the main actor. The next job lays out the whole block.
+    /// If the visible area starts in units that are laid out, the new units follow them.
+    ///
+    /// If the visible area starts above the laid-out units and reaches them, and the anchor that
+    /// it follows lies in those units, the new units go above them from the bottom up. They
+    /// stop once they fill the visible space above the laid-out units or reach a unit too long to
+    /// lay out on the main actor. The laid-out units then follow the new ones, so the text in view
+    /// stays in place, and the visible area moves with the anchor. If it then ends below the
+    /// laid-out units, more units follow them to its end.
+    ///
+    /// Otherwise the new units replace the block's units, and the part of the block above them
+    /// keeps its height as an estimate, so a block that the visible area meets deep inside does
+    /// not lay out everything above on the main actor. The next job lays out the whole block.
     ///
     /// If several views in a window show the reply, a block keeps the units of its current
     /// revision, because another view can show them. The visible area then keeps its estimated height until the job
     /// lays out the whole block.
     ///
+    /// - Parameters:
+    ///   - index: The index of the block's entry.
+    ///   - visible: The visible heights, in points from the top of the reply. If the anchor
+    ///     moves with the block's laid-out units, the heights move with it.
+    ///   - anchor: Where the anchor was before this layout, or `nil` if the visible area does
+    ///     not follow the anchor.
     /// - Returns: Whether the block got new units.
-    private func layoutVisibleUnits(at index: Int, in visible: Range<CGFloat>) -> Bool {
+    private func layoutVisibleUnits(
+        at index: Int,
+        in visible: inout Range<CGFloat>,
+        anchor: AnchorLocation?
+    ) -> Bool {
         guard !entries[index].isCustom,
             entries[index].laidOutRevision == nil || showsEstimate(entries[index], in: visible)
         else {
@@ -2196,11 +2293,29 @@ package final class ReplyLayout {
         } else if hasCurrentUnits, showsInSeveralViews {
             return false
         }
+        let fillsAboveUnits =
+            hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
+            && blockTop + tops[firstUnit] < visible.upperBound
+            && anchor?.followsUnits(of: key, version: entries[index].version) == true
+        if fillsAboveUnits {
+            let space = blockTop + tops[firstUnit] - visible.lowerBound
+            let filled = layoutUnitsUpward(at: index, before: firstUnit, filling: space)
+            if filled {
+                let kept = entries[index].units[firstUnit - entries[index].firstUnitIndex]
+                let shift = kept.offset - tops[firstUnit]
+                visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
+            }
+            let extended = layoutUnitsBelow(at: index, in: visible, anchor: anchor)
+            return filled || extended
+        }
         guard startUnit < plan.count else {
             return false
         }
         pending[key] = nil
-        let top = blockTop + tops[startUnit]
+        var top = blockTop + tops[startUnit]
+        if extendsUnits, let last = entries[index].units.last {
+            top = blockTop + last.offset + last.layout.advance
+        }
         let result = Self.layout(
             work(at: index, fromUnit: startUnit),
             width: width,
@@ -2248,6 +2363,190 @@ package final class ReplyLayout {
         pending[key] = 0
         hasLaidOut = true
         return true
+    }
+
+    /// Returns whether a block shows laid-out content at its top.
+    ///
+    /// A block above it can then get its height without moving that content, and the view
+    /// lays out the visible part of that block from its bottom up. Above an estimated top, the
+    /// blocks keep their estimates, so the anchor keeps following the laid-out text below them.
+    private func hasLaidOutTop(_ entry: Entry) -> Bool {
+        entry.isCustom || (!entry.units.isEmpty && entry.firstUnitIndex == 0)
+    }
+
+    /// Adds height to the estimated space nearest above the laid-out text at the anchor, so that
+    /// this text stays in place.
+    ///
+    /// The search goes up from the anchored block while the blocks reach into the visible area.
+    /// A block without units has that space, and so has the estimated end of a block above the
+    /// anchored one and the estimated top of any of them. Units laid out for an earlier width or
+    /// style still show text, so they count as laid out.
+    ///
+    /// - Parameters:
+    ///   - start: The index of the anchored block.
+    ///   - visible: The visible heights, in points from the top of the reply.
+    ///   - height: The height in points to add.
+    /// - Returns: The index of the block that got the height. It is `nil` if laid-out text fills
+    ///   the visible area above the anchor, or if the space is above units that another view
+    ///   shows.
+    private func growEstimatedSpace(
+        above start: Int,
+        in visible: Range<CGFloat>,
+        by height: CGFloat
+    ) -> Int? {
+        var index = start
+        while index >= 0, entries[index].top + entries[index].height > visible.lowerBound {
+            let entry = entries[index]
+            let hasEstimatedEnd = entry.firstUnitIndex + entry.units.count < entry.plan.count
+            if entry.isCustom {
+                index -= 1
+            } else if entry.units.isEmpty || (index < start && hasEstimatedEnd) {
+                entries[index].estimate += height
+                return index
+            } else if entry.firstUnitIndex > 0 {
+                guard !showsInSeveralViews else {
+                    return nil
+                }
+                for position in entry.units.indices {
+                    entries[index].units[position].offset += height
+                }
+                return index
+            } else {
+                index -= 1
+            }
+        }
+        return nil
+    }
+
+    /// Lays out the visible part of a block above the anchor from its bottom up.
+    ///
+    /// The view keeps the text at the anchor in place, so the block grows or shrinks at its top.
+    /// If its laid-out units reach its end, the new units go above them. Otherwise the new units
+    /// replace them, from the last unit of the block up.
+    ///
+    /// The units fill the space down to where the block must end for the block below it to stay
+    /// in place, with the padding and spacing of the latest style of both. A block keeps its
+    /// place from before a style change until the reply places the blocks again.
+    ///
+    /// - Parameters:
+    ///   - index: The index of the block's entry.
+    ///   - visible: The visible heights, in points from the top of the reply.
+    /// - Returns: Whether the block got new units.
+    private func layoutUnitsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
+        let entry = entries[index]
+        guard !entry.isCustom, entry.laidOutRevision == nil || showsEstimate(entry, in: visible)
+        else {
+            return false
+        }
+        let hasCurrentUnits = entry.laidOutRevision == entry.revision && !entry.units.isEmpty
+        if hasCurrentUnits, showsInSeveralViews {
+            return false
+        }
+        let reachesEnd =
+            hasCurrentUnits && entry.firstUnitIndex + entry.units.count == entry.plan.count
+        let gapBelow = placedTop(at: index + 1) - entry.top - entry.height
+        let top = entries[index + 1].top - gapBelow - entry.height
+        let space = top + (reachesEnd ? entry.units[0].offset : entry.height) - visible.lowerBound
+        guard space > 0 else {
+            return false
+        }
+        return layoutUnitsUpward(
+            at: index,
+            before: reachesEnd ? entry.firstUnitIndex : entry.plan.count,
+            filling: space
+        )
+    }
+
+    /// Lays out the units of a block above one of its units, from the bottom up, until they fill
+    /// a height in points or reach a unit too long to lay out on the main actor.
+    ///
+    /// If the block's laid-out units of its current plan start at that unit, they stay and follow
+    /// the new units. Otherwise the new units replace them. The new units start at the estimated
+    /// place of the first of them.
+    ///
+    /// - Parameters:
+    ///   - index: The index of the block's entry.
+    ///   - end: The index of the unit to lay out above, or the number of units to lay out the
+    ///     block from its end.
+    ///   - space: The height in points that the new units should fill.
+    /// - Returns: Whether the block got new units.
+    private func layoutUnitsUpward(
+        at index: Int,
+        before end: Int,
+        filling space: CGFloat
+    ) -> Bool {
+        let entry = entries[index]
+        let tops = unitTops(of: entry)
+        let unitsStyle = styleReference(of: entry)
+        let keepsUnits =
+            entry.laidOutRevision == entry.revision && !entry.units.isEmpty
+            && entry.firstUnitIndex == end
+        pending[entry.key] = nil
+        let result = Self.layoutBackward(
+            work(at: index, fromUnit: 0, toUnit: end),
+            width: width,
+            style: unitsStyle.style,
+            maximumUnitLength: Self.largestSynchronousUnit,
+            spacingBelow: keepsUnits ? entry.units[0].layout.leadingSpacing : nil
+        ) { $0 < space }
+        pending[entry.key] = 0
+        guard !result.units.isEmpty else {
+            return false
+        }
+        var units: [Unit] = []
+        var unitsBelow: [Unit] = []
+        if keepsUnits {
+            swap(&unitsBelow, &entries[index].units)
+        }
+        for unit in result.units {
+            let offset =
+                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
+                ?? tops[result.firstUnit]
+            units.append(
+                Unit(
+                    serial: nextSerial,
+                    layout: unit.layout,
+                    lineRuns: unit.lineRuns,
+                    offset: offset
+                )
+            )
+            nextSerial += 1
+        }
+        for var unit in unitsBelow {
+            if let previous = units.last {
+                unit.offset = previous.offset + previous.layout.advance + unit.layout.leadingSpacing
+            }
+            units.append(unit)
+        }
+        let unitCount = units.count
+        let replaced = entries[index].units
+        entries[index].units = units
+        Self.release(consume replaced)
+        entries[index].measureContentWidth()
+        entries[index].firstUnitIndex = result.firstUnit
+        entries[index].laidOutRevision = result.revision
+        entries[index].unitsStyle = unitsStyle
+        entries[index].isPartial = true
+        entries[index].estimate = estimateHeight(
+            of: entries[index],
+            units: (result.firstUnit + unitCount)..<entry.plan.count
+        )
+        hasLaidOut = true
+        return true
+    }
+
+    /// Lays out more units of a block after its laid-out units, to the end of the visible area.
+    ///
+    /// - Returns: Whether the block got new units.
+    private func layoutUnitsBelow(
+        at index: Int,
+        in visible: Range<CGFloat>,
+        anchor: AnchorLocation?
+    ) -> Bool {
+        let entry = entries[index]
+        let firstTop = min(entry.top + (entry.units.first?.offset ?? 0), visible.upperBound)
+        var below = max(visible.lowerBound, firstTop)..<visible.upperBound
+        return layoutVisibleUnits(at: index, in: &below, anchor: anchor)
     }
 
     /// Returns the distance in points from the top of a block to the top of each of its units,
@@ -2320,11 +2619,18 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - index: The index of the block's entry.
     ///   - unit: The index of the first unit to lay out.
+    ///   - end: The index of the unit to stop before. Without it, the work goes to the end of
+    ///     the block.
     ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
     ///     laying it out. A code block never prepares them, because its units draw on its
     ///     card.
     /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
-    private func work(at index: Int, fromUnit unit: Int, preparesGlyphRuns: Bool = false) -> Work {
+    private func work(
+        at index: Int,
+        fromUnit unit: Int,
+        toUnit end: Int = .max,
+        preparesGlyphRuns: Bool = false
+    ) -> Work {
         let entry = entries[index]
         let first = min(unit, entry.plan.count)
         return Work(
@@ -2334,7 +2640,7 @@ package final class ReplyLayout {
             previousRevision: entry.laidOutRevision,
             unitCount: entry.plan.count,
             firstUnit: first,
-            units: entry.plan.units(from: first),
+            units: entry.plan.units(from: first, to: end),
             codeColors: entry.codeColors,
             preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil
         )
@@ -2536,23 +2842,11 @@ package final class ReplyLayout {
             units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
             work.units[units.count].sourceLength <= maximumUnitLength
         {
-            let unit = work.units[units.count]
-            let layout = BlockLayout(
-                block: unit.block,
-                source: unit.source,
-                style: style,
-                width: width,
-                children: unit.children,
-                codeColors: work.codeColors,
-                firstCodeLine: (work.firstUnit + units.count) * LayoutUnits.linesPerUnit
-            )
-            if work.preparesGlyphRuns {
-                layout.prepareGlyphRuns()
-            }
+            let unit = layoutUnit(at: units.count, of: work, width: width, style: style)
             if let previous = units.last {
-                offset += previous.layout.advance + layout.leadingSpacing
+                offset += previous.layout.advance + unit.layout.leadingSpacing
             }
-            units.append((layout: layout, lineRuns: layout.lineRuns(upTo: maximumTileHeight)))
+            units.append(unit)
         }
         return LaidOutBlock(
             key: work.key,
@@ -2563,6 +2857,68 @@ package final class ReplyLayout {
             firstUnit: work.firstUnit,
             units: units
         )
+    }
+
+    /// Lays out the units of a block from the last one toward the first, while `shouldContinue`
+    /// returns `true` for the height of the units so far and the next unit holds at most
+    /// `maximumUnitLength` UTF-16 code units of source.
+    ///
+    /// The height reaches from the top of the units so far to the top of the unit below them,
+    /// whose leading spacing is `spacingBelow`. If `spacingBelow` is `nil`, no unit follows, and
+    /// the height reaches to the bottom of the work's last unit.
+    private nonisolated static func layoutBackward(
+        _ work: Work,
+        width: CGFloat,
+        style: LayoutStyle,
+        maximumUnitLength: Int,
+        spacingBelow: CGFloat?,
+        while shouldContinue: (_ height: CGFloat) -> Bool
+    ) -> LaidOutBlock {
+        var units: [(layout: BlockLayout, lineRuns: [Range<Int>])] = []
+        var height: CGFloat = 0
+        var spacing = spacingBelow
+        var position = work.units.count
+        while position > 0, shouldContinue(height),
+            work.units[position - 1].sourceLength <= maximumUnitLength
+        {
+            position -= 1
+            let unit = layoutUnit(at: position, of: work, width: width, style: style)
+            height += spacing.map { unit.layout.advance + $0 } ?? unit.layout.height
+            spacing = unit.layout.leadingSpacing
+            units.append(unit)
+        }
+        units.reverse()
+        return LaidOutBlock(
+            key: work.key,
+            version: work.version,
+            revision: work.revision,
+            previousRevision: work.previousRevision,
+            unitCount: work.unitCount,
+            firstUnit: work.firstUnit + position,
+            units: units
+        )
+    }
+
+    private nonisolated static func layoutUnit(
+        at position: Int,
+        of work: Work,
+        width: CGFloat,
+        style: LayoutStyle
+    ) -> (layout: BlockLayout, lineRuns: [Range<Int>]) {
+        let unit = work.units[position]
+        let layout = BlockLayout(
+            block: unit.block,
+            source: unit.source,
+            style: style,
+            width: width,
+            children: unit.children,
+            codeColors: work.codeColors,
+            firstCodeLine: (work.firstUnit + position) * LayoutUnits.linesPerUnit
+        )
+        if work.preparesGlyphRuns {
+            layout.prepareGlyphRuns()
+        }
+        return (layout: layout, lineRuns: layout.lineRuns(upTo: maximumTileHeight))
     }
 
     /// Calls the code highlighter for a code block if lines of the block ended since the last
@@ -2720,7 +3076,19 @@ package final class ReplyLayout {
         )
     }
 
-    private func locateAnchor() -> AnchorLocation? {
+    /// Returns where the anchor is, so that a change can keep the content there in place.
+    ///
+    /// If the anchor lies in estimated space, it follows the first laid-out text or renderer's
+    /// view below it that the visible area shows. That space is a block without laid-out units,
+    /// the estimated end of a block, or the space above a block whose top is estimated. Blocks
+    /// that get their heights above that text then grow or shrink at their top, so the text in
+    /// view does not move.
+    ///
+    /// - Parameter visibleBottom: The bottom of the visible area, in points from the top of the
+    ///   reply. Without it, the visible area ends ``visibleHeight`` below the anchor.
+    /// - Returns: The place of the anchor, or `nil` if the anchor is at the top of the reply or
+    ///   above it.
+    private func locateAnchor(visibleBottom: CGFloat? = nil) -> AnchorLocation? {
         guard anchor > 0 else {
             return nil
         }
@@ -2732,7 +3100,14 @@ package final class ReplyLayout {
             return .below(height: height)
         }
         let entry = entries[index]
+        let bottom = visibleBottom ?? anchor + visibleHeight
         guard anchor >= entry.top else {
+            let hasEstimatedTop = entry.units.isEmpty || entry.firstUnitIndex > 0
+            if !entry.isCustom, hasEstimatedTop,
+                let text = locateAnchor(aboveTextFrom: index, before: bottom)
+            {
+                return text
+            }
             return .aboveText(
                 y: anchor,
                 key: entry.key,
@@ -2743,6 +3118,11 @@ package final class ReplyLayout {
         let unit = entry.units.partitioningIndex {
             entry.top + $0.offset + $0.layout.height > anchor
         }
+        if !entry.isCustom, unit == entry.units.count,
+            let text = locateAnchor(aboveTextFrom: index + 1, before: bottom)
+        {
+            return text
+        }
         let unitTop = unit < entry.units.count ? entry.units[unit].offset : 0
         return .inside(
             y: anchor,
@@ -2752,6 +3132,40 @@ package final class ReplyLayout {
             distanceBelowUnit: anchor - entry.top - unitTop,
             distanceBelowBlock: anchor - entry.top
         )
+    }
+
+    /// Returns the place of the anchor above the first laid-out text or renderer's view from a
+    /// block on, if it starts above the bottom of the visible area.
+    ///
+    /// The blocks before that text have no laid-out units.
+    private func locateAnchor(aboveTextFrom start: Int, before bottom: CGFloat) -> AnchorLocation? {
+        var index = start
+        while index < entries.count, entries[index].top < bottom {
+            let entry = entries[index]
+            if let first = entry.units.first {
+                guard entry.top + first.offset < bottom else {
+                    return nil
+                }
+                return .inside(
+                    y: anchor,
+                    key: entry.key,
+                    version: entry.version,
+                    unit: entry.firstUnitIndex,
+                    distanceBelowUnit: anchor - entry.top - first.offset,
+                    distanceBelowBlock: anchor - entry.top
+                )
+            }
+            if entry.isCustom {
+                return .aboveText(
+                    y: anchor,
+                    key: entry.key,
+                    version: entry.version,
+                    distanceBelowPadding: anchor - entry.top + padding(of: entry).top
+                )
+            }
+            index += 1
+        }
+        return nil
     }
 
     private func report(_ location: AnchorLocation?) {

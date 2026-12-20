@@ -107,25 +107,37 @@
 //! infinity. The layout starts its box at the left edge instead, or as far from it as a negative
 //! tail indent reaches, and makes it as wide as the box of a left-to-right paragraph.
 //!
-//! A line box holds the largest ascent of the fonts of its text, rounded to a whole point, above
-//! the baseline. Below the baseline it holds the largest sum of a font's descent, rounded to a
-//! whole point, and its line gap. Each value comes from the font's `hhea` table, where Core Text
-//! reads them, and a negative line gap counts as 0. A font without a readable `hhea` table takes
-//! the values from its `OS/2` table, then from the box around its glyphs, and otherwise rises one
-//! em above the baseline. Each value in points is u × ((s / e) × |d|), computed in `f64` with that
-//! grouping as Core Text computes it, where u is the value in font units, s the point size, e the
-//! units per em and d the d of the font's matrix. The point size and d are first read as the
-//! shortest decimals that round to their `f32` values. TextKit 2 rounds the result, so an ascender
-//! of 750 units in a font of 1,000 units per em rounds to 13 at 18 points, because the product
-//! falls just below 13.5. When the largest ascent and the largest descent of a line add up to less
-//! than the paragraph's minimum line height, the line grows by the difference above the glyphs and
-//! keeps the rest of its space below the baseline. In STIX Two Text at 20 points, with 15 points
-//! above the baseline, a descent of 5 and a line gap of 5, a line is 30 points high under a minimum
-//! of 25. TextKit 2 stacks lines this way for most fonts, but it gives some fonts more height, such
-//! as Helvetica and Times. Core Text also enlarges the ascent and descent of the `AppleColorEmoji`
-//! face below 24 points, and from 28 points it sizes that font 0.0001 point larger, so an ascent of
-//! 28.5 points rounds up. The layout does neither. It does draw and advance the emoji of an
-//! instance whose `enlarges_small_emoji` is set as Core Text does, as `docs/TextEngine.md` says.
+//! A line box holds the largest ascent of the fonts of its text above the baseline. Below the
+//! baseline it holds the largest sum of a font's descent and its leading. A negative leading counts
+//! as 0, and so does a largest ascent, descent or sum below 0. A font instance with
+//! [`FontInstance::metrics`] adds those metrics as they are. On the iOS 26.5 and 27.2 simulators,
+//! TextKit 2 stacks lines this way with the unrounded ascender, descender and leading that UIKit
+//! gives each font that the text's attributes name (2026-12-20). It counts a font that fallback
+//! picks only once the attributes name it, as `fixAttributes(in:)` makes them do. It differs for
+//! a font whose leading is negative, though. Under a minimum line height of the font's
+//! `lineHeight` it ignores the leading as the layout does, but without a minimum it moves the
+//! lines after the first up by it.
+//!
+//! An instance without metrics takes them from its font's tables. Its ascent and its descent come
+//! from the font's `hhea` table, where Core Text reads them, each rounded to a whole point, and its
+//! leading is the table's line gap. A font without a readable `hhea` table takes the values from
+//! its `OS/2` table, then from the box around its glyphs, and otherwise rises one em above the
+//! baseline. Each value in points is u × ((s / e) × |d|), computed in `f64` with that grouping as
+//! Core Text computes it, where u is the value in font units, s the point size, e the units per em
+//! and d the d of the font's matrix. The point size and d are first read as the shortest decimals
+//! that round to their `f32` values. TextKit 2 on macOS 27.0.1 rounds the result, so an ascender of
+//! 750 units in a font of 1,000 units per em rounds to 13 at 18 points, because the product falls
+//! just below 13.5. It stacks lines this way for most fonts there, but it gives some fonts more
+//! height, such as Helvetica and Times. Core Text also enlarges the ascent and descent of the
+//! `AppleColorEmoji` face below 24 points, and from 28 points it sizes that font 0.0001 point
+//! larger, so an ascent of 28.5 points rounds up. The layout does neither. It does draw and advance
+//! the emoji of an instance whose `enlarges_small_emoji` is set as Core Text does, as
+//! `docs/TextEngine.md` says.
+//!
+//! When the largest ascent and the largest descent of a line add up to less than the paragraph's
+//! minimum line height, the line grows by the difference above the glyphs and keeps the rest of its
+//! space below the baseline. In STIX Two Text at 20 points, with 15 points above the baseline, a
+//! descent of 5 and a line gap of 5, a line is 30 points high under a minimum of 25.
 //!
 //! A line that holds more than the characters that end it takes no metrics from their fonts, as in
 //! TextKit 2. Text that ends with a line end ends with an empty line. A line feed, a carriage
@@ -559,6 +571,9 @@ pub enum Error {
     InvalidPointSize,
     /// A font instance's matrix is one that [`FontMatrix::is_supported`] rejects.
     InvalidMatrix,
+    /// A font instance that a grapheme cluster takes has metrics that
+    /// [`FontMetrics::is_finite`](shape::FontMetrics::is_finite) rejects.
+    InvalidMetrics,
     /// HarfRust could not shape the text with one of the fonts, as for
     /// [`shape::Error::Shaping`].
     Shaping,
@@ -587,6 +602,7 @@ impl fmt::Display for Error {
                 "a point size is negative or not finite, or a position in the layout is not finite"
             }
             Self::InvalidMatrix => "shaping does not support one of the fonts' matrices",
+            Self::InvalidMetrics => "the metrics of one of the fonts are not finite",
             Self::Shaping => "the text could not be shaped with one of the fonts",
             Self::InvalidFormulas => {
                 "the formulas overlap, split a style run or do not match their layouts"
@@ -692,6 +708,11 @@ pub struct Typesetter {
     /// a tag starts, which [`place_tag`] gives, or `None` when the line's alignment places the
     /// line.
     staged_origin: Option<f64>,
+    /// Whether lines take the metrics of every font from its tables and leave out
+    /// [`FontInstance::metrics`]. The text of a formula does, because the formula measures it by
+    /// its ink, and the rounding of ink positions around a baseline that falls between whole
+    /// points would change the formula's box.
+    pub(crate) table_metrics: bool,
 }
 
 impl Typesetter {
@@ -737,9 +758,10 @@ impl Typesetter {
     /// [`Error::InvalidStyle`] when a value in `style` cannot be laid out. Returns
     /// [`Error::InvalidPointSize`] when a point size is negative or not finite, or a position or an
     /// advance in the layout is not finite, [`Error::InvalidMatrix`] when shaping does not support
-    /// a font's matrix, and [`Error::Shaping`] when a font instance cannot shape the text, as
-    /// [`shape::shape`] describes. Returns [`Error::InvalidFormulas`] when `formulas` do not fit
-    /// the text or their layouts. `line_groups` is empty after an error.
+    /// a font's matrix, [`Error::InvalidMetrics`] when a font has metrics that are not finite, and
+    /// [`Error::Shaping`] when a font instance cannot shape the text, as [`shape::shape`]
+    /// describes. Returns [`Error::InvalidFormulas`] when `formulas` do not fit the text or their
+    /// layouts. `line_groups` is empty after an error.
     pub fn lay_out(
         &mut self,
         text: &str,
@@ -1101,6 +1123,13 @@ impl Typesetter {
         }
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
+        if runs.iter().any(|run| {
+            fonts[usize::from(run.font)]
+                .metrics
+                .is_some_and(|metrics| !metrics.is_finite())
+        }) {
+            return Err(Error::InvalidMetrics);
+        }
         self.advances_back = self.glyphs.iter().any(|glyph| glyph.x_advance < 0.0);
         self.find_endable(text);
         self.end_widths.clear();
@@ -4078,7 +4107,7 @@ impl Typesetter {
         let (advance, content) = self.stage(fonts, formulas, (frame.width, alignment));
         let (ink_top, formula_box, scrolls) = self.measure_staged(frame.width);
         let (mut height, mut baseline, spacing) =
-            line_height.measure(runs, fonts, style, top, formula_box);
+            line_height.measure((runs, fonts, self.table_metrics), style, top, formula_box);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
             let raise = (overlap - INK_TOLERANCE).ceil();
@@ -5270,11 +5299,11 @@ impl LineHeight {
     /// Returns the height of a line at `top` before its ink can grow it, where its baseline lies,
     /// and the line spacing that the line holds below that height. `formula_box` holds the
     /// largest height and depth of the line's formula pieces, which the line's ascent and descent
-    /// grow to hold, rounded up to whole points, keeping the line gap below them.
+    /// grow to hold, rounded up to whole points, keeping the line gap below them. Lines measure
+    /// every font by its tables when `table_metrics` is true.
     fn measure(
         self,
-        runs: &[StyleRun],
-        fonts: &[FontInstance],
+        (runs, fonts, table_metrics): (&[StyleRun], &[FontInstance], bool),
         style: &ParagraphStyle,
         top: f64,
         formula_box: (f32, f32),
@@ -5285,9 +5314,7 @@ impl LineHeight {
         };
         match self {
             Self::Fonts(metrics) | Self::EmptyParagraph(metrics) => {
-                let (ascent, descent, below) = line_metrics(runs, fonts, metrics);
-                let (ascent, descent, below) =
-                    (f64::from(ascent), f64::from(descent), f64::from(below));
+                let (ascent, descent, below) = line_metrics(runs, fonts, metrics, table_metrics);
                 let ascent = ascent.max(f64::from(formula_box.0).ceil());
                 let deeper = (f64::from(formula_box.1).ceil() - descent).max(0.0);
                 let (descent, below) = (descent + deeper, below + deeper);
@@ -7411,26 +7438,42 @@ fn has_one_style(runs: &[StyleRun], range: Range<u32>) -> bool {
 
 /// Returns the height above the baseline, the largest descent and the depth below the baseline
 /// of the line in `range`, from the fonts of the style runs that it holds.
-fn line_metrics(runs: &[StyleRun], fonts: &[FontInstance], range: Range<u32>) -> (f32, f32, f32) {
+///
+/// A font instance with [`FontInstance::metrics`] adds its ascent, its descent and its descent
+/// plus its leading as they are, unless `table_metrics` is true. Any other instance adds its
+/// ascent and its descent from its tables, each rounded to a whole point, and its line gap as its
+/// leading.
+fn line_metrics(
+    runs: &[StyleRun],
+    fonts: &[FontInstance],
+    range: Range<u32>,
+    table_metrics: bool,
+) -> (f64, f64, f64) {
     let first = runs.partition_point(|run| run.range.end <= range.start);
-    let mut ascent = 0.0_f32;
-    let mut descent = 0.0_f32;
-    let mut below = 0.0_f32;
+    let mut ascent = 0.0_f64;
+    let mut descent = 0.0_f64;
+    let mut below = 0.0_f64;
     for run in runs[first..]
         .iter()
         .take_while(|run| run.range.start < range.end)
     {
         let instance = &fonts[usize::from(run.font)];
+        if let Some(metrics) = instance.metrics.filter(|_| !table_metrics) {
+            ascent = ascent.max(metrics.ascent);
+            descent = descent.max(metrics.descent);
+            below = below.max(metrics.descent + metrics.leading.max(0.0));
+            continue;
+        }
         let model = instance.font.model();
         let units_per_em = f64::from(model.units_per_em().max(1));
         let (ascender, descender, line_gap) = vertical_metrics(model);
         let scale = decimal(instance.point_size) / units_per_em * decimal(instance.matrix.d.abs());
         let points = |units: f64| units * scale;
-        ascent = ascent.max(narrow(points(ascender).round()));
-        descent = descent.max(narrow(points(-descender).round()));
-        below = below.max(narrow(
+        ascent = ascent.max(f64::from(narrow(points(ascender).round())));
+        descent = descent.max(f64::from(narrow(points(-descender).round())));
+        below = below.max(f64::from(narrow(
             points(-descender).round() + points(line_gap).max(0.0),
-        ));
+        )));
     }
     (ascent, descent, below)
 }

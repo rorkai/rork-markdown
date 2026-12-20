@@ -20,10 +20,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use harfrust::{
     Buffer, BufferFlags, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, GlyphInfo,
-    GlyphPosition, Language, Script, ShapeOptions, ShaperFont, Tag,
+    GlyphPosition, Language, Script, ShapeOptions, ShapePlan, ShapePlanKey, ShaperFont, Tag,
 };
 use icu_normalizer::properties::{
     CanonicalCompositionBorrowed, CanonicalDecompositionBorrowed, Decomposed,
@@ -80,10 +81,48 @@ pub struct FontInstance {
     /// tracking at 800 units to the em at that size advance 23 points, as on macOS 27.0.1 and the
     /// iOS 26.5 and 27.2 simulators (2026-12-18).
     pub enlarges_small_emoji: bool,
+    /// The ascent, descent and leading that the platform gives the instance, which a line box
+    /// takes as they are, or `None` for the values of the font's tables.
+    ///
+    /// A line still holds at least 0 above and below its baseline, and a negative leading counts
+    /// as 0, as the typesetter's module docs describe.
+    ///
+    /// The ascent and the descent from the tables are rounded to whole points, as TextKit 2
+    /// rounds them on macOS 27.0.1, and the leading is the line gap. They leave out what a
+    /// platform adds to a font. UIKit gives the system font's body style at the default size a
+    /// leading of 1.71 points that the font's `hhea` table does not hold, and TextKit 2 on the iOS
+    /// 27.2 simulator adds it below each line and leaves the ascent and descent unrounded
+    /// (2026-12-19).
+    pub metrics: Option<FontMetrics>,
+}
+
+/// How far a font's lines reach above and below the baseline and the space the font asks for
+/// below them, in points, for the font at its size and matrix, as UIKit's `ascender`,
+/// `descender` and `leading` give them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontMetrics {
+    /// The distance from the baseline up to the top of the font's line, positive for most fonts.
+    pub ascent: f64,
+    /// The distance from the baseline down to the bottom of the font's line, positive for most
+    /// fonts, which is the negated `descender` of UIKit.
+    pub descent: f64,
+    /// The space below the descent that the font asks for between its lines. A negative leading
+    /// counts as 0.
+    pub leading: f64,
+}
+
+impl FontMetrics {
+    /// Returns whether the ascent, the descent and the leading are all finite, which a layout
+    /// requires of the metrics of each font that it uses.
+    #[must_use]
+    pub const fn is_finite(self) -> bool {
+        self.ascent.is_finite() && self.descent.is_finite() && self.leading.is_finite()
+    }
 }
 
 impl FontInstance {
-    /// Returns the font at `point_size` points, with no feature settings and the identity matrix.
+    /// Returns the font at `point_size` points, with no feature settings, the identity matrix and
+    /// the metrics of the font's tables.
     #[must_use]
     pub const fn with_point_size(font: Font, point_size: f32) -> Self {
         Self {
@@ -92,6 +131,7 @@ impl FontInstance {
             features: Vec::new(),
             matrix: FontMatrix::IDENTITY,
             enlarges_small_emoji: false,
+            metrics: None,
         }
     }
 
@@ -242,8 +282,9 @@ pub struct FeatureSetting {
 /// offsets along the baseline scale by a, and what positioning features such as `kern`, `palt`
 /// and `mark` add to them scales by a + c. A mark that they attach to a base keeps its distance
 /// from the base's origin scaled by a + c, and an offset across the baseline scales by d. The
-/// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph, and it scales
-/// the font's ascent, descent and line gap by the magnitude of d. A mark that starts a line moves
+/// typesetter transforms each glyph's ink as `CTFontDrawGlyphs` draws the glyph. It scales the
+/// ascent, descent and line gap from the font's tables by the magnitude of d, but it takes
+/// [`FontInstance::metrics`] as they are. A mark that starts a line moves
 /// until the box that the matrix makes of its bounding box starts at the pen, as Core Text
 /// measures it, so a slanted mark can move further than its outline needs.
 ///
@@ -819,31 +860,12 @@ pub(crate) fn shape_line(
         script,
         flags: buffer_flags(&instance.font),
     };
-    let shaped = shape_buffer(&font, &input, instance.point_size, &features)?;
+    let plans = instance.font.plans();
+    let shaped = shape_buffer((&font, plans), &input, instance.point_size, &features)?;
     let unpositioned = if matrix.c == 0.0 {
         None
     } else {
-        let font = ShaperFont::new(
-            instance
-                .font
-                .unpositioned()
-                .unwrap_or_else(|| instance.font.model()),
-        )
-        .with_font_funcs(Some(&character_map))
-        .with_scale(i32::from(units_per_em) * SUBUNITS);
-        let unkerned = [
-            features.as_slice(),
-            &[Feature::new(Tag::new(b"kern"), 0, ..)],
-        ]
-        .concat();
-        Some(shape_buffer(&font, &input, instance.point_size, &unkerned)?).filter(|unpositioned| {
-            unpositioned.glyph_infos().len() == shaped.glyph_infos().len()
-                && unpositioned
-                    .glyph_infos()
-                    .iter()
-                    .zip(shaped.glyph_infos())
-                    .all(|(plain, shaped)| plain.glyph_id == shaped.glyph_id)
-        })
+        shape_unpositioned(instance, &input, &features, &shaped)?
     };
     let start = glyphs.len();
     let placement = Placement::of(instance, properties.direction);
@@ -865,11 +887,50 @@ pub(crate) fn shape_line(
         input.range.clone(),
         &mut glyphs[start..],
     );
-    let marked = mark_leading_cluster(instance, &input, (&font, &features), &mut glyphs[start..]);
+    let marked = mark_leading_cluster(
+        instance,
+        &input,
+        (&font, plans, &features),
+        &mut glyphs[start..],
+    );
     if marked.is_err() {
         glyphs.truncate(start);
     }
     marked
+}
+
+/// Shapes `input` as [`shape_line`] shaped it into `shaped`, with `features` and kerning off, in
+/// the font that [`Font::unpositioned`] gives for the font of `instance`, or in that font itself
+/// when it gives none, and returns the buffer, or `None` when its glyphs differ from those of
+/// `shaped`.
+///
+/// # Errors
+///
+/// The errors of [`shape_buffer`].
+fn shape_unpositioned(
+    instance: &FontInstance,
+    input: &Input<'_>,
+    features: &[Feature],
+    shaped: &Buffer,
+) -> Result<Option<Buffer>, Error> {
+    let (model, plans) = instance
+        .font
+        .unpositioned()
+        .unwrap_or_else(|| (instance.font.model(), instance.font.plans()));
+    let character_map = CharacterMap(&instance.font);
+    let units_per_em = instance.font.model().units_per_em().max(1);
+    let font = ShaperFont::new(model)
+        .with_font_funcs(Some(&character_map))
+        .with_scale(i32::from(units_per_em) * SUBUNITS);
+    let unkerned = [features, &[Feature::new(Tag::new(b"kern"), 0, ..)]].concat();
+    let unpositioned = shape_buffer((&font, plans), input, instance.point_size, &unkerned)?;
+    let same_glyphs = unpositioned.glyph_infos().len() == shaped.glyph_infos().len()
+        && unpositioned
+            .glyph_infos()
+            .iter()
+            .zip(shaped.glyph_infos())
+            .all(|(plain, shaped)| plain.glyph_id == shaped.glyph_id);
+    Ok(same_glyphs.then_some(unpositioned))
 }
 
 /// Returns the flags of the buffer that shapes text in `font`, which keep HarfRust from adding a
@@ -890,6 +951,50 @@ const IGNORED_FEATURES: [[u8; 4]; 8] = [
     *b"falt", *b"valt", *b"vert", *b"vhal", *b"vkna", *b"vkrn", *b"vpal", *b"vrt2",
 ];
 
+/// The shape plans that HarfRust compiled for one face, which a [`Font`] keeps.
+///
+/// HarfRust compiles a plan for each call that brings none, and leaves keeping plans to its
+/// caller, as HarfBuzz keeps them on its face. It keeps at most [`SHAPE_PLAN_LIMIT`] plans and
+/// drops the one compiled first beyond that, because each language and set of features that
+/// text is shaped with takes a plan of its own.
+#[derive(Default)]
+pub(crate) struct ShapePlans(RwLock<VecDeque<Arc<ShapePlan>>>);
+
+/// The most plans that [`ShapePlans`] keeps for one face.
+const SHAPE_PLAN_LIMIT: usize = 32;
+
+impl ShapePlans {
+    /// Returns the plan that shapes `buffer` in `font`, a font of this face, with `features`,
+    /// and compiles it when none of the plans it keeps matches.
+    fn plan(
+        &self,
+        font: &ShaperFont<'_, '_>,
+        buffer: &Buffer,
+        features: &[Feature],
+    ) -> Arc<ShapePlan> {
+        let (direction, script, language) =
+            (buffer.direction(), buffer.script(), buffer.language());
+        let key = ShapePlanKey::new(font, script, direction)
+            .language(language)
+            .features(features);
+        let find =
+            |plans: &VecDeque<Arc<ShapePlan>>| plans.iter().find(|plan| key.matches(plan)).cloned();
+        if let Some(plan) = find(&self.0.read().unwrap_or_else(PoisonError::into_inner)) {
+            return plan;
+        }
+        let compiled = Arc::new(ShapePlan::new(font, direction, script, language, features));
+        let mut plans = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(plan) = find(&plans) {
+            return plan;
+        }
+        if plans.len() == SHAPE_PLAN_LIMIT {
+            plans.pop_front();
+        }
+        plans.push_back(Arc::clone(&compiled));
+        compiled
+    }
+}
+
 /// The text that one call to [`shape`] shapes, with what HarfRust needs to know about it.
 struct Input<'a> {
     font: &'a Font,
@@ -901,15 +1006,16 @@ struct Input<'a> {
     flags: BufferFlags,
 }
 
-/// Shapes `input` with `font` at `point_size` points and with `features`, gives the marks the
-/// advances that [`set_mark_advances`] sets, and returns the buffer that holds the glyphs.
+/// Shapes `input` with the font and plans of `shaping` at `point_size` points and with
+/// `features`, gives the marks the advances that [`set_mark_advances`] sets, and returns the
+/// buffer that holds the glyphs.
 ///
 /// # Errors
 ///
 /// [`Error::InvalidRange`] when an offset in the text does not fit in 32 bits, and
 /// [`Error::Shaping`] when HarfRust cannot shape the text.
 fn shape_buffer(
-    font: &ShaperFont<'_, '_>,
+    shaping: (&ShaperFont<'_, '_>, &ShapePlans),
     input: &Input<'_>,
     point_size: f32,
     features: &[Feature],
@@ -923,19 +1029,20 @@ fn shape_buffer(
     }
     buffer.set_pre_context(&text[..range.start]);
     buffer.set_post_context(&text[range.end..]);
-    shape_in_place(font, input, &mut buffer, Some(point_size), features)?;
-    set_mark_advances(input, font, &mut buffer);
+    shape_in_place(shaping, input, &mut buffer, Some(point_size), features)?;
+    set_mark_advances(input, shaping.0, &mut buffer);
     Ok(buffer)
 }
 
 /// Shapes the characters of `buffer` with `font` and `features` in the direction, script and
-/// language of `input`, at `point_size` points when there is one.
+/// language of `input`, at `point_size` points when there is one, with the plan for them that
+/// `plans` keeps.
 ///
 /// # Errors
 ///
 /// [`Error::Shaping`] when HarfRust cannot shape the text.
 fn shape_in_place(
-    font: &ShaperFont<'_, '_>,
+    (font, plans): (&ShaperFont<'_, '_>, &ShapePlans),
     input: &Input<'_>,
     buffer: &mut Buffer,
     point_size: Option<f32>,
@@ -953,7 +1060,9 @@ fn shape_in_place(
             .and_then(|tag| Language::from_str(tag).ok()),
     );
     buffer.set_flags(input.flags);
+    let plan = plans.plan(font, buffer, features);
     let options = ShapeOptions::new()
+        .plan(Some(&plan))
         .point_size(point_size)
         .features(features);
     harfrust::shape(font, buffer, options).map_err(|_| Error::Shaping)?;
@@ -2311,7 +2420,7 @@ fn keeps_leading_marks(font: &Font, script: Script, direction: WritingDirection)
 fn mark_leading_cluster(
     instance: &FontInstance,
     input: &Input<'_>,
-    shaping: (&ShaperFont<'_, '_>, &[Feature]),
+    shaping: (&ShaperFont<'_, '_>, &ShapePlans, &[Feature]),
     glyphs: &mut [ShapedGlyph],
 ) -> Result<(), Error> {
     let (text, range, script) = (input.text, input.range.clone(), input.script);
@@ -2415,7 +2524,7 @@ fn mark_leading_cluster(
 ///
 /// [`Error::Shaping`] when HarfRust cannot shape the marks.
 fn keeps_attached_marks(
-    (font, features): (&ShaperFont<'_, '_>, &[Feature]),
+    (font, plans, features): (&ShaperFont<'_, '_>, &ShapePlans, &[Feature]),
     input: &Input<'_>,
     mark_offset: usize,
 ) -> Result<bool, Error> {
@@ -2433,7 +2542,7 @@ fn keeps_attached_marks(
     let offsets = |features: &[Feature]| {
         let mut buffer = Buffer::new();
         buffer.push_str(&text[mark_offset - 1..marks_end]);
-        shape_in_place(font, input, &mut buffer, None, features).map(|()| {
+        shape_in_place((font, plans), input, &mut buffer, None, features).map(|()| {
             buffer
                 .glyph_positions()
                 .iter()

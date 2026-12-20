@@ -76,6 +76,7 @@ enum LinkCheck {
             nil,
             0,
             false,
+            nil,
             &index
         )
         guard added == RMD_OK, index == 0 else {

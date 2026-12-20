@@ -29,7 +29,7 @@ use rork_markdown_layout::geometry::{
     self as geometry, Affinity, Geometry, LineGroupExtent, LineGroups, Point, Position, Rect,
 };
 use rork_markdown_layout::math::{self, FormulaLayout, MathFont, TextFonts};
-use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix};
+use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::typesetter::{
     self, DisplayFormula, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
     Typesetter,
@@ -271,6 +271,22 @@ pub struct RmdFeature {
     /// on. For a feature with alternates, such as `salt`, it is the number of the alternate, from
     /// 1 to 255.
     pub value: u32,
+}
+
+/// How far a font instance's lines reach above and below the baseline and the space the font asks
+/// for below them, in points, for the font at its size and matrix, as UIKit's `ascender`,
+/// `descender` and `leading` give them.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdFontMetrics {
+    /// The distance from the baseline up to the top of the font's line, positive for most fonts.
+    pub ascent: f64,
+    /// The distance from the baseline down to the bottom of the font's line, positive for most
+    /// fonts, which is the negated `descender` of UIKit.
+    pub descent: f64,
+    /// The space below the descent that the font asks for between its lines. A negative leading
+    /// counts as 0.
+    pub leading: f64,
 }
 
 /// The matrix that transforms a font's glyphs, which is the a, b, c and d of the transform that
@@ -628,13 +644,27 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// tracking of the font's `trak` table to each advance that is not zero and rounds the advance to
 /// a whole point, as the layout crate's `FontInstance` describes.
 ///
+/// `metrics` points to the ascent, descent and leading that the platform gives the instance. A line
+/// holds the largest ascent of its fonts above the baseline and the largest sum of a descent and a
+/// leading below it. A negative leading counts as 0, and so does a largest ascent, descent or sum
+/// below 0. A line box takes the metrics of an instance as they are, as TextKit 2 does on the iOS
+/// 26.5 and 27.2 simulators (2026-12-20). TextKit 2 there ignores a negative leading only under a
+/// minimum line height of the font's `lineHeight`, and without one it moves the lines after the
+/// first up by it. A null `metrics` takes the values from the font's `hhea`
+/// table instead, or from its `OS/2` table or its glyphs' bounds, with the ascent and the descent
+/// rounded to whole points, as TextKit 2 rounds them on macOS 27.0.1 (2026-12-17). Those values
+/// leave out what a platform adds to a font, such as the leading of a Dynamic Type text style,
+/// which UIKit gives the system font's body style at the default size as 1.71 points on the iOS
+/// 27.2 simulator (2026-12-19).
+///
 /// Shaping applies the features after its own defaults. As Core Text does in horizontal text, it
 /// ignores `falt` and most features for vertical text only, such as `vert`. As Core Text does,
 /// the matrix scales advances and offsets along the baseline by a, and what positioning features
 /// such as `kern` and `palt` add to them by a + c. A mark keeps its distance from its base's origin
 /// scaled by a + c, and an offset across the baseline scales by d. Each glyph's ink maps through
-/// the matrix as `CTFontDrawGlyphs` draws the glyph, which leaves a bitmap as it is, and the
-/// font's ascent, descent and line gap scale by the magnitude of d. Core Text places the glyphs of
+/// the matrix as `CTFontDrawGlyphs` draws the glyph, which leaves a bitmap as it is. The ascent,
+/// descent and line gap from the font's tables scale by the magnitude of d, but the core takes
+/// `metrics` as they are. Core Text places the glyphs of
 /// a slanted font elsewhere in some fonts, such as Helvetica Neue and Noto Nastaliq Urdu, which
 /// the documentation of the layout crate's `FontMatrix` describes.
 ///
@@ -644,7 +674,8 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// runs. It returns `RMD_INVALID_ARGUMENT` when `state`, `source`, `source->copy_table` or
 /// `out_index` is null, when `variations`, `features` or `character_set` is null with a count
 /// that is not 0, when a feature's value is above 255, when `matrix` has a value that is not
-/// finite, an a that is not positive or a b that is not 0, when the source gives no `cmap` table
+/// finite, an a that is not positive or a b that is not 0, when a value of `metrics` is not finite,
+/// when the source gives no `cmap` table
 /// or one whose list of subtables is cut short, and when the state already holds 65,536 fonts. A
 /// point size that is negative or not finite fails each layout that uses the font with
 /// `RMD_LAYOUT_FAILED`. A panic leaves `*out_index` at 0, and the core still releases the context
@@ -659,7 +690,8 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// `feature_count` readable values unless `feature_count` is 0. The source, the variations and
 /// the features stay unchanged until the call returns, also while the source's callbacks run.
 /// `character_set` is null or points to `character_set_count` readable values unless
-/// `character_set_count` is 0, and they stay unchanged until the call returns. `out_index` is null
+/// `character_set_count` is 0, and they stay unchanged until the call returns. `metrics` is null
+/// or points to readable metrics, which stay unchanged until the call returns. `out_index` is null
 /// or points to aligned storage for a `uint16_t`, which may be uninitialized and which nothing
 /// else reads or writes until the call returns, the source's callbacks included.
 #[unsafe(no_mangle)]
@@ -675,6 +707,7 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
     character_set: *const RmdCodePointRange,
     character_set_count: usize,
     enlarges_small_emoji: bool,
+    metrics: Option<&RmdFontMetrics>,
     out_index: Option<&mut MaybeUninit<u16>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -713,9 +746,19 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
                 })
                 .collect()
         });
-        let (Some(variations), Some(features), Some(character_set), true) =
-            (variations, features, character_set, matrix.is_supported())
-        else {
+        let metrics = metrics.map(|metrics| FontMetrics {
+            ascent: metrics.ascent,
+            descent: metrics.descent,
+            leading: metrics.leading,
+        });
+        let finite = metrics.is_none_or(FontMetrics::is_finite);
+        let (Some(variations), Some(features), Some(character_set), true, true) = (
+            variations,
+            features,
+            character_set,
+            matrix.is_supported(),
+            finite,
+        ) else {
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::FontStateAddFont);
@@ -741,6 +784,7 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
             features,
             matrix,
             enlarges_small_emoji,
+            metrics,
         };
         let mut fonts = state.fonts.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(index) = u16::try_from(fonts.len()) else {

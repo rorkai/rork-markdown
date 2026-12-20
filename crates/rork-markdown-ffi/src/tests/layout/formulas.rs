@@ -261,6 +261,7 @@ fn add_at(
             ptr::null(),
             0,
             false,
+            None,
             Some(&mut index),
         )
     };
