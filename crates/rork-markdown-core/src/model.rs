@@ -36,9 +36,12 @@ pub struct Model {
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
     stream: Vec<Record>,
     opened: Vec<(usize, Wrap)>,
-    /// The counts of the first and the last text segment that the last pass of
-    /// [`Model::measure_segments`] counted.
-    counted: [Option<SegmentCounts>; 2],
+    /// The counts of the text segments of the last block that [`Model::measure_segments`]
+    /// counted, in the order of their starts, and the id of that block.
+    counted: (Vec<SegmentCounts>, u64),
+    /// The counts of the current pass of [`Model::measure_segments`] in the last block, which
+    /// replace those in `counted` from the first segment that the pass counts on.
+    counting: Vec<SegmentCounts>,
 }
 
 /// The width in half ems and the line endings of a text segment, with the range of the source
@@ -137,7 +140,8 @@ impl Model {
             path: Vec::new(),
             stream: Vec::new(),
             opened: Vec::new(),
-            counted: [None; 2],
+            counted: (Vec::new(), 0),
+            counting: Vec::new(),
         }
     }
 
@@ -152,34 +156,45 @@ impl Model {
     /// The parser calls this before each patch from the first record that changed, so every
     /// segment that a patch carries has its counts, and the records before `from` kept theirs.
     ///
-    /// A text segment shows its range of the source, and the source only grows. If a segment
-    /// starts where the first or the last segment of the pass before starts and ends no earlier,
-    /// its counts are those counts plus the counts of the text after it. While a paragraph
-    /// streams in, the segment that grows is the last one that the pass before counted. When a
-    /// segment takes in a `$` that turned out to open no formula, it is the first one. Either
-    /// patch then costs only the text that it adds. The source holds back a CR at its end until
-    /// it knows whether an LF follows, so a CRLF never falls across the place where a count
-    /// stopped.
+    /// A text segment shows its range of the source, and the source only grows. The model keeps
+    /// the counts of the text segments of the last block, which is the block that appends
+    /// extend. If a segment of that block starts where a counted one starts and ends no earlier,
+    /// its counts are those counts plus the counts of the text after it. A patch then costs only
+    /// the text that it adds, also when a segment takes in text after it, such as a `$` that
+    /// turned out to open no formula. The source holds back a CR at its end until it knows
+    /// whether an LF follows, so a CRLF never falls across the place where a count stopped.
     pub fn measure_segments(&mut self, from: RecordPosition, source: &Source) {
         let Document {
             blocks, strings, ..
         } = &mut self.document;
         let text = source.text().as_bytes();
         let mut position = Position::default();
-        let previous = self.counted;
-        let mut first_counts = None;
-        let mut last_counts = None;
+        let last_block = blocks.len().checked_sub(1);
+        let last_id = blocks.last().map_or(0, |block| block.id);
+        let (counted, counted_id) = &mut self.counted;
+        if *counted_id != last_id {
+            counted.clear();
+            *counted_id = last_id;
+        }
+        let counting = &mut self.counting;
+        counting.clear();
         for (index, block) in blocks.iter_mut().enumerate().skip(from.block) {
             let first = if index == from.block { from.record } else { 0 };
+            let in_last_block = Some(index) == last_block;
             for record in block.records.iter_mut().skip(first) {
                 match record.kind {
                     RecordKind::Text => {
                         let end = record.end as usize;
                         let ascii = end <= source.ascii_prefix();
-                        let earlier = previous
-                            .into_iter()
+                        let earlier = in_last_block
+                            .then(|| {
+                                let index = counted
+                                    .binary_search_by_key(&record.start, |counts| counts.start)
+                                    .ok()?;
+                                counted.get(index).copied()
+                            })
                             .flatten()
-                            .find(|counts| counts.start == record.start && counts.end.units <= end);
+                            .filter(|counts| counts.end.units <= end);
                         let counted = match earlier {
                             Some(counts) => counts,
                             None => SegmentCounts {
@@ -222,8 +237,9 @@ impl Model {
                         };
                         record.values[2] = counts.half_ems;
                         record.values[3] = counts.line_endings;
-                        first_counts.get_or_insert(counts);
-                        last_counts = Some(counts);
+                        if in_last_block {
+                            counting.push(counts);
+                        }
                     }
                     RecordKind::Replaced => {
                         record.values[2] = half_ems_of(
@@ -234,8 +250,10 @@ impl Model {
                 }
             }
         }
-        if first_counts.is_some() {
-            self.counted = [first_counts, last_counts];
+        if let Some(first) = counting.first() {
+            let kept = counted.partition_point(|counts| counts.start < first.start);
+            counted.truncate(kept);
+            counted.append(counting);
         }
     }
 
@@ -245,6 +263,8 @@ impl Model {
             + memory::reserved(&self.path)
             + memory::reserved(&self.stream)
             + memory::reserved(&self.opened)
+            + memory::reserved(&self.counted.0)
+            + memory::reserved(&self.counting)
     }
 
     /// Returns the first record that changed since the last call, if any changed.
