@@ -1323,6 +1323,39 @@ func viewAtTheEndOfADraggedScrollViewLaysOutItsVisibleArea() throws {
     #expect(laidOut.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
 }
 
+@MainActor
+@Test("A style change that grows the top padding of a block without units keeps the anchor in it")
+func anchorInThePaddingOfABlockWithoutUnitsStaysWhenAStyleGrowsIt() {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.top += 100
+    let code = TestBlock.code(info: "swift", lines: (0..<8).map { "let value\($0) = \($0)" })
+    let reply = unlaidOut(TestDocument([code]), jobs: HeldJobs())
+    reply.anchor = 1
+    reply.setStyle(padded)
+
+    #expect(reply.anchor == 1)
+}
+
+@MainActor
+@Test("A fixed visible area that grows upward past a unit too long to lay out keeps its units")
+func fixedAreaThatGrowsUpwardPastALongUnitKeepsItsUnits() throws {
+    let items = TestList(
+        items: (0..<60).map { item in
+            (nil, [.paragraph(item == 49 ? longLink() : [.text("Item \(item)")])])
+        }
+    )
+    let reply = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: (reply.height - 130)..<reply.height)
+    let shown = reply.allUnits().map(\.id)
+    try #require(reply.allUnits().contains { $0.layout.text.contains("Item 59") })
+    reply.ensureLayout(in: (reply.height - 520)..<reply.height)
+    let laidOut = Set(reply.allUnits().map(\.id))
+
+    #expect(shown.allSatisfy(laidOut.contains))
+    #expect(reply.allUnits().contains { $0.layout.text.contains("Item 50") })
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor

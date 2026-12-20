@@ -106,8 +106,10 @@ package final class MarkdownSurfaceView: UIView {
     /// top of the visible area. It scrolls in the layout pass that gives the view the reply's new
     /// height, and it keeps showing the layout from before the change until then, so the text
     /// stays where it is in every frame. If the host takes longer than ``stripWaitLimit``, the
-    /// view shows the new layout before it scrolls. Turn this on when the host sizes the view to
-    /// its intrinsic height, as SwiftUI does.
+    /// view shows the new layout before it scrolls. It does the same if the reader selects text or
+    /// scrolls past the part that the layers drew, if the view's width, scale or colors change,
+    /// or if a renderer's SwiftUI view needs a new height. Turn this on when the host sizes the
+    /// view to its intrinsic height, as SwiftUI does.
     package var keepsVisibleContentInPlace = false
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
@@ -718,12 +720,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the link that the reader sees at a point of the view.
     ///
-    /// While the strips show an earlier layout than the reply's latest one, a link of the latest
+    /// While the layers show an earlier layout than the reply's latest one, a link of the latest
     /// layout counts only if a shown strip or tile draws the link's unit where the latest layout
     /// places it. That holds from the change until the layout pass that shows the latest layout,
-    /// also after the wait for its strips ended, so that a tap never opens a link that has not
-    /// appeared yet. It holds the same way while the view waits for the host to give it the
-    /// reply's latest height.
+    /// also after the wait for strips or for the host ended, so that a tap never opens a link that
+    /// has not appeared yet.
     ///
     /// - Parameter point: The point in the view's coordinates.
     /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
@@ -731,9 +732,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply else {
             return nil
         }
-        guard drawsWithStrips || hostResizeWaitStart != nil, let presentation,
-            presentation.revision != reply.revision
-        else {
+        guard let presentation, presentation.revision != reply.revision else {
             return reply.link(at: point)
         }
         let scale = max(1, traitCollection.displayScale)
@@ -955,8 +954,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns the part of an area around the visible area that holds no off-screen block
     /// without a view or a placeholder.
     ///
-    /// If a scroll shows such a block while the view waits for strips, the wait ends, so that
-    /// the next layout pass makes the block's placeholder or view as it does without a wait.
+    /// If a scroll shows such a block while the view waits for strips or for the host, the wait
+    /// ends, so that the next layout pass makes the block's placeholder or view as it does without
+    /// a wait.
     private func excludingBlocksWithoutViews(
         from area: CGRect,
         visible: CGRect,
@@ -1242,6 +1242,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Starts to keep showing the layout that the layers show until the host gives the view the
     /// reply's latest height, and asks for a layout pass at ``stripWaitLimit``.
+    ///
+    /// The timer runs on the main run loop, so its block runs on the main actor.
     private func beginHostResizeWait(at start: CFTimeInterval) {
         hostResizeWaitStart = start
         guard stripWaitLimit.isFinite else {
@@ -1621,10 +1623,10 @@ package final class MarkdownSurfaceView: UIView {
                     )
                 )
             }
-            drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
         } else {
             drawn = laidOutPart(of: area, around: visible, in: reply)
         }
+        drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
         var shownStrips: [Int: ShownStrip] = [:]
         if stripsDraw {
             for (index, strip) in stripLayers where !strip.isHidden {
