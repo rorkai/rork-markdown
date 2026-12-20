@@ -139,8 +139,8 @@ pub(crate) fn half_ems_at(text: &[u8], index: usize) -> usize {
 /// Fullwidth.
 ///
 /// Wide characters start at U+1100, so a lead byte below `0xE1` never starts one. A lead byte
-/// whose sequence `text` cuts short or that does not encode a character starts none either. A
-/// character in the Basic Multilingual Plane reads one bit of a table instead of the ranges.
+/// whose sequence `text` cuts short or that is not valid UTF-8 starts none either. A character in
+/// the Basic Multilingual Plane reads one bit of a table instead of the ranges.
 fn is_wide_at(text: &[u8], index: usize) -> bool {
     let Some(&lead) = text.get(index) else {
         return false;
@@ -152,18 +152,18 @@ fn is_wide_at(text: &[u8], index: usize) -> bool {
         let (Some(&second), Some(&third)) = (text.get(index + 1), text.get(index + 2)) else {
             return false;
         };
+        if second & 0xC0 != 0x80 || third & 0xC0 != 0x80 {
+            return false;
+        }
         let scalar = usize::from(lead & 0x0F) << 12
             | usize::from(second & 0x3F) << 6
             | usize::from(third & 0x3F);
         return BASIC_WIDE[scalar / 64] >> (scalar % 64) & 1 == 1;
     }
-    let Some(rest) = text.get(index + 1..index + 4) else {
-        return false;
-    };
-    let scalar = rest.iter().fold(u32::from(lead & 0x07), |scalar, &byte| {
-        (scalar << 6) | u32::from(byte & 0x3F)
-    });
-    char::from_u32(scalar).is_some_and(is_wide)
+    text.get(index..index + 4)
+        .and_then(|bytes| str::from_utf8(bytes).ok())
+        .and_then(|character| character.chars().next())
+        .is_some_and(is_wide)
 }
 
 /// One bit for each code point of the Basic Multilingual Plane, set for the Wide and Fullwidth
@@ -202,6 +202,15 @@ fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{case_fold, entity, is_punctuation, is_whitespace, is_wide, width_in_half_ems};
+
+    #[test]
+    fn a_lead_byte_without_its_continuation_bytes_counts_one_half_em() {
+        assert_eq!(width_in_half_ems(&[0xE4, 0x41, 0x41]), 3);
+        assert_eq!(width_in_half_ems(&[0xE4, 0xB8, 0x41]), 2);
+        assert_eq!(width_in_half_ems(&[0xF0, 0x84, 0xB8, 0x80]), 1);
+        assert_eq!(width_in_half_ems(&[0xF8, 0x84, 0xB8, 0x80]), 1);
+        assert_eq!(width_in_half_ems(&[0xF0, 0x9F, 0x8D, 0x41]), 2);
+    }
 
     #[test]
     fn counts_each_character_as_wide_exactly_when_its_range_is() {
