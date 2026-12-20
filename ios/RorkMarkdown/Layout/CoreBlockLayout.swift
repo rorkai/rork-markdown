@@ -129,6 +129,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// every line down, out to whole points.
     package private(set) lazy var drawingBounds = measureDrawingBounds()
 
+    /// The places between the grapheme clusters of ``text`` that the core keeps whole.
+    private lazy var clusterBoundaries = GraphemeClusterBoundaries(of: text)
+
     /// The most in points that the ink of a line may reach into the ink of the lines above it
     /// before the line grows, which is the tolerance that the core uses inside a paragraph.
     private static let inkTolerance: CGFloat = 1.0 / 64.0
@@ -1596,6 +1599,18 @@ package final class CoreBlockLayout: UnitLayout {
                 )
             }
         }
+    }
+
+    /// Returns the grapheme cluster of ``text`` that holds a UTF-16 offset, as the core keeps it
+    /// whole.
+    ///
+    /// The first call asks the core for the boundaries of every cluster of ``text``, as
+    /// ``GraphemeClusterBoundaries`` describes.
+    ///
+    /// - Parameter offset: A UTF-16 offset smaller than ``textLength``.
+    /// - Returns: The cluster's range in UTF-16 code units.
+    package func characterRange(containing offset: Int) -> Range<Int> {
+        clusterBoundaries.cluster(containing: offset)
     }
 
     /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.

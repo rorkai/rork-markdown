@@ -24,7 +24,7 @@ enum PanicChecks {
             + parserCalls.map { poisoningCall(named: $0.name, $0.call) }
             + [bufferBytes(), bufferFree(), lastError(), free()]
             + [fontStateCreate(), fontStateAddFont(), fontStateSetFallbackProvider()]
-            + [displayListCreate()]
+            + [graphemeClusterEnds(), displayListCreate()]
             + [displayListLineGroupCount(), displayListLineGroupBytes()]
             + [displayListClosestPosition(), displayListCaretRect()]
             + [displayListSelectionRects(), displayListLineRects()]
@@ -490,6 +490,23 @@ enum PanicChecks {
             "gave \(count) rectangles once the panic was over"
         )
         _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func graphemeClusterEnds() -> PanicCheck {
+        var check = Expectations(export: "rmd_grapheme_cluster_ends")
+        var ends = [UInt32](repeating: 0, count: 32)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_grapheme_cluster_ends(text, text.count, &ends, ends.count, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_grapheme_cluster_ends(text, text.count, &ends, ends.count, &count) == RMD_OK
+                && count == text.count,
+            "gave \(count) clusters once the panic was over"
+        )
         return check.result
     }
 

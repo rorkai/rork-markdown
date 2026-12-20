@@ -363,6 +363,19 @@ func coreCaretStaysOnItsLine() throws {
     #expect(layout.caretRect(at: 2).minY == layout.lines[1].bounds.minY)
 }
 
+@Test("A character of the core is a grapheme cluster that the core keeps whole")
+func coreCharactersAreItsClusters() throws {
+    let layout = try coreLayout(
+        of: TestDocument([.paragraph([.text("\u{1B13}\u{1B44}\u{1B31} a")])]),
+        fonts: CoreFontState()
+    )
+    #expect(layout.characterRange(containing: 0) == 0..<3)
+    #expect(layout.characterRange(containing: 2) == 0..<3)
+    #expect(layout.characterRange(containing: 3) == 3..<4)
+    let rects = layout.selectionRects(in: layout.characterRange(containing: 0))
+    #expect(rects.contains { $0.rect.width > 0 })
+}
+
 @Test(
     "A hit test on the first line finds its start after a lone line separator",
     arguments: [TextSize.standard.style.body.font.pointSize, 48]

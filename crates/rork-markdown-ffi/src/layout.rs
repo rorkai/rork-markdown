@@ -22,6 +22,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rork_markdown_layout::analysis;
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
@@ -890,6 +891,69 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
             panic_if_selected(Function::FontStateFree);
             drop(state);
         }
+        RMD_OK
+    })
+}
+
+/// Finds where the grapheme clusters of a text end, in UTF-16 code units.
+///
+/// `text` holds UTF-8 text. Its clusters are the extended grapheme clusters of UAX #29 that
+/// `rmd_display_list_create` finds in text without inline formulas, so a style run of that call
+/// ends where one of these clusters ends, at the same place counted in UTF-8 bytes. A host that
+/// moves a caret or extends a selection by cluster uses them to agree with the core. Each end is an
+/// offset in UTF-16 code units from the start of the text, and they come in increasing order, so
+/// the last is the length of the text. Empty text has no clusters.
+///
+/// The call writes at most `capacity` ends to `out_ends` and sets `*out_count` to the number of
+/// clusters, which can exceed `capacity`. A caller whose array was too small calls again with a
+/// larger one. `out_ends` may be null when `capacity` is 0.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `out_count` is null, when `text` is null with a
+/// nonzero length or `out_ends` is null with a nonzero capacity, and when the text is not UTF-8 or
+/// holds 2^32 or more UTF-16 code units. It reads `text` only while it runs, and it may run on any
+/// thread. A panic leaves `*out_count` at 0.
+///
+/// # Safety
+///
+/// `text` points to `len` readable bytes unless `len` is 0, which stay unchanged during the call.
+/// `out_ends` points to `capacity` writable `uint32_t` values unless `capacity` is 0, and they may
+/// be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+/// uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+/// call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
+    text: *const u8,
+    len: usize,
+    out_ends: *mut u32,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        // SAFETY: The caller guarantees that `out_ends` points to `capacity` writable values that
+        // nothing else uses during the call, unless `capacity` is 0, and `outputs` checks the null
+        // pointer.
+        let out_ends = unsafe { outputs(out_ends, capacity) };
+        // SAFETY: The caller guarantees that `text` points to `len` readable bytes unless `len` is
+        // 0, and `input` checks the null pointer.
+        let text = unsafe { input(text, len) }.and_then(|text| std::str::from_utf8(text).ok());
+        let (Some(text), Some(out_ends), Some(out_count)) = (text, out_ends, out_count) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::GraphemeClusterEnds);
+        let mut start = 0;
+        let mut utf16_end = 0;
+        let ends: Result<Vec<u32>, _> = analysis::grapheme_cluster_ends(text)
+            .map(|end| {
+                utf16_end += text[start..end].encode_utf16().count();
+                start = end;
+                u32::try_from(utf16_end)
+            })
+            .collect();
+        let Ok(ends) = ends else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        *out_count = write(ends.into_iter(), out_ends);
         RMD_OK
     })
 }

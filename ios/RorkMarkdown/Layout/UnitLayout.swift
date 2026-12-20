@@ -109,7 +109,8 @@ package protocol UnitLayout: AnyObject {
 
     /// Returns the character of ``text`` that holds an offset.
     ///
-    /// A character is a grapheme cluster as Swift counts it.
+    /// A character is a grapheme cluster as the layout counts it, which carets and selections
+    /// keep whole.
     ///
     /// - Parameter offset: An offset smaller than ``textLength``.
     /// - Returns: The offsets of the character.

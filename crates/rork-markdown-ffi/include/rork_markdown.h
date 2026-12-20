@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 13u
+#define RMD_ABI_VERSION 14u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -1663,6 +1663,39 @@ RmdStatus rmd_font_state_set_fallback_provider(const RmdFontState *state,
  * reads or writes that pointer until the call returns, the release callbacks included.
  */
 RmdStatus rmd_font_state_free(RmdFontState **state);
+
+/**
+ * Finds where the grapheme clusters of a text end, in UTF-16 code units.
+ *
+ * `text` holds UTF-8 text. Its clusters are the extended grapheme clusters of UAX #29 that
+ * `rmd_display_list_create` finds in text without inline formulas, so a style run of that call
+ * ends where one of these clusters ends, at the same place counted in UTF-8 bytes. A host that
+ * moves a caret or extends a selection by cluster uses them to agree with the core. Each end is an
+ * offset in UTF-16 code units from the start of the text, and they come in increasing order, so
+ * the last is the length of the text. Empty text has no clusters.
+ *
+ * The call writes at most `capacity` ends to `out_ends` and sets `*out_count` to the number of
+ * clusters, which can exceed `capacity`. A caller whose array was too small calls again with a
+ * larger one. `out_ends` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `out_count` is null, when `text` is null with a
+ * nonzero length or `out_ends` is null with a nonzero capacity, and when the text is not UTF-8 or
+ * holds 2^32 or more UTF-16 code units. It reads `text` only while it runs, and it may run on any
+ * thread. A panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `text` points to `len` readable bytes unless `len` is 0, which stay unchanged during the call.
+ * `out_ends` points to `capacity` writable `uint32_t` values unless `capacity` is 0, and they may
+ * be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+ * call.
+ */
+RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
+                                    size_t len,
+                                    uint32_t *out_ends,
+                                    size_t capacity,
+                                    size_t *out_count);
 
 /**
  * Lays out a paragraph and returns its display list.
