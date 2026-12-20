@@ -572,6 +572,30 @@ func measuredInkHoldsDrawnInk() async throws {
 }
 
 @Test(
+    "The ink that a layout measures holds the strikethrough of text in a font that mirrors glyphs"
+)
+func measuredInkHoldsMirroredStrikethrough() throws {
+    var matrix = CGAffineTransform(scaleX: -1, y: 1)
+    var style = LayoutStyle.standard(for: .standard)
+    style.body.font = CTFontCreateWithName("Helvetica" as CFString, 26, &matrix) as UIFont
+    let document = TestDocument([.paragraph([.strikethrough([.text("a word")])])])
+    let block = try #require(document.blocks.first)
+    let layout = BlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width
+    )
+    layout.prepareGlyphRuns()
+    let ink = try #require(layout.horizontalInkExtent)
+    let frames = layout.rectangles(lines: 0..<layout.lines.count, scale: 2).map(\.frame)
+    #expect(!frames.isEmpty)
+    for frame in frames {
+        #expect(ink.lowerBound <= frame.minX && frame.maxX <= ink.upperBound, "\(frame)")
+    }
+}
+
+@Test(
     "Runs that the layout prepares in one pass equal the runs and rectangles that it builds for each request"
 )
 func preparedRunsMatchRunsBuiltForEachRequest() throws {

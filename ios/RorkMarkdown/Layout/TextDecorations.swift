@@ -46,12 +46,12 @@ struct TextDecorations {
     /// The left and right edges that the rectangles stay within at any scale, in the block's
     /// coordinates, or `nil` if the decorations cover nothing.
     ///
-    /// A rectangle starts at or after the first segment that is not white space at the end of the
-    /// line. Rounding its width up to whole points ends it less than a point after the last such
-    /// segment.
+    /// A rectangle runs between edges of the segments that are not white space at the end of the
+    /// line, except that rounding its width up to whole points can move its end less than a point
+    /// to the right. A font whose matrix mirrors its glyphs gives segments negative widths.
     var horizontalExtent: ClosedRange<CGFloat>? {
-        let covered = segments.filter { !$0.isTrailingWhiteSpace }
-        guard let minX = covered.map(\.minX).min(), let maxX = covered.map(\.maxX).max() else {
+        let edges = segments.filter { !$0.isTrailingWhiteSpace }.flatMap { [$0.minX, $0.maxX] }
+        guard let minX = edges.min(), let maxX = edges.max() else {
             return nil
         }
         return minX...(maxX + 1)

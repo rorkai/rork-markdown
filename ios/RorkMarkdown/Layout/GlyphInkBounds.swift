@@ -4,10 +4,19 @@ package import UIKit
 
 /// The ink bounds of the glyphs that a layout style's text draws, by font.
 ///
-/// The bounds stay for as long as the style lives, because a reply lays out each of its units
-/// apart and finding a glyph's bounds creates the glyph's outline.
+/// The bounds stay with the style, because a reply lays out each of its units apart and finding a
+/// glyph's bounds creates the glyph's outline. The style outlives a reply, so the set keeps the
+/// bounds of at most ``capacity`` glyphs and forgets them all when it reaches that number.
 package final class GlyphInkBounds: Sendable {
-    private let found = Mutex<[UIFont: [CGGlyph: CGRect]]>([:])
+    private struct State {
+        var bounds: [UIFont: [CGGlyph: CGRect]] = [:]
+        var count = 0
+    }
+
+    /// The most glyphs that a set keeps the bounds of.
+    package static let capacity = 4_096
+
+    private let state = Mutex(State())
 
     /// Creates an empty set of bounds.
     package init() {}
@@ -15,11 +24,18 @@ package final class GlyphInkBounds: Sendable {
     /// Returns ``GlyphRasterizer/inkBounds(of:in:)`` for a glyph, and keeps the bounds the first
     /// time.
     package func bounds(of glyph: CGGlyph, in font: UIFont) -> CGRect {
-        if let bounds = found.withLock({ $0[font]?[glyph] }) {
+        if let bounds = state.withLock({ $0.bounds[font]?[glyph] }) {
             return bounds
         }
         let bounds = GlyphRasterizer.inkBounds(of: glyph, in: font as CTFont)
-        found.withLock { $0[font, default: [:]][glyph] = bounds }
+        state.withLock { state in
+            if state.count >= Self.capacity {
+                state = State()
+            }
+            if state.bounds[font, default: [:]].updateValue(bounds, forKey: glyph) == nil {
+                state.count += 1
+            }
+        }
         return bounds
     }
 }
