@@ -6436,6 +6436,34 @@ fn a_tab_keeps_the_kerning_before_it_but_never_joins_the_glyphs_before_it()
     Ok(())
 }
 
+/// Core Text shapes a character that ends a line as the space glyph when the font maps no glyph
+/// to it, and draws that glyph without an advance, so the glyph before it keeps the kerning of the
+/// pair in either direction. Here a period and a space kern by −100 units, and the character that
+/// ends the line takes no glyph of its own.
+#[test]
+fn the_glyph_before_a_line_end_keeps_its_kerning_against_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("a", 500), (".", 500), (" ", 500), ("\u{627}", 500)])
+            .table(*b"GPOS", kerning(2, 3, -100))
+            .instance()?,
+    ];
+    assert_eq!(
+        placements("a.\na", &fonts)?,
+        [(9.0, vec![(1, 0.0), (2, 5.0)]), (5.0, vec![(1, 0.0)])]
+    );
+    let text = "\u{627}.\u{2028}\u{627}";
+    let style = ParagraphStyle {
+        direction: Some(WritingDirection::RightToLeft),
+        ..ParagraphStyle::default()
+    };
+    assert_eq!(
+        placements_in(text, &one_run(text), &fonts, &style)?,
+        [(9.0, vec![(2, 0.0), (4, 4.0)]), (5.0, vec![(4, 0.0)])]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
 -> Result<(), Box<dyn std::error::Error>> {
