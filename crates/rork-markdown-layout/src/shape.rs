@@ -38,6 +38,7 @@ use read_fonts::TableProvider;
 use read_fonts::model::metrics::GlyphExtents as OutlineExtents;
 use read_fonts::tables::gdef::ClassDef;
 use read_fonts::tables::glyf::Glyph;
+use read_fonts::tables::hmtx::Hmtx;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -51,10 +52,19 @@ use crate::font::Font;
 pub struct FontInstance {
     /// The font, at its point on the variation axes.
     pub font: Font,
-    /// The size in points, which scales the glyphs and picks the tracking of the font's `trak`
-    /// table. HarfRust applies that table only when the font also has a `STAT` table, as Apple's
-    /// system fonts do.
+    /// The size in points, which scales the glyphs.
     pub point_size: f32,
+    /// The tracking in font units that the platform adds to the advance of each glyph that has
+    /// one, which shaping never takes from the font's `trak` table.
+    ///
+    /// A glyph takes it when both its advance in the font's `hmtx` table and its advance after
+    /// shaping are not 0. Core Text tracks its hidden system fonts, such as `.SFUI-Regular`, by
+    /// their `trak` table at the point size without the fraction, and tracks no public font, such
+    /// as Helvetica or PingFangSC-Regular, so the platform tells the tracking rather than the
+    /// font's tables. In Devanagari at 14 points, Core Text adds 30 units to the vowel signs ा and
+    /// ि but not to the headstroke, which has no advance, or to the vowel sign े, which has none in
+    /// the `hmtx` table and takes one from kerning (iOS 27.2 simulator, 2026-12-20).
+    pub tracking: i32,
     /// The OpenType features that shaping sets apart from its defaults, such as `tnum` for
     /// tabular digits, as `kCTFontFeatureSettingsAttribute` holds them in their OpenType form. A
     /// later setting of a tag replaces an earlier one. As Core Text does in horizontal text,
@@ -68,10 +78,10 @@ pub struct FontInstance {
     /// Such an instance has a drawn size larger than its point size below 24 points. That size is
     /// 1.25 times the point size up to 16 points and 20 points plus half of what the point size
     /// adds past 16 up to 24 points. Each advance with a width grows by the tracking of the font's
-    /// `trak` table at the point size, which shaping applies to no other font without a `STAT`
-    /// table, and both scale with the drawn size before the advance rounds to a whole point. The
-    /// instance draws images at the drawn size and outlines at the point size, and moves both down
-    /// by half of what the drawn size adds plus an eighth of the point size.
+    /// `trak` table at the point size as well as by [`Self::tracking`], and both scale with the
+    /// drawn size before the advance rounds to a whole point. The instance draws images at the
+    /// drawn size and outlines at the point size, and moves both down by half of what the drawn
+    /// size adds plus an eighth of the point size.
     ///
     /// Core Text does this for the installed faces and, on the iOS 27.2 simulator, for faces that
     /// it creates from their data, but on macOS 27.0.1 a face that it creates from the same file
@@ -121,13 +131,14 @@ impl FontMetrics {
 }
 
 impl FontInstance {
-    /// Returns the font at `point_size` points, with no feature settings, the identity matrix and
-    /// the metrics of the font's tables.
+    /// Returns the font at `point_size` points, with no tracking or feature settings, the identity
+    /// matrix and the metrics of the font's tables.
     #[must_use]
     pub const fn with_point_size(font: Font, point_size: f32) -> Self {
         Self {
             font,
             point_size,
+            tracking: 0,
             features: Vec::new(),
             matrix: FontMatrix::IDENTITY,
             enlarges_small_emoji: false,
@@ -156,51 +167,35 @@ impl FontInstance {
     }
 
     /// Returns the tracking in font units that each advance of an instance that enlarges small
-    /// emoji grows by, and 0 for any other instance. It is 0 too for a font with a `STAT` table,
-    /// whose `trak` table HarfRust 0.16.2 applies at the point size itself.
-    ///
-    /// The tracking comes from the horizontal data of the font's `trak` table, from the track
-    /// whose value is 0, or the track nearest to 0 when the table has none, as Apple Color Emoji
-    /// has only a track of -1. Its values are interpolated between the two sizes of the table
-    /// around the point size, hold beyond the first and the last size, and lose their fraction,
-    /// which the advances of Apple Color Emoji at 55, 66.5 and 78.5 points tell.
+    /// emoji grows by apart from [`Self::tracking`], which is that of the font's `trak` table at
+    /// the point size, and 0 for any other instance.
     #[must_use]
     pub(crate) fn emoji_tracking(&self) -> i32 {
-        let tables = self.font.model().tables();
-        if !self.enlarges_small_emoji || tables.stat().is_ok() {
-            return 0;
+        if self.enlarges_small_emoji {
+            self.font.table_tracking(decimal(self.point_size))
+        } else {
+            0
         }
-        let Ok(trak) = tables.trak() else {
-            return 0;
+    }
+
+    /// Returns the instance at `point_size` points, with the tracking that the platform would
+    /// apply at that size.
+    ///
+    /// When the instance's tracking is what the font's `trak` table gives at its point size, as
+    /// for a font that Core Text tracks, the new instance takes what the table gives at the new
+    /// size. Any other tracking stays as it is.
+    #[must_use]
+    pub(crate) fn at_point_size(&self, point_size: f32) -> Self {
+        let tracking = if self.tracking == self.font.table_tracking(decimal(self.point_size)) {
+            self.font.table_tracking(decimal(point_size))
+        } else {
+            self.tracking
         };
-        let Some(Ok(data)) = trak.horiz() else {
-            return 0;
-        };
-        let offsets = trak.offset_data();
-        let values = data
-            .track_table()
-            .iter()
-            .min_by_key(|track| track.track().to_bits().unsigned_abs())
-            .and_then(|track| track.per_size_values(offsets, data.n_sizes()));
-        let (Some(sizes), Some(values)) = (data.size_table(offsets), values) else {
-            return 0;
-        };
-        let size = decimal(self.point_size);
-        let at = |index: usize| (sizes[index].get().to_f64(), f64::from(values[index].get()));
-        let tracking = match sizes.iter().position(|edge| edge.get().to_f64() >= size) {
-            None if sizes.is_empty() => 0.0,
-            None => at(sizes.len() - 1).1,
-            Some(0) => at(0).1,
-            Some(index) => {
-                let ((below, from), (above, to)) = (at(index - 1), at(index));
-                if above > below {
-                    (to - from).mul_add((size - below) / (above - below), from)
-                } else {
-                    to
-                }
-            }
-        };
-        whole_units(tracking)
+        Self {
+            point_size,
+            tracking,
+            ..self.clone()
+        }
     }
 
     /// Returns where the instance draws a glyph whose box reaches from `bottom` to `top` in font
@@ -251,17 +246,6 @@ pub(crate) fn decimal(value: f32) -> f64 {
 const POWERS_OF_TEN: [f64; 16] = [
     1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
 ];
-
-/// Returns `value` without its fraction, held to the range of an `i16`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the value lies between two values of a font's `trak` table, which are 16-bit"
-)]
-fn whole_units(value: f64) -> i32 {
-    value
-        .trunc()
-        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
-}
 
 /// The setting of one OpenType feature, such as `tnum` at 1 for tabular digits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1595,27 +1579,37 @@ fn extend_canonical_decomposition(character: char, characters: &mut Vec<char>) {
 }
 
 /// How [`shape`] turns HarfRust's positions into points after the font's matrix.
-struct Placement {
+struct Placement<'a> {
     matrix: FontMatrix,
     /// Points to a font unit.
     scale: f64,
     /// The subunits that each advance with a width grows by.
     tracking: i32,
+    /// The advances of the font's `hmtx` table, when [`Self::tracking`] is not 0, because a glyph
+    /// without an advance there takes no tracking.
+    nominal_advances: Option<Hmtx<'a>>,
     /// The drawn size in points and the subunits to an em, when each advance rounds to a whole
     /// point.
     whole_points: Option<(f64, f64)>,
     direction: WritingDirection,
 }
 
-impl Placement {
+impl<'a> Placement<'a> {
     /// Returns how the glyphs that `instance` shapes in `direction` take their places.
-    fn of(instance: &FontInstance, direction: WritingDirection) -> Self {
+    fn of(instance: &'a FontInstance, direction: WritingDirection) -> Self {
         let units_per_em = instance.font.model().units_per_em().max(1);
         let drawn_size = instance.drawn_size();
+        let tracking = instance
+            .tracking
+            .saturating_add(instance.emoji_tracking())
+            .saturating_mul(SUBUNITS);
         Self {
             matrix: instance.matrix,
             scale: drawn_size / f64::from(units_per_em),
-            tracking: instance.emoji_tracking() * SUBUNITS,
+            tracking,
+            nominal_advances: (tracking != 0)
+                .then(|| instance.font.model().tables().hmtx().ok())
+                .flatten(),
             whole_points: instance
                 .enlarges_small_emoji
                 .then(|| (drawn_size, f64::from(units_per_em) * f64::from(SUBUNITS))),
@@ -1674,9 +1668,13 @@ impl Placement {
         for (index, ((info, position), plain)) in
             infos.iter().zip(positions).zip(plain_positions).enumerate()
         {
+            let nominal = self
+                .nominal_advances
+                .as_ref()
+                .map_or(Some(1), |hmtx| hmtx.advance(GlyphId::new(info.glyph_id)));
             let tracked = |advance: i32| {
-                if advance == 0 {
-                    0
+                if advance == 0 || nominal == Some(0) {
+                    advance
                 } else {
                     advance.saturating_add(self.tracking)
                 }

@@ -629,6 +629,14 @@ pub unsafe extern "C" fn rmd_font_state_create(
 /// glyphs. On `RMD_OK`, `*out_index` holds the index that style runs and the display list's runs
 /// name the instance by. The state keeps the instance until it is freed.
 ///
+/// `tracking` is the tracking in font units that the platform applies to the instance. The core
+/// adds it to the advance of each glyph that has one both in the font's `hmtx` table and after
+/// shaping, and takes no tracking from the font's `trak` table, because Core Text tracks only its
+/// hidden system fonts by that table (iOS 27.2 simulator, 2026-12-20). A platform that tracks no
+/// font passes 0. Where a formula scales the instance for its scripts, the scaled instance takes
+/// what the `trak` table gives at its size when `tracking` is what the table gives at
+/// `point_size`, and keeps `tracking` otherwise.
+///
 /// `character_set` points to `character_set_count` ranges of the code points that the platform
 /// limits the font to, as Core Text limits a font whose descriptor holds a character set to the
 /// characters that `CTFontCopyCharacterSet` reports. Fallback then takes a character outside them
@@ -699,6 +707,7 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
     state: Option<&RmdFontState>,
     source: Option<&RmdFontSource>,
     point_size: f32,
+    tracking: i32,
     variations: *const RmdVariation,
     variation_count: usize,
     features: *const RmdFeature,
@@ -781,6 +790,7 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         let instance = FontInstance {
             font,
             point_size,
+            tracking,
             features,
             matrix,
             enlarges_small_emoji,

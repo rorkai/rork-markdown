@@ -247,6 +247,23 @@ fn gpos_moving_glyphs_1_and_3(feature: [u8; 4]) -> Vec<u8> {
     )
 }
 
+/// Returns a `GPOS` table whose `kern` feature adds 300 units to the advance of glyph 0.
+fn gpos_advancing_glyph_0() -> Vec<u8> {
+    lookups(
+        *b"kern",
+        1,
+        &bytes(&[
+            &1_u16.to_be_bytes(),
+            &8_u16.to_be_bytes(),
+            &0x0004_u16.to_be_bytes(),
+            &300_i16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+        ]),
+    )
+}
+
 /// Returns a `GDEF` table that classes glyph 3 as a mark, which loses its advance in shaping.
 fn gdef_marking_glyph_3() -> Vec<u8> {
     bytes(&[
@@ -483,21 +500,35 @@ fn macintosh_subtables_shape_presentation_forms_as_a_core_text_line_does() {
     assert_eq!(ids("יַ", *b"Hebr"), Ok(vec![7, 1]));
 }
 
+/// Core Text tracks `.SFUI-Regular` by its `trak` table and Helvetica, which has none, not at all,
+/// and it adds the tracking only to a glyph with an advance in the font's `hmtx` table, so the
+/// instance gives the tracking. Glyph 0 of the test font has no advance in that table and takes
+/// 300 units from positioning.
 #[test]
-fn the_point_size_picks_the_tracking() {
+fn the_instance_gives_the_tracking_that_each_glyph_with_an_advance_takes() {
     let tracked = font(
         character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
-        vec![(*b"STAT", stat()), (*b"trak", trak())],
+        vec![
+            (*b"STAT", stat()),
+            (*b"trak", trak()),
+            (*b"GPOS", gpos_advancing_glyph_0()),
+        ],
     )
     .expect("the font has a character map");
-    let advance = |point_size: f32| {
-        let instance = FontInstance::with_point_size(tracked.clone(), point_size);
-        shaped(&instance, "a", 0..1).map(|glyphs| glyphs[0].x_advance)
+    let advances = |tracking: i32| {
+        let instance = FontInstance {
+            tracking,
+            ..FontInstance::with_point_size(tracked.clone(), 20.0)
+        };
+        shaped(&instance, "ab", 0..2).map(|glyphs| {
+            glyphs
+                .iter()
+                .map(|glyph| (glyph.id, glyph.x_advance))
+                .collect::<Vec<_>>()
+        })
     };
-    assert_eq!(advance(10.0), Ok(1.0));
-    assert_eq!(advance(20.0), Ok(4.0));
-    let between = advance(15.25).expect("the text shapes");
-    assert!((between - 152.5 * 0.015_25).abs() < 1e-4, "{between}");
+    assert_eq!(advances(0), Ok(vec![(1, 2.0), (0, 6.0)]));
+    assert_eq!(advances(-50), Ok(vec![(1, 1.0), (0, 6.0)]));
 }
 
 #[test]
@@ -1250,14 +1281,11 @@ fn shaping_a_slanted_font_asks_for_each_table_once() {
 fn the_matrix_scales_tracking_like_the_advance_it_adds_to() {
     let tracked = font(
         character_map(&[((3, 10), format_12(&[(u32::from('a'), 1)]))]),
-        vec![
-            (*b"STAT", stat()),
-            (*b"trak", trak()),
-            (*b"GPOS", gpos_moving_glyphs_1_and_3(*b"kern")),
-        ],
+        vec![(*b"GPOS", gpos_moving_glyphs_1_and_3(*b"kern"))],
     )
     .expect("the font has a character map");
     let instance = FontInstance {
+        tracking: 100,
         matrix: FontMatrix {
             c: 0.5,
             ..FontMatrix::IDENTITY

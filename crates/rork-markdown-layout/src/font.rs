@@ -29,6 +29,7 @@ use read_fonts::tables::kern::{self, Kern};
 use read_fonts::tables::kerx::{self, Kerx};
 use read_fonts::tables::name::MacRomanMapping;
 use read_fonts::tables::sbix::{Sbix, Strike};
+use read_fonts::tables::trak::Trak;
 use read_fonts::types::{F48Dot16, GlyphId, Offset32, Tag};
 use read_fonts::{FontData, FontRead, ReadError, TableProvider};
 
@@ -178,7 +179,14 @@ impl TableCache {
         slot.get_or_init(|| (self.table)(tag)).clone()
     }
 
+    /// Returns the table with `tag` for a read-fonts model, sharing the platform's bytes.
+    ///
+    /// A model never sees the `trak` table, so HarfRust tracks no font, because the platform tells
+    /// the tracking that it applies to each instance of a font.
     fn blob(&self, tag: Tag) -> Option<Blob> {
+        if tag == Tag::new(b"trak") {
+            return None;
+        }
         self.get(tag.to_be_bytes()).map(|data| Blob::Shared(data.0))
     }
 }
@@ -622,6 +630,52 @@ impl Font {
 
     pub(crate) fn model(&self) -> &model::Font {
         &self.model
+    }
+
+    /// Returns the tracking in whole font units that the font's `trak` table gives at `size`
+    /// points, or 0 when the font has no such table.
+    ///
+    /// The tracking comes from the table's horizontal data, from the track whose value is 0, or
+    /// the track nearest to 0 when the table has none, as Apple Color Emoji has only a track of
+    /// -1 and the PingFang faces only one of 1. Its values are interpolated between the two sizes
+    /// of the table around `size`, hold beyond the first and the last size, and lose their
+    /// fraction. The advances of Apple Color Emoji at 55, 66.5 and 78.5 points in Core Text tell
+    /// that (macOS 27.0.1, 2026-12-18), and so do those of `.SFUI-Regular` at 25 and 53 points
+    /// (iOS 27.2 simulator, 2026-12-20).
+    pub(crate) fn table_tracking(&self, size: f64) -> i32 {
+        let Some(table) = self.tables.get(*b"trak") else {
+            return 0;
+        };
+        let Ok(trak) = Trak::read(FontData::new(table.as_ref())) else {
+            return 0;
+        };
+        let Some(Ok(data)) = trak.horiz() else {
+            return 0;
+        };
+        let offsets = trak.offset_data();
+        let values = data
+            .track_table()
+            .iter()
+            .min_by_key(|track| track.track().to_bits().unsigned_abs())
+            .and_then(|track| track.per_size_values(offsets, data.n_sizes()));
+        let (Some(sizes), Some(values)) = (data.size_table(offsets), values) else {
+            return 0;
+        };
+        let at = |index: usize| (sizes[index].get().to_f64(), f64::from(values[index].get()));
+        let tracking = match sizes.iter().position(|edge| edge.get().to_f64() >= size) {
+            None if sizes.is_empty() => 0.0,
+            None => at(sizes.len() - 1).1,
+            Some(0) => at(0).1,
+            Some(index) => {
+                let ((below, from), (above, to)) = (at(index - 1), at(index));
+                if above > below {
+                    (to - from).mul_add((size - below) / (above - below), from)
+                } else {
+                    to
+                }
+            }
+        };
+        whole_units(tracking)
     }
 
     /// Returns this font with a `GPOS` table whose features look nothing up and a `kerx` table
@@ -1105,6 +1159,17 @@ fn without_lookups(data: &[u8]) -> Option<Vec<u8>> {
             .fill(0);
     }
     Some(copy)
+}
+
+/// Returns `value` without its fraction, held to the range of an `i16`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the value lies between two values of a font's `trak` table, which are 16-bit"
+)]
+fn whole_units(value: f64) -> i32 {
+    value
+        .trunc()
+        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i32
 }
 
 /// Returns the header of the `kerx` table `data` with a subtable count of 0, or `None` when the

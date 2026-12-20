@@ -253,6 +253,7 @@ fn add_at(
             state,
             Some(source),
             point_size,
+            0,
             ptr::null(),
             0,
             ptr::null(),

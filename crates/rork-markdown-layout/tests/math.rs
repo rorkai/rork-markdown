@@ -1436,6 +1436,81 @@ fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> R
     Ok(())
 }
 
+/// Core Text tracks a font such as `.SFUI-Regular` by its `trak` table at each size, so text in a
+/// script, which the host never sizes, takes what the table gives at the script's size when the
+/// host's tracking is what the table gives at the instance's size, and the host's tracking
+/// otherwise. The table here gives 0 units at 14 points, the size of a script at 20 points, and
+/// 100 units at 20 points.
+#[test]
+fn text_in_a_script_takes_the_tracking_of_its_size() -> Result<(), String> {
+    let fonts = fonts()?;
+    let bytes = font_file(TEXT_FILES[0])?;
+    let mut tracked = tables(&FontRef::new(&bytes).map_err(|error| error.to_string())?);
+    tracked.insert(*b"trak", TableData::from_owner(trak(&[(14, 0), (20, 100)])));
+    let font = Font::from_tables(move |tag| tracked.get(&tag).cloned())
+        .map_err(|error| error.to_string())?;
+    let advance = |tex: &str, tracking: i32| -> Result<f32, String> {
+        let instances = [FontInstance {
+            tracking,
+            ..FontInstance::with_point_size(font.clone(), 20.0)
+        }];
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        let layout = fonts
+            .math
+            .lay_out(&formula, 20.0, &instances, TextFonts::default())
+            .map_err(|error| error.to_string())?;
+        layout
+            .glyphs
+            .iter()
+            .find(|glyph| glyph.font == GlyphFont::Text(0))
+            .map(|glyph| glyph.advance)
+            .ok_or(format!("{tex} has no text"))
+    };
+    let (text, script) = (r"\text{a}", r"x^{\text{a}}");
+    let units = |count: f32, size: f32| count * size / 1000.0;
+    let expected = [
+        (text, 100, advance(text, 0)? + units(100.0, 20.0)),
+        (script, 100, advance(script, 0)?),
+        (script, 30, advance(script, 0)? + units(30.0, 14.0)),
+    ];
+    for (tex, tracking, expected) in expected {
+        let laid_out = advance(tex, tracking)?;
+        if (laid_out - expected).abs() > 1e-4 {
+            return Err(format!(
+                "{tex} with {tracking} units advances {laid_out} instead of {expected}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Returns a `trak` table whose normal track gives the units of each pair at its size in points.
+fn trak(sizes: &[(i32, i16)]) -> Vec<u8> {
+    let count = u16::try_from(sizes.len()).unwrap_or(0);
+    let values = 28 + 4 * count;
+    let mut table = [
+        &0x0001_0000_u32.to_be_bytes()[..],
+        &0_u16.to_be_bytes(),
+        &12_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &count.to_be_bytes(),
+        &28_u32.to_be_bytes(),
+        &0_i32.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &values.to_be_bytes(),
+    ]
+    .concat();
+    table.extend(
+        sizes
+            .iter()
+            .flat_map(|(size, _)| (size << 16).to_be_bytes()),
+    );
+    table.extend(sizes.iter().flat_map(|(_, units)| units.to_be_bytes()));
+    table
+}
+
 #[test]
 fn text_in_a_script_falls_back_at_the_script_size() -> Result<(), String> {
     let fonts = fonts()?;
