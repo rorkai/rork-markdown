@@ -30,6 +30,9 @@ enum PanicChecks {
             + [displayListSelectionRects(), displayListLineRects()]
             + [displayListFormulasShownAsSource(), displayListFree()]
             + [fontStateFree()]
+            + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
+            + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
+            + [formulaAccessibilityFree()]
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
@@ -655,6 +658,118 @@ enum PanicChecks {
             &style,
             &displayList
         )
+    }
+
+    private static let formula: [UInt8] = Array("\\frac{a}{b}".utf8)
+
+    private static func formulaAccessibility() -> OpaquePointer? {
+        var accessibility: OpaquePointer?
+        _ = rmd_formula_accessibility_create(formula, formula.count, false, true, &accessibility)
+        return accessibility
+    }
+
+    private static func formulaAccessibilityCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_formula_accessibility_create")
+        var accessibility = unwritten
+        let status = panicking(in: check.export) {
+            rmd_formula_accessibility_create(formula, formula.count, false, true, &accessibility)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(accessibility == nil, "left an object in its output")
+        check.expect(
+            rmd_formula_accessibility_create(formula, formula.count, false, true, &accessibility)
+                == RMD_OK,
+            "failed once the panic was over"
+        )
+        check.expect(
+            rmd_formula_accessibility_free(&accessibility) == RMD_OK,
+            "made an object that rmd_formula_accessibility_free refused"
+        )
+        return check.result
+    }
+
+    private static func formulaAccessibilityExpression() -> PanicCheck {
+        var check = Expectations(export: "rmd_formula_accessibility_expression")
+        var accessibility = formulaAccessibility()
+        guard accessibility != nil else {
+            return check.failing("rmd_formula_accessibility_create failed before the check")
+        }
+        var nodes = UnsafePointer<RmdMathExpressionNode>(bitPattern: 0x10)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_formula_accessibility_expression(accessibility, &nodes, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(nodes == nil && count == 0, "left \(count) nodes in its outputs")
+        check.expect(
+            rmd_formula_accessibility_expression(accessibility, &nodes, &count) == RMD_OK
+                && nodes != nil && count == 4,
+            "gave \(count) nodes once the panic was over"
+        )
+        _ = rmd_formula_accessibility_free(&accessibility)
+        return check.result
+    }
+
+    private static func formulaAccessibilitySpokenForm() -> PanicCheck {
+        var check = Expectations(export: "rmd_formula_accessibility_spoken_form")
+        var accessibility = formulaAccessibility()
+        guard accessibility != nil else {
+            return check.failing("rmd_formula_accessibility_create failed before the check")
+        }
+        var tokens = UnsafePointer<RmdSpokenToken>(bitPattern: 0x10)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_formula_accessibility_spoken_form(accessibility, &tokens, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(tokens == nil && count == 0, "left \(count) tokens in its outputs")
+        check.expect(
+            rmd_formula_accessibility_spoken_form(accessibility, &tokens, &count) == RMD_OK
+                && tokens != nil && count == 5,
+            "gave \(count) tokens once the panic was over"
+        )
+        _ = rmd_formula_accessibility_free(&accessibility)
+        return check.result
+    }
+
+    private static func formulaAccessibilityText() -> PanicCheck {
+        var check = Expectations(export: "rmd_formula_accessibility_text")
+        var accessibility = formulaAccessibility()
+        guard accessibility != nil else {
+            return check.failing("rmd_formula_accessibility_create failed before the check")
+        }
+        var bytes = UnsafePointer<UInt8>(bitPattern: 0x10)
+        var length = 99
+        let status = panicking(in: check.export) {
+            rmd_formula_accessibility_text(accessibility, &bytes, &length)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(bytes == nil && length == 0, "left \(length) bytes in its outputs")
+        check.expect(
+            rmd_formula_accessibility_text(accessibility, &bytes, &length) == RMD_OK
+                && bytes != nil && length == 4,
+            "gave \(length) bytes once the panic was over"
+        )
+        _ = rmd_formula_accessibility_free(&accessibility)
+        return check.result
+    }
+
+    private static func formulaAccessibilityFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_formula_accessibility_free")
+        var accessibility = formulaAccessibility()
+        guard accessibility != nil else {
+            return check.failing("rmd_formula_accessibility_create failed before the check")
+        }
+        let status = panicking(in: check.export) {
+            rmd_formula_accessibility_free(&accessibility)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(accessibility == nil, "left the caller's pointer set")
+        check.expect(
+            rmd_formula_accessibility_free(&accessibility) == RMD_OK,
+            "failed on a cleared pointer"
+        )
+        return check.result
     }
 
     private static func panicking<Result>(in export: String, _ body: () -> Result) -> Result {

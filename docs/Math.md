@@ -543,6 +543,9 @@ On iOS, each formula is an accessibility element of its own, in reading order, a
 | An alignment or a matrix | `AXMathExpressionTable`, with its rows and cells |
 | An argument that has not arrived | An empty `AXMathExpressionRow` |
 | An error | `AXMathExpressionText` with the source of the failed token |
+| A formula that its display list lays out as its source | An `AXMathExpressionRow` of one `AXMathExpressionText` with that source |
+
+The core lends the tree and the spoken form through `rmd_formula_accessibility_create`, as arrays of nodes in preorder and of tokens, and the Swift package builds the `AXMathExpression` from them. A formula that its display list lays out as its source reads as that source even when the math crate could read a tree from it, so VoiceOver speaks what the reader sees.
 
 VoiceOver can then move through the formula's structure, as it does for MathML on the web ([Apple](https://support.apple.com/guide/iphone/use-voiceover-in-apps-iphe4ee74be8/ios), read 2026-12-15). The element's label holds the math crate's spoken form, in the words that TalkBack uses, so a reader who gets no structure still hears the whole formula. The check on a phone covers these cases.
 

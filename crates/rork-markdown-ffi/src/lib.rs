@@ -6,11 +6,13 @@
 //!
 //! A host lays out each paragraph into a display list, with the fonts that it adds to a font
 //! state, and draws the display list's line groups, whose bytes `docs/DisplayList.md` specifies.
+//! It reads the accessibility tree and the spoken form of each formula that a screen reader asks
+//! for.
 //!
 //! Every symbol starts with the prefix rmd. A function that acts on an object is named
-//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a font state or a
-//! display list with its `_create` function, and frees it, like the buffers that a parser returns,
-//! with its `_free` function.
+//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a font state, a
+//! display list or a formula's accessibility with its `_create` function, and frees it, like the
+//! buffers that a parser returns, with its `_free` function.
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
 //! functions are the exception, because they take ownership of the object that their argument
@@ -18,8 +20,8 @@
 //! take ownership of the context of their source or provider, whatever status they return.
 //! An object that a call returns with `RMD_OK` belongs to the host, and the call's documentation
 //! names the function that frees it. The bytes that `rmd_buffer_bytes` and
-//! `rmd_display_list_line_group_bytes` return stay their object's, and they are valid until the
-//! host frees it.
+//! `rmd_display_list_line_group_bytes` return stay their object's, and so do the nodes, tokens
+//! and text that a formula's accessibility lends. They are valid until the host frees the object.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
@@ -31,9 +33,10 @@
 //! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and
 //! returns `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a
 //! call that takes a parser poisons that parser. A parser is not thread-safe. The host calls it
-//! from one thread at a time. Every call that takes a font state or a display list, except its
-//! free function, may run on several threads at once. A panic leaves either one usable, because a
-//! layout that panics drops the scratch memory it used.
+//! from one thread at a time. Every call that takes a font state, a display list or a formula's
+//! accessibility, except its free function, may run on several threads at once. A panic leaves
+//! each of them usable, because a layout that panics drops the scratch memory it used and a
+//! formula's accessibility never changes once it is created.
 //!
 //! `rmd_parser_export` checks its arguments and returns `RMD_UNSUPPORTED`, because the core cannot
 //! export yet.
@@ -55,9 +58,29 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rork_markdown_core::{MathDelimiters, Parser};
 
+mod accessibility;
 #[cfg(feature = "panic-injection")]
 mod injection;
 mod layout;
+
+pub use accessibility::{
+    RMD_MATH_EXPRESSION_FENCED, RMD_MATH_EXPRESSION_FRACTION, RMD_MATH_EXPRESSION_IDENTIFIER,
+    RMD_MATH_EXPRESSION_NUMBER, RMD_MATH_EXPRESSION_OPERATOR, RMD_MATH_EXPRESSION_ROOT,
+    RMD_MATH_EXPRESSION_ROW, RMD_MATH_EXPRESSION_SUB_SUPERSCRIPT, RMD_MATH_EXPRESSION_TABLE,
+    RMD_MATH_EXPRESSION_TABLE_CELL, RMD_MATH_EXPRESSION_TABLE_ROW, RMD_MATH_EXPRESSION_TEXT,
+    RMD_MATH_EXPRESSION_UNDER_OVER, RMD_SPOKEN_BASELINE, RMD_SPOKEN_CHOOSE, RMD_SPOKEN_COLUMN,
+    RMD_SPOKEN_END_BINOMIAL, RMD_SPOKEN_END_FRACTION, RMD_SPOKEN_END_LAYOUT, RMD_SPOKEN_END_MATRIX,
+    RMD_SPOKEN_END_ROOT, RMD_SPOKEN_ENDSCRIPTS, RMD_SPOKEN_MODIFYING_ABOVE,
+    RMD_SPOKEN_MODIFYING_BELOW, RMD_SPOKEN_NAME, RMD_SPOKEN_NOT, RMD_SPOKEN_NUMBER,
+    RMD_SPOKEN_OVER, RMD_SPOKEN_OVERSCRIPT, RMD_SPOKEN_ROOT_INDEX, RMD_SPOKEN_ROW,
+    RMD_SPOKEN_START_BINOMIAL, RMD_SPOKEN_START_FRACTION, RMD_SPOKEN_START_LAYOUT,
+    RMD_SPOKEN_START_MATRIX, RMD_SPOKEN_START_ROOT, RMD_SPOKEN_SUBSCRIPT, RMD_SPOKEN_SUPERSCRIPT,
+    RMD_SPOKEN_SYMBOL, RMD_SPOKEN_TEXT, RMD_SPOKEN_UNDERSCRIPT, RMD_SPOKEN_WITH,
+    RmdFormulaAccessibility, RmdMathExpressionKind, RmdMathExpressionNode, RmdSpokenToken,
+    RmdSpokenTokenKind, rmd_formula_accessibility_create, rmd_formula_accessibility_expression,
+    rmd_formula_accessibility_free, rmd_formula_accessibility_spoken_form,
+    rmd_formula_accessibility_text,
+};
 
 pub use layout::{
     RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_TAB_ALIGNMENT_LEFT,
@@ -118,7 +141,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 9_u32;
+pub const RMD_ABI_VERSION: u32 = 10_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -226,6 +249,11 @@ enum Function {
     DisplayListLineRects,
     DisplayListFormulasShownAsSource,
     DisplayListFree,
+    FormulaAccessibilityCreate,
+    FormulaAccessibilityExpression,
+    FormulaAccessibilitySpokenForm,
+    FormulaAccessibilityText,
+    FormulaAccessibilityFree,
 }
 
 /// Returns the version of this C ABI.
@@ -815,6 +843,11 @@ impl Function {
             Self::DisplayListLineRects => "rmd_display_list_line_rects",
             Self::DisplayListFormulasShownAsSource => "rmd_display_list_formulas_shown_as_source",
             Self::DisplayListFree => "rmd_display_list_free",
+            Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",
+            Self::FormulaAccessibilityExpression => "rmd_formula_accessibility_expression",
+            Self::FormulaAccessibilitySpokenForm => "rmd_formula_accessibility_spoken_form",
+            Self::FormulaAccessibilityText => "rmd_formula_accessibility_text",
+            Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
         }
     }
 }
