@@ -495,7 +495,7 @@ VoiceOver reads a document through elements that the document owns and keeps. An
 - A table is a data table whose cells are elements, which is also new.
 - Images read their alternative text, and the app's own views keep their own elements in reading order.
 
-Element frames and caret rectangles cover the ink of their lines, which the display list records, so tall fallback scripts such as Burmese stay inside their frames.
+The core draws marks stacked on a letter past the box of their line, where TextKit 2 grows the line to hold them, and one rule covers that ink. A reply lays out its text in units, the parts of its blocks that lay out on their own such as a list's items. Each unit occupies its box and its ink. The reply keeps that ink apart from other ink, and it finds, keeps and anchors units by their ink as well as their boxes. Inside a unit, each line owns the heights it holds, which are its box and the ink that it draws past the box where no ink of another line lies. Carets and selection rectangles cover those heights, and so do hit tests and link frames, as they cover the line fragments that TextKit 2 grows for the same marks. A VoiceOver element covers the box and the ink of its unit, so tall fallback scripts such as Burmese stay inside its frame. [#199](https://github.com/rorkai/rork-markdown/issues/199) lists the gaps outside this rule.
 
 The selection tests run against both engines during the migration and compare carets as [Geometry queries](#geometry-queries) describes. On the phone, a check covers VoiceOver focus while text streams, navigation to text off the screen, and each accessibility setting that Engineering.md lists at every Dynamic Type size.
 

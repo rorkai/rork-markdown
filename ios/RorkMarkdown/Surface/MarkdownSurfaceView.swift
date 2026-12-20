@@ -4,10 +4,12 @@ import UIKit.UIGestureRecognizerSubclass
 
 /// A view that draws a ``ReplyLayout`` in tiles near the visible area.
 ///
-/// The view draws only the units that are on screen or within half a screen of it, in tiles of
-/// at most ``ReplyLayout/maximumTileHeight``. It finds the visible area through the nearest
-/// enclosing scroll view, so it can sit inside a scroll view or a collection view cell many
-/// screens tall. Its intrinsic height is the reply's height.
+/// The view draws only the units that are on screen or within half a screen of it, in tiles of at
+/// most ``ReplyLayout/maximumTileHeight``. A run of lines that is taller, as a line whose ink
+/// reaches far past its box can be, draws in rows of tiles, and only the rows near the visible area
+/// get one. It finds the visible area through the nearest enclosing scroll view, so it can sit
+/// inside a scroll view or a collection view cell many screens tall. Its intrinsic height is the
+/// reply's height.
 ///
 /// A tile on screen draws in the frame that first shows it. The tiles in the half screen around
 /// it wait in a ``SpareTimeQueue``, nearest first, for main run loop turns with time to spare.
@@ -127,7 +129,8 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// The value of ``drawsTextWithMetal`` for views created later.
+    /// The value of ``drawsTextWithMetal`` for views created later, and of
+    /// ``ReplyLayout/laysOutTextWithCore`` for replies created later.
     package static var drawsTextWithMetalByDefault = false
 
     /// The layers that show the strips near the visible area, by the strips' indices.
@@ -477,6 +480,11 @@ package final class MarkdownSurfaceView: UIView {
     private struct TileKey: Hashable {
         var serial: UInt64
         var run: Int
+
+        /// The index of the tile's row in its run of lines, which is 0 unless the run is taller
+        /// than ``ReplyLayout/maximumTileHeight``, as a line whose ink reaches far past its box can
+        /// be.
+        var row: Int
 
         /// The index of the tile's column, which is 0 unless the unit is a code block's and
         /// wider than its card.
@@ -1415,7 +1423,7 @@ package final class MarkdownSurfaceView: UIView {
         let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
-        for unit in reply.units(in: area) {
+        for unit in reply.units(drawingIn: area) {
             if stripsDraw, isDrawnByStrips(unit) {
                 continue
             }
@@ -1423,49 +1431,59 @@ package final class MarkdownSurfaceView: UIView {
             let host = tileHost(for: unit)
             let drawing = Self.integral(unit.layout.drawingBounds, scale: scale)
             for (index, run) in unit.lineRuns.enumerated() {
-                let top = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
-                let bottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
-                guard bottom > area.minY, top < area.maxY, bottom > top else {
+                let runTop = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
+                let runBottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
+                guard runBottom > area.minY, runTop < area.maxY, runBottom > runTop else {
                     continue
                 }
-                let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
-                for (column, span) in host.columns(of: drawing) {
-                    let key = TileKey(serial: unit.serial, run: index, column: column)
-                    needed.insert(key)
-                    let frame = CGRect(
-                        x: span.lowerBound - host.origin.x,
-                        y: top - host.origin.y,
-                        width: span.upperBound - span.lowerBound,
-                        height: bottom - top
-                    )
-                    let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
-                    let distance = max(rowDistance, host.distance(to: span))
-                    if let tile = tiles[key] {
-                        if tile.superlayer !== host.layer {
-                            insert(tile, into: host.layer)
-                        }
-                        tile.setFrame(frame, origin: origin)
-                        if distance == 0, tile.waitsToDraw {
-                            tile.drawInNextCommit()
-                        }
+                let rowHeight = ReplyLayout.maximumTileHeight
+                let firstRow = Int(max(0, ((area.minY - runTop) / rowHeight).rounded(.down)))
+                let rowEnd = Int(((min(runBottom, area.maxY) - runTop) / rowHeight).rounded(.up))
+                for row in firstRow..<max(firstRow, rowEnd) {
+                    let top = runTop + CGFloat(row) * rowHeight
+                    let bottom = min(runBottom, top + rowHeight)
+                    guard bottom > area.minY, top < area.maxY else {
                         continue
                     }
-                    let tile = reusableTiles.popLast() ?? TileLayer()
-                    tile.configure(
-                        layout: unit.layout,
-                        lines: run,
-                        origin: origin,
-                        traits: traitCollection,
-                        scale: scale
-                    )
-                    tile.frame = frame
-                    if distance == 0 {
-                        tile.drawInNextCommit()
-                    } else {
-                        tilesOffScreen.append((tile, distance))
+                    let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
+                    for (column, span) in host.columns(of: drawing) {
+                        let key = TileKey(serial: unit.serial, run: index, row: row, column: column)
+                        needed.insert(key)
+                        let frame = CGRect(
+                            x: span.lowerBound - host.origin.x,
+                            y: top - host.origin.y,
+                            width: span.upperBound - span.lowerBound,
+                            height: bottom - top
+                        )
+                        let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
+                        let distance = max(rowDistance, host.distance(to: span))
+                        if let tile = tiles[key] {
+                            if tile.superlayer !== host.layer {
+                                insert(tile, into: host.layer)
+                            }
+                            tile.setFrame(frame, origin: origin)
+                            if distance == 0, tile.waitsToDraw {
+                                tile.drawInNextCommit()
+                            }
+                            continue
+                        }
+                        let tile = reusableTiles.popLast() ?? TileLayer()
+                        tile.configure(
+                            layout: unit.layout,
+                            lines: run,
+                            origin: origin,
+                            traits: traitCollection,
+                            scale: scale
+                        )
+                        tile.frame = frame
+                        if distance == 0 {
+                            tile.drawInNextCommit()
+                        } else {
+                            tilesOffScreen.append((tile, distance))
+                        }
+                        insert(tile, into: host.layer)
+                        tiles[key] = tile
                     }
-                    insert(tile, into: host.layer)
-                    tiles[key] = tile
                 }
             }
         }
@@ -2020,7 +2038,7 @@ package final class MarkdownSurfaceView: UIView {
         let reach = stripReach
         let area = CGRect(x: 0, y: start - reach, width: width, height: height + 2 * reach)
         var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)] = []
-        for unit in reply.units(in: area)
+        for unit in reply.units(drawingIn: area)
         where isDrawnByStrips(unit, width: width, scale: scale) {
             var lines: Range<Int>?
             for line in unit.layout.lines.indices {
@@ -3041,11 +3059,12 @@ package final class MarkdownSurfaceView: UIView {
             let element = UIAccessibilityElement(accessibilityContainer: self)
             element.accessibilityLabel = text
             element.accessibilityTraits = unit.isHeading ? .header : .staticText
+            let extent = unit.verticalExtent
             element.accessibilityFrameInContainerSpace = CGRect(
                 x: 0,
-                y: unit.top,
+                y: extent.lowerBound,
                 width: bounds.width,
-                height: unit.layout.height
+                height: extent.upperBound - extent.lowerBound
             )
             elements.append(element)
             for link in unit.layout.links {

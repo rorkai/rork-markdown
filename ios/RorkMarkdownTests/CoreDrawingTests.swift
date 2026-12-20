@@ -359,8 +359,22 @@ func coreCaretStaysOnItsLine() throws {
         fonts: CoreFontState()
     )
     try #require(layout.lines.count == 3)
-    #expect(layout.caretRect(at: 3).minY == layout.lines[2].bounds.minY)
-    #expect(layout.caretRect(at: 2).minY == layout.lines[1].bounds.minY)
+    try #require(layout.heights(ofLine: 2).lowerBound < layout.lines[1].bounds.maxY)
+    #expect(layout.caretRect(at: 3).minY == layout.heights(ofLine: 2).lowerBound)
+    #expect(layout.caretRect(at: 2).minY == layout.heights(ofLine: 1).lowerBound)
+}
+
+@Test("A move by lines keeps its offset on a line whose sinking marks cover the blank line below")
+func coreLineMoveStaysBesideCoveredBlankLine() throws {
+    let marked = "ag" + String(repeating: "\u{0316}", count: 8)
+    let layout = try coreLayout(
+        of: TestDocument([.paragraph([.text("ab\u{2028}\(marked)\u{2028}\u{2028}ab")])]),
+        fonts: CoreFontState()
+    )
+    try #require(layout.lines.count == 4)
+    let caret = layout.caretRect(at: 4)
+    try #require(caret.midY >= layout.heights(ofLine: 2).lowerBound)
+    #expect(layout.offset(closestTo: caret.midX, onLine: 1) == 4)
 }
 
 @Test("A character of the core is a grapheme cluster that the core keeps whole")

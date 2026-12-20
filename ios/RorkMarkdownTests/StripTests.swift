@@ -245,6 +245,135 @@ struct StripTests {
         #expect(different == 0)
     }
 
+    @Test(
+        "Strips draw the text that the core lays out as its tiles do, with the ink above a unit's first line"
+    )
+    func stripsDrawCoreUnitsLikeTiles() async throws {
+        try await loadStripRenderer()
+        let marks = String(repeating: "\u{0301}", count: 8)
+        let text = """
+            # A heading with **bold** text
+
+            A first paragraph that wraps onto a second line, because it is longer than the view.
+
+            > A quote of one line with `code` and a [link](https://example.com) in it.
+
+            - An item in *italics*
+            - שלום עולם and some English after it
+
+            A\(marks) rises above its line.
+            """
+        let tiles = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: false,
+            laysOutTextWithCore: true
+        )
+        let strips = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: true,
+            laysOutTextWithCore: true
+        )
+        let units = tiles.document.layout.units(in: tiles.surface.bounds)
+        #expect(units.count == 6)
+        #expect(units.allSatisfy { $0.layout is CoreBlockLayout })
+        #expect(!strips.surface.stripFrames.isEmpty)
+        #expect(strips.tileCount == 0)
+        let expected = tiles.renderedPixels()
+        let rendered = strips.renderedPixels()
+        let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
+        #expect(ink > 10_000)
+        #expect(differentPixels(rendered, expected) == 0)
+        let marked = try #require(units.last)
+        let inkTop = try #require(marked.layout.verticalInkExtent).lowerBound
+        #expect(inkTop < -4)
+        let scale = tiles.surface.traitCollection.displayScale
+        let width = Int(tiles.surface.bounds.width * scale)
+        let rows = Int((marked.top + inkTop) * scale)..<Int(marked.top * scale)
+        let inkAbove = rows.contains { row in
+            (0..<width).contains { expected[(row * width + $0) * 4 + 3] >= 24 }
+        }
+        #expect(inkAbove, "The marks above the last paragraph's first line do not draw.")
+    }
+
+    @Test("Tiles and strips draw the ink of a unit whose box lies far below the visible area")
+    func inkFarAboveItsUnitDraws() async throws {
+        try await loadStripRenderer()
+        let marks = String(repeating: "\u{0301}", count: 160)
+        let text = "An introduction.\n\nA\(marks) rises far above its line."
+        let viewport: CGFloat = 320
+        let tiles = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: false,
+            laysOutTextWithCore: true,
+            viewportHeight: viewport
+        )
+        let strips = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: true,
+            laysOutTextWithCore: true,
+            viewportHeight: viewport
+        )
+        let units = strips.document.layout.allUnits()
+        try #require(units.count == 2)
+        let ink = try #require(units[1].layout.verticalInkExtent)
+        #expect(units[1].top > 2 * viewport)
+        #expect(units[1].top + ink.lowerBound < viewport / 4)
+        #expect(strips.tileCount == 0)
+        let scale = tiles.surface.traitCollection.displayScale
+        let width = Int(tiles.surface.bounds.width * scale)
+        let shown = Int(viewport * scale) * width * 4
+        let expected = Array(tiles.renderedPixels().prefix(shown))
+        let firstRow = Int((units[0].top + units[0].layout.height + 8) * scale)
+        let inkRows = (firstRow..<Int(viewport * scale)).count { row in
+            (0..<width).contains { expected[(row * width + $0) * 4 + 3] >= 24 }
+        }
+        #expect(inkRows > (Int(viewport * scale) - firstRow) / 2)
+        #expect(differentPixels(Array(strips.renderedPixels().prefix(shown)), expected) == 0)
+    }
+
+    @Test("A line whose ink is many screens tall draws in tiles of at most the tile height")
+    func tilesOfVeryTallInkStayBounded() async throws {
+        let marks = String(repeating: "\u{0301}", count: 2_000)
+        let hosted = try await HostedSurface(
+            text: "An introduction.\n\nA\(marks) rises far above its line.",
+            drawsTextWithMetal: false,
+            laysOutTextWithCore: true,
+            viewportHeight: 320
+        )
+        let units = hosted.document.layout.allUnits()
+        try #require(units.count == 2 && units[1].layout is CoreBlockLayout)
+        let ink = try #require(units[1].layout.verticalInkExtent)
+        try #require(ink.upperBound - ink.lowerBound > 8 * ReplyLayout.maximumTileHeight)
+        let tiles = (hosted.surface.layer.sublayers ?? []).dropFirst().filter {
+            !($0 is StripLayer) && !($0.delegate is UIView)
+        }
+        try #require(!tiles.isEmpty)
+        #expect(tiles.allSatisfy { $0.bounds.height <= ReplyLayout.maximumTileHeight })
+    }
+
+    @Test("VoiceOver finds the text of a unit whose ink lies far above its box where the ink lies")
+    func voiceOverFrameCoversInkFarAboveItsUnit() async throws {
+        let marks = String(repeating: "\u{0301}", count: 160)
+        let hosted = try await HostedSurface(
+            text: "An introduction.\n\nA\(marks) rises far above its line.",
+            drawsTextWithMetal: false,
+            laysOutTextWithCore: true,
+            viewportHeight: 320
+        )
+        let units = hosted.document.layout.allUnits()
+        try #require(units.count == 2)
+        let ink = try #require(units[1].layout.verticalInkExtent)
+        let element = try #require(
+            (hosted.surface.accessibilityElements ?? []).compactMap {
+                $0 as? UIAccessibilityElement
+            }
+            .first { $0.accessibilityLabel?.hasSuffix("rises far above its line.") == true }
+        )
+        let frame = element.accessibilityFrameInContainerSpace
+        #expect(frame.minY <= units[1].top + ink.lowerBound)
+        #expect(frame.maxY >= units[1].top + units[1].layout.height)
+    }
+
     @Test("Strips draw task boxes as tiles do, and draw a box again when a change checks it")
     func stripsDrawTaskBoxesLikeTiles() async throws {
         try await loadStripRenderer()
@@ -1280,6 +1409,9 @@ private struct HostedSurface {
     ///   - preparesGlyphRuns: Whether each unit's layout calls
     ///     ``BlockLayout/prepareGlyphRuns()`` before the surface shows it, as the reply's layout
     ///     does while ``MarkdownSurfaceView/drawsTextWithMetalByDefault`` is on.
+    ///   - laysOutTextWithCore: The reply's ``ReplyLayout/laysOutTextWithCore``.
+    ///   - viewportHeight: The height of the scroll view that shows the surface, or `nil` for the
+    ///     window's height.
     /// - Throws: The error from `makeWindow()` if UIKit does not create a window.
     init(
         text: String,
@@ -1288,14 +1420,22 @@ private struct HostedSurface {
         style: LayoutStyle = TextSize.standard.style,
         isComplete: Bool = true,
         scale: CGFloat? = nil,
-        preparesGlyphRuns: Bool = false
+        preparesGlyphRuns: Bool = false,
+        laysOutTextWithCore: Bool = false,
+        viewportHeight: CGFloat? = nil
     ) async throws {
         window = try makeWindow()
         window.overrideUserInterfaceStyle = .light
-        scrollView = UIScrollView(frame: window.bounds)
+        var viewport = window.bounds
+        viewport.size.height = viewportHeight ?? viewport.height
+        scrollView = UIScrollView(frame: viewport)
         window.addSubview(scrollView)
         window.isHidden = false
-        document = ReplyDocument(width: LayoutSample.width, style: style)
+        document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: laysOutTextWithCore
+        )
         document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
         if preparesGlyphRuns {
