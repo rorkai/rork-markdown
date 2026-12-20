@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 10u
+#define RMD_ABI_VERSION 11u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as

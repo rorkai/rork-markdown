@@ -213,8 +213,9 @@ pub struct RmdFormulaAccessibility {
 impl RmdFormulaAccessibility {
     /// Reads the accessibility of a formula from its TeX.
     ///
-    /// A formula past one of the math crate's limits lays out as its source, so its tree is a row
-    /// of one text node and its spoken form one text token, each with the whole source.
+    /// A formula past one of the limits that the math crate checks while it parses lays out as its
+    /// source, so its tree is a row of one text node and its spoken form one text token, each with
+    /// the whole source.
     fn new(source: &str, display: bool, closed: bool) -> Self {
         let mode = if display { Mode::Display } else { Mode::Inline };
         let formula = if closed {

@@ -298,7 +298,7 @@ extension FormulaAccessibility.SpokenToken {
 ///
 /// A range that runs past the end of what the core lent reads as empty text, and a node stops
 /// reading children where the nodes end, so a reader never touches memory outside what the core
-/// lent and does work in proportion to the number of nodes.
+/// lent and does work in proportion to the nodes and the bytes of their text.
 private struct Reader {
     let nodes: UnsafeBufferPointer<RmdMathExpressionNode>
     let bytes: UnsafeBufferPointer<UInt8>
