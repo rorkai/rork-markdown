@@ -1305,6 +1305,48 @@ func viewMovedToTheEndOfShorterContentDoesNotScrollToTheEnd() async throws {
     #expect(abs(scrollView.contentOffset.y - clamped) < 1)
 }
 
+@MainActor
+@Test("A view that a reset moves to the end of shorter content follows the next reply")
+func viewMovedToTheEndByAResetFollowsTheNextReply() throws {
+    let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let document = TestDocument([.list(rows)])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    resize()
+    scrollView.contentOffset.y = 300
+    surface.layoutIfNeeded()
+    var reset = PatchChanges()
+    reset.isFullReplacement = true
+    reset.startsNewGeneration = true
+    reply.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    resize()
+    try #require(scrollView.contentOffset.y == 0)
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    resize()
+
+    #expect(scrollView.contentSize.height > window.bounds.height + 300)
+    #expect(
+        abs(scrollView.contentOffset.y + window.bounds.height - scrollView.contentSize.height) < 1
+    )
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor
