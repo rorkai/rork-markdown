@@ -107,8 +107,8 @@ package final class BlockLayout {
     package private(set) var drawingBounds: CGRect = .zero
 
     /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
-    /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` for a
-    /// block that draws nothing.
+    /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` if
+    /// none of its glyphs and rectangles has bounds.
     ///
     /// Each glyph counts with ``GlyphRasterizer/inkBounds(of:in:)`` at its position. A
     /// strikethrough or an underline counts with the edges that it stays within at any scale. The

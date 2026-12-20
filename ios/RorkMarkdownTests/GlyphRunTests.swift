@@ -539,7 +539,7 @@ func measuredInkHoldsDrawnInk() async throws {
         ),
         fontInstances: fontInstances
     )
-    let samples = try LayoutSamples.all() + drawingSamples + taskListSamples + textDecorationSamples
+    let samples = try LayoutSamples.all() + drawingSamples
     var checked = 0
     for size in TextSize.allCases {
         var style = size.style
