@@ -799,6 +799,504 @@ func blockLaidOutWhileAStyleJobWaitsKeepsTheHeight() throws {
     #expect(reply.height == reference.height)
 }
 
+@MainActor
+@Test("Text in view stays in place when the visible area moves up into a tall estimated unit")
+func textInViewStaysWhenTheAreaMovesUpIntoATallUnit() throws {
+    let reply = unlaidOut(listWithATallItem(), width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 272..<457)
+    let shown = reply.allUnits().map(\.id.index)
+    let first = try #require(reply.allUnits().first)
+    ensureLayoutAsAView(reply, in: (first.top - 1)..<(first.top + 184))
+    let units = reply.allUnits()
+
+    #expect(Set(shown).isSubset(of: Set(units.map(\.id.index))))
+    let moved = units.first { $0.id.index == first.id.index }
+    #expect(moved.map { abs($0.top - reply.anchor - 1) < 0.01 } == true)
+}
+
+@MainActor
+@Test("Units that a view adds below laid-out units reach the end of the visible area")
+func addedUnitsReachTheEndOfTheVisibleArea() throws {
+    var style = TextSize.standard.style
+    style.headings[0].lineHeight = .exact(points: 64)
+    let document = TestDocument([
+        .list(
+            TestList(
+                items: [(nil, [.heading(1, [.text("Overview")])])]
+                    + (1..<10).map { (nil, [.paragraph([.text("Item \($0)")])]) }
+            )
+        )
+    ])
+    let reply = unlaidOut(document, style: style, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<10)
+    let first = try #require(reply.allUnits().first)
+    let visible = CGFloat.zero..<(first.layout.height + 20)
+    reply.ensureLayout(in: visible)
+
+    #expect(reply.needsLayout(in: visible) == false)
+}
+
+@MainActor
+@Test("Text in view stays laid out when a unit above it is too long to lay out on the main actor")
+func textInViewStaysWhenAUnitAboveIsTooLong() throws {
+    let document = TestDocument([
+        .list(
+            TestList(
+                items: (0..<40).map { item in
+                    (nil, [.paragraph(item == 5 ? longLink() : [.text("Item \(item)")])])
+                }
+            )
+        )
+    ])
+    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 260..<445)
+    let shown = reply.allUnits().map(\.id.index)
+    let first = try #require(reply.allUnits().first)
+    try #require(first.id.index == 8)
+    ensureLayoutAsAView(reply, in: (first.top - 130)..<(first.top + 55))
+
+    #expect(Set(shown).isSubset(of: Set(reply.allUnits().map(\.id.index))))
+}
+
+@MainActor
+@Test("A visible area that grows above and below laid-out units is laid out in one call")
+func visibleAreaThatGrowsAroundLaidOutUnitsIsLaidOut() throws {
+    let reply = unlaidOut(listWithATallItem(), width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 272..<457)
+    let first = try #require(reply.allUnits().first)
+    ensureLayoutAsAView(reply, in: (first.top - 1)..<(first.top + 349))
+
+    #expect(reply.needsLayout(in: reply.anchor..<(reply.anchor + 350)) == false)
+}
+
+@MainActor
+@Test("Units laid out above laid-out units stop once they fill the visible space above them")
+func unitsAboveLaidOutUnitsStopAtTheVisibleSpace() throws {
+    let document = TestDocument([.list(TestList(items: (0..<3_000).map { _ in (nil, []) }))])
+    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 17..<817)
+    ensureLayoutAsAView(reply, in: 2..<802)
+    let first = try #require(reply.allUnits().first)
+    let last = try #require(reply.allUnits().last)
+
+    #expect(last.top + last.layout.height - first.top < 1_600)
+}
+
+@MainActor
+@Test(
+    "Text in view stays in place when the units above it end before the visible area does",
+    arguments: [false, true]
+)
+func textInViewStaysWhenTheUnitsAboveEndFirst(opensWithALongLink: Bool) async throws {
+    let jobs = HeldJobs()
+    let document = paragraphAboveItems(endingInALongLink: opensWithALongLink)
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 700..<1300)
+    let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text below a block without layout stays in place, and the area above it is laid out")
+func textBelowABlockWithoutLayoutStays() throws {
+    let reply = unlaidOut(paragraphAboveItems(), width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 220..<540)
+    ensureLayoutAsAView(reply, in: 70..<390)
+    #expect(reply.needsLayout(in: reply.anchor..<(reply.anchor + 320)) == false)
+    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 4") })
+    let distance = item.top - reply.anchor
+    ensureLayoutAsAView(reply, in: reply.anchor..<(reply.anchor + 320))
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when the block above it ends in a unit too long to lay out")
+func textInViewStaysWhenTheBlockAboveEndsInALongUnit() async throws {
+    let steps = TestList(
+        isOrdered: true,
+        items: (0..<12).map { (nil, [.paragraph($0 == 11 ? longLink() : [.text("Step \($0)")])]) }
+    )
+    let document = TestDocument([
+        .list(steps),
+        .list(TestList(items: (0..<120).map { (nil, [.paragraph([.text("Item \($0)")])]) })),
+    ])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<120)
+    reply.ensureLayout(in: 700..<1300)
+    let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when two blocks above it get their heights at once")
+func textInViewStaysWhenTwoBlocksAboveItGetTheirHeights() throws {
+    let reply = unlaidOut(paragraphAboveItems(withANote: true), width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: 130..<310)
+    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 0") })
+    let distance = item.top - 10
+    ensureLayoutAsAView(reply, in: 10..<190)
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+    #expect(reply.needsLayout(in: reply.anchor..<(reply.anchor + 180)) == false)
+}
+
+@MainActor
+@Test("A fixed area lays out only its own units while a view anchors the reply far below it")
+func fixedAreaLaysOutOnlyItsOwnUnits() throws {
+    let items = TestList(items: (0..<800).map { (nil, [.paragraph([.text("Item \($0)")])]) })
+    let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
+    let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    let view = UIView()
+    reply.anchorOwner = view
+    reply.visibleHeight = 300
+    try withExtendedLifetime(view) {
+        reply.anchor = reply.height - 300
+        reply.ensureLayout(in: reply.anchor..<reply.height, followsAnchor: true)
+        reply.anchor = try #require(reply.lastUnit).top
+        reply.ensureLayout(in: 0..<300)
+    }
+
+    #expect(reply.allUnits().contains { $0.layout.text.hasSuffix("Item 400") } == false)
+}
+
+@MainActor
+@Test("A visible area below the end of a reply lays out the reply")
+func visibleAreaBelowTheEndOfAReply() {
+    let reply = unlaidOut(TestDocument([.paragraph([.text("Short")])]), width: 340)
+    reply.ensureLayout(in: 100..<300)
+
+    #expect(reply.height < 100)
+}
+
+@MainActor
+@Test("The anchor stays on the text in view while the host has not yet resized the view")
+func anchorStaysOnTheTextUntilTheHostResizes() async throws {
+    let narrow = String(repeating: "i", count: 1_800)
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph([.text($0 == 50 ? narrow : "Item \($0)")])]) }
+    )
+    let jobs = HeldJobs()
+    let reply = unlaidOut(TestDocument([.list(items)]), jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: (reply.height - 1_400)..<(reply.height - 1_399))
+    for _ in items.items.indices {
+        guard let first = reply.firstUnit, !first.layout.text.hasSuffix("Item 51") else {
+            break
+        }
+        ensureLayoutAsAView(reply, in: (first.top - 1)..<first.top)
+    }
+    let item = try #require(reply.firstUnit)
+    try #require(item.layout.text.hasSuffix("Item 51"))
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    scrollView.contentOffset.y = item.top - 1
+    resize()
+    let moved = try #require(reply.allUnits().first { $0.id == item.id })
+    #expect(abs(moved.top - reply.anchor - 1) < 0.5)
+    resize()
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    resize()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - scrollView.contentOffset.y - 1) < 0.5)
+}
+
+@MainActor
+@Test("A scroll that keeps text in view in place stops at the top of the scroll view")
+func scrollThatKeepsTextInPlaceStopsAtTheTop() throws {
+    let items = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Item \($0)")])]) })
+    let document = TestDocument([
+        .paragraph([.text(String(repeating: "i", count: 1_000))]), .list(items),
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    for _ in items.items.indices {
+        guard let first = reply.firstUnit, !first.layout.text.hasSuffix("Item 0") else {
+            break
+        }
+        ensureLayoutAsAView(reply, in: (first.top - 1)..<first.top)
+    }
+    let item = try #require(reply.firstUnit)
+    try #require(item.layout.text.hasSuffix("Item 0"))
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    try #require(item.top < 100 + window.bounds.height)
+    scrollView.contentOffset.y = 100
+    resize()
+    resize()
+
+    #expect(scrollView.contentOffset.y == 0)
+}
+
+@MainActor
+@Test("Text in view stays in place when the units above it stop at a long unit and are shorter")
+func textInViewStaysWhenShorterUnitsAboveItStopAtALongUnit() async throws {
+    let breaks: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let jobs = HeldJobs()
+    let document = paragraphAboveItems(firstItem: breaks + longLink())
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: 0..<600)
+    ensureLayoutAsAView(reply, in: 800..<1400)
+    ensureLayoutAsAView(reply, in: 452..<1052)
+    let item = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 12") })
+    let distance = item.top - reply.anchor
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when the first unit of its block is too long to lay out")
+func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph($0 == 0 ? longLink() : [.text("Item \($0)")])]) }
+    )
+    let document = TestDocument([.paragraph([.text("Opening")]), .list(items)])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, width: 340, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 700..<1300)
+    let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item 20") })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when the units above it reach a block too long to lay out")
+func textInViewStaysWhenUnitsAboveItReachABlockTooLongToLayOut() async throws {
+    let opening: [TestInline] = (0..<6).flatMap { line -> [TestInline] in
+        line < 5 ? [.text("x"), .lineBreak] : [.text("x")]
+    }
+    let lines: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph([.text("Item number \($0) in the list")])]) }
+    )
+    let document = TestDocument([.paragraph(opening), .paragraph(lines + longLink()), .list(items)])
+    let jobs = HeldJobs()
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<120)
+    ensureLayoutAsAView(reply, in: 850..<1450)
+    ensureLayoutAsAView(reply, in: 410..<1010)
+    let item = try #require(reply.allUnits().first { $0.layout.text.contains("number 16 ") })
+    let distance = item.top - reply.anchor
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays in place when the units above it reach a block with an estimated end")
+func textInViewStaysWhenUnitsAboveItReachABlockWithAnEstimatedEnd() async throws {
+    let breaks: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let firstList = TestList(
+        items: (0..<7).map {
+            (nil, [.paragraph(($0 == 6 ? breaks + longLink() : []) + [.text("Item \($0)")])])
+        }
+    )
+    let items = TestList(
+        items: (0..<120).map { (nil, [.paragraph([.text("Item number \($0) in the list")])]) }
+    )
+    let jobs = HeldJobs()
+    let reply = unlaidOut(TestDocument([.list(firstList), .list(items)]), jobs: jobs)
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<120)
+    reply.ensureLayout(in: 850..<1450)
+    let item = try #require(reply.allUnits().first { $0.top > 790 })
+    ensureLayoutAsAView(reply, in: 400..<1000)
+    let shown = try #require(reply.allUnits().first { $0.id == item.id })
+    let distance = shown.top - reply.anchor
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let after = try #require(reply.allUnits().first { $0.id == item.id })
+
+    #expect(abs(after.top - reply.anchor - distance) < 0.5)
+}
+
+@MainActor
+@Test("Paragraphs drawn at an earlier width keep their spacing when the units above them shrink")
+func paragraphsAtAnEarlierWidthKeepTheirSpacing() throws {
+    let first = TestBlock.paragraph([.text(String(repeating: "i", count: 900))])
+    let rows = TestList(items: (0..<90).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let firstHeight = unlaidOut(TestDocument([first]), jobs: HeldJobs()).height
+    let document = TestDocument([
+        first, .paragraph([.text("B")]), .paragraph([.text("C")]), .list(rows),
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: (firstHeight + 1)..<(firstHeight + 201))
+    let spacing =
+        try #require(reply.allUnits().first { $0.layout.text == "C" }).top
+        - (try #require(reply.allUnits().first { $0.layout.text == "B" })).top
+    reply.didDraw()
+    reply.setWidth(345)
+    ensureLayoutAsAView(reply, in: (firstHeight - 80)..<(firstHeight + 250))
+    let b = try #require(reply.allUnits().first { $0.layout.text == "B" })
+    let c = try #require(reply.allUnits().first { $0.layout.text == "C" })
+
+    #expect(abs(c.top - b.top - spacing) < 0.5)
+}
+
+@MainActor
+@Test("Text in view stays laid out when a block above it changes its padding with the style")
+func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
+    var padded = TextSize.standard.style
+    padded.codeBlockPadding.bottom += 136
+    let code = TestBlock.code(info: "swift", lines: (0..<96).map { "let value\($0) = \($0)" })
+    let rows = TestList(items: (0..<90).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let codeHeight = unlaidOut(TestDocument([code]), style: padded, jobs: HeldJobs()).height
+    let document = TestDocument([code, .paragraph([.text("B")]), .list(rows)])
+    let reply = unlaidOut(document, style: padded, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    ensureLayoutAsAView(reply, in: (codeHeight + 4)..<(codeHeight + 204))
+    reply.didDraw()
+    reply.setStyle(TextSize.standard.style)
+    let top = codeHeight - padded.codeBlockPadding.bottom - 600
+    ensureLayoutAsAView(reply, in: top..<(top + 600 + padded.codeBlockPadding.bottom + 150))
+    let first = try #require(reply.firstUnit)
+
+    #expect(first.top <= reply.anchor + 0.5)
+}
+
+/// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
+/// distance from the anchor to that unit afterward.
+@MainActor
+private func distanceAfterScrollingUp(
+    _ reply: ReplyLayout,
+    to text: String,
+    by distance: CGFloat
+) throws -> CGFloat {
+    let unit = try #require(reply.allUnits().first { $0.layout.text.hasSuffix(text) })
+    ensureLayoutAsAView(reply, in: (unit.top - distance)..<(unit.top + 600 - distance))
+    let shown = try #require(reply.allUnits().first { $0.id == unit.id })
+    return shown.top - reply.anchor
+}
+
+/// Returns a 20-line paragraph followed by a list of 120 short items.
+///
+/// If `endingInALongLink` is `true`, the paragraph ends in a link too long to lay out on the
+/// main actor. If `withANote` is `true`, a one-line paragraph comes between it and the list.
+/// If `firstItem` is not `nil`, the first item has that text.
+private func paragraphAboveItems(
+    endingInALongLink: Bool = false,
+    withANote: Bool = false,
+    firstItem: [TestInline]? = nil
+) -> TestDocument {
+    let lines: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
+        line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
+    }
+    let paragraph = TestBlock.paragraph(
+        endingInALongLink ? lines + [.lineBreak] + longLink() : lines
+    )
+    let note = withANote ? [TestBlock.paragraph([.text("Note")])] : []
+    let items = TestList(
+        items: (0..<120).map { item in
+            let text = item == 0 ? firstItem ?? [.text("Item 0")] : [.text("Item \(item)")]
+            return (nil, [.paragraph(text)])
+        }
+    )
+    return TestDocument([paragraph] + note + [.list(items)])
+}
+
+/// Returns a link whose destination is too long to lay out on the main actor.
+private func longLink() -> [TestInline] {
+    [.link("https://example.com/" + String(repeating: "a", count: 2_100), [.text("Link")])]
+}
+
+/// Lays out a reply for a visible area as a view does, which sets the anchor to the top of the
+/// area and the visible height, and owns the anchor during the call.
+@MainActor
+private func ensureLayoutAsAView(_ reply: ReplyLayout, in visible: Range<CGFloat>) {
+    let view = UIView()
+    reply.anchor = visible.lowerBound
+    reply.anchorOwner = view
+    reply.visibleHeight = visible.upperBound - visible.lowerBound
+    withExtendedLifetime(view) {
+        reply.ensureLayout(in: visible, followsAnchor: true)
+    }
+}
+
+/// Returns a list of 120 short items in which item 7 has 20 lines.
+private func listWithATallItem() -> TestDocument {
+    let tallItem: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
+        line < 19 ? [.text("x"), .lineBreak] : [.text("x")]
+    }
+    return TestDocument([
+        .list(
+            TestList(
+                items: (0..<120).map { item in
+                    (nil, [.paragraph(item == 7 ? tallItem : [.text("Item \(item)")])])
+                }
+            )
+        )
+    ])
+}
+
 /// Draws the code blocks in the plot language with a view that shows their language.
 private struct PlotRenderer: MarkdownStreamingCodeBlockRenderer {
     func drawsBlocks(in language: String?) -> Bool {

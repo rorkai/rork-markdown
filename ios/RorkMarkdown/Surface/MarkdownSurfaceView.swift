@@ -584,11 +584,8 @@ package final class MarkdownSurfaceView: UIView {
             return
         case .by(let scroll, let distance):
             if let scrollView {
-                if scrollView.isTracking || scrollView.isDecelerating {
-                    scroll.target = scrollView.contentOffset.y
-                }
-                scroll.target += distance
-                scrollView.contentOffset.y = scroll.target
+                scroll.target = target(of: scroll, by: distance, in: scrollView)
+                scrollView.contentOffset.y = contentOffset(showing: scroll.target, in: scrollView)
             }
         case .toEnd(let offset):
             if let scrollView, !scrollView.isTracking,
@@ -602,6 +599,37 @@ package final class MarkdownSurfaceView: UIView {
                 )
             }
         }
+    }
+
+    /// Returns the target that keeps the visible text in place after a change moved it.
+    ///
+    /// The target adds the distance that the text moved to the shared target, or to the offset
+    /// where the reader holds the scroll view while they drag it or it decelerates. It can lie
+    /// above the top of the scroll view, so that the changes of several views add up to the same
+    /// target in any order.
+    private func target(
+        of scroll: SharedScroll,
+        by distance: CGFloat,
+        in scrollView: UIScrollView
+    ) -> CGFloat {
+        let start =
+            scrollView.isTracking || scrollView.isDecelerating
+            ? scrollView.contentOffset.y : scroll.target
+        return start + distance
+    }
+
+    /// Returns the content offset that shows a target, which stops at the top of the scroll
+    /// view.
+    ///
+    /// Text that moved up by more than the content above it then moves up with the content.
+    /// While the reader drags the scroll view or it decelerates, the offset is the target itself,
+    /// so the changes of several views that start from the offset add up the same in any order,
+    /// and the scroll view bounces back to the top on its own.
+    private func contentOffset(showing target: CGFloat, in scrollView: UIScrollView) -> CGFloat {
+        guard !scrollView.isTracking, !scrollView.isDecelerating else {
+            return target
+        }
+        return max(-scrollView.adjustedContentInset.top, target)
     }
 
     /// Whether the enclosing scroll view shows the end of its content.
@@ -717,17 +745,17 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
-    /// While the view waits for strips, it lays out the part that will be visible once it shows
-    /// the latest layout, and the anchor moves to the top of that part. If the view draws with
-    /// strips and has not chosen yet to show the latest layout, the reply reports the height of
-    /// the shown layout meanwhile, so that a host resizes only once the view has chosen to show
-    /// the new layout or to wait for its strips. A view that draws only tiles never waits, so its
-    /// reply reports each new height at once.
+    /// The view lays out the part that will be visible once it shows the latest layout and makes
+    /// the scroll that it waits for, and the anchor moves to the top of that part. If the view
+    /// draws with strips and has not chosen yet to show the latest layout, the reply reports the
+    /// height of the shown layout meanwhile, so that a host resizes only once the view has chosen
+    /// to show the new layout or to wait for its strips. A view that draws only tiles never
+    /// waits, so its reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
         }
-        let shown = stripWaitStart == nil ? visibleRect() : latestVisibleRect(of: reply)
+        let shown = latestVisibleRect(of: reply)
         let heights = max(0, shown.minY)..<max(0, shown.maxY)
         guard reply.needsLayout(in: heights) else {
             return
@@ -737,7 +765,10 @@ package final class MarkdownSurfaceView: UIView {
         }
         reply.anchor = shown.minY
         reply.anchorOwner = self
-        reply.ensureLayout(in: heights)
+        reply.ensureLayout(
+            in: heights,
+            followsAnchor: onAnchorShift != nil || (keepsVisibleContentInPlace && scrollView != nil)
+        )
     }
 
     /// Why a view stops waiting for the strips of the reply's latest layout.
@@ -993,8 +1024,14 @@ package final class MarkdownSurfaceView: UIView {
         switch pendingScroll {
         case .toEnd(let offset):
             visible.origin.y += endScrollDistance(from: offset, of: reply)
-        case .by(_, let distance):
-            visible.origin.y += distance
+        case .by(let scroll, let distance):
+            if let scrollView {
+                let target = target(of: scroll, by: distance, in: scrollView)
+                visible.origin.y +=
+                    contentOffset(showing: target, in: scrollView) - scrollView.contentOffset.y
+            } else {
+                visible.origin.y += distance
+            }
         case .none where onAnchorShift != nil:
             visible.origin.y += anchorShiftDuringWait
         case .none:
@@ -1306,21 +1343,20 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Sets the reply's anchor, visible height and scroll end area from the visible area.
     ///
-    /// While the view waits for strips, it sets only the anchor, to the top of the part that will
-    /// be visible once it shows the latest layout, because the reply's other heights belong to
-    /// that layout.
+    /// The anchor goes to the top of the part that will be visible once the view shows the latest
+    /// layout and makes the scroll that it waits for. A change before the host resizes the view
+    /// then keeps the text there in place. While the view waits for strips, it sets only the
+    /// anchor, because the reply's other heights belong to that layout.
     private func updateAnchor() {
         guard let reply, window != nil else {
             return
         }
+        reply.anchor = latestVisibleRect(of: reply).minY
+        reply.anchorOwner = self
         guard stripWaitStart == nil else {
-            reply.anchor = latestVisibleRect(of: reply).minY
-            reply.anchorOwner = self
             return
         }
         let visible = visibleRect()
-        reply.anchor = visible.minY
-        reply.anchorOwner = self
         reply.visibleHeight = visible.height
         reply.scrollEndArea = scrollEndArea(of: reply)
     }
