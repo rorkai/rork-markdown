@@ -2072,29 +2072,31 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns whether strips draw a unit.
     ///
-    /// Strips draw a unit outside code blocks if its layout's runs hold all that it draws, the
-    /// glyph atlas holds the bitmaps of its glyphs at the view's scale, and what it draws stays
-    /// within ``StripRenderer/horizontalMargin`` of the view's sides. The unit's drawing bounds
-    /// settle that when they stay within the margin, and otherwise its ink does. Tiles draw a
-    /// unit whose glyph is too large for the atlas, so the strips of the other units stay.
+    /// Strips draw a unit outside code blocks if its layout's runs hold all that it draws, what
+    /// it draws stays within ``StripRenderer/horizontalMargin`` of the view's sides, and the glyph
+    /// atlas holds the bitmaps of its glyphs at the view's scale. The unit's drawing bounds settle
+    /// the margin when they stay within it, and otherwise its ink does. Tiles draw a unit whose
+    /// glyph is too large for the atlas, so the strips of the other units stay. A layout that has
+    /// not measured its ink counts as fitting the atlas, because measuring it here would lay its
+    /// lines out again on the main thread. If one of its glyphs does not fit, the strip that
+    /// draws it fails and the view draws in tiles.
     private static func isDrawnByStrips(
         _ unit: PlacedUnit,
         width: CGFloat,
         scale: CGFloat
     ) -> Bool {
-        guard unit.codeBlock == nil, unit.layout.isDrawableFromRuns,
-            unit.layout.largestGlyphInk.fitsAtlas(atScale: scale)
-        else {
+        guard unit.codeBlock == nil, unit.layout.isDrawableFromRuns else {
             return false
         }
         let margin = StripRenderer.horizontalMargin
         let drawing = unit.layout.drawingBounds
-        guard drawing.minX < -margin || drawing.maxX > width + margin,
-            let ink = unit.layout.horizontalInkExtent
-        else {
-            return true
+        if drawing.minX < -margin || drawing.maxX > width + margin,
+            let ink = unit.layout.horizontalInkExtent,
+            ink.lowerBound < -margin || ink.upperBound > width + margin
+        {
+            return false
         }
-        return ink.lowerBound >= -margin && ink.upperBound <= width + margin
+        return unit.layout.largestGlyphInk?.fitsAtlas(atScale: scale) ?? true
     }
 
     private func isDrawnByStrips(_ unit: PlacedUnit) -> Bool {

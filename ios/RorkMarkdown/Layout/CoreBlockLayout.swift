@@ -107,12 +107,21 @@ package final class CoreBlockLayout: UnitLayout {
     package var horizontalInkExtent: ClosedRange<CGFloat>? { ink.extent }
 
     /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
-    /// lines.
+    /// lines, or `nil` until the block measures its ink.
     ///
-    /// It comes from the same measurement as ``horizontalInkExtent``.
-    package var largestGlyphInk: LargestGlyphInk { ink.largestGlyphs }
+    /// The first read of ``horizontalInkExtent`` or ``drawingBounds`` measures the ink.
+    package var largestGlyphInk: LargestGlyphInk? { measuredInk?.largestGlyphs }
 
-    private lazy var ink = measureInk()
+    private var measuredInk: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk)?
+
+    private var ink: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
+        if let measuredInk {
+            return measuredInk
+        }
+        let ink = measureInk()
+        measuredInk = ink
+        return ink
+    }
 
     /// The rectangle that ``draw(lines:in:for:)`` may paint, in the block's coordinates.
     ///

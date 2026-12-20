@@ -540,8 +540,15 @@ func bitmapsStayWithinTheMaximumByteCount(name: String, text: String, fittingSiz
 
 @Test("A bitmap wider and taller than 1,024 pixels holds all of its glyph's ink")
 func bitmapsLargerThan1024PixelsHoldAllInk() throws {
-    let font = CTFontCreateWithName("Georgia-Italic" as CFString, 400, nil)
-    try expectInkKept(of: "M", in: font, scale: 3, baseline: 360, points: 504)
+    let font = CTFontCreateWithName("Georgia-Italic" as CFString, 520, nil)
+    for glyph in glyphs(of: "M", in: font) {
+        let bitmap = try #require(
+            GlyphRasterizer.bitmap(of: glyph, in: font, subpixelPosition: 0, scale: 3)
+        )
+        #expect(bitmap.metrics.width > 1_024)
+        #expect(bitmap.metrics.height > 1_024)
+    }
+    try expectInkKept(of: "M", in: font, scale: 3, baseline: 420, points: 600)
 }
 
 @Test("A glyph too large for any bitmap returns nil instead of trapping")

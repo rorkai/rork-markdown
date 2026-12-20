@@ -122,12 +122,22 @@ package final class BlockLayout: UnitLayout {
     package var horizontalInkExtent: ClosedRange<CGFloat>? { ink.extent }
 
     /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
-    /// lines.
+    /// lines, or `nil` until the block measures its ink.
     ///
-    /// It comes from the same measurement as ``horizontalInkExtent``.
-    package var largestGlyphInk: LargestGlyphInk { ink.largestGlyphs }
+    /// ``prepareGlyphRuns()`` measures the ink where the block is laid out, and so does the first
+    /// read of ``horizontalInkExtent``.
+    package var largestGlyphInk: LargestGlyphInk? { measuredInk?.largestGlyphs }
 
-    private lazy var ink = measureInk()
+    private var measuredInk: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk)?
+
+    private var ink: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
+        if let measuredInk {
+            return measuredInk
+        }
+        let ink = measureInk()
+        measuredInk = ink
+        return ink
+    }
 
     private let style: LayoutStyle
     private let contentStorage = NSTextContentStorage()
@@ -264,7 +274,7 @@ package final class BlockLayout: UnitLayout {
         }
         isDrawableFromRuns = true
         preparedLines = drawings
-        ink = measureInk()
+        measuredInk = measureInk()
         retainedBytes += 18 * glyphCount + 320 * runCount
     }
 

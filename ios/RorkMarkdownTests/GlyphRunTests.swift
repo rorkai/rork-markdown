@@ -107,6 +107,48 @@ func glyphRendererDrawsCoreBlocksLikeCoreGraphics(scale: CGFloat) async throws {
     #expect(checked > 90)
 }
 
+@TextRenderActor
+@Test(
+    "The glyph renderer draws a glyph whose bitmap is wider than 1,024 pixels as TextKit draws it, at 3x"
+)
+func glyphRendererDrawsGlyphsWiderThan1024Pixels() async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let fontInstances = FontInstances()
+    let renderer = try await GlyphRenderer(
+        device: device,
+        colorPixelFormat: .bgra8Unorm,
+        sampleCount: 1,
+        atlas: GlyphAtlas(
+            device: device,
+            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
+        ),
+        fontInstances: fontInstances
+    )
+    let queue = try #require(device.makeCommandQueue())
+    let scale: CGFloat = 3
+    let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
+    var style = LayoutStyle.standard(for: traits)
+    style.headings[0].font = try #require(UIFont(name: "STIXTwoMath-Regular", size: 220))
+    let sample = LayoutSample(
+        name: "integral heading",
+        document: TestDocument([.heading(1, [.text("\u{2A0C}")])])
+    )
+    let layout = try #require(sample.layouts(style: style).first)
+    layout.prepareGlyphRuns()
+    try #require(layout.isDrawableFromRuns)
+    let ink = try #require(layout.largestGlyphInk)
+    #expect(ink.width * scale > 1_024)
+    #expect(ink.fitsAtlas(atScale: scale))
+    let different = try metalPixelsDiffering(
+        layout,
+        from: InkCanvas(layout, traits: traits, scale: scale),
+        traits: traits,
+        renderer: renderer,
+        queue: queue
+    ).count
+    #expect(different == 0)
+}
+
 /// Draws the runs and rectangles of a layout with the glyph renderer at the scale of a drawing of
 /// the block.
 ///
