@@ -10,7 +10,7 @@ use crate::characters::{self, HIGH_BITS};
 /// ```
 /// use rork_markdown_core::TextCounts;
 ///
-/// let counts = TextCounts::new("日本\n\nab  \n   \n".as_bytes());
+/// let counts = TextCounts::from_bytes("日本\n\nab  \n   \n".as_bytes());
 /// assert_eq!(counts.half_ems, 15);
 /// assert_eq!(counts.lines, 2);
 /// assert_eq!(counts.paragraphs, 2);
@@ -40,7 +40,7 @@ impl TextCounts {
     /// Bytes that are not UTF-8 count one half em for each byte that does not continue a
     /// character.
     #[must_use]
-    pub fn new(text: &[u8]) -> Self {
+    pub fn from_bytes(text: &[u8]) -> Self {
         let mut lines = LineCounter::default();
         let mut half_ems = 0;
         let (words, rest) = text.as_chunks::<8>();
@@ -140,7 +140,11 @@ mod tests {
                 for second in pieces {
                     for third in pieces {
                         let text = format!("{}{first}{second}{third}", " ".repeat(indent));
-                        assert_eq!(TextCounts::new(text.as_bytes()), counted(&text), "{text:?}");
+                        assert_eq!(
+                            TextCounts::from_bytes(text.as_bytes()),
+                            counted(&text),
+                            "{text:?}"
+                        );
                     }
                 }
             }

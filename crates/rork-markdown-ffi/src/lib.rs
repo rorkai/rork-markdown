@@ -673,7 +673,7 @@ pub unsafe extern "C" fn rmd_text_counts(
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::TextCounts);
-        let counts = TextCounts::new(bytes);
+        let counts = TextCounts::from_bytes(bytes);
         *out_counts = RmdTextCounts {
             half_ems: counts.half_ems,
             lines: counts.lines,
