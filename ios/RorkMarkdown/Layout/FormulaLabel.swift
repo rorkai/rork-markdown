@@ -15,22 +15,27 @@ extension FormulaAccessibility {
 
         /// Tells the language of the paragraph that holds a formula.
         ///
-        /// The content of each inline formula, from U+2066 to the next U+2069, takes no part, so
-        /// TeX does not read as English. A paragraph in a language without words here, or in a
-        /// language that cannot be told, gives English.
+        /// The content of each inline formula, from U+2066 to the U+2069 that closes it, takes no
+        /// part, so TeX does not read as English. Isolates inside a formula nest within it. A
+        /// paragraph in a language without words here, or in a language that cannot be told,
+        /// gives English.
         ///
         /// - Parameter text: The paragraph's rendered text.
         package init(of text: String) {
             var prose = String.UnicodeScalarView()
-            var isInFormula = false
+            var depth = 0
             for scalar in text.unicodeScalars {
                 switch scalar {
                 case "\u{2066}":
-                    isInFormula = true
-                case "\u{2069}" where isInFormula:
-                    isInFormula = false
-                    prose.append(" ")
-                case _ where !isInFormula:
+                    depth += 1
+                case "\u{2067}" where depth > 0, "\u{2068}" where depth > 0:
+                    depth += 1
+                case "\u{2069}" where depth > 0:
+                    depth -= 1
+                    if depth == 0 {
+                        prose.append(" ")
+                    }
+                case _ where depth == 0:
                     prose.append(scalar)
                 default:
                     break
@@ -51,10 +56,10 @@ extension FormulaAccessibility {
 extension FormulaAccessibility.Language {
     /// Speaks the tokens of a spoken form in this language.
     ///
-    /// Each token has words of its own, with two exceptions in Russian, which follow MathCAT. An
-    /// accent follows its base, as in "икс крышка", and a root with an index reads as "корень
-    /// степени 3 из икс". A root that starts while the index of another is open reads as that
-    /// root's.
+    /// Each token has words of its own. Russian follows MathCAT in two places. An accent follows
+    /// its base, as in "икс крышка", with "снизу" after an accent below. A root with an index
+    /// reads as "корень степени 3 из икс", and a root that starts while the index of another is
+    /// open reads as that root's.
     fileprivate func words(for tokens: [FormulaAccessibility.SpokenToken]) -> String {
         let isEnglish = self == .english
         let ordinals = NumberFormatter()
@@ -63,16 +68,20 @@ extension FormulaAccessibility.Language {
         let ordinal = { (number: Int) in ordinals.string(from: number as NSNumber) ?? "\(number)" }
         var words: [String] = []
         var openIndexes = 0
+        var openAccents: [Bool] = []
+        var isAccentBelow = false
         for (position, token) in tokens.enumerated() {
+            let followsAccentBelow = isAccentBelow
+            isAccentBelow = false
             switch token {
             case .symbol(let character):
                 words.append(name(of: character))
             case .number(let digits):
-                words.append(digits.decomposedStringWithCompatibilityMapping)
+                words.append(numberName(digits))
             case .name(let name):
                 words.append(operatorName(name))
             case .text(let text):
-                words.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                words.append(text)
             case .not:
                 words.append(isEnglish ? "not" : "не")
             case .startFraction:
@@ -110,10 +119,13 @@ extension FormulaAccessibility.Language {
             case .endscripts:
                 words.append(isEnglish ? "endscripts" : "конец индексов")
             case .modifyingAbove:
+                openAccents.append(false)
                 words.append(isEnglish ? "modifying above" : quantity(before: position, in: tokens))
             case .modifyingBelow:
+                openAccents.append(true)
                 words.append(isEnglish ? "modifying below" : quantity(before: position, in: tokens))
             case .with:
+                isAccentBelow = openAccents.popLast() == true && !isEnglish
                 words.append(isEnglish ? "with" : "")
             case .startMatrix(let rows, let columns):
                 words.append(
@@ -123,54 +135,91 @@ extension FormulaAccessibility.Language {
             case .endMatrix:
                 words.append(isEnglish ? "end matrix" : "конец матрицы")
             case .startLayout:
-                words.append(isEnglish ? "start layout" : "")
+                words.append(isEnglish ? "start layout" : "таблица")
             case .endLayout:
-                words.append(isEnglish ? "end layout" : "")
+                words.append(isEnglish ? "end layout" : "конец таблицы")
             case .row(let row):
                 words.append(isEnglish ? "\(ordinal(row)) row" : "строка \(row)")
             case .column(let column):
                 words.append(isEnglish ? "\(ordinal(column)) column" : "столбец \(column)")
             }
+            if followsAccentBelow {
+                words.append("снизу")
+            }
         }
-        return words.filter { !$0.isEmpty }.joined(separator: " ")
+        return
+            words
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     /// Returns the name of a character, such as "plus" for `+`.
     ///
-    /// A styled letter, digit or Greek letter that the tables leave out, such as `𝐯` or `ℝ`, reads
-    /// as the words for its style before the name of its plain character, so `ℝ` reads as "double
-    /// struck upper R". A character without a name reads as itself, which VoiceOver names in the
-    /// element's language.
+    /// A letter or digit of a mathematical alphabet that the tables leave out, such as `𝐯` or
+    /// `ℝ`, reads as the words for its style before the name of its plain character, so `ℝ` reads
+    /// as "double struck upper R". Any other character without a name reads as itself, which
+    /// VoiceOver names in the element's language.
     func name(of character: Character) -> String {
-        if let names = Self.characterNames[character] {
+        let scalars = character.unicodeScalars
+        if scalars.count == 1, let scalar = scalars.first,
+            let names = Self.characterNames[scalar]
+        {
             return self == .english ? names.english : names.russian
         }
         return styledName(of: character) ?? String(character)
     }
 
-    /// Returns the name of a styled character from the words for its style in its Unicode name
+    /// Returns the name of a character of a mathematical alphabet from the words for its style
     /// and the name of the plain character that its compatibility decomposition gives.
     private func styledName(of character: Character) -> String? {
-        guard character.unicodeScalars.count == 1,
-            let unicodeName = character.unicodeScalars.first?.properties.name
+        guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first,
+            let styles = styleWords(of: scalar)
         else {
             return nil
         }
         let plain = String(character).decomposedStringWithCompatibilityMapping
-        let styles = unicodeName.split(separator: " ").compactMap(style(named:))
-        guard plain.count == 1, let base = plain.first, base != character,
-            !styles.isEmpty || unicodeName.hasPrefix("MATHEMATICAL ")
+        guard plain.count == 1, let base = plain.first, base != character else {
+            return nil
+        }
+        return (styles + [name(of: base)]).joined(separator: " ")
+    }
+
+    /// Returns a number, with the words for the style of its digits first when they come from a
+    /// mathematical alphabet, as `\mathbb{1}` reads as "double struck 1".
+    private func numberName(_ digits: String) -> String {
+        guard let first = digits.unicodeScalars.first, let styles = styleWords(of: first) else {
+            return digits
+        }
+        return (styles + [digits.decomposedStringWithCompatibilityMapping]).joined(separator: " ")
+    }
+
+    /// Returns the words for the style of a character of a mathematical alphabet, such as
+    /// "double struck" for `ℝ`, or `nil` for any other character.
+    ///
+    /// The style comes from the character's Unicode name, which names it for the characters of
+    /// the Mathematical Alphanumeric Symbols and the letters of Letterlike Symbols, such as
+    /// "DOUBLE-STRUCK CAPITAL R". A letter that is only italic reads without "italic", because
+    /// math letters are italic already, and Russian leaves out the styles that MathCAT does not
+    /// name.
+    private func styleWords(of scalar: Unicode.Scalar) -> [String]? {
+        guard let unicodeName = scalar.properties.name,
+            unicodeName.hasPrefix("MATHEMATICAL ") || (0x2100...0x214F).contains(scalar.value)
         else {
             return nil
         }
-        let spoken = styles == [style(named: "ITALIC")] ? [] : styles.filter { !$0.isEmpty }
-        return (spoken + [name(of: base)]).joined(separator: " ")
+        let styleNames = unicodeName.split(separator: " ").filter { style(named: $0) != nil }
+        guard !styleNames.isEmpty else {
+            return nil
+        }
+        guard styleNames != ["ITALIC"] else {
+            return []
+        }
+        return styleNames.compactMap(style(named:)).filter { !$0.isEmpty }
     }
 
     /// Returns the words for a style that a word of a Unicode name gives, which are empty for a
     /// style that Russian leaves unsaid, or `nil` for a word that names no style.
-    ///
-    /// An italic letter alone reads without "italic", because math letters are italic already.
     private func style(named word: Substring) -> String? {
         let isEnglish = self == .english
         return switch word {

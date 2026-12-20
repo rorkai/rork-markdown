@@ -151,9 +151,14 @@ ios/RorkMarkdown/Layout/FormulaNames.swift holds English names of characters
 and operator names as its MathSpeak rules for English speak them, and
 ios/RorkMarkdown/Layout/FormulaLabel.swift reads the parts of a formula in
 English with the words of those rules. Speech Rule Engine is available under
-the Apache License 2.0, which LICENSE holds.
+the Apache License 2.0, which LICENSE holds. Its NOTICE reads as follows.
 
-Copyright 2014-21 Volker Sorge
+Speech Rule Engine
+Copyright 2014-2018 Volker Sorge
+
+This product includes software developed by Volker Sorge
+(http://progressiveaccess.com/) originally implemented in the context of
+ChromeVox (http://www.chromevox.com/) at Google Inc. (http://google.com/).
 
 ------------------------------------------------------------------------------
 

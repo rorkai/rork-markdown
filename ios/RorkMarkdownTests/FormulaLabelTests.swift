@@ -58,7 +58,14 @@ private let labelExamples = [
     LabelExample(
         tex: "\\begin{aligned} a &= b \\end{aligned}",
         english: "start layout 1st row a equals b end layout",
-        russian: "строка 1 а равно бэ"
+        russian: "таблица строка 1 а равно бэ конец таблицы"
+    ),
+    LabelExample(
+        tex: "\\underrightarrow{x} \\overrightarrow{x} \\underline{\\hat{y}}",
+        english:
+            "modifying below x with right arrow modifying above x with right arrow modifying below modifying above y with caret with underbar",
+        russian:
+            "икс стрелка вправо снизу икс стрелка вправо количество игрек крышка подчёркивание снизу"
     ),
     LabelExample(
         tex: "\\not a \\neq b",
@@ -82,14 +89,14 @@ private let labelExamples = [
             "двойная заглавная эр жирная вэ фрактурная джи рукописная заглавная эль жирная заглавная гамма"
     ),
     LabelExample(
-        tex: "3.14 + \\mathbf{12}",
-        english: "3.14 plus 12",
-        russian: "3.14 плюс 12"
+        tex: "3.14 + \\mathbf{12} + \\mathbb{1}_A",
+        english: "3.14 plus bold 12 plus double struck 1 subscript upper A baseline",
+        russian: "3.14 плюс жирная 12 плюс двойная 1 нижний индекс заглавная а конец индекса"
     ),
     LabelExample(
-        tex: "\\text{if } x \\operatorname{rank} A",
-        english: "if x rank upper A",
-        russian: "if икс rank заглавная а"
+        tex: "\\text{if } x \\operatorname{rank} A \\text{ is not\\textbf{able}}",
+        english: "if x rank upper A is notable",
+        russian: "if икс rank заглавная а is notable"
     ),
     LabelExample(
         tex: "f'(x) \\perp y",
@@ -152,10 +159,29 @@ func everyCharacterHasNames() throws {
 }
 
 @Test(
+    "A character reads by its own scalars",
+    arguments: [
+        ("\u{3A9}", "upper Omega", "заглавная омега"),
+        ("\u{2126}", "ohm", "ом"),
+        ("K", "upper K", "заглавная ка"),
+        ("\u{212A}", "kelvin", "кельвин"),
+        ("\u{307}", "dot", "точка"),
+        ("\u{1D7CA}", "bold upper Digamma", "жирная заглавная дигамма"),
+        ("\u{2F42}", "\u{2F42}", "\u{2F42}"),
+        ("\u{1F12B}", "\u{1F12B}", "\u{1F12B}"),
+    ] as [(Character, String, String)]
+)
+func characterReadsByScalars(_ character: Character, _ english: String, _ russian: String) {
+    #expect(FormulaAccessibility.Language.english.name(of: character) == english)
+    #expect(FormulaAccessibility.Language.russian.name(of: character) == russian)
+}
+
+@Test(
     "A paragraph's language decides the language of its formulas",
     arguments: [
         ("Пусть \u{2066}x^2\u{2069} — квадрат положительного числа.", .russian),
         ("Ответ: \u{2066}\\frac{\\sqrt{x^2 + y^2}}{\\sin \\theta \\cos \\theta}\u{2069}", .russian),
+        ("Ответ: \u{2066}\\text{\u{2067}א\u{2069} if and only if it is unique}\u{2069}", .russian),
         ("Let \u{2066}x\u{2069} be a positive real number.", .english),
         ("Soit \u{2066}x\u{2069} un nombre réel strictement positif.", .english),
         ("\u{2066}\\frac{f(x+h) - f(x)}{h}\u{2069}", .english),

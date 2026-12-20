@@ -270,14 +270,20 @@ impl Reader<'_> {
         }
     }
 
-    /// Appends the tokens of text.
+    /// Appends the tokens of text, with the characters of runs in different styles that follow
+    /// one another in one token, so a word that changes style partway reads as one word.
     fn text(&mut self, text: &Text) {
+        let mut follows_characters = false;
         for run in &text.runs {
             match run {
-                TextRun::Characters { text, .. } => self.tokens.push(Spoken::Text(text.clone())),
+                TextRun::Characters { text, .. } => match self.tokens.last_mut() {
+                    Some(Spoken::Text(spoken)) if follows_characters => spoken.push_str(text),
+                    _ => self.tokens.push(Spoken::Text(text.clone())),
+                },
                 TextRun::Math(list) => self.list(list),
                 TextRun::Undefined(range) => self.source_text(range),
             }
+            follows_characters = matches!(run, TextRun::Characters { .. });
         }
     }
 
