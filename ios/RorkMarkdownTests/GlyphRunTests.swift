@@ -435,6 +435,10 @@ private let textDecorationSamples: [LayoutSample] = {
                     .text("אל "), .strikethrough([.text("תשכחו לבדוק")]), .text(" את "),
                     .link(link, [.text("מזג האוויר")]), .text(" לפני היציאה."),
                 ]),
+                .paragraph([
+                    .strikethrough([.text("שָׁלוֹם")]), .text(" ו"),
+                    .link(link, [.text("שָׁלוֹם")]),
+                ]),
             ])
         ),
         LayoutSample(

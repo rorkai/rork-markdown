@@ -10,7 +10,12 @@ struct TextDecorations {
         var isUnderline: Bool
         var font: UIFont
         var color: UIColor
+
+        /// The pen position of the first glyph, in the block's coordinates, which is left of
+        /// where a mark sits when the font moves the mark onto its base.
         var minX: CGFloat
+
+        /// The sum of the glyphs' base advances, which runs from ``minX`` to the next pen position.
         var width: CGFloat
 
         /// Whether the segment is white space at the end of the line, whose font counts toward
@@ -68,11 +73,12 @@ struct TextDecorations {
             var glyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
             var advances = [CGSize](repeating: .zero, count: count)
+            var offsets = [CGPoint](repeating: .zero, count: count)
             var indices = [CFIndex](repeating: 0, count: count)
             var bounds = [CGRect](repeating: .zero, count: count)
             CTRunGetGlyphs(run, CFRange(), &glyphs)
             CTRunGetPositions(run, CFRange(), &positions)
-            CTRunGetAdvances(run, CFRange(), &advances)
+            CTRunGetBaseAdvancesAndOrigins(run, CFRange(), &advances, &offsets)
             CTRunGetStringIndices(run, CFRange(), &indices)
             CTFontGetBoundingRectsForGlyphs(font as CTFont, .horizontal, glyphs, &bounds, count)
             for isUnderline in [false, true] {
@@ -92,6 +98,7 @@ struct TextDecorations {
                     let color = attributes[.foregroundColor] as? UIColor ?? .black
                     let isTrailingWhiteSpace = index >= end
                     let x = origin.x + positions[glyph].x
+                    let pen = x - offsets[glyph].x
                     if let current = segment,
                         !current.color.isEqual(color)
                             || current.isTrailingWhiteSpace != isTrailingWhiteSpace
@@ -100,16 +107,15 @@ struct TextDecorations {
                         segment = nil
                     }
                     var current =
-                        segment
+                        segment.take()
                         ?? Segment(
                             isUnderline: isUnderline,
                             font: font,
                             color: color,
-                            minX: x,
+                            minX: pen,
                             width: 0,
                             isTrailingWhiteSpace: isTrailingWhiteSpace
                         )
-                    current.minX = min(current.minX, x)
                     current.width += advances[glyph].width
                     if isUnderline, bounds[glyph].minY < 0, !bounds[glyph].isEmpty {
                         current.glyphs.append(glyphs[glyph])
