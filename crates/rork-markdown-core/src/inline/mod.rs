@@ -888,7 +888,7 @@ impl Inlines {
         }
         loop {
             let position = at;
-            match self.next_byte(bytes, &mut at) {
+            match self.next_received_byte(bytes, &mut at) {
                 Some(b'`') => count += 1,
                 Some(_) if count == length => {
                     return Outcome::Act(Act::Code {
@@ -897,7 +897,7 @@ impl Inlines {
                     });
                 }
                 Some(_) => count = 0,
-                None if count == length && self.content_ends() => {
+                None if count == length && (self.ended || self.terminators.is_some()) => {
                     return Outcome::Act(Act::Code { length, end: at });
                 }
                 None if self.terminators.is_some() => return fail,
@@ -915,7 +915,7 @@ impl Inlines {
             {
                 return fail;
             }
-            match self.next_byte(bytes, &mut at) {
+            match self.next_received_byte(bytes, &mut at) {
                 Some(byte) => {
                     if let Some(found) = tag.step(byte) {
                         return Outcome::Act(Act::Tag { found, end: at });
@@ -972,7 +972,7 @@ impl Inlines {
             {
                 return self.bracket_label(references, fallback);
             }
-            match self.next_byte(bytes, &mut at) {
+            match self.next_received_byte(bytes, &mut at) {
                 Some(byte) => match tail.step(byte) {
                     Step::Continue => {}
                     Step::Fail => return self.bracket_label(references, fallback),
@@ -1436,13 +1436,7 @@ impl Inlines {
     /// Returns whether the byte after the content of the cursor's line that arrived is known,
     /// because the line ended or a space or a tab follows the content.
     fn settled(&self) -> bool {
-        !self.lines.is_empty() || self.content_ends()
-    }
-
-    /// Returns whether the byte after the content that arrived is known, because the text or its
-    /// last line ended or a space or a tab follows the content.
-    const fn content_ends(&self) -> bool {
-        self.ended || self.terminators.is_some() || self.received > self.read
+        self.closed() || self.received > self.read
     }
 
     /// Returns the byte of the content at `at` and moves `at` past it, or returns `None` at the
@@ -1465,6 +1459,20 @@ impl Inlines {
         } else {
             None
         }
+    }
+
+    /// Returns the byte at `at` and moves `at` past it as [`next_byte`](Self::next_byte) does, and
+    /// also reads the spaces and tabs that end the current line so far. They are the next bytes
+    /// whether more of the line arrives or it ends, so a construct that shows only once its end
+    /// arrives reads them at once.
+    fn next_received_byte(&self, bytes: &[u8], at: &mut At) -> Option<u8> {
+        if let Some(byte) = self.next_byte(bytes, at) {
+            return Some(byte);
+        }
+        (at.line == self.lines.len() && at.offset < self.received).then(|| {
+            at.offset += 1;
+            bytes[at.offset - 1]
+        })
     }
 
     /// Finds where each kind of closing text last occurs from the cursor to the end.
