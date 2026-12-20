@@ -2035,9 +2035,9 @@ package final class ReplyLayout {
     ///
     /// - Parameters:
     ///   - visible: The visible heights, in points from the top of the reply.
-    ///   - followsAnchor: Whether the visible area starts at ``anchor`` and moves with the text
-    ///     there. Pass `true` only from a view that scrolls by the distance that ``onChange``
-    ///     reports. A fixed area keeps the default, `false`.
+    ///   - followsAnchor: Whether the visible area moves with the text at ``anchor``, which lies
+    ///     at the top of the area or below it. Pass `true` only from a view that scrolls by the
+    ///     distance that ``onChange`` reports. A fixed area keeps the default, `false`.
     package func ensureLayout(in visible: Range<CGFloat>, followsAnchor: Bool = false) {
         if firstScreenFollowsGeneration == layoutGeneration, startFirstScreenJob(in: visible) {
             return

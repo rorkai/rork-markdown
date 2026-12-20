@@ -150,40 +150,46 @@ func pointsFindTheLetterUnderThem() async throws {
     #expect(try character(at: 0.8, from: 3) == "d")
 }
 
+/// The tests that select text in a view.
+///
+/// They run one at a time, because the view that holds a selection is one for the whole
+/// process, and a view decides from it whether the reader holds its scroll view.
+@Suite(.serialized)
 @MainActor
-@Test("A selection that ends inside a character after the reply streams covers the character")
-func selectionCoversStreamedCharacter() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-    document.update(text: "Hi 👩", isComplete: false)
-    await document.layout.laidOut()
-    let surface = MarkdownSurfaceView(frame: .zero)
-    surface.reply = document.layout
-    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 3))
-    surface.selectedTextRange = surface.textRange(from: start, to: surface.endOfDocument)
+struct SelectionTests {
+    @Test("A selection that ends inside a character after the reply streams covers the character")
+    func selectionCoversStreamedCharacter() async throws {
+        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.update(text: "Hi 👩", isComplete: false)
+        await document.layout.laidOut()
+        let surface = MarkdownSurfaceView(frame: .zero)
+        surface.reply = document.layout
+        let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 3))
+        surface.selectedTextRange = surface.textRange(from: start, to: surface.endOfDocument)
 
-    document.update(text: "Hi 👩\u{200D}🚀", isComplete: false)
-    await document.layout.laidOut()
-    let selected = try #require(surface.selectedTextRange)
-    #expect(surface.text(in: selected) == "👩\u{200D}🚀")
-}
+        document.update(text: "Hi 👩\u{200D}🚀", isComplete: false)
+        await document.layout.laidOut()
+        let selected = try #require(surface.selectedTextRange)
+        #expect(surface.text(in: selected) == "👩\u{200D}🚀")
+    }
 
-@MainActor
-@Test("A selection ends when the reply changes the text before it")
-func selectionEndsWhenTextBeforeItChanges() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-    document.update(text: "Go <https://example.com", isComplete: false)
-    await document.layout.laidOut()
-    let surface = MarkdownSurfaceView(frame: .zero)
-    surface.reply = document.layout
-    let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 12))
-    let end = try #require(surface.position(from: start, offset: 7))
-    surface.selectedTextRange = surface.textRange(from: start, to: end)
-    let selected = try #require(surface.selectedTextRange)
-    #expect(surface.text(in: selected) == "example")
+    @Test("A selection ends when the reply changes the text before it")
+    func selectionEndsWhenTextBeforeItChanges() async throws {
+        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.update(text: "Go <https://example.com", isComplete: false)
+        await document.layout.laidOut()
+        let surface = MarkdownSurfaceView(frame: .zero)
+        surface.reply = document.layout
+        let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 12))
+        let end = try #require(surface.position(from: start, offset: 7))
+        surface.selectedTextRange = surface.textRange(from: start, to: end)
+        let selected = try #require(surface.selectedTextRange)
+        #expect(surface.text(in: selected) == "example")
 
-    document.update(text: "Go <https://example.com>!", isComplete: false)
-    await document.layout.laidOut()
-    #expect(surface.selectedTextRange.flatMap { surface.text(in: $0) } == nil)
+        document.update(text: "Go <https://example.com>!", isComplete: false)
+        await document.layout.laidOut()
+        #expect(surface.selectedTextRange.flatMap { surface.text(in: $0) } == nil)
+    }
 }
 
 @MainActor

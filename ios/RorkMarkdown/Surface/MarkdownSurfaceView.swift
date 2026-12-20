@@ -663,13 +663,12 @@ package final class MarkdownSurfaceView: UIView {
         let startsOver = startsOver || resets != shownResets
         shownResets = resets
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
-            if startsOver {
-                readerPlace.clear()
-                pendingShift = anchorShift
-            } else {
-                readerPlace.recordIfCleared(from: scrollView)
-                pendingShift = (pendingShift ?? 0) + anchorShift
-            }
+            readerPlace.changeDidArrive(
+                in: scrollView,
+                startsOver: startsOver,
+                isHeld: isHeld(scrollView)
+            )
+            pendingShift = (pendingShift ?? 0) + anchorShift
         }
         anchorShiftDuringWait += anchorShift
         hasChangeToShow = true
@@ -711,7 +710,7 @@ package final class MarkdownSurfaceView: UIView {
         if drawsWithStrips, !showsLatestLayoutInNextPass, let presentation {
             reply.holdHeight(presentation.height, for: self)
         }
-        reply.anchor = shown.minY
+        reply.anchor = shown.minY + readerPlaceBelowTop(of: reply)
         reply.anchorOwner = self
         reply.ensureLayout(
             in: heights,
@@ -982,6 +981,23 @@ package final class MarkdownSurfaceView: UIView {
             visible.origin.y += anchorShiftDuringWait
         }
         return visible
+    }
+
+    /// Returns how far below the top of ``latestVisibleRect(of:)`` the reader's place lies.
+    ///
+    /// The distance is more than 0 only while the end of shorter content keeps the offset above
+    /// the place. The anchor then stays on the text at the place, so that changes move the place
+    /// with that text.
+    private func readerPlaceBelowTop(of reply: ReplyLayout) -> CGFloat {
+        guard keepsVisibleContentInPlace, let scrollView, let readerPlace else {
+            return 0
+        }
+        return readerPlace.distanceBelowTarget(
+            in: scrollView,
+            shift: pendingShift ?? 0,
+            growth: pendingShift == nil ? 0 : reply.height - (presentation?.height ?? reply.height),
+            isHeld: isHeld(scrollView)
+        )
     }
 
     /// Starts to show the layout that the layers show at its height while the strips of the
@@ -1276,7 +1292,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply, window != nil else {
             return
         }
-        reply.anchor = latestVisibleRect(of: reply).minY
+        reply.anchor = latestVisibleRect(of: reply).minY + readerPlaceBelowTop(of: reply)
         reply.anchorOwner = self
         guard stripWaitStart == nil else {
             return
@@ -3165,16 +3181,26 @@ final class BackgroundLayer: CALayer {
 /// follow with it.
 @MainActor
 private final class ReaderPlace {
-    /// Whether the place holds a record of the reader's place.
-    private var isRecorded = false
-
-    /// The content offset of the reader's place.
+    /// The content offset of the reader's place, from which the next scroll of a Markdown view
+    /// starts.
     ///
     /// It can lie above the top or below the end of the content, where the offset stops.
     private var offset: CGFloat = 0
 
     /// Whether the reader follows the end of the content.
     private var followsEnd = false
+
+    /// Whether the next change of a reply takes the place from the scroll view.
+    ///
+    /// A new place takes it so, and so does the change after a reply starts over, because no
+    /// scroll by the reader or the app has set the place for the text it shows.
+    private var takesNextChange = true
+
+    /// The content offset when the place last saw the scroll view.
+    ///
+    /// A scroll that sets the bounds instead of the content offset reaches no observer, so a
+    /// change that finds another offset takes the place from the scroll view.
+    private var observedOffset: CGFloat?
 
     /// Whether the content size of the scroll view is changing.
     var isResizing = false
@@ -3186,8 +3212,7 @@ private final class ReaderPlace {
 
     /// Returns the place that the Markdown views in `scrollView` share.
     ///
-    /// The views hold the place, so it lasts while one of them shows in the scroll view. A new
-    /// place holds no record.
+    /// The views hold the place, so it lasts while one of them shows in the scroll view.
     static func shared(by scrollView: UIScrollView) -> ReaderPlace {
         if let place = places.object(forKey: scrollView) {
             return place
@@ -3197,28 +3222,41 @@ private final class ReaderPlace {
         return place
     }
 
-    /// Records the place after the reader or the app scrolled the scroll view.
+    /// Takes the place from the scroll view after the reader or the app scrolled it.
     ///
     /// A move that UIKit makes while the content size changes and a scroll by a Markdown view do
     /// not count.
     func offsetDidMove(in scrollView: UIScrollView) {
+        defer { observedOffset = scrollView.contentOffset.y }
         guard !isResizing, !isScrolling else {
             return
         }
-        record(scrollView)
+        take(from: scrollView)
     }
 
-    /// Records the place from the scroll view as it is before the host applies a change, if the
-    /// place holds no record.
-    func recordIfCleared(from scrollView: UIScrollView) {
-        if !isRecorded {
-            record(scrollView)
+    /// Updates the place for a change of a reply, before the host gives the views their new
+    /// heights.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroll view.
+    ///   - startsOver: Whether the reply starts over, which leaves the reader no place in it.
+    ///     The scroll after this change starts from the current offset and does not follow the
+    ///     end, and the next change takes the place from the scroll view.
+    ///   - isHeld: Whether the reader holds the scroll view. The place is then the current
+    ///     offset, and the reader stops following the end.
+    func changeDidArrive(in scrollView: UIScrollView, startsOver: Bool, isHeld: Bool) {
+        let current = scrollView.contentOffset.y
+        if startsOver {
+            offset = current
+            followsEnd = false
+            takesNextChange = true
+        } else if takesNextChange || current != observedOffset {
+            take(from: scrollView)
+        } else if followsEnd || isHeld {
+            offset = current
         }
-    }
-
-    /// Clears the record, because the text at the place is gone.
-    func clear() {
-        isRecorded = false
+        followsEnd = followsEnd && !isHeld
+        observedOffset = current
     }
 
     /// Returns the content offset that the Markdown views scroll to after their changes.
@@ -3230,8 +3268,7 @@ private final class ReaderPlace {
     ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
     /// - Returns: The end of the content if the reader follows the end. Otherwise the place moved
     ///   by `shift`, which stops at the top and at the end of the content unless the reader drags
-    ///   the scroll view or it decelerates, so that UIKit bounces it back. Without a record, or
-    ///   if the reader holds the scroll view while following the end, the place is the offset.
+    ///   the scroll view or it decelerates, so that UIKit bounces it back.
     func target(
         in scrollView: UIScrollView,
         shift: CGFloat,
@@ -3239,14 +3276,32 @@ private final class ReaderPlace {
         isHeld: Bool
     ) -> CGFloat {
         let end = Self.end(of: scrollView, growth: growth)
-        if isRecorded, followsEnd, !isHeld {
+        if followsEnd, !isHeld {
             return end
         }
-        let place = isRecorded && !followsEnd ? offset : scrollView.contentOffset.y
         if scrollView.isTracking || scrollView.isDecelerating {
-            return place + shift
+            return offset + shift
         }
-        return max(-scrollView.adjustedContentInset.top, min(place + shift, end))
+        return max(-scrollView.adjustedContentInset.top, min(offset + shift, end))
+    }
+
+    /// Returns how far the place moved by `shift` lies below ``target(in:shift:growth:isHeld:)``,
+    /// or 0 if the place is not on screen below it.
+    ///
+    /// The distance is more than 0 only while the end of shorter content keeps the offset above
+    /// the place.
+    func distanceBelowTarget(
+        in scrollView: UIScrollView,
+        shift: CGFloat,
+        growth: CGFloat,
+        isHeld: Bool
+    ) -> CGFloat {
+        guard !takesNextChange, !followsEnd || isHeld else {
+            return 0
+        }
+        let target = target(in: scrollView, shift: shift, growth: growth, isHeld: isHeld)
+        let distance = offset + shift - target
+        return distance > 0 && distance < scrollView.bounds.height ? distance : 0
     }
 
     /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
@@ -3257,12 +3312,8 @@ private final class ReaderPlace {
     ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
     func scroll(_ scrollView: UIScrollView, by shift: CGFloat, isHeld: Bool) {
         let target = target(in: scrollView, shift: shift, growth: 0, isHeld: isHeld)
-        if isRecorded, followsEnd, isHeld {
-            followsEnd = false
-            offset = scrollView.contentOffset.y + shift
-        } else if isRecorded {
-            offset = followsEnd ? target : offset + shift
-        }
+        followsEnd = followsEnd && !isHeld
+        offset = followsEnd ? target : offset + shift
         guard scrollView.contentOffset.y != target else {
             return
         }
@@ -3271,10 +3322,10 @@ private final class ReaderPlace {
         scrollView.contentOffset.y = target
     }
 
-    private func record(_ scrollView: UIScrollView) {
+    private func take(from scrollView: UIScrollView) {
         offset = scrollView.contentOffset.y
         followsEnd = abs(offset - Self.end(of: scrollView, growth: 0)) <= 1
-        isRecorded = true
+        takesNextChange = false
     }
 
     /// Returns the largest content offset at which the scroll view rests once its content has
