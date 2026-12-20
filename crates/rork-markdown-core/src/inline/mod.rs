@@ -103,8 +103,8 @@ pub struct Inlines {
     /// at its end.
     read: usize,
     /// The end of the bytes of the current line received so far, after the spaces and tabs that
-    /// end it. Those bytes show nothing until more content follows them on the line, but they
-    /// can decide a construct, because they are not part of one.
+    /// end it. Those bytes do not show while the line is the last one that arrived, but they can
+    /// decide a construct, because they are not part of one.
     received: usize,
     /// Whether the current line ended, so that no more of its bytes arrive.
     ended: bool,
