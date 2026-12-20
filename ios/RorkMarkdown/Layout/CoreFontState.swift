@@ -463,21 +463,30 @@ package final class CoreFontState: Sendable {
         return self.index(of: CTFontCreateCopyWithAttributes(font, pointSize, nil, nil))
     }
 
-    /// Returns the index of a font equal to `font`, after adding `font` when the state holds none,
-    /// or nil when the core cannot take it.
-    private func index(of font: CTFont) -> UInt16? {
+    /// Returns the index of a font instance equal to `font`, after adding `font` as ``add(_:)``
+    /// does when the state holds none.
+    ///
+    /// Two fonts are equal when `CFEqual` says so, as for two copies of one `UIFont`. Layouts that
+    /// share a state can so name the fonts of their styles without adding them again.
+    ///
+    /// - Throws: ``Failure/status(_:)`` if the core cannot take the font, as ``add(_:)`` does.
+    package func instance(of font: CTFont) throws(Failure) -> UInt16 {
         let shared = SharedFont(font: font)
-        return fonts.withLock { fonts in
+        return try fonts.withLock { fonts throws(Failure) in
             if let index = fonts.indices[shared] {
                 return index
             }
-            guard let index = try? addToCore(shared.font) else {
-                return nil
-            }
+            let index = try addToCore(shared.font)
             fonts.fonts.append(shared)
             fonts.indices[shared] = index
             return index
         }
+    }
+
+    /// Returns the index of a font equal to `font`, after adding `font` when the state holds none,
+    /// or nil when the core cannot take it.
+    private func index(of font: CTFont) -> UInt16? {
+        try? instance(of: font)
     }
 
     /// Returns the index of the font that Core Text picks for a grapheme cluster that the font at

@@ -1,0 +1,700 @@
+import Foundation
+import RorkMarkdown
+import Testing
+import UIKit
+
+/// A family that the comparison sets the body and the headings in.
+///
+/// Helvetica and Times show differences that the system font hides, because text in them falls
+/// back to other fonts for the scripts they lack.
+enum ComparedFamily: String, CaseIterable, Sendable {
+    case system
+    case helvetica
+    case times
+
+    /// Returns the standard style of a text size, with its body and headings in this family.
+    func style(for size: TextSize) -> LayoutStyle {
+        var style = size.style
+        guard let (regular, bold) = names else {
+            return style
+        }
+        style.body.font = UIFont(name: regular, size: style.body.font.pointSize) ?? style.body.font
+        for index in style.headings.indices {
+            let font = style.headings[index].font
+            style.headings[index].font = UIFont(name: bold, size: font.pointSize) ?? font
+        }
+        return style
+    }
+
+    private var names: (regular: String, bold: String)? {
+        switch self {
+        case .system: nil
+        case .helvetica: ("Helvetica", "Helvetica-Bold")
+        case .times: ("TimesNewRomanPSMT", "TimesNewRomanPS-BoldMT")
+        }
+    }
+}
+
+/// Where the lines of one block differ between ``BlockLayout`` and ``CoreBlockLayout``.
+struct LineDifferences {
+    /// The lines whose text ranges differ, or the line counts when they differ.
+    var ranges: [String] = []
+
+    /// The lines whose tops or baselines differ by more than a hundredth of a point, and the
+    /// block's height and advance when either differs by that much.
+    var tops: [String] = []
+
+    /// Whether both layouts end the first line whose text differs inside a word, and TextKit 2
+    /// ends it earlier.
+    var breaksEarlierInsideWord = false
+
+    /// Whether every line matches and the bottom of the last line does too, and TextKit 2 rounds
+    /// that bottom up to a height one point taller.
+    var textKitRoundsHeightPastBottom = false
+
+    /// Whether ``CoreBlockLayout`` left the block to TextKit.
+    var isLeftToTextKit = false
+}
+
+/// A known cause of differences between ``BlockLayout`` and ``CoreBlockLayout``, which the
+/// comparison accepts until a change removes it.
+///
+/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20.
+enum KnownDifference: String, CaseIterable, Sendable {
+    /// TextKit 2 hyphenates a word wider than its line at a syllable and draws the hyphen, even
+    /// with hyphenation off, while the core breaks the word between grapheme clusters. Issue #199
+    /// records it.
+    case overlongWord = "overlong word"
+
+    /// ``BlockLayout`` raises the lines of a paragraph that holds a combining mark or a font that
+    /// fallback picks until the ink of each line fits inside its box with half a point to spare.
+    /// The core grows a line only where its ink would reach into the ink of the lines above, and
+    /// plain TextKit 2 does neither.
+    case inkRule = "ink rule"
+
+    /// The layouts end lines at other places in some scripts, such as Devanagari, Hebrew and
+    /// Chinese. Issue #94 records it.
+    case scriptLineBreaks = "script line breaks"
+
+    /// TextKit 2 sums line heights with a rounding error, so a block whose lines end on a whole
+    /// point, such as 253, can end at 253.00000000000006 and round up to a height of 254.
+    case roundedHeight = "rounded height"
+
+    /// Scripts whose text the layouts break at other places.
+    private static let scriptsWithOtherBreaks: Set<Substring> = [
+        "devanagari", "hebrew", "persian", "chinese", "japanese",
+    ]
+
+    /// Scripts whose samples hold combining marks or characters that a font picked by fallback
+    /// draws.
+    private static let scriptsWithInkRule: Set<Substring> = [
+        "tibetan", "persian", "arabic", "chinese", "mixed-direction", "emoji",
+    ]
+
+    /// Finds the cause of the differences in a block of a sample, or returns `nil` when no known
+    /// cause explains them.
+    ///
+    /// A block whose line ranges differ counts under the cause of its first range difference,
+    /// even where another cause moves some of its lines too.
+    init?(sample: String, family: ComparedFamily, differences: LineDifferences) {
+        let script = sample.prefix { $0 != " " }
+        if !differences.ranges.isEmpty {
+            if differences.breaksEarlierInsideWord {
+                self = .overlongWord
+            } else if Self.scriptsWithOtherBreaks.contains(script) {
+                self = .scriptLineBreaks
+            } else {
+                return nil
+            }
+        } else if differences.textKitRoundsHeightPastBottom {
+            self = .roundedHeight
+        } else if sample.hasPrefix("stacked-marks") || sample == "code line with marks below"
+            || Self.scriptsWithInkRule.contains(script)
+            || (family == .helvetica && sample == "nested bullet list")
+        {
+            self = .inkRule
+        } else {
+            return nil
+        }
+    }
+}
+
+/// Compares the lines of one block in both layouts.
+///
+/// Each line's text is the text on the lines at its baseline, not on the lines across its whole
+/// box. TextKit 2 can give a line a box whose bottom reaches past the top of the next line by a
+/// rounding error, such as 2e-14 points in 17-point Helvetica on the iOS 27.2 simulator
+/// (2026-12-20), and the text across that box would then hold both lines.
+func lineDifferences(
+    of block: PatchBlock,
+    source: [UInt16],
+    style: LayoutStyle,
+    width: CGFloat,
+    fonts: CoreFontState
+) throws -> LineDifferences {
+    let textKit = BlockLayout(block: block, source: SourceSpan(source), style: style, width: width)
+    guard
+        let core = try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(source),
+            style: style,
+            width: width,
+            fonts: fonts
+        )
+    else {
+        return LineDifferences(isLeftToTextKit: true)
+    }
+    var differences = LineDifferences()
+    let expected = textKit.lines.map {
+        textKit.textRange(onLinesIn: $0.baseline..<($0.baseline + 0.01))
+    }
+    let actual = core.lines.map { core.textRange(onLinesIn: $0.baseline..<($0.baseline + 0.01)) }
+    if expected.count != actual.count {
+        differences.ranges.append("\(actual.count) lines, TextKit \(expected.count)")
+    }
+    for (index, (range, textKitRange)) in zip(actual, expected).enumerated()
+    where range != textKitRange {
+        differences.ranges.append("line \(index) \(range), TextKit \(textKitRange)")
+    }
+    if let (range, textKitRange) = zip(actual, expected).first(where: { $0.0 != $0.1 }) {
+        let text = Array(textKit.text.utf16)
+        differences.breaksEarlierInsideWord =
+            textKitRange.upperBound < range.upperBound
+            && isInsideWord(textKitRange.upperBound, of: text)
+            && isInsideWord(range.upperBound, of: text)
+    }
+    for (index, (line, textKitLine)) in zip(core.lines, textKit.lines).enumerated() {
+        let top = line.bounds.minY
+        let textKitTop = textKitLine.bounds.minY
+        if abs(top - textKitTop) > 0.01 || abs(line.baseline - textKitLine.baseline) > 0.01 {
+            differences.tops.append(
+                "line \(index) top \(top) baseline \(line.baseline), TextKit \(textKitTop) "
+                    + "\(textKitLine.baseline)"
+            )
+        }
+    }
+    let advanceMatches = abs(core.advance - textKit.advance) <= 0.01
+    if abs(core.height - textKit.height) > 0.01 || !advanceMatches {
+        let bottom = core.lines.last?.bounds.maxY ?? 0
+        let textKitBottom = textKit.lines.last?.bounds.maxY ?? 0
+        differences.textKitRoundsHeightPastBottom =
+            differences.tops.isEmpty && advanceMatches && abs(bottom - textKitBottom) <= 0.01
+            && textKit.height - core.height == 1
+        differences.tops.append(
+            "height \(core.height) advance \(core.advance), TextKit \(textKit.height) "
+                + "\(textKit.advance)"
+        )
+    }
+    return differences
+}
+
+/// Returns whether a UTF-16 offset of `text` lies between two code units of letters or marks.
+private func isInsideWord(_ offset: Int, of text: [UInt16]) -> Bool {
+    guard offset > 0, offset < text.count else {
+        return false
+    }
+    return [text[offset - 1], text[offset]].allSatisfy { unit in
+        guard let scalar = Unicode.Scalar(unit) else {
+            return false
+        }
+        return CharacterSet.letters.contains(scalar)
+            || CharacterSet.nonBaseCharacters.contains(scalar)
+    }
+}
+
+/// The width step that the floors in ``matchFloors`` hold for.
+private let defaultWidthStep = 50
+
+/// The distance in points between neighboring widths that the comparison lays samples out at,
+/// from 200 to 500.
+///
+/// The step comes from the `CORE_LAYOUT_WIDTH_STEP` environment variable, 50 by default. A
+/// step of 1 lays out every width, which takes minutes.
+private var widthStep: Int {
+    let step = ProcessInfo.processInfo.environment["CORE_LAYOUT_WIDTH_STEP"].flatMap(Int.init)
+    return max(1, step ?? defaultWidthStep)
+}
+
+/// The fewest blocks whose line ranges and whose line tops match, per iOS version, family and
+/// text size, at the default width step.
+///
+/// Runs on the iOS 26.5 and 27.2 simulators gave these counts on 2026-12-20, each out of 504
+/// compared blocks, with 56 more that ``CoreBlockLayout`` left to TextKit. Text layout differs
+/// between iOS releases, so each version keeps its own floors.
+private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
+    "26.5": [
+        "system smallest": (499, 435),
+        "system standard": (501, 421),
+        "system largest": (440, 338),
+        "helvetica smallest": (492, 402),
+        "helvetica standard": (496, 387),
+        "helvetica largest": (502, 376),
+        "times smallest": (492, 427),
+        "times standard": (496, 420),
+        "times largest": (502, 408),
+    ],
+    "27.2": [
+        "system smallest": (499, 435),
+        "system standard": (501, 421),
+        "system largest": (440, 338),
+        "helvetica smallest": (492, 402),
+        "helvetica standard": (496, 387),
+        "helvetica largest": (502, 376),
+        "times smallest": (492, 427),
+        "times standard": (496, 420),
+        "times largest": (502, 408),
+    ],
+]
+
+/// The iOS version that the tests run on, as its major and minor numbers.
+private var systemVersion: String {
+    let version = ProcessInfo.processInfo.operatingSystemVersion
+    return "\(version.majorVersion).\(version.minorVersion)"
+}
+
+@Test(
+    "Lines break and stack where TextKit 2 puts them, apart from known differences",
+    .enabled(
+        if: matchFloors[systemVersion] != nil,
+        Comment(
+            rawValue: "TextKit 2 lays out text differently on each iOS release, and only iOS 26.5 "
+                + "and 27.2 have floors from a real run"
+        )
+    ),
+    arguments: ComparedFamily.allCases
+)
+func coreLinesMatchTextKit(family: ComparedFamily) throws {
+    let fonts = try CoreFontState()
+    let samples = try LayoutSamples.all()
+    let step = widthStep
+    let widths = stride(from: 200, through: 500, by: step).map { CGFloat($0) }
+    let floors = step == defaultWidthStep ? matchFloors[systemVersion] : nil
+    var report: [String] = []
+    for size in TextSize.allCases {
+        let style = family.style(for: size)
+        var cases = 0
+        var rangeMatches = 0
+        var topMatches = 0
+        var leftToTextKit = 0
+        var mismatches: [String] = []
+        var unexplained: [String] = []
+        for sample in samples {
+            let source = sample.document.source
+            for width in widths {
+                for (blockIndex, block) in sample.document.blocks.enumerated() {
+                    let differences = try lineDifferences(
+                        of: block,
+                        source: source,
+                        style: style,
+                        width: width,
+                        fonts: fonts
+                    )
+                    guard !differences.isLeftToTextKit else {
+                        leftToTextKit += 1
+                        continue
+                    }
+                    cases += 1
+                    if differences.ranges.isEmpty {
+                        rangeMatches += 1
+                    }
+                    if differences.tops.isEmpty {
+                        topMatches += 1
+                    }
+                    guard !differences.ranges.isEmpty || !differences.tops.isEmpty else {
+                        continue
+                    }
+                    let block = "\(sample.name) block \(blockIndex) at \(Int(width))"
+                    let cause = KnownDifference(
+                        sample: sample.name,
+                        family: family,
+                        differences: differences
+                    )
+                    if cause == nil {
+                        unexplained.append(block)
+                    }
+                    for difference in differences.ranges + differences.tops {
+                        mismatches.append(
+                            "\(block), \(cause?.rawValue ?? "unexplained"): \(difference)"
+                        )
+                    }
+                }
+            }
+        }
+        report.append(
+            "\(family) \(size): \(cases) blocks, ranges match \(rangeMatches), tops match "
+                + "\(topMatches), left to TextKit \(leftToTextKit)"
+        )
+        report += mismatches.map { "  " + $0 }
+        #expect(unexplained.isEmpty, "\(family) \(size) differs unexplained in \(unexplained)")
+        if let floor = floors?["\(family) \(size)"] {
+            #expect(rangeMatches >= floor.ranges, "\(family) \(size): ranges match \(rangeMatches)")
+            #expect(topMatches >= floor.tops, "\(family) \(size): tops match \(topMatches)")
+        }
+    }
+    print(report.joined(separator: "\n"))
+}
+
+@Test("A line split over several line groups starts where its text starts")
+func splitLineStartsAtItsText() throws {
+    let document = TestDocument([
+        .code(info: "", lines: [String(repeating: "\u{05E9}", count: 5_000)])
+    ])
+    let block = try #require(document.blocks.first)
+    let layout = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: TextSize.standard.style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    #expect(layout.textRange(onLinesIn: 0..<layout.height) == 0..<layout.textLength)
+}
+
+@Test("A paragraph after a paragraph separator takes its own direction")
+func paragraphSeparatorStartsParagraph() throws {
+    let fonts = try CoreFontState()
+    func layout(of line: String) throws -> CoreBlockLayout {
+        let document = TestDocument([.quote([.html(lines: [line])])])
+        let block = try #require(document.blocks.first)
+        return try #require(
+            try CoreBlockLayout(
+                block: block,
+                source: SourceSpan(document.source),
+                style: TextSize.standard.style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+        )
+    }
+    let separated = try layout(of: "<div>hello\u{2029}\u{05E9}\u{05DC}\u{05D5}\u{05DD}</div>")
+    let alone = try layout(of: "\u{05E9}\u{05DC}\u{05D5}\u{05DD}</div>")
+    try #require(separated.lines.count == 2)
+    try #require(alone.lines.count == 1)
+    #expect(abs(separated.lines[1].bounds.minX - alone.lines[0].bounds.minX) < 0.01)
+    #expect(abs(separated.lines[1].bounds.maxX - alone.lines[0].bounds.maxX) < 0.01)
+}
+
+@Test("An empty paragraph after a right-to-left paragraph keeps its own direction")
+func emptyParagraphKeepsItsDirection() throws {
+    let document = TestDocument([
+        .quote([.html(lines: ["\u{05E9}\u{05DC}\u{05D5}\u{05DD}\u{2029}\u{2029}b"])])
+    ])
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let style = TextSize.standard.style
+    let textKit = BlockLayout(block: block, source: source, style: style, width: 340)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: 340,
+            fonts: CoreFontState()
+        )
+    )
+    try #require(core.lines.count == 3)
+    try #require(textKit.lines.count == 3)
+    #expect(abs(core.lines[1].bounds.minX - textKit.lines[1].bounds.minX) < 0.01)
+}
+
+@Test("A line keeps its ink clear of the ink of an earlier paragraph")
+func inkStaysClearAcrossParagraphs() throws {
+    let fonts = try CoreFontState()
+    func pitch(of lines: [String]) throws -> CGFloat {
+        let document = TestDocument([.code(info: "", lines: lines)])
+        let block = try #require(document.blocks.first)
+        let layout = try #require(
+            try CoreBlockLayout(
+                block: block,
+                source: SourceSpan(document.source),
+                style: TextSize.standard.style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+        )
+        try #require(layout.lines.count == 2)
+        return layout.lines[1].baseline - layout.lines[0].baseline
+    }
+    let marked = try pitch(of: ["p\u{0323}\u{0323}", "A\u{0301}\u{0301}"])
+    let plain = try pitch(of: ["p", "A"])
+    #expect(marked > plain)
+}
+
+/// Checks that empty paragraphs take the lines that TextKit 2 gives them.
+///
+/// The comparison leaves out where the empty line after a last paragraph that holds only its
+/// separator lies. On the iOS 26.5 and 27.2 simulators (2026-12-20), TextKit 2 starts that line
+/// 13.8 points below the top of the line above and puts its baseline 11.04 points below its top,
+/// where the core uses 14 and 11 from macOS, as its typesetter documents.
+@Test(
+    "Empty paragraphs take lines as in TextKit 2",
+    arguments: [
+        ["\u{2029}"], ["\u{2029}\u{2029}"], ["\u{2029}b"], ["a\u{2029}"], ["a\u{2029}\u{2029}b"],
+        ["\u{2029}\u{2029}b"], ["a", "\u{2028}"],
+    ]
+)
+func emptyParagraphsTakeLines(lines: [String]) throws {
+    let style = TextSize.standard.style
+    let document = TestDocument([.code(info: "", lines: lines)])
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    try #require(core.lines.count == textKit.lines.count)
+    let units = Array(core.text.utf16)
+    let lineEnds: Set<UInt16> = [0x0A, 0x0C, 0x0D, 0x85, 0x2028, 0x2029]
+    let endsAfterEmptyParagraph =
+        units.last.map(lineEnds.contains) == true
+        && [nil, 0x0A, 0x2029].contains(units.dropLast().last)
+    for (index, (line, textKitLine)) in zip(core.lines, textKit.lines).enumerated() {
+        #expect(
+            core.textRange(onLinesIn: line.baseline..<(line.baseline + 0.01))
+                == textKit.textRange(
+                    onLinesIn: textKitLine.baseline..<(textKitLine.baseline + 0.01)
+                )
+        )
+        if endsAfterEmptyParagraph, index == core.lines.count - 1 {
+            continue
+        }
+        #expect(abs(line.bounds.minY - textKitLine.bounds.minY) < 0.01)
+        #expect(abs(line.baseline - textKitLine.baseline) < 0.01)
+    }
+    #expect(core.height == textKit.height)
+}
+
+@Test("The empty line after a final paragraph separator lies below the paragraph spacing")
+func lineAfterFinalSeparatorTakesParagraphSpacing() throws {
+    let document = TestDocument([
+        .quote([.paragraph([.text("x")]), .code(info: "", lines: ["B\u{2029}"])])
+    ])
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let style = TextSize.standard.style
+    let textKit = BlockLayout(block: block, source: source, style: style, width: 340)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: 340,
+            fonts: CoreFontState()
+        )
+    )
+    try #require(core.lines.count == textKit.lines.count)
+    for (line, textKitLine) in zip(core.lines, textKit.lines) {
+        #expect(abs(line.bounds.minY - textKitLine.bounds.minY) < 0.01)
+        #expect(abs(line.baseline - textKitLine.baseline) < 0.01)
+    }
+    #expect(core.height == textKit.height)
+}
+
+@Test("A block that holds a line tabulation is left to TextKit")
+func lineTabulationIsLeftToTextKit() throws {
+    let document = TestDocument([.code(info: "", lines: ["x\u{0B}", "b"])])
+    let block = try #require(document.blocks.first)
+    let layout = try CoreBlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: TextSize.standard.style,
+        width: LayoutSample.width,
+        fonts: CoreFontState()
+    )
+    #expect(layout == nil)
+}
+
+@Test(
+    "Each line's box holds its baseline after a lone line separator",
+    arguments: [TextSize.standard.style.body.font.pointSize, 48]
+)
+func lineBoxesHoldBaselines(pointSize: CGFloat) throws {
+    var style = TextSize.standard.style
+    style.body.font = .systemFont(ofSize: pointSize)
+    let document = TestDocument([.paragraph([.text("\u{2028}")])])
+    let block = try #require(document.blocks.first)
+    let layout = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    for line in layout.lines {
+        #expect(line.bounds.minY <= line.baseline && line.baseline <= line.bounds.maxY)
+        #expect(line.bounds.maxY <= layout.height)
+    }
+    let first = try #require(layout.lines.first)
+    #expect(layout.textRange(onLinesIn: first.baseline..<(first.baseline + 0.01)).lowerBound == 0)
+}
+
+@Test("A line that does not wrap and holds more tabs than the core places is left to TextKit")
+func longTabbedCodeLineIsLeftToTextKit() throws {
+    let document = TestDocument([
+        .code(info: "", lines: [String(repeating: "\t", count: 257) + "a"])
+    ])
+    let block = try #require(document.blocks.first)
+    let layout = try CoreBlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: TextSize.standard.style,
+        width: LayoutSample.width,
+        fonts: CoreFontState()
+    )
+    #expect(layout == nil)
+}
+
+@Test("A paragraph that holds more tabs than the core places on a line is left to TextKit")
+func longTabbedQuotedCodeIsLeftToTextKit() throws {
+    let document = TestDocument([
+        .quote([.code(info: "", lines: ["x" + String(repeating: "\t", count: 257)])])
+    ])
+    let block = try #require(document.blocks.first)
+    let layout = try CoreBlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: TextSize.standard.style,
+        width: 340,
+        fonts: CoreFontState()
+    )
+    #expect(layout == nil)
+}
+
+@Test("A change of color alone keeps the ligature across it")
+func colorChangeKeepsLigature() throws {
+    let fonts = try CoreFontState()
+    func width(of inlines: [TestInline]) throws -> CGFloat {
+        let document = TestDocument([.paragraph(inlines)])
+        let block = try #require(document.blocks.first)
+        let layout = try #require(
+            try CoreBlockLayout(
+                block: block,
+                source: SourceSpan(document.source),
+                style: TextSize.standard.style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+        )
+        return try #require(layout.lines.first).bounds.width
+    }
+    let linked = try width(of: [
+        .link("https://example.com", [.text("\u{0644}")]), .text("\u{0627}"),
+    ])
+    let plain = try width(of: [.text("\u{0644}\u{0627}")])
+    #expect(abs(linked - plain) < 0.01)
+}
+
+@Test("A width of 0 sets no limit, as it does for TextKit 2")
+func zeroWidthSetsNoLimit() throws {
+    let document = TestDocument.paragraph("A quick example here")
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let style = TextSize.standard.style
+    let textKit = BlockLayout(block: block, source: source, style: style, width: 0)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: 0,
+            fonts: CoreFontState()
+        )
+    )
+    #expect(core.lines.count == textKit.lines.count)
+}
+
+@Test(
+    "A paragraph that ends with a line break before another takes whole lines",
+    arguments: ["\u{2028}", "\u{0C}", "\u{85}"]
+)
+func lineBreakBeforeParagraphTakesWholeLines(lineBreak: String) throws {
+    let style = TextSize.standard.style
+    let document = TestDocument([.code(info: "", lines: [lineBreak, "text"])])
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    try #require(core.lines.count == textKit.lines.count)
+    let last = try #require(core.lines.last)
+    let textKitLast = try #require(textKit.lines.last)
+    #expect(abs(last.bounds.minY - textKitLast.bounds.minY) < 0.01)
+    #expect(abs(last.baseline - textKitLast.baseline) < 0.01)
+}
+
+@Test(
+    "Many lines of an exact height add up to a whole height without a rounding error",
+    arguments: [(1_000, 27.1), (1_500, 27.4), (2, 4_194_304)]
+)
+func manyExactLinesKeepTheirHeight(count: Int, lineHeight: CGFloat) throws {
+    var style = TextSize.standard.style
+    style.body.lineHeight = .exact(points: lineHeight)
+    let lines = Array(repeating: [TestInline.text("a"), .lineBreak], count: count).joined()
+    let document = TestDocument([.paragraph(Array(lines.dropLast()))])
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    try #require(core.lines.count == count)
+    #expect(core.height == textKit.height)
+    #expect(core.lines.allSatisfy { $0.bounds.maxY <= core.height })
+}
+
+@Test(
+    "Each line's box ends where the next line's box starts",
+    arguments: [(6, nil), (1_500, 27.4)] as [(Int, CGFloat?)]
+)
+func lineBoxesMeetTheNextLine(count: Int, lineHeight: CGFloat?) throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "Helvetica", size: 17.1))
+    if let lineHeight {
+        style.body.lineHeight = .exact(points: lineHeight)
+    }
+    let lines = Array(repeating: [TestInline.text("a"), .lineBreak], count: count).joined()
+    let document = TestDocument([.paragraph(Array(lines.dropLast()))])
+    let block = try #require(document.blocks.first)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    try #require(core.lines.count == count)
+    for (line, next) in zip(core.lines, core.lines.dropFirst()) {
+        #expect(line.bounds.maxY == next.bounds.minY)
+    }
+    for line in core.lines {
+        #expect(
+            core.textRange(onLinesIn: line.bounds.minY..<line.bounds.maxY)
+                == core.textRange(onLinesIn: line.baseline..<(line.baseline + 0.01))
+        )
+    }
+}
