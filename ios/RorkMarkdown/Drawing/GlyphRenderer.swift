@@ -187,7 +187,7 @@ extension TextRectangle.Kind {
 ///
 /// The renderer draws backgrounds first, then glyphs in the order of their runs, then rules, task
 /// boxes and check marks in the order of their rectangles. It makes one draw call for each stretch
-/// of quads that sample the same atlas page, and one for each stretch of filled rectangles. A
+/// of quads that sample up to four atlas pages, and one for each stretch of filled rectangles. A
 /// task box and a check mark draw as coverage from the atlas, in their rectangle's color. Each
 /// call to
 /// ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` is one
@@ -216,6 +216,15 @@ package final class GlyphRenderer {
     private var freeVertexBuffer: (any MTLBuffer)?
     private var vertexBuffersInFlight: [Int: any MTLBuffer] = [:]
     private var frameCount = 0
+    private var mergingFonts: [FontAtScale: Bool] = [:]
+
+    /// The number of outline glyphs of its run before a glyph that the renderer looks at for ink
+    /// that overlaps the glyph's ink.
+    nonisolated package static let overlapLookback = 8
+
+    /// The number of earlier glyphs of its run whose coverage an outline glyph takes into
+    /// account, which leaves room in a draw call's pages for the glyph's own page.
+    nonisolated package static let overlapLimit = GlyphShaders.pagesPerDrawCall - 1
 
     /// Loads the shaders and creates a renderer that draws into one kind of render pass.
     ///
@@ -377,7 +386,13 @@ package final class GlyphRenderer {
 
     /// Encodes the glyphs of `runs` and the rectangles into a render pass.
     ///
-    /// A later glyph draws over an earlier one where their ink overlaps. A rectangle's edge that
+    /// Where glyphs of a run overlap in a font that Core Graphics merges them in, as
+    /// ``GlyphRasterizer/mergesOverlappingGlyphs(in:drawing:scale:)`` finds once for each font
+    /// and scale, a pixel takes the largest coverage among them and the run's color fills it
+    /// once. An outline glyph looks for overlaps among the ``overlapLookback`` outline glyphs of
+    /// its run before it, and takes the nearest ``overlapLimit`` of them into account. It draws
+    /// over any other earlier glyph. Glyphs of other fonts, of different runs, and color glyphs
+    /// draw over the glyphs before them, as Core Graphics draws them. A rectangle's edge that
     /// falls inside a pixel covers that pixel in proportion to its area, as Core Graphics fills
     /// it. A glyph or a task box that the atlas cannot hold, such as one whose bitmap would be
     /// larger than ``GlyphRasterizer/maximumSide``, is not drawn. Dynamic colors resolve with the
@@ -390,7 +405,8 @@ package final class GlyphRenderer {
     /// - A cull mode of `none` and a triangle fill mode of `fill`.
     /// - A depth and stencil state that passes every fragment and writes neither value.
     /// - Its pipeline and vertex buffers at indexes 0 and 1.
-    /// - If it draws glyphs, the atlas page at fragment texture index 0.
+    /// - If it draws glyphs, atlas pages at fragment texture indexes 0 to 3 and a fragment buffer
+    ///   at index 0.
     ///
     /// The renderer keeps the encoder's scissor rectangle and depth test bounds. The scissor
     /// clips the text, and bounds that the host sets can discard it. The simulators' GPU does
@@ -432,22 +448,31 @@ package final class GlyphRenderer {
         let frame = atlas.beginFrame(commandBuffer: commandBuffer, turn: turn)
         let failedGlyphs = atlas.failedGlyphs
         var batches: [QuadBatch] = []
+        var overlaps: [GlyphOverlap] = []
         appendQuads(
             of: rectangles,
             belowGlyphs: true,
             scale: pixelsPerPoint,
             in: frame,
-            to: &batches
+            to: &batches,
+            overlaps: &overlaps
         )
         for run in runs {
-            appendQuads(of: run, scale: pixelsPerPoint, in: frame, to: &batches)
+            appendQuads(
+                of: run,
+                scale: pixelsPerPoint,
+                in: frame,
+                to: &batches,
+                overlaps: &overlaps
+            )
         }
         appendQuads(
             of: rectangles,
             belowGlyphs: false,
             scale: pixelsPerPoint,
             in: frame,
-            to: &batches
+            to: &batches,
+            overlaps: &overlaps
         )
         guard atlas.failedGlyphs == failedGlyphs else {
             return false
@@ -458,7 +483,9 @@ package final class GlyphRenderer {
             freeVertexBuffer = nil
             return true
         }
-        guard let buffer = vertexBuffer(holding: count) else {
+        let overlapsOffset = count * MemoryLayout<GlyphQuad>.stride
+        let overlapsLength = overlaps.count * MemoryLayout<GlyphOverlap>.stride
+        guard let buffer = vertexBuffer(length: overlapsOffset + overlapsLength) else {
             return false
         }
         frameCount += 1
@@ -499,18 +526,35 @@ package final class GlyphRenderer {
             length: MemoryLayout<SIMD2<Float>>.size,
             index: 1
         )
+        overlaps.withUnsafeBytes { bytes in
+            if let base = bytes.baseAddress {
+                buffer.contents().advanced(by: overlapsOffset)
+                    .copyMemory(from: base, byteCount: overlapsLength)
+            }
+        }
+        renderCommandEncoder.setFragmentBuffer(
+            buffer,
+            offset: overlaps.isEmpty ? 0 : overlapsOffset,
+            index: 0
+        )
         var offset = 0
         var drawsGlyphs: Bool?
         for batch in batches {
-            if let page = batch.page {
-                guard let texture = atlas.texture(forPage: page, in: frame) else {
+            if batch.samplesPages {
+                let pages = batch.pages
+                let textures = pages.compactMap { atlas.texture(forPage: $0, in: frame) }
+                guard textures.count == pages.count, let first = textures.first else {
                     continue
                 }
                 if drawsGlyphs != true {
                     renderCommandEncoder.setRenderPipelineState(pipelines.glyphs)
                     drawsGlyphs = true
                 }
-                renderCommandEncoder.setFragmentTexture(texture, index: 0)
+                let slots = GlyphShaders.pagesPerDrawCall
+                renderCommandEncoder.setFragmentTextures(
+                    (0..<slots).map { $0 < textures.count ? textures[$0] : first },
+                    range: 0..<slots
+                )
             } else if drawsGlyphs != false {
                 renderCommandEncoder.setRenderPipelineState(pipelines.rectangles)
                 drawsGlyphs = false
@@ -577,7 +621,11 @@ package final class GlyphRenderer {
         defer { frame.noteCompleted() }
         let padding = GlyphRasterizer.padding
         for run in runs {
-            forEachGlyph(of: run, scale: pixelsPerPoint, in: frame) { entry, _, origin in
+            let fontInstance = fontInstances.identifier(for: run.font)
+            forEachGlyph(of: run, fontInstance: fontInstance, scale: pixelsPerPoint, in: frame) {
+                entry,
+                _,
+                origin in
                 let metrics = entry.metrics
                 let left = origin.x + metrics.left + padding
                 let right = origin.x + metrics.left + metrics.width - padding
@@ -604,7 +652,8 @@ package final class GlyphRenderer {
         belowGlyphs: Bool,
         scale pixelsPerPoint: UInt8,
         in frame: GlyphAtlasFrame,
-        to batches: inout [QuadBatch]
+        to batches: inout [QuadBatch],
+        overlaps: inout [GlyphOverlap]
     ) {
         let scale = CGFloat(pixelsPerPoint)
         for rectangle in rectangles where (rectangle.kind == .background) == belowGlyphs {
@@ -632,7 +681,13 @@ package final class GlyphRenderer {
                     color: color,
                     isColor: 0
                 )
-                Self.append(quad, samplingPage: nil, to: &batches)
+                Self.append(
+                    quad,
+                    samplingPage: nil,
+                    overlapsFrom: overlaps.count,
+                    to: &batches,
+                    overlaps: &overlaps
+                )
             case .uncheckedTaskBox, .checkedTaskBox, .checkMark:
                 guard
                     let (key, pixel) = Self.taskBoxKey(of: rectangle, scale: pixelsPerPoint),
@@ -658,22 +713,47 @@ package final class GlyphRenderer {
                     color: color,
                     isColor: 0
                 )
-                Self.append(quad, samplingPage: page, to: &batches)
+                Self.append(
+                    quad,
+                    samplingPage: page,
+                    overlapsFrom: overlaps.count,
+                    to: &batches,
+                    overlaps: &overlaps
+                )
             }
         }
     }
 
-    /// Appends a quad to the last batch if it samples the same page, or to a new batch.
+    /// Appends a quad to the last batch if that batch can bind the pages that the quad and its
+    /// overlaps sample, or to a new batch.
+    ///
+    /// The overlaps from `firstOverlap` to the end of `overlaps` belong to the quad and name atlas
+    /// pages. Once appended, the quad and those overlaps name pages by their fragment texture
+    /// indexes in the batch instead.
     private static func append(
         _ quad: GlyphQuad,
         samplingPage page: Int?,
-        to batches: inout [QuadBatch]
+        overlapsFrom firstOverlap: Int,
+        to batches: inout [QuadBatch],
+        overlaps: inout [GlyphOverlap]
     ) {
-        if let last = batches.indices.last, batches[last].page == page {
-            batches[last].quads.append(quad)
-        } else {
-            batches.append(QuadBatch(page: page, quads: [quad]))
+        guard let page else {
+            if let last = batches.indices.last, !batches[last].samplesPages {
+                batches[last].quads.append(quad)
+            } else {
+                batches.append(QuadBatch(samplesPages: false, quads: [quad]))
+            }
+            return
         }
+        let quadOverlaps = firstOverlap..<overlaps.count
+        if let last = batches.indices.last,
+            batches[last].append(quad, samplingPage: page, overlaps: &overlaps, quadOverlaps)
+        {
+            return
+        }
+        var batch = QuadBatch(samplesPages: true)
+        _ = batch.append(quad, samplingPage: page, overlaps: &overlaps, quadOverlaps)
+        batches.append(batch)
     }
 
     /// Returns the key of the bitmap of a task box or a check mark and the pixel that holds the
@@ -735,23 +815,39 @@ package final class GlyphRenderer {
         return (minX, frame.minY * scale, maxX, frame.maxY * scale)
     }
 
+    /// Appends a quad for each glyph of a run, with the overlaps of each outline glyph if Core
+    /// Graphics merges the glyphs of the run's font.
+    ///
+    /// An outline glyph's overlaps are the nearest ``overlapLimit`` of the ``overlapLookback``
+    /// outline glyphs before it whose ink overlaps its ink. The ink of a bitmap is the bitmap
+    /// without its clear padding.
     private func appendQuads(
         of run: GlyphRun,
         scale pixelsPerPoint: UInt8,
         in frame: GlyphAtlasFrame,
-        to batches: inout [QuadBatch]
+        to batches: inout [QuadBatch],
+        overlaps: inout [GlyphOverlap]
     ) {
         let color = Self.components(of: run.color)
         let opaque = SIMD4(color.x, color.y, color.z, 1)
-        forEachGlyph(of: run, scale: pixelsPerPoint, in: frame) { entry, page, origin in
+        let padding = GlyphRasterizer.padding
+        let fontInstance = fontInstances.identifier(for: run.font)
+        let mergesGlyphs =
+            run.glyphs.count > 1
+            && mergesOverlappingGlyphs(of: run, fontInstance: fontInstance, scale: pixelsPerPoint)
+        var earlierGlyphs: [(ink: SIMD4<Int>, overlap: GlyphOverlap)] = []
+        if mergesGlyphs {
+            earlierGlyphs.reserveCapacity(Self.overlapLookback)
+        }
+        forEachGlyph(of: run, fontInstance: fontInstance, scale: pixelsPerPoint, in: frame) {
+            entry,
+            page,
+            origin in
             let metrics = entry.metrics
+            let left = origin.x + metrics.left
+            let top = origin.y - metrics.top
             let quad = GlyphQuad(
-                frame: SIMD4(
-                    Float(origin.x + metrics.left),
-                    Float(origin.y - metrics.top),
-                    Float(metrics.width),
-                    Float(metrics.height)
-                ),
+                frame: SIMD4(Float(left), Float(top), Float(metrics.width), Float(metrics.height)),
                 textureFrame: SIMD4(
                     Float(entry.x),
                     Float(entry.y),
@@ -761,21 +857,99 @@ package final class GlyphRenderer {
                 color: metrics.isColor ? opaque : color,
                 isColor: metrics.isColor ? 1 : 0
             )
-            Self.append(quad, samplingPage: page, to: &batches)
+            let firstOverlap = overlaps.count
+            if mergesGlyphs, !metrics.isColor {
+                let ink = SIMD4(
+                    left + padding,
+                    top + padding,
+                    left + metrics.width - padding,
+                    top + metrics.height - padding
+                )
+                for earlier in earlierGlyphs.reversed()
+                where overlaps.count - firstOverlap < Self.overlapLimit {
+                    if earlier.ink.x < ink.z, ink.x < earlier.ink.z, earlier.ink.y < ink.w,
+                        ink.y < earlier.ink.w
+                    {
+                        overlaps.append(earlier.overlap)
+                    }
+                }
+                if earlierGlyphs.count == Self.overlapLookback {
+                    earlierGlyphs.removeFirst()
+                }
+                earlierGlyphs.append(
+                    (
+                        ink,
+                        GlyphOverlap(
+                            textureEdges: SIMD4(
+                                Float(entry.x),
+                                Float(entry.y),
+                                Float(entry.x + metrics.width),
+                                Float(entry.y + metrics.height)
+                            ),
+                            textureOffset: SIMD2(Float(entry.x - left), Float(entry.y - top)),
+                            page: UInt32(page)
+                        )
+                    )
+                )
+            }
+            Self.append(
+                quad,
+                samplingPage: page,
+                overlapsFrom: firstOverlap,
+                to: &batches,
+                overlaps: &overlaps
+            )
         }
+    }
+
+    /// Returns whether Core Graphics merges the overlapping glyphs of a run's font at a scale.
+    ///
+    /// The renderer asks ``GlyphRasterizer/mergesOverlappingGlyphs(in:drawing:scale:)`` with the
+    /// run's first outline glyphs until one answers, and keeps the answer for the font and scale.
+    /// A run whose glyphs give no answer, such as one of spaces, counts as blending.
+    private func mergesOverlappingGlyphs(
+        of run: GlyphRun,
+        fontInstance: UInt32,
+        scale: UInt8
+    ) -> Bool {
+        let key = FontAtScale(fontInstance: fontInstance, scale: scale)
+        if let merges = mergingFonts[key] {
+            return merges
+        }
+        let font = run.font as CTFont
+        var triedGlyphs: Set<CGGlyph> = []
+        for glyph in run.glyphs {
+            guard triedGlyphs.count < 4 else {
+                break
+            }
+            guard triedGlyphs.insert(glyph).inserted,
+                !GlyphRasterizer.isColorGlyph(glyph, in: font)
+            else {
+                continue
+            }
+            if let merges = GlyphRasterizer.mergesOverlappingGlyphs(
+                in: font,
+                drawing: glyph,
+                scale: CGFloat(scale)
+            ) {
+                mergingFonts[key] = merges
+                return merges
+            }
+        }
+        return false
     }
 
     /// Calls `body` for each glyph of a run that the atlas holds with ink, with the glyph's entry,
     /// the page that holds its bitmap and the pixel of its origin.
     private func forEachGlyph(
         of run: GlyphRun,
+        fontInstance: UInt32,
         scale pixelsPerPoint: UInt8,
         in frame: GlyphAtlasFrame,
         _ body: (GlyphAtlas.Entry, Int, (x: Int, y: Int)) -> Void
     ) {
         let scale = CGFloat(pixelsPerPoint)
         let font = run.font as CTFont
-        let fontInstance = fontInstances.identifier(for: run.font)
         let numberOfPositions = GlyphRasterizer.numberOfSubpixelPositions(for: font, scale: scale)
         let imageSubpixelPosition = GlyphRasterizer.imageSubpixelPosition(
             forLineAt: run.lineOrigin,
@@ -812,12 +986,13 @@ package final class GlyphRenderer {
         }
     }
 
-    /// Returns a buffer for `count` quads with a capacity of the next power of two, at least 64.
+    /// Returns a buffer of at least `length` bytes with a capacity of the next power of two, and at
+    /// least that of 64 quads.
     ///
     /// The renderer reuses the free buffer if it has that capacity. Otherwise it releases the free
     /// buffer before it allocates the new one, so the two never take memory at the same time.
-    private func vertexBuffer(holding count: Int) -> (any MTLBuffer)? {
-        let length = max(count, 64).nextPowerOfTwo * MemoryLayout<GlyphQuad>.stride
+    private func vertexBuffer(length: Int) -> (any MTLBuffer)? {
+        let length = max(length, 64 * MemoryLayout<GlyphQuad>.stride).nextPowerOfTwo
         vertexBufferLength = length
         if freeVertexBuffer?.length == length {
             return freeVertexBuffer.take()
@@ -883,18 +1058,98 @@ package final class GlyphRenderer {
     }
 }
 
-/// Quads in draw order that sample the same atlas page, or rectangles when the page is `nil`.
+/// Quads in draw order that either sample up to ``GlyphShaders/pagesPerDrawCall`` atlas pages or
+/// fill rectangles.
 private struct QuadBatch {
-    var page: Int?
-    var quads: [GlyphQuad]
+    /// Whether the quads sample atlas pages, as glyphs, task boxes and check marks do.
+    var samplesPages: Bool
+
+    /// The atlas pages that the quads sample, each at the fragment texture index of its place in
+    /// the array.
+    var pages: [Int] = []
+
+    var quads: [GlyphQuad] = []
+
+    /// Appends a glyph's quad if the batch samples atlas pages and can bind the ones that it lacks
+    /// among `page` and the pages of the overlaps in `range`, and returns whether it did.
+    ///
+    /// The quad and the overlaps then name each page by its fragment texture index. A batch
+    /// without quads always has room, because a quad has at most
+    /// ``GlyphRenderer/overlapLimit`` overlaps.
+    mutating func append(
+        _ quad: GlyphQuad,
+        samplingPage page: Int,
+        overlaps: inout [GlyphOverlap],
+        _ range: Range<Int>
+    ) -> Bool {
+        guard samplesPages else {
+            return false
+        }
+        var lacking = pages.contains(page) ? 0 : 1
+        for index in range {
+            let candidate = Int(overlaps[index].page)
+            let isLacking =
+                candidate != page && !pages.contains(candidate)
+                && !overlaps[range.lowerBound..<index].contains { Int($0.page) == candidate }
+            if isLacking {
+                lacking += 1
+            }
+        }
+        guard pages.count + lacking <= GlyphShaders.pagesPerDrawCall else {
+            return false
+        }
+        var quad = quad
+        quad.page = index(binding: page)
+        quad.firstOverlap = UInt32(range.lowerBound)
+        quad.overlapCount = UInt32(range.count)
+        for index in range {
+            overlaps[index].page = self.index(binding: Int(overlaps[index].page))
+        }
+        quads.append(quad)
+        return true
+    }
+
+    /// Returns the fragment texture index of an atlas page, which the batch binds if it does not
+    /// yet.
+    private mutating func index(binding page: Int) -> UInt32 {
+        if let index = pages.firstIndex(of: page) {
+            return UInt32(index)
+        }
+        pages.append(page)
+        return UInt32(pages.count - 1)
+    }
+}
+
+/// A font instance of a ``FontInstances`` table at a number of pixels in a point.
+private struct FontAtScale: Hashable {
+    var fontInstance: UInt32
+    var scale: UInt8
 }
 
 /// One glyph quad as the vertex function reads it.
+///
+/// `page` is the fragment texture index of the page that the quad samples. An outline glyph's
+/// overlaps are the `overlapCount` overlaps from `firstOverlap`.
 private struct GlyphQuad {
     var frame: SIMD4<Float>
     var textureFrame: SIMD4<Float>
     var color: SIMD4<Float>
     var isColor: UInt32
+    var page: UInt32 = 0
+    var firstOverlap: UInt32 = 0
+    var overlapCount: UInt32 = 0
+}
+
+/// The bitmap of an earlier glyph of a run that overlaps a glyph, as the fragment function reads
+/// it.
+///
+/// `textureEdges` holds the bitmap's left, top, right and bottom edges in its page, and adding
+/// `textureOffset` to a pixel of the drawn glyph gives the point of the bitmap at that pixel.
+/// `page` is the fragment texture index of the bitmap's page.
+private struct GlyphOverlap {
+    var textureEdges: SIMD4<Float>
+    var textureOffset: SIMD2<Float>
+    var page: UInt32
 }
 
 /// The frames whose command buffers completed since the renderer last took their buffers back.

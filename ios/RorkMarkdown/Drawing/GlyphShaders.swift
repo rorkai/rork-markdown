@@ -11,16 +11,26 @@ package enum GlyphShaders {
     /// The Metal Shading Language source of the glyph shaders.
     ///
     /// Each instance is one quad. Its frame and its texture frame are in pixels, with the origin at
-    /// the top left. A gray page holds coverage in its red channel, which the fragment function
-    /// multiplies by the quad's color. A color page holds premultiplied BGRA, which the fragment
-    /// function scales by the color's alpha. A rectangle's texture frame holds its left, top,
-    /// right and bottom edges in pixels instead, and its fragment function covers each pixel as
-    /// Core Graphics fills a rectangle. Core Graphics rounds the edges to 1/256 of a pixel,
-    /// counts the area inside them in steps of 1/256 and stores one level less. That matched it
-    /// within a level for each of the 66,049 ways that two edges on that grid cut a pixel, while
-    /// the exact area drew a pixel where two struck runs meet 3 levels away from the tiles
-    /// (macOS 27 and the iOS 27.2 simulator, 2026-12-20). All three write premultiplied color
-    /// for source-over blending.
+    /// the top left. A draw call binds up to ``pagesPerDrawCall`` atlas pages, and a quad names
+    /// the one that it samples. A gray page holds coverage in its red channel, which the fragment
+    /// function multiplies by the quad's color. A color page holds premultiplied BGRA, which the
+    /// fragment function scales by the color's alpha.
+    ///
+    /// In some fonts, Core Graphics draws the glyphs of a run into one mask that keeps the
+    /// largest coverage of each pixel, then fills the run's color through it. In those fonts, an
+    /// outline glyph's quad lists the bitmaps of earlier glyphs of its run that overlap it, and
+    /// the fragment function takes the largest coverage `m` among them. With the glyph's coverage
+    /// `b` and the color's alpha `a`, it draws the coverage `(b - m) / (1 - a * m)` where `b` is
+    /// larger than `m`, and none elsewhere. Blended over what the earlier glyphs drew, that gives
+    /// the run's color at coverage `max(b, m)` over any background, as Core Graphics draws it.
+    ///
+    /// A rectangle's texture frame holds its left, top, right and bottom edges in pixels instead,
+    /// and its fragment function covers each pixel as Core Graphics fills a rectangle. Core
+    /// Graphics rounds the edges to 1/256 of a pixel, counts the area inside them in steps of
+    /// 1/256 and stores one level less. That matched it within a level for each of the 66,049
+    /// ways that two edges on that grid cut a pixel, while the exact area drew a pixel where two
+    /// struck runs meet 3 levels away from the tiles (macOS 27 and the iOS 27.2 simulator,
+    /// 2026-12-20). All three write premultiplied color for source-over blending.
     package static let source = """
         #include <metal_stdlib>
         using namespace metal;
@@ -30,6 +40,15 @@ package enum GlyphShaders {
             float4 textureFrame;
             float4 color;
             uint isColor;
+            uint page;
+            uint firstOverlap;
+            uint overlapCount;
+        };
+
+        struct GlyphOverlap {
+            float4 textureEdges;
+            float2 textureOffset;
+            uint page;
         };
 
         struct GlyphFragment {
@@ -38,6 +57,9 @@ package enum GlyphShaders {
             float4 color;
             uint isColor [[flat]];
             float4 edges [[flat]];
+            uint page [[flat]];
+            uint firstOverlap [[flat]];
+            uint overlapCount [[flat]];
         };
 
         vertex GlyphFragment glyphVertex(
@@ -60,19 +82,35 @@ package enum GlyphShaders {
             output.color = quad.color;
             output.isColor = quad.isColor;
             output.edges = quad.textureFrame;
+            output.page = quad.page;
+            output.firstOverlap = quad.firstOverlap;
+            output.overlapCount = quad.overlapCount;
             return output;
         }
 
         fragment float4 glyphFragment(
             GlyphFragment input [[stage_in]],
-            texture2d<float> page [[texture(0)]]
+            array<texture2d<float>, 4> pages [[texture(0)]],
+            const device GlyphOverlap *overlaps [[buffer(0)]]
         ) {
             constexpr sampler pixels(coord::pixel, filter::nearest, address::clamp_to_zero);
-            float4 sample = page.sample(pixels, input.texturePoint);
+            float4 sample = pages[input.page].sample(pixels, input.texturePoint);
             if (input.isColor != 0) {
                 return sample * input.color.a;
             }
-            float coverage = sample.r * input.color.a;
+            float covered = 0;
+            for (uint index = 0; index < input.overlapCount; index++) {
+                GlyphOverlap overlap = overlaps[input.firstOverlap + index];
+                float2 point = input.position.xy + overlap.textureOffset;
+                bool isInside =
+                    all(point >= overlap.textureEdges.xy) && all(point < overlap.textureEdges.zw);
+                if (isInside) {
+                    covered = max(covered, pages[overlap.page].sample(pixels, point).r);
+                }
+            }
+            float alpha = input.color.a;
+            float added = sample.r > covered ? (sample.r - covered) / (1 - alpha * covered) : 0;
+            float coverage = added * alpha;
             return float4(input.color.rgb * coverage, coverage);
         }
 
@@ -86,6 +124,10 @@ package enum GlyphShaders {
             return float4(input.color.rgb * coverage, coverage);
         }
         """
+
+    /// The number of atlas pages that the glyph fragment function samples, at fragment texture
+    /// indexes from 0.
+    static let pagesPerDrawCall = 4
 
     /// The states that the renderer sets on the host's encoder.
     ///
