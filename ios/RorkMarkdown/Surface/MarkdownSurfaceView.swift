@@ -650,8 +650,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether a scroll to the end of the scroll view that a change picked at an offset
     /// can happen now.
     ///
-    /// It waits while the reader touches the scroll view or holds a selection in one of its
-    /// Markdown views, and it does not happen once the offset has moved.
+    /// It cannot while the reader touches the scroll view or holds a selection in one of its
+    /// Markdown views, or once the offset has moved. The layout pass that finds it so drops the
+    /// scroll instead of keeping it for later.
     private func scrollsToEnd(from offset: CGFloat) -> Bool {
         guard let scrollView else {
             return false
@@ -769,13 +770,14 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
     /// the scroll that it waits for, and the anchor moves to the top of that part. The part moves
-    /// with the text at its top if the view or the host scrolls after a change. While the scroll view
-    /// shows its end and the reader holds it there, the view scrolls neither by the distance
-    /// that the text moved nor to the end, so the part stays where it is. If the view draws with
-    /// strips and has not chosen yet to show the latest layout, the reply reports the height of
-    /// the shown layout meanwhile, so that a host resizes only once the view has chosen to show
-    /// the new layout or to wait for its strips. A view that draws only tiles never waits, so its
-    /// reply reports each new height at once.
+    /// with the text at its top if the view or the host scrolls after a change. While the reader
+    /// drags the scroll view at its end, the view scrolls neither by the distance that the text
+    /// moved nor to the end, so the part stays where it is. A selection in the scroll view keeps
+    /// the part moving with the text, because a part that stays can replace the units that the
+    /// selection needs. If the view draws with strips and has not chosen yet to show the latest
+    /// layout, the reply reports the height of the shown layout meanwhile, so that a host resizes
+    /// only once the view has chosen to show the new layout or to wait for its strips. A view
+    /// that draws only tiles never waits, so its reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -790,8 +792,10 @@ package final class MarkdownSurfaceView: UIView {
         }
         reply.anchor = shown.minY
         reply.anchorOwner = self
-        let readerHoldsEnd = scrollToEndStart().map { !scrollsToEnd(from: $0) } ?? false
-        let scrolls = keepsVisibleContentInPlace && scrollView != nil && !readerHoldsEnd
+        let readerDragsAtEnd =
+            scrollToEndStart() != nil && scrollView?.isTracking == true
+            && Self.selectingView?.scrollView !== scrollView
+        let scrolls = keepsVisibleContentInPlace && scrollView != nil && !readerDragsAtEnd
         reply.ensureLayout(in: heights, followsAnchor: onAnchorShift != nil || scrolls)
     }
 

@@ -148,7 +148,8 @@ public import CoreGraphics
     /// math and HTML by runs of 32 lines. A quote of several paragraphs is one unit. If the
     /// Markdown of a unit is longer than 2,048 UTF-16 code units, the call stops at that unit.
     /// The unit and the rest of its block keep their estimated heights and show nothing until the
-    /// layout off the main thread reaches them.
+    /// layout off the main thread reaches them. If an earlier call laid out units below that unit,
+    /// the call keeps them and lays out the units between instead.
     ///
     /// Text that you append and a theme that you set after the row shows lay out off the main
     /// thread. The call does not wait for them, and ``layoutChangeHandler`` reports the heights

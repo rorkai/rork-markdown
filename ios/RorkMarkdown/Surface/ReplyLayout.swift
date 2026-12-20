@@ -2249,11 +2249,10 @@ package final class ReplyLayout {
     /// laid-out units, more units follow them to its end.
     ///
     /// If the visible area reaches the laid-out units from above without following them, the new
-    /// units go from where it starts down to the laid-out units, which then follow them. If a unit
-    /// on the way is too long to lay out on the main actor, the new units start below it, so the
-    /// laid-out units stay. More units then follow the laid-out units to the end of the visible
-    /// area. If the new units fill the visible area before they reach the laid-out units, they
-    /// replace them instead.
+    /// units go from where it starts down to the laid-out units, which then follow them, and more
+    /// units follow those to the end of the visible area. If the new units fill the visible area
+    /// first, they replace the laid-out units. If they reach a unit too long to lay out on the main
+    /// actor first, they start below the last such unit instead, so the laid-out units stay.
     ///
     /// Otherwise the new units replace the block's units, and the part of the block above them
     /// keeps its height as an estimate, so a block that the visible area meets deep inside does
@@ -2315,16 +2314,6 @@ package final class ReplyLayout {
             let extended = layoutUnitsBelow(at: index, in: visible, anchor: anchor)
             return filled || extended
         }
-        if reachesUnits,
-            let longUnit = (startUnit..<firstUnit).last(where: {
-                plan[$0].sourceLength > Self.largestSynchronousUnit
-            })
-        {
-            startUnit = longUnit + 1
-            if startUnit == firstUnit {
-                return layoutUnitsBelow(at: index, in: visible, anchor: anchor)
-            }
-        }
         guard startUnit < plan.count else {
             return false
         }
@@ -2333,12 +2322,32 @@ package final class ReplyLayout {
         if extendsUnits, let last = entries[index].units.last {
             top = blockTop + last.offset + last.layout.advance
         }
-        let result = Self.layout(
+        var result = Self.layout(
             work(at: index, fromUnit: startUnit, toUnit: reachesUnits ? firstUnit : .max),
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit
         ) { top + $0 < visible.upperBound }
+        let resultEnd = result.firstUnit + result.units.count
+        if reachesUnits, resultEnd < firstUnit, top + Self.bottom(of: result) < visible.upperBound,
+            let longUnit = (resultEnd..<firstUnit).last(where: {
+                plan[$0].sourceLength > Self.largestSynchronousUnit
+            })
+        {
+            Self.release([result])
+            startUnit = longUnit + 1
+            guard startUnit < firstUnit else {
+                pending[key] = 0
+                return layoutUnitsBelow(at: index, in: visible, anchor: anchor)
+            }
+            top = blockTop + tops[startUnit]
+            result = Self.layout(
+                work(at: index, fromUnit: startUnit, toUnit: firstUnit),
+                width: width,
+                style: unitsStyle.style,
+                maximumUnitLength: Self.largestSynchronousUnit
+            ) { top + $0 < visible.upperBound }
+        }
         guard !result.units.isEmpty else {
             pending[key] = 0
             return false
@@ -2577,6 +2586,20 @@ package final class ReplyLayout {
         let firstTop = min(entry.top + (entry.units.first?.offset ?? 0), visible.upperBound)
         var below = max(visible.lowerBound, firstTop)..<visible.upperBound
         return layoutVisibleUnits(at: index, in: &below, anchor: anchor)
+    }
+
+    /// Returns the distance in points from the top of the first new unit to the bottom of the
+    /// last, as ``layout(_:width:style:maximumUnitLength:while:)`` measures it, or 0 if there are
+    /// none.
+    private static func bottom(of result: LaidOutBlock) -> CGFloat {
+        guard let last = result.units.last else {
+            return 0
+        }
+        var offset: CGFloat = 0
+        for (previous, unit) in zip(result.units, result.units.dropFirst()) {
+            offset += previous.layout.advance + unit.layout.leadingSpacing
+        }
+        return offset + last.layout.height
     }
 
     /// Returns the distance in points from the top of a block to the top of each of its units,
