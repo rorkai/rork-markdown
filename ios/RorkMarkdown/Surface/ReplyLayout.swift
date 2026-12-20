@@ -1078,7 +1078,7 @@ package final class ReplyLayout {
     /// Until a view has drawn the reply, the call also drops the layouts at the old width and
     /// estimates each block's height at the new one. A view that measures the reply at several
     /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the
-    /// width it shows.
+    /// width it shows. The call reports how far those heights moved the text at the anchor.
     package func setWidth(_ width: CGFloat) {
         guard width != self.width else {
             return
@@ -1106,7 +1106,6 @@ package final class ReplyLayout {
         }
         if firstResized < entries.count {
             restack(from: firstResized)
-            report(anchorLocation)
         }
         if !hasBeenDrawn {
             var dropped: [Unit] = []
@@ -1127,6 +1126,9 @@ package final class ReplyLayout {
             hasLaidOutFirstScreen = false
             leftBlocksForFirstScreen = false
             restack(from: 0)
+        }
+        if firstResized < entries.count || !hasBeenDrawn {
+            report(anchorLocation)
         }
         for index in entries.indices where !entries[index].isCustom {
             entries[index].revision += 1

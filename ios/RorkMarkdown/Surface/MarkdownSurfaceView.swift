@@ -3429,8 +3429,11 @@ private final class ReaderPlace {
 
     /// Takes the place from the scroll view if its offset moved without a notification, as it
     /// does when the app sets the bounds of the scroll view.
+    ///
+    /// Before the place has seen the scroll view, it only notes the offset, because the first
+    /// change of a reply sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
-        if scrollView.contentOffset.y != observedOffset {
+        if let observedOffset, scrollView.contentOffset.y != observedOffset {
             take(from: scrollView)
         }
         observedOffset = scrollView.contentOffset.y

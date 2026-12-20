@@ -1538,6 +1538,20 @@ func replacementMeasuredBeforeTheResizeMovesTheOffsetByTheShownHeight() throws {
 }
 
 @MainActor
+@Test("A replacement created at width 0 keeps the offset once the host measures it at its width")
+func replacementCreatedAtWidthZeroKeepsTheOffsetOnceMeasured() throws {
+    let (host, view, rows) = try notesAboveRows()
+    let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
+    let list = TestList(items: (0..<14).map { (nil, [.paragraph([.text("Note \($0)")])]) })
+    let replacement = unlaidOut(TestDocument([.list(list)]), width: 0, jobs: HeldJobs())
+    host.surface.reply = replacement
+    _ = replacement.height(forProposedWidth: host.reply.width)
+    host.resize()
+
+    #expect(abs(try rowDistance(of: row, in: host, view: view, rows: rows) - distance) < 0.5)
+}
+
+@MainActor
 @Test("A reset to an empty reply and a replacement before the host resizes keep the offset")
 func resetAndReplacementBeforeTheResizeKeepTheOffset() throws {
     let (host, view, rows) = try notesAboveRows()
@@ -1746,6 +1760,20 @@ func scrollThatSetsTheBoundsBeforeUIKitMovesTheOffsetToAShorterEndMovesThePlace(
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == end - 60)
+}
+
+@MainActor
+@Test("The first change after a view joins an empty scroll view keeps the offset at the top")
+func firstChangeAfterAViewJoinsAnEmptyScrollViewKeepsTheOffset() throws {
+    let (reply, _) = rowsAndCode(jobs: HeldJobs())
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    reply.setStyle(TextSize.standard.style)
+    host.resize()
+
+    #expect(host.end > 0)
+    #expect(host.scrollView.contentOffset.y == 0)
 }
 
 @MainActor
