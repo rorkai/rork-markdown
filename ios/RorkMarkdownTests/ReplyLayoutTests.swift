@@ -1315,6 +1315,57 @@ func fixedAreaThatGrowsUpwardPastALongUnitKeepsItsUnits() throws {
     #expect(reply.allUnits().contains { $0.layout.text.contains("Item 50") })
 }
 
+@MainActor
+@Test("A fixed visible area that reaches laid-out units from above lays out only what it shows")
+func fixedAreaThatReachesLaidOutUnitsLaysOutOnlyWhatItShows() {
+    let lines: [TestInline] = (0..<10).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let items = TestList(items: (0..<60).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
+    let reply = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: (reply.height - 130)..<reply.height)
+    let visible = (reply.height - 520)..<reply.height
+    reply.ensureLayout(in: visible)
+    let laidOut = reply.allUnits()
+
+    #expect(!laidOut.isEmpty)
+    #expect(laidOut.allSatisfy { visible.overlaps($0.top..<($0.top + $0.layout.height)) })
+}
+
+@MainActor
+@Test("A view at the end of a scroll view that nobody holds reaches its height in one resize")
+func viewAtTheEndOfAnIdleScrollViewReachesItsHeightInOneResize() throws {
+    let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let items = TestList(items: (0..<50).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
+    let top = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs()).height + 10
+    let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: top..<(top + 1))
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let size = CGSize(width: window.bounds.width, height: reply.height)
+    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: size))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    scrollView.contentSize = size
+    scrollView.contentOffset.y = size.height - window.bounds.height
+    surface.layoutIfNeeded()
+    surface.frame.size.height = surface.intrinsicContentSize.height
+    scrollView.contentSize = surface.frame.size
+    surface.layoutIfNeeded()
+    let end = scrollView.contentSize.height - window.bounds.height
+    let visible = scrollView.contentOffset.y..<(scrollView.contentOffset.y + window.bounds.height)
+
+    #expect(abs(scrollView.contentOffset.y - end) < 0.5)
+    #expect(abs(surface.intrinsicContentSize.height - surface.frame.height) < 0.5)
+    #expect(!reply.needsLayout(in: visible))
+}
+
 /// Lays out a reply as a view does when it scrolls up from a laid-out unit, and returns the
 /// distance from the anchor to that unit afterward.
 @MainActor

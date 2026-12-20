@@ -588,10 +588,7 @@ package final class MarkdownSurfaceView: UIView {
                 scrollView.contentOffset.y = contentOffset(showing: scroll.target, in: scrollView)
             }
         case .toEnd(let offset):
-            if let scrollView, !scrollView.isTracking,
-                Self.selectingView?.scrollView !== scrollView,
-                abs(scrollView.contentOffset.y - offset) < 1
-            {
+            if let scrollView, scrollsToEnd(from: offset) {
                 let insets = scrollView.adjustedContentInset
                 scrollView.contentOffset.y = max(
                     -insets.top,
@@ -648,6 +645,19 @@ package final class MarkdownSurfaceView: UIView {
             return start
         }
         return showsEndOfScrollView ? offset : nil
+    }
+
+    /// Returns whether a scroll to the end of the scroll view that a change picked at an offset
+    /// can happen now.
+    ///
+    /// It waits while the reader touches the scroll view or holds a selection in one of its
+    /// Markdown views, and it does not happen once the offset has moved.
+    private func scrollsToEnd(from offset: CGFloat) -> Bool {
+        guard let scrollView else {
+            return false
+        }
+        return !scrollView.isTracking && Self.selectingView?.scrollView !== scrollView
+            && abs(scrollView.contentOffset.y - offset) < 1
     }
 
     /// Whether the enclosing scroll view shows the end of its content.
@@ -759,12 +769,13 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
     /// the scroll that it waits for, and the anchor moves to the top of that part. The part moves
-    /// with the text at its top only if a change makes the view scroll by the distance that the
-    /// text moved. If a change makes it scroll to the end of the scroll view instead, the part
-    /// stays where it is. If the view draws with strips and has not chosen yet to show the latest
-    /// layout, the reply reports the height of the shown layout meanwhile, so that a host resizes
-    /// only once the view has chosen to show the new layout or to wait for its strips. A view
-    /// that draws only tiles never waits, so its reply reports each new height at once.
+    /// with the text at its top if the view or the host scrolls after a change. While the scroll view
+    /// shows its end and the reader holds it there, the view scrolls neither by the distance
+    /// that the text moved nor to the end, so the part stays where it is. If the view draws with
+    /// strips and has not chosen yet to show the latest layout, the reply reports the height of
+    /// the shown layout meanwhile, so that a host resizes only once the view has chosen to show
+    /// the new layout or to wait for its strips. A view that draws only tiles never waits, so its
+    /// reply reports each new height at once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -779,9 +790,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         reply.anchor = shown.minY
         reply.anchorOwner = self
-        let scrollsByShift =
-            keepsVisibleContentInPlace && scrollView != nil && scrollToEndStart() == nil
-        reply.ensureLayout(in: heights, followsAnchor: onAnchorShift != nil || scrollsByShift)
+        let readerHoldsEnd = scrollToEndStart().map { !scrollsToEnd(from: $0) } ?? false
+        let scrolls = keepsVisibleContentInPlace && scrollView != nil && !readerHoldsEnd
+        reply.ensureLayout(in: heights, followsAnchor: onAnchorShift != nil || scrolls)
     }
 
     /// Why a view stops waiting for the strips of the reply's latest layout.
@@ -1064,10 +1075,7 @@ package final class MarkdownSurfaceView: UIView {
     ///   - reply: The reply that the view shows.
     /// - Returns: The distance in points, which is negative if the content shrinks.
     private func endScrollDistance(from offset: CGFloat, of reply: ReplyLayout) -> CGFloat {
-        guard let scrollView, !scrollView.isTracking,
-            Self.selectingView?.scrollView !== scrollView,
-            abs(scrollView.contentOffset.y - offset) < 1
-        else {
+        guard let scrollView, scrollsToEnd(from: offset) else {
             return 0
         }
         let growth = reply.height - (presentation?.height ?? reply.height)
