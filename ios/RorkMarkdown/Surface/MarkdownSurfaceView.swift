@@ -584,10 +584,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         case .by(let scroll, let distance):
             if let scrollView {
-                if scrollView.isTracking || scrollView.isDecelerating {
-                    scroll.target = scrollView.contentOffset.y
-                }
-                scroll.target += distance
+                scroll.target = target(of: scroll, by: distance, in: scrollView)
                 scrollView.contentOffset.y = scroll.target
             }
         case .toEnd(let offset):
@@ -602,6 +599,23 @@ package final class MarkdownSurfaceView: UIView {
                 )
             }
         }
+    }
+
+    /// Returns the content offset that a scroll by the distance that this view's changes moved
+    /// the visible text goes to.
+    ///
+    /// The scroll starts at the shared target, or where the reader holds the scroll view while
+    /// they drag it or it decelerates. It stops at the top of the scroll view, so text that moved
+    /// up by more than the content above it moves up with the content.
+    private func target(
+        of scroll: SharedScroll,
+        by distance: CGFloat,
+        in scrollView: UIScrollView
+    ) -> CGFloat {
+        let start =
+            scrollView.isTracking || scrollView.isDecelerating
+            ? scrollView.contentOffset.y : scroll.target
+        return max(-scrollView.adjustedContentInset.top, start + distance)
     }
 
     /// Whether the enclosing scroll view shows the end of its content.
@@ -996,8 +1010,13 @@ package final class MarkdownSurfaceView: UIView {
         switch pendingScroll {
         case .toEnd(let offset):
             visible.origin.y += endScrollDistance(from: offset, of: reply)
-        case .by(_, let distance):
-            visible.origin.y += distance
+        case .by(let scroll, let distance):
+            if let scrollView {
+                visible.origin.y +=
+                    target(of: scroll, by: distance, in: scrollView) - scrollView.contentOffset.y
+            } else {
+                visible.origin.y += distance
+            }
         case .none where onAnchorShift != nil:
             visible.origin.y += anchorShiftDuringWait
         case .none:

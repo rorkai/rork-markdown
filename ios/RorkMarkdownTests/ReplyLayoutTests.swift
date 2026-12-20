@@ -1003,10 +1003,14 @@ func anchorStaysOnTheTextUntilTheHostResizes() async throws {
     let reply = unlaidOut(TestDocument([.list(items)]), jobs: jobs)
     reply.synchronousBudget = .zero
     reply.ensureLayout(in: (reply.height - 1_400)..<(reply.height - 1_399))
-    while let first = reply.firstUnit, !first.layout.text.hasSuffix("Item 51") {
+    for _ in items.items.indices {
+        guard let first = reply.firstUnit, !first.layout.text.hasSuffix("Item 51") else {
+            break
+        }
         ensureLayoutAsAView(reply, in: (first.top - 1)..<first.top)
     }
     let item = try #require(reply.firstUnit)
+    try #require(item.layout.text.hasSuffix("Item 51"))
     let window = try makeWindow()
     let scrollView = UIScrollView(frame: window.bounds)
     scrollView.contentInsetAdjustmentBehavior = .never
@@ -1034,6 +1038,47 @@ func anchorStaysOnTheTextUntilTheHostResizes() async throws {
     let after = try #require(reply.allUnits().first { $0.id == item.id })
 
     #expect(abs(after.top - scrollView.contentOffset.y - 1) < 0.5)
+}
+
+@MainActor
+@Test("A scroll that keeps text in view in place stops at the top of the scroll view")
+func scrollThatKeepsTextInPlaceStopsAtTheTop() throws {
+    let items = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Item \($0)")])]) })
+    let document = TestDocument([
+        .paragraph([.text(String(repeating: "i", count: 1_000))]), .list(items),
+    ])
+    let reply = unlaidOut(document, jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    for _ in items.items.indices {
+        guard let first = reply.firstUnit, !first.layout.text.hasSuffix("Item 0") else {
+            break
+        }
+        ensureLayoutAsAView(reply, in: (first.top - 1)..<first.top)
+    }
+    let item = try #require(reply.firstUnit)
+    try #require(item.layout.text.hasSuffix("Item 0"))
+    let window = try makeWindow()
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.contentInsetAdjustmentBehavior = .never
+    window.addSubview(scrollView)
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
+    surface.keepsVisibleContentInPlace = true
+    surface.drawsTextWithMetal = false
+    surface.reply = reply
+    scrollView.addSubview(surface)
+    func resize() {
+        surface.frame.size.height = surface.intrinsicContentSize.height
+        scrollView.contentSize = surface.frame.size
+        surface.layoutIfNeeded()
+    }
+    try #require(item.top < 100 + window.bounds.height)
+    scrollView.contentOffset.y = 100
+    resize()
+    resize()
+
+    #expect(scrollView.contentOffset.y == 0)
 }
 
 @MainActor
