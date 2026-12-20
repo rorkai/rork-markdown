@@ -529,7 +529,13 @@ On the web, the browser would copy the characters of the MathML, so Firefox past
 
 ## Accessibility
 
-On iOS, each formula is an accessibility element of its own, in reading order, and a paragraph that holds inline formulas splits into elements for its runs of text and its formulas. A formula's element always takes its label from the math crate's spoken form, in the words that TalkBack uses, and sets `accessibilityLanguage` to `en`, because those words are English. Localizing the spoken form is later work. Of the 4,255 replies with math in the [measurement of 2026-12-20](#how-the-replies-were-measured), 67 are in another language, and 66 of those are WildChat's, 61% of its 108 replies with math. Russian has 31 of them, Indonesian 9 and Spanish 5. The element returns no `AXMathExpression` until a check shows that VoiceOver uses one, because the check below found that VoiceOver ignores it.
+On iOS, each formula is an accessibility element of its own, in reading order, and a paragraph that holds inline formulas splits into elements for its runs of text and its formulas. A formula's element always takes its label from the math crate's spoken form, which `FormulaAccessibility.label(in:)` turns into words. The element returns no `AXMathExpression` until a check shows that VoiceOver uses one, because the check below found that VoiceOver ignores it.
+
+The words are in the language of the reply, not of the device, because VoiceOver reads the sentence around a formula in the reply's language. `FormulaAccessibility.Language(of:)` takes it from the text of the paragraph that holds the formula, leaving out the content of its inline formulas, so TeX does not count as English. A display formula takes the paragraph before it, or the one after it when it opens the reply. The element sets `accessibilityLanguage` to the language of its words, so VoiceOver speaks them with a voice for that language. The Swift package has words for English and Russian. A paragraph in any other language, or in one that the NaturalLanguage framework cannot tell, gives English.
+
+English reads each token in MathSpeak's words, as Speech Rule Engine 4.1.6 speaks them, such as "start fraction a over b end fraction". Russian takes its words from the Russian rules of [MathCAT](https://github.com/NSoiffer/MathCAT) 0.7.7, such as "дробь числитель а знаменатель бэ конец дроби". A Russian accent follows its base, as in "икс крышка", and "количество" comes first when the base holds more than one token. A Russian root with an index reads "корень степени 3 из икс", and a root without one reads "квадратный корень из икс". Russian ends every script with "конец индекса". A superscript right after a subscript can belong to the same base or sit inside the subscript, and only a later `Baseline` tells which, so the end does not name the script. Each character takes its name from a table of both languages, which holds every character that `symbols.txt` names. A styled letter such as `𝐯` or `ℝ` joins the words for its style to the name of its plain letter, as in "double struck upper R".
+
+Other languages wait until an app turns math on. Of the 4,255 replies with math in the [measurement of 2026-12-20](#how-the-replies-were-measured), 67 are in a language other than English, and 66 of those are WildChat's, 61% of its 108 replies with math. Russian has 31 of them, Indonesian 9, Spanish 5, French and German 4 each, Chinese and Persian 3 each, Italian 2, and other languages 6. MathCAT 0.7.7 has rules for the languages of 60 of the 67, and Speech Rule Engine 4.1.6 has MathSpeak for Spanish, French, German and Italian (2026-12-20).
 
 The Swift package can still build an `AXMathExpression`, which the Accessibility framework offers from iOS 18.2 on (iPhoneOS 27.3 SDK, read 2026-12-15). Its classes follow MathML, so most of the math list maps onto them directly.
 
@@ -562,7 +568,7 @@ The rest of the check ran on the same phone with elements that carry only the la
 
 A formula that streams while VoiceOver focuses it posts no announcement, because an announcement interrupts other speech and a formula stays open for seconds. It keeps its first label until focus comes back to it. The check did not try the `updatesFrequently` trait. Braille was not checked, and it does not hold up Step 4.
 
-On Android, TalkBack reads a content description that the platform assembles from the math crate's spoken form. The crate emits it as tokens, such as the start of a fraction, "over" and a superscript, and the Android library turns them into words from its string resources, so another language needs no change to the core. English comes first.
+On Android, TalkBack reads a content description that the platform assembles from the math crate's spoken form. The crate emits it as tokens, such as the start of a fraction, "over" and a superscript, and the Android library turns them into words from its string resources, so another language needs no change to the core. It takes the same words and the same language rule as iOS, and it waits until an app turns math on in Android.
 
 The tokens follow MathSpeak as [Speech Rule Engine](https://github.com/Speech-Rule-Engine/speech-rule-engine) 4.1.6 speaks it (run 2026-12-18). A matrix, an array and cases read cell by cell, so the value and the condition of a case stay apart, unless every row of the cases holds one cell. Speech Rule Engine reads the cells of `aligned` too, but the spoken form reads each of its lines whole, because its `&` only lines up the relations.
 
@@ -662,7 +668,7 @@ The geometry tests cover these cases.
 - Content made only of rules.
 - Pieces in scrolled views.
 
-The accessibility tests compare each formula's label with its expected spoken form, and the copy tests compare the text of selections across formulas and across documents in a host. The demo app gains a `math` scenario that streams a reply with formulas in quotes, lists and tables, and with prices and shell variables in its prose. The benchmark gains a `stream-math` scenario.
+The accessibility tests compare each formula's label with its expected words in English and Russian, and the copy tests compare the text of selections across formulas and across documents in a host. The demo app gains a `math` scenario that streams a reply with formulas in quotes, lists and tables, and with prices and shell variables in its prose. The benchmark gains a `stream-math` scenario.
 
 ## Steps
 
