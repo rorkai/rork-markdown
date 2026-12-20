@@ -264,18 +264,19 @@ package final class BlockLayout: UnitLayout {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         if let preparedLines {
             for drawing in preparedLines {
-                ink.add(drawing)
+                Self.add(drawing, to: &ink)
             }
         } else {
             let hasStruckOrUnderlinedText = hasStruckText || hasUnderlinedText
             forEachCoreTextLine(lines: lineFragments.indices) { line, origin, string in
-                ink.add(
+                Self.add(
                     LineDrawing(
                         runs: Self.glyphRuns(of: line, at: origin),
                         backgrounds: Self.backgrounds(of: line, at: origin, in: string),
                         decorations: hasStruckOrUnderlinedText
                             ? TextDecorations(line: line, origin: origin, string: string) : nil
-                    )
+                    ),
+                    to: &ink
                 )
             }
         }
@@ -285,56 +286,17 @@ package final class BlockLayout: UnitLayout {
         for box in taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
         }
-        return ink.extent.map {
-            ($0.lowerBound - 2).rounded(.down)...($0.upperBound + 2).rounded(.up)
-        }
+        return ink.drawnExtent
     }
 
-    /// Gathers the horizontal extent of what a block draws, and looks up the ink bounds of each
-    /// glyph of a font once.
-    private struct HorizontalInk {
-        private var minX = CGFloat.infinity
-        private var maxX = -CGFloat.infinity
-        private let glyphInkBounds: GlyphInkBounds
-        private var inkBounds: [UIFont: [CGGlyph: CGRect]] = [:]
-
-        init(glyphInkBounds: GlyphInkBounds) {
-            self.glyphInkBounds = glyphInkBounds
+    /// Adds the glyphs, backgrounds and decorations of a line to an extent of ink.
+    private static func add(_ drawing: LineDrawing, to ink: inout HorizontalInk) {
+        ink.add(drawing.runs)
+        for background in drawing.backgrounds {
+            ink.add(background.frame.minX...background.frame.maxX)
         }
-
-        var extent: ClosedRange<CGFloat>? {
-            minX <= maxX ? minX...maxX : nil
-        }
-
-        mutating func add(_ range: ClosedRange<CGFloat>) {
-            minX = min(minX, range.lowerBound)
-            maxX = max(maxX, range.upperBound)
-        }
-
-        mutating func add(_ drawing: LineDrawing) {
-            for run in drawing.runs {
-                var bounds = inkBounds.removeValue(forKey: run.font) ?? [:]
-                for (glyph, position) in zip(run.glyphs, run.positions) {
-                    let glyphBounds: CGRect
-                    if let known = bounds[glyph] {
-                        glyphBounds = known
-                    } else {
-                        glyphBounds = glyphInkBounds.bounds(of: glyph, in: run.font)
-                        bounds[glyph] = glyphBounds
-                    }
-                    if !glyphBounds.isNull {
-                        minX = min(minX, position.x + glyphBounds.minX)
-                        maxX = max(maxX, position.x + glyphBounds.maxX)
-                    }
-                }
-                inkBounds[run.font] = bounds
-            }
-            for background in drawing.backgrounds {
-                add(background.frame.minX...background.frame.maxX)
-            }
-            if let decorations = drawing.decorations?.horizontalExtent {
-                add(decorations)
-            }
+        if let decorations = drawing.decorations?.horizontalExtent {
+            ink.add(decorations)
         }
     }
 
@@ -418,27 +380,6 @@ package final class BlockLayout: UnitLayout {
         placeDecorations(text)
         links = findLinks(in: string)
         retainedBytes = links.reduce(6_200 + 49 * textLength) { $0 + $1.destination.utf8.count }
-    }
-
-    /// Splits the lines into runs that each span at most a given height, so that a tall block can
-    /// draw in tiles.
-    ///
-    /// A line taller than the height gets a run of its own.
-    ///
-    /// - Parameter maximumHeight: The largest height in points of a run.
-    /// - Returns: Ranges of indices in ``lines`` that cover every line in order.
-    package func lineRuns(upTo maximumHeight: CGFloat) -> [Range<Int>] {
-        var runs: [Range<Int>] = []
-        var start = 0
-        for index in lines.indices.dropFirst()
-        where bottom(ofLines: start..<index + 1) - top(ofLines: start..<index + 1) > maximumHeight {
-            runs.append(start..<index)
-            start = index
-        }
-        if start < lines.count {
-            runs.append(start..<lines.count)
-        }
-        return runs
     }
 
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
@@ -591,20 +532,6 @@ package final class BlockLayout: UnitLayout {
             return true
         }
         return rects
-    }
-
-    /// Returns the character of ``text`` that holds a UTF-16 offset.
-    ///
-    /// A character is a grapheme cluster as Swift counts it. An emoji with a skin tone, or a
-    /// letter with a combining accent or a zero-width non-joiner, is one character.
-    ///
-    /// - Parameter offset: A UTF-16 offset smaller than ``textLength``.
-    /// - Returns: The character's range in UTF-16 code units.
-    package func characterRange(containing offset: Int) -> Range<Int> {
-        let index = String.Index(utf16Offset: offset, in: text)
-        let end = text.index(after: index)
-        let start = text.index(before: end)
-        return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
     }
 
     /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.

@@ -1,0 +1,611 @@
+import Foundation
+import RorkMarkdown
+import Testing
+import UIKit
+
+/// A block that ``BlockLayout`` and ``CoreBlockLayout`` break and stack into the same lines.
+struct MatchedBlock {
+    let name: String
+    let textKit: BlockLayout
+    let core: CoreBlockLayout
+}
+
+/// Returns the blocks of samples whose lines both layouts break and stack alike, and whose text
+/// the core draws all of.
+///
+/// - Returns: The matched blocks, and how many blocks the core left to TextKit, drew only in part
+///   or laid out in other lines.
+func matchedBlocks(
+    _ samples: [LayoutSample],
+    style: LayoutStyle,
+    fonts: CoreFontState
+) throws -> (matched: [MatchedBlock], unmatched: Int) {
+    var matched: [MatchedBlock] = []
+    var unmatched = 0
+    for sample in samples {
+        let source = SourceSpan(sample.document.source)
+        for (index, block) in sample.document.blocks.enumerated() {
+            let textKit = BlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width
+            )
+            guard
+                let core = try CoreBlockLayout(
+                    block: block,
+                    source: source,
+                    style: style,
+                    width: LayoutSample.width,
+                    fonts: fonts
+                ),
+                !core.hasUndrawnDecorations,
+                linesMatch(core, textKit)
+            else {
+                unmatched += 1
+                continue
+            }
+            matched.append(
+                MatchedBlock(name: "\(sample.name) block \(index)", textKit: textKit, core: core)
+            )
+        }
+    }
+    return (matched, unmatched)
+}
+
+private func linesMatch(_ core: CoreBlockLayout, _ textKit: BlockLayout) -> Bool {
+    guard core.lines.count == textKit.lines.count, abs(core.height - textKit.height) <= 0.01
+    else {
+        return false
+    }
+    return zip(core.lines, textKit.lines).allSatisfy { line, textKitLine in
+        abs(line.bounds.minY - textKitLine.bounds.minY) <= 0.01
+            && abs(line.bounds.maxY - textKitLine.bounds.maxY) <= 0.01
+            && abs(line.baseline - textKitLine.baseline) <= 0.01
+            && core.textRange(onLinesIn: line.baseline..<(line.baseline + 0.01))
+                == textKit.textRange(onLinesIn: line.baseline..<(line.baseline + 0.01))
+    }
+}
+
+/// Returns whether the core shapes some glyphs of a block at other positions than Core Text,
+/// so that its drawing and its geometry differ from TextKit 2's by more than the comparisons
+/// allow.
+///
+/// The core places some marks and conjuncts of Devanagari elsewhere, which issue #94 records.
+/// Core Text kerns a comma before a space in a right-to-left run of the bold system font and the
+/// core does not, so the text after the comma in the Hebrew heading lies 0.68 points further left
+/// (iOS 27.2 simulator, 2026-12-20).
+func shapesElsewhere(_ block: MatchedBlock) -> Bool {
+    block.name.hasPrefix("devanagari") || block.name.hasPrefix("hebrew heading")
+}
+
+/// The core's drawing of each block whose lines match TextKit 2's matches TextKit 2's drawing.
+///
+/// The comparison runs at the standard text size only. At sizes that fall between those of the
+/// system font's `trak` table, such as 25 and 53 points, the core tracks each glyph half a font
+/// unit wider than Core Text, so the glyphs move apart by up to 0.01 points each (iOS 27.2
+/// simulator, 2026-12-20).
+///
+/// It also runs at 2x only. In the bold Arabic heading, the core puts glyphs up to 0.004 points
+/// from where Core Text puts them, which moves some of them to other subpixel positions at 3x
+/// (iOS 27.2 simulator, 2026-12-20).
+/// Returns how many pixels of the core's drawing of a block differ by more than 2 levels in a
+/// channel from TextKit 2's drawing.
+private func pixelsDifferingFromTextKit(_ block: MatchedBlock, size: TextSize) -> Int {
+    let core = block.core
+    let expected = InkCanvas(block.textKit, traits: size.traits)
+    let drawn = InkCanvas(width: core.width, height: core.height) { context in
+        core.draw(lines: core.lines.indices, in: context, for: size.traits)
+    }
+    return stride(from: 0, to: drawn.pixels.count, by: 4).count { start in
+        (start..<start + 4).contains {
+            abs(Int(drawn.pixels[$0]) - Int(expected.pixels[$0])) > 2
+        }
+    }
+}
+
+@Test("The core draws each block whose lines match TextKit 2's as TextKit 2 draws it")
+func coreDrawsBlocksLikeTextKit() throws {
+    let size = TextSize.standard
+    let (matched, _) = try matchedBlocks(
+        LayoutSamples.all() + drawingSamples,
+        style: size.style,
+        fonts: CoreFontState()
+    )
+    var checked = 0
+    var backgrounds = 0
+    var rules = 0
+    for block in matched where !shapesElsewhere(block) {
+        let core = block.core
+        let rectangles = core.rectangles(lines: core.lines.indices, scale: InkCanvas.scale)
+        backgrounds += rectangles.count { $0.kind == .background }
+        rules += rectangles.count { $0.kind == .rule }
+        let different = pixelsDifferingFromTextKit(block, size: size)
+        #expect(different == 0, "\(block.name): \(different) pixels differ")
+        checked += 1
+    }
+    #expect(checked > 60)
+    #expect(backgrounds > 0)
+    #expect(rules > 0)
+}
+
+@Test(
+    "The core keeps each line's ink between the top and the bottom it gives for the line and inside its drawing bounds, and draws a block line by line as it draws it whole",
+    arguments: TextSize.allCases
+)
+func coreLinesHoldTheirInk(size: TextSize) throws {
+    let fonts = try CoreFontState()
+    let pixel = 1 / InkCanvas.scale
+    var inkAboveBox = 0
+    var outside: [String] = []
+    for sample in try LayoutSamples.all() + drawingSamples {
+        let source = SourceSpan(sample.document.source)
+        for (blockIndex, block) in sample.document.blocks.enumerated() {
+            guard
+                let layout = try CoreBlockLayout(
+                    block: block,
+                    source: source,
+                    style: size.style,
+                    width: LayoutSample.width,
+                    fonts: fonts
+                )
+            else {
+                continue
+            }
+            let name = "\(sample.name) block \(blockIndex)"
+            if size == .standard {
+                let whole = InkCanvas(width: layout.width, height: layout.height) { context in
+                    layout.draw(lines: layout.lines.indices, in: context, for: size.traits)
+                }
+                let lineByLine = InkCanvas(width: layout.width, height: layout.height) {
+                    context in
+                    for index in layout.lines.indices {
+                        layout.draw(lines: index..<(index + 1), in: context, for: size.traits)
+                    }
+                }
+                #expect(whole.differingPixels(from: lineByLine) == 0, "\(name)")
+            }
+            for index in layout.lines.indices {
+                let lines = index..<(index + 1)
+                let top = layout.top(ofLines: lines)
+                let bottom = layout.bottom(ofLines: lines)
+                let canvas = InkCanvas(width: layout.width, height: bottom - top) { context in
+                    context.translateBy(x: 0, y: -top)
+                    layout.draw(lines: lines, in: context, for: size.traits)
+                }
+                guard let ink = canvas.inkBounds?.offsetBy(dx: 0, dy: top) else {
+                    continue
+                }
+                if ink.minY < layout.lines[index].bounds.minY {
+                    inkAboveBox += 1
+                }
+                if !layout.drawingBounds.insetBy(dx: -pixel, dy: -pixel).contains(ink) {
+                    outside.append("\(name) line \(index) draws \(ink) outside the drawing bounds")
+                }
+                if ink.minY < top - pixel || ink.maxY > bottom + pixel {
+                    outside.append(
+                        "\(name) line \(index) has ink from \(ink.minY) to \(ink.maxY) between "
+                            + "\(top) and \(bottom)"
+                    )
+                }
+            }
+        }
+    }
+    #expect(outside.isEmpty, "\(outside)")
+    #expect(inkAboveBox > 0)
+}
+
+/// Returns the core's layout of the first block of a document at the width of the samples.
+private func coreLayout(
+    of document: TestDocument,
+    style: LayoutStyle = TextSize.standard.style,
+    fonts: CoreFontState
+) throws -> CoreBlockLayout {
+    let block = try #require(document.blocks.first)
+    return try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: style,
+            width: LayoutSample.width,
+            fonts: fonts
+        )
+    )
+}
+
+@Test("The core counts strikethroughs and task boxes as decorations that it does not draw")
+func coreFlagsUndrawnDecorations() throws {
+    let fonts = try CoreFontState()
+    func flags(_ document: TestDocument) throws -> Bool {
+        try coreLayout(of: document, fonts: fonts).hasUndrawnDecorations
+    }
+    #expect(try flags(TestDocument([.paragraph([.text("a "), .strikethrough([.text("b")])])])))
+    #expect(
+        try flags(
+            TestDocument([
+                .list(TestList(items: [(true, [.paragraph([.text("Pack the map")])])]))
+            ])
+        )
+    )
+    #expect(
+        try !flags(
+            TestDocument([
+                .paragraph([
+                    .text("a "), .code("b"), .strong([.text("c")]),
+                    .link("https://example.com", [.text("d")]),
+                ])
+            ])
+        )
+    )
+}
+
+@Test("A block with an outline glyph from a font with color glyphs does not draw from runs")
+func coreKeepsColorFontOutlinesOffRuns() throws {
+    let fonts = try CoreFontState()
+    func drawsFromRuns(_ text: String) throws -> Bool {
+        try coreLayout(of: TestDocument([.paragraph([.text(text)])]), fonts: fonts)
+            .isDrawableFromRuns
+    }
+    #expect(try !drawsFromRuns("Flag \u{1F1E6}"))
+    #expect(try drawsFromRuns("Flag \u{1F1E6}\u{1F1E8}"))
+    #expect(try drawsFromRuns("Flag"))
+}
+
+@Test("The core sizes the background of code by the fonts that draw it, as TextKit 2 does")
+func coreSizesFallbackBackgroundsLikeTextKit() throws {
+    let size = TextSize.standard
+    let fonts = try CoreFontState()
+    let fallbacks = ["\u{0F42}", "\u{D55C}", "\u{1200}", "\u{10380}"].flatMap { code in
+        [
+            LayoutSample(name: "code \(code)", document: TestDocument([.paragraph([.code(code)])])),
+            LayoutSample(
+                name: "heading code \(code)",
+                document: TestDocument([.heading(1, [.code(code)])])
+            ),
+        ]
+    }
+    var tall = size.style
+    tall.codeSpan.font = UIFont(name: "Zapfino", size: 24)
+    let emoji = [
+        LayoutSample(
+            name: "emoji in tall code",
+            document: TestDocument([.paragraph([.text("a "), .code("\u{2764}\u{FE0F}")])])
+        )
+    ]
+    let (fallbackBlocks, fallbacksUnmatched) = try matchedBlocks(
+        fallbacks,
+        style: size.style,
+        fonts: fonts
+    )
+    let (emojiBlocks, emojiUnmatched) = try matchedBlocks(emoji, style: tall, fonts: fonts)
+    #expect(fallbacksUnmatched == 0 && emojiUnmatched == 0)
+    for block in fallbackBlocks + emojiBlocks {
+        let different = pixelsDifferingFromTextKit(block, size: size)
+        #expect(different == 0, "\(block.name): \(different) pixels differ")
+        let core = block.core
+        for index in core.lines.indices {
+            let lines = index..<(index + 1)
+            for rectangle in core.rectangles(lines: lines, scale: InkCanvas.scale)
+            where rectangle.kind == .background {
+                #expect(rectangle.frame.minY >= core.top(ofLines: lines))
+                #expect(rectangle.frame.maxY <= core.bottom(ofLines: lines))
+            }
+        }
+    }
+}
+
+@Test("Whitespace at the end of a code line widens the content and the selection as in TextKit 2")
+func coreCodeContentHoldsTrailingWhitespace() throws {
+    let style = TextSize.standard.style
+    let fonts = try CoreFontState()
+    for (space, count) in [("\u{20}", 60), ("\u{1680}", 60), ("\u{3000}", 60), ("\u{20}", 12_000)] {
+        let document = TestDocument([
+            .code(info: "", lines: ["x" + String(repeating: space, count: count)])
+        ])
+        let block = try #require(document.blocks.first)
+        let source = SourceSpan(document.source)
+        let textKit = BlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: LayoutSample.width
+        )
+        let core = try coreLayout(of: document, fonts: fonts)
+        #expect(core.contentWidth == textKit.contentWidth, "\(count) \(space.unicodeScalars)")
+        let all = 0..<core.textLength
+        let coreEnd = core.selectionRects(in: all).map(\.rect.maxX).max() ?? 0
+        let textKitEnd = textKit.selectionRects(in: all).map(\.rect.maxX).max() ?? 0
+        #expect(abs(coreEnd - textKitEnd) < 0.5, "\(count) \(space.unicodeScalars)")
+    }
+}
+
+@Test(
+    "A quote rule draws its end in the tile of its last line when that line's box reaches below the next line's top",
+    arguments: [TextSize.standard.style.body.font.pointSize, 48]
+)
+func coreQuoteRuleEndsInItsTile(pointSize: CGFloat) throws {
+    var style = TextSize.standard.style
+    style.body.font = .systemFont(ofSize: pointSize)
+    let layout = try coreLayout(
+        of: TestDocument([.quote([.paragraph([.text("a")]), .paragraph([.text("\u{2028}")])])]),
+        style: style,
+        fonts: CoreFontState()
+    )
+    let whole = InkCanvas(width: layout.width, height: layout.height) { context in
+        layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+    }
+    let lineByLine = InkCanvas(width: layout.width, height: layout.height) { context in
+        for index in layout.lines.indices {
+            layout.draw(lines: index..<(index + 1), in: context, for: .standard)
+        }
+    }
+    #expect(whole.differingPixels(from: lineByLine) == 0)
+    for index in layout.lines.indices {
+        let lines = index..<(index + 1)
+        let top = layout.top(ofLines: lines)
+        let bottom = layout.bottom(ofLines: lines)
+        let canvas = InkCanvas(width: layout.width, height: bottom - top) { context in
+            context.translateBy(x: 0, y: -top)
+            layout.draw(lines: lines, in: context, for: .standard)
+        }
+        if let ink = canvas.inkBounds?.offsetBy(dx: 0, dy: top) {
+            #expect(ink.maxY <= bottom + 1 / InkCanvas.scale)
+        }
+    }
+}
+
+@Test("A caret lies on the line that holds its offset when tall marks reach above a blank line")
+func coreCaretStaysOnItsLine() throws {
+    let marked = "A" + String(repeating: "\u{0301}", count: 10)
+    let layout = try coreLayout(
+        of: TestDocument([.paragraph([.text("a\u{2028}\u{2028}" + marked)])]),
+        fonts: CoreFontState()
+    )
+    try #require(layout.lines.count == 3)
+    #expect(layout.caretRect(at: 3).minY == layout.lines[2].bounds.minY)
+    #expect(layout.caretRect(at: 2).minY == layout.lines[1].bounds.minY)
+}
+
+@Test(
+    "A hit test on the first line finds its start after a lone line separator",
+    arguments: [TextSize.standard.style.body.font.pointSize, 48]
+)
+func coreHitTestStaysOnItsLine(pointSize: CGFloat) throws {
+    var style = TextSize.standard.style
+    style.body.font = .systemFont(ofSize: pointSize)
+    let layout = try coreLayout(
+        of: TestDocument([.paragraph([.text("\u{2028}")])]),
+        style: style,
+        fonts: CoreFontState()
+    )
+    #expect(layout.offset(closestTo: .zero) == 0)
+}
+
+@Test("A selection of text in both directions starts with the rectangle that holds its start")
+func coreSelectionEndsHoldItsEnds() throws {
+    let layout = try coreLayout(
+        of: TestDocument([.paragraph([.text("\u{05D0}\u{05D1} 12 \u{05D2}\u{05D3}")])]),
+        fonts: CoreFontState()
+    )
+    let rects = layout.selectionRects(in: 0..<layout.textLength).map(\.rect)
+    let banded = layout.selectionRects(in: 0..<layout.textLength, onLinesIn: 0..<layout.height)
+    try #require(rects.count > 1)
+    #expect(rects.first?.maxX == rects.map(\.maxX).max())
+    #expect(rects.last?.minX == rects.map(\.minX).min())
+    #expect(banded.map(\.rect) == rects)
+}
+
+/// A known cause of differences between the geometry of ``CoreBlockLayout`` and of
+/// ``BlockLayout`` in a block whose lines match, which the comparison accepts until a change
+/// removes it.
+///
+/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20.
+private enum KnownGeometryDifference: String, CaseIterable {
+    /// TextKit 2 puts the edge between two glyphs that kern where it would lie without the
+    /// kerning in some lines, and the core puts it where the kerning moved the second glyph. The
+    /// core's edge then lies up to 1.15 points left of TextKit 2's, as between T and e beside an
+    /// emoji in a 28-point heading.
+    case kerning
+
+    /// The core runs a selection that ends after U+2028, U+0085 or U+000C at the end of a line on
+    /// to the width, as it runs one that ends after a line feed. TextKit 2 stops such a selection
+    /// at the character.
+    case lineSeparator
+
+    /// The farthest in points that kerning moves an edge.
+    static let kerningReach: CGFloat = 1.25
+}
+
+/// How a part of the core's geometry compares with TextKit 2's.
+private enum Comparison: Equatable {
+    case match
+    case known(KnownGeometryDifference)
+    case unexplained
+}
+
+/// The stretches that rectangles cover on each line, keyed by the line's top in hundredths of a
+/// point, with stretches that touch merged.
+private func coverage(_ rects: [CGRect]) -> [Int: [ClosedRange<CGFloat>]] {
+    var lines: [Int: [ClosedRange<CGFloat>]] = [:]
+    for rect in rects where rect.width > 0 {
+        lines[Int((rect.minY * 100).rounded()), default: []].append(rect.minX...rect.maxX)
+    }
+    return lines.mapValues { stretches in
+        var merged: [ClosedRange<CGFloat>] = []
+        for stretch in stretches.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = merged.last, stretch.lowerBound <= last.upperBound + 0.5 {
+                merged[merged.count - 1] =
+                    last.lowerBound...max(last.upperBound, stretch.upperBound)
+            } else {
+                merged.append(stretch)
+            }
+        }
+        return merged
+    }
+}
+
+/// Compares an edge in points with TextKit 2's.
+///
+/// An edge matches within half a point. An edge that lies left of TextKit 2's by no more than
+/// kerning moves one differs by kerning.
+private func compare(_ edge: CGFloat, _ expected: CGFloat) -> Comparison {
+    let distance = expected - edge
+    if abs(distance) <= 0.5 {
+        return .match
+    }
+    return distance > 0 && distance <= KnownGeometryDifference.kerningReach
+        ? .known(.kerning) : .unexplained
+}
+
+/// Compares the stretches that rectangles cover on each line with those of TextKit 2's
+/// rectangles, edge by edge.
+private func compareCoverage(_ rects: [CGRect], _ expected: [CGRect]) -> Comparison {
+    let lines = coverage(rects)
+    let expectedLines = coverage(expected)
+    guard lines.keys == expectedLines.keys else {
+        return .unexplained
+    }
+    var result = Comparison.match
+    for (top, stretches) in lines {
+        let other = expectedLines[top] ?? []
+        guard stretches.count == other.count else {
+            return .unexplained
+        }
+        for (stretch, expected) in zip(stretches, other) {
+            for (edge, expectedEdge) in [
+                (stretch.lowerBound, expected.lowerBound),
+                (stretch.upperBound, expected.upperBound),
+            ] {
+                switch compare(edge, expectedEdge) {
+                case .unexplained: return .unexplained
+                case .known(let cause): result = .known(cause)
+                case .match: break
+                }
+            }
+        }
+    }
+    return result
+}
+
+/// The core's carets, hit tests, selections and links match TextKit 2's in each block whose lines
+/// match, apart from known differences.
+///
+/// TextKit 2 moves the carets of some lines away from their text, such as the lines after the
+/// first of a list item by the item's indent, while its selection of each character stays at the
+/// character. So a caret matches when it lies at TextKit 2's caret or at an edge of TextKit 2's
+/// selection of a character beside it. A hit test matches when it finds TextKit 2's offset, or an
+/// offset whose caret lies as near the point, give or take how far kerning moves an edge. It also
+/// matches when TextKit 2 finds an offset on another line than the point's, as it finds offset 0
+/// below a line separator that ends the text. The comparison runs at the standard text size for
+/// the reason that ``coreDrawsBlocksLikeTextKit()`` gives.
+@Test("The core's carets, hit tests, selections and links match TextKit 2's in matched blocks")
+func coreGeometryMatchesTextKit() throws {
+    let (matched, _) = try matchedBlocks(
+        LayoutSamples.all() + drawingSamples,
+        style: TextSize.standard.style,
+        fonts: CoreFontState()
+    )
+    var checked: [String: Int] = [:]
+    var known: [KnownGeometryDifference: Int] = [:]
+    var unexplained: [String] = []
+    func record(_ kind: String, _ result: Comparison, _ description: @autoclosure () -> String) {
+        checked[kind, default: 0] += 1
+        switch result {
+        case .unexplained: unexplained.append(description())
+        case .known(let cause): known[cause, default: 0] += 1
+        case .match: break
+        }
+    }
+    for block in matched where !shapesElsewhere(block) {
+        let core = block.core
+        let textKit = block.textKit
+        let text = core.text
+        var boundaries = text.indices.map { $0.utf16Offset(in: text) }
+        boundaries.append(core.textLength)
+        for (position, offset) in boundaries.enumerated() {
+            let caret = core.caretRect(at: offset)
+            let expected = textKit.caretRect(at: offset)
+            var edges = [expected.minX]
+            for neighbor in [position - 1, position]
+            where neighbor >= 0 && neighbor + 1 < boundaries.count {
+                let character = boundaries[neighbor]..<boundaries[neighbor + 1]
+                for part in textKit.selectionRects(in: character)
+                where abs(part.rect.minY - caret.minY) <= 0.01 {
+                    edges += [part.rect.minX, part.rect.maxX]
+                }
+            }
+            let nearest = edges.min { abs($0 - caret.minX) < abs($1 - caret.minX) } ?? 0
+            let result =
+                abs(caret.minY - expected.minY) <= 0.01
+                    && abs(caret.height - expected.height) <= 0.01
+                ? compare(caret.minX, nearest) : .unexplained
+            record(
+                "caret",
+                result,
+                "\(block.name) caret at \(offset): \(caret), TextKit \(expected)"
+            )
+        }
+        for line in core.lines {
+            for x in stride(from: 0.5, through: core.width - 0.5, by: 3) {
+                let point = CGPoint(x: x, y: line.bounds.midY)
+                let offset = core.offset(closestTo: point)
+                let expected = textKit.offset(closestTo: point)
+                let found = core.caretRect(at: offset)
+                let other = core.caretRect(at: expected)
+                let matches =
+                    offset == expected
+                    || textKit.caretRect(at: expected).minY != line.bounds.minY
+                    || (found.minY == line.bounds.minY && other.minY == line.bounds.minY
+                        && abs(abs(found.minX - x) - abs(other.minX - x))
+                            <= KnownGeometryDifference.kerningReach)
+                record(
+                    "hit",
+                    matches ? .match : .unexplained,
+                    "\(block.name) hit at \(point): \(offset), TextKit \(expected)"
+                )
+            }
+        }
+        var ranges: [Range<Int>] = [0..<core.textLength]
+        var wordStart = 0
+        for (offset, unit) in text.utf16.enumerated() where unit == 0x20 || unit == 0x0A {
+            if offset > wordStart {
+                ranges.append(wordStart..<offset)
+            }
+            wordStart = offset + 1
+        }
+        for line in core.lines {
+            ranges.append(core.textRange(onLinesIn: line.baseline..<(line.baseline + 0.01)))
+        }
+        for index in boundaries.indices.dropFirst(3) where index % 7 == 0 {
+            ranges.append(boundaries[index - 3]..<boundaries[index])
+        }
+        let units = Array(text.utf16)
+        for range in ranges where !range.isEmpty {
+            var result = compareCoverage(
+                core.selectionRects(in: range).map(\.rect),
+                textKit.selectionRects(in: range).map(\.rect)
+            )
+            if result == .unexplained, [0x2028, 0x85, 0x0C].contains(units[range.upperBound - 1]) {
+                result = .known(.lineSeparator)
+            }
+            record("selection", result, "\(block.name) selection of \(range)")
+        }
+        for (link, other) in zip(core.links, textKit.links) {
+            var frames: [CGRect] = []
+            for frame in other.frames where !frames.contains(frame) {
+                frames.append(frame)
+            }
+            let result =
+                link.destination == other.destination && link.frames.count == frames.count
+                ? compareCoverage(link.frames, frames) : .unexplained
+            record("link", result, "\(block.name) link \(link.frames), TextKit \(other.frames)")
+        }
+        #expect(core.links.count == textKit.links.count, "\(block.name)")
+    }
+    print("Checked \(checked), known \(known)")
+    #expect(unexplained.isEmpty, "\(unexplained.count) differ unexplained: \(unexplained)")
+    #expect(checked["caret", default: 0] > 8_000)
+    #expect(checked["hit", default: 0] > 30_000)
+    #expect(checked["selection", default: 0] > 3_000)
+    #expect(checked["link", default: 0] > 5)
+}

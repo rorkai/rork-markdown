@@ -33,30 +33,15 @@ func glyphRendererDrawsBlocksLikeTextKit(scale: CGFloat) async throws {
             guard layout.isDrawableFromRuns else {
                 continue
             }
-            let lines = 0..<layout.lines.count
-            let margin = InkCanvas.margin
-            let runs = layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: margin, dy: margin) }
-            let rectangles = layout.rectangles(lines: lines, scale: scale).map { rectangle in
-                TextRectangle(
-                    kind: rectangle.kind,
-                    frame: rectangle.frame.offsetBy(dx: margin, dy: margin),
-                    color: rectangle.color
-                )
-            }
-            backgrounds += rectangles.count { $0.kind == .background }
-            rules += rectangles.count { $0.kind == .rule }
-            let expected = InkCanvas(layout, traits: traits, scale: scale)
-            let drawn = try drawRGBA(
-                runs,
-                rectangles: rectangles,
-                width: expected.pixelWidth,
-                height: expected.pixelHeight,
-                scale: scale,
+            let (different, rectangles) = try metalPixelsDiffering(
+                layout,
+                from: InkCanvas(layout, traits: traits, scale: scale),
                 traits: traits,
                 renderer: renderer,
                 queue: queue
             )
-            let different = pixelsDiffering(drawn, expected.pixels, width: expected.pixelWidth)
+            backgrounds += rectangles.count { $0.kind == .background }
+            rules += rectangles.count { $0.kind == .rule }
             #expect(different == 0, "\(sample.name): \(different) pixels differ")
             checked += 1
         }
@@ -64,6 +49,98 @@ func glyphRendererDrawsBlocksLikeTextKit(scale: CGFloat) async throws {
     #expect(checked > 60)
     #expect(backgrounds > 0)
     #expect(rules > 0)
+}
+
+@TextRenderActor
+@Test(
+    "The glyph renderer draws the runs and rectangles of each block that the core lays out as the core draws the block with Core Graphics, at 2x and 3x",
+    arguments: [CGFloat(2), CGFloat(3)]
+)
+func glyphRendererDrawsCoreBlocksLikeCoreGraphics(scale: CGFloat) async throws {
+    let device = try #require(MTLCreateSystemDefaultDevice())
+    let fontInstances = FontInstances()
+    let renderer = try await GlyphRenderer(
+        device: device,
+        colorPixelFormat: .bgra8Unorm,
+        sampleCount: 1,
+        atlas: GlyphAtlas(
+            device: device,
+            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
+        ),
+        fontInstances: fontInstances
+    )
+    let queue = try #require(device.makeCommandQueue())
+    let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
+    let style = LayoutStyle.standard(for: traits)
+    let fonts = try CoreFontState()
+    var checked = 0
+    for sample in try LayoutSamples.all() + drawingSamples {
+        let source = SourceSpan(sample.document.source)
+        for (index, block) in sample.document.blocks.enumerated() {
+            guard
+                let layout = try CoreBlockLayout(
+                    block: block,
+                    source: source,
+                    style: style,
+                    width: LayoutSample.width,
+                    fonts: fonts
+                ),
+                layout.isDrawableFromRuns
+            else {
+                continue
+            }
+            let expected = InkCanvas(width: layout.width, height: layout.height, scale: scale) {
+                context in
+                layout.draw(lines: layout.lines.indices, in: context, for: traits)
+            }
+            let different = try metalPixelsDiffering(
+                layout,
+                from: expected,
+                traits: traits,
+                renderer: renderer,
+                queue: queue
+            ).count
+            #expect(different == 0, "\(sample.name) block \(index): \(different) pixels differ")
+            checked += 1
+        }
+    }
+    #expect(checked > 90)
+}
+
+/// Draws the runs and rectangles of a layout with the glyph renderer at the scale of a drawing of
+/// the block.
+///
+/// - Returns: How many pixels differ from the drawing by more than two levels in some channel,
+///   and the layout's rectangles offset by the drawing's margin.
+@TextRenderActor
+private func metalPixelsDiffering(
+    _ layout: some UnitLayout,
+    from expected: InkCanvas,
+    traits: UITraitCollection,
+    renderer: GlyphRenderer,
+    queue: any MTLCommandQueue
+) throws -> (count: Int, rectangles: [TextRectangle]) {
+    let lines = 0..<layout.lines.count
+    let margin = InkCanvas.margin
+    let runs = layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: margin, dy: margin) }
+    let rectangles = layout.rectangles(lines: lines, scale: expected.scale).map { rectangle in
+        TextRectangle(
+            kind: rectangle.kind,
+            frame: rectangle.frame.offsetBy(dx: margin, dy: margin),
+            color: rectangle.color
+        )
+    }
+    let drawn = try drawRGBA(
+        runs,
+        rectangles: rectangles,
+        width: expected.pixelWidth,
+        height: expected.pixelHeight,
+        scale: expected.scale,
+        traits: traits,
+        renderer: renderer,
+        queue: queue
+    )
+    return (pixelsDiffering(drawn, expected.pixels, width: expected.pixelWidth), rectangles)
 }
 
 @TextRenderActor
@@ -741,7 +818,8 @@ func preparedRunsMatchRunsBuiltForEachRequest() throws {
     #expect(compared > 60)
 }
 
-private let drawingSamples: [LayoutSample] = {
+/// Samples that the drawing tests of both layouts add to ``LayoutSamples/all()``.
+let drawingSamples: [LayoutSample] = {
     let words: [TestInline] = [
         .text("Run "), .code("make test"), .text(" before "), .code("git push"),
         .text(". " + LayoutSamples.latin),
