@@ -866,15 +866,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Switches the text size of `restyle-long` or the width of `resize-long`, and measures how
     /// long the reply takes to show the change and to lay out again.
     ///
-    /// A switch that leaves nothing to lay out, such as one to the size that the reply already
-    /// has, adds no sample.
+    /// A switch to the width and text size that the reply already has adds no sample.
     private func relayout(_ kind: Scenario.Kind, step: Int) {
+        let documents = messages.compactMap(\.existingDocument)
+        let before = documents.map { ($0.width, $0.theme) }
         let start = CACurrentMediaTime()
         restyle(kind, step: step)
-        guard
-            messages.contains(where: { $0.existingDocument?.reply.layout.isHeightEstimated == true }
-            )
-        else {
+        guard zip(before, documents).contains(where: { $0 != ($1.width, $1.theme) }) else {
             return
         }
         relayouts.append(Relayout(start: start))
