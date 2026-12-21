@@ -146,6 +146,8 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
             var rectCount = 0
             var identities = [UInt32](repeating: 0, count: 4)
             var identityCount = 0
+            var clusterEnds = [UInt32](repeating: 0, count: 4)
+            var clusterCount = 0
             var formulas = RmdFormulas(
                 formulas: formulaList.baseAddress,
                 formula_count: formulaList.count,
@@ -176,6 +178,13 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     &index
                 ),
                 rmd_font_state_set_fallback_provider(state, &provider),
+                rmd_grapheme_cluster_ends(
+                    text,
+                    text.count,
+                    &clusterEnds,
+                    clusterEnds.count,
+                    &clusterCount
+                ),
                 rmd_display_list_create(
                     state,
                     text,

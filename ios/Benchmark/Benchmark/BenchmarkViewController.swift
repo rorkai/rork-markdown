@@ -532,7 +532,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let reply = BenchmarkDocuments.longReply()
             return earlier()
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
-        case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI, .coreAppends, .coreFormulas:
+        case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI, .coreAppends, .coreFormulas,
+            .coreLayout:
             return []
         case .streamCode:
             return earlier() + [

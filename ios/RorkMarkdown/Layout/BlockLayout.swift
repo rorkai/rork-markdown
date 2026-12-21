@@ -84,6 +84,18 @@ package final class BlockLayout: UnitLayout {
 
     private var firstParagraphLineSpacing: CGFloat = 0
 
+    /// The top of the first line's box and the lowest bottom of a line's glyphs or of a quote's
+    /// rule, or `nil` without lines.
+    ///
+    /// The glyphs of the style's fonts stay within their lines, so the spacing that a line height
+    /// adds below a line holds no ink. A paragraph with a combining mark or a character in another
+    /// font counts the spacing below each of its lines, because the layout grows a line and the
+    /// spacing below it to hold tall marks. At the standard text size on the iOS 27.2 simulator
+    /// (2026-12-20), a g with twelve U+0316 below it took a line of 71 points, where the core gives
+    /// the line 22 points and lets the marks reach below it. A quote's rule runs through the
+    /// spacing.
+    package private(set) var verticalInkExtent: ClosedRange<CGFloat>?
+
     /// The links in the order of the text.
     package private(set) var links: [LinkArea] = []
 
@@ -400,9 +412,12 @@ package final class BlockLayout: UnitLayout {
             contentStorage.attributedString = string
             layoutManager.ensureLayout(for: layoutManager.documentRange)
         }
-        measure()
+        measure(inkChecked: inkChecked)
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
+        if let ink = verticalInkExtent, let rules = quoteRules.map(\.maxY).max() {
+            verticalInkExtent = ink.lowerBound...max(ink.upperBound, rules)
+        }
         links = findLinks(in: string)
         retainedBytes = links.reduce(6_200 + 49 * textLength) { $0 + $1.destination.utf8.count }
     }
@@ -447,6 +462,26 @@ package final class BlockLayout: UnitLayout {
         return min(max(0, offset), textLength)
     }
 
+    /// Returns the offset of the caret position on a line nearest to a horizontal place, from
+    /// the caret nearest to the middle of the line.
+    ///
+    /// The offset's caret lies on the line, as ``offset(_:keptOnLine:startingAt:)`` keeps it.
+    ///
+    /// - Parameters:
+    ///   - x: A distance in points from the left of the block.
+    ///   - line: An index in ``lines``.
+    /// - Returns: An offset from 0 to ``textLength``.
+    package func offset(closestTo x: CGFloat, onLine line: Int) -> Int {
+        guard lines.indices.contains(line) else {
+            return line < 0 ? 0 : textLength
+        }
+        return offset(
+            offset(closestTo: CGPoint(x: x, y: lines[line].bounds.midY)),
+            keptOnLine: line,
+            startingAt: start(ofLine: line)
+        )
+    }
+
     /// Returns the caret at a UTF-16 offset of ``text``, as tall as the line that holds it.
     ///
     /// - Parameter offset: An offset from 0 to ``textLength``.
@@ -471,6 +506,15 @@ package final class BlockLayout: UnitLayout {
         }
         let line = lines[index].bounds
         return CGRect(x: caret.minX, y: line.minY, width: 2, height: line.height)
+    }
+
+    /// Returns the heights of a line's box, which the carets and selections of TextKit 2 cover.
+    ///
+    /// - Parameter line: An index in ``lines``.
+    /// - Returns: Distances in points from the top of the block.
+    package func heights(ofLine line: Int) -> Range<CGFloat> {
+        let bounds = lines[line].bounds
+        return bounds.minY..<bounds.maxY
     }
 
     /// Returns the UTF-16 range of ``text`` on the lines that overlap a band of heights.
@@ -576,7 +620,7 @@ package final class BlockLayout: UnitLayout {
 
     /// Returns the UTF-16 offset of the first character of a line, or ``textLength`` past the
     /// last line.
-    private func start(ofLine line: Int) -> Int {
+    package func start(ofLine line: Int) -> Int {
         line < lineParagraphs.count ? lineParagraphs[line].lineStart : textLength
     }
 
@@ -1361,7 +1405,10 @@ package final class BlockLayout: UnitLayout {
     /// last line. Each line's box here reaches down by its paragraph's line spacing, and a
     /// paragraph's last line also by the paragraph spacing, up to the next line. The block's last
     /// line therefore keeps the space that its line height asks for.
-    private func measure() {
+    ///
+    /// - Parameter inkChecked: The UTF-16 ranges of the paragraphs with a combining mark or a
+    ///   character in another font, whose ink can reach into the spacing below their lines.
+    private func measure(inkChecked: [NSRange]) {
         var typographic: [(bounds: CGRect, baseline: CGFloat, spacing: CGFloat)] = []
         var lineFragments: [(fragment: NSTextLayoutFragment, index: Int)] = []
         var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
@@ -1371,10 +1418,19 @@ package final class BlockLayout: UnitLayout {
         var lineParagraphs: [LineParagraph] = []
         var paragraphStart = 0
         var lastParagraphSpacing: CGFloat = 0
+        var spacingHoldsInk: [Bool] = []
+        var nextChecked = 0
         layoutManager.enumerateTextLayoutFragments(
             from: layoutManager.documentRange.location,
             options: [.ensuresLayout]
         ) { fragment in
+            let paragraphLength =
+                (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
+            let isChecked = Self.advance(
+                &nextChecked,
+                in: inkChecked,
+                toOverlap: NSRange(location: paragraphStart, length: max(1, paragraphLength))
+            )
             let frame = fragment.layoutFragmentFrame
             let fragmentSurface = fragment.renderingSurfaceBounds.offsetBy(
                 dx: frame.minX,
@@ -1408,13 +1464,13 @@ package final class BlockLayout: UnitLayout {
                 }
                 let spacing = index == lastIndex ? lineSpacing + paragraphSpacing : lineSpacing
                 typographic.append((bounds, bounds.minY + line.glyphOrigin.y, spacing))
+                spacingHoldsInk.append(isChecked)
             }
             if typographic.count == fragment.textLineFragments.count {
                 firstParagraphLineSpacing = lineSpacing
             }
             lastParagraphSpacing = paragraphSpacing
-            paragraphStart +=
-                (fragment.textElement as? NSTextParagraph)?.attributedString.length ?? 0
+            paragraphStart += paragraphLength
             return true
         }
         for range in tabbedParagraphs {
@@ -1441,6 +1497,12 @@ package final class BlockLayout: UnitLayout {
         self.lineParagraphs = lineParagraphs
         height = (lines.last?.bounds.maxY ?? 0).rounded(.up)
         advance = (typographic.last?.bounds.maxY ?? 0) + lastParagraphSpacing
+        let bottoms = lines.indices.map {
+            spacingHoldsInk[$0] ? lines[$0].bounds.maxY : typographic[$0].bounds.maxY
+        }
+        if let first = lines.first, let bottom = bottoms.max() {
+            verticalInkExtent = first.bounds.minY...max(first.bounds.minY, bottom)
+        }
         contentWidth = width
         if !wrapsLines {
             let trailing = style.padding(kind: .code, headingLevel: nil).right
