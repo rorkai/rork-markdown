@@ -1092,6 +1092,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 compareReadingPlace()
             }
             recordShownRelayout()
+            sideways?.countCommit()
             let start = CACurrentMediaTime()
             let stale = visibleSurfaces().reduce(0) { $0 + $1.countStaleVisibleStrips() }
             staleStrips.countFrame(
@@ -1755,7 +1756,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The drags.
         var drags = 0
 
-        /// The frames counted.
+        /// The commits of Core Animation counted, one for each frame that the screen showed.
         var frames = 0
 
         /// The frames that showed the card's code at another offset than its scroll view's.
@@ -1782,9 +1783,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// The drags of `card-sideways`, one after another in alternating directions.
     ///
-    /// A run loop observer reads how the view shows the card's code just before each commit of
-    /// Core Animation, and each display link callback counts the last of those reads. The
-    /// observer is added to the main run loop only, so its callback runs on the main actor.
+    /// The update link that counts the frames reads how the view shows the card's code after each
+    /// commit of Core Animation.
     @MainActor
     private final class Sideways {
         private enum Phase {
@@ -1801,36 +1801,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         private var direction: CGFloat = 1
         private var lastTime: CFTimeInterval?
         private var isCounting = false
-        private var committed: MarkdownSurfaceView.CodeCardState?
         private let imagesAtStart: Int
-        private var observer: CFRunLoopObserver?
 
         init(surface: MarkdownSurfaceView, card: CodeBlockView) {
             self.surface = surface
             self.card = card
             imagesAtStart = StripCache.shared.statistics.codeImagesRendered
-            let observer = CFRunLoopObserverCreateWithHandler(
-                nil,
-                CFRunLoopActivity.beforeWaiting.rawValue,
-                true,
-                1_999_999
-            ) { [weak self] _, _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.isCounting else {
-                        return
-                    }
-                    self.committed = self.surface.codeCardState(of: self.card)
-                }
-            }
-            if let observer {
-                CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-                self.observer = observer
-            }
         }
 
         /// Moves the drag to the time of the next frame.
         func step(at time: CFTimeInterval) {
-            countFrame()
             let elapsed = lastTime.map { time - $0 } ?? 0
             lastTime = time
             let scroll = card.scrollView
@@ -1888,10 +1868,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// Stops counting and returns what the drags showed.
         func finish() -> CardDrags {
-            if let observer {
-                CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-            }
-            observer = nil
+            isCounting = false
             drags.mostSurfacesInADrag = max(
                 drags.mostSurfacesInADrag,
                 card.codeTextLayer?.surfaceCount ?? 0
@@ -1908,11 +1885,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             scroll.contentOffset.x = (offset * scale).rounded() / scale
         }
 
-        private func countFrame() {
-            guard let state = committed else {
+        /// Counts how the view shows the card's code in the commit that just ended, once the first
+        /// drag started.
+        func countCommit() {
+            guard isCounting, let state = surface.codeCardState(of: card) else {
                 return
             }
-            committed = nil
             drags.frames += 1
             drags.behindFrames += state.isBehind ? 1 : 0
             drags.uncoveredFrames += state.isUncovered ? 1 : 0

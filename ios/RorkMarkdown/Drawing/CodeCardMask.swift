@@ -11,8 +11,8 @@ import UIKit
 /// of its border. Its alpha channel is 255 where the sublayers' coverage is whole and the border
 /// covers nothing, and 0 elsewhere.
 ///
-/// The image holds a card's corners, its edges for ``capPixels(cornerRadius:scale:)`` from each
-/// corner and one row and column between them. It stretches over a card's frame as a resizable
+/// The image holds a card's corners, its edges for ``capPixels(cornerRadius:borderWidth:scale:)``
+/// from each corner and one row and column between them. It stretches over a card's frame as a resizable
 /// image with cap insets does, as ``GlyphShaders/source`` describes. A side of a card shorter than
 /// two caps and one pixel has its own image, as long as that side.
 ///
@@ -80,14 +80,20 @@ package final class CodeCardMask: Sendable {
     /// When Core Animation draws a layer with a continuous corner of a 24-point radius, the edge
     /// pixels next to the corner are whole only from 33.5 points along the edge at 2x and from
     /// 34.3 points at 3x, which is 1.43 radii (iOS 27.2 simulator, 2026-12-21). The caps reach
-    /// 1.6 radii and one pixel.
+    /// 1.6 radii or the border's width, whichever is longer, and one pixel, so that the row and
+    /// column between them hold the inside of the card.
     ///
     /// - Parameters:
     ///   - cornerRadius: The card's corner radius in points.
+    ///   - borderWidth: The width of the card's border in points.
     ///   - scale: The number of pixels in a point.
     /// - Returns: The number of pixels.
-    package nonisolated static func capPixels(cornerRadius: CGFloat, scale: CGFloat) -> Int {
-        Int((max(0, cornerRadius) * 1.6 * scale).rounded(.up)) + 1
+    package nonisolated static func capPixels(
+        cornerRadius: CGFloat,
+        borderWidth: CGFloat,
+        scale: CGFloat
+    ) -> Int {
+        Int((max(0, cornerRadius * 1.6, borderWidth) * scale).rounded(.up)) + 1
     }
 
     /// Returns the image for cards of a corner radius, border width and size.
@@ -107,8 +113,13 @@ package final class CodeCardMask: Sendable {
         pixelWidth: Int,
         pixelHeight: Int
     ) -> CodeCardMask {
-        let longestSide = CGFloat(max(pixelWidth, pixelHeight)) / scale
-        let side = 2 * capPixels(cornerRadius: min(cornerRadius, longestSide), scale: scale) + 1
+        let shortestSide = CGFloat(min(pixelWidth, pixelHeight)) / scale
+        let cap = capPixels(
+            cornerRadius: min(cornerRadius, shortestSide / 2),
+            borderWidth: min(borderWidth, shortestSide / 2),
+            scale: scale
+        )
+        let side = 2 * cap + 1
         let key = Key(
             cornerRadius: cornerRadius,
             borderWidth: borderWidth,

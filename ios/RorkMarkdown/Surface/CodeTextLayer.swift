@@ -83,8 +83,21 @@ package final class CodeTextLayer: CALayer {
     /// Whether the scroll ended, so that the surface removes the layer once its strips draw the
     /// code at ``restingOffset``.
     ///
-    /// An ending layer draws no new image.
-    package internal(set) var isEnding = false
+    /// An ending layer draws no new image. A layer whose scroll goes on again starts over as for
+    /// ``hasScrolled``.
+    package internal(set) var isEnding = false {
+        didSet {
+            if oldValue, !isEnding {
+                hasScrolled = false
+            }
+        }
+    }
+
+    /// Whether the code moved away from ``restingOffset`` since the layer's scroll began.
+    ///
+    /// A touch alone makes the layer draw its first image, so that a drag that follows finds it
+    /// ready, while the strips keep the code until the code moves.
+    package private(set) var hasScrolled = false
 
     /// The traits whose colors the layer's images resolve.
     let traits: UITraitCollection
@@ -96,16 +109,7 @@ package final class CodeTextLayer: CALayer {
 
     /// Whether the layer shows the code across all of the part of the card that the reader sees.
     package var isCovering: Bool {
-        guard let shown else {
-            return false
-        }
-        let width = placement.cardFrame.width
-        let window = offset..<min(offset + width, max(placement.contentWidth, width))
-        let rows = placement.visibleRows
-        return shown.area.columns.lowerBound <= window.lowerBound
-            && window.upperBound <= shown.area.columns.upperBound
-            && shown.area.rows.lowerBound <= rows.lowerBound
-            && rows.upperBound <= shown.area.rows.upperBound
+        shown.map { covers($0.area) } ?? false
     }
 
     /// The offset of the code at which the layer shows its image, or `nil` before the first
@@ -220,6 +224,9 @@ package final class CodeTextLayer: CALayer {
             direction = offset > self.offset ? 1 : -1
         }
         self.offset = offset
+        if !isEnding, offset != restingOffset {
+            hasScrolled = true
+        }
         placeImage()
         drawIfNeeded()
     }
@@ -278,6 +285,16 @@ package final class CodeTextLayer: CALayer {
             )
         }
         placeImage()
+    }
+
+    private func covers(_ area: Area) -> Bool {
+        let width = placement.cardFrame.width
+        let window = offset..<min(offset + width, max(placement.contentWidth, width))
+        let rows = placement.visibleRows
+        return area.columns.lowerBound <= window.lowerBound
+            && window.upperBound <= area.columns.upperBound
+            && area.rows.lowerBound <= rows.lowerBound
+            && rows.upperBound <= area.rows.upperBound
     }
 
     private func placeImage() {
@@ -389,6 +406,10 @@ package final class CodeTextLayer: CALayer {
             targets.removeAll { $0 !== shown?.target }
             targets.append(result.target)
             surfaceCount += 1
+        }
+        if let shown, covers(shown.area), !covers(area) {
+            drawIfNeeded()
+            return
         }
         let wasReady = isReady
         imageLayer.contents = result.image.surface

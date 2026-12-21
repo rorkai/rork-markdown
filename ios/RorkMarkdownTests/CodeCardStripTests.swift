@@ -26,6 +26,23 @@ extension StripTests {
     }
 
     @Test(
+        "Strips draw a square code card with a border with the pixels of its tiles",
+        arguments: [2, 3] as [CGFloat]
+    )
+    func stripsDrawSquareCardsLikeTiles(scale: CGFloat) async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.codeBlockBackground?.cornerRadius = 0
+        let strips = try await HostedSurface(
+            text: wideCode,
+            drawsTextWithMetal: true,
+            style: style,
+            scale: scale
+        )
+        try await expectCardMatchesTiles(strips, text: wideCode, offset: 0, style: style)
+    }
+
+    @Test(
         "A sideways drag draws a card's strips twice and its code from two surfaces, covering the card at each step"
     )
     func sidewaysDragDrawsStripsTwice() async throws {
@@ -250,11 +267,13 @@ private func expectCardMatchesTiles(
     text: String,
     offset: CGFloat,
     isComplete: Bool = true,
-    drawsWithStrips: Bool = true
+    drawsWithStrips: Bool = true,
+    style: LayoutStyle = TextSize.standard.style
 ) async throws {
     let tiles = try await HostedSurface(
         text: text,
         drawsTextWithMetal: false,
+        style: style,
         isComplete: isComplete,
         scale: strips.surface.traitCollection.displayScale,
         userInterfaceStyle: strips.surface.traitCollection.userInterfaceStyle
@@ -270,10 +289,7 @@ private func expectCardMatchesTiles(
     }
     #expect(card.contentView.layer.sublayers?.isEmpty ?? true)
     #expect(card.layer.backgroundColor == nil)
-    let header = CodeBlockView.headerFrames(
-        width: card.bounds.width,
-        style: TextSize.standard.style
-    )
+    let header = CodeBlockView.headerFrames(width: card.bounds.width, style: style)
     let excluded = [header?.label, header?.button].compactMap { $0 }.map {
         $0.offsetBy(dx: card.frame.minX, dy: card.frame.minY).insetBy(dx: -2, dy: -2)
     }

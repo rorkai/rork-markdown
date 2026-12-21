@@ -226,8 +226,10 @@ extension StripContent.CodeCard {
 
 /// A drawn strip, which a layer shows as its contents.
 ///
-/// No one writes to the surface after the GPU finishes it, so any thread can hand it to Core
-/// Animation.
+/// No one writes to the surface while a layer may show it, so any thread can hand it to Core
+/// Animation. The surface of a strip is never written again after the GPU finishes it. The
+/// surface of a ``RenderTarget`` is written again only once no layer shows it and Core Animation
+/// no longer uses it, as the target requires.
 package struct StripImage: @unchecked Sendable {
     /// The strip's pixels in BGRA order with premultiplied alpha.
     package let surface: IOSurface

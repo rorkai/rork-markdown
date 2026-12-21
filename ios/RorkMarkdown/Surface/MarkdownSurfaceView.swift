@@ -2238,7 +2238,8 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A card with a ``CodeTextLayer`` has its code drawn at the layer's
     /// ``CodeTextLayer/restingOffset``, and its code left out while the layer is ready and its
-    /// scroll goes on. Any other card has its code drawn at its scroll view's offset.
+    /// scroll goes on, once the code has moved, as ``CodeTextLayer/hasScrolled`` tells. Any other
+    /// card has its code drawn at its scroll view's offset.
     private var cardDrawing: CardDrawing {
         var drawing = CardDrawing(
             codeOffsets: codeOffsets,
@@ -2249,7 +2250,7 @@ package final class MarkdownSurfaceView: UIView {
                 continue
             }
             drawing.codeOffsets[id] = layer.restingOffset
-            if layer.isReady, !layer.isEnding {
+            if layer.isReady, !layer.isEnding, layer.hasScrolled {
                 drawing.hollowCards.insert(id)
             }
         }
@@ -2446,11 +2447,12 @@ package final class MarkdownSurfaceView: UIView {
     ) -> (runs: [GlyphRun], rectangles: [TextRectangle]) {
         let margin = StripRenderer.horizontalMargin
         let reach = columns.lowerBound - margin..<columns.upperBound + margin
+        let unmoved = reach.lowerBound - dx..<reach.upperBound - dx
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
         for (unit, lines, offset) in units {
             for run in unit.layout.glyphRuns(lines: lines) {
-                if let run = run.offsetBy(dx: dx, dy: offset).trimmingGlyphs(outside: reach) {
+                if let run = run.trimmingGlyphs(outside: unmoved)?.offsetBy(dx: dx, dy: offset) {
                     runs.append(run)
                 }
             }
@@ -2946,12 +2948,16 @@ package final class MarkdownSurfaceView: UIView {
                 showedCard = showedCard || codeViews[placed.id] == nil
                 let card = codeViews[placed.id] ?? makeCodeView(for: placed.id)
                 card.showsCopied = copyConfirmations[placed.id] != nil
-                codeOffsets[placed.id] = card.configure(
+                let offset = card.configure(
                     placed,
                     frame: frame,
                     contentOffset: codeOffsets[placed.id] ?? 0,
                     traits: traitCollection
                 )
+                codeOffsets[placed.id] = offset
+                if let layer = card.codeTextLayer, layer.isEnding {
+                    layer.restingOffset = offset
+                }
             }
         }
         for (id, card) in codeViews where !needed.contains(id) {
@@ -3169,9 +3175,12 @@ package final class MarkdownSurfaceView: UIView {
         codeOffsets[id] = offset
         endStripWait(.other)
         if let layer = codeViews[id]?.codeTextLayer {
+            let hadScrolled = layer.hasScrolled
             layer.move(to: offset)
             if layer.isEnding, layer.restingOffset != offset {
                 layer.restingOffset = offset
+                setNeedsLayout()
+            } else if layer.hasScrolled != hadScrolled {
                 setNeedsLayout()
             }
         } else {
@@ -3239,12 +3248,14 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The strips draw a card when they draw the view's text and every unit of its code. A card
     /// that the strips draw gets a layer while the reader touches, drags or flicks its code, if
-    /// the code is wider than the card and the strip renderer can draw the layer's images, as
-    /// ``CodeTextLayer/draws(_:)`` decides. A layer whose card no longer meets both ends its
-    /// scroll there. A layer whose scroll is ending goes once the visible strips draw the code
-    /// where the scroll rests. A layer shows once its first image is ready. If the card's
-    /// background is translucent, its layer shows only while the visible strips leave the card's
-    /// code out, so that the code never shows twice.
+    /// the code is wider than the card, the strip renderer can draw the layer's images, as
+    /// ``CodeTextLayer/draws(_:)`` decides, and the card's border is opaque. A touch counts only until the enclosing scroll view
+    /// drags or decelerates, because the reader then scrolls the view and not the code. A layer
+    /// whose card no longer meets these conditions ends its scroll there. A layer whose scroll
+    /// is ending goes once the visible strips draw the code where the scroll rests. A layer shows
+    /// once its first image is ready. If the card's background is translucent, its layer shows
+    /// only while the visible strips leave the card's code out, so that the code never shows
+    /// twice.
     private func updateCodeCards(
         in area: CGRect,
         visible: CGRect,
@@ -3252,6 +3263,7 @@ package final class MarkdownSurfaceView: UIView {
         of reply: ReplyLayout,
         scale: CGFloat
     ) {
+        let viewScrolls = scrollView.map { $0.isDragging || $0.isDecelerating } ?? false
         for block in reply.codeBlocks(in: area) {
             guard let card = codeViews[block.id] else {
                 continue
@@ -3264,7 +3276,9 @@ package final class MarkdownSurfaceView: UIView {
             }
             let scroll = card.scrollView
             let isWide = scroll.contentSize.width > scroll.bounds.width
-            let scrolls = card.isTouched || scroll.isDragging || scroll.isDecelerating
+            let scrolls =
+                scroll.isDragging || scroll.isDecelerating
+                || card.isTouched && !viewScrolls
             guard card.codeTextLayer != nil || scrolls && isWide else {
                 continue
             }
@@ -3274,8 +3288,8 @@ package final class MarkdownSurfaceView: UIView {
                 visible: visible,
                 scale: scale
             )
-            let isUsable = isWide && CodeTextLayer.draws(placement)
-            if let layer = card.codeTextLayer, !layer.isEnding, !isUsable {
+            let isUsable = isWide && CodeTextLayer.draws(placement) && hasOpaqueBorder(block)
+            if let layer = card.codeTextLayer, !layer.isEnding, !scrolls || !isUsable {
                 endCodeScroll(of: card)
                 setNeedsLayout()
             }
@@ -3336,7 +3350,6 @@ package final class MarkdownSurfaceView: UIView {
         )
         let top = Self.round(max(frame.minY + header, visible.minY), scale: scale) - frame.minY
         let bottom = Self.round(min(frame.maxY, visible.maxY), scale: scale) - frame.minY
-        let background = block.style.codeBlockBackground?.color.resolvedColor(with: traitCollection)
         return CodeTextLayer.Placement(
             cardFrame: frame,
             codeRows: header..<frame.height,
@@ -3344,8 +3357,25 @@ package final class MarkdownSurfaceView: UIView {
             visibleRows: top..<max(top, bottom),
             scale: scale,
             mask: Self.codeCardMask(of: block, frame: frame, scale: scale),
-            isOpaque: background.map { $0.cgColor.alpha >= 1 } ?? false
+            isOpaque: hasOpaqueBackground(block)
         )
+    }
+
+    /// Returns whether a code block's card has no border or an opaque one in the view's traits.
+    ///
+    /// A ``CodeTextLayer`` shows the code only inside the border, so code under a border that
+    /// lets it show through would be missing during a scroll.
+    private func hasOpaqueBorder(_ block: PlacedCodeBlock) -> Bool {
+        guard let background = block.style.codeBlockBackground, background.borderWidth > 0 else {
+            return true
+        }
+        return background.borderColor.resolvedColor(with: traitCollection).cgColor.alpha >= 1
+    }
+
+    /// Returns whether a code block's card has an opaque background in the view's traits.
+    private func hasOpaqueBackground(_ block: PlacedCodeBlock) -> Bool {
+        let background = block.style.codeBlockBackground?.color.resolvedColor(with: traitCollection)
+        return background.map { $0.cgColor.alpha >= 1 } ?? false
     }
 
     /// Makes the ``CodeTextLayer`` of a card, which draws its images from the reply's latest
@@ -3360,17 +3390,11 @@ package final class MarkdownSurfaceView: UIView {
             offset: card.scrollView.contentOffset.x,
             traits: traitCollection
         )
-        let isOpaque = placement.isOpaque
         layer.content = { [weak self, weak card] area in
             guard let card else {
                 return nil
             }
-            return self?.codeImageContent(
-                of: id,
-                in: area,
-                cardTop: card.frame.minY,
-                withBackground: isOpaque
-            )
+            return self?.codeImageContent(of: id, in: area, cardTop: card.frame.minY)
         }
         layer.units = { [weak self, weak card] rows in
             guard let self, let card else {
@@ -3434,12 +3458,12 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if the reply no longer has the block there.
     ///
     /// The image places the code on the pixels where the strips and tiles place it, because the
-    /// area's edges and the card's top lie on whole pixels.
+    /// area's edges and the card's top lie on whole pixels. It holds the card's background when
+    /// the background is opaque.
     private func codeImageContent(
         of id: UInt64,
         in area: CodeTextLayer.Area,
-        cardTop: CGFloat,
-        withBackground drawsBackground: Bool
+        cardTop: CGFloat
     ) -> StripContent? {
         guard let reply else {
             return nil
@@ -3461,7 +3485,7 @@ package final class MarkdownSurfaceView: UIView {
             in: 0..<width,
             scale: scale
         )
-        if drawsBackground, let background = block.style.codeBlockBackground {
+        if hasOpaqueBackground(block), let background = block.style.codeBlockBackground {
             code.rectangles.insert(
                 TextRectangle(
                     kind: .background,
