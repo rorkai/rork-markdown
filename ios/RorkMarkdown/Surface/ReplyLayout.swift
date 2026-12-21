@@ -2439,7 +2439,7 @@ package final class ReplyLayout {
         job?.cancel()
         mostPendingText = 0
         lastJobTookNearBlocksAlone = false
-        servedFarKeys = []
+        dueFarKeys = []
     }
 
     /// Lays out every built-in block again in layout jobs, from its first unit.
@@ -3288,9 +3288,9 @@ package final class ReplyLayout {
     /// waited.
     private var lastJobTookNearBlocksAlone = false
 
-    /// The blocks away from the visible area that jobs took since each such block that waits had
-    /// a turn.
-    private var servedFarKeys: Set<Key> = []
+    /// The blocks that waited away from the visible area when the current round of layout jobs
+    /// began and have not been in a job since.
+    private var dueFarKeys: Set<Key> = []
 
     /// A block that waits for layout away from the visible area.
     private struct FarBlock {
@@ -3313,12 +3313,13 @@ package final class ReplyLayout {
     /// near blocks and others wait, the job takes the near ones alone, unless the last job did.
     /// Otherwise it takes the near blocks and then the others nearest to the visible area, until
     /// their text reaches ``jobBudget`` or a ``maximumJobCount``th of the most text that waited,
-    /// whichever is more, or all of them if their text fits. Blocks that such jobs took since
-    /// every other block had a turn come after the others, so that blocks that keep changing
-    /// cannot hold the others back. A block counts as near if any part of its box or of the ink
-    /// that the reply's units draw past their boxes lies near. If no view set a visible area,
-    /// every block counts as near. The visible area is the one that a view set last, so a block that a
-    /// scroll shows while a job runs goes into the next job.
+    /// whichever is more, or all of them if their text fits. The blocks that waited away from the
+    /// visible area when the current round of jobs began come first, until each of them was in a
+    /// job. A new round then begins with every block that waits. So blocks that keep changing or
+    /// keep arriving cannot hold the others back. A block counts as near if any part of its box or
+    /// of the ink that the reply's units draw past their boxes lies near. If no view set a visible
+    /// area, every block counts as near. The visible area is the one that a view set last, so a
+    /// block that a scroll shows while a job runs goes into the next job.
     ///
     /// - Returns: The indices of the blocks' entries in no particular order, each with the first
     ///   unit to lay out.
@@ -3329,8 +3330,8 @@ package final class ReplyLayout {
         }
         .filter { !$0.isEmpty }
         var taken: [(index: Int, unit: Int)] = []
-        var far: [FarBlock] = []
-        var repeated: [FarBlock] = []
+        var due: [FarBlock] = []
+        var others: [FarBlock] = []
         var skipped: [Key] = []
         var pendingText = 0
         var farText = 0
@@ -3353,43 +3354,46 @@ package final class ReplyLayout {
                 continue
             }
             farText += size
-            if servedFarKeys.contains(key) {
-                repeated.append(FarBlock(distance: distance, index: index, unit: unit, size: size))
+            let block = FarBlock(distance: distance, index: index, unit: unit, size: size)
+            if dueFarKeys.contains(key) {
+                due.append(block)
             } else {
-                far.append(FarBlock(distance: distance, index: index, unit: unit, size: size))
+                others.append(block)
             }
         }
         for key in skipped {
             pending[key] = nil
         }
         mostPendingText = max(mostPendingText, pendingText)
-        let waitsFar = !far.isEmpty || !repeated.isEmpty
+        if due.isEmpty {
+            swap(&due, &others)
+            dueFarKeys = Set(due.map { entries[$0.index].key })
+        }
+        let waitsFar = !due.isEmpty
         let takesNearBlocksAlone = !taken.isEmpty && waitsFar && !lastJobTookNearBlocksAlone
         if !takesNearBlocksAlone, waitsFar {
-            let nearCount = taken.count
             let share = (mostPendingText + Self.maximumJobCount - 1) / Self.maximumJobCount
             let budget = max(Self.jobBudget, share)
             if farText <= budget {
-                taken += (far + repeated).map { ($0.index, $0.unit) }
+                taken += (due + others).map { ($0.index, $0.unit) }
             } else {
-                let fresh = Self.nearest(far, reaching: budget, step: screen)
-                taken += fresh.blocks
-                if fresh.text < budget {
-                    let rest = budget - fresh.text
-                    taken += Self.nearest(repeated, reaching: rest, step: screen).blocks
+                let first = Self.nearest(due, reaching: budget, step: screen)
+                taken += first.blocks
+                if first.text < budget {
+                    let rest = budget - first.text
+                    taken += Self.nearest(others, reaching: rest, step: screen).blocks
                 }
             }
-            if far.isEmpty {
-                servedFarKeys = []
-            }
-            servedFarKeys.formUnion(taken[nearCount...].map { entries[$0.index].key })
         }
         for block in taken {
-            pending[entries[block.index].key] = nil
+            let key = entries[block.index].key
+            pending[key] = nil
+            dueFarKeys.remove(key)
         }
         lastJobTookNearBlocksAlone = takesNearBlocksAlone
         if pending.isEmpty {
             pending = [:]
+            dueFarKeys = []
             mostPendingText = 0
         }
         return taken

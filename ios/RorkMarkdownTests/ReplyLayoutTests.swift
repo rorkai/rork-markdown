@@ -1346,23 +1346,25 @@ func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
     #expect(reply.hasCurrentLayout(in: (reply.anchor + 2_500)..<(reply.anchor + 2_800)))
 }
 
-/// Returns a document of 200 paragraphs in which the paragraph at index 30 has more text than a
+/// Returns a document of paragraphs in which the paragraph at index 30 has more text than a
 /// layout job takes.
 ///
 /// - Parameters:
 ///   - version: The number that the long paragraph starts with.
 ///   - visibleVersion: The number that the paragraph at index 1 ends with.
 ///   - long: The indices of the paragraphs that are as long as the one at index 30.
+///   - count: The number of paragraphs.
 /// - Returns: The document, in which every other paragraph starts with its index.
 private func documentWithALongParagraph(
     version: Int,
     visibleVersion: Int = 0,
-    long: Set<Int> = [30]
+    long: Set<Int> = [30],
+    count: Int = 200
 ) -> TestDocument {
     let words = String(repeating: "Words that wrap across several lines. ", count: 6)
     let longText = String(repeating: "Long ", count: 9_000)
     return TestDocument(
-        (0..<200).map { index in
+        (0..<count).map { index in
             if long.contains(index) {
                 return .paragraph([.text("\(version) " + longText)])
             }
@@ -1454,6 +1456,46 @@ func twoChangingFarBlocksDoNotHoldBackTheOthers() async throws {
 
     let next = try #require(reply.allUnits().first { $0.layout.text.hasPrefix("32 ") })
     #expect(reply.hasCurrentLayout(in: next.top..<(next.top + 1)))
+}
+
+@MainActor
+@Test(
+    "Two blocks below the view that change after each job get their turns while new blocks arrive"
+)
+func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(documentWithALongParagraph(version: 0, long: [30, 60]), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    ensureLayoutAsAView(reply, in: 0..<600)
+    jobs.isHolding = true
+    reply.setWidth(300)
+    for _ in 0..<40 where !reply.hasCurrentLayout(in: 0..<reply.height) {
+        try startNextJob(jobs)
+        await nextChange(of: reply)
+    }
+    try #require(reply.hasCurrentLayout(in: 0..<reply.height))
+    var fartherBlockWasLaidOut = false
+    for version in 1...3 {
+        let count = 200 + version
+        let changed = documentWithALongParagraph(version: version, long: [30, 60], count: count)
+        var changes = PatchChanges()
+        changes.changedBlocks[31] = 0
+        changes.changedBlocks[61] = 0
+        changes.changedBlocks[UInt64(count)] = 0
+        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        try startNextJob(jobs)
+        await nextChange(of: reply)
+        let long = reply.allUnits().filter {
+            $0.layout.text.firstMatch(of: /^[0-9]+ Long/) != nil
+        }
+        try #require(long.count == 2)
+        fartherBlockWasLaidOut =
+            fartherBlockWasLaidOut || reply.hasCurrentLayout(in: long[1].top..<(long[1].top + 1))
+    }
+
+    #expect(fartherBlockWasLaidOut)
 }
 
 @MainActor
