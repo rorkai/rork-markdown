@@ -1774,11 +1774,11 @@ extension RandomAccessCollection where Index == Int {
         var low = startIndex
         var high = endIndex
         while low < high {
-            let middle = low + (high - low) / 2
+            let middle = index(low, offsetBy: distance(from: low, to: high) / 2)
             if belongsInSecondPartition(self[middle]) {
                 high = middle
             } else {
-                low = middle + 1
+                low = index(after: middle)
             }
         }
         return low

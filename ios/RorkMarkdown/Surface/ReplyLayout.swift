@@ -797,9 +797,13 @@ package final class ReplyLayout {
             contentWidth = addedUnits.reduce(contentWidth) { max($0, $1.layout.contentWidth) }
         }
 
-        /// Splits the changed block into units again from the unit that holds a record.
+        /// Splits the changed block into units again and discards the estimated heights of the
+        /// units that changed.
         ///
-        /// - Returns: The index of the first unit that changed.
+        /// See ``LayoutUnits/update(to:source:fromRecord:)`` for the unit that the split starts
+        /// at.
+        ///
+        /// - Returns: The index of the first unit that changed, or 0 when every unit changed.
         mutating func updatePlan(
             to block: PatchBlock,
             source: [UInt16],
