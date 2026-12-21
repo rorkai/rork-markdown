@@ -698,3 +698,68 @@ func lineBoxesMeetTheNextLine(count: Int, lineHeight: CGFloat?) throws {
         )
     }
 }
+
+@Test("A strikethrough on a line that starts inside a grapheme cluster stays clear of the gutter")
+func strikethroughOnALineThatStartsInsideAClusterStaysClearOfTheGutter() throws {
+    let fonts = try CoreFontState()
+    let document = TestDocument([
+        .list(
+            TestList(items: [(false, [.paragraph([.strikethrough([.text("abc \u{0301}d")])])])])
+        )
+    ])
+    let block = try #require(document.blocks.first)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: TextSize.standard.style,
+            width: 52,
+            fonts: fonts
+        )
+    )
+    let text = core.text
+    let mark = try #require(text.utf16.firstIndex(of: 0x0301)).utf16Offset(in: text)
+    let letter = try #require(text.utf16.firstIndex(of: UInt16(UInt8(ascii: "a"))))
+        .utf16Offset(in: text)
+    let second = try #require(core.lines.dropFirst().first)
+    let secondLine = core.textRange(onLinesIn: second.baseline..<(second.baseline + 0.01))
+    try #require(secondLine.lowerBound == mark)
+    let gutter = core.caretRect(at: letter).minX
+    let strikes = core.rectangles(lines: core.lines.indices, scale: 2).filter {
+        $0.kind == .strikethrough
+    }
+    #expect(strikes.count > 1)
+    for strike in strikes {
+        #expect(strike.frame.minX >= gutter - 0.5, "\(strike.frame) against a gutter of \(gutter)")
+    }
+}
+
+@Test(
+    "An underline stays clear of the marks that rise from the next line, so a tap on it finds its link"
+)
+func underlineStaysClearOfMarksFromTheNextLine() throws {
+    var style = TextSize.standard.style
+    style.link.isUnderlined = true
+    let document = TestDocument([
+        .paragraph([
+            .link("https://example.com", [.text("AAAA")]), .lineBreak,
+            .text("A" + String(repeating: "\u{0301}", count: 5)),
+        ])
+    ])
+    let block = try #require(document.blocks.first)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    let underline = try #require(
+        core.rectangles(lines: core.lines.indices, scale: 2).first { $0.kind == .underline }
+    )
+    let middle = CGPoint(x: underline.frame.midX, y: underline.frame.midY)
+    let link = try #require(core.links.first)
+    #expect(link.frames.contains { $0.contains(middle) }, "\(link.frames) against \(middle)")
+}

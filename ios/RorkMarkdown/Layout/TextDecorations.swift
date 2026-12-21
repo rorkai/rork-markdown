@@ -28,7 +28,39 @@ struct TextDecorations {
         /// Where those glyphs sit on the baseline, in the block's coordinates.
         var positions: [CGPoint] = []
 
+        /// The smallest and the largest `index` of the glyphs that the segment covers.
+        ///
+        /// A glyph that draws several characters, such as a ligature, has the offset of the first
+        /// of them, so the segment can cover characters after the largest offset.
+        var characters: ClosedRange<Int>
+
         var maxX: CGFloat { minX + width }
+    }
+
+    /// A glyph of a line that a strikethrough or an underline can cover.
+    struct Glyph {
+        /// The UTF-16 offset in the line's string of the glyph's character, whose attributes say
+        /// whether the glyph is struck or underlined and in which color.
+        var index: Int
+
+        var id: CGGlyph
+
+        /// Where the glyph sits on the baseline, in the block's coordinates, with y growing
+        /// downward.
+        var position: CGPoint
+
+        /// The pen position before the glyph, in the block's coordinates, which is left of
+        /// ``position`` when the font moves a mark onto its base.
+        var pen: CGFloat
+
+        /// The glyph's base advance in points.
+        var advance: CGFloat
+    }
+
+    /// The glyphs of a line that share a font, from left to right.
+    struct Run {
+        var font: UIFont
+        var glyphs: [Glyph]
     }
 
     /// The baseline in the block's coordinates.
@@ -61,6 +93,26 @@ struct TextDecorations {
         return minX...(maxX + 1)
     }
 
+    /// The top and bottom that the rectangles stay within at each scale in ``preparedScales``, in
+    /// the block's coordinates, or `nil` if the decorations cover nothing.
+    ///
+    /// An underline counts with its whole band, before it breaks around the ink of glyphs.
+    var verticalExtent: ClosedRange<CGFloat>? {
+        var top = CGFloat.infinity
+        var bottom = -CGFloat.infinity
+        for scale in Self.preparedScales {
+            for frame in strikethroughs(scale: scale).map(\.frame) {
+                top = min(top, frame.minY)
+                bottom = max(bottom, frame.maxY)
+            }
+            for band in underlineBands(scale: scale) {
+                top = min(top, band.top)
+                bottom = max(bottom, band.bottom)
+            }
+        }
+        return top <= bottom ? top...bottom : nil
+    }
+
     /// The number of segments, which ``BlockLayout/retainedBytes`` counts like runs.
     var segmentCount: Int { segments.count }
 
@@ -87,18 +139,7 @@ struct TextDecorations {
     ///   - string: The attributed string of the line's paragraph, which the line's string range
     ///     indexes.
     init?(line: CTLine, origin: CGPoint, string: NSAttributedString) {
-        let lineRange = CTLineGetStringRange(line)
-        let text = string.string as NSString
-        var end = lineRange.location + lineRange.length
-        while end > lineRange.location,
-            let scalar = Unicode.Scalar(text.character(at: end - 1)),
-            scalar.properties.isWhitespace
-        {
-            end -= 1
-        }
-        var attributes: [NSAttributedString.Key: Any] = [:]
-        var attributesRange = NSRange(location: NSNotFound, length: 0)
-        var segments: [Segment] = []
+        var runs: [Run] = []
         for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
             let count = CTRunGetGlyphCount(run)
             let runAttributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any]
@@ -110,18 +151,86 @@ struct TextDecorations {
             var advances = [CGSize](repeating: .zero, count: count)
             var offsets = [CGPoint](repeating: .zero, count: count)
             var indices = [CFIndex](repeating: 0, count: count)
-            var bounds = [CGRect](repeating: .zero, count: count)
             CTRunGetGlyphs(run, CFRange(), &glyphs)
             CTRunGetPositions(run, CFRange(), &positions)
             CTRunGetBaseAdvancesAndOrigins(run, CFRange(), &advances, &offsets)
             CTRunGetStringIndices(run, CFRange(), &indices)
-            CTFontGetBoundingRectsForGlyphs(font as CTFont, .horizontal, glyphs, &bounds, count)
+            runs.append(
+                Run(
+                    font: font,
+                    glyphs: (0..<count).map { glyph in
+                        let x = origin.x + positions[glyph].x
+                        return Glyph(
+                            index: indices[glyph],
+                            id: glyphs[glyph],
+                            position: CGPoint(x: x, y: origin.y - positions[glyph].y),
+                            pen: x - offsets[glyph].x,
+                            advance: advances[glyph].width
+                        )
+                    }
+                )
+            )
+        }
+        let lineRange = CTLineGetStringRange(line)
+        self.init(
+            runs: runs,
+            baseline: origin.y,
+            characters: lineRange.location..<(lineRange.location + lineRange.length),
+            string: string
+        )
+    }
+
+    /// Finds the struck and underlined text of a line from its runs, or returns `nil` if it has
+    /// none.
+    ///
+    /// A strikethrough or an underline over glyphs of one run that share a color starts at the
+    /// pen position of the first glyph and spans their advances, unless `extent` gives where it
+    /// lies.
+    ///
+    /// - Parameters:
+    ///   - runs: The line's runs.
+    ///   - baseline: The line's baseline, in the block's coordinates.
+    ///   - characters: The UTF-16 offsets of the line's characters in `string`, with the line
+    ///     break that ends it.
+    ///   - string: The attributed string that the glyphs' offsets index.
+    ///   - extent: Returns the left edge and the width in points of a segment's glyphs, which it
+    ///     finds from the smallest and the largest `index` among them, or `nil` to use the glyphs'
+    ///     pen positions and advances. Its second argument holds the offsets that earlier segments of the same
+    ///     kind claimed, and `extent` adds the ones that it claims, so that two runs over one
+    ///     character can draw it once.
+    init?(
+        runs: [Run],
+        baseline: CGFloat,
+        characters: Range<Int>,
+        string: NSAttributedString,
+        extent: ((ClosedRange<Int>, inout Set<Int>) -> (minX: CGFloat, width: CGFloat)?)? = nil
+    ) {
+        let text = string.string as NSString
+        var end = characters.upperBound
+        while end > characters.lowerBound,
+            let scalar = Unicode.Scalar(text.character(at: end - 1)),
+            scalar.properties.isWhitespace
+        {
+            end -= 1
+        }
+        var attributes: [NSAttributedString.Key: Any] = [:]
+        var attributesRange = NSRange(location: NSNotFound, length: 0)
+        var segments: [Segment] = []
+        for run in runs where !run.glyphs.isEmpty {
+            var bounds = [CGRect](repeating: .zero, count: run.glyphs.count)
+            CTFontGetBoundingRectsForGlyphs(
+                run.font as CTFont,
+                .horizontal,
+                run.glyphs.map(\.id),
+                &bounds,
+                run.glyphs.count
+            )
             for isUnderline in [false, true] {
                 let key: NSAttributedString.Key =
                     isUnderline ? .underlineStyle : .strikethroughStyle
                 var segment: Segment?
-                for glyph in 0..<count {
-                    let index = indices[glyph]
+                for (glyph, place) in run.glyphs.enumerated() {
+                    let index = place.index
                     if !NSLocationInRange(index, attributesRange) {
                         attributes = string.attributes(at: index, effectiveRange: &attributesRange)
                     }
@@ -132,8 +241,6 @@ struct TextDecorations {
                     }
                     let color = attributes[.foregroundColor] as? UIColor ?? .black
                     let isTrailingWhiteSpace = index >= end
-                    let x = origin.x + positions[glyph].x
-                    let pen = x - offsets[glyph].x
                     if let current = segment,
                         !current.color.isEqual(color)
                             || current.isTrailingWhiteSpace != isTrailingWhiteSpace
@@ -145,20 +252,22 @@ struct TextDecorations {
                         segment.take()
                         ?? Segment(
                             isUnderline: isUnderline,
-                            font: font,
+                            font: run.font,
                             color: color,
-                            minX: pen,
+                            minX: place.pen,
                             width: 0,
-                            isTrailingWhiteSpace: isTrailingWhiteSpace
+                            isTrailingWhiteSpace: isTrailingWhiteSpace,
+                            characters: index...index
                         )
-                    current.width += advances[glyph].width
+                    current.width += place.advance
+                    let first = min(current.characters.lowerBound, index)
+                    let last = max(current.characters.upperBound, index)
+                    current.characters = first...last
                     if isUnderline, bounds[glyph].minY < 0, !bounds[glyph].isEmpty,
                         !Self.underlineCrossesInk(at: index, in: text)
                     {
-                        current.glyphs.append(glyphs[glyph])
-                        current.positions.append(
-                            CGPoint(x: x, y: origin.y - positions[glyph].y)
-                        )
+                        current.glyphs.append(place.id)
+                        current.positions.append(place.position)
                     }
                     segment = current
                 }
@@ -168,7 +277,20 @@ struct TextDecorations {
         guard !segments.isEmpty else {
             return nil
         }
-        baseline = origin.y
+        if let extent {
+            var claimed: [Bool: Set<Int>] = [:]
+            for index in segments.indices {
+                let segment = segments[index]
+                if let (minX, width) = extent(
+                    segment.characters,
+                    &claimed[segment.isUnderline, default: []]
+                ) {
+                    segments[index].minX = minX
+                    segments[index].width = width
+                }
+            }
+        }
+        self.baseline = baseline
         self.segments = segments.sorted { $0.minX < $1.minX }
     }
 
@@ -249,13 +371,19 @@ struct TextDecorations {
         return rectangles
     }
 
-    /// Returns the rectangles of the underlines.
+    /// Returns the underlines before they break around the ink of glyphs, each with the segments
+    /// that it spans, its left and right edges, the top and bottom of its band in the block's
+    /// coordinates and its thickness in points.
     ///
     /// Underlined segments that touch and share a color share one underline. It is as thick as
     /// the thickest underline of their fonts, and centered where the lowest of those underlines
-    /// would be centered. The underline then breaks around the ink of the glyphs.
-    private func underlines(scale: CGFloat, using inkExtents: inout InkExtents) -> [TextRectangle] {
-        var rectangles: [TextRectangle] = []
+    /// would be centered.
+    private func underlineBands(
+        scale: CGFloat
+    ) -> [(
+        piece: [Segment], minX: CGFloat, maxX: CGFloat, top: CGFloat, bottom: CGFloat,
+        thickness: CGFloat
+    )] {
         var pieces: [[Segment]] = []
         for segment in segments where segment.isUnderline {
             if let last = pieces.indices.last, Self.continues(pieces[last], with: segment) {
@@ -264,9 +392,9 @@ struct TextDecorations {
                 pieces.append([segment])
             }
         }
-        for piece in pieces {
+        return pieces.compactMap { piece in
             guard let extent = Self.extent(of: piece) else {
-                continue
+                return nil
             }
             var thickness: CGFloat = 0
             var center = -CGFloat.infinity
@@ -277,11 +405,22 @@ struct TextDecorations {
                 thickness = max(thickness, ownThickness)
                 center = max(center, ownTop + ownThickness / 2)
             }
-            let band = (
-                top: baseline + (center - thickness / 2) / scale,
-                bottom: baseline + (center + thickness / 2) / scale
+            return (
+                piece,
+                extent.minX,
+                extent.maxX,
+                baseline + (center - thickness / 2) / scale,
+                baseline + (center + thickness / 2) / scale,
+                thickness / scale
             )
-            let gap = thickness / scale
+        }
+    }
+
+    /// Returns the rectangles of the underlines, which break around the ink of the glyphs.
+    private func underlines(scale: CGFloat, using inkExtents: inout InkExtents) -> [TextRectangle] {
+        var rectangles: [TextRectangle] = []
+        for (piece, minX, maxX, top, bottom, gap) in underlineBands(scale: scale) {
+            let band = (top: top, bottom: bottom)
             var inked: [(minX: CGFloat, maxX: CGFloat)] = []
             for segment in piece {
                 for (glyph, position) in zip(segment.glyphs, segment.positions) {
@@ -299,8 +438,8 @@ struct TextDecorations {
                 }
             }
             inked.sort { $0.minX < $1.minX }
-            var start = extent.minX
-            let end = extent.maxX
+            var start = minX
+            let end = maxX
             func draw(to stop: CGFloat) {
                 guard stop - start >= gap * 0.75 else {
                     return
@@ -332,7 +471,7 @@ struct TextDecorations {
     }
 
     /// Returns where a strikethrough or an underline over some touching segments starts and ends,
-    /// or `nil` if they are all white space at the end of the line.
+    /// or `nil` if they are all white space at the end of the line or have no width.
     ///
     /// It starts where the first segment that is not such white space starts, and is as wide as
     /// those segments rounded up to whole points.
@@ -341,7 +480,8 @@ struct TextDecorations {
         guard let first = covered.first, let last = covered.last else {
             return nil
         }
-        return (first.minX, first.minX + wholePoints(last.maxX - first.minX))
+        let width = wholePoints(last.maxX - first.minX)
+        return width == 0 ? nil : (first.minX, first.minX + width)
     }
 
     /// Returns whether a segment touches the last of some segments and shares its color.

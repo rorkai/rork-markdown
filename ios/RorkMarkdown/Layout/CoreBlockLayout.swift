@@ -14,12 +14,11 @@ package import UIKit
 /// would reach into theirs grows by whole points above its glyphs. Ink can still reach past a
 /// line's box where it touches no other ink, and the layout draws it there.
 ///
-/// The layout draws the glyphs of the core's runs, the backgrounds of text such as a code span's
-/// and the rules beside quotes. It draws no strikethroughs, underlines or task boxes yet, which
-/// ``hasUndrawnDecorations`` tells. It draws each glyph in one color, and
-/// ``changesStyleInsideGlyphs`` tells whether a glyph would need two. Carets, selections
-/// and hit tests come from the core's geometry of each paragraph, and each is as tall as its
-/// line, as in ``BlockLayout``.
+/// The layout draws the glyphs of the core's runs, the backgrounds of text such as a code span's,
+/// the rules beside quotes, and strikethroughs, underlines and task boxes as ``BlockLayout``
+/// draws them. It draws each glyph in one color, and ``changesStyleInsideGlyphs`` tells whether a
+/// glyph would need two. Carets, selections and hit tests come from the core's geometry of each
+/// paragraph, and each is as tall as its line, as in ``BlockLayout``.
 ///
 /// You can build a layout on any thread, but only one thread may use it at a time. Layouts that
 /// share a font state can be built at the same time.
@@ -52,8 +51,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// The lines from top to bottom.
     package private(set) var lines: [LaidOutLine] = []
 
-    /// The heights of the highest and the lowest ink of the lines' glyphs, backgrounds and quote
-    /// rules, or of the lines' boxes when no line has ink, or `nil` without lines.
+    /// The heights of the highest and the lowest ink of the lines' glyphs, the rectangles that the
+    /// lines paint and the quote rules, or of the lines' boxes when no line has ink, or `nil`
+    /// without lines.
     ///
     /// The core lets the ink reach past the boxes of the lines, so it can lie above the top of the
     /// layout and below its ``height``.
@@ -92,22 +92,27 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// About how many bytes of memory the layout keeps.
     ///
-    /// On an iOS 27.2 simulator (2026-12-21), the estimate lay between 17% below and 14% above
-    /// what the malloc statistics grew by for 93 of 95 sample blocks, and up to 48% below for the
-    /// other two. For the `math` document in `fixtures/documents`, it lay 3% above.
+    /// On an iOS 27.2 simulator (2026-12-21), the estimate lay between 25% below and 14% above
+    /// the median of what the malloc statistics grew by over seven layouts of a block, for at
+    /// least 90 of 95 sample blocks whether or not links were underlined, and up to 38% below for
+    /// the rest. For the `math` document in `fixtures/documents`, it lay 3% above.
     package private(set) var retainedBytes = 0
 
-    /// Whether the block's text has a strikethrough, an underline or a task box, which the layout
-    /// does not draw yet.
-    package private(set) var hasUndrawnDecorations = false
-
-    /// Whether the color, the background or a link of the block's text changes inside a glyph of
-    /// the core's runs or inside a cluster that the core keeps whole.
+    /// Whether a strikethrough crosses text in a font whose x-height is not positive.
     ///
-    /// The layout draws a glyph in the color of its first character, and places backgrounds and
-    /// link frames by whole clusters. It would thus draw the ligature of
-    /// `f[i](https://example.com)` in one color, and give a background or a link that ends inside
-    /// a cluster no rectangle.
+    /// A strikethrough sits at half the x-height, so the layout draws it on or below the
+    /// baseline there, while TextKit 2 drew it above, as ``BlockLayout/isDrawableFromRuns``
+    /// describes.
+    package private(set) var strikesThroughFontWithoutXHeight = false
+
+    /// Whether the color, the background, a strikethrough, an underline or a link of the block's
+    /// text changes inside a glyph of the core's runs or inside a cluster that the core keeps
+    /// whole.
+    ///
+    /// The layout draws a glyph in the color of its first character, and places backgrounds,
+    /// strikethroughs, underlines and link frames by whole clusters. It would thus draw the
+    /// ligature of `f[i](https://example.com)` in one color, and give a background or a link
+    /// that ends inside a cluster no rectangle.
     package private(set) var changesStyleInsideGlyphs = false
 
     /// Whether a run of the core draws the missing glyph, glyph 0.
@@ -165,10 +170,20 @@ package final class CoreBlockLayout: UnitLayout {
     /// does not.
     ///
     /// It settles ``isDrawableFromRuns``, ``horizontalInkExtent`` and ``drawingBounds``, which
-    /// find the bounds of every glyph. Call it where the block is laid out, off the main thread.
+    /// find the bounds of every glyph. It also places the underlines at 1, 2 and 3 pixels per
+    /// point, which walks the outlines of the glyphs that they break around. Call it where the
+    /// block is laid out, off the main thread.
     package func prepareForDrawing() {
         _ = isDrawableFromRuns
         _ = drawingBounds
+        var inkExtents = TextDecorations.InkExtents()
+        var rectangleCount = 0
+        for index in lineDecorations.indices {
+            lineDecorations[index]?.prepareUnderlines(using: &inkExtents)
+            rectangleCount += lineDecorations[index]?.preparedRectangleCount ?? 0
+        }
+        retainedBytes =
+            estimateRetainedBytes() + MemoryLayout<TextRectangle>.stride * rectangleCount
     }
 
     /// The most in points that the ink of a line may reach into the ink of the lines above it
@@ -192,6 +207,17 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// The backgrounds of the text on each line.
     private var lineBackgrounds: [[TextRectangle]] = []
+
+    /// The strikethroughs and underlines of each line, or no entries when the block's text has
+    /// none.
+    private var lineDecorations: [TextDecorations?] = []
+
+    /// The task boxes in the order of their lines, with the index in ``lines`` of each.
+    private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
+
+    /// The heights that the rectangles of each line span, as ``paintedExtent(ofLine:)`` gives
+    /// them, or no entries when no line paints any.
+    private var paintedExtents: [ClosedRange<CGFloat>?] = []
 
     private var quoteRules: [CGRect] = []
     private var quoteRulesByLine: [[Int]] = []
@@ -591,13 +617,14 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// A line of a paragraph grows above its glyphs when its ink would reach into the ink of an
     /// earlier paragraph, as the core grows lines inside a paragraph, and the lines below it move
-    /// down by as much. A line also grows where its backgrounds would reach into the ink of an
-    /// earlier line, or its ink into the backgrounds of one. A line whose ink has no height holds
-    /// no glyphs and grows only for its backgrounds.
+    /// down by as much. A line also grows where the rectangles that it paints would reach into the
+    /// ink of an earlier line, or its ink into the rectangles of one. Those are its backgrounds,
+    /// strikethroughs, underlines and task boxes, which ``paintedExtent(ofLine:)`` spans. A line
+    /// whose ink has no height holds no glyphs and grows only for its rectangles.
     ///
-    /// - Parameter backgrounds: The heights that the backgrounds of a line span from its baseline,
-    ///   by the line's index. A line without an entry has no backgrounds.
-    private func measure(backgrounds: [Int: ClosedRange<CGFloat>] = [:]) {
+    /// - Parameter painted: The heights that the rectangles of a line span from its baseline, by
+    ///   the line's index. A line without an entry paints none.
+    private func measure(painted: [Int: ClosedRange<CGFloat>] = [:]) {
         placements.removeAll()
         var typographic: [(bounds: CGRect, baseline: CGFloat)] = []
         var shift: CGFloat = 0
@@ -635,7 +662,7 @@ package final class CoreBlockLayout: UnitLayout {
                 left = 0
                 right = 0
             }
-            let background = backgrounds[placements.count].map { extent in
+            let background = painted[placements.count].map { extent in
                 let baseline = offset + CGFloat(first.baseline)
                 return (baseline + extent.lowerBound)...(baseline + extent.upperBound)
             }
@@ -780,10 +807,10 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         changes += backgrounds.flatMap { [$0.range.lowerBound, $0.range.upperBound] }
-        changesStyleInsideGlyphs = liesInsideGlyphs(changes)
-        hasUndrawnDecorations =
-            !blockText.taskBoxes.isEmpty || Self.hasLineStyle(.strikethroughStyle, in: string)
-            || Self.hasLineStyle(.underlineStyle, in: string)
+        let decorationEdges =
+            Self.edges(of: .strikethroughStyle, in: string)
+            + Self.edges(of: .underlineStyle, in: string)
+        changesStyleInsideGlyphs = liesInsideGlyphs(changes + decorationEdges)
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
             for group in paragraph.displayList.lineGroups {
                 drawsMissingGlyph =
@@ -797,25 +824,39 @@ package final class CoreBlockLayout: UnitLayout {
                 }
             }
         }
-        lineBackgrounds = placeBackgrounds(backgrounds, characters: characters)
-        if backgroundsReachIntoInk() {
-            var extents: [Int: ClosedRange<CGFloat>] = [:]
-            for (index, placed) in lineBackgrounds.enumerated() {
-                guard let top = placed.map(\.frame.minY).min(),
-                    let bottom = placed.map(\.frame.maxY).max()
-                else {
-                    continue
-                }
-                let baseline = lines[index].baseline
-                extents[index] = (top - baseline)...(bottom - baseline)
-            }
-            measure(backgrounds: extents)
+        func placeRectangles() {
             lineBackgrounds = placeBackgrounds(backgrounds, characters: characters)
+            if !decorationEdges.isEmpty {
+                lineDecorations = lines.indices.map {
+                    decorations(ofLine: $0, in: string, characters: characters)
+                }
+            }
+            taskBoxes = placeTaskBoxes(blockText.taskBoxes, in: string, characters: characters)
+        }
+        placeRectangles()
+        if rectanglesReachIntoInk() {
+            var extents: [Int: ClosedRange<CGFloat>] = [:]
+            for index in lines.indices {
+                if let extent = paintedExtent(ofLine: index) {
+                    let baseline = lines[index].baseline
+                    extents[index] = (extent.lowerBound - baseline)...(extent.upperBound - baseline)
+                }
+            }
+            measure(painted: extents)
+            placeRectangles()
+        }
+        strikesThroughFontWithoutXHeight = lineDecorations.contains {
+            $0?.strikesThroughFontWithoutXHeight == true
         }
         placeQuoteRules(blockText.quotes)
-        let painted = lineBackgrounds.joined().map(\.frame) + quoteRules
-        if let extent = verticalInkExtent, let top = painted.map(\.minY).min(),
-            let bottom = painted.map(\.maxY).max()
+        paintedExtents = lines.indices.map(paintedExtent(ofLine:))
+        let painted = paintedExtents.compactMap(\.self)
+        if painted.isEmpty {
+            paintedExtents = []
+        }
+        if let extent = verticalInkExtent,
+            let top = (painted.map(\.lowerBound) + quoteRules.map(\.minY)).min(),
+            let bottom = (painted.map(\.upperBound) + quoteRules.map(\.maxY)).max()
         {
             verticalInkExtent =
                 min(extent.lowerBound, top)...max(extent.upperBound, bottom)
@@ -865,23 +906,143 @@ package final class CoreBlockLayout: UnitLayout {
         return extent
     }
 
-    /// Returns whether some of a text has a line style other than none for a key, such as a
-    /// strikethrough.
-    private static func hasLineStyle(
-        _ key: NSAttributedString.Key,
+    /// Returns the UTF-16 offsets where each stretch of a text with a line style other than none
+    /// for a key, such as a strikethrough, starts and ends, or no offsets if the text has none.
+    private static func edges(
+        of key: NSAttributedString.Key,
         in string: NSAttributedString
-    ) -> Bool {
-        var found = false
+    ) -> [Int] {
+        var edges: [Int] = []
         string.enumerateAttribute(key, in: NSRange(location: 0, length: string.length)) {
             value,
-            _,
-            stop in
-            if (value as? Int ?? 0) != 0 {
-                found = true
-                stop.pointee = true
+            range,
+            _ in
+            if (value as? Int ?? 0) != 0, range.length > 0 {
+                edges += [range.location, NSMaxRange(range)]
             }
         }
-        return found
+        return edges
+    }
+
+    /// Returns the strikethroughs and underlines of a line, or `nil` if it has none.
+    ///
+    /// They follow the rules of ``TextDecorations`` over the core's runs. Each part of a
+    /// strikethrough or an underline spans the core's selection of the grapheme clusters on the
+    /// line that hold the characters of its glyphs, because a line group keeps where each glyph
+    /// sits but not its pen position or its advance. A glyph's characters run from its cluster to
+    /// the next cluster of its run, so a part ends after every character of a ligature. A grapheme
+    /// cluster whose characters lie in several parts of one kind belongs to the first of them that
+    /// holds its first character on the line, so its strikethrough or underline draws once. A part
+    /// spans the clusters that belong to it, from the first to the last, and keeps no width when
+    /// none do.
+    private func decorations(
+        ofLine index: Int,
+        in string: NSAttributedString,
+        characters: NSString
+    ) -> TextDecorations? {
+        let placement = placements[index]
+        let lineCharacters = placement.start..<start(ofLineOrEnd: index + 1)
+        var runs: [TextDecorations.Run] = []
+        var clusterEnds: [Int: Int] = [:]
+        var baseline: CGFloat?
+        for part in lineParts[index] {
+            let paragraph = paragraphs[part.paragraph]
+            let group = paragraph.displayList.lineGroups[part.group]
+            let line = group.line(at: part.line)
+            let lineBaseline = placement.glyphOffset + CGFloat(line.baseline)
+            baseline = baseline ?? lineBaseline
+            for runIndex in line.runIndices {
+                let run = group.run(at: runIndex)
+                guard let font = instanceFonts[run.fontInstance] else {
+                    continue
+                }
+                let textStart = paragraph.start + run.textRange.lowerBound
+                let glyphs = run.glyphIndices.enumerated().map { order, glyphIndex in
+                    let glyph = group.glyph(at: glyphIndex)
+                    let down =
+                        run.verticalOffsetIndices.isEmpty
+                        ? 0
+                        : CGFloat(
+                            group.verticalOffset(at: run.verticalOffsetIndices.lowerBound + order)
+                        )
+                    let x = CGFloat(run.x + glyph.x)
+                    return TextDecorations.Glyph(
+                        index: textStart + Int(glyph.cluster),
+                        id: glyph.id,
+                        position: CGPoint(x: x, y: lineBaseline + down),
+                        pen: x,
+                        advance: 0
+                    )
+                }
+                runs.append(TextDecorations.Run(font: font, glyphs: glyphs))
+                let starts = Set(glyphs.map(\.index)).sorted()
+                let runEnd = paragraph.start + run.textRange.upperBound
+                for (position, start) in starts.enumerated() {
+                    clusterEnds[start] = position + 1 < starts.count ? starts[position + 1] : runEnd
+                }
+            }
+        }
+        guard let baseline else {
+            return nil
+        }
+        return TextDecorations(
+            runs: runs,
+            baseline: baseline,
+            characters: lineCharacters,
+            string: string
+        ) { [self] covered, claimed in
+            let end = max(covered.upperBound + 1, clusterEnds[covered.upperBound] ?? 0)
+            let held = (covered.lowerBound..<end).clamped(to: lineCharacters)
+            var owned: Range<Int>?
+            var cluster = clusterBoundaries.cluster(containing: held.lowerBound)
+            while !cluster.isEmpty, cluster.lowerBound < held.upperBound {
+                let first = max(cluster.lowerBound, lineCharacters.lowerBound)
+                if held.contains(first), claimed.insert(first).inserted {
+                    owned = (owned?.lowerBound ?? first)..<cluster.upperBound
+                }
+                cluster = clusterBoundaries.cluster(containing: cluster.upperBound)
+            }
+            guard let owned = owned?.clamped(to: lineCharacters), !owned.isEmpty else {
+                return nil
+            }
+            let rects = coreRects(
+                of: owned,
+                onLine: index,
+                characters: characters
+            )
+            guard let minX = rects.map(\.minX).min(), let maxX = rects.map(\.maxX).max() else {
+                return nil
+            }
+            return (minX, maxX - minX)
+        }
+    }
+
+    /// Places the task boxes on the tabs that hold them.
+    private func placeTaskBoxes(
+        _ spans: [TaskBoxSpan],
+        in string: NSAttributedString,
+        characters: NSString
+    ) -> [(frame: CGRect, isChecked: Bool, line: Int)] {
+        spans.compactMap { task in
+            guard let index = line(containing: task.location) else {
+                return nil
+            }
+            let rects = coreRects(
+                of: task.location..<(task.location + 1),
+                onLine: index,
+                characters: characters
+            )
+            guard let tab = rects.first else {
+                return nil
+            }
+            let frame = style.taskBox.frame(
+                onTab: rects.dropFirst().reduce(tab) { $0.union($1) },
+                baseline: lines[index].baseline,
+                font: string.attribute(.font, at: task.location, effectiveRange: nil) as? UIFont,
+                isRightToLeft: placements[index].isRightToLeft
+            )
+            return (frame, task.isChecked, index)
+        }
     }
 
     /// Returns about how many bytes of memory the layout keeps.
@@ -891,6 +1052,11 @@ package final class CoreBlockLayout: UnitLayout {
             let groupBytes = paragraph.displayList.lineGroups.reduce(0) { $0 + $1.bytes.count }
             bytes += 1_000 + groupBytes * 3 / 2
         }
+        for case let decorations? in lineDecorations {
+            bytes += 320 * decorations.segmentCount + 18 * decorations.glyphCount
+        }
+        bytes += 64 * taskBoxes.count
+        bytes += paintedExtents.count * MemoryLayout<ClosedRange<CGFloat>?>.stride
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
     }
 
@@ -1063,30 +1229,46 @@ package final class CoreBlockLayout: UnitLayout {
         return placed
     }
 
-    /// Returns whether the backgrounds of a line reach into the ink of an earlier line, or the ink
-    /// of a line into the backgrounds of an earlier one, by more than ``inkTolerance``.
+    /// Returns whether the rectangles that a line paints reach into the ink of an earlier line, or
+    /// the ink of a line into the rectangles of an earlier one, by more than ``inkTolerance``.
     ///
-    /// The core keeps the ink of its lines apart but does not know the backgrounds, which
-    /// ``measure(backgrounds:)`` then counts.
-    private func backgroundsReachIntoInk() -> Bool {
+    /// The core keeps the ink of its lines apart but does not know the rectangles, which
+    /// ``measure(painted:)`` then counts.
+    private func rectanglesReachIntoInk() -> Bool {
         var lowestInk = -CGFloat.infinity
-        var lowestBackground = -CGFloat.infinity
+        var lowestRectangle = -CGFloat.infinity
         for index in placements.indices {
-            let painted = index < lineBackgrounds.count ? lineBackgrounds[index].map(\.frame) : []
-            if let top = painted.map(\.minY).min(), lowestInk - top > Self.inkTolerance {
+            let painted = paintedExtent(ofLine: index)
+            if let top = painted?.lowerBound, lowestInk - top > Self.inkTolerance {
                 return true
             }
-            if let ink = placements[index].inkTop, lowestBackground - ink > Self.inkTolerance {
+            if let ink = placements[index].inkTop, lowestRectangle - ink > Self.inkTolerance {
                 return true
             }
             if let ink = placements[index].inkBottom {
                 lowestInk = max(lowestInk, ink)
             }
-            if let bottom = painted.map(\.maxY).max() {
-                lowestBackground = max(lowestBackground, bottom)
+            if let bottom = painted?.upperBound {
+                lowestRectangle = max(lowestRectangle, bottom)
             }
         }
         return false
+    }
+
+    /// Returns the heights that the backgrounds, strikethroughs, underlines and task boxes of a
+    /// line span at the scales that the layout prepares, or `nil` if the line paints none of them.
+    private func paintedExtent(ofLine index: Int) -> ClosedRange<CGFloat>? {
+        var frames = index < lineBackgrounds.count ? lineBackgrounds[index].map(\.frame) : []
+        let firstBox = taskBoxes.partitioningIndex { $0.line >= index }
+        let endBox = taskBoxes.partitioningIndex { $0.line > index }
+        frames += taskBoxes[firstBox..<endBox].map(\.frame)
+        var top = frames.map(\.minY).min() ?? .infinity
+        var bottom = frames.map(\.maxY).max() ?? -.infinity
+        if index < lineDecorations.count, let extent = lineDecorations[index]?.verticalExtent {
+            top = min(top, extent.lowerBound)
+            bottom = max(bottom, extent.upperBound)
+        }
+        return top <= bottom ? top...bottom : nil
     }
 
     /// Returns the ascent of the tallest font and the descent of the deepest one on a line, as
@@ -1337,8 +1519,16 @@ package final class CoreBlockLayout: UnitLayout {
         for background in lineBackgrounds.joined() {
             ink.add(background.frame.minX...background.frame.maxX)
         }
+        for case let decorations? in lineDecorations {
+            if let extent = decorations.horizontalExtent {
+                ink.add(extent)
+            }
+        }
         for rule in quoteRules {
             ink.add(rule.minX...rule.maxX)
+        }
+        for box in taskBoxes {
+            ink.add(box.frame.minX...box.frame.maxX)
         }
         return (ink.drawnExtent, ink.largestGlyphs)
     }
@@ -1367,17 +1557,18 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
     /// of the block.
     ///
-    /// It is the top of the run's boxes, or a whole point at or above the top of a background
-    /// where that lies higher. It is also no lower than a whole point at least 2 points above the
-    /// top of the run's ink, because antialiasing moves the drawn pixels past the ink.
+    /// It is the top of the run's boxes, or a whole point at or above the top of a rectangle that
+    /// a line of the run paints where that lies higher, as ``paintedExtent(ofLine:)`` spans them.
+    /// It is also no lower than a whole point at least 2 points above the top of the run's ink,
+    /// because antialiasing moves the drawn pixels past the ink.
     package func top(ofLines range: Range<Int>) -> CGFloat {
         var top = boxTop(ofLines: range)
         for index in range.clamped(to: placements.indices) {
             if let ink = placements[index].inkTop {
                 top = min(top, (ink - 2).rounded(.down))
             }
-            for background in index < lineBackgrounds.count ? lineBackgrounds[index] : [] {
-                top = min(top, background.frame.minY.rounded(.down))
+            if index < paintedExtents.count, let painted = paintedExtents[index] {
+                top = min(top, painted.lowerBound.rounded(.down))
             }
         }
         return top
@@ -1387,9 +1578,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// of the block.
     ///
     /// It is the bottom of the run's boxes, or a whole point at or below the bottom of a
-    /// background or of a quote rule that ends in the run where that lies lower. It is also no
-    /// higher than a whole point at least 2 points below the bottom of the run's ink, because
-    /// antialiasing moves the drawn pixels past the ink.
+    /// rectangle that a line of the run paints or of a quote rule that ends in the run where that
+    /// lies lower. It is also no higher than a whole point at least 2 points below the bottom of
+    /// the run's ink, because antialiasing moves the drawn pixels past the ink.
     package func bottom(ofLines range: Range<Int>) -> CGFloat {
         var bottom = boxBottom(ofLines: range)
         if let last = range.clamped(to: quoteRulesByLine.indices).last {
@@ -1402,8 +1593,8 @@ package final class CoreBlockLayout: UnitLayout {
             if let ink = placements[index].inkBottom {
                 bottom = max(bottom, (ink + 2).rounded(.up))
             }
-            for background in index < lineBackgrounds.count ? lineBackgrounds[index] : [] {
-                bottom = max(bottom, background.frame.maxY.rounded(.up))
+            if index < paintedExtents.count, let painted = paintedExtents[index] {
+                bottom = max(bottom, painted.upperBound.rounded(.up))
             }
         }
         return bottom
@@ -1493,23 +1684,29 @@ package final class CoreBlockLayout: UnitLayout {
         return runs
     }
 
-    /// Returns the backgrounds of the text on some of the block's lines and the quote rules beside
-    /// them.
+    /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
+    /// lines, the quote rules beside them and their task boxes.
     ///
-    /// A rule spans the lines of its quote, also outside `range`.
+    /// Strikethroughs and underlines sit on whole pixels from the baseline, as TextKit draws them
+    /// on a display with `scale` pixels per point. A rule spans the lines of its quote, also
+    /// outside `range`.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
-    ///   - scale: The pixels per point of the display that the rectangles draw on, which these
-    ///     rectangles do not depend on.
-    /// - Returns: For each line in order, its backgrounds. Then the rules. All are in the block's
-    ///   coordinates.
+    ///   - scale: The pixels per point of the display that the rectangles draw on.
+    /// - Returns: For each line in order, its backgrounds, then its strikethroughs, then its
+    ///   underlines. Then the rules, then the task boxes, with the check mark of a checked box
+    ///   after it. All are in the block's coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        var rectangles = Array(
-            range.clamped(to: lineBackgrounds.indices).map {
-                lineBackgrounds[$0]
-            }.joined()
-        )
+        var rectangles: [TextRectangle] = []
+        for line in range.clamped(to: lines.indices) {
+            if lineBackgrounds.indices.contains(line) {
+                rectangles += lineBackgrounds[line]
+            }
+            if lineDecorations.indices.contains(line) {
+                rectangles += lineDecorations[line]?.rectangles(scale: scale) ?? []
+            }
+        }
         var rules: Set<Int> = []
         for line in range.clamped(to: quoteRulesByLine.indices) {
             rules.formUnion(quoteRulesByLine[line])
@@ -1519,16 +1716,28 @@ package final class CoreBlockLayout: UnitLayout {
                 TextRectangle(kind: .rule, frame: quoteRules[index], color: style.quoteRuleColor)
             )
         }
-        return rectangles
+        return rectangles + taskBoxRectangles(lines: range)
+    }
+
+    /// Returns the rectangles that draw the task boxes on some of the block's lines, with the
+    /// check mark of a checked box after it.
+    private func taskBoxRectangles(lines range: Range<Int>) -> [TextRectangle] {
+        let start = taskBoxes.partitioningIndex { $0.line >= range.lowerBound }
+        let end = taskBoxes.partitioningIndex { $0.line >= range.upperBound }
+        return taskBoxes[start..<end].flatMap { box in
+            style.taskBox.rectangles(in: box.frame, isChecked: box.isChecked)
+        }
     }
 
     /// Draws some of the block's lines with Core Graphics, with the parts of quote rules beside
     /// them.
     ///
-    /// The lines draw their glyph runs and backgrounds, also where their ink reaches past their
-    /// boxes. Where a quote rule goes on past `range`, it draws only beside the boxes of the lines
-    /// in `range`, so the rules of consecutive runs of lines meet without overlapping pixels. At
-    /// its own ends it draws whole, even where a line's box reaches below the top of the next.
+    /// The lines draw their glyph runs, backgrounds, strikethroughs, underlines and task boxes,
+    /// also where their ink reaches past their boxes. Strikethroughs and underlines sit on whole
+    /// pixels of the context from the baseline. Where a quote rule goes on past `range`, it draws
+    /// only beside the boxes of the lines in `range`, so the rules of consecutive runs of lines
+    /// meet without overlapping pixels. At its own ends it draws whole, even where a line's box
+    /// reaches below the top of the next.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.
@@ -1542,11 +1751,17 @@ package final class CoreBlockLayout: UnitLayout {
         }
         let top = Self.pixelAligned(boxTop(ofLines: range), in: context)
         let bottom = Self.pixelAligned(boxBottom(ofLines: range), in: context)
-        var rectangles = Array(
-            range.clamped(to: lineBackgrounds.indices).map {
-                lineBackgrounds[$0]
-            }.joined()
-        )
+        let transform = context.userSpaceToDeviceSpaceTransform
+        let scale = (transform.a * transform.a + transform.b * transform.b).squareRoot()
+        var rectangles: [TextRectangle] = []
+        for line in range {
+            if lineBackgrounds.indices.contains(line) {
+                rectangles += lineBackgrounds[line]
+            }
+            if lineDecorations.indices.contains(line) {
+                rectangles += lineDecorations[line]?.rectangles(scale: scale) ?? []
+            }
+        }
         var rules: Set<Int> = []
         for line in range.clamped(to: quoteRulesByLine.indices) {
             rules.formUnion(quoteRulesByLine[line])
@@ -1572,6 +1787,7 @@ package final class CoreBlockLayout: UnitLayout {
                 )
             }
         }
+        rectangles += taskBoxRectangles(lines: range)
         let runs = glyphRuns(lines: range)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)

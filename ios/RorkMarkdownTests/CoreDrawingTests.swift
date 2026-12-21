@@ -39,7 +39,6 @@ func matchedBlocks(
                     width: LayoutSample.width,
                     fonts: fonts
                 ),
-                !core.hasUndrawnDecorations,
                 linesMatch(core, textKit)
             else {
                 unmatched += 1
@@ -210,29 +209,34 @@ private func coreLayout(
     )
 }
 
-@Test("The core counts strikethroughs and task boxes as decorations that it does not draw")
-func coreFlagsUndrawnDecorations() throws {
-    let fonts = try CoreFontState()
-    func flags(_ document: TestDocument) throws -> Bool {
-        try coreLayout(of: document, fonts: fonts).hasUndrawnDecorations
+@Test(
+    "The core draws strikethroughs, underlines and task boxes as TextKit 2 draws them, where its lines match TextKit 2's"
+)
+func coreDrawsDecorationsLikeTextKit() throws {
+    let size = TextSize.standard
+    var style = size.style
+    style.link.isUnderlined = true
+    let samples =
+        try LayoutSamples.all().filter { $0.name == "task list" } + taskListSamples
+        + textDecorationSamples
+    let (matched, _) = try matchedBlocks(samples, style: style, fonts: CoreFontState())
+    var checked = 0
+    var kinds: [TextRectangle.Kind] = []
+    for block in matched where !shapesElsewhere(block) {
+        let core = block.core
+        kinds += core.rectangles(lines: core.lines.indices, scale: InkCanvas.scale).map(\.kind)
+        let different = pixelsDifferingFromTextKit(block, size: size)
+        #expect(different == 0, "\(block.name): \(different) pixels differ")
+        checked += 1
     }
-    #expect(try flags(TestDocument([.paragraph([.text("a "), .strikethrough([.text("b")])])])))
+    #expect(checked >= 6)
+    #expect(kinds.contains(.strikethrough))
+    #expect(kinds.contains(.underline))
+    #expect(kinds.contains(.checkMark))
     #expect(
-        try flags(
-            TestDocument([
-                .list(TestList(items: [(true, [.paragraph([.text("Pack the map")])])]))
-            ])
-        )
-    )
-    #expect(
-        try !flags(
-            TestDocument([
-                .paragraph([
-                    .text("a "), .code("b"), .strong([.text("c")]),
-                    .link("https://example.com", [.text("d")]),
-                ])
-            ])
-        )
+        kinds.contains {
+            if case .uncheckedTaskBox = $0 { true } else { false }
+        }
     )
 }
 
@@ -419,11 +423,100 @@ func coreSelectionEndsHoldItsEnds() throws {
     #expect(banded.map(\.rect) == rects)
 }
 
+@Test(
+    "The core strikes through and underlines every character of a ligature, as the rules do over Core Text's runs"
+)
+func coreDecoratesWholeLigatures() throws {
+    var style = TextSize.standard.style
+    style.link.isUnderlined = true
+    let document = TestDocument([
+        .paragraph([
+            .strikethrough([.text("لا")]), .text(" و"), .link("https://example.com", [.text("لا")]),
+            .text("."),
+        ])
+    ])
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    func decorations(_ rectangles: [TextRectangle]) -> [CGRect] {
+        rectangles.filter { $0.kind == .strikethrough || $0.kind == .underline }.map(\.frame)
+    }
+    let expected = decorations(textKit.rectangles(lines: 0..<textKit.lines.count, scale: 2))
+    try #require(expected.count == 2)
+    #expect(decorations(core.rectangles(lines: core.lines.indices, scale: 2)) == expected)
+}
+
+@Test(
+    "The core strikes through and underlines each grapheme cluster that spans two runs once",
+    arguments: [
+        "\u{26A0}\u{FE0F}\u{200C}", "\u{26A0}\u{FE0F}\u{200C}\u{1F1EE}",
+        "\u{1F600}\u{26A0}\u{FE0F}\u{200C}",
+    ]
+)
+func coreDecoratesAClusterAcrossRunsOnce(text: String) throws {
+    var style = TextSize.standard.style
+    style.link.isUnderlined = true
+    let document = TestDocument([
+        .paragraph([
+            .text("Watch "), .link("https://example.com", [.text(text)]), .text(" and "),
+            .strikethrough([.text(text)]), .text(" out"),
+        ])
+    ])
+    let block = try #require(document.blocks.first)
+    let source = SourceSpan(document.source)
+    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let core = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    func spans(of frames: [CGRect]) -> [ClosedRange<CGFloat>] {
+        frames.sorted { $0.minX < $1.minX }.reduce(into: []) { spans, frame in
+            if let last = spans.last, frame.minX <= last.upperBound + 0.01 {
+                spans[spans.count - 1] = last.lowerBound...max(last.upperBound, frame.maxX)
+            } else {
+                spans.append(frame.minX...frame.maxX)
+            }
+        }
+    }
+    let rectangles = core.rectangles(lines: core.lines.indices, scale: 2)
+    let expected = textKit.rectangles(lines: 0..<textKit.lines.count, scale: 2)
+    for kind in [TextRectangle.Kind.strikethrough, .underline] {
+        let frames = rectangles.filter { $0.kind == kind }.map(\.frame)
+        try #require(!frames.isEmpty)
+        for (index, frame) in frames.enumerated() {
+            for other in frames[(index + 1)...] {
+                #expect(frame.intersection(other).width <= 0, "\(kind): \(frame) and \(other)")
+            }
+        }
+        let covered = spans(of: frames)
+        let textKitCovered = spans(of: expected.filter { $0.kind == kind }.map(\.frame))
+        #expect(covered.count == textKitCovered.count, "\(kind): \(covered) \(textKitCovered)")
+        for (span, textKitSpan) in zip(covered, textKitCovered) {
+            #expect(abs(span.lowerBound - textKitSpan.lowerBound) < 0.01, "\(kind): \(covered)")
+            #expect(abs(span.upperBound - textKitSpan.upperBound) < 0.01, "\(kind): \(covered)")
+        }
+    }
+}
+
 /// A known cause of differences between the geometry of ``CoreBlockLayout`` and of
 /// ``BlockLayout`` in a block whose lines match, which the comparison accepts until a change
 /// removes it.
 ///
-/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20.
+/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20 and 2026-12-21.
 private enum KnownGeometryDifference: String, CaseIterable {
     /// TextKit 2 puts the edge between two glyphs that kern where it would lie without the
     /// kerning in some lines, and the core puts it where the kerning moved the second glyph. The
@@ -435,6 +528,10 @@ private enum KnownGeometryDifference: String, CaseIterable {
     /// to the width, as it runs one that ends after a line feed. TextKit 2 stops such a selection
     /// at the character.
     case lineSeparator
+
+    /// TextKit 2 runs the frame of a link over a space that hangs past the width at the end of a
+    /// line, and the core stops the frame at the width, as both stop a selection there.
+    case hangingSpace
 
     /// The farthest in points that kerning moves an edge.
     static let kerningReach: CGFloat = 1.25
@@ -520,8 +617,10 @@ private func compareCoverage(_ rects: [CGRect], _ expected: [CGRect]) -> Compari
 /// selection of a character beside it. A hit test matches when it finds TextKit 2's offset, or an
 /// offset whose caret lies as near the point, give or take how far kerning moves an edge. It also
 /// matches when TextKit 2 finds an offset on another line than the point's, as it finds offset 0
-/// below a line separator that ends the text. The comparison runs at the standard text size for
-/// the reason that ``coreDrawsBlocksLikeTextKit()`` gives.
+/// below a line separator that ends the text. A link matches when its frames cover what TextKit 2's
+/// frames cover, however many frames there are, because callers only test points against the
+/// frames and unite them. The comparison runs at the standard text size for the reason that
+/// ``coreDrawsBlocksLikeTextKit()`` gives.
 @Test("The core's carets, hit tests, selections and links match TextKit 2's in matched blocks")
 func coreGeometryMatchesTextKit() throws {
     let (matched, _) = try matchedBlocks(
@@ -615,13 +714,22 @@ func coreGeometryMatchesTextKit() throws {
             record("selection", result, "\(block.name) selection of \(range)")
         }
         for (link, other) in zip(core.links, textKit.links) {
-            var frames: [CGRect] = []
-            for frame in other.frames where !frames.contains(frame) {
-                frames.append(frame)
+            var result =
+                link.destination == other.destination
+                ? compareCoverage(link.frames, other.frames) : .unexplained
+            let withinWidth = other.frames.map { frame in
+                CGRect(
+                    x: frame.minX,
+                    y: frame.minY,
+                    width: max(0, min(frame.maxX, core.width) - frame.minX),
+                    height: frame.height
+                )
             }
-            let result =
-                link.destination == other.destination && link.frames.count == frames.count
-                ? compareCoverage(link.frames, frames) : .unexplained
+            if result == .unexplained, link.destination == other.destination,
+                compareCoverage(link.frames, withinWidth) != .unexplained
+            {
+                result = .known(.hangingSpace)
+            }
             record("link", result, "\(block.name) link \(link.frames), TextKit \(other.frames)")
         }
         #expect(core.links.count == textKit.links.count, "\(block.name)")
