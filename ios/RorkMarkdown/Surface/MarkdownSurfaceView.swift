@@ -668,7 +668,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply else {
             return nil
         }
-        guard showsChangesWithStrips, let presentation, presentation.revision != reply.revision
+        guard stripGeometry != nil, let presentation, presentation.revision != reply.revision
         else {
             return reply.link(at: point)
         }

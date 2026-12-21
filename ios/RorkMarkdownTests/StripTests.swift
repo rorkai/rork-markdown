@@ -1053,6 +1053,32 @@ struct StripTests {
         #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds)
     }
 
+    @Test("A view of only code cards finds no link of a new layout before a pass shows it")
+    func linkOfANewLayoutNeedsAPassAfterCodeCards() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(
+            text: "```swift\nlet a = 1\n```",
+            drawsTextWithMetal: true
+        )
+        let layout = hosted.document.layout
+        try #require(hosted.surface.stripFrames.isEmpty)
+        hosted.document.update(
+            text: "[Open the site](https://example.com) and read on.",
+            isComplete: true
+        )
+        layout.ensureLayout(in: 0..<hosted.scrollView.bounds.height)
+        let unit = try #require(layout.allUnits().first)
+        let rect = try #require(unit.layout.selectionRects(in: 0..<4).first).rect
+        let point = CGPoint(x: rect.midX, y: unit.top + rect.midY)
+        try #require(layout.link(at: point) != nil)
+
+        #expect(hosted.surface.link(at: point) == nil)
+        hosted.surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.link(at: point)?.destination == "https://example.com")
+    }
+
     @Test("A reply cleared and filled again before the next layout pass reports no earlier height")
     func clearedAndRefilledReplyReportsNoEarlierHeight() async throws {
         try await loadStripRenderer()
