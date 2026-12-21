@@ -71,7 +71,8 @@ func glyphRendererDrawsCoreBlocksLikeCoreGraphics(scale: CGFloat) async throws {
     )
     let queue = try #require(device.makeCommandQueue())
     let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
-    let style = LayoutStyle.standard(for: traits)
+    var style = LayoutStyle.standard(for: traits)
+    style.link.isUnderlined = true
     let fonts = try CoreFontState()
     var checked = 0
     for sample in try LayoutSamples.all() + drawingSamples {
@@ -562,7 +563,7 @@ private func pixelsDiffering(_ drawn: [UInt8], _ expected: [UInt8], width: Int) 
 
 /// Task lists nested in a list and a quote and running right to left, which put their boxes at
 /// other places within a pixel than the task list of ``LayoutSamples``.
-private let taskListSamples: [LayoutSample] = [
+let taskListSamples: [LayoutSample] = [
     LayoutSample(
         name: "nested task list in a quote",
         document: TestDocument([
@@ -602,7 +603,7 @@ private let taskListSamples: [LayoutSample] = [
 
 /// Struck text and links in many fonts and directions, at line breaks and beside glyphs that
 /// reach below the baseline, which the tests also lay out with underlined links.
-private let textDecorationSamples: [LayoutSample] = {
+let textDecorationSamples: [LayoutSample] = {
     let link = "https://example.com"
     let mixed: [TestInline] = [
         .text("the gjpqy jar, "), .strong([.text("the bold box")]), .text(" and "),
