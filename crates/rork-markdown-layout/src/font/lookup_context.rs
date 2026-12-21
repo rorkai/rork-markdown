@@ -52,8 +52,8 @@ impl Reach {
 /// holds it. The backward reach is the sum over the lookups of the glyphs that each reads after
 /// the glyph where it applies, counted once for each feature tag that holds the lookup. Returns
 /// `None` when a lookup can carry a change back by any number of glyphs, when a substitution can
-/// give a glyph that `classes` does not class as a mark only glyphs that it does, when a table has
-/// feature variations or a version after 1.1, and when a table cannot be read.
+/// hide a glyph from a lookup that skips marks as [`changes_what_lookups_skip`] tells, when a
+/// table has feature variations or a version after 1.1, and when a table cannot be read.
 pub(super) fn lookup_reach(
     gsub: Option<Result<Gsub<'_>, ReadError>>,
     gpos: Option<Result<Gpos<'_>, ReadError>>,
@@ -74,9 +74,7 @@ pub(super) fn lookup_reach(
             return None;
         }
         let lookups = gsub.lookup_list().ok()?.lookups();
-        if let Some(classes) = classes
-            && makes_marks(&lookups, classes)?
-        {
+        if changes_what_lookups_skip(&lookups, classes)? {
             return None;
         }
         let applied = applications(&gsub.feature_list().ok()?, lookups.len())?;
@@ -94,29 +92,32 @@ pub(super) fn lookup_reach(
     Some(reach)
 }
 
-/// Returns whether a substitution of `lookups` can replace a glyph that `classes` does not class
-/// as a mark with glyphs that it all classes as marks, which a lookup that skips marks then passes
-/// over, or `None` when a subtable has a format that this does not read. A contextual
-/// substitution changes glyphs only through the lookups that it applies, which are among
+/// Returns whether a substitution of `lookups` can delete a glyph that is not in the class of marks
+/// that `classes`, the font's `GDEF` glyph classes, gives, or can replace glyphs on one side of
+/// that class with glyphs on the other, or `None` when a subtable has a format that this does not
+/// read. The core counts a cluster by the classes of its shaped glyphs, and a lookup that skips
+/// marks before such a substitution saw other classes. Without glyph classes, HarfRust takes each
+/// glyph's class from its character, which no substitution changes, and only a deletion counts. A
+/// contextual substitution changes glyphs only through the lookups that it applies, which are among
 /// `lookups`.
-fn makes_marks<'a>(
+fn changes_what_lookups_skip<'a>(
     lookups: &LayoutOffsetArray<'a, SubstitutionLookup<'a>>,
-    classes: &ClassDef<'_>,
+    classes: Option<&ClassDef<'_>>,
 ) -> Option<bool> {
-    let mark = |glyph: GlyphId| classes.get(glyph) == 3;
+    let mark = |glyph: GlyphId| classes.is_some_and(|classes| classes.get(glyph) == 3);
     for lookup in lookups.iter() {
         let found = match lookup.ok()?.subtables().ok()? {
-            SubstitutionSubtables::Single(subtables) => any(subtables.iter(), |subtable| {
-                single_makes_marks(&subtable, mark)
-            }),
+            SubstitutionSubtables::Single(subtables) => {
+                any(subtables.iter(), |subtable| single_changes(&subtable, mark))
+            }
             SubstitutionSubtables::Multiple(subtables) => any(subtables.iter(), |subtable| {
-                multiple_makes_marks(&subtable, mark)
+                multiple_changes(&subtable, mark)
             }),
             SubstitutionSubtables::Alternate(subtables) => any(subtables.iter(), |subtable| {
-                alternate_makes_marks(&subtable, mark)
+                alternate_changes(&subtable, mark)
             }),
             SubstitutionSubtables::Ligature(subtables) => any(subtables.iter(), |subtable| {
-                ligature_makes_marks(&subtable, mark)
+                ligature_changes(&subtable, mark)
             }),
             SubstitutionSubtables::Contextual(_)
             | SubstitutionSubtables::ChainContextual(_)
@@ -144,15 +145,15 @@ fn any<T>(
     Some(false)
 }
 
-/// Returns whether `subtable` replaces a glyph that `mark` does not accept with one that it
-/// accepts, or `None` when it has a format that this does not read.
-fn single_makes_marks(subtable: &SingleSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
+/// Returns whether `subtable` replaces a glyph with one that `mark` treats the other way, or
+/// `None` when it has a format that this does not read.
+fn single_changes(subtable: &SingleSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
     match subtable {
         SingleSubst::Format1(subtable) => {
             let delta = i64::from(subtable.delta_glyph_id());
             Some(subtable.coverage().ok()?.iter().any(|glyph| {
                 let moved = (i64::from(glyph.to_u32()) + delta) & 0xFFFF;
-                !mark(glyph) && u32::try_from(moved).is_ok_and(|moved| mark(GlyphId::new(moved)))
+                u32::try_from(moved).is_ok_and(|moved| mark(GlyphId::new(moved)) != mark(glyph))
             }))
         }
         SingleSubst::Format2(subtable) => Some(
@@ -161,42 +162,43 @@ fn single_makes_marks(subtable: &SingleSubst<'_>, mark: impl Fn(GlyphId) -> bool
                 .ok()?
                 .iter()
                 .zip(subtable.substitute_glyph_ids())
-                .any(|(glyph, replacement)| !mark(glyph) && mark(replacement.get().into())),
+                .any(|(glyph, replacement)| mark(replacement.get().into()) != mark(glyph)),
         ),
         _ => None,
     }
 }
 
-/// Returns whether `subtable` replaces a glyph that `mark` does not accept with glyphs that it
-/// all accepts, or `None` when it has a format that this does not read.
-fn multiple_makes_marks(
-    subtable: &MultipleSubst<'_>,
-    mark: impl Fn(GlyphId) -> bool,
-) -> Option<bool> {
+/// Returns whether `subtable` replaces a glyph that `mark` does not accept with no glyphs or with
+/// glyphs that it all accepts, or one that it accepts with glyphs of which it does not accept
+/// one, or `None` when it has a format that this does not read.
+fn multiple_changes(subtable: &MultipleSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
     let MultipleSubst::Format1(subtable) = subtable else {
         return None;
     };
     let glyphs = subtable.coverage().ok()?.iter();
+    let sequences = subtable.sequences().iter();
     any(
         glyphs
-            .zip(subtable.sequences().iter())
+            .zip(sequences)
             .map(|(glyph, sequence)| Ok((glyph, sequence?))),
         |(glyph, sequence)| {
             let replacements = sequence.substitute_glyph_ids();
-            Some(
-                !mark(glyph)
-                    && !replacements.is_empty()
-                    && replacements
-                        .iter()
-                        .all(|replacement| mark(replacement.get().into())),
-            )
+            let marks = replacements
+                .iter()
+                .filter(|replacement| mark(replacement.get().into()));
+            let count = marks.count();
+            Some(if mark(glyph) {
+                count < replacements.len()
+            } else {
+                count == replacements.len()
+            })
         },
     )
 }
 
-/// Returns whether `subtable` gives a glyph that `mark` does not accept an alternate that it
-/// accepts, or `None` when it has a format that this does not read.
-fn alternate_makes_marks(
+/// Returns whether `subtable` gives a glyph an alternate that `mark` treats the other way, or
+/// `None` when it has a format that this does not read.
+fn alternate_changes(
     subtable: &AlternateSubst<'_>,
     mark: impl Fn(GlyphId) -> bool,
 ) -> Option<bool> {
@@ -204,46 +206,38 @@ fn alternate_makes_marks(
         return None;
     };
     let glyphs = subtable.coverage().ok()?.iter();
+    let sets = subtable.alternate_sets().iter();
     any(
-        glyphs
-            .zip(subtable.alternate_sets().iter())
-            .map(|(glyph, set)| Ok((glyph, set?))),
+        glyphs.zip(sets).map(|(glyph, set)| Ok((glyph, set?))),
         |(glyph, set)| {
             Some(
-                !mark(glyph)
-                    && set
-                        .alternate_glyph_ids()
-                        .iter()
-                        .any(|alternate| mark(alternate.get().into())),
+                set.alternate_glyph_ids()
+                    .iter()
+                    .any(|alternate| mark(alternate.get().into()) != mark(glyph)),
             )
         },
     )
 }
 
-/// Returns whether `subtable` joins glyphs, one of which `mark` does not accept, into a ligature
-/// that it accepts, or `None` when it has a format that this does not read.
-fn ligature_makes_marks(
-    subtable: &LigatureSubst<'_>,
-    mark: impl Fn(GlyphId) -> bool,
-) -> Option<bool> {
+/// Returns whether `subtable` joins glyphs into a ligature that `mark` accepts though it does not
+/// accept one of them, or into one that it does not accept though it accepts them all, or `None`
+/// when it has a format that this does not read.
+fn ligature_changes(subtable: &LigatureSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
     let LigatureSubst::Format1(subtable) = subtable else {
         return None;
     };
     let glyphs = subtable.coverage().ok()?.iter();
+    let sets = subtable.ligature_sets().iter();
     any(
-        glyphs
-            .zip(subtable.ligature_sets().iter())
-            .map(|(glyph, set)| Ok((glyph, set?))),
+        glyphs.zip(sets).map(|(glyph, set)| Ok((glyph, set?))),
         |(first, set)| {
             any(set.ligatures().iter(), |ligature| {
-                Some(
-                    mark(ligature.ligature_glyph().into())
-                        && (!mark(first)
-                            || ligature
-                                .component_glyph_ids()
-                                .iter()
-                                .any(|component| !mark(component.get().into()))),
-                )
+                let components = ligature.component_glyph_ids();
+                let all_marks = mark(first)
+                    && components
+                        .iter()
+                        .all(|component| mark(component.get().into()));
+                Some(mark(ligature.ligature_glyph().into()) != all_marks)
             })
         },
     )

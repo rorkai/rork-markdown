@@ -142,6 +142,19 @@ impl Analysis {
         Self::default()
     }
 
+    /// Gives back the room that the lists of the analysis have past their lengths, as
+    /// [`shrink_to_length`](crate::shrink_to_length) does, so that an analysis that a layout keeps
+    /// for a paragraph that grew shorter holds no more than its text needs.
+    pub(crate) fn shrink_to_length(&mut self) {
+        crate::shrink_to_length(&mut self.paragraph_directions);
+        crate::shrink_to_length(&mut self.break_opportunities);
+        crate::shrink_to_length(&mut self.level_runs);
+        crate::shrink_to_length(&mut self.script_runs);
+        crate::shrink_to_length(&mut self.grapheme_boundaries);
+        crate::shrink_to_length(&mut self.tab_marks);
+        crate::shrink_to_length(&mut self.word_boundaries);
+    }
+
     /// The paragraphs of the text in order, each with its direction, which together cover all of
     /// it. Empty text has none.
     ///

@@ -1,6 +1,9 @@
+use std::ops::Range;
 use std::{fmt, mem};
 
-use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup};
+use icu_properties::props::{
+    DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, JoiningType,
+};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::tables::gdef::ClassDef;
 use read_fonts::types::GlyphId;
@@ -11,11 +14,12 @@ use super::{
     Typesetter, Writer, add_cluster_boundaries, bytes, check_input, check_metrics, context_end,
     end_item, index, is_right_to_left, offset_of, push_run, runs_ending_with_clusters, shape_text,
 };
-use crate::analysis::{Analysis, Analyzer};
+use crate::analysis::Analysis;
 use crate::display_list::{LineGroupContents, WritingDirection};
 use crate::fallback::{Fallback, FallbackCache, FallbackProvider, FixedFonts};
 use crate::font::Font;
 use crate::shape::{self, FontInstance};
+use crate::shrink_to_length;
 
 /// The layout of a paragraph that changes, such as one that streams in, which lays out each new
 /// version of the paragraph again from the first line that the change can move and keeps the
@@ -40,6 +44,33 @@ use crate::shape::{self, FontInstance};
 /// The layout keeps about 2.2 MB for a paragraph of 65 KB of Latin text in 1,462 lines, 1.6 MB of
 /// it in glyphs, besides 0.9 MB for its line groups, so a platform drops it once the paragraph
 /// stops changing and keeps only the display list.
+///
+/// # Examples
+///
+/// Each call takes the whole new version of the paragraph, not the text that it added, and the
+/// same fonts as the call before it. A font with only a character map gives each glyph half an
+/// em, so at 10 points the second version breaks after its space at a width of 12 points.
+///
+/// ```
+/// use rork_markdown_layout::font::{Font, TableData};
+/// use rork_markdown_layout::shape::FontInstance;
+/// use rork_markdown_layout::typesetter::{ParagraphLayout, ParagraphStyle, StyleRun};
+///
+/// let cmap = TableData::from_owner(vec![0_u8, 0, 0, 0]);
+/// let font = Font::from_tables(move |tag| (&tag == b"cmap").then(|| cmap.clone()))?;
+/// let fonts = [FontInstance::with_point_size(font, 10.0)];
+/// let style = ParagraphStyle { width: 12.0, ..ParagraphStyle::default() };
+/// let mut paragraph = ParagraphLayout::new();
+/// let runs = [StyleRun { range: 0..2, font: 0, style: 0 }];
+/// paragraph.lay_out("ab", &runs, &[], &fonts, &style)?;
+/// assert_eq!(paragraph.line_groups()[0].lines.len(), 1);
+/// let runs = [StyleRun { range: 0..5, font: 0, style: 0 }];
+/// paragraph.lay_out("ab cd", &runs, &[], &fonts, &style)?;
+/// let lines = &paragraph.line_groups()[0].lines;
+/// assert_eq!(lines.len(), 2);
+/// assert_eq!((lines[1].text_start, lines[1].text_length), (3, 2));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct ParagraphLayout {
     typesetter: Typesetter,
     line_groups: Vec<LineGroupContents>,
@@ -135,6 +166,10 @@ impl ParagraphLayout {
     ) -> Result<(), Error> {
         let laid_out = self.lay_out_again(text, runs, formulas, fallback, style);
         self.typesetter.release(self.previous.is_some());
+        if let Some(previous) = &mut self.previous {
+            previous.shrink_to_length();
+        }
+        shrink_to_length(&mut self.line_groups);
         laid_out
     }
 
@@ -191,7 +226,6 @@ impl ParagraphLayout {
             previous.analysis = Analysis::default();
             previous.text.clear();
             previous.text.push_str(text);
-            previous.text.shrink_to(text.len() + text.len() / 16);
             previous.runs.clear();
             previous.runs.extend_from_slice(&runs_ending_with_clusters(
                 runs,
@@ -224,6 +258,16 @@ pub(super) struct Previous {
     items: Vec<Item>,
     /// The runs with the fonts of the version before the typesetter's.
     font_runs: Vec<StyleRun>,
+}
+
+impl Previous {
+    /// Gives back the room that the lists that the layout keeps have past their lengths.
+    fn shrink_to_length(&mut self) {
+        self.text.shrink_to(self.text.len() + self.text.len() / 16);
+        shrink_to_length(&mut self.runs);
+        shrink_to_length(&mut self.items);
+        shrink_to_length(&mut self.font_runs);
+    }
 }
 
 /// A copy of a [`ParagraphStyle`] that owns its tab stops and language.
@@ -381,7 +425,6 @@ impl Typesetter {
         self.release_tab_stops();
         previous.text.clear();
         previous.text.push_str(text);
-        previous.text.shrink_to(text.len() + text.len() / 16);
         previous.runs.clear();
         previous.runs.extend_from_slice(given);
         written.map(|()| true)
@@ -503,11 +546,11 @@ impl Typesetter {
             .get(first)
             .filter(|old| old.range.start == item.range.start);
         if let (Some(reach), Some(old)) = (reach, old) {
-            let ends = (item.range.start, changed.min(old.range.end));
+            let end = changed.min(old.range.end);
             let mut shaped = Vec::new();
             let reach = usize::from(reach.backward);
             for clusters in [(reach + 2, WINDOW), (WINDOW, WIDE_WINDOW)] {
-                let Some(window) = self.window((text, &instance.font), ends, reach, clusters)
+                let Some(window) = self.window((text, &instance.font, old), end, reach, clusters)
                 else {
                     break;
                 };
@@ -520,29 +563,35 @@ impl Typesetter {
             .map(Some)
     }
 
-    /// Returns the window from which [`Self::reshape`] shapes the text of an item that starts at
-    /// `start` again, given a change at `end` or after it, in a font whose lookups carry a change
-    /// back by `reach` glyphs at most, with its stitch point `behind` counted clusters before `end`
-    /// and its start `clusters` counted clusters before the stitch point, or at the first boundary
-    /// before that where shaping the text on each side on its own gives the whole text's glyphs.
-    /// Returns `None` when the window reaches the item's start.
+    /// Returns the window from which [`Self::reshape`] shapes the text of an item again, given a
+    /// change at `end` or after it, where `old` is the item's old version, in a font whose lookups
+    /// carry a change back by `reach` glyphs at most. Its stitch point lies `behind` counted
+    /// clusters before `end`, and its start `clusters` counted clusters before the stitch point, or
+    /// at the first boundary before that where shaping the text on each side on its own gives the
+    /// whole text's glyphs. Returns `None` when the window reaches the item's start.
     ///
-    /// The counted clusters are those that [`lookups_can_pass`] does not accept, so each holds at
-    /// least one glyph that no lookup of the font passes over, since none that reads more than one
-    /// glyph skips base glyphs or ligatures, and no substitution turns such a glyph into marks. The
+    /// The counted clusters are those that [`lookups_can_pass`] does not accept with the old glyphs
+    /// of `old`, so each holds at least one glyph that shaping does not pass over, since no lookup
+    /// that reads more than one glyph skips base glyphs or ligatures, and no substitution deletes
+    /// such a glyph or moves a glyph into or out of the class of marks. The text before the change
+    /// is the old text, so its clusters keep their glyphs up to where the change reaches back. The
     /// glyphs are compared from the point that lies `reach` counted clusters and two more after the
     /// window start, because shaping also takes the positions of a pair of glyphs that Core Text
     /// kerns from shaping again from the cluster before the pair, as
     /// [`shape::shape`](crate::shape::shape) describes.
     fn window(
         &self,
-        (text, font): (&str, &Font),
-        (start, end): (u32, u32),
+        (text, font, old): (&str, &Font, &Item),
+        end: u32,
         reach: usize,
         (behind, clusters): (usize, usize),
     ) -> Option<Window> {
+        let start = old.range.start;
         let ahead = reach + 2;
         let classes = font.glyph_classes();
+        let hidden = font.glyph(' ');
+        let old_glyphs = &self.glyphs[old.glyphs.clone()];
+        let right_to_left = is_right_to_left(old.level);
         let last = self
             .boundaries
             .partition_point(|boundary| boundary.offset < end);
@@ -561,10 +610,12 @@ impl Typesetter {
                 .boundaries
                 .get(index + 1)
                 .map_or(end, |next| next.offset);
+            let range = boundary.offset..next;
             if next <= end
                 && !lookups_can_pass(
-                    (font, classes.as_ref()),
-                    &text[bytes(&(boundary.offset..next))],
+                    (classes.as_ref(), hidden),
+                    &text[bytes(&range)],
+                    cluster_glyphs(old_glyphs, right_to_left, range.clone()),
                 )
             {
                 counted += 1;
@@ -766,28 +817,35 @@ impl Typesetter {
         advance
     }
 
-    /// Frees what a [`ParagraphLayout`] does not keep between two layouts, which is the scratch
-    /// that a layout fills again, the boundaries of the shaped clusters before the last
-    /// [`KEPT_BOUNDARIES`], which [`Self::find_boundaries_from`] finds again when a change reaches
-    /// them, and the room that the glyphs and the line states have grown past their length. When
-    /// the layout `keeps` nothing for the next one, it frees the glyphs and the boundaries too.
+    /// Frees what a [`ParagraphLayout`] does not keep between two layouts, and the room that what
+    /// it keeps has past its length. It keeps the analysis, the items, the runs with their fonts,
+    /// the glyphs and the ink of those that it measured, the states that the lines started from,
+    /// and the boundaries of the last [`KEPT_BOUNDARIES`] shaped clusters, as
+    /// [`Self::find_boundaries_from`] finds the others again when a change reaches them. The rest
+    /// is scratch that a layout fills again, and the layout frees it all when it `keeps` nothing
+    /// for the next one.
     fn release(&mut self, keeps: bool) {
-        self.analyzer = Analyzer::new();
-        self.content_ends = Vec::new();
-        self.endable = Vec::new();
-        self.no_break_space_ends = Vec::new();
-        self.same_content_ends = Vec::new();
-        if !keeps {
-            self.glyphs = Vec::new();
-            self.boundaries = Vec::new();
-            self.line_states = Vec::new();
-            return;
+        let mut kept = Self::new();
+        kept.records_lines = self.records_lines;
+        kept.table_metrics = self.table_metrics;
+        if keeps {
+            let cut = self.boundaries.len().saturating_sub(KEPT_BOUNDARIES);
+            self.boundaries.drain(..cut);
+            kept.boundaries = mem::take(&mut self.boundaries);
+            kept.analysis = mem::take(&mut self.analysis);
+            kept.analysis.shrink_to_length();
+            kept.glyph_info = mem::take(&mut self.glyph_info);
+            kept.items = mem::take(&mut self.items);
+            kept.runs = mem::take(&mut self.runs);
+            kept.glyphs = mem::take(&mut self.glyphs);
+            kept.line_states = mem::take(&mut self.line_states);
+            shrink_to_length(&mut kept.boundaries);
+            shrink_to_length(&mut kept.items);
+            shrink_to_length(&mut kept.runs);
+            shrink_to_length(&mut kept.glyphs);
+            shrink_to_length(&mut kept.line_states);
         }
-        let cut = self.boundaries.len().saturating_sub(KEPT_BOUNDARIES);
-        self.boundaries.drain(..cut);
-        self.boundaries.shrink_to(2 * KEPT_BOUNDARIES);
-        shrink_to_length(&mut self.glyphs);
-        shrink_to_length(&mut self.line_states);
+        *self = kept;
     }
 }
 
@@ -795,15 +853,6 @@ impl Typesetter {
 /// the end of the text back, which covers the windows that [`Typesetter::reshape`] reads after an
 /// addition to the end and the lines that such an addition lays out again.
 const KEPT_BOUNDARIES: usize = 512;
-
-/// Gives back the room that `items` has past a sixteenth more than its length, once it has grown
-/// to an eighth more, so that a list that grows by a little at each layout copies itself about
-/// twice each time it grows by a sixteenth.
-fn shrink_to_length<T>(items: &mut Vec<T>) {
-    if items.capacity() > items.len() + items.len() / 8 {
-        items.shrink_to(items.len() + items.len() / 16);
-    }
-}
 
 /// How many clusters that [`Typesetter::window`] counts the first window of shaping again spans
 /// before its stitch point, and the second one after it.
@@ -845,23 +894,52 @@ fn mark_read_end(text: &str, (_, last): (u32, u32)) -> u32 {
         .map_or(0, |character| offset_of(character.len_utf8()))
 }
 
-/// Whether a lookup of `font`, whose `GDEF` table gives the glyph classes `classes`, can pass
-/// over every glyph of the cluster that holds `text`. That holds unless one of its characters is
-/// neither a mark nor default-ignorable and, when the font classes its glyphs, the font gives it
-/// a glyph that is not in the class of marks. HarfRust passes over the glyphs in that class for a
-/// lookup that skips marks, or over the glyphs of marks when the font classes no glyphs, and over
-/// default-ignorable glyphs that a lookup does not match.
-fn lookups_can_pass((font, classes): (&Font, Option<&ClassDef<'_>>), text: &str) -> bool {
+/// Whether shaping can pass over every glyph of the cluster that holds `text` and that shaping
+/// gave `glyphs`, in a font whose `GDEF` table gives the glyph classes `classes` and whose glyph
+/// for a hidden character is `hidden`. That holds when each character of the cluster is a mark,
+/// default-ignorable or transparent to Arabic joining, and, when the font classes its glyphs, also
+/// when each of the glyphs is in the class of marks or a hidden character's glyph with no advance.
+///
+/// A lookup that skips marks passes over the glyphs in that class, or over the glyphs of marks
+/// when the font classes no glyphs, and any lookup passes over the default-ignorable glyphs that
+/// it does not match. Arabic joining passes over transparent characters, and among them over
+/// format characters such as U+FFF9 that are neither marks nor default-ignorable. The glyphs are
+/// those that shaping gave, so a cluster whose letter shaping composed with its mark into a glyph
+/// in the class of marks counts as one that a lookup passes over.
+fn lookups_can_pass(
+    (classes, hidden): (Option<&ClassDef<'_>>, Option<u16>),
+    text: &str,
+    glyphs: &[ShapedGlyph],
+) -> bool {
     let categories = CodePointMapData::<GeneralCategory>::new();
+    let joining = CodePointMapData::<JoiningType>::new();
     let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
-    !text.chars().any(|character| {
-        !GeneralCategoryGroup::Mark.contains(categories.get(character))
-            && !ignorable.contains(character)
-            && classes.is_none_or(|classes| {
-                font.glyph(character)
-                    .is_some_and(|glyph| classes.get(GlyphId::new(u32::from(glyph))) != 3)
-            })
+    text.chars().all(|character| {
+        GeneralCategoryGroup::Mark.contains(categories.get(character))
+            || ignorable.contains(character)
+            || joining.get(character) == JoiningType::Transparent
+    }) || classes.is_some_and(|classes| {
+        glyphs.iter().all(|glyph| {
+            classes.get(GlyphId::new(u32::from(glyph.id))) == 3
+                || (Some(glyph.id) == hidden && glyph.x_advance == 0.0)
+        })
     })
+}
+
+/// Returns the glyphs of `glyphs`, the glyphs of an item in visual order, whose clusters start in
+/// `range`.
+fn cluster_glyphs(
+    glyphs: &[ShapedGlyph],
+    right_to_left: bool,
+    range: Range<u32>,
+) -> &[ShapedGlyph] {
+    let at =
+        |offset: u32| glyphs.partition_point(|glyph| (glyph.cluster < offset) != right_to_left);
+    if right_to_left {
+        &glyphs[at(range.end)..at(range.start)]
+    } else {
+        &glyphs[at(range.start)..at(range.end)]
+    }
 }
 
 /// Returns the first offset, in the order of the text, of a cluster whose glyphs differ between

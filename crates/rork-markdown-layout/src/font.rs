@@ -808,8 +808,10 @@ impl Font {
     /// of glyphs. A reverse chaining substitution does, because it applies from the end of the text
     /// to glyphs that it has already changed, and so does a cursive attachment, which moves every
     /// glyph of a chain with its last. So does a lookup that reads more than one glyph and skips
-    /// base glyphs or ligatures, and a substitution that gives a glyph that the `GDEF` table does
-    /// not class as a mark only glyphs that it does, which a lookup that skips marks passes over.
+    /// base glyphs or ligatures. Nor is there one when a substitution replaces glyphs that the
+    /// `GDEF` table classes as marks with one that it does not, or the other way, or deletes a
+    /// glyph that is not a mark, because the core counts a cluster by the classes of its shaped
+    /// glyphs and a lookup before the substitution saw other classes.
     /// The `usMaxContext` field of the `OS/2` table is not read, because it gives only the widest
     /// single lookup and a font tool writes it. SF Pro, SF Hebrew and SF Arabic give backward
     /// reaches of 18, 9 and 19 and backtracks of 4, 1 and 2 (iOS 27.2 simulator, 2026-12-21).
