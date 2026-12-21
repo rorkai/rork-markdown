@@ -754,7 +754,9 @@ package final class MarkdownSurfaceView: UIView {
         guard reply.needsLayout(in: heights) else {
             return
         }
-        if showsChangesWithStrips, !showsLatestLayoutInNextPass, let presentation {
+        if showsChangesWithStrips, !showsLatestLayoutInNextPass, let presentation,
+            showsDrawnArea(of: presentation)
+        {
             reply.holdHeight(presentation.height, for: self)
         }
         reply.anchor = shown.minY + readerPlaceBelowTop(of: reply)
@@ -962,10 +964,7 @@ package final class MarkdownSurfaceView: UIView {
             if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
                 continue
             }
-            guard
-                drawsWithStrips
-                    || reply.hasCurrentLayout(in: plan.top..<plan.top + plan.signature.height)
-            else {
+            guard drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply) else {
                 continue
             }
             isReady = false
@@ -1708,10 +1707,7 @@ package final class MarkdownSurfaceView: UIView {
             if !isVisible {
                 stripLayers.removeValue(forKey: index)?.remove()
             }
-            guard
-                drawsWithStrips
-                    || reply.hasCurrentLayout(in: plan.top..<plan.top + plan.signature.height)
-            else {
+            guard drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply) else {
                 continue
             }
             requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
@@ -2061,6 +2057,17 @@ package final class MarkdownSurfaceView: UIView {
     /// How far a line's box may lie outside a strip for the strip to draw the line, in points,
     /// because a line's ink can reach past its box.
     private static let stripReach: CGFloat = 48
+
+    /// Returns whether each unit that a strip draws shows the latest layout of its block.
+    ///
+    /// The method looks only at those units, so a code card or another block that the strip
+    /// does not draw can still wait for its layout.
+    private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
+        plan.units.allSatisfy { drawn in
+            let top = drawn.unit.top
+            return reply.hasCurrentLayout(in: top..<top + max(1, drawn.unit.layout.height))
+        }
+    }
 
     /// The lines that a strip draws and what they look like, as of the reply's current layout.
     private struct StripPlan {
