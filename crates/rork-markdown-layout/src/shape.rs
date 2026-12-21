@@ -2122,7 +2122,12 @@ fn stops_kerning(font: &Font, character: char, passing: Option<&ClassDef<'_>>) -
 /// and moved them in Arial Unicode MS. In Bengali text in Arial Unicode MS and in Tamil text in
 /// Arial Unicode MS and Tamil Sangam MN, Core Text left them where the font put them (macOS 27.0.1,
 /// 2026-12-19).
-const MOVES_UNATTACHED_MARKS: [Script; 13] = [
+///
+/// Old Italic is here for the Hebrew text that [`Font::shapes_hebrew_as_old_italic`] holds for,
+/// which has only characters of the Common and Inherited scripts. Core Text centered U+0338 over a
+/// zero in such text in the system font, as it does in Common text. Noto Sans Old Italic maps no
+/// mark (macOS 27.0.1, 2026-12-21).
+const MOVES_UNATTACHED_MARKS: [Script; 14] = [
     Script::ARMENIAN,
     Script::CHEROKEE,
     Script::COMMON,
@@ -2136,6 +2141,7 @@ const MOVES_UNATTACHED_MARKS: [Script; 13] = [
     Script::INHERITED,
     Script::KATAKANA,
     Script::LATIN,
+    Script::OLD_ITALIC,
 ];
 
 /// Moves each nonspacing mark of `glyphs`, which shaping gave the left-to-right range of `input`,
