@@ -17,6 +17,18 @@ package struct LayoutUnits: Sendable {
     /// A block always has at least one unit, even without records.
     private var units: [LayoutUnit] = []
 
+    /// The sums of the text counts of the units before each unit.
+    ///
+    /// The last sum covers every unit. ``textCounts(ofUnits:)`` subtracts two of these, so that
+    /// it takes the same time for any number of units.
+    private var countSums: [UnitCounts] = [UnitCounts()]
+
+    private struct UnitCounts: Sendable {
+        var halfEms = 0
+        var paragraphs = 0
+        var lineBreaks = 0
+    }
+
     /// What the units of the block share, such as a list's numbering and spacing.
     ///
     /// If it changes, every unit lays out again.
@@ -80,6 +92,7 @@ package struct LayoutUnits: Sendable {
     ///     ends.
     package init(of block: PatchBlock, source: [UInt16]) {
         build(block, source: source, fromUnit: 0)
+        sumCounts(from: 0)
     }
 
     /// Splits a changed block into units again from the unit that holds the record before its
@@ -104,7 +117,9 @@ package struct LayoutUnits: Sendable {
         if record > 0, units.first?.children != nil {
             first = unit(holding: record - 1)
         }
-        return build(block, source: source, fromUnit: first)
+        let changed = build(block, source: source, fromUnit: first)
+        sumCounts(from: changed)
+        return changed
     }
 
     /// Returns the units from an index to the end, in an array of their own.
@@ -116,18 +131,28 @@ package struct LayoutUnits: Sendable {
     ///
     /// Indexes past the last unit stand for the end of the units.
     package func units(from first: Int, to end: Int) -> [LayoutUnit] {
-        let end = min(end, units.count)
-        let first = min(first, end)
+        let slice = sharedUnits(from: first, to: end)
         var copy: [LayoutUnit] = []
-        copy.reserveCapacity(end - first)
-        copy.append(contentsOf: units[first..<end])
+        copy.reserveCapacity(slice.count)
+        copy.append(contentsOf: slice)
         return copy
     }
 
+    /// Returns the units from one index up to another without copying them.
+    ///
+    /// The slice shares the storage of the units, so a change to the units while it lives
+    /// copies every unit. Use ``units(from:to:)`` for units that outlive the call, such as those
+    /// of a layout job. Indexes past the last unit stand for the end of the units, and the slice
+    /// keeps the indexes of the units.
+    package func sharedUnits(from first: Int, to end: Int) -> ArraySlice<LayoutUnit> {
+        let end = min(end, units.count)
+        return units[min(first, end)..<end]
+    }
+
     /// About how many bytes of memory the units keep in their copies of the source and the
-    /// records.
+    /// records, and in the sums of their text counts.
     package var retainedBytes: Int {
-        units.reduce(0) { $0 + $1.retainedBytes }
+        units.reduce(MemoryLayout<UnitCounts>.stride * countSums.count) { $0 + $1.retainedBytes }
     }
 
     /// Returns the width of the text in a run of units in half ems, and the number of paragraphs,
@@ -135,10 +160,24 @@ package struct LayoutUnits: Sendable {
     package func textCounts(
         ofUnits range: Range<Int>
     ) -> (halfEms: Int, paragraphs: Int, lineBreaks: Int) {
-        units[range.clamped(to: units.indices)].reduce(into: (0, 0, 0)) { counts, unit in
-            counts.0 += unit.halfEms
-            counts.1 += unit.paragraphs
-            counts.2 += unit.lineBreaks
+        let range = range.clamped(to: units.indices)
+        let start = countSums[range.lowerBound]
+        let end = countSums[range.upperBound]
+        return (
+            end.halfEms - start.halfEms, end.paragraphs - start.paragraphs,
+            end.lineBreaks - start.lineBreaks
+        )
+    }
+
+    /// Sums the text counts of the units from an index to the end, after those units changed.
+    private mutating func sumCounts(from first: Int) {
+        countSums.removeSubrange(min(first + 1, countSums.count)...)
+        for unit in units[(countSums.count - 1)...] {
+            var sum = countSums[countSums.count - 1]
+            sum.halfEms += unit.halfEms
+            sum.paragraphs += unit.paragraphs
+            sum.lineBreaks += unit.lineBreaks
+            countSums.append(sum)
         }
     }
 

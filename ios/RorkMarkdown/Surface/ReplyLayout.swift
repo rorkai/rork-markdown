@@ -158,7 +158,7 @@ package final class ReplyLayout {
     }
 
     /// The line heights and spacing of a style that estimates of block heights read.
-    private struct HeightEstimator {
+    private struct HeightEstimator: Equatable {
         private let codeLineDistance: CGFloat
         private let bodyPointSize: CGFloat
         private let bodyLineHeight: CGFloat
@@ -216,6 +216,55 @@ package final class ReplyLayout {
             let halfEmsPerLine = max(1, width / (pointSize * 0.5))
             let starts = CGFloat(starts)
             return max(starts, starts / 2 + CGFloat(halfEms) / halfEmsPerLine)
+        }
+    }
+
+    /// The estimated heights of a block's units, summed from the first unit.
+    ///
+    /// The estimated places of units without a layout follow these sums. The sums hold for one
+    /// width and one estimator. After a change to the block's units, the entry discards the sums
+    /// from the first changed unit, and ``sum(_:width:estimator:)`` adds them again.
+    private struct EstimatedUnitHeights {
+        private var width: CGFloat?
+        private var estimator: HeightEstimator?
+        private var sums: [CGFloat] = [0]
+
+        /// The sum of the estimated heights of the units before a unit.
+        ///
+        /// Read it only after ``sum(_:width:estimator:)`` for the block's current units. The
+        /// number of units stands for the sum of all of them.
+        subscript(unit: Int) -> CGFloat {
+            sums[unit]
+        }
+
+        /// Sums the estimated heights of the units that have no sum yet.
+        ///
+        /// If the width or the estimator differs from that of the sums, every unit gets a new
+        /// sum. If every unit already has a sum, the call writes nothing. A copy of the entry
+        /// that shares the sums then does not make them copy their storage.
+        ///
+        /// - Parameters:
+        ///   - plan: The block's current units.
+        ///   - width: The width of the reply in points.
+        ///   - estimator: The estimator of the block's style.
+        mutating func sum(_ plan: LayoutUnits, width: CGFloat, estimator: HeightEstimator) {
+            if self.width != width || self.estimator != estimator {
+                self.width = width
+                self.estimator = estimator
+                sums.removeSubrange(1...)
+            }
+            guard sums.count <= plan.count else {
+                return
+            }
+            for unit in (sums.count - 1)..<plan.count {
+                let height = estimator.height(of: plan, units: unit..<(unit + 1), width: width)
+                sums.append(sums[unit] + height)
+            }
+        }
+
+        /// Discards the sums that include a unit or any unit after it.
+        mutating func discard(from unit: Int) {
+            sums.removeSubrange(min(unit + 1, sums.count)...)
         }
     }
 
@@ -584,8 +633,12 @@ package final class ReplyLayout {
 
         /// The units of the block's latest revision.
         ///
-        /// The layout that the reply shows can be from an older revision.
-        var plan: LayoutUnits
+        /// The layout that the reply shows can be from an older revision. Change the units only
+        /// through ``updatePlan(to:source:fromRecord:)`` or ``replacePlan(with:)``. Both keep
+        /// ``estimatedHeights`` in step with the units.
+        private(set) var plan: LayoutUnits
+
+        private var estimatedHeights = EstimatedUnitHeights()
         var units: [Unit] = []
 
         /// The width in points of the widest of ``units``.
@@ -636,6 +689,12 @@ package final class ReplyLayout {
         /// Counts the frames that changed the code of a block that a renderer's view shows while
         /// it streams.
         var liveRevision: UInt64 = 0
+
+        init(key: Key, version: UInt64, plan: LayoutUnits) {
+            self.key = key
+            self.version = version
+            self.plan = plan
+        }
 
         /// The block's id if it is a code block, whose units draw on the code block's card and
         /// never in strips.
@@ -720,6 +779,84 @@ package final class ReplyLayout {
         mutating func measureContentWidth() {
             contentWidth = units.reduce(0) { max($0, $1.layout.contentWidth) }
         }
+
+        /// Moves each unit from a position on to just below the unit before it.
+        mutating func stackUnits(from start: Int) {
+            guard start > 0, start < units.count else {
+                return
+            }
+            var next = units[start - 1].offset + units[start - 1].layout.advance
+            for position in start..<units.count {
+                units[position].offset = next + units[position].layout.leadingSpacing
+                next = units[position].offset + units[position].layout.advance
+            }
+        }
+
+        /// Widens ``contentWidth`` to fit units that the block just added to its units.
+        mutating func measureContentWidth(including addedUnits: [Unit]) {
+            contentWidth = addedUnits.reduce(contentWidth) { max($0, $1.layout.contentWidth) }
+        }
+
+        /// Splits the changed block into units again and discards the estimated heights of the
+        /// units that changed.
+        ///
+        /// See ``LayoutUnits/update(to:source:fromRecord:)`` for the unit that the split starts
+        /// at.
+        ///
+        /// - Returns: The index of the first unit that changed, or 0 when every unit changed.
+        mutating func updatePlan(
+            to block: PatchBlock,
+            source: [UInt16],
+            fromRecord record: Int
+        ) -> Int {
+            let unit = plan.update(to: block, source: source, fromRecord: record)
+            estimatedHeights.discard(from: unit)
+            return unit
+        }
+
+        mutating func replacePlan(with plan: LayoutUnits) {
+            self.plan = plan
+            estimatedHeights = EstimatedUnitHeights()
+        }
+
+        /// Sums the estimated heights of the units that have no sum yet. ``unitTop(_:)`` reads
+        /// these sums.
+        mutating func sumEstimatedHeights(width: CGFloat, estimator: HeightEstimator) {
+            estimatedHeights.sum(plan, width: width, estimator: estimator)
+        }
+
+        /// Returns the distance in points from the top of the block to the top of one of its
+        /// units, or to the bottom of the last unit for the number of units.
+        ///
+        /// A unit laid out from the block's current plan is at its exact place. The units above
+        /// the first such unit share the height above it in proportion to their estimated
+        /// heights, and the units below the last one share the rest of the block's height in the
+        /// same way. If the block's units belong to an older plan, every place is estimated.
+        ///
+        /// The shares follow the block's height rather than the sum of the units' estimates,
+        /// because a block that arrived from a parse off the main actor has an estimate scaled to
+        /// the height that the reply kept meanwhile. Call ``sumEstimatedHeights(width:estimator:)``
+        /// first.
+        func unitTop(_ unit: Int) -> CGFloat {
+            let count = plan.count
+            guard laidOutRevision == revision, let first = units.first, let last = units.last
+            else {
+                let scale = max(0, height) / max(1, estimatedHeights[count])
+                return estimatedHeights[unit] * scale
+            }
+            if unit < firstUnitIndex {
+                let scale = max(0, first.offset) / max(1, estimatedHeights[firstUnitIndex])
+                return estimatedHeights[unit] * scale
+            }
+            let end = firstUnitIndex + units.count
+            if unit < end {
+                return units[unit - firstUnitIndex].offset
+            }
+            let bottom = last.offset + last.layout.height
+            let scale =
+                max(0, height - bottom) / max(1, estimatedHeights[count] - estimatedHeights[end])
+            return bottom + (estimatedHeights[unit] - estimatedHeights[end]) * scale
+        }
     }
 
     private struct Unit {
@@ -741,13 +878,21 @@ package final class ReplyLayout {
 
         /// The units of the block to lay out, from ``firstUnit`` to the end or to a unit that
         /// the work stops before.
-        let units: [LayoutUnit]
+        ///
+        /// Work for a layout on the main actor shares the storage of the block's units. Work for
+        /// a layout job holds a copy, because the block's units can change while the job runs.
+        let units: ArraySlice<LayoutUnit>
 
         /// The colors of the lines of a code block.
         let codeColors: CodeColors
 
         /// Whether the layout calls ``BlockLayout/prepareGlyphRuns()`` on each unit.
         let preparesGlyphRuns: Bool
+
+        /// Returns the unit at a position counted from ``firstUnit``.
+        func unit(at position: Int) -> LayoutUnit {
+            units[units.startIndex + position]
+        }
     }
 
     /// The lines of a code block that a highlighter call colors.
@@ -1622,7 +1767,7 @@ package final class ReplyLayout {
 
     private func update(at index: Int, to block: PatchBlock, source: [UInt16], from record: Int) {
         let highlighted = entries[index].highlightedCode(from: record)
-        let unit = entries[index].plan.update(to: block, source: source, fromRecord: record)
+        let unit = entries[index].updatePlan(to: block, source: source, fromRecord: record)
         entries[index].revision += 1
         let key = entries[index].key
         if !entries[index].isCustom {
@@ -1656,7 +1801,7 @@ package final class ReplyLayout {
                         ? nil
                         : CodeExcerpt(of: entry.plan, lines: 0..<entry.plan.codeLineCounts.all)
                 }
-                entry.plan = plan ?? LayoutUnits(of: block, source: source)
+                entry.replacePlan(with: plan ?? LayoutUnits(of: block, source: source))
                 entry.revision += 1
                 entry.dropCodeColors(unlessMatching: highlighted)
                 if entry.custom != nil, shownCode?.matches(entry.plan) != true {
@@ -2036,7 +2181,7 @@ package final class ReplyLayout {
                 !entries[index].isCustom
             {
                 let result = Self.layout(
-                    work(at: index, fromUnit: 0),
+                    work(at: index, fromUnit: 0, sharesUnits: true),
                     width: width,
                     style: style,
                     maximumUnitLength: Self.largestSynchronousUnit
@@ -2209,19 +2354,20 @@ package final class ReplyLayout {
                 entries.partitioningIndex { $0.top + $0.height > area.lowerBound }
             )
             while index < entries.count, entries[index].top < area.upperBound {
-                let entry = entries[index]
-                let tops = entry.top < area.lowerBound ? unitTops(of: entry) : []
-                let startsInArea = tops.count < 3 || entry.top + tops[1] > area.lowerBound
-                if !entry.isCustom, entry.laidOutRevision == nil,
-                    pending[entry.key, default: 0] == 0, startsInArea
+                let key = entries[index].key
+                let top = entries[index].top
+                if !entries[index].isCustom, entries[index].laidOutRevision == nil,
+                    pending[key, default: 0] == 0,
+                    top >= area.lowerBound || entries[index].plan.count < 2
+                        || top + unitTop(1, ofEntryAt: index) > area.lowerBound
                 {
                     work.append(
                         (
                             self.work(at: index, fromUnit: 0, preparesGlyphRuns: preparesGlyphRuns),
-                            area.upperBound - entry.top
+                            area.upperBound - top
                         )
                     )
-                    pending[entry.key] = nil
+                    pending[key] = nil
                 }
                 index += 1
             }
@@ -2320,13 +2466,12 @@ package final class ReplyLayout {
             return false
         }
         let key = entries[index].key
-        let plan = entries[index].plan
+        let unitCount = entries[index].plan.count
         let blockTop = entries[index].top
         let unitsStyle = styleReference(of: entries[index])
-        let tops = unitTops(of: entries[index])
-        var startUnit = 0
-        while startUnit + 1 < plan.count, blockTop + tops[startUnit + 1] <= visible.lowerBound {
-            startUnit += 1
+        let lowerBound = visible.lowerBound
+        var startUnit = (0..<max(0, unitCount - 1)).partitioningIndex {
+            blockTop + unitTop($0 + 1, ofEntryAt: index) > lowerBound
         }
         let firstUnit = entries[index].firstUnitIndex
         let laidOutUnits = firstUnit..<(firstUnit + entries[index].units.count)
@@ -2339,29 +2484,30 @@ package final class ReplyLayout {
         }
         let fillsAboveUnits =
             hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
-            && blockTop + tops[firstUnit] < visible.upperBound
+            && blockTop + entries[index].units[0].offset < visible.upperBound
             && anchor?.followsUnits(of: key, version: entries[index].version) == true
         if fillsAboveUnits {
-            let space = blockTop + tops[firstUnit] - visible.lowerBound
+            let firstTop = entries[index].units[0].offset
+            let space = blockTop + firstTop - visible.lowerBound
             let filled = layoutUnitsUpward(at: index, before: firstUnit, filling: space)
             if filled {
                 let kept = entries[index].units[firstUnit - entries[index].firstUnitIndex]
-                let shift = kept.offset - tops[firstUnit]
+                let shift = kept.offset - firstTop
                 visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
             }
             let extended = layoutUnitsBelow(at: index, in: visible, anchor: anchor)
             return filled || extended
         }
-        guard startUnit < plan.count else {
+        guard startUnit < unitCount else {
             return false
         }
         pending[key] = nil
-        var top = blockTop + tops[startUnit]
-        if extendsUnits, let last = entries[index].units.last {
-            top = blockTop + last.offset + last.layout.advance
-        }
+        let previous = extendsUnits ? entries[index].units.last : nil
+        let startTop =
+            previous.map { $0.offset + $0.layout.advance } ?? unitTop(startUnit, ofEntryAt: index)
+        let top = blockTop + startTop
         let result = Self.layout(
-            work(at: index, fromUnit: startUnit),
+            work(at: index, fromUnit: startUnit, sharesUnits: true),
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit
@@ -2375,35 +2521,35 @@ package final class ReplyLayout {
             return true
         }
         var units: [Unit] = []
-        if extendsUnits {
-            swap(&units, &entries[index].units)
-        }
+        units.reserveCapacity(result.units.count)
+        var last = previous
         for unit in result.units {
-            let offset =
-                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
-                ?? tops[startUnit]
-            units.append(
-                Unit(
-                    serial: nextSerial,
-                    layout: unit.layout,
-                    lineRuns: unit.lineRuns,
-                    offset: offset
-                )
+            let laidOut = Unit(
+                serial: nextSerial,
+                layout: unit.layout,
+                lineRuns: unit.lineRuns,
+                offset: last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
+                    ?? startTop
             )
+            units.append(laidOut)
+            last = laidOut
             nextSerial += 1
         }
         let end = result.firstUnit + result.units.count
-        let replaced = entries[index].units
-        entries[index].units = units
-        Self.release(consume replaced)
-        entries[index].measureContentWidth()
-        if !extendsUnits {
+        if extendsUnits {
+            entries[index].units.append(contentsOf: units)
+            entries[index].measureContentWidth(including: units)
+        } else {
+            let replaced = entries[index].units
+            entries[index].units = units
+            Self.release(consume replaced)
+            entries[index].measureContentWidth()
             entries[index].firstUnitIndex = result.firstUnit
         }
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = unitsStyle
         entries[index].isPartial = true
-        entries[index].estimate = estimateHeight(of: entries[index], units: end..<plan.count)
+        entries[index].estimate = estimateHeight(of: entries[index], units: end..<unitCount)
         pending[key] = 0
         hasLaidOut = true
         return true
@@ -2477,26 +2623,31 @@ package final class ReplyLayout {
     ///   - visible: The visible heights, in points from the top of the reply.
     /// - Returns: Whether the block got new units.
     private func layoutUnitsAboveAnchor(at index: Int, in visible: Range<CGFloat>) -> Bool {
-        let entry = entries[index]
-        guard !entry.isCustom, entry.laidOutRevision == nil || showsEstimate(entry, in: visible)
+        guard !entries[index].isCustom,
+            entries[index].laidOutRevision == nil || showsEstimate(entries[index], in: visible)
         else {
             return false
         }
-        let hasCurrentUnits = entry.laidOutRevision == entry.revision && !entry.units.isEmpty
+        let hasCurrentUnits =
+            entries[index].laidOutRevision == entries[index].revision
+            && !entries[index].units.isEmpty
         if hasCurrentUnits, showsInSeveralViews {
             return false
         }
-        let reachesEnd =
-            hasCurrentUnits && entry.firstUnitIndex + entry.units.count == entry.plan.count
-        let gapBelow = placedTop(at: index + 1) - entry.top - entry.height
-        let top = entries[index + 1].top - gapBelow - entry.height
-        let space = top + (reachesEnd ? entry.units[0].offset : entry.height) - visible.lowerBound
+        let firstUnit = entries[index].firstUnitIndex
+        let unitCount = entries[index].plan.count
+        let reachesEnd = hasCurrentUnits && firstUnit + entries[index].units.count == unitCount
+        let height = entries[index].height
+        let gapBelow = placedTop(at: index + 1) - entries[index].top - height
+        let top = entries[index + 1].top - gapBelow - height
+        let space =
+            top + (reachesEnd ? entries[index].units[0].offset : height) - visible.lowerBound
         guard space > 0 else {
             return false
         }
         return layoutUnitsUpward(
             at: index,
-            before: reachesEnd ? entry.firstUnitIndex : entry.plan.count,
+            before: reachesEnd ? firstUnit : unitCount,
             filling: space
         )
     }
@@ -2519,33 +2670,30 @@ package final class ReplyLayout {
         before end: Int,
         filling space: CGFloat
     ) -> Bool {
-        let entry = entries[index]
-        let tops = unitTops(of: entry)
-        let unitsStyle = styleReference(of: entry)
+        let key = entries[index].key
+        let unitsStyle = styleReference(of: entries[index])
         let keepsUnits =
-            entry.laidOutRevision == entry.revision && !entry.units.isEmpty
-            && entry.firstUnitIndex == end
-        pending[entry.key] = nil
+            entries[index].laidOutRevision == entries[index].revision
+            && !entries[index].units.isEmpty && entries[index].firstUnitIndex == end
+        pending[key] = nil
         let result = Self.layoutBackward(
-            work(at: index, fromUnit: 0, toUnit: end),
+            work(at: index, fromUnit: 0, toUnit: end, sharesUnits: true),
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit,
-            spacingBelow: keepsUnits ? entry.units[0].layout.leadingSpacing : nil
+            spacingBelow: keepsUnits ? entries[index].units[0].layout.leadingSpacing : nil
         ) { $0 < space }
-        pending[entry.key] = 0
+        pending[key] = 0
         guard !result.units.isEmpty else {
             return false
         }
         var units: [Unit] = []
-        var unitsBelow: [Unit] = []
-        if keepsUnits {
-            swap(&unitsBelow, &entries[index].units)
-        }
+        units.reserveCapacity(result.units.count)
+        var offset = unitTop(result.firstUnit, ofEntryAt: index)
         for unit in result.units {
-            let offset =
-                units.last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
-                ?? tops[result.firstUnit]
+            if let previous = units.last {
+                offset = previous.offset + previous.layout.advance + unit.layout.leadingSpacing
+            }
             units.append(
                 Unit(
                     serial: nextSerial,
@@ -2556,24 +2704,24 @@ package final class ReplyLayout {
             )
             nextSerial += 1
         }
-        for var unit in unitsBelow {
-            if let previous = units.last {
-                unit.offset = previous.offset + previous.layout.advance + unit.layout.leadingSpacing
-            }
-            units.append(unit)
+        if keepsUnits {
+            entries[index].units.insert(contentsOf: units, at: 0)
+            entries[index].measureContentWidth(including: units)
+            entries[index].stackUnits(from: units.count)
+        } else {
+            let replaced = entries[index].units
+            entries[index].units = units
+            Self.release(consume replaced)
+            entries[index].measureContentWidth()
         }
-        let unitCount = units.count
-        let replaced = entries[index].units
-        entries[index].units = units
-        Self.release(consume replaced)
-        entries[index].measureContentWidth()
+        let unitCount = entries[index].units.count
         entries[index].firstUnitIndex = result.firstUnit
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = unitsStyle
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(
             of: entries[index],
-            units: (result.firstUnit + unitCount)..<entry.plan.count
+            units: (result.firstUnit + unitCount)..<entries[index].plan.count
         )
         hasLaidOut = true
         return true
@@ -2587,51 +2735,25 @@ package final class ReplyLayout {
         in visible: Range<CGFloat>,
         anchor: AnchorLocation?
     ) -> Bool {
-        let entry = entries[index]
-        let firstTop = min(entry.top + (entry.units.first?.offset ?? 0), visible.upperBound)
+        let firstTop = min(
+            entries[index].top + (entries[index].units.first?.offset ?? 0),
+            visible.upperBound
+        )
         var below = max(visible.lowerBound, firstTop)..<visible.upperBound
         return layoutVisibleUnits(at: index, in: &below, anchor: anchor)
     }
 
-    /// Returns the distance in points from the top of a block to the top of each of its units,
-    /// followed by the distance to the bottom of the last unit.
+    /// Returns the distance in points from the top of a block to the top of one of its units, or
+    /// to the bottom of the last unit for the number of units.
     ///
-    /// A unit laid out from the block's current plan is at its exact place. The units above the
-    /// first such unit share the height above it in proportion to their estimated heights, and
-    /// the units below the last one share the rest of the block's height in the same way. A block
-    /// whose units belong to an older plan has only estimated places.
-    ///
-    /// The shares follow the block's height rather than the sum of the units' estimates, because
-    /// a block that arrived from a parse off the main actor has an estimate scaled to the height
-    /// that the reply kept meanwhile.
-    private func unitTops(of entry: Entry) -> [CGFloat] {
-        let plan = entry.plan
-        let units = entry.laidOutRevision == entry.revision ? entry.units : []
-        let firstUnit = units.isEmpty ? 0 : entry.firstUnitIndex
-        var tops: [CGFloat] = []
-        tops.reserveCapacity(plan.count + 1)
-        var top: CGFloat = 0
-        let estimator = styleReference(of: entry).estimator
-        func share(_ height: CGFloat, among units: Range<Int>) {
-            let estimates = units.map {
-                estimator.height(of: plan, units: $0..<($0 + 1), width: width)
-            }
-            let scale = max(0, height) / max(1, estimates.reduce(0, +))
-            for estimate in estimates {
-                tops.append(top)
-                top += estimate * scale
-            }
-        }
-        if let first = units.first, firstUnit > 0 {
-            share(first.offset, among: 0..<firstUnit)
-        }
-        for laidOut in units {
-            tops.append(laidOut.offset)
-            top = laidOut.offset + laidOut.layout.height
-        }
-        share(entry.height - top, among: tops.count..<plan.count)
-        tops.append(top)
-        return tops
+    /// The first call after a change to the block's units, its style or the width sums the
+    /// estimated heights of the units from the first changed one. Later calls take the same time
+    /// for any number of units. See ``Entry/unitTop(_:)`` for how the places follow the laid-out
+    /// units and the estimates.
+    private func unitTop(_ unit: Int, ofEntryAt index: Int) -> CGFloat {
+        let estimator = styleReference(of: entries[index]).estimator
+        entries[index].sumEstimatedHeights(width: width, estimator: estimator)
+        return entries[index].unitTop(unit)
     }
 
     /// Lays out a block that has no units yet, one unit after another while `shouldContinue`
@@ -2641,7 +2763,7 @@ package final class ReplyLayout {
             return
         }
         let result = Self.layout(
-            work(at: index, fromUnit: 0),
+            work(at: index, fromUnit: 0, sharesUnits: true),
             width: width,
             style: style,
             maximumUnitLength: Self.largestSynchronousUnit,
@@ -2668,12 +2790,17 @@ package final class ReplyLayout {
     ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
     ///     laying it out. A code block never prepares them, because its units draw on its
     ///     card.
+    ///   - sharesUnits: Whether the work shares the storage of the block's units instead of
+    ///     copying them. Pass `true` only for a layout that ends before the block can change,
+    ///     such as one on the main actor. Otherwise the next change to the block copies every
+    ///     unit while the work lives.
     /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
     private func work(
         at index: Int,
         fromUnit unit: Int,
         toUnit end: Int = .max,
-        preparesGlyphRuns: Bool = false
+        preparesGlyphRuns: Bool = false,
+        sharesUnits: Bool = false
     ) -> Work {
         let entry = entries[index]
         let first = min(unit, entry.plan.count)
@@ -2684,7 +2811,9 @@ package final class ReplyLayout {
             previousRevision: entry.laidOutRevision,
             unitCount: entry.plan.count,
             firstUnit: first,
-            units: entry.plan.units(from: first, to: end),
+            units: sharesUnits
+                ? entry.plan.sharedUnits(from: first, to: end)
+                : ArraySlice(entry.plan.units(from: first, to: end)),
             codeColors: entry.codeColors,
             preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil
         )
@@ -2793,12 +2922,7 @@ package final class ReplyLayout {
             )
             nextSerial += 1
         }
-        for position in max(1, kept)..<max(1, entries[index].units.count) {
-            let previous = entries[index].units[position - 1]
-            entries[index].units[position].offset =
-                previous.offset + previous.layout.advance
-                + entries[index].units[position].layout.leadingSpacing
-        }
+        entries[index].stackUnits(from: max(1, kept))
         entries[index].measureContentWidth()
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
@@ -2884,7 +3008,7 @@ package final class ReplyLayout {
         var offset: CGFloat = 0
         while units.count < work.units.count,
             units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
-            work.units[units.count].sourceLength <= maximumUnitLength
+            work.unit(at: units.count).sourceLength <= maximumUnitLength
         {
             let unit = layoutUnit(at: units.count, of: work, width: width, style: style)
             if let previous = units.last {
@@ -2923,7 +3047,7 @@ package final class ReplyLayout {
         var spacing = spacingBelow
         var position = work.units.count
         while position > 0, shouldContinue(height),
-            work.units[position - 1].sourceLength <= maximumUnitLength
+            work.unit(at: position - 1).sourceLength <= maximumUnitLength
         {
             position -= 1
             let unit = layoutUnit(at: position, of: work, width: width, style: style)
@@ -2949,7 +3073,7 @@ package final class ReplyLayout {
         width: CGFloat,
         style: LayoutStyle
     ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
-        let unit = work.units[position]
+        let unit = work.unit(at: position)
         let layout = BlockLayout(
             block: unit.block,
             source: unit.source,

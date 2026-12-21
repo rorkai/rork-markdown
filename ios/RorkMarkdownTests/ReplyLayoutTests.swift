@@ -830,6 +830,34 @@ func textInViewStaysWhenTheAreaMovesUpIntoATallUnit() throws {
 }
 
 @MainActor
+@Test("A streamed change that makes a unit taller moves the estimated places of the units below it")
+func tallerStreamedUnitMovesTheEstimatedPlacesBelowIt() throws {
+    func list(tallItem: Bool) -> TestDocument {
+        let words = String(repeating: "word ", count: 400)
+        let items = (0..<200).map { index -> (task: Bool?, blocks: [TestBlock]) in
+            let text = index == 100 && tallItem ? words : ""
+            return (nil, [.paragraph([.text(text + "Item \(1_000 + index)")])])
+        }
+        return TestDocument([.list(TestList(items: items))])
+    }
+    func firstUnitLaidOut(afterStreaming document: TestDocument) throws -> Int {
+        let reply = unlaidOut(list(tallItem: false), width: 340, jobs: HeldJobs())
+        reply.synchronousBudget = .zero
+        reply.ensureLayout(in: 0..<600)
+        var changes = PatchChanges()
+        changes.changedBlocks[1] = 1
+        reply.apply(changes, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+        reply.ensureLayout(in: (reply.height - 1_200)..<(reply.height - 600))
+        return try #require(reply.allUnits().first).id.index
+    }
+
+    let unchanged = try firstUnitLaidOut(afterStreaming: list(tallItem: false))
+    let taller = try firstUnitLaidOut(afterStreaming: list(tallItem: true))
+
+    #expect(taller < unchanged)
+}
+
+@MainActor
 @Test("Units that a view adds below laid-out units reach the end of the visible area")
 func addedUnitsReachTheEndOfTheVisibleArea() throws {
     var style = TextSize.standard.style
