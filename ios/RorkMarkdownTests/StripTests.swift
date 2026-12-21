@@ -1137,21 +1137,24 @@ struct StripTests {
         )
         let card = try #require(codeCards(of: hosted.surface).first)
         let frames = hosted.surface.stripFrames
+        let inside = CGPoint(x: card.frame.maxX - 32, y: card.frame.maxY - 12)
         try #require(hosted.surface.traitCollection.userInterfaceStyle == .light)
         try #require(!frames.isEmpty)
-        try #require(card.layer.backgroundColor == UIColor.white.cgColor)
+        try #require(card.layer.backgroundColor == nil)
+        try #require(hosted.pixel(at: inside) == [255, 255, 255, 255])
         hosted.surface.traitOverrides.userInterfaceStyle = .dark
         hosted.surface.layoutIfNeeded()
         card.updateTraitsIfNeeded()
         #expect(hosted.surface.traitCollection.userInterfaceStyle == .dark)
         #expect(card.traitCollection.userInterfaceStyle == .light)
-        #expect(card.layer.backgroundColor == UIColor.white.cgColor)
+        #expect(hosted.pixel(at: inside) == [255, 255, 255, 255])
         #expect(hosted.surface.stripFrames == frames)
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         card.updateTraitsIfNeeded()
         #expect(card.traitCollection.userInterfaceStyle == .dark)
-        #expect(card.layer.backgroundColor == UIColor.black.cgColor)
+        #expect(card.layer.backgroundColor == nil)
+        #expect(hosted.pixel(at: inside) == [0, 0, 0, 255])
         #expect(!hosted.surface.stripFrames.isEmpty)
     }
 
@@ -1390,7 +1393,7 @@ private final class HeldStrips {
 /// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
 /// layout job changes the surface while a test runs.
 @MainActor
-private struct HostedSurface {
+struct HostedSurface {
     let window: UIWindow
     let scrollView: UIScrollView
     let document: ReplyDocument
@@ -1412,6 +1415,7 @@ private struct HostedSurface {
     ///   - laysOutTextWithCore: The reply's ``ReplyLayout/laysOutTextWithCore``.
     ///   - viewportHeight: The height of the scroll view that shows the surface, or `nil` for the
     ///     window's height.
+    ///   - userInterfaceStyle: The window's appearance.
     /// - Throws: The error from `makeWindow()` if UIKit does not create a window.
     init(
         text: String,
@@ -1422,10 +1426,11 @@ private struct HostedSurface {
         scale: CGFloat? = nil,
         preparesGlyphRuns: Bool = false,
         laysOutTextWithCore: Bool = false,
-        viewportHeight: CGFloat? = nil
+        viewportHeight: CGFloat? = nil,
+        userInterfaceStyle: UIUserInterfaceStyle = .light
     ) async throws {
         window = try makeWindow()
-        window.overrideUserInterfaceStyle = .light
+        window.overrideUserInterfaceStyle = userInterfaceStyle
         var viewport = window.bounds
         viewport.size.height = viewportHeight ?? viewport.height
         scrollView = UIScrollView(frame: viewport)
@@ -1469,13 +1474,22 @@ private struct HostedSurface {
         layerPixels(of: surface)
     }
 
+    /// Returns the RGBA components, premultiplied, of the pixel that `render(in:)` of the
+    /// surface's layer draws at a point.
+    func pixel(at point: CGPoint) -> [UInt8] {
+        let scale = surface.traitCollection.displayScale
+        let width = Int(surface.bounds.width * scale)
+        let start = (Int(point.y * scale) * width + Int(point.x * scale)) * 4
+        return Array(renderedPixels()[start..<start + 4])
+    }
+
     var tileCount: Int {
         countTiles(of: surface)
     }
 }
 
 /// Returns the number of pixels that differ by more than two levels in some channel.
-private func differentPixels(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
+func differentPixels(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
     stride(from: 0, to: min(drawn.count, expected.count), by: 4).count { start in
         (start..<start + 4).contains { abs(Int(drawn[$0]) - Int(expected[$0])) > 2 }
     }
@@ -1484,7 +1498,7 @@ private func differentPixels(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
 /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of a
 /// surface's layer draws at the display scale.
 @MainActor
-private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
+func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
     let scale = surface.traitCollection.displayScale
     let width = Int(surface.bounds.width * scale)
     let height = Int(surface.bounds.height * scale)
@@ -1513,21 +1527,21 @@ private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
 /// Returns the cards of the code blocks that a surface shows, which are the shown subviews of
 /// its subviews in a reply without views of renderers.
 @MainActor
-private func codeCards(of surface: MarkdownSurfaceView) -> [UIView] {
+func codeCards(of surface: MarkdownSurfaceView) -> [UIView] {
     surface.subviews.flatMap(\.subviews).filter { !$0.isHidden }
 }
 
 /// Returns the number of a surface's tiles, which are its own sublayers apart from the first,
 /// which holds the block backgrounds, the strips and the layers of subviews.
 @MainActor
-private func countTiles(of surface: MarkdownSurfaceView) -> Int {
+func countTiles(of surface: MarkdownSurfaceView) -> Int {
     (surface.layer.sublayers ?? []).dropFirst().count {
         !($0 is StripLayer) && !($0.delegate is UIView)
     }
 }
 
 @MainActor
-private func loadStripRenderer() async throws {
+func loadStripRenderer() async throws {
     try #require(MTLCreateSystemDefaultDevice() != nil)
     await withCheckedContinuation { continuation in
         StripCache.shared.loadRenderer {

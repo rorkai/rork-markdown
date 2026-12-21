@@ -245,6 +245,45 @@ enum BenchmarkDocuments {
         return String(text.prefix(length))
     }
 
+    /// A conversation whose replies each hold two code cards with lines wider than the screen,
+    /// between paragraphs.
+    ///
+    /// The first line of each card is a row of blocks, so that a screen recording can follow the
+    /// code as it scrolls sideways.
+    ///
+    /// - Parameters:
+    ///   - messages: The number of messages, every other one a reply.
+    ///   - lines: The number of lines in each card.
+    /// - Returns: The messages of the conversation, in order.
+    static func cardTranscript(messages: Int = 60, lines: Int = 12) -> [TestDocument] {
+        func code(_ seed: Int) -> [String] {
+            (0..<lines).map { line in
+                guard line > 0 else {
+                    return String(
+                        repeating: "\u{2588}\u{2588}" + String(repeating: " ", count: 30),
+                        count: 8
+                    )
+                }
+                let note = String(
+                    repeating: "step \(line + seed) keeps the total within the budget ",
+                    count: 1 + (line + seed) % 2
+                )
+                return codeLine(line + seed) + " // " + note
+            }
+        }
+        return (0..<messages).map { index in
+            guard !index.isMultiple(of: 2) else {
+                return TestDocument([.paragraph([.text(sentence(index) + " Show the code?")])])
+            }
+            return TestDocument([
+                .paragraph(inlines(index)),
+                .code(info: "swift", lines: code(index)),
+                .paragraph(inlines(index + 1)),
+                .code(info: "swift", lines: code(index + 7)),
+            ])
+        }
+    }
+
     /// Returns the first 40 messages of ``transcript(messages:)`` with a long reply of six parts
     /// after the 14th and the 28th.
     static func reversalTranscript() -> [TestDocument] {

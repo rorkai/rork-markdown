@@ -95,14 +95,111 @@ package struct StripSignature: Hashable, Sendable {
     /// The strip's height in points.
     package var height: CGFloat
 
+    /// Each card of a code block that the strip draws over its units, from the top.
+    package var cards: [StripCard]
+
     /// Describes what a strip draws.
     ///
     /// - Parameters:
     ///   - units: Each unit that the strip draws, from the top.
     ///   - height: The strip's height in points.
-    package init(units: [StripUnit], height: CGFloat) {
+    ///   - cards: Each card of a code block that the strip draws over its units, from the top.
+    package init(units: [StripUnit], height: CGFloat, cards: [StripCard] = []) {
         self.units = units
         self.height = height
+        self.cards = cards
+    }
+
+    /// Returns whether the signature draws what another one draws, apart from the offsets at
+    /// which some cards draw their code and whether they leave it out.
+    ///
+    /// A card's code counts as the same when either signature leaves it out, or when both draw
+    /// the same units of it.
+    ///
+    /// - Parameters:
+    ///   - other: The other signature.
+    ///   - cards: The ids of the cards whose code may differ, or `nil` for every card.
+    /// - Returns: `true` if the two signatures draw the same apart from that code.
+    package func matches(_ other: StripSignature, apartFromCodeOf cards: Set<UInt64>?) -> Bool {
+        guard units == other.units, height == other.height,
+            self.cards.count == other.cards.count
+        else {
+            return false
+        }
+        return zip(self.cards, other.cards).allSatisfy { card, otherCard in
+            if card == otherCard {
+                return true
+            }
+            guard cards?.contains(card.id) ?? true else {
+                return false
+            }
+            var moved = otherCard
+            moved.codeOffset = card.codeOffset
+            if card.codeOffset == nil || otherCard.codeOffset == nil {
+                moved.units = card.units
+            }
+            return card == moved
+        }
+    }
+}
+
+/// A card of a code block that a strip draws, as of one of its layouts and one offset of its code.
+package struct StripCard: Hashable, Sendable {
+    /// The id of the block.
+    package var id: UInt64
+
+    /// The card's frame in points from the view's left edge and the strip's top, on whole pixels.
+    package var frame: CGRect
+
+    /// The card's corner radius in points.
+    package var cornerRadius: CGFloat
+
+    /// The width of the card's border in points.
+    package var borderWidth: CGFloat
+
+    /// The color of the card's background, which may be dynamic.
+    package var background: UIColor
+
+    /// The color of the card's border, which may be dynamic.
+    package var border: UIColor
+
+    /// The horizontal offset in points at which the strip draws the card's code, or `nil` if
+    /// the strip leaves the code out because a layer of the card's own shows it.
+    package var codeOffset: CGFloat?
+
+    /// Each unit of the card's code that the strip draws, from the top.
+    package var units: [StripUnit]
+
+    /// Describes a card that a strip draws.
+    ///
+    /// - Parameters:
+    ///   - id: The id of the block.
+    ///   - frame: The card's frame in points from the view's left edge and the strip's top.
+    ///   - cornerRadius: The card's corner radius in points.
+    ///   - borderWidth: The width of the card's border in points.
+    ///   - background: The color of the card's background.
+    ///   - border: The color of the card's border.
+    ///   - codeOffset: The horizontal offset in points at which the strip draws the card's code,
+    ///     or `nil` if the strip leaves the code out.
+    ///   - units: Each unit of the card's code that the strip draws, from the top.
+    package init(
+        id: UInt64,
+        frame: CGRect,
+        cornerRadius: CGFloat,
+        borderWidth: CGFloat,
+        background: UIColor,
+        border: UIColor,
+        codeOffset: CGFloat?,
+        units: [StripUnit]
+    ) {
+        self.id = id
+        self.frame = frame
+        self.cornerRadius = cornerRadius
+        self.borderWidth = borderWidth
+        self.background = background
+        self.border = border
+        self.codeOffset = codeOffset
+        self.units = units
     }
 }
 
@@ -149,6 +246,10 @@ package final class StripCache {
     package struct Statistics: Sendable, Encodable {
         /// The strips that the render actor finished.
         package var stripsRendered = 0
+
+        /// The images of cards' code that the render actor finished for layers that show the
+        /// code while it scrolls sideways.
+        package var codeImagesRendered = 0
 
         /// The strips that a host asked for before a view showed them.
         package var stripsPrepared = 0
@@ -267,6 +368,9 @@ package final class StripCache {
 
     private var pendingRenders: [PendingRender] = []
     private var rendersInFlight = 0
+
+    /// The images of cards' code that the render actor draws now.
+    private var imagesInFlight = 0
 
     /// Whether the app is in the background, where iOS can reject work on the GPU.
     private var isSuspended = false
@@ -595,11 +699,47 @@ package final class StripCache {
     /// - Parameter renders: The most strips to wait for, or `nil` to wait until no strip draws
     ///   or waits to draw.
     package func rendersFinished(atMost renders: Int? = nil) async {
-        guard rendersInFlight > 0 || !pendingRenders.isEmpty else {
+        guard rendersInFlight > 0 || !pendingRenders.isEmpty || imagesInFlight > 0 else {
             return
         }
         let lastRender = renders.map { finishedRenders + $0 }
         await withCheckedContinuation { idleWaiters.append(($0, lastRender)) }
+    }
+
+    /// Draws an image of a card's code into a target that the caller draws into again, as
+    /// ``StripRenderer/render(_:reusing:)`` describes.
+    ///
+    /// The image does not wait for the strips that the cache draws, and
+    /// ``rendersFinished(atMost:)`` waits for it as for a strip from the call on. Nothing draws
+    /// while the app is in the background.
+    ///
+    /// - Parameters:
+    ///   - content: What the image draws.
+    ///   - target: A target that the call may draw into again, or `nil` to create one.
+    ///   - completion: Runs on the main actor with the target that the call drew into and the
+    ///     image, or with `nil` if the render fails, before ``rendersFinished(atMost:)`` returns.
+    /// - Returns: Whether the image started to draw, which it does not while the app is in the
+    ///   background. The completion runs only if it did.
+    @discardableResult
+    package func renderImage(
+        _ content: StripContent,
+        reusing target: RenderTarget?,
+        completion: @escaping @MainActor ((target: RenderTarget, image: StripImage)?) -> Void
+    ) -> Bool {
+        guard !isSuspended else {
+            return false
+        }
+        imagesInFlight += 1
+        Task {
+            let result = await StripRenderer.shared?.render(content, reusing: target)
+            imagesInFlight -= 1
+            if result != nil {
+                statistics.codeImagesRendered += 1
+            }
+            completion(result)
+            resumeIdleWaiters()
+        }
+        return true
     }
 
     /// Counts a strip that a host asked for before a view showed it.
@@ -791,7 +931,7 @@ package final class StripCache {
     /// Resumes the callers of ``rendersFinished(atMost:)`` once no strip draws or waits to draw,
     /// or once the render actor has finished the strips that a caller waits for.
     private func resumeIdleWaiters() {
-        let isIdle = rendersInFlight == 0 && pendingRenders.isEmpty
+        let isIdle = rendersInFlight == 0 && pendingRenders.isEmpty && imagesInFlight == 0
         var waiting: [(continuation: CheckedContinuation<Void, Never>, lastRender: Int?)] = []
         for waiter in idleWaiters {
             if isIdle || waiter.lastRender.map({ finishedRenders >= $0 }) == true {

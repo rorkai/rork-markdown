@@ -130,6 +130,20 @@ struct Scenario {
         /// It shows nothing.
         case coreLayout = "core-layout"
 
+        /// Drags the code of the card with the most of it on screen sideways, again and again in
+        /// alternating directions, in a conversation whose replies hold two code cards each.
+        ///
+        /// Each drag touches the card ``Scenario/cardTouchLead`` before it moves, as a finger
+        /// lands before a pan begins. It moves at ``Scenario/cardDragSpeed`` for
+        /// ``Scenario/cardDragTime``, slows down at a scroll view's normal deceleration rate until
+        /// it is slower than 20 points per second, and lifts. The next drag starts
+        /// ``Scenario/cardRestTime`` later. `-card-lines` sets the number of lines in each card.
+        case cardSideways = "card-sideways"
+
+        /// Scrolls down and back up through the conversation of `card-sideways` at 2,400 points
+        /// per second.
+        case scrollCards = "scroll-cards"
+
         /// Whether the run shows its messages in a SwiftUI scroll view, through the core parser.
         var showsSwiftUI: Bool {
             self == .streamLongSwiftUI || opensReply
@@ -165,6 +179,9 @@ struct Scenario {
     /// The number of lines in the code block of `stream-code`.
     var codeLines = 400
 
+    /// The number of lines in each code card of `card-sideways` and `scroll-cards`.
+    var cardLines = 12
+
     /// How the run draws code blocks at the root of its replies, or `nil` for the built-in block.
     var renderer: RendererKind?
 
@@ -186,6 +203,17 @@ struct Scenario {
             return false
         }
         return arguments[index + 1] == "1"
+    }
+
+    /// Returns the ``CodeTextLayer/lead`` that `-card-lead 64` sets, in points, or `nil` without
+    /// that argument.
+    static func codeImageLead(_ arguments: [String]) -> CGFloat? {
+        guard let index = arguments.firstIndex(of: "-card-lead"), index + 1 < arguments.endIndex,
+            let lead = Double(arguments[index + 1]), lead > 0
+        else {
+            return nil
+        }
+        return CGFloat(lead)
     }
 
     /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500
@@ -218,6 +246,18 @@ struct Scenario {
     /// The points by which `resize-long` narrows its reply at every other change.
     static let resizeNarrowing: CGFloat = 40
 
+    /// The time from the touch that starts a drag of `card-sideways` until the code moves.
+    static let cardTouchLead: TimeInterval = 0.1
+
+    /// The speed in points per second at which a drag of `card-sideways` moves the code.
+    static let cardDragSpeed: CGFloat = 1_200
+
+    /// How long a drag of `card-sideways` moves the code before it slows down.
+    static let cardDragTime: TimeInterval = 0.25
+
+    /// The time between the end of one drag of `card-sideways` and the touch of the next.
+    static let cardRestTime: TimeInterval = 0.4
+
     /// The time between two changes of the reply's text in `relayout-markers`.
     static let editInterval: TimeInterval = 0.5
 
@@ -240,7 +280,8 @@ struct Scenario {
     ///
     /// Without `-scenario`, every kind runs once. `-scenario` takes a comma-separated list.
     /// `-highlight 1` colors the code of the streamed reply, `-code-lines 2000` sets the
-    /// length of the code block of `stream-code`, and `-renderer streaming` draws code blocks
+    /// length of the code block of `stream-code`, `-card-lines 60` sets the length of the code
+    /// cards of `card-sideways` and `scroll-cards`, and `-renderer streaming` draws code blocks
     /// with a renderer of the kind that ``RendererKind`` names. `-select 1` selects all the text
     /// of the last message once it shows, and `-keep-place 0` lets the rows of
     /// `scroll-up-transcript` move the text at the top of the screen. The SwiftUI transcript
@@ -249,6 +290,7 @@ struct Scenario {
         var seconds = 30.0
         var highlightsCode = false
         var codeLines = 400
+        var cardLines = 12
         var renderer: RendererKind?
         var selectsLastMessage = false
         var keepsReadingPlace = true
@@ -262,6 +304,8 @@ struct Scenario {
                 highlightsCode = arguments[index + 1] == "1"
             case "-code-lines":
                 codeLines = Int(arguments[index + 1]) ?? codeLines
+            case "-card-lines":
+                cardLines = Int(arguments[index + 1]).flatMap { $0 > 0 ? $0 : nil } ?? cardLines
             case "-renderer":
                 renderer = RendererKind(rawValue: arguments[index + 1])
             case "-select":
@@ -283,6 +327,7 @@ struct Scenario {
                 seconds: seconds,
                 highlightsCode: highlightsCode,
                 codeLines: codeLines,
+                cardLines: cardLines,
                 renderer: $0.showsSwiftUI ? nil : renderer,
                 selectsLastMessage: !$0.showsSwiftUI && selectsLastMessage,
                 keepsReadingPlace: keepsReadingPlace

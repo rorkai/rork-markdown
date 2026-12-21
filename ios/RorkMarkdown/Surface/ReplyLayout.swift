@@ -3179,8 +3179,7 @@ package final class ReplyLayout {
     ///   - end: The index of the unit to stop before. Without it, the work goes to the end of
     ///     the block.
     ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
-    ///     laying it out. A code block never prepares them, because its units draw on its
-    ///     card.
+    ///     laying it out.
     ///   - sharesUnits: Whether the work shares the storage of the block's units instead of
     ///     copying them. Pass `true` only for a layout that ends before the block can change,
     ///     such as one on the main actor. Otherwise the next change to the block copies every
@@ -3206,7 +3205,7 @@ package final class ReplyLayout {
                 ? entry.plan.sharedUnits(from: first, to: end)
                 : ArraySlice(entry.plan.units(from: first, to: end)),
             codeColors: entry.codeColors,
-            preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil,
+            preparesGlyphRuns: preparesGlyphRuns,
             laysOutWithCore: laysOutTextWithCore && !hasBackground(entry, in: styleReference)
         )
     }

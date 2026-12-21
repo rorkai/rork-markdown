@@ -63,6 +63,25 @@ package struct GlyphRun: Sendable {
         run.lineOrigin = CGPoint(x: lineOrigin.x + dx, y: lineOrigin.y + dy)
         return run
     }
+
+    /// Returns the run without the glyphs whose origins lie outside a range of x, or `nil` if
+    /// no glyph remains.
+    ///
+    /// A glyph's ink can reach past its origin, so the range should reach past the area that
+    /// shows the run by more than a glyph's width.
+    package func trimmingGlyphs(outside columns: Range<CGFloat>) -> GlyphRun? {
+        let kept = positions.indices.filter { columns.contains(positions[$0].x) }
+        guard !kept.isEmpty else {
+            return nil
+        }
+        guard kept.count < positions.count else {
+            return self
+        }
+        var run = self
+        run.glyphs = kept.map { glyphs[$0] }
+        run.positions = kept.map { positions[$0] }
+        return run
+    }
 }
 
 /// A rectangle that a renderer fills, or draws a task box in, with glyph runs.
@@ -183,6 +202,53 @@ extension TextRectangle.Kind {
     }
 }
 
+/// A mask that limits what a render draws to the coverage in one channel of an image.
+///
+/// The image stretches over the frame as a resizable image with cap insets does, as
+/// ``GlyphShaders/source`` describes.
+package struct GlyphMask {
+    /// The frame that the mask covers, in points from the top left of the color attachment, with
+    /// its edges on whole pixels.
+    package var frame: CGRect
+
+    /// The image, whose channels each hold a coverage.
+    package var image: any MTLTexture
+
+    /// The channel of ``image`` that holds the coverage, from 0 for red to 3 for alpha.
+    package var channel: Int
+
+    /// Creates a mask.
+    ///
+    /// - Parameters:
+    ///   - frame: The frame that the mask covers, in points from the top left of the color
+    ///     attachment, with its edges on whole pixels.
+    ///   - image: The image, whose channels each hold a coverage.
+    ///   - channel: The channel of `image` that holds the coverage, from 0 for red to 3 for alpha.
+    package init(frame: CGRect, image: any MTLTexture, channel: Int) {
+        self.frame = frame
+        self.image = image
+        self.channel = channel
+    }
+
+    /// The mask as the shaders read it.
+    fileprivate struct Bytes {
+        var frame: SIMD4<Float>
+        var size: SIMD2<UInt32>
+        var channel: UInt32
+
+        init(_ mask: GlyphMask, scale: CGFloat) {
+            frame = SIMD4(
+                Float((mask.frame.minX * scale).rounded()),
+                Float((mask.frame.minY * scale).rounded()),
+                Float((mask.frame.maxX * scale).rounded()),
+                Float((mask.frame.maxY * scale).rounded())
+            )
+            size = SIMD2(UInt32(mask.image.width), UInt32(mask.image.height))
+            channel = UInt32(mask.channel)
+        }
+    }
+}
+
 /// Draws glyph runs and rectangles with Metal from a glyph atlas.
 ///
 /// The renderer draws backgrounds first, then glyphs in the order of their runs, then rules, task
@@ -190,7 +256,7 @@ extension TextRectangle.Kind {
 /// of quads that sample up to four atlas pages, and one for each stretch of filled rectangles. A
 /// task box and a check mark draw as coverage from the atlas, in their rectangle's color. Each
 /// call to
-/// ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` is one
+/// ``render(_:rectangles:mask:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` is one
 /// frame of the atlas.
 /// The command buffer keeps the renderer, the pages the frame samples and its vertex buffer alive
 /// until the GPU completes it. Create one renderer for each atlas and share it, because creating
@@ -275,7 +341,7 @@ package final class GlyphRenderer {
     }
 
     /// Draws the glyphs of `runs` and the rectangles into a Core Graphics context, in the order
-    /// that ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)``
+    /// that ``render(_:rectangles:mask:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)``
     /// draws them.
     ///
     /// Use this method where Metal cannot draw, such as in the context that `render(in:)` of a
@@ -407,6 +473,8 @@ package final class GlyphRenderer {
     /// - Its pipeline and vertex buffers at indexes 0 and 1.
     /// - If it draws glyphs, task boxes or check marks, atlas pages at fragment texture indexes 0
     ///   to 3 and a fragment buffer at index 0.
+    /// - If it draws through a mask, the mask's image at fragment texture index 4 and the mask's
+    ///   frame and channel at fragment buffer index 1.
     ///
     /// The renderer keeps the encoder's scissor rectangle and depth test bounds. The scissor
     /// clips the text, and bounds that the host sets can discard it. The simulators' GPU does
@@ -417,6 +485,8 @@ package final class GlyphRenderer {
     ///   - runs: The runs to draw, in points from the top left of the color attachment.
     ///   - rectangles: The rectangles to draw, in the same coordinates. Backgrounds draw below
     ///     every glyph and the other rectangles above, each in the order of the array.
+    ///   - mask: The mask that scales the coverage of everything that the call draws, or `nil`
+    ///     to draw without one.
     ///   - viewportSize: The size of the color attachment in points. The renderer sets the
     ///     encoder's viewport to cover all of it.
     ///   - scale: The number of pixels of the color attachment in a point. If
@@ -435,6 +505,7 @@ package final class GlyphRenderer {
     package func render(
         _ runs: [GlyphRun],
         rectangles: [TextRectangle] = [],
+        mask: GlyphMask? = nil,
         viewportSize: CGSize,
         scale: CGFloat,
         commandBuffer: any MTLCommandBuffer,
@@ -532,6 +603,20 @@ package final class GlyphRenderer {
                     .copyMemory(from: base, byteCount: overlapsLength)
             }
         }
+        if let mask {
+            var bytes = GlyphMask.Bytes(mask, scale: scale)
+            renderCommandEncoder.setFragmentBytes(
+                &bytes,
+                length: MemoryLayout<GlyphMask.Bytes>.stride,
+                index: 1
+            )
+            renderCommandEncoder.setFragmentTexture(
+                mask.image,
+                index: GlyphShaders.pagesPerDrawCall
+            )
+        }
+        let glyphPipeline = mask == nil ? pipelines.glyphs : pipelines.maskedGlyphs
+        let rectanglePipeline = mask == nil ? pipelines.rectangles : pipelines.maskedRectangles
         var offset = 0
         var drawsGlyphs: Bool?
         for batch in batches {
@@ -542,7 +627,7 @@ package final class GlyphRenderer {
                     continue
                 }
                 if drawsGlyphs != true {
-                    renderCommandEncoder.setRenderPipelineState(pipelines.glyphs)
+                    renderCommandEncoder.setRenderPipelineState(glyphPipeline)
                     renderCommandEncoder.setFragmentBuffer(
                         buffer,
                         offset: overlaps.isEmpty ? 0 : overlapsOffset,
@@ -556,7 +641,7 @@ package final class GlyphRenderer {
                     range: 0..<slots
                 )
             } else if drawsGlyphs != false {
-                renderCommandEncoder.setRenderPipelineState(pipelines.rectangles)
+                renderCommandEncoder.setRenderPipelineState(rectanglePipeline)
                 drawsGlyphs = false
             }
             let length = batch.quads.count * MemoryLayout<GlyphQuad>.stride
@@ -582,7 +667,7 @@ package final class GlyphRenderer {
     ///
     /// The extent holds the ink of each glyph's bitmap, without its clear padding, and every pixel
     /// that a rectangle covers, where
-    /// ``render(_:rectangles:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` puts
+    /// ``render(_:rectangles:mask:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` puts
     /// them at the same scale. It ignores color, so a transparent run or rectangle still counts. It
     /// leaves out the glyphs that the atlas cannot hold, which the render does not draw. Glyphs
     /// that the atlas lacks are copied into it, so the next render usually finds them there. If

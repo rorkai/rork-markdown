@@ -1,0 +1,369 @@
+package import UIKit
+
+/// A layer that shows a code card's code while the card scrolls sideways.
+///
+/// Strips draw a card's code at one offset of its scroll view. While the reader scrolls the code
+/// sideways, the card shows this layer above the strips, and the strips draw the card without its
+/// code, so nothing draws again at each offset. The layer shows an image of the code that reaches
+/// ``lead`` past each side of the part of the card that the reader sees and ``verticalLead``
+/// above and below it, and it moves the image with the code in the same transaction as the
+/// scroll view. When the reader's view of the code comes within half the lead of the image's
+/// side, the strip renderer draws the next image, with three quarters of the lead on the side
+/// that the code scrolls toward. The layer draws its images into two surfaces, which it reuses
+/// while it lasts.
+///
+/// The layer shows its image only where the card's content is whole and its border covers
+/// nothing, through the ``CodeCardMask/Channel/inside`` channel of the card's mask, which it
+/// stretches over the card with `contentsCenter`. The strips beneath draw the other pixels, at the
+/// corners and under the border, as they do at rest. The image of a card whose background is
+/// opaque holds the background, so it draws the same pixels as a strip at the same offset. The
+/// image of any other card holds only the code.
+@MainActor
+package final class CodeTextLayer: CALayer {
+    /// How far an image reaches past each side of the part of the card that the reader sees, in
+    /// points.
+    package static var lead: CGFloat = 128
+
+    /// How far an image reaches above and below the part of the card that the reader sees, in
+    /// points.
+    static let verticalLead: CGFloat = 64
+
+    /// What an image shows, in the code's coordinates across and the reply's heights down.
+    struct Area: Equatable {
+        /// The code's columns, in points from the left edge of the code and its padding.
+        var columns: Range<CGFloat>
+
+        /// The reply's rows, in points from its top, on whole pixels.
+        var rows: Range<CGFloat>
+    }
+
+    /// Where a card and its code lie, as the surface sees them in a layout pass.
+    struct Placement: Sendable {
+        /// The card's frame in the surface, on whole pixels.
+        var cardFrame: CGRect
+
+        /// The rows of the reply that the code draws in, below the row with its language, on
+        /// whole pixels.
+        var codeRows: Range<CGFloat>
+
+        /// The width of the code and its padding, at least the card's width, in points.
+        var contentWidth: CGFloat
+
+        /// The rows of ``codeRows`` that the reader sees.
+        var visibleRows: Range<CGFloat>
+
+        /// The number of pixels in a point.
+        var scale: CGFloat
+
+        /// The coverage of the card's background, content and border.
+        var mask: CodeCardMask
+
+        /// Whether the card's background is opaque, so that an image holds it.
+        var isOpaque: Bool
+    }
+
+    /// The offset of the code at which strips draw it.
+    ///
+    /// It is the offset where the scroll started until the scroll ends, and the offset where it
+    /// ended from then on.
+    package internal(set) var restingOffset: CGFloat
+
+    /// Whether the scroll ended, so that the surface removes the layer once its strips draw the
+    /// code at ``restingOffset``.
+    ///
+    /// An ending layer draws no new image.
+    package internal(set) var isEnding = false
+
+    /// The traits whose colors the layer's images resolve.
+    let traits: UITraitCollection
+
+    /// Whether the layer has an image to show.
+    package var isReady: Bool {
+        shown != nil
+    }
+
+    /// Whether the layer shows the code across all of the part of the card that the reader sees.
+    package var isCovering: Bool {
+        guard let shown else {
+            return false
+        }
+        let width = placement.cardFrame.width
+        let window = offset..<min(offset + width, max(placement.contentWidth, width))
+        let rows = placement.visibleRows
+        return shown.area.columns.lowerBound <= window.lowerBound
+            && window.upperBound <= shown.area.columns.upperBound
+            && shown.area.rows.lowerBound <= rows.lowerBound
+            && rows.upperBound <= shown.area.rows.upperBound
+    }
+
+    /// The shown image's surface and its frame in the card's coordinates, or `nil` before the
+    /// first image is ready.
+    package var image: (surface: IOSurface, frame: CGRect)? {
+        guard let shown else {
+            return nil
+        }
+        return (shown.target.surface, imageLayer.frame)
+    }
+
+    /// The number of surfaces that the layer created for its images.
+    package private(set) var surfaceCount = 0
+
+    /// The number of images that the layer showed.
+    package private(set) var imageCount = 0
+
+    /// Called when the first image is ready to show.
+    var onReady: (() -> Void)?
+
+    /// Returns what an image of an area draws, or `nil` if the card no longer exists.
+    var content: ((Area) -> StripContent?)?
+
+    /// Returns the serials of the code's units in some rows, which change whenever their text
+    /// does.
+    var units: ((Range<CGFloat>) -> [UInt64])?
+
+    /// The offset of the code that the reader sees.
+    private(set) var offset: CGFloat
+
+    private var placement: Placement
+    private var direction: CGFloat = 0
+    private var imageHeight: CGFloat
+    private let imageLayer = CALayer()
+    private let maskLayer = CALayer()
+    private var shownMask: CodeCardMask.Key?
+    private var targets: [RenderTarget] = []
+    private var shown: (area: Area, units: [UInt64], target: RenderTarget)?
+    private var renderingArea: Area?
+
+    /// Creates a hidden layer that draws its first image of the code at an offset.
+    ///
+    /// - Parameters:
+    ///   - placement: Where the card and its code lie.
+    ///   - offset: The offset of the code that the reader sees, where strips draw it.
+    ///   - traits: The traits whose colors the layer's images resolve.
+    init(placement: Placement, offset: CGFloat, traits: UITraitCollection) {
+        self.placement = placement
+        self.offset = offset
+        self.traits = traits
+        restingOffset = offset
+        imageHeight = 0
+        super.init()
+        let none: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull(),
+            "contentsCenter": NSNull(), "contentsScale": NSNull(),
+        ]
+        actions = none
+        imageLayer.actions = none
+        maskLayer.actions = none
+        maskLayer.magnificationFilter = .nearest
+        maskLayer.minificationFilter = .nearest
+        isHidden = true
+        mask = maskLayer
+        addSublayer(imageLayer)
+        place(placement)
+    }
+
+    override init(layer: Any) {
+        placement = Self.emptyPlacement
+        offset = 0
+        restingOffset = 0
+        imageHeight = 0
+        traits = UITraitCollection()
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    private nonisolated static let emptyPlacement = Placement(
+        cardFrame: .zero,
+        codeRows: 0..<0,
+        contentWidth: 0,
+        visibleRows: 0..<0,
+        scale: 1,
+        mask: CodeCardMask.empty,
+        isOpaque: true
+    )
+
+    /// Takes where the card and its code lie now, and draws the next image if the reader's view
+    /// of the code nears the side of the image or the code changed.
+    ///
+    /// - Parameter placement: Where the card and its code lie.
+    func update(_ placement: Placement) {
+        place(placement)
+        drawIfNeeded()
+    }
+
+    /// Moves the image with the code to an offset, and draws the next image if the reader's view
+    /// of the code nears its side.
+    ///
+    /// - Parameter offset: The offset of the code that the reader sees.
+    func move(to offset: CGFloat) {
+        if offset != self.offset {
+            direction = offset > self.offset ? 1 : -1
+        }
+        self.offset = offset
+        placeImage()
+        drawIfNeeded()
+    }
+
+    private func place(_ placement: Placement) {
+        self.placement = placement
+        let size = placement.cardFrame.size
+        if bounds.size != size {
+            frame = CGRect(origin: .zero, size: size)
+            maskLayer.frame = bounds
+        }
+        let visible = placement.visibleRows.upperBound - placement.visibleRows.lowerBound
+        let codeHeight = placement.codeRows.upperBound - placement.codeRows.lowerBound
+        let height = min(codeHeight, visible + 2 * Self.verticalLead)
+        if height > imageHeight || imageHeight > codeHeight {
+            imageHeight = Self.pixelAligned(height, scale: placement.scale, rule: .up)
+        }
+        let mask = placement.mask
+        if shownMask != mask.key {
+            shownMask = mask.key
+            maskLayer.contents = mask.insideImage
+            maskLayer.contentsScale = placement.scale
+            let width = CGFloat(mask.key.pixelWidth)
+            let height = CGFloat(mask.key.pixelHeight)
+            maskLayer.contentsCenter = CGRect(
+                x: (width / 2).rounded(.down) / width,
+                y: (height / 2).rounded(.down) / height,
+                width: 1 / width,
+                height: 1 / height
+            )
+        }
+        placeImage()
+    }
+
+    private func placeImage() {
+        guard let shown else {
+            return
+        }
+        imageLayer.frame = CGRect(
+            x: shown.area.columns.lowerBound - offset,
+            y: shown.area.rows.lowerBound - placement.cardFrame.minY,
+            width: shown.area.columns.upperBound - shown.area.columns.lowerBound,
+            height: shown.area.rows.upperBound - shown.area.rows.lowerBound
+        )
+    }
+
+    /// Returns the area that the next image shows, which is the shown one while the reader's view
+    /// of the code stays more than half the lead from its sides.
+    private func wantedArea() -> Area? {
+        let scale = placement.scale
+        let width = placement.cardFrame.width
+        let full = max(placement.contentWidth, width)
+        let lead = Self.lead
+        let bandWidth = min(
+            Self.pixelAligned(full, scale: scale, rule: .up),
+            width + 2 * lead
+        )
+        let base = renderingArea ?? shown?.area
+        var columns = base?.columns
+        let margin = lead / 2
+        if let current = columns {
+            let isNearLeft = current.lowerBound > 0 && offset - margin < current.lowerBound
+            let isNearRight =
+                current.upperBound < full && offset + width + margin > current.upperBound
+            if isNearLeft || isNearRight || current.upperBound - current.lowerBound != bandWidth {
+                columns = nil
+            }
+        }
+        if columns == nil {
+            let behind = direction == 0 ? lead : lead / 2
+            let ahead = direction == 0 ? lead : lead * 1.5
+            let start = direction >= 0 ? offset - behind : offset - ahead
+            let low = Self.pixelAligned(
+                min(max(0, start), max(0, full - bandWidth)),
+                scale: scale,
+                rule: .down
+            )
+            columns = low..<low + bandWidth
+        }
+        let code = placement.codeRows
+        let visible = placement.visibleRows
+        guard let columns, imageHeight > 0, visible.lowerBound < visible.upperBound else {
+            return nil
+        }
+        var rows = base?.rows
+        if let current = rows {
+            let reach = Self.verticalLead / 2
+            let isNearTop =
+                current.lowerBound > code.lowerBound
+                && visible.lowerBound - reach < current.lowerBound
+            let isNearBottom =
+                current.upperBound < code.upperBound
+                && visible.upperBound + reach > current.upperBound
+            if isNearTop || isNearBottom || current.upperBound - current.lowerBound != imageHeight {
+                rows = nil
+            }
+        }
+        if rows == nil {
+            let extra = imageHeight - (visible.upperBound - visible.lowerBound)
+            let start = min(
+                max(code.lowerBound, visible.lowerBound - extra / 2),
+                code.upperBound - imageHeight
+            )
+            let top = Self.pixelAligned(max(code.lowerBound, start), scale: scale, rule: .down)
+            rows = top..<top + imageHeight
+        }
+        return rows.map { Area(columns: columns, rows: $0) }
+    }
+
+    private func drawIfNeeded() {
+        guard !isEnding, renderingArea == nil, let area = wantedArea() else {
+            return
+        }
+        let units = self.units?(area.rows) ?? []
+        if let shown, shown.area == area, shown.units == units {
+            return
+        }
+        let free = targets.first { $0 !== shown?.target && !$0.isInUse }
+        guard free != nil || targets.count < 2, let content = content?(area) else {
+            return
+        }
+        renderingArea = area
+        let isDrawing = StripCache.shared.renderImage(content, reusing: free) { [weak self] in
+            self?.didDraw($0, area: area, units: units)
+        }
+        if !isDrawing {
+            renderingArea = nil
+        }
+    }
+
+    private func didDraw(
+        _ result: (target: RenderTarget, image: StripImage)?,
+        area: Area,
+        units: [UInt64]
+    ) {
+        renderingArea = nil
+        guard superlayer != nil, let result else {
+            return
+        }
+        if !targets.contains(where: { $0 === result.target }) {
+            targets.removeAll { $0 !== shown?.target }
+            targets.append(result.target)
+            surfaceCount += 1
+        }
+        let wasReady = isReady
+        imageLayer.contents = result.image.surface
+        imageLayer.contentsScale = placement.scale
+        shown = (area, units, result.target)
+        imageCount += 1
+        placeImage()
+        if !wasReady {
+            onReady?()
+        }
+        drawIfNeeded()
+    }
+
+    private static func pixelAligned(
+        _ value: CGFloat,
+        scale: CGFloat,
+        rule: FloatingPointRoundingRule
+    ) -> CGFloat {
+        (value * scale).rounded(rule) / scale
+    }
+}
