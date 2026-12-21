@@ -142,6 +142,11 @@ fn trak() -> Vec<u8> {
 /// Returns a `GSUB` or `GPOS` table whose `feature`, for every script, has one lookup of
 /// `lookup_type` with `subtable` as its only subtable.
 fn lookups(feature: [u8; 4], lookup_type: u16, subtable: &[u8]) -> Vec<u8> {
+    flagged_lookups(feature, lookup_type, 0, subtable)
+}
+
+/// Returns the table that [`lookups`] returns, with `flag` as the lookup flag of its lookup.
+fn flagged_lookups(feature: [u8; 4], lookup_type: u16, flag: u16, subtable: &[u8]) -> Vec<u8> {
     bytes(&[
         &0x0001_0000_u32.to_be_bytes(),
         &10_u16.to_be_bytes(),
@@ -165,7 +170,7 @@ fn lookups(feature: [u8; 4], lookup_type: u16, subtable: &[u8]) -> Vec<u8> {
         &1_u16.to_be_bytes(),
         &4_u16.to_be_bytes(),
         &lookup_type.to_be_bytes(),
-        &0_u16.to_be_bytes(),
+        &flag.to_be_bytes(),
         &1_u16.to_be_bytes(),
         &8_u16.to_be_bytes(),
         subtable,
@@ -1500,6 +1505,81 @@ fn kerning_that_moves_an_advance_past_finite_values_is_rejected() {
     let result = shape(&instance, "ab", 0..2, &latin, &mut glyphs);
     assert_eq!(result, Err(Error::InvalidPointSize));
     assert_eq!(glyphs, [ShapedGlyph::default()]);
+}
+
+#[test]
+fn kerning_stops_at_a_separate_mark_and_at_u200c_where_core_text_stops_it() {
+    let pair_kern_table = bytes(&[
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &20_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &6_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &2_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &(-100_i16).to_be_bytes(),
+    ]);
+    let pair_positioning = flagged_lookups(
+        *b"kern",
+        2,
+        0x0008,
+        &bytes(&[
+            &1_u16.to_be_bytes(),
+            &18_u16.to_be_bytes(),
+            &0x0004_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &12_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &4_u16.to_be_bytes(),
+            &(-100_i16).to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &2_u16.to_be_bytes(),
+        ]),
+    );
+    let widths = |tables: Vec<([u8; 4], Vec<u8>)>| {
+        let kerned = font(
+            character_map(&[(
+                (3, 10),
+                format_12(&[
+                    (u32::from(' '), 1),
+                    (u32::from('V'), 2),
+                    (0x0301, 3),
+                    (u32::from('A'), 4),
+                ]),
+            )]),
+            tables,
+        )
+        .expect("the font has a character map");
+        let instance = FontInstance::with_point_size(kerned, 10.0);
+        ["VA", "V\u{301}A", "V\u{200C}A", "V\u{200B}A"].map(|text| {
+            shaped(&instance, text, 0..text.len())
+                .expect("the text shapes")
+                .iter()
+                .map(|glyph| glyph.x_advance)
+                .sum::<f64>()
+        })
+    };
+    assert_eq!(
+        widths(vec![(*b"kern", pair_kern_table)]),
+        [5.0, 6.0, 6.0, 5.0]
+    );
+    assert_eq!(
+        widths(vec![(*b"GPOS", pair_positioning.clone())]),
+        [5.0, 6.0, 6.0, 5.0]
+    );
+    assert_eq!(
+        widths(vec![
+            (*b"GPOS", pair_positioning),
+            (*b"GDEF", gdef_marking_glyph_3())
+        ]),
+        [5.0, 5.0, 6.0, 5.0]
+    );
 }
 
 #[test]

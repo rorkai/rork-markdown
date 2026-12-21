@@ -994,6 +994,23 @@ struct Input<'a> {
     flags: BufferFlags,
 }
 
+/// Shapes `input` as [`shape_range`] does and takes away the kerning that
+/// [`remove_kerning_across_stops`] takes away.
+///
+/// # Errors
+///
+/// The errors of [`shape_range`].
+fn shape_buffer(
+    shaping: (&ShaperFont<'_, '_>, &ShapePlans),
+    input: &Input<'_>,
+    point_size: f32,
+    features: &[Feature],
+) -> Result<Buffer, Error> {
+    let mut buffer = shape_range(shaping, input, point_size, features)?;
+    remove_kerning_across_stops(shaping, input, point_size, features, &mut buffer)?;
+    Ok(buffer)
+}
+
 /// Shapes `input` with the font and plans of `shaping` at `point_size` points and with
 /// `features`, gives the marks the advances that [`set_mark_advances`] sets, and returns the
 /// buffer that holds the glyphs.
@@ -1002,7 +1019,7 @@ struct Input<'a> {
 ///
 /// [`Error::InvalidRange`] when an offset in the text does not fit in 32 bits, and
 /// [`Error::Shaping`] when HarfRust cannot shape the text.
-fn shape_buffer(
+fn shape_range(
     shaping: (&ShaperFont<'_, '_>, &ShapePlans),
     input: &Input<'_>,
     point_size: f32,
@@ -1020,6 +1037,210 @@ fn shape_buffer(
     shape_in_place(shaping, input, &mut buffer, Some(point_size), features)?;
     set_mark_advances(input, shaping.0, &mut buffer);
     Ok(buffer)
+}
+
+/// Takes away the kerning that HarfRust gives two glyphs of `buffer`, which holds the glyphs of
+/// `input`, across a glyph where Core Text stops kerning.
+///
+/// Core Text kerns two glyphs only when nothing lies between them but characters that it
+/// deletes, such as U+200B and U+00AD, and, in a font that kerns with its `GPOS` table, glyphs
+/// that the font's `GDEF` table classes as marks. HarfRust also kerns across the glyph of any
+/// other mark and across the glyphs where Core Text [`stops_kerning`]. So `V`, U+0301 and `A`
+/// make 51.39 points in SF Pro at 40 points in Core Text, against 48.26 with HarfRust's
+/// kerning, and U+0631, U+200C and U+0627 make 17.50 points in SF Arabic at 30 points, against
+/// 16.31 (macOS 27.0.1, 2026-12-21).
+///
+/// In a font where [`Font::offsets_only_from_kern_table`] holds, the kerning of a pair is the
+/// offset of its second glyph, which HarfRust also adds to the advances of both glyphs, and the
+/// table kerns the glyphs in visual order. In a font that kerns with its `GPOS` table, the pairs
+/// come in the order of the text. The glyphs from the first glyph's cluster up to the second
+/// glyph's cluster then take their positions from shaping that text again, from the cluster
+/// before it, with the second glyph's cluster after it as context only. They keep their positions
+/// when the first glyph has the advance that the font gives it and no offset, or when shaping
+/// again gives other glyphs.
+///
+/// # Errors
+///
+/// The errors of [`shape_range`].
+fn remove_kerning_across_stops(
+    shaping: (&ShaperFont<'_, '_>, &ShapePlans),
+    input: &Input<'_>,
+    point_size: f32,
+    features: &[Feature],
+    buffer: &mut Buffer,
+) -> Result<(), Error> {
+    let font = input.font;
+    let from_kern_table = font.offsets_only_from_kern_table();
+    if !from_kern_table && font.model().tables().gpos().is_err() {
+        return Ok(());
+    }
+    let classes = font.glyph_classes();
+    let passing = classes.as_ref().filter(|_| !from_kern_table);
+    let classed_as_mark = |info: &GlyphInfo| {
+        classes
+            .as_ref()
+            .is_some_and(|classes| classes.get(GlyphId::new(info.glyph_id)) == 3)
+    };
+    let source = input.text.get(input.range.clone()).unwrap_or_default();
+    let stops = (passing.is_none()
+        && classes.is_some()
+        && buffer.glyph_infos().iter().any(classed_as_mark))
+        || (!source.is_ascii()
+            && source.chars().any(|character| {
+                stops_kerning(font, character, passing)
+                    || (classes.is_none() && is_nonspacing_mark(character))
+            }));
+    if !stops {
+        return Ok(());
+    }
+    let sources = classes
+        .is_none()
+        .then(|| glyph_sources(font, input.text, input.range.end, buffer, None).0);
+    let is_mark = |index: usize| {
+        sources.as_ref().map_or_else(
+            || classed_as_mark(&buffer.glyph_infos()[index]),
+            |marks| marks[index],
+        )
+    };
+    let pairs = pairs_across_stops(input, buffer, is_mark, (passing, from_kern_table));
+    if from_kern_table {
+        let positions = buffer.glyph_positions_mut();
+        for (first, second) in pairs {
+            let kerning = positions[second].x_offset;
+            if kerning != 0 && positions[second].x_advance != 0 {
+                positions[first].x_advance = positions[first].x_advance.saturating_sub(kerning);
+                positions[second].x_advance = positions[second].x_advance.saturating_sub(kerning);
+                positions[second].x_offset = 0;
+            }
+        }
+        return Ok(());
+    }
+    for (first, second) in pairs {
+        let info = buffer.glyph_infos()[first];
+        let position = buffer.glyph_positions()[first];
+        if position.x_offset == 0
+            && position.x_advance == shaping.0.glyph_h_advance(GlyphId::new(info.glyph_id))
+        {
+            continue;
+        }
+        let (start, end) = (info.cluster, buffer.glyph_infos()[second].cluster);
+        let before = adjacent_cluster(buffer, first, false).unwrap_or(start);
+        let window = Input {
+            range: usize::try_from(before).map_err(|_| Error::InvalidRange)?
+                ..usize::try_from(end).map_err(|_| Error::InvalidRange)?,
+            ..*input
+        };
+        let shaped = shape_range(shaping, &window, point_size, features)?;
+        let held = glyphs_of_clusters(buffer, before..end);
+        let same = shaped.glyph_infos().len() == held.len()
+            && shaped
+                .glyph_infos()
+                .iter()
+                .zip(&buffer.glyph_infos()[held.clone()])
+                .all(|(again, kept)| {
+                    again.glyph_id == kept.glyph_id && again.cluster == kept.cluster
+                });
+        if !same {
+            continue;
+        }
+        let positions = &mut buffer.glyph_positions_mut()[held];
+        for ((kept, again), info) in positions
+            .iter_mut()
+            .zip(shaped.glyph_positions())
+            .zip(shaped.glyph_infos())
+        {
+            if info.cluster >= start {
+                *kept = *again;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Returns the indices in `buffer` of each pair of glyphs that the kerning of HarfRust takes
+/// together across a glyph where Core Text stops kerning, with `is_mark` telling which glyphs are
+/// marks and `passing` holding the glyph classes of a font that kerns with its `GPOS` table, as
+/// [`stops_kerning`] takes them. The pairs come in visual order when `visual` holds, as a `kern`
+/// table kerns, and in the order of the text otherwise.
+///
+/// HarfRust passes over the glyph of a mark and over a glyph that hides a character, as
+/// [`shaping_hides`] tells. Core Text stops at the former unless `passing` holds, and at the
+/// latter when the text of its cluster holds a character where it [`stops_kerning`].
+fn pairs_across_stops(
+    input: &Input<'_>,
+    buffer: &Buffer,
+    is_mark: impl Fn(usize) -> bool,
+    (passing, visual): (Option<&ClassDef<'_>>, bool),
+) -> Vec<(usize, usize)> {
+    let infos = buffer.glyph_infos();
+    let positions = buffer.glyph_positions();
+    let count = infos.len();
+    let reversed = !visual && buffer.direction() == Direction::RightToLeft;
+    let at = |step: usize| if reversed { count - 1 - step } else { step };
+    let hidden = input.font.glyph(' ').map(u32::from);
+    let hides =
+        |index: usize| Some(infos[index].glyph_id) == hidden && positions[index].x_advance == 0;
+    let passed = |step: &usize| hides(at(*step)) || is_mark(at(*step));
+    let mut pairs = Vec::new();
+    let mut step = 0;
+    while step < count {
+        let index = at(step);
+        let stops = (passing.is_none() && is_mark(index))
+            || (hides(index)
+                && !is_mark(index)
+                && cluster_text(input, buffer, index)
+                    .chars()
+                    .any(|character| stops_kerning(input.font, character, passing)));
+        if !stops {
+            step += 1;
+            continue;
+        }
+        let next = (step + 1..count).find(|step| !passed(step));
+        if let (Some(first), Some(next)) = ((0..step).rev().find(|step| !passed(step)), next) {
+            pairs.push((at(first), at(next)));
+        }
+        step = next.map_or(count, |next| next + 1);
+    }
+    pairs
+}
+
+/// Returns the text of the cluster of the glyph at `index` in `buffer`, which holds the glyphs
+/// of `input`.
+fn cluster_text<'a>(input: &Input<'a>, buffer: &Buffer, index: usize) -> &'a str {
+    let end = adjacent_cluster(buffer, index, true)
+        .and_then(|end| usize::try_from(end).ok())
+        .unwrap_or(input.range.end);
+    usize::try_from(buffer.glyph_infos()[index].cluster)
+        .ok()
+        .and_then(|start| input.text.get(start..end))
+        .unwrap_or_default()
+}
+
+/// Returns the cluster that follows the cluster of the glyph at `index` in the text of `buffer`
+/// when `after` holds, and the cluster that comes before it otherwise, in a buffer whose clusters
+/// only grow or only shrink.
+fn adjacent_cluster(buffer: &Buffer, index: usize, after: bool) -> Option<u32> {
+    let infos = buffer.glyph_infos();
+    let cluster = infos[index].cluster;
+    let other = |info: &GlyphInfo| (info.cluster != cluster).then_some(info.cluster);
+    if after == (buffer.direction() == Direction::RightToLeft) {
+        infos[..index].iter().rev().find_map(other)
+    } else {
+        infos[index + 1..].iter().find_map(other)
+    }
+}
+
+/// Returns the indices of the glyphs of `buffer` whose clusters lie in `clusters`, which follow
+/// each other in a buffer whose clusters only grow or only shrink.
+fn glyphs_of_clusters(buffer: &Buffer, clusters: Range<u32>) -> Range<usize> {
+    let infos = buffer.glyph_infos();
+    if buffer.direction() == Direction::RightToLeft {
+        infos.partition_point(|info| info.cluster >= clusters.end)
+            ..infos.partition_point(|info| info.cluster >= clusters.start)
+    } else {
+        infos.partition_point(|info| info.cluster < clusters.start)
+            ..infos.partition_point(|info| info.cluster < clusters.end)
+    }
 }
 
 /// Shapes the characters of `buffer` with `font` and `features` in the direction, script and
@@ -1782,8 +2003,8 @@ impl Placement {
 /// glyphs shaping hid and whose characters all [`passes_kerning`]. HarfRust hides a character by
 /// drawing it as the font's glyph for a space with no advance, and it hides none that a
 /// substitution has replaced (harfrust 0.16.2, read 2026-12-18). Any other cluster leaves
-/// the adjustment split, as a cluster where a mark follows the glyph does, because Core Text does
-/// not kern across a mark.
+/// the adjustment split. No kerning across a mark is left by then, as
+/// [`remove_kerning_across_stops`] takes it away.
 fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyph]) -> bool {
     let kerned = |glyph: &ShapedGlyph| glyph.x_advance != 0.0 && glyph.x_offset != 0.0;
     let starts_kerned =
@@ -1820,7 +2041,9 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
         let passed_over = glyphs[start..end]
             .iter()
             .all(|glyph| Some(glyph.id) == hidden && glyph.x_advance == 0.0)
-            && characters.chars().all(passes_kerning);
+            && characters
+                .chars()
+                .all(|character| passes_kerning(font, character));
         if !passed_over {
             before = (end == start + 1 && glyphs[start].x_advance != 0.0).then_some(start);
         }
@@ -1831,14 +2054,30 @@ fn give_kerning_to_first_glyph(font: &Font, text: &str, glyphs: &mut [ShapedGlyp
         .all(|glyph| narrow(glyph.x_advance).is_finite() && glyph.x_offset.is_finite())
 }
 
-/// Returns whether Core Text kerns the glyphs on either side of `character` as a pair, which it
-/// does for a character that shaping hides, apart from U+200C, U+200D, U+034F and U+FE0F. Times New
-/// Roman showed this on macOS 27.0.1 (2026-12-18) between L and a space for U+00AD, U+200B, U+2060,
-/// U+2061 and U+FEFF, which it kerned across, and for U+200C, U+200D, U+034F, U+FE0F and U+0301,
-/// which it did not.
-fn passes_kerning(character: char) -> bool {
-    shaping_hides(character)
-        && !matches!(character, '\u{200C}' | '\u{200D}' | '\u{034F}' | '\u{FE0F}')
+/// Returns whether Core Text kerns the glyphs on either side of `character` as a pair in `font`,
+/// a font that kerns with its `kern` table, which it does for a character that shaping hides
+/// unless it [`stops_kerning`] there. Times New Roman showed this on macOS 27.0.1 (2026-12-18)
+/// between L and a space for U+00AD, U+200B, U+2060, U+2061 and U+FEFF, which it kerned across,
+/// and for U+200C, U+200D, U+034F, U+FE0F and U+0301, which it did not.
+fn passes_kerning(font: &Font, character: char) -> bool {
+    shaping_hides(character) && !stops_kerning(font, character, None)
+}
+
+/// Returns whether Core Text keeps a glyph for `character` in `font` that its kerning does not
+/// pass over. It keeps one for U+200C, U+200D and U+FE0F, and one for U+034F when the font maps
+/// it. Its kerning passes over that glyph only when `passing` holds the glyph classes of a font
+/// that kerns with its `GPOS` table and they class the glyph as a mark. Avenir Next and Helvetica
+/// stopped kerning `A` and `V` at U+034F, while SF Pro and Optima, which do not map it, kerned
+/// them, and so did Arial, which classes its glyph as a mark (macOS 27.0.1, 2026-12-21).
+fn stops_kerning(font: &Font, character: char, passing: Option<&ClassDef<'_>>) -> bool {
+    let kept = match character {
+        '\u{200C}' | '\u{200D}' | '\u{FE0F}' => true,
+        '\u{034F}' => font.glyph(character).is_some(),
+        _ => false,
+    };
+    kept && passing
+        .zip(font.glyph(character))
+        .is_none_or(|(classes, glyph)| classes.get(GlyphId::new(u32::from(glyph))) != 3)
 }
 
 /// The scripts in which the layout moves the marks that the font does not attach, as
