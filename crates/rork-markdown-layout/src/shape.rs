@@ -1052,9 +1052,11 @@ fn shape_range(
 ///
 /// In a font where [`Font::offsets_only_from_kern_table`] holds, the kerning of a pair is the
 /// offset of its second glyph, which HarfRust also adds to the advances of both glyphs, and the
-/// table kerns the glyphs in visual order. HarfRust placed the marks between the two from the
-/// kerned glyphs, so they move with the glyph they sit on, which comes before them in the text.
-/// That is the first glyph of the pair in left-to-right text and the second in right-to-left text.
+/// table kerns the glyphs in visual order. HarfRust placed the marks between the two that it
+/// gave an offset from the kerned glyphs, so those move with the glyph they sit on, which comes
+/// before them in the text. That is the first glyph of the pair in left-to-right text and the
+/// second in right-to-left text. A mark without an offset keeps none, so that the layout still
+/// places it as a mark that the font does not attach.
 ///
 /// In a font that kerns with its `GPOS` table, the pairs come in the order of the text. The glyphs
 /// from the first glyph's cluster up to the second glyph's cluster then take their positions from
@@ -1116,7 +1118,10 @@ fn remove_kerning_across_stops(
                 positions[first].x_advance = positions[first].x_advance.saturating_sub(kerning);
                 positions[second].x_advance = positions[second].x_advance.saturating_sub(kerning);
                 positions[second].x_offset = 0;
-                for between in &mut positions[first + 1..second] {
+                let placed = positions[first + 1..second]
+                    .iter_mut()
+                    .filter(|between| between.x_offset != 0 || between.y_offset != 0);
+                for between in placed {
                     between.x_offset = if backward {
                         between.x_offset.saturating_sub(kerning)
                     } else {
