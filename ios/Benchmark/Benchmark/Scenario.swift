@@ -73,6 +73,12 @@ struct Scenario {
         /// it scrolls.
         case restyleLong = "restyle-long"
 
+        /// Shows the reply of `scroll-long` a third of the way down, at rest, and switches its
+        /// width between the full width and ``Scenario/resizeNarrowing`` points less every
+        /// ``Scenario/restyleInterval``, as a rotation does. The row keeps the text at the top of
+        /// the screen in place.
+        case resizeLong = "resize-long"
+
         /// Shows the conversation of `scroll-transcript` a third of the way down, at rest, and
         /// switches between light and dark mode every ``Scenario/restyleInterval``.
         ///
@@ -195,9 +201,12 @@ struct Scenario {
     /// The speed in points per second below which `fling-reversal` turns a fling around.
     static let reversalTurnSpeed: CGFloat = 3_000
 
-    /// The time between two changes of the text size in `restyle-long`, and between two
-    /// switches of `dark-mode-transcript`.
+    /// The time between two changes of the text size in `restyle-long` or of the width in
+    /// `resize-long`, and between two switches of `dark-mode-transcript`.
     static let restyleInterval: TimeInterval = 1
+
+    /// The points by which `resize-long` narrows its reply at every other change.
+    static let resizeNarrowing: CGFloat = 40
 
     /// The time between two changes of the reply's text in `relayout-markers`.
     static let editInterval: TimeInterval = 0.5
