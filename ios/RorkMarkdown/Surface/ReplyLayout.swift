@@ -1505,7 +1505,7 @@ package final class ReplyLayout {
             forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
         }
-        if let first = entries.firstIndex(where: { $0.custom != nil || !$0.keepsItsStyle }) {
+        if let first = entries.firstIndex(where: { !$0.keepsItsStyle }) {
             restack(from: first)
         } else if entries.isEmpty {
             restack(from: 0)
