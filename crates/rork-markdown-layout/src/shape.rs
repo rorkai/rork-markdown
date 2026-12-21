@@ -1052,12 +1052,16 @@ fn shape_range(
 ///
 /// In a font where [`Font::offsets_only_from_kern_table`] holds, the kerning of a pair is the
 /// offset of its second glyph, which HarfRust also adds to the advances of both glyphs, and the
-/// table kerns the glyphs in visual order. In a font that kerns with its `GPOS` table, the pairs
-/// come in the order of the text. The glyphs from the first glyph's cluster up to the second
-/// glyph's cluster then take their positions from shaping that text again, from the cluster
-/// before it, with the second glyph's cluster after it as context only. They keep their positions
-/// when the first glyph has the advance that the font gives it and no offset, or when shaping
-/// again gives other glyphs.
+/// table kerns the glyphs in visual order. HarfRust placed the marks between the two from the
+/// kerned glyphs, so they move with the glyph they sit on, which comes before them in the text.
+/// That is the first glyph of the pair in left-to-right text and the second in right-to-left text.
+///
+/// In a font that kerns with its `GPOS` table, the pairs come in the order of the text. The glyphs
+/// from the first glyph's cluster up to the second glyph's cluster then take their positions from
+/// shaping that text again, from the cluster before it, with the second glyph's cluster after it
+/// as context only. They keep their positions when both glyphs belong to one cluster, when the
+/// first glyph has the advance that the font gives it and no offset, or when shaping again gives
+/// other glyphs.
 ///
 /// # Errors
 ///
@@ -1104,6 +1108,7 @@ fn remove_kerning_across_stops(
     };
     let pairs = pairs_across_stops(input, buffer, is_mark, (passing, from_kern_table));
     if from_kern_table {
+        let backward = buffer.direction() == Direction::RightToLeft;
         let positions = buffer.glyph_positions_mut();
         for (first, second) in pairs {
             let kerning = positions[second].x_offset;
@@ -1111,6 +1116,13 @@ fn remove_kerning_across_stops(
                 positions[first].x_advance = positions[first].x_advance.saturating_sub(kerning);
                 positions[second].x_advance = positions[second].x_advance.saturating_sub(kerning);
                 positions[second].x_offset = 0;
+                for between in &mut positions[first + 1..second] {
+                    between.x_offset = if backward {
+                        between.x_offset.saturating_sub(kerning)
+                    } else {
+                        between.x_offset.saturating_add(kerning)
+                    };
+                }
             }
         }
         return Ok(());
@@ -1118,12 +1130,13 @@ fn remove_kerning_across_stops(
     for (first, second) in pairs {
         let info = buffer.glyph_infos()[first];
         let position = buffer.glyph_positions()[first];
-        if position.x_offset == 0
-            && position.x_advance == shaping.0.glyph_h_advance(GlyphId::new(info.glyph_id))
+        let (start, end) = (info.cluster, buffer.glyph_infos()[second].cluster);
+        if start == end
+            || (position.x_offset == 0
+                && position.x_advance == shaping.0.glyph_h_advance(GlyphId::new(info.glyph_id)))
         {
             continue;
         }
-        let (start, end) = (info.cluster, buffer.glyph_infos()[second].cluster);
         let before = adjacent_cluster(buffer, first, false).unwrap_or(start);
         let window = Input {
             range: usize::try_from(before).map_err(|_| Error::InvalidRange)?

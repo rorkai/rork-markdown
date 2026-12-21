@@ -6480,23 +6480,23 @@ fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
         placed("aV\u{200B} a")?,
         [(10.0, first), (5.0, vec![(1, 0.0)])]
     );
-    let second = vec![(2, 0.0), (4, 7.0), (3, 7.0)];
+    let second = vec![(2, 0.0), (4, 6.0), (3, 7.0)];
     let last = vec![(1, 0.0)];
     assert_eq!(
         placed("aV\u{301} a")?,
         [(5.0, vec![(1, 0.0)]), (7.0, second), (5.0, last.clone())]
     );
-    let second = vec![(2, 0.0), (3, 7.0), (3, 7.0)];
+    let second = vec![(2, 0.0), (3, 6.0), (3, 7.0)];
     assert_eq!(
         placed("aV\u{200C} a")?,
         [(5.0, last.clone()), (7.0, second), (5.0, last.clone())]
     );
-    let second = vec![(2, 0.0), (3, 7.0), (3, 7.0), (3, 7.0)];
+    let second = vec![(2, 0.0), (3, 6.0), (3, 6.0), (3, 7.0)];
     assert_eq!(
         placed("aV\u{200B}\u{FE0F} a")?,
         [(5.0, last.clone()), (7.0, second), (5.0, last.clone())]
     );
-    let second = vec![(2, 0.0), (3, 7.0), (4, 7.0), (3, 7.0)];
+    let second = vec![(2, 0.0), (3, 6.0), (4, 6.0), (3, 7.0)];
     assert_eq!(
         placed("aV\u{200B}\u{301} a")?,
         [(5.0, last.clone()), (7.0, second), (5.0, last.clone())]
@@ -6519,7 +6519,7 @@ fn a_kern_table_gives_its_whole_kerning_to_the_first_glyph_of_a_pair()
             (5.0, last.clone())
         ]
     );
-    let second = vec![(2, 0.0), (4, 2.0), (3, 7.0)];
+    let second = vec![(2, 0.0), (4, 1.0), (3, 7.0)];
     assert_eq!(
         placed("aV\u{2DE} a")?,
         [(5.0, last.clone()), (7.0, second), (5.0, last)]
