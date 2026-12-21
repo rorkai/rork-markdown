@@ -1130,6 +1130,81 @@ struct StripTests {
         #expect(hosted.tileCount == 0)
     }
 
+    @Test(
+        "A narrower view shows its earlier strips cut off at its bounds until its own are ready"
+    )
+    func narrowerViewKeepsEarlierStripsUntilItsOwnAreReady() async throws {
+        try await loadStripRenderer()
+        let paragraphs = (1...12).map { "Paragraph \($0). " + LayoutSamples.latin }
+        let hosted = try await HostedSurface(
+            text: paragraphs.joined(separator: "\n\n"),
+            drawsTextWithMetal: true
+        )
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1_000
+        let layout = hosted.document.layout
+        let frames = hosted.surface.stripFrames
+        let height = layout.height
+        try #require(!frames.isEmpty)
+        try #require(hosted.tileCount == 0)
+        hosted.surface.frame.size.width -= 40
+        hosted.surface.layoutIfNeeded()
+        now = 2_000
+        hosted.surface.setNeedsLayout()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.tileCount == 0)
+        #expect(hosted.surface.clipsToBounds)
+        #expect(layout.shownHeight == height)
+        await layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames == frames)
+        #expect(hosted.tileCount == 0)
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(layout.shownHeight == layout.height)
+        #expect(layout.height > height)
+        #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.surface.stripFrames != frames)
+        #expect(hosted.tileCount == 0)
+        #expect(!hosted.surface.clipsToBounds)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
+    }
+
+    @Test("A scroll past the earlier strips of a narrower view draws the text it shows in tiles")
+    func scrollPastEarlierStripsOfANarrowerViewDrawsTiles() async throws {
+        try await loadStripRenderer()
+        let paragraphs = (1...24).map { "Paragraph \($0). " + LayoutSamples.latin }
+        let hosted = try await HostedSurface(
+            text: paragraphs.joined(separator: "\n\n"),
+            drawsTextWithMetal: true,
+            viewportHeight: 300
+        )
+        let frames = hosted.surface.stripFrames
+        let scrollEnds = StripCache.shared.statistics.stripWaitsEndedByScroll
+        try #require(!frames.isEmpty)
+        try #require(hosted.tileCount == 0)
+        hosted.surface.frame.size.width -= 40
+        hosted.surface.layoutIfNeeded()
+        try #require(hosted.surface.stripFrames == frames)
+        let offset: CGFloat = 900
+        try #require(hosted.document.layout.height > offset + 300)
+        hosted.scrollView.contentOffset.y = offset
+        hosted.surface.layoutIfNeeded()
+        #expect(StripCache.shared.statistics.stripWaitsEndedByScroll == scrollEnds + 1)
+        #expect(hosted.tileCount >= 1)
+        #expect(!hosted.surface.clipsToBounds)
+        let scale = hosted.surface.traitCollection.displayScale
+        let rowBytes = Int(hosted.surface.bounds.width * scale) * 4
+        let pixels = hosted.renderedPixels()
+        let visible = Int(offset * scale) * rowBytes..<Int((offset + 300) * scale) * rowBytes
+        let ink = stride(from: visible.lowerBound, to: visible.upperBound, by: 4).count {
+            pixels[$0 + 3] >= 24
+        }
+        #expect(ink > 10_000)
+    }
+
     @Test("A change after a wait for strips ended and before the next layout pass starts no wait")
     func changeBeforeTheLayoutPassAfterAWaitStartsNoWait() async throws {
         try await loadStripRenderer()
