@@ -2520,6 +2520,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func updateCodeBlocks(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
         var needed: Set<UInt64> = []
+        var showedCard = false
         UIView.performWithoutAnimation {
             for placed in reply.codeBlocks(in: area) {
                 needed.insert(placed.id)
@@ -2530,6 +2531,7 @@ package final class MarkdownSurfaceView: UIView {
                     width: placed.frame.width,
                     height: Self.pixelAligned(placed.frame.maxY, in: reply, scale: scale) - top
                 )
+                showedCard = showedCard || codeViews[placed.id] == nil
                 let card = codeViews[placed.id] ?? makeCodeView(for: placed.id)
                 card.showsCopied = copyConfirmations[placed.id] != nil
                 codeOffsets[placed.id] = card.configure(
@@ -2545,7 +2547,11 @@ package final class MarkdownSurfaceView: UIView {
             remove(card)
         }
         if !needed.isEmpty, let window {
-            CodeCardPool.pool(for: window).buildSpareCards(in: self, queue: spareTimeQueue)
+            CodeCardPool.pool(for: window).buildSpareCards(
+                in: self,
+                queue: spareTimeQueue,
+                showedCard: showedCard
+            )
         }
     }
 
@@ -2559,27 +2565,43 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Builds a hidden card in the view's container for its window's ``CodeCardPool``.
-    ///
-    /// The card is configured for the first code block within a screen of the visible area, so
-    /// that UIKit lays out its row with the language and its copy button now. Without such a
-    /// block, the card waits unconfigured.
-    ///
-    /// - Returns: The card, or `nil` if the view has no reply.
-    func makeSpareCodeView() -> CodeBlockView? {
-        guard let reply else {
-            return nil
-        }
-        let visible = visibleRect()
-        let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
-        let area = visible.insetBy(dx: 0, dy: -visible.height).intersection(reach)
-        return makeHiddenCodeView(for: reply.codeBlocks(in: area, limit: 1).first)
-    }
-
-    private func makeHiddenCodeView(for block: PlacedCodeBlock?) -> CodeBlockView {
-        let card = CodeBlockView()
+    /// Adds a hidden spare card that its window's ``CodeCardPool`` builds to the view's
+    /// container.
+    func addSpareCodeView(_ card: CodeBlockView) {
+        card.isHidden = true
         UIView.performWithoutAnimation {
             codeContainer.addSubview(card)
+        }
+    }
+
+    /// Configures a spare card for the first code block within a screen of the visible area, so
+    /// that UIKit lays out its row with the language and its copy button now, and hides it.
+    ///
+    /// Without such a block, the card stays unconfigured. A card in another view's container
+    /// moves into this view's container first.
+    func prepareSpareCodeView(_ card: CodeBlockView) {
+        var block: PlacedCodeBlock?
+        if let reply {
+            let visible = visibleRect()
+            let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
+            let area = visible.insetBy(dx: 0, dy: -visible.height).intersection(reach)
+            block = reply.codeBlocks(in: area, limit: 1).first
+        }
+        prepareHiddenCodeView(card, for: block)
+    }
+
+    private func makeHiddenCodeView(for block: PlacedCodeBlock) -> CodeBlockView {
+        let card = CodeBlockView()
+        addSpareCodeView(card)
+        prepareHiddenCodeView(card, for: block)
+        return card
+    }
+
+    private func prepareHiddenCodeView(_ card: CodeBlockView, for block: PlacedCodeBlock?) {
+        UIView.performWithoutAnimation {
+            if card.superview !== codeContainer {
+                codeContainer.addSubview(card)
+            }
             if let block {
                 card.configure(
                     block,
@@ -2591,7 +2613,6 @@ package final class MarkdownSurfaceView: UIView {
             card.layoutIfNeeded()
             card.prepareForReuse()
         }
-        return card
     }
 
     /// Starts loading the copy button's symbols off the main actor if the reply's code blocks

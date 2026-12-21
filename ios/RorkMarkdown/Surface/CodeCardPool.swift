@@ -4,16 +4,20 @@ import UIKit
 ///
 /// When a code block leaves a surface's visible area, its card goes to the pool of the surface's
 /// window and stays hidden in that surface's container. A surface that needs a card takes one
-/// from the pool and moves it into its own container. On the iOS 27.2 simulator on 2026-12-21,
-/// moving a card and showing it took about 0.03 ms, and building one and adding it to a window
-/// took about 1.4 ms while a transcript scrolled.
+/// from the pool and moves it into its own container. While a transcript scrolled on the iOS 27.2
+/// simulator on 2026-12-21, moving a card and showing it took about 0.2 ms, and building one and
+/// adding it to the window took 0.8 to 1.4 ms.
 ///
 /// The pool holds its cards strongly, so a card outlives the surface where it waits. Before a
 /// surface leaves the window, it calls ``removeCards(from:)`` for its container. Every card in the
 /// pool therefore sits hidden in a view of the pool's window or has no superview.
 ///
 /// While a surface shows code blocks and the pool holds fewer than ``spareCount`` cards, the pool
-/// builds one card at a time in the main thread's spare time, in that surface's container.
+/// builds spare cards in the main thread's spare time, in that surface's container. Building a
+/// card in one piece took 1.2 to 1.8 ms on that simulator, so the pool builds each card in three
+/// pieces. It creates the card, adds it to the container, and then configures it and lays it out.
+/// No piece runs in a turn in which a surface showed a card that it did not show before, because
+/// that turn also draws the code of the card.
 @MainActor
 final class CodeCardPool: SpareTimeWork {
     /// The largest number of cards that a pool holds.
@@ -30,6 +34,16 @@ final class CodeCardPool: SpareTimeWork {
 
     /// The surface that builds the next spare card, or `nil` if the pool builds none.
     private weak var spareBuilder: MarkdownSurfaceView?
+
+    /// The spare card that the pool builds until it joins ``cards``.
+    private var spareCard: CodeBlockView?
+
+    /// The queue that does the pieces of the spare cards.
+    private var spareQueue: SpareTimeQueue?
+
+    /// The turn of ``spareQueue`` in which a surface last showed a card that it did not show
+    /// before, or `nil` if no surface did.
+    private var showTurn: UInt64?
 
     private weak var window: UIWindow?
 
@@ -85,7 +99,7 @@ final class CodeCardPool: SpareTimeWork {
     ///
     /// A surface calls it before it leaves the window, so that no card waits outside the window.
     func removeCards(from container: UIView) {
-        for card in cards where card.superview === container {
+        for card in cards + [spareCard].compactMap(\.self) where card.superview === container {
             card.removeFromSuperview()
         }
     }
@@ -96,8 +110,18 @@ final class CodeCardPool: SpareTimeWork {
     /// - Parameters:
     ///   - surface: The surface that shows code blocks in the pool's window.
     ///   - queue: The queue of the surface.
-    func buildSpareCards(in surface: MarkdownSurfaceView, queue: SpareTimeQueue) {
+    ///   - showedCard: Whether the surface showed a card in this turn that it did not show
+    ///     before.
+    func buildSpareCards(
+        in surface: MarkdownSurfaceView,
+        queue: SpareTimeQueue,
+        showedCard: Bool
+    ) {
         spareBuilder = surface
+        spareQueue = queue
+        if showedCard {
+            showTurn = queue.currentTurn
+        }
         if isWaiting {
             queue.add(self)
         }
@@ -108,12 +132,25 @@ final class CodeCardPool: SpareTimeWork {
     }
 
     func doNextPiece() {
-        guard let surface = spareBuilder, surface.window === window,
-            let card = surface.makeSpareCodeView()
-        else {
+        guard let surface = spareBuilder, surface.window === window, let queue = spareQueue else {
             spareBuilder = nil
             return
         }
+        guard queue.currentTurn != showTurn else {
+            return
+        }
+        guard let card = spareCard else {
+            let card = CodeBlockView()
+            card.isHidden = true
+            spareCard = card
+            return
+        }
+        guard card.superview != nil else {
+            surface.addSpareCodeView(card)
+            return
+        }
+        surface.prepareSpareCodeView(card)
+        spareCard = nil
         if !add(card) {
             card.removeFromSuperview()
         }
