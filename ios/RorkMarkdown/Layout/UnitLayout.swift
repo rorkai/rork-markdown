@@ -54,6 +54,15 @@ package protocol UnitLayout: AnyObject {
     /// measures its ink.
     var largestGlyphInk: LargestGlyphInk? { get }
 
+    /// The heights of the highest and the lowest ink of the lines, or of their boxes when no line
+    /// has ink, or `nil` without lines. The ink counts the backgrounds and the rules that the unit
+    /// draws as well as its glyphs.
+    ///
+    /// The ink can reach above the top of the unit and below its ``height``. A reply keeps the
+    /// ink of a unit that the core lays out clear of the ink around it, as ``CoreBlockLayout``
+    /// keeps the ink of its paragraphs apart, and draws and finds the unit wherever its ink lies.
+    var verticalInkExtent: ClosedRange<CGFloat>? { get }
+
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
     /// of the unit.
     func top(ofLines range: Range<Int>) -> CGFloat
@@ -69,21 +78,53 @@ package protocol UnitLayout: AnyObject {
     /// - Returns: An offset from 0 to ``textLength``.
     func offset(closestTo point: CGPoint) -> Int
 
-    /// Returns the caret at an offset, as tall as the line that holds it.
+    /// Returns the UTF-16 offset of the first character of a line.
+    ///
+    /// - Parameter line: An index in ``lines``.
+    /// - Returns: An offset from 0 to ``textLength``, which grows with the line's index.
+    func start(ofLine line: Int) -> Int
+
+    /// Returns the offset of the caret position on a line nearest to a horizontal place.
+    ///
+    /// The offset's caret lies on the line, also where the line wraps.
+    ///
+    /// - Parameters:
+    ///   - x: A distance in points from the left of the unit.
+    ///   - line: An index in ``lines``.
+    /// - Returns: An offset from 0 to ``textLength``.
+    func offset(closestTo x: CGFloat, onLine line: Int) -> Int
+
+    /// Returns the caret at an offset, as tall as the heights that ``heights(ofLine:)`` gives for
+    /// the line that holds it.
     ///
     /// - Parameter offset: An offset from 0 to ``textLength``.
     /// - Returns: A rectangle 2 points wide.
     func caretRect(at offset: Int) -> CGRect
 
-    /// Returns the range of ``text`` on the lines that overlap a band of heights.
+    /// Returns the heights that the carets, the selection rectangles and the link frames of a
+    /// line cover.
+    ///
+    /// A line covers its box and the ink that it draws past its box where no ink of another line
+    /// lies, as TextKit 2 grows a line to hold the same marks. A line that the ink of other lines
+    /// covers entirely, such as a blank line under rising marks, covers its box with its carets
+    /// and selections but gives no link frame, because a point there finds the line whose ink
+    /// lies there.
+    ///
+    /// - Parameter line: An index in ``lines``.
+    /// - Returns: Distances in points from the top of the unit, which grow with the line's index
+    ///   apart from lines whose boxes overlap, as after a lone U+2028.
+    func heights(ofLine line: Int) -> Range<CGFloat>
+
+    /// Returns the range of ``text`` on the lines whose ``heights(ofLine:)`` overlap a band of
+    /// heights.
     ///
     /// - Parameter heights: Distances in points from the top of the unit.
     /// - Returns: The range from the start of the first line in the band to the end of the last,
     ///   or an empty range when no line overlaps the band.
     func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int>
 
-    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines that
-    /// overlap a band of heights.
+    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines whose
+    /// ``heights(ofLine:)`` overlap a band of heights.
     ///
     /// Each rectangle is one that ``selectionRects(in:)`` returns for the whole range.
     ///
@@ -97,8 +138,8 @@ package protocol UnitLayout: AnyObject {
         onLinesIn heights: Range<CGFloat>
     ) -> [(rect: CGRect, isRightToLeft: Bool)]
 
-    /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as their
-    /// lines.
+    /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as the
+    /// heights that ``heights(ofLine:)`` gives for their lines.
     ///
     /// A rectangle that runs to the end of a line stops at ``contentWidth``.
     ///
@@ -109,11 +150,18 @@ package protocol UnitLayout: AnyObject {
 
     /// Returns the character of ``text`` that holds an offset.
     ///
-    /// A character is a grapheme cluster as Swift counts it.
+    /// A character is a grapheme cluster as the layout counts it, which carets and selections
+    /// keep whole.
     ///
     /// - Parameter offset: An offset smaller than ``textLength``.
     /// - Returns: The offsets of the character.
     func characterRange(containing offset: Int) -> Range<Int>
+
+    /// Returns the character of ``text`` under a point, or the one nearest to it.
+    ///
+    /// - Parameter point: A point in the unit's coordinates.
+    /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
+    func characterRange(at point: CGPoint) -> Range<Int>?
 
     /// Returns whether the paragraph that holds an offset runs right to left.
     func isRightToLeft(at offset: Int) -> Bool
@@ -162,6 +210,85 @@ extension UnitLayout {
         let end = text.index(after: index)
         let start = text.index(before: end)
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
+    }
+
+    /// Returns the index of the line that holds the caret at a UTF-16 offset.
+    ///
+    /// Where a line starts at the offset, the caret lies on that line or at the end of the line
+    /// before it, and the place of the caret decides. Line boxes can overlap, as after a lone
+    /// U+2028, so the offset finds the line and not the height of the caret.
+    ///
+    /// - Parameter offset: An offset from 0 to ``textLength``.
+    /// - Returns: An index in ``lines``, or `nil` without lines.
+    package func line(ofCaretAt offset: Int) -> Int? {
+        guard !lines.isEmpty else {
+            return nil
+        }
+        var low = 1
+        var high = lines.count
+        while low < high {
+            let middle = (low + high) / 2
+            if start(ofLine: middle) > offset {
+                high = middle
+            } else {
+                low = middle + 1
+            }
+        }
+        let line = low - 1
+        guard line > 0, start(ofLine: line) == offset else {
+            return line
+        }
+        let caret = caretRect(at: offset).midY
+        return heights(ofLine: line).contains(caret) ? line : line - 1
+    }
+
+    /// Returns an offset that a place on a line found, moved to the edge of a character and back
+    /// into the line if its caret lies on the next line.
+    ///
+    /// An offset inside a character moves to the character's start, or to its end where the line
+    /// starts inside the character. The offset where a line wraps has its caret at the start of
+    /// the next line, so a place at the end of the line finds the character before it instead.
+    /// Where the line starts inside that character, the line holds no whole character before the
+    /// offset, so the offset stays. No offset that this returns splits a character.
+    ///
+    /// - Parameters:
+    ///   - offset: An offset from 0 to ``textLength``.
+    ///   - line: An index in ``lines``.
+    ///   - start: The offset where the line starts.
+    /// - Returns: An offset from 0 to ``textLength``.
+    package func offset(_ offset: Int, keptOnLine line: Int, startingAt start: Int) -> Int {
+        var offset = offset
+        if offset > 0, offset < textLength {
+            let character = characterRange(containing: offset)
+            if character.lowerBound < offset {
+                offset = character.lowerBound >= start ? character.lowerBound : character.upperBound
+            }
+        }
+        guard offset > start, let caretLine = self.line(ofCaretAt: offset), caretLine > line else {
+            return offset
+        }
+        let previous = characterRange(containing: offset - 1).lowerBound
+        return previous >= start ? previous : offset
+    }
+
+    /// Returns the character of ``text`` under a point, or the one nearest to it.
+    ///
+    /// The point picks the character on its side of the nearest caret, in the direction of the
+    /// caret's paragraph. If that caret is at the start or the end of ``text``, the point picks
+    /// the first or the last character.
+    ///
+    /// - Parameter point: A point in the unit's coordinates.
+    /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
+    package func characterRange(at point: CGPoint) -> Range<Int>? {
+        guard textLength > 0 else {
+            return nil
+        }
+        let caret = offset(closestTo: point)
+        let caretX = caretRect(at: caret).midX
+        let isAfterCaret = isRightToLeft(at: caret) ? point.x < caretX : point.x > caretX
+        return caret == 0 || (isAfterCaret && caret < textLength)
+            ? characterRange(containing: caret)
+            : characterRange(containing: caret - 1)
     }
 
     /// Splits the lines into runs that each span at most a given height, so that a tall unit can

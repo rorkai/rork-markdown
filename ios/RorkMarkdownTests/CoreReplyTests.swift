@@ -1,0 +1,1240 @@
+import CoreGraphics
+import Foundation
+import RorkMarkdown
+import Testing
+import UIKit
+
+@MainActor
+private func laidOutReply(_ text: String, engine: TextEngine) async -> ReplyLayout {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: engine.laysOutTextWithCore
+    )
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    return document.layout
+}
+
+@MainActor
+private func allUnits(of reply: ReplyLayout) -> [PlacedUnit] {
+    reply.units(in: CGRect(x: 0, y: -1, width: LayoutSample.width, height: reply.height + 2))
+}
+
+@MainActor
+@Test(
+    "The core lays out paragraphs, headings, quotes and list items, and TextKit 2 the rest",
+    arguments: TextEngine.allCases
+)
+func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
+    let reply = await laidOutReply(
+        """
+        # Heading
+
+        Some **bold**, *italics*, `code` and a [link](https://example.com).
+
+        > A quote
+
+        - An item
+        - [ ] A task
+
+        Some ~~struck~~ text.
+
+        ภาษาไทยไม่มีช่องว่าง
+
+        | A | B |
+        | - | - |
+        | 1 | 2 |
+
+        ```
+        code
+        ```
+
+        <div>html</div>
+        """,
+        engine: engine
+    )
+    let units = allUnits(of: reply)
+    #expect(units.count == 11)
+    let core = units.filter { $0.layout is CoreBlockLayout }.map(\.layout.text)
+    #expect(
+        core
+            == (engine == .core
+                ? [
+                    "Heading", "Some bold, italics, code and a link.", "A quote", "•\tAn item",
+                ] : [])
+    )
+}
+
+@MainActor
+@Test("The ink of units that the core lays out stays apart across list items and blocks")
+func coreUnitsKeepTheirInkApart() async throws {
+    let below = String(repeating: "\u{0316}", count: 12)
+    let above = String(repeating: "\u{0301}", count: 12)
+    let list = TestDocument([
+        .list(
+            TestList(items: [
+                (nil, [.paragraph([.text("g" + below)])]),
+                (nil, [.paragraph([.text("A" + above)])]),
+                (nil, [.paragraph([.text("plain")])]),
+            ])
+        )
+    ])
+    let source = String(decoding: list.source, as: UTF16.self)
+    let reply = await laidOutReply(source + "\n\ng\(below)\n\nA\(above)\n", engine: .core)
+    let units = allUnits(of: reply)
+    try #require(units.count == 5)
+    #expect(units.allSatisfy { $0.layout is CoreBlockLayout })
+    for (upper, lower) in zip(units, units.dropFirst()) {
+        let upperInk = try #require(upper.layout.verticalInkExtent)
+        let lowerInk = try #require(lower.layout.verticalInkExtent)
+        #expect(
+            lower.top + lowerInk.lowerBound
+                >= upper.top + upperInk.upperBound - CoreBlockLayout.inkTolerance,
+            "The ink of \(lower.layout.text.debugDescription) reaches into the ink above it."
+        )
+    }
+    let block = try #require(list.blocks.first)
+    let whole = try #require(
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(list.source),
+            style: TextSize.standard.style,
+            width: LayoutSample.width,
+            fonts: CoreFontState()
+        )
+    )
+    let baselines = units.prefix(3).flatMap { unit in
+        unit.layout.lines.map { unit.top - units[0].top + $0.baseline }
+    }
+    #expect(baselines == whole.lines.map(\.baseline))
+}
+
+@MainActor
+@Test(
+    "A link in text of both directions is found where its text is drawn",
+    arguments: TextEngine.allCases
+)
+func linkInMixedTextIsFoundUnderItsText(engine: TextEngine) async throws {
+    let reply = await laidOutReply(
+        """
+        Read שלום [the guide](https://example.com) עולם now.
+
+        שלום [the guide](https://example.com) עולם ועוד מילים.
+        """,
+        engine: engine
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 2)
+    for unit in units {
+        let text = unit.layout.text as NSString
+        let link = text.range(of: "the guide")
+        let other = text.range(of: "עולם")
+        let linkRects = unit.layout.selectionRects(in: link.location..<NSMaxRange(link))
+        let otherRects = unit.layout.selectionRects(in: other.location..<NSMaxRange(other))
+        #expect(!linkRects.isEmpty && !otherRects.isEmpty)
+        for (rect, _) in linkRects {
+            let point = CGPoint(x: rect.midX, y: unit.top + rect.midY)
+            #expect(reply.link(at: point)?.destination == "https://example.com")
+        }
+        for (rect, _) in otherRects {
+            #expect(reply.link(at: CGPoint(x: rect.midX, y: unit.top + rect.midY)) == nil)
+        }
+    }
+}
+
+/// Returns the heights of a unit's ink in points from the top of the reply.
+@MainActor
+private func ink(of unit: PlacedUnit) throws -> ClosedRange<CGFloat> {
+    let ink = try #require(unit.layout.verticalInkExtent)
+    return (unit.top + ink.lowerBound)...(unit.top + ink.upperBound)
+}
+
+@MainActor
+@Test("The ink of the first and the last unit that the core lays out stays inside the reply")
+func coreInkStaysInsideTheReply() async throws {
+    let reply = await laidOutReply(
+        "A\(String(repeating: "\u{0301}", count: 12)) rises.\n\nPlain words.\n\n"
+            + "g\(String(repeating: "\u{0316}", count: 12)) sinks.",
+        engine: .core
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 3)
+    #expect(try ink(of: units[0]).lowerBound >= -CoreBlockLayout.inkTolerance)
+    #expect(try ink(of: units[2]).upperBound <= reply.height + CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test(
+    "The ink of units that the core lays out stays clear of the marks of TextKit 2's lines, of code cards and of the units past an empty heading"
+)
+func coreInkStaysClearOfCardsAndEmptyUnits() async throws {
+    let below = "g\(String(repeating: "\u{0316}", count: 12)) sinks."
+    let above = "A\(String(repeating: "\u{0301}", count: 8)) rises."
+    let struck = allUnits(of: await laidOutReply("~~\(below)~~\n\n\(above)", engine: .core))
+    try #require(struck.count == 2)
+    #expect(struck[0].layout is BlockLayout)
+    #expect(
+        try ink(of: struck[1]).lowerBound
+            >= struck[0].top + struck[0].layout.height - CoreBlockLayout.inkTolerance
+    )
+    let headed = await laidOutReply("\(below)\n\n#\n\n\(above)", engine: .core)
+    let units = allUnits(of: headed)
+    try #require(units.count == 3)
+    #expect(try ink(of: units[2]).lowerBound >= ink(of: units[0]).upperBound)
+    let carded = await laidOutReply("\(below)\n\n```\nlet x = 1\n```\n\n\(above)", engine: .core)
+    let card = try #require(
+        carded.codeBlocks(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: carded.height))
+            .first
+    ).frame
+    let text = allUnits(of: carded).filter { $0.layout is CoreBlockLayout }
+    try #require(text.count == 2)
+    #expect(try ink(of: text[0]).upperBound <= card.minY + CoreBlockLayout.inkTolerance)
+    #expect(try ink(of: text[1]).lowerBound >= card.maxY - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test("Plain text sits at the same heights with the core as with TextKit 2")
+func plainTextSitsWhereTextKitPutsIt() async throws {
+    let text = """
+        # A heading
+
+        A paragraph with **bold** words and a [link](https://example.com).
+
+        A paragraph with ~~struck~~ words.
+
+        - One item
+        - Another item
+
+        > A quote
+
+        ```
+        let x = 1
+        ```
+
+        The end.
+        """
+    let textKit = allUnits(of: await laidOutReply(text, engine: .textKit))
+    let core = await laidOutReply(text, engine: .core)
+    let coreUnits = allUnits(of: core)
+    try #require(coreUnits.count == textKit.count)
+    #expect(coreUnits.contains { $0.layout is CoreBlockLayout })
+    for (unit, textKitUnit) in zip(coreUnits, textKit) {
+        #expect(
+            abs(unit.top - textKitUnit.top) <= 0.01,
+            "\(unit.layout.text.debugDescription) at \(unit.top), TextKit \(textKitUnit.top)"
+        )
+    }
+}
+
+@MainActor
+@Test(
+    "A link is found under the marks that rise above its line",
+    arguments: TextEngine.allCases
+)
+func linkIsFoundUnderItsMarks(engine: TextEngine) async throws {
+    let marks = String(repeating: "\u{0301}", count: 8)
+    let reply = await laidOutReply(
+        "Read this.\n\n[A\(marks)](https://example.com) now.",
+        engine: engine
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 2)
+    let letter = try #require(units[1].layout.selectionRects(in: 0..<9).first).rect
+    let top = try ink(of: units[1]).lowerBound
+    let point = CGPoint(x: letter.midX, y: top + 3)
+    #expect(reply.link(at: point)?.destination == "https://example.com")
+}
+
+@MainActor
+@Test(
+    "A point on marks that rise into the line above opens their link, across blocks and between the lines of a paragraph"
+)
+func linkUnderRisingMarksWinsOverTheLinkAbove() async throws {
+    let lower = "[A\(String(repeating: "\u{0301}", count: 8))](https://example.com/lower)"
+    for text in [
+        "[Word](https://example.com/upper)\n\n\(lower)",
+        "[Word](https://example.com/upper)\\\n\(lower)",
+        "[Word](https://example.com/upper)\u{2028}\u{2028}\(lower)",
+    ] {
+        let reply = await laidOutReply(text, engine: .core)
+        let units = allUnits(of: reply)
+        let found = units.lazy.compactMap { unit in
+            unit.layout.links.first { $0.destination.hasSuffix("lower") }.map { (unit, $0) }
+        }
+        let (unit, link) = try #require(found.first)
+        let frame = try #require(link.frames.first).offsetBy(dx: 0, dy: unit.top)
+        let upperBox = units[0].top + units[0].layout.lines[0].bounds.maxY
+        try #require(frame.minY < upperBox, "\(text.debugDescription)")
+        let point = CGPoint(x: frame.midX, y: (frame.minY + upperBox) / 2)
+        #expect(
+            reply.link(at: point)?.destination == "https://example.com/lower",
+            "\(text.debugDescription)"
+        )
+    }
+}
+
+@MainActor
+@Test(
+    "A point on marks that rise into the paragraph above finds a character of their own paragraph"
+)
+func characterUnderRisingMarksIsInTheirParagraph() async throws {
+    let reply = await laidOutReply(
+        "Word.\n\nA\(String(repeating: "\u{0301}", count: 24)) rises.",
+        engine: .core
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 2)
+    let letter = try #require(units[1].layout.selectionRects(in: 0..<25).first).rect
+    let upperBox = units[0].top + units[0].layout.height
+    let top = try ink(of: units[1]).lowerBound
+    try #require(top < upperBox)
+    let point = CGPoint(x: letter.midX, y: (top + upperBox) / 2)
+    #expect(try #require(reply.character(at: point)).start.unit == units[1].id)
+}
+
+@MainActor
+@Test(
+    "A reply keeps room for the ink of a unit that the core lays out while a block below it waits"
+)
+func replyKeepsRoomForInkWhileABlockWaits() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let sinks = "g\(String(repeating: "\u{0316}", count: 24)) sinks."
+    document.update(text: sinks, isComplete: false)
+    await document.layout.laidOut()
+    let unit = try #require(document.layout.allUnits().first)
+    try #require(unit.layout is CoreBlockLayout)
+    let bottom = try ink(of: unit).upperBound
+    #expect(document.layout.height >= bottom - CoreBlockLayout.inkTolerance)
+    jobs.isHolding = true
+    document.update(text: sinks + "\n\nNext", isComplete: false)
+    #expect(document.layout.height >= bottom - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test(
+    "A heading with a background keeps its text with TextKit 2, and the ink of the core's text around it stays out of the background"
+)
+func headingBackgroundKeepsTheCoresInkOut() async throws {
+    var style = TextSize.standard.style
+    style.headingPadding = style.headingPadding.map { _ in BlockPadding(top: 6, bottom: 6) }
+    style.headingBackgrounds = style.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 0)
+    }
+    let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
+    let below = String(repeating: "\u{0316}", count: 12)
+    let above = String(repeating: "\u{0301}", count: 12)
+    document.update(text: "g\(below) sinks.\n\n# A\(above)\n\nA\(above) rises.", isComplete: true)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let units = allUnits(of: reply)
+    try #require(units.count == 3)
+    #expect(units[0].layout is CoreBlockLayout)
+    #expect(units[1].layout is BlockLayout)
+    #expect(units[2].layout is CoreBlockLayout)
+    let background = try #require(
+        reply.backgrounds(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height))
+            .first
+    ).frame
+    #expect(try ink(of: units[0]).upperBound <= background.minY + CoreBlockLayout.inkTolerance)
+    #expect(try ink(of: units[2]).lowerBound >= background.maxY - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test(
+    "A point on marks that rise into a linked line above opens no link when their own text has none"
+)
+func unlinkedMarksOpenNoLinkAbove() async throws {
+    let reply = await laidOutReply(
+        "[Word](https://example.com)\n\nA\(String(repeating: "\u{0301}", count: 8)) rises.",
+        engine: .core
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 2)
+    let letter = try #require(units[1].layout.selectionRects(in: 0..<9).first).rect
+    let upperBox = units[0].top + units[0].layout.height
+    let top = try ink(of: units[1]).lowerBound
+    try #require(top < upperBox)
+    #expect(reply.link(at: CGPoint(x: letter.midX, y: (top + upperBox) / 2)) == nil)
+}
+
+@MainActor
+@Test("A point on marks that rise into the line above finds a character of their own line")
+func characterUnderRisingMarksIsOnTheirLine() async throws {
+    let marked = "A\(String(repeating: "\u{0301}", count: 24))"
+    let reply = await laidOutReply(
+        "Word.\\\n[\(marked)](https://example.com) rises.",
+        engine: .core
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 1)
+    let layout = units[0].layout
+    try #require(layout.lines.count == 2)
+    let link = try #require(layout.links.first?.frames.first)
+    let upperBox = layout.lines[0].bounds.maxY
+    try #require(link.minY < upperBox)
+    let point = CGPoint(x: link.midX, y: units[0].top + (link.minY + upperBox) / 2)
+    let character = try #require(reply.character(at: point))
+    #expect(character.start.offset == 6)
+}
+
+@MainActor
+@Test("The ink of the core's text stays out of the code-span backgrounds of the unit below")
+func coreInkStaysOutOfBackgroundsBelow() async throws {
+    let reply = await laidOutReply(
+        "g\(String(repeating: "\u{0316}", count: 12)) sinks.\n\nA `word` here.",
+        engine: .core
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 2)
+    let background = try #require(
+        units[1].layout.rectangles(lines: units[1].layout.lines.indices, scale: 2)
+            .first { $0.kind == .background }
+    ).frame
+    let inkBottom = try ink(of: units[0]).upperBound
+    #expect(units[1].top + background.minY >= inkBottom - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test("The ink of the core's text stays clear of a block above that waits for its layout")
+func coreInkStaysClearOfABlockThatWaits() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let destination = "https://example.com/" + String(repeating: "a", count: 2_100)
+    document.update(
+        text: "Start\n\n[A link](\(destination))\n\nA\(String(repeating: "\u{0301}", count: 24))",
+        isComplete: true
+    )
+    document.layout.ensureLayout(in: 0..<800)
+    let units = document.layout.allUnits()
+    try #require(units.count == 2)
+    #expect(try ink(of: units[1]).lowerBound >= ink(of: units[0]).upperBound)
+}
+
+@MainActor
+@Test("A list item whose ink rises into an area keeps its link when the items above it lay out")
+func listItemWithRisingInkStaysWhenTheItemsAboveLayOut() throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    document.update(
+        text: (1...10).map { "- Item \($0)\n" }.joined() + "- [Last](https://example.com) A"
+            + String(repeating: "\u{0301}", count: 160),
+        isComplete: true
+    )
+    let reply = document.layout
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    let last = try #require(reply.allUnits().last)
+    try #require(last.layout is CoreBlockLayout && jobs.isHoldingAJob)
+    try #require(try ink(of: last).lowerBound < last.top - 100)
+    let x = try #require(last.layout.links.first?.frames.first).midX
+    try #require(reply.link(at: CGPoint(x: x, y: last.top - 50)) != nil)
+    reply.ensureLayout(in: (last.top - 80)..<(last.top - 20))
+    let kept = try #require(reply.allUnits().last)
+    #expect(kept.layout.links.first?.destination == "https://example.com")
+    #expect(reply.link(at: CGPoint(x: x, y: kept.top - 50))?.destination == "https://example.com")
+}
+
+@MainActor
+@Test("A list item whose ink rises into an area stays below an item too long to lay out at once")
+func listItemWithRisingInkStaysBelowALongItem() throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let long = "- [Long](https://example.com/\(String(repeating: "a", count: 2_100)))\n"
+    document.update(
+        text: (1...9).map { "- Item \($0)\n" }.joined() + long + "- [Last](https://example.com) A"
+            + String(repeating: "\u{0301}", count: 160),
+        isComplete: true
+    )
+    let reply = document.layout
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    let last = try #require(reply.allUnits().last)
+    try #require(last.layout is CoreBlockLayout && jobs.isHoldingAJob)
+    try #require(try ink(of: last).lowerBound < last.top - 100)
+    let x = try #require(last.layout.links.first?.frames.first).midX
+    reply.ensureLayout(in: 0..<(last.top - 20))
+    let kept = try #require(reply.allUnits().last)
+    #expect(kept.layout.links.first?.destination == "https://example.com")
+    #expect(reply.link(at: CGPoint(x: x, y: kept.top - 50))?.destination == "https://example.com")
+}
+
+@MainActor
+@Test("Ink that rises into view below a block that waits stays in place when the block lays out")
+func risingInkInViewBelowABlockThatWaitsStaysInPlace() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    document.update(
+        text: String(repeating: "ii ", count: 2_000) + "\n\nA"
+            + String(repeating: "\u{0301}", count: 120),
+        isComplete: true
+    )
+    let reply = document.layout
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    let unit = try #require(reply.allUnits().first)
+    try #require(unit.layout is CoreBlockLayout && jobs.isHoldingAJob)
+    let top = try ink(of: unit).lowerBound
+    try #require(top < unit.top - 100)
+    reply.anchor = top - 50
+    reply.visibleHeight = 100
+    var shifts: [CGFloat] = []
+    reply.onChange = { shifts.append($0) }
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let moved = try #require(reply.allUnits().last)
+    try #require(moved.top != unit.top)
+    #expect(abs(shifts.reduce(0, +) - (moved.top - unit.top)) < 0.01)
+}
+
+@MainActor
+@Test(
+    "An anchor in the ink below the last unit keeps its distance to that ink when a block or a list item follows",
+    arguments: [("", "\n\nNext"), ("- ", "\n- Next")]
+)
+func anchorInInkBelowTheLastUnitStaysWithIt(marker: String, next: String) async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    let sinks = marker + "g\(String(repeating: "\u{0316}", count: 160)) sinks."
+    document.update(text: sinks, isComplete: false)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let unit = try #require(reply.allUnits().first)
+    let bottom = unit.top + unit.layout.height
+    try #require(try ink(of: unit).upperBound > bottom + 40)
+    reply.anchor = bottom + 20
+    var shifts: [CGFloat] = []
+    reply.onChange = { shifts.append($0) }
+    document.update(text: sinks + next, isComplete: false)
+    await reply.laidOut()
+    let moved = try #require(reply.allUnits().first)
+    #expect(shifts.reduce(0, +) == moved.top - unit.top)
+}
+
+@MainActor
+@Test("A heading that a new style gives a background lays out with TextKit 2")
+func headingGivenABackgroundByANewStyleUsesTextKit() async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    document.update(
+        text: "# A\(String(repeating: "\u{0301}", count: 12))\n\nText.",
+        isComplete: true
+    )
+    await document.layout.laidOut()
+    #expect(allUnits(of: document.layout).first?.layout is CoreBlockLayout)
+    var style = TextSize.standard.style
+    style.headingBackgrounds = style.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 0)
+    }
+    document.layout.setStyle(style)
+    await document.layout.laidOut()
+    #expect(allUnits(of: document.layout).first?.layout is BlockLayout)
+}
+
+@MainActor
+@Test("A mark that no font holds together with its base letter lays out with TextKit 2")
+func markThatNoFontHoldsWithItsBaseUsesTextKit() async throws {
+    let reply = await laidOutReply("Intro\n\n\u{0915}\u{0332}\n\n\u{0628}\u{20DD}", engine: .core)
+    let units = allUnits(of: reply)
+    try #require(units.count == 3)
+    #expect(units[0].layout is CoreBlockLayout)
+    #expect(units.dropFirst().allSatisfy { $0.layout is BlockLayout })
+}
+
+@MainActor
+@Test("A link below a heading whose line box reaches past the heading's advance opens")
+func linkBelowATallHeadingLineOpens() async throws {
+    var style = TextSize.standard.style
+    style.headings[0].lineHeight = .exact(points: 64)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: false
+    )
+    document.update(text: "- # Head\n- [link](https://example.com)", isComplete: true)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let units = allUnits(of: reply)
+    try #require(units.count == 2)
+    let frame = try #require(units[1].layout.links.first?.frames.first)
+        .offsetBy(dx: 0, dy: units[1].top)
+    let point = CGPoint(x: frame.midX, y: frame.midY)
+    try #require(point.y < units[0].top + units[0].layout.height)
+    #expect(reply.link(at: point)?.destination == "https://example.com")
+}
+
+@MainActor
+@Test("The ink of a line stays out of the code-span backgrounds on the next or the previous line")
+func lineInkStaysOutOfBackgroundsInItsParagraph() async throws {
+    let cases = [
+        ("g\(String(repeating: "\u{0316}", count: 3))\\\n`word` here.", 0, 1),
+        ("`word` here.\\\nA\(String(repeating: "\u{0301}", count: 3)) rises.", 1, 0),
+    ]
+    for (text, inkLine, backgroundLine) in cases {
+        let reply = await laidOutReply(text, engine: .core)
+        let unit = try #require(allUnits(of: reply).first)
+        let layout = try #require(unit.layout as? CoreBlockLayout)
+        try #require(layout.lines.count == 2)
+        let background = try #require(
+            layout.rectangles(lines: backgroundLine..<(backgroundLine + 1), scale: 2)
+                .first { $0.kind == .background }
+        ).frame
+        let lines = inkLine..<(inkLine + 1)
+        let top = layout.top(ofLines: lines)
+        let bottom = layout.bottom(ofLines: lines)
+        let canvas = InkCanvas(width: layout.width, height: bottom - top) { context in
+            context.translateBy(x: 0, y: -top)
+            layout.draw(lines: lines, in: context, for: TextSize.standard.traits)
+        }
+        let ink = try #require(canvas.inkBounds).offsetBy(dx: 0, dy: top)
+        let slack = 1 / InkCanvas.scale + CoreBlockLayout.inkTolerance
+        if inkLine < backgroundLine {
+            #expect(ink.maxY <= background.minY + slack, "\(text.debugDescription)")
+        } else {
+            #expect(ink.minY >= background.maxY - slack, "\(text.debugDescription)")
+        }
+    }
+}
+
+@MainActor
+@Test("The ink of the core's text stays clear of the ink of a block above a block that waits")
+func coreInkStaysClearPastABlockThatWaits() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let destination = "https://example.com/" + String(repeating: "a", count: 2_100)
+    document.update(
+        text: "g\(String(repeating: "\u{0316}", count: 48)) sinks.\n\n[A link](\(destination))\n\n"
+            + "Words here.",
+        isComplete: true
+    )
+    document.layout.ensureLayout(in: 0..<800)
+    let units = document.layout.allUnits()
+    try #require(units.count == 2)
+    #expect(
+        try ink(of: units[1]).lowerBound
+            >= ink(of: units[0]).upperBound - CoreBlockLayout.inkTolerance
+    )
+}
+
+@MainActor
+@Test("The ink of a list item stays clear of the block above while an earlier item waits")
+func listItemInkStaysClearWhileAnEarlierItemWaits() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let destination = "https://example.com/" + String(repeating: "a", count: 2_100)
+    document.update(
+        text: "Intro words.\n\n- [A link](\(destination))\n- A"
+            + "\(String(repeating: "\u{0301}", count: 24)) rises.",
+        isComplete: true
+    )
+    let reply = document.layout
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    reply.ensureLayout(in: 0..<800)
+    let units = document.layout.allUnits()
+    try #require(units.count == 2)
+    try #require(units[1].layout.text.contains("rises"))
+    #expect(
+        try ink(of: units[1]).lowerBound
+            >= ink(of: units[0]).upperBound - CoreBlockLayout.inkTolerance
+    )
+}
+
+@MainActor
+@Test("Moving by lines counts a blank line that the marks of the next line rise into")
+func lineMovesCountBlankLinesUnderInk() async throws {
+    let reply = await laidOutReply(
+        "a\u{2028}\u{2028}A\(String(repeating: "\u{0301}", count: 12))",
+        engine: .core
+    )
+    let start = try #require(reply.textStart)
+    #expect(reply.position(start, movedByLines: 1)?.offset == 2)
+    #expect(reply.position(start, movedByLines: 2)?.offset == 3)
+}
+
+@MainActor
+@Test("A point on marks that rise into a blank first line finds a character of their own line")
+func characterUnderMarksInABlankFirstLineIsOnTheirLine() async throws {
+    let reply = await laidOutReply(
+        "\u{2028}[A\(String(repeating: "\u{0301}", count: 24))](https://example.com) rises.",
+        engine: .core
+    )
+    let unit = try #require(allUnits(of: reply).first)
+    let layout = unit.layout
+    try #require(layout.lines.count == 2)
+    let link = try #require(layout.links.first?.frames.first)
+    let blankMiddle = layout.lines[0].bounds.midY
+    try #require(link.minY < blankMiddle)
+    let point = CGPoint(x: link.midX, y: unit.top + blankMiddle)
+    #expect(reply.link(at: point)?.destination == "https://example.com")
+    #expect(reply.character(at: point)?.start.offset == 1)
+}
+
+@MainActor
+@Test("A point on a letter of a run that goes against its paragraph finds that letter")
+func pointsFindTheLetterUnderThemAcrossDirections() async throws {
+    let reply = await laidOutReply("a \u{05D1}\u{05D2} c", engine: .core)
+    let unit = try #require(allUnits(of: reply).first)
+    for offset in [2, 3] {
+        let rect = try #require(unit.layout.selectionRects(in: offset..<(offset + 1)).first).rect
+        for fraction: CGFloat in [0.2, 0.8] {
+            let point = CGPoint(x: rect.minX + rect.width * fraction, y: unit.top + rect.midY)
+            let character = try #require(reply.character(at: point))
+            #expect(
+                character.start.offset == offset && character.end.offset == offset + 1,
+                "offset \(offset) at \(fraction)"
+            )
+        }
+    }
+}
+
+@MainActor
+@Test(
+    "A point on the ink below a line opens that line's link when the ink of the next line is close"
+)
+func linkUnderSinkingMarksWinsOverTheLinkBelow() async throws {
+    let reply = await laidOutReply(
+        "[g\(String(repeating: "\u{0316}", count: 8))](https://example.com/upper)\\\n"
+            + "[A\(String(repeating: "\u{0301}", count: 3))](https://example.com/lower)",
+        engine: .core
+    )
+    let unit = try #require(allUnits(of: reply).first)
+    let layout = try #require(unit.layout as? CoreBlockLayout)
+    try #require(layout.lines.count == 2)
+    let lines = 0..<1
+    let top = layout.top(ofLines: lines)
+    let bottom = layout.bottom(ofLines: lines)
+    let canvas = InkCanvas(width: layout.width, height: bottom - top) { context in
+        context.translateBy(x: 0, y: -top)
+        layout.draw(lines: lines, in: context, for: TextSize.standard.traits)
+    }
+    let ink = try #require(canvas.inkBounds).offsetBy(dx: 0, dy: top)
+    let box = layout.lines[0].bounds
+    try #require(ink.maxY > box.maxY + 4)
+    let letter = try #require(layout.selectionRects(in: 0..<9).first).rect
+    let point = CGPoint(x: letter.midX, y: unit.top + (box.maxY + ink.maxY) / 2)
+    #expect(reply.link(at: point)?.destination == "https://example.com/upper")
+}
+
+@MainActor
+@Test("The ink of the core's text stays clear of a list item below an item that waits")
+func coreInkStaysClearOfAListItemBelowAnItemThatWaits() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let destination = "https://example.com/" + String(repeating: "a", count: 2_100)
+    document.update(
+        text: "g\(String(repeating: "\u{0316}", count: 24)) sinks.\n\n- [A link](\(destination))\n"
+            + "- Short.",
+        isComplete: true
+    )
+    let reply = document.layout
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    reply.ensureLayout(in: 0..<800)
+    let units = reply.allUnits()
+    try #require(units.count == 2)
+    try #require(units[1].layout.text.contains("Short"))
+    #expect(
+        try ink(of: units[1]).lowerBound
+            >= ink(of: units[0]).upperBound - CoreBlockLayout.inkTolerance
+    )
+}
+
+@MainActor
+@Test(
+    "An anchor in the ink below a unit keeps its distance to that ink when the unit below grows",
+    arguments: [("", "\n\n"), ("- ", "\n- ")]
+)
+func anchorInInkBelowAUnitStaysWithIt(marker: String, separator: String) async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    let text = marker + "g\(String(repeating: "\u{0316}", count: 36)) sinks." + separator + "A"
+    document.update(text: text, isComplete: false)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let unit = try #require(reply.allUnits().first)
+    let bottom = unit.top + unit.layout.height
+    try #require(try ink(of: unit).upperBound > bottom + 40)
+    reply.anchor = bottom + 20
+    var shifts: [CGFloat] = []
+    reply.onChange = { shifts.append($0) }
+    document.update(text: text + String(repeating: "\u{0301}", count: 16), isComplete: false)
+    await reply.laidOut()
+    let moved = try #require(reply.allUnits().first)
+    #expect(shifts.reduce(0, +) == moved.top - unit.top)
+}
+
+@MainActor
+@Test("The reply keeps room for the core's ink past a code card that waits for its layout")
+func replyKeepsRoomForInkPastACardThatWaits() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let text = "g\(String(repeating: "\u{0316}", count: 32)) sinks."
+    document.update(text: text, isComplete: false)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let unit = try #require(reply.allUnits().first)
+    let bottom = try ink(of: unit).upperBound
+    try #require(bottom > unit.top + unit.layout.height + 40)
+    jobs.isHolding = true
+    document.update(text: text + "\n\n```\nlet x = 1\n", isComplete: false)
+    #expect(reply.height >= bottom - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test(
+    "An anchor in the ink that rises from a unit into the unit above keeps its distance to that ink when the ink grows",
+    arguments: [("", "\n\n"), ("- ", "\n- ")]
+)
+func anchorInInkAboveAUnitStaysWithIt(marker: String, separator: String) async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    let text = marker + "Word." + separator + "A\(String(repeating: "\u{0301}", count: 16))"
+    document.update(text: text, isComplete: false)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let units = reply.allUnits()
+    try #require(units.count == 2)
+    let boxBottom = units[0].top + units[0].layout.height
+    let inkTop = max(try ink(of: units[1]).lowerBound, try ink(of: units[0]).upperBound)
+    try #require(inkTop < boxBottom - 1)
+    reply.anchor = (inkTop + boxBottom) / 2
+    var shifts: [CGFloat] = []
+    reply.onChange = { shifts.append($0) }
+    document.update(text: text + String(repeating: "\u{0301}", count: 16), isComplete: false)
+    await reply.laidOut()
+    let moved = try #require(reply.allUnits().last)
+    try #require(moved.top > units[1].top)
+    #expect(shifts.reduce(0, +) == moved.top - units[1].top)
+}
+
+@MainActor
+@Test("An anchor in the ink that rises from a unit stays within the unit that replaces it")
+func anchorInRisingInkStaysWithinItsReplacement() async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    let text = "Word.\n\nA\(String(repeating: "\u{0301}", count: 24)) rises."
+    document.update(text: text, isComplete: false)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let units = reply.allUnits()
+    try #require(units.count == 2)
+    let boxBottom = units[0].top + units[0].layout.height
+    let inkTop = max(try ink(of: units[1]).lowerBound, try ink(of: units[0]).upperBound)
+    try #require(inkTop < boxBottom - 1)
+    reply.anchor = (inkTop + boxBottom) / 2
+    document.update(text: text + " ~~Struck~~ words.", isComplete: false)
+    await reply.laidOut()
+    let replacement = try #require(reply.allUnits().last)
+    try #require(replacement.layout is BlockLayout)
+    #expect(
+        reply.anchor
+            >= min(replacement.top, try ink(of: replacement).lowerBound)
+            - CoreBlockLayout.inkTolerance
+    )
+}
+
+@MainActor
+@Test(
+    "A link that ends inside a ligature keeps its unit on TextKit 2, and a link between glyphs does not"
+)
+func linkInsideALigatureStaysOnTextKit() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "HelveticaNeue", size: 17))
+    var layouts: [any UnitLayout] = []
+    for text in ["f[i](https://example.com) fits.", "[fi](https://example.com) fits."] {
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: true
+        )
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        layouts.append(try #require(document.layout.allUnits().first).layout)
+    }
+    #expect(layouts[0] is BlockLayout)
+    #expect(layouts[1] is CoreBlockLayout)
+}
+
+@MainActor
+@Test("A link that ends inside a cluster that the core keeps whole has a frame")
+func linkInsideACoreClusterHasAFrame() async throws {
+    let reply = await laidOutReply(
+        "[\u{10A10}\u{10A3F}](https://example.com)\u{10A10} words.",
+        engine: .core
+    )
+    let unit = try #require(allUnits(of: reply).first)
+    let link = try #require(unit.layout.links.first)
+    #expect(!link.frames.isEmpty)
+}
+
+@MainActor
+@Test("A code span that ends inside a cluster that the core keeps whole draws its background")
+func codeSpanInsideACoreClusterDrawsItsBackground() async throws {
+    var style = TextSize.standard.style
+    style.codeSpan.font = nil
+    style.codeSpan.color = nil
+    try #require(style.codeSpan.background != nil)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: true
+    )
+    document.update(text: "`\u{1B13}\u{1B44}`\u{1B31} words.", isComplete: true)
+    await document.layout.laidOut()
+    let layout = try #require(document.layout.allUnits().first).layout
+    let backgrounds = layout.rectangles(lines: layout.lines.indices, scale: 3).filter {
+        $0.kind == .background && $0.frame.width > 0
+    }
+    #expect(!backgrounds.isEmpty)
+}
+
+@MainActor
+@Test("A list item whose ink reaches into view stays laid out while the items below it wait")
+func listItemWithInkInViewStaysLaidOut() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let marked = "- [Ten](https://example.com/ten) g\(String(repeating: "\u{0316}", count: 32))"
+    let items = (1...9).map { "- Item \($0)." } + [marked] + (11...40).map { "- Item \($0)." }
+    document.update(text: items.joined(separator: "\n"), isComplete: true)
+    let reply = document.layout
+    reply.ensureLayout(in: 0..<220)
+    let unit = try #require(reply.allUnits().first { $0.layout.text.contains("Ten") })
+    let bottom = unit.top + unit.layout.height
+    try #require(try ink(of: unit).upperBound > bottom + 40)
+    reply.ensureLayout(in: (bottom + 10)..<(bottom + 230))
+    #expect(reply.allUnits().contains { $0.layout.text.contains("Ten") })
+}
+
+@MainActor
+@Test("A list item whose ink rises into view stays laid out while the items above it wait")
+func listItemWithRisingInkInViewStaysLaidOut() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let marked = "- [Last](https://example.com/last) A\(String(repeating: "\u{0301}", count: 120))"
+    let items = (1...40).map { "- Item \($0)." } + [marked]
+    document.update(text: items.joined(separator: "\n"), isComplete: true)
+    let reply = document.layout
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    let unit = try #require(reply.allUnits().first { $0.layout.text.contains("Last") })
+    try #require(reply.allUnits().count == 1)
+    try #require(try ink(of: unit).lowerBound < unit.top - 300)
+    reply.anchor = unit.top - 200
+    reply.ensureLayout(in: (unit.top - 300)..<(unit.top - 120), followsAnchor: true)
+    #expect(reply.allUnits().contains { $0.layout.text.contains("Last") })
+}
+
+@MainActor
+@Test("Rising ink in view above an item that waits behind a long item lays out without looping")
+func risingInkAboveALongWaitingItemLaysOut() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let long = "- " + String(repeating: "word ", count: 500)
+    let marked = "- [Last](https://example.com/last) A\(String(repeating: "\u{0301}", count: 120))"
+    let items = (1...5).map { "- Item \($0)." } + [long, marked]
+    document.update(text: items.joined(separator: "\n"), isComplete: true)
+    let reply = document.layout
+    reply.ensureLayout(in: (reply.height - 1)..<reply.height)
+    let unit = try #require(reply.allUnits().first { $0.layout.text.contains("Last") })
+    try #require(reply.allUnits().count == 1)
+    try #require(try ink(of: unit).lowerBound < unit.top - 300)
+    reply.anchor = unit.top - 200
+    reply.ensureLayout(in: (unit.top - 300)..<(unit.top - 120), followsAnchor: true)
+    #expect(reply.allUnits().contains { $0.layout.text.contains("Last") })
+}
+
+@MainActor
+@Test("Units laid out on the main actor below the sinking ink of a list item stay near the view")
+func unitsBelowSinkingInkStayNearTheView() async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let marked = "- [Ten](https://example.com/ten) g\(String(repeating: "\u{0316}", count: 800))"
+    let items = (1...9).map { "- Item \($0)." } + [marked] + (11...200).map { "- Item \($0)." }
+    document.update(text: items.joined(separator: "\n"), isComplete: true)
+    let reply = document.layout
+    reply.ensureLayout(in: 0..<220)
+    let unit = try #require(reply.allUnits().first { $0.layout.text.contains("Ten") })
+    let bottom = unit.top + unit.layout.height
+    try #require(try ink(of: unit).upperBound > bottom + 1_000)
+    let visible = (bottom + 100)..<(bottom + 350)
+    reply.ensureLayout(in: visible)
+    #expect(reply.allUnits().filter { $0.top >= visible.upperBound }.count <= 1)
+}
+
+@MainActor
+@Test(
+    "The ink of a paragraph that turns into a heading with a background stays inside the reply until its new layout arrives"
+)
+func inkStaysInsideTheReplyWhileAParagraphTurnsIntoAHeading() async throws {
+    var style = TextSize.standard.style
+    style.headingBackgrounds = style.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 0)
+    }
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let text = "A\(String(repeating: "\u{0301}", count: 24)) rises."
+    document.update(text: text, isComplete: false)
+    await document.layout.laidOut()
+    let reply = document.layout
+    try #require(reply.allUnits().first?.layout is CoreBlockLayout)
+    jobs.isHolding = true
+    document.update(text: text + "\n===\n\nNext.", isComplete: false)
+    reply.ensureLayout(in: 0..<800)
+    let unit = try #require(reply.allUnits().first)
+    try #require(unit.layout is CoreBlockLayout)
+    #expect(try ink(of: unit).lowerBound >= -CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test("The spacing that a line height adds below a TextKit 2 unit keeps no room from the core")
+func lineSpacingBelowATextKitUnitKeepsNoRoom() async throws {
+    var style = TextSize.standard.style
+    style.headings[0].lineHeight = .exact(points: 64)
+    func distance(laysOutTextWithCore: Bool) async throws -> CGFloat {
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: laysOutTextWithCore
+        )
+        document.update(text: "- # ~~Head~~\n- next", isComplete: true)
+        await document.layout.laidOut()
+        let units = document.layout.allUnits()
+        let head = try #require(units.first { $0.layout.text.contains("Head") })
+        let next = try #require(units.first { $0.layout.text.contains("next") })
+        if laysOutTextWithCore {
+            try #require(head.layout is BlockLayout && next.layout is CoreBlockLayout)
+        }
+        return next.top - head.top
+    }
+    let mixed = try await distance(laysOutTextWithCore: true)
+    #expect(try await mixed == distance(laysOutTextWithCore: false))
+}
+
+@MainActor
+@Test("Ink that rises from a unit of the core stays clear of the rule of a quote above it")
+func risingInkStaysClearOfAQuoteRuleAbove() async throws {
+    var style = TextSize.standard.style
+    style.body.lineHeight = .exact(points: 32)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: true
+    )
+    let marked = "i" + String(repeating: "\u{0301}", count: 6)
+    document.update(text: "> ~~quote~~\n\n\(marked)", isComplete: true)
+    await document.layout.laidOut()
+    let units = document.layout.allUnits()
+    let quote = try #require(units.first { $0.layout.text.contains("quote") })
+    let below = try #require(units.first { $0.layout.text.unicodeScalars.contains("\u{0301}") })
+    try #require(quote.layout is BlockLayout && below.layout is CoreBlockLayout)
+    let rule = try #require(quote.layout.lines.last).bounds.maxY
+    #expect(try ink(of: below).lowerBound >= quote.top + rule - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test("A combining mark in one paragraph of a TextKit 2 unit leaves the others' spacing out")
+func markInOneParagraphLeavesTheSpacingOfOthersOut() async throws {
+    var style = TextSize.standard.style
+    style.headings[0].lineHeight = .exact(points: 64)
+    func distance(letter: String) async throws -> CGFloat {
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: true
+        )
+        document.update(text: "- ~~\(letter)~~\n  # Head\n- next", isComplete: true)
+        await document.layout.laidOut()
+        let units = document.layout.allUnits()
+        let item = try #require(units.first { $0.layout.text.contains("Head") })
+        let next = try #require(units.first { $0.layout.text.contains("next") })
+        try #require(item.layout is BlockLayout && next.layout is CoreBlockLayout)
+        return next.top - item.top
+    }
+    let decomposed = try await distance(letter: "e\u{0301}")
+    #expect(try await decomposed == distance(letter: "\u{00E9}"))
+}
+
+@MainActor
+@Test("A paragraph that turns into a heading with a background moves clear of ink at once")
+func paragraphTurningIntoAHeadingWithABackgroundMovesClearOfInk() async throws {
+    var style = TextSize.standard.style
+    style.headingBackgrounds = style.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 0)
+    }
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let text = "g\(String(repeating: "\u{0316}", count: 24)) sinks.\n\nTitle"
+    document.update(text: text, isComplete: false)
+    await document.layout.laidOut()
+    let reply = document.layout
+    let sinking = try #require(reply.allUnits().first)
+    try #require(sinking.layout is CoreBlockLayout)
+    jobs.isHolding = true
+    document.update(text: text + "\n===\n\nNext.", isComplete: false)
+    let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    let background = try #require(reply.backgrounds(in: area).first)
+    let inkBottom = try ink(of: sinking).upperBound
+    #expect(background.frame.minY >= inkBottom - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test("A link covers the heights that its line holds, with the tall ink of other text on the line")
+func linkCoversTheHeightsOfItsLine() async throws {
+    let marks = String(repeating: "\u{0316}", count: 160)
+    let reply = await laidOutReply("[hello](https://example.com) g\(marks)", engine: .core)
+    let unit = try #require(allUnits(of: reply).first)
+    try #require(unit.layout is CoreBlockLayout)
+    let line = try #require(unit.layout.lines.first).bounds
+    let ink = try ink(of: unit)
+    try #require(ink.upperBound > unit.top + line.maxY + 100)
+    let frame = try #require(unit.layout.links.first?.frames.first)
+    #expect(frame.minY == line.minY && abs(unit.top + frame.maxY - ink.upperBound) < 0.01)
+    let point = CGPoint(x: frame.midX, y: unit.top + line.maxY + 100)
+    #expect(reply.link(at: point)?.destination == "https://example.com")
+}
+
+@MainActor
+@Test("A link on a line that the rising ink of the next line covers gives way to that ink")
+func linkOnACoveredLineGivesWayToTheInkOverIt() async throws {
+    let reply = await laidOutReply(
+        "[\t](https://example.com/top)\u{2028}A\(String(repeating: "\u{0301}", count: 16))",
+        engine: .core
+    )
+    let unit = try #require(allUnits(of: reply).first)
+    let layout = unit.layout
+    try #require(layout is CoreBlockLayout && layout.lines.count == 2)
+    let box = layout.lines[0].bounds
+    let point = CGPoint(x: box.minX + 1, y: box.midY)
+    try #require(layout.heights(ofLine: 0) == box.minY..<box.maxY)
+    let character = try #require(layout.characterRange(at: point))
+    try #require(character.lowerBound >= layout.start(ofLine: 1))
+    #expect(reply.link(at: CGPoint(x: point.x, y: unit.top + point.y)) == nil)
+}
+
+@MainActor
+@Test("Carets and selections on a line whose marks rise past its box cover the marks")
+func caretsAndSelectionsCoverRisingInk() async throws {
+    let reply = await laidOutReply(
+        "Intro\n\nA\(String(repeating: "\u{0301}", count: 160))",
+        engine: .core
+    )
+    let units = allUnits(of: reply)
+    try #require(units.count == 2)
+    let unit = units[1]
+    try #require(unit.layout is CoreBlockLayout)
+    let box = unit.layout.lines[0].bounds
+    let ink = try ink(of: unit)
+    let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 320)
+    try #require(ink.lowerBound < area.maxY && unit.top + box.minY > area.maxY)
+    #expect(abs(unit.top + unit.layout.caretRect(at: 0).minY - ink.lowerBound) < 0.01)
+    let shown = reply.selectionRects(
+        from: ReplyTextPosition(unit: unit.id, offset: 0),
+        to: ReplyTextPosition(unit: unit.id, offset: unit.layout.textLength),
+        in: area
+    ).map(\.rect)
+    #expect(shown.contains { $0.width > 0 && $0.intersects(area) })
+}
+
+@MainActor
+@Test("A link in a later paragraph of a unit opens where its text lies")
+func linkInALaterParagraphOfAUnitOpens() async throws {
+    let reply = await laidOutReply("> Intro\n>\n> [Visit](https://example.com)", engine: .core)
+    let unit = try #require(allUnits(of: reply).first)
+    try #require(unit.layout is CoreBlockLayout && unit.layout.lines.count == 2)
+    let line = unit.layout.lines[1].bounds
+    let frame = try #require(unit.layout.links.first?.frames.first)
+    #expect(frame.minY == line.minY && frame.maxY == line.maxY)
+    let point = CGPoint(x: frame.midX, y: unit.top + line.midY)
+    #expect(reply.link(at: point)?.destination == "https://example.com")
+}

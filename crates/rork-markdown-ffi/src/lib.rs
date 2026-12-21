@@ -96,6 +96,7 @@ pub use layout::{
     rmd_display_list_line_group_bytes, rmd_display_list_line_group_count,
     rmd_display_list_line_rects, rmd_display_list_selection_rects, rmd_font_state_add_font,
     rmd_font_state_create, rmd_font_state_free, rmd_font_state_set_fallback_provider,
+    rmd_grapheme_cluster_ends,
 };
 
 #[cfg(feature = "panic-injection")]
@@ -141,7 +142,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 13_u32;
+pub const RMD_ABI_VERSION: u32 = 14_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -240,6 +241,7 @@ enum Function {
     FontStateAddFont,
     FontStateSetFallbackProvider,
     FontStateFree,
+    GraphemeClusterEnds,
     DisplayListCreate,
     DisplayListLineGroupCount,
     DisplayListLineGroupBytes,
@@ -891,6 +893,7 @@ impl Function {
             Self::FontStateAddFont => "rmd_font_state_add_font",
             Self::FontStateSetFallbackProvider => "rmd_font_state_set_fallback_provider",
             Self::FontStateFree => "rmd_font_state_free",
+            Self::GraphemeClusterEnds => "rmd_grapheme_cluster_ends",
             Self::DisplayListCreate => "rmd_display_list_create",
             Self::DisplayListLineGroupCount => "rmd_display_list_line_group_count",
             Self::DisplayListLineGroupBytes => "rmd_display_list_line_group_bytes",

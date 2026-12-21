@@ -114,6 +114,11 @@ struct Scenario {
         /// 8,192 code units, against the budgets of `docs/Math.md`. It shows nothing.
         case coreFormulas = "core-formulas"
 
+        /// Lays out each document in `fixtures/documents` with TextKit 2 and with the core, the
+        /// first 800 points on the main actor and the whole document off it, five times each.
+        /// It shows nothing.
+        case coreLayout = "core-layout"
+
         /// Whether the run shows its messages in a SwiftUI scroll view, through the core parser.
         var showsSwiftUI: Bool {
             self == .streamLongSwiftUI || opensReply
@@ -121,7 +126,7 @@ struct Scenario {
 
         /// Whether the run measures the core alone, without views.
         var measuresCore: Bool {
-            self == .coreAppends || self == .coreFormulas
+            self == .coreAppends || self == .coreFormulas || self == .coreLayout
         }
 
         /// Whether the run opens one finished reply instead of streaming or scrolling.

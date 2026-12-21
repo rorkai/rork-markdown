@@ -28,6 +28,64 @@ package struct PlacedUnit {
     /// The lines of such a unit do not wrap, and the view scrolls them sideways with the rest of
     /// the block.
     package let codeBlock: UInt64?
+
+    /// The heights in points from the top of the reply that the unit's box and its ink span
+    /// together.
+    package var verticalExtent: ClosedRange<CGFloat> {
+        let ink = layout.verticalInkExtent
+        return
+            (top + min(0, ink?.lowerBound ?? 0))...(top + max(layout.height, ink?.upperBound ?? 0))
+    }
+
+    /// Returns whether a height that both of two units reach belongs to the upper one.
+    ///
+    /// The ink of each unit belongs to it, and the rest of the heights that both units reach go by
+    /// their boxes. When the ink of the two units overlaps by more than
+    /// ``CoreBlockLayout/inkTolerance``, as the line boxes that a unit of TextKit 2 counts as its
+    /// ink can, the heights go by their boxes alone.
+    ///
+    /// - Parameters:
+    ///   - y: The height in points from the top of the reply.
+    ///   - upper: The unit above `lower`.
+    ///   - lower: The unit below `upper`.
+    /// - Returns: `true` when the height belongs to `upper`.
+    package static func upperUnitHolds(
+        _ y: CGFloat,
+        upper: PlacedUnit,
+        lower: PlacedUnit
+    ) -> Bool {
+        let boxBottom = upper.top + upper.layout.height
+        let (upperInk, lowerInk) = inkEdges(upper: upper, lower: lower)
+        let bottom =
+            upperInk <= lowerInk + CoreBlockLayout.inkTolerance
+            ? min(max(boxBottom, upperInk), lowerInk) : boxBottom
+        return y < bottom
+    }
+
+    /// Returns whether the ink of two units overlaps by more than
+    /// ``CoreBlockLayout/inkTolerance``, as the line boxes of TextKit 2 can.
+    ///
+    /// - Parameters:
+    ///   - upper: The unit above `lower`.
+    ///   - lower: The unit below `upper`.
+    /// - Returns: `true` when the bottom of the upper unit's ink lies lower than the top of the
+    ///   lower unit's ink by more than the tolerance.
+    package static func inksOverlap(upper: PlacedUnit, lower: PlacedUnit) -> Bool {
+        let (upperInk, lowerInk) = inkEdges(upper: upper, lower: lower)
+        return upperInk - lowerInk > CoreBlockLayout.inkTolerance
+    }
+
+    /// Returns the bottom of the upper unit's ink and the top of the lower unit's ink, in points
+    /// from the top of the reply.
+    private static func inkEdges(
+        upper: PlacedUnit,
+        lower: PlacedUnit
+    ) -> (upper: CGFloat, lower: CGFloat) {
+        (
+            upper.top + (upper.layout.verticalInkExtent?.upperBound ?? upper.layout.height),
+            lower.top + (lower.layout.verticalInkExtent?.lowerBound ?? 0)
+        )
+    }
 }
 
 /// Names a unit of a reply across the layouts of its block, until the reply removes or replaces
@@ -571,6 +629,13 @@ package final class ReplyLayout {
     private var nextSerial: UInt64 = 1
     private var nextVersion: UInt64 = 1
 
+    /// How far the ink of any unit laid out so far reaches above its top and below its height,
+    /// which ``units(drawingIn:)`` searches beyond an area.
+    ///
+    /// It only grows until the reply drops every unit, so a search may look at more units than
+    /// reach the area, but never misses one.
+    private var inkReach = InkReach()
+
     /// The number of resets that made a block id name a different block.
     ///
     /// A view that keeps state for a block by its id drops that state when the count changes.
@@ -780,15 +845,17 @@ package final class ReplyLayout {
             contentWidth = units.reduce(0) { max($0, $1.layout.contentWidth) }
         }
 
-        /// Moves each unit from a position on to just below the unit before it.
+        /// Moves each unit from a position on to just below the unit before it, and further down
+        /// where the ink of the two would overlap.
         mutating func stackUnits(from start: Int) {
             guard start > 0, start < units.count else {
                 return
             }
-            var next = units[start - 1].offset + units[start - 1].layout.advance
             for position in start..<units.count {
-                units[position].offset = next + units[position].layout.leadingSpacing
-                next = units[position].offset + units[position].layout.advance
+                let previous = units[position - 1]
+                units[position].offset =
+                    previous.offset
+                    + ReplyLayout.distance(from: previous.layout, to: units[position].layout)
             }
         }
 
@@ -859,6 +926,35 @@ package final class ReplyLayout {
         }
     }
 
+    /// How far ink reaches past the boxes of units, in points.
+    private struct InkReach {
+        var above: CGFloat = 0
+        var below: CGFloat = 0
+
+        /// How far ink reaches below the advance of its unit, which can be more than ``below``
+        /// where a unit's box reaches past its advance.
+        var belowAdvance: CGFloat = 0
+
+        /// Widens the reach to the ink of a unit.
+        mutating func include(_ layout: any UnitLayout) {
+            guard let ink = layout.verticalInkExtent else {
+                return
+            }
+            above = max(above, -ink.lowerBound)
+            below = max(below, ink.upperBound - layout.height)
+            belowAdvance = max(belowAdvance, ink.upperBound - layout.advance)
+        }
+    }
+
+    /// The highest or the lowest ink of a block at one of its edges.
+    private struct InkEdge {
+        /// The height of the ink, in points from the top of the reply.
+        var y: CGFloat
+
+        /// Whether the core lays out the unit that draws the ink.
+        var isCore: Bool
+    }
+
     private struct Unit {
         let serial: UInt64
         let layout: any UnitLayout
@@ -888,6 +984,10 @@ package final class ReplyLayout {
 
         /// Whether the layout calls ``BlockLayout/prepareGlyphRuns()`` on each unit.
         let preparesGlyphRuns: Bool
+
+        /// Whether the core lays out the units that it can, as
+        /// ``ReplyLayout/laysOutTextWithCore`` describes.
+        let laysOutWithCore: Bool
 
         /// Returns the unit at a position counted from ``firstUnit``.
         func unit(at position: Int) -> LayoutUnit {
@@ -936,16 +1036,21 @@ package final class ReplyLayout {
         /// The anchor is inside a block, at a distance below the top of the block.
         ///
         /// If a laid-out unit ends below the anchor, `unit` is the index of the first such unit in
-        /// the block's plan. The distance below its top is then `distanceBelowUnit`, and it is
-        /// negative if the anchor is above the unit. The anchor can also lie in blocks above the
-        /// block that have no laid-out units, and both distances are then negative.
+        /// the block's plan. A unit also counts when the anchor lies in the ink above or below its
+        /// box and that ink holds it. The distance below the unit's top is then `distanceBelowUnit`,
+        /// and it is negative if the anchor is above the unit. The anchor can also lie above the
+        /// block, in blocks without laid-out units or in ink that rises from the unit, and both
+        /// distances are then negative. `isInInk` tells whether the anchor lies in the unit's ink
+        /// outside its box, which keeps the anchor within the ink or the box of a unit that
+        /// replaces it.
         case inside(
             y: CGFloat,
             key: Key,
             version: UInt64,
             unit: Int?,
             distanceBelowUnit: CGFloat,
-            distanceBelowBlock: CGFloat
+            distanceBelowBlock: CGFloat,
+            isInInk: Bool
         )
 
         /// The anchor is above the text of a block, at a distance below the top of the block's
@@ -971,7 +1076,7 @@ package final class ReplyLayout {
         /// The block whose place the anchor follows, or `nil` if the anchor is below the reply.
         var key: Key? {
             switch self {
-            case let .inside(_, key, _, _, _, _), let .aboveText(_, key, _, _): key
+            case let .inside(_, key, _, _, _, _, _), let .aboveText(_, key, _, _): key
             case .below: nil
             }
         }
@@ -979,12 +1084,30 @@ package final class ReplyLayout {
         /// Returns whether the anchor keeps its distance to the laid-out units of a block when
         /// units above them change.
         func followsUnits(of key: Key, version: UInt64) -> Bool {
-            guard case let .inside(_, anchorKey, anchorVersion, unit, _, _) = self else {
+            guard case let .inside(_, anchorKey, anchorVersion, unit, _, _, _) = self else {
                 return false
             }
             return anchorKey == key && anchorVersion == version && unit != nil
         }
     }
+
+    /// Whether the core lays out the reply's paragraphs, headings, quotes and list items instead
+    /// of TextKit 2.
+    ///
+    /// A unit stays with TextKit 2 when it holds any of the following:
+    ///
+    /// - Struck or underlined text, or a task.
+    /// - A formula, a table or an image.
+    /// - A code block or HTML.
+    ///
+    /// The units of a heading with a background stay with TextKit 2 too, which keeps their ink
+    /// inside the background. A unit also stays when the core refuses its text, as
+    /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
+    /// does for text of a script that breaks into words by a dictionary, such as Thai. It stays
+    /// when the color, the background or a link of its text changes inside a glyph, as
+    /// ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, and when the core would draw a
+    /// missing glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes.
+    package let laysOutTextWithCore: Bool
 
     /// Starts each layout job on the main actor some time after the reply asks for it.
     private let schedule: JobScheduler
@@ -1017,6 +1140,9 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
     ///   - style: The fonts, colors and spacing of the reply.
+    ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
+    ///     quotes and list items, which a reply takes from
+    ///     ``MarkdownSurfaceView/drawsTextWithMetalByDefault`` unless a test chooses.
     ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
     ///     for layout when it starts, so blocks that a first layout lays out before then stay out
     ///     of it. Tests pass their own function to choose that moment.
@@ -1028,12 +1154,14 @@ package final class ReplyLayout {
     package init(
         width: CGFloat,
         style: LayoutStyle,
+        laysOutTextWithCore: Bool = MarkdownSurfaceView.drawsTextWithMetalByDefault,
         schedule: @escaping JobScheduler = { start in Task { start() } },
         pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) },
         nextFrame: @escaping FrameScheduler = { NextFrame.main.schedule($0) }
     ) {
         self.width = width
         self.style = style
+        self.laysOutTextWithCore = laysOutTextWithCore
         styleReference = StyleReference(style)
         self.schedule = schedule
         self.pause = pause
@@ -1126,7 +1254,11 @@ package final class ReplyLayout {
                 $0.index < blockCount && blocks[$0.index].id == entries[$0.index].key.id
             }) {
                 for (index, record) in changed where !inserted.contains(blocks[index].id) {
+                    let framedInk = framesInk(entries[index])
                     update(at: index, to: blocks[index], source: source, from: record)
+                    if framesInk(entries[index]) != framedInk {
+                        firstMoved = min(firstMoved, index)
+                    }
                 }
             } else {
                 replaceBlocks(with: blocks, source: source)
@@ -1288,10 +1420,11 @@ package final class ReplyLayout {
         }
         if !hasBeenDrawn {
             var dropped: [Unit] = []
+            inkReach = InkReach()
             for index in entries.indices where !entries[index].isCustom {
                 dropped.append(contentsOf: entries[index].units)
                 entries[index].units = []
-                entries[index].measureContentWidth()
+                measureUnits(at: index)
                 entries[index].firstUnitIndex = 0
                 entries[index].laidOutRevision = nil
                 entries[index].isPartial = false
@@ -1381,6 +1514,29 @@ package final class ReplyLayout {
             index += 1
         }
         return placed
+    }
+
+    /// Finds the units whose drawing overlaps an area of the reply.
+    ///
+    /// These are the units that ``units(in:)`` finds and those whose ink reaches into the area
+    /// from above or below it, as marks stacked on a letter can.
+    ///
+    /// - Parameter rect: The area to look in, in points from the top of the reply.
+    /// - Returns: The units from top to bottom.
+    package func units(drawingIn rect: CGRect) -> [PlacedUnit] {
+        guard inkReach.above > 0 || inkReach.below > 0 else {
+            return units(in: rect)
+        }
+        let searched = CGRect(
+            x: rect.minX,
+            y: rect.minY - inkReach.below,
+            width: rect.width,
+            height: rect.height + inkReach.below + inkReach.above
+        )
+        return units(in: searched).filter { unit in
+            let extent = unit.verticalExtent
+            return extent.upperBound > rect.minY && extent.lowerBound < rect.maxY
+        }
     }
 
     /// Finds the block backgrounds that overlap an area of the reply.
@@ -1713,6 +1869,13 @@ package final class ReplyLayout {
 
     /// Finds the link at a point.
     ///
+    /// The point belongs to the shown unit whose box or ink reaches it. Of two units that both
+    /// reach it, as they can where the ink of one unit reaches into the box of the other, it
+    /// belongs to the one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to, and
+    /// only that unit's links count. Where the ink of the two units overlaps, as
+    /// ``PlacedUnit/inksOverlap(upper:lower:)`` finds it, the links of both count, the upper
+    /// unit's first.
+    ///
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the reply.
     ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
@@ -1722,10 +1885,23 @@ package final class ReplyLayout {
         at point: CGPoint,
         where isShown: (PlacedUnit) -> Bool = { _ in true }
     ) -> LinkArea? {
-        for unit in units(in: CGRect(x: point.x, y: point.y, width: 0, height: 0))
+        var owners: [PlacedUnit] = []
+        for unit in units(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0))
         where isShown(unit) {
-            let local = CGPoint(x: point.x, y: point.y - unit.top)
-            if let link = unit.layout.links.first(where: { link in
+            if let upper = owners.last {
+                if PlacedUnit.inksOverlap(upper: upper, lower: unit) {
+                    owners.append(unit)
+                    continue
+                }
+                if PlacedUnit.upperUnitHolds(point.y, upper: upper, lower: unit) {
+                    continue
+                }
+            }
+            owners = [unit]
+        }
+        for owner in owners {
+            let local = CGPoint(x: point.x, y: point.y - owner.top)
+            if let link = owner.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
             }) {
                 return link
@@ -1845,6 +2021,7 @@ package final class ReplyLayout {
         let dropped = entries
         entries = []
         Self.release(consume dropped)
+        inkReach = InkReach()
         positions = [:]
         pending = [:]
         changedLiveBlocks = []
@@ -2023,10 +2200,65 @@ package final class ReplyLayout {
         for index in start..<max(start, entries.count) {
             place(at: index)
         }
-        if entries.isEmpty {
-            height = awaitedText.map(estimateHeight(of:)) ?? 0
+        if let last = entries.last {
+            height = bottom(of: last)
+            if let ink = lowestCoreInk(before: entries.count, reachingBelow: height) {
+                height += Self.clearance(overlap: ink - height)
+            }
         } else {
-            height = bottom(of: entries.count - 1)
+            height = awaitedText.map(estimateHeight(of:)) ?? 0
+        }
+    }
+
+    /// Returns the lowest ink of the laid-out units that the core lays out in the blocks before an
+    /// index, if it can reach below a height, or `nil` when no such unit reaches below it.
+    ///
+    /// The units that it looks at are those whose boxes end within ``inkReach`` of the height. A
+    /// block that waits for its layout below such a unit leaves the unit's ink where it lies, so
+    /// the ink can reach past that block and past the bottom of the last block.
+    ///
+    /// The search stops at the nearest block that has height and ink at its top, such as a frame
+    /// or a first laid-out unit with ink, because the reply placed that block clear of every ink
+    /// above it. Placing every block of a reply thus looks at each block a bounded number of
+    /// times.
+    private func lowestCoreInk(before end: Int, reachingBelow height: CGFloat) -> CGFloat? {
+        guard inkReach.below > 0 else {
+            return nil
+        }
+        var lowest: CGFloat?
+        for entry in entries[..<end].reversed() {
+            guard bottom(of: entry) + inkReach.below > height else {
+                break
+            }
+            for unit in entry.units.reversed() {
+                let top = entry.top + unit.offset
+                guard top + unit.layout.height + inkReach.below > height else {
+                    break
+                }
+                if unit.layout is CoreBlockLayout, let ink = unit.layout.verticalInkExtent {
+                    lowest = max(lowest ?? ink.upperBound + top, ink.upperBound + top)
+                }
+            }
+            if entry.height > 0, topInk(of: entry, at: entry.top) != nil {
+                break
+            }
+        }
+        return lowest
+    }
+
+    /// Sets a block's content width from its units, and widens ``inkReach`` to their ink.
+    private func measureUnits(at index: Int) {
+        entries[index].measureContentWidth()
+        for unit in entries[index].units {
+            inkReach.include(unit.layout)
+        }
+    }
+
+    /// Widens a block's content width and ``inkReach`` to units that it just added to its units.
+    private func measureUnits(at index: Int, including addedUnits: [Unit]) {
+        entries[index].measureContentWidth(including: addedUnits)
+        for unit in addedUnits {
+            inkReach.include(unit.layout)
         }
     }
 
@@ -2036,6 +2268,9 @@ package final class ReplyLayout {
     }
 
     /// Returns the top of a block that follows the block above it in the style of its layout.
+    ///
+    /// The block moves down by whole points where ink would reach into the ink above it, as
+    /// ``inkClearance(above:at:)`` describes.
     private func placedTop(at index: Int) -> CGFloat {
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
@@ -2043,8 +2278,106 @@ package final class ReplyLayout {
                 top += styleReference(of: entries[index]).blockSpacing
             }
             top += padding(of: entries[index]).top
+            top += inkClearance(above: index, at: top)
         }
         return top
+    }
+
+    /// Returns the whole points that a block moves down by so that ink stays clear of the ink above
+    /// it, if the block were placed at a height.
+    ///
+    /// The ink of a block of text is the ink of its first or its last unit, once that unit is laid
+    /// out. A code card, a renderer's view and a block with a background count as ink across their
+    /// frames, and so does a block above whose last unit is not laid out yet. The core's ink of
+    /// units that such a frame shows counts too where it reaches past the frame, as it does while
+    /// a paragraph that turns into a heading with a background still shows its earlier layout. The ink of a unit
+    /// that the core lays out in an earlier block counts too where it reaches past the blocks in
+    /// between, as it can while they wait for their layout. The top of the reply counts as ink
+    /// above the first block. The block moves only when the core lays out the unit on one side,
+    /// as ``distance(from:to:)`` keeps the units of a block apart.
+    private func inkClearance(above index: Int, at top: CGFloat) -> CGFloat {
+        guard laysOutTextWithCore, let lower = topInk(of: entries[index], at: top) else {
+            return 0
+        }
+        var upper =
+            index > 0
+            ? bottomInk(of: entries[index - 1]) ?? InkEdge(y: bottom(of: index - 1), isCore: false)
+            : InkEdge(y: 0, isCore: false)
+        if let ink = lowestCoreInk(before: index, reachingBelow: lower.y), ink > upper.y {
+            upper = InkEdge(y: ink, isCore: true)
+        }
+        guard upper.isCore || lower.isCore else {
+            return 0
+        }
+        return Self.clearance(overlap: upper.y - lower.y)
+    }
+
+    /// Returns the highest ink of a block if it were placed at a height, or `nil` when the block
+    /// has no laid-out unit.
+    ///
+    /// The ink is that of the first laid-out unit, also when units before it wait for their
+    /// layout, because ink from above can reach past the space that the reply keeps for them.
+    private func topInk(of entry: Entry, at top: CGFloat) -> InkEdge? {
+        let unitInk = entry.units.first.flatMap { first in
+            first.layout.verticalInkExtent.map { ink in
+                InkEdge(
+                    y: top + first.offset + ink.lowerBound,
+                    isCore: first.layout is CoreBlockLayout
+                )
+            }
+        }
+        if framesInk(entry) {
+            let frame = InkEdge(y: top - padding(of: entry).top, isCore: false)
+            guard let unitInk, unitInk.isCore, unitInk.y < frame.y else {
+                return frame
+            }
+            return unitInk
+        }
+        return unitInk
+    }
+
+    /// Returns the lowest ink of a block, or `nil` when its last unit is not laid out.
+    private func bottomInk(of entry: Entry) -> InkEdge? {
+        if framesInk(entry) {
+            let frame = InkEdge(y: bottom(of: entry), isCore: false)
+            guard let last = entry.units.last, last.layout is CoreBlockLayout,
+                let ink = last.layout.verticalInkExtent,
+                entry.top + last.offset + ink.upperBound > frame.y
+            else {
+                return frame
+            }
+            return InkEdge(y: entry.top + last.offset + ink.upperBound, isCore: true)
+        }
+        guard entry.firstUnitIndex + entry.units.count == entry.plan.count,
+            let last = entry.units.last, let ink = last.layout.verticalInkExtent
+        else {
+            return nil
+        }
+        return InkEdge(
+            y: entry.top + last.offset + ink.upperBound,
+            isCore: last.layout is CoreBlockLayout
+        )
+    }
+
+    /// Returns whether a block draws its text on a code card.
+    private func isCodeCard(_ entry: Entry) -> Bool {
+        !entry.key.isPlainText && entry.plan.rootKind == .code
+    }
+
+    /// Returns whether a block counts as ink across its frame, as a code card, a renderer's view
+    /// and a block with a background do.
+    ///
+    /// A block that a patch turns into one or out of one moves, so that its frame stays clear of
+    /// the ink above it.
+    private func framesInk(_ entry: Entry) -> Bool {
+        entry.isCustom || isCodeCard(entry) || hasBackground(entry, in: styleReference(of: entry))
+    }
+
+    /// Returns whether a block draws a background behind its text and its padding in a style, as
+    /// ``backgrounds(in:)`` finds it.
+    private func hasBackground(_ entry: Entry, in reference: StyleReference) -> Bool {
+        !entry.isCustom && !entry.key.isPlainText && entry.plan.rootKind != .code
+            && reference.style.background(of: entry.plan) != nil
     }
 
     /// Returns the padding around a block's text, which a block that a renderer's view shows
@@ -2345,7 +2678,8 @@ package final class ReplyLayout {
                 areas.append(lower..<upper)
             }
         }
-        let preparesGlyphRuns = MarkdownSurfaceView.drawsTextWithMetalByDefault
+        let preparesGlyphRuns =
+            laysOutTextWithCore || MarkdownSurfaceView.drawsTextWithMetalByDefault
         var work: [(work: Work, height: CGFloat)] = []
         var next = 0
         for area in areas {
@@ -2431,14 +2765,17 @@ package final class ReplyLayout {
     /// The new units take the style of the block's units, or the latest style if it has none, so
     /// the block keeps its place and its padding until a job lays it out in the latest style.
     /// The new units take the places that their units have now, so the visible text does not move.
-    /// If the visible area starts in units that are laid out, the new units follow them.
+    /// If the visible area starts in units that are laid out, the new units follow them. The area
+    /// also starts in a laid-out unit whose ink reaches into it below the unit's box.
     ///
-    /// If the visible area starts above the laid-out units and reaches them, and the anchor that
-    /// it follows lies in those units, the new units go above them from the bottom up. They
-    /// stop once they fill the visible space above the laid-out units or reach a unit too long to
-    /// lay out on the main actor. The laid-out units then follow the new ones, so the text in view
-    /// stays in place, and the visible area moves with the anchor. If it then ends below the
-    /// laid-out units, more units follow them to its end.
+    /// If the visible area starts above the laid-out units and reaches them or the ink that rises
+    /// from the first of them, and the anchor that it follows lies in those units, the new units go
+    /// above them from the bottom up. They stop once they fill the visible space above the laid-out
+    /// units or reach a unit too long to lay out on the main actor. The laid-out units then follow
+    /// the new ones, so the text in view stays in place, and the visible area moves with the
+    /// anchor. If it then ends below the laid-out units, more units follow them to its end. An
+    /// area that reaches only that ink does the same without an anchor, and keeps its place, so
+    /// the unit that draws the ink stays laid out.
     ///
     /// Otherwise the new units replace the block's units, and the part of the block above them
     /// keeps its height as an estimate, so a block that the visible area meets deep inside does
@@ -2469,28 +2806,51 @@ package final class ReplyLayout {
         let unitCount = entries[index].plan.count
         let blockTop = entries[index].top
         let unitsStyle = styleReference(of: entries[index])
-        let lowerBound = visible.lowerBound
-        var startUnit = (0..<max(0, unitCount - 1)).partitioningIndex {
-            blockTop + unitTop($0 + 1, ofEntryAt: index) > lowerBound
-        }
         let firstUnit = entries[index].firstUnitIndex
         let laidOutUnits = firstUnit..<(firstUnit + entries[index].units.count)
         let hasCurrentUnits = entries[index].laidOutRevision == entries[index].revision
+        let visibleTop = visible.lowerBound
+        func inkReachesVisibleArea(_ unit: Int) -> Bool {
+            guard hasCurrentUnits, laidOutUnits.contains(unit) else {
+                return false
+            }
+            let placed = entries[index].units[unit - firstUnit]
+            let ink = placed.layout.verticalInkExtent?.upperBound ?? 0
+            return blockTop + placed.offset + ink > visibleTop
+        }
+        var startUnit = (0..<max(0, unitCount - 1)).partitioningIndex {
+            blockTop + unitTop($0 + 1, ofEntryAt: index) > visibleTop
+        }
+        if hasCurrentUnits {
+            var unit = min(startUnit, laidOutUnits.upperBound) - 1
+            while unit >= firstUnit {
+                let placed = entries[index].units[unit - firstUnit]
+                let reach = placed.offset + placed.layout.advance + inkReach.belowAdvance
+                guard blockTop + reach > visibleTop else {
+                    break
+                }
+                if inkReachesVisibleArea(unit) {
+                    startUnit = unit
+                }
+                unit -= 1
+            }
+        }
         let extendsUnits = hasCurrentUnits && laidOutUnits.contains(startUnit)
         if extendsUnits {
             startUnit = laidOutUnits.upperBound
         } else if hasCurrentUnits, showsInSeveralViews {
             return false
         }
-        let fillsAboveUnits =
+        let rise = min(0, entries[index].units.first?.layout.verticalInkExtent?.lowerBound ?? 0)
+        let firstTop = entries[index].units.first?.offset ?? 0
+        let reachesUnits =
             hasCurrentUnits && !laidOutUnits.isEmpty && startUnit < firstUnit
-            && blockTop + entries[index].units[0].offset < visible.upperBound
-            && anchor?.followsUnits(of: key, version: entries[index].version) == true
-        if fillsAboveUnits {
-            let firstTop = entries[index].units[0].offset
+            && blockTop + firstTop + rise < visible.upperBound
+        let followsUnits = anchor?.followsUnits(of: key, version: entries[index].version) == true
+        if reachesUnits, followsUnits || blockTop + firstTop >= visible.upperBound {
             let space = blockTop + firstTop - visible.lowerBound
             let filled = layoutUnitsUpward(at: index, before: firstUnit, filling: space)
-            if filled {
+            if filled, followsUnits {
                 let kept = entries[index].units[firstUnit - entries[index].firstUnitIndex]
                 let shift = kept.offset - firstTop
                 visible = (visible.lowerBound + shift)..<(visible.upperBound + shift)
@@ -2503,14 +2863,14 @@ package final class ReplyLayout {
         }
         pending[key] = nil
         let previous = extendsUnits ? entries[index].units.last : nil
-        let startTop =
-            previous.map { $0.offset + $0.layout.advance } ?? unitTop(startUnit, ofEntryAt: index)
+        let startTop = previous?.offset ?? unitTop(startUnit, ofEntryAt: index)
         let top = blockTop + startTop
         let result = Self.layout(
             work(at: index, fromUnit: startUnit, sharesUnits: true),
             width: width,
             style: unitsStyle.style,
-            maximumUnitLength: Self.largestSynchronousUnit
+            maximumUnitLength: Self.largestSynchronousUnit,
+            after: previous?.layout
         ) { top + $0 < visible.upperBound }
         guard !result.units.isEmpty else {
             pending[key] = 0
@@ -2528,7 +2888,7 @@ package final class ReplyLayout {
                 serial: nextSerial,
                 layout: unit.layout,
                 lineRuns: unit.lineRuns,
-                offset: last.map { $0.offset + $0.layout.advance + unit.layout.leadingSpacing }
+                offset: last.map { $0.offset + Self.distance(from: $0.layout, to: unit.layout) }
                     ?? startTop
             )
             units.append(laidOut)
@@ -2538,12 +2898,12 @@ package final class ReplyLayout {
         let end = result.firstUnit + result.units.count
         if extendsUnits {
             entries[index].units.append(contentsOf: units)
-            entries[index].measureContentWidth(including: units)
+            measureUnits(at: index, including: units)
         } else {
             let replaced = entries[index].units
             entries[index].units = units
             Self.release(consume replaced)
-            entries[index].measureContentWidth()
+            measureUnits(at: index)
             entries[index].firstUnitIndex = result.firstUnit
         }
         entries[index].laidOutRevision = result.revision
@@ -2681,7 +3041,7 @@ package final class ReplyLayout {
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit,
-            spacingBelow: keepsUnits ? entries[index].units[0].layout.leadingSpacing : nil
+            unitBelow: keepsUnits ? entries[index].units[0].layout : nil
         ) { $0 < space }
         pending[key] = 0
         guard !result.units.isEmpty else {
@@ -2692,7 +3052,7 @@ package final class ReplyLayout {
         var offset = unitTop(result.firstUnit, ofEntryAt: index)
         for unit in result.units {
             if let previous = units.last {
-                offset = previous.offset + previous.layout.advance + unit.layout.leadingSpacing
+                offset = previous.offset + Self.distance(from: previous.layout, to: unit.layout)
             }
             units.append(
                 Unit(
@@ -2706,13 +3066,13 @@ package final class ReplyLayout {
         }
         if keepsUnits {
             entries[index].units.insert(contentsOf: units, at: 0)
-            entries[index].measureContentWidth(including: units)
+            measureUnits(at: index, including: units)
             entries[index].stackUnits(from: units.count)
         } else {
             let replaced = entries[index].units
             entries[index].units = units
             Self.release(consume replaced)
-            entries[index].measureContentWidth()
+            measureUnits(at: index)
         }
         let unitCount = entries[index].units.count
         entries[index].firstUnitIndex = result.firstUnit
@@ -2729,6 +3089,9 @@ package final class ReplyLayout {
 
     /// Lays out more units of a block after its laid-out units, to the end of the visible area.
     ///
+    /// Nothing is laid out when the laid-out units start below the visible area, which only the
+    /// ink that rises from them then reaches.
+    ///
     /// - Returns: Whether the block got new units.
     private func layoutUnitsBelow(
         at index: Int,
@@ -2740,6 +3103,9 @@ package final class ReplyLayout {
             visible.upperBound
         )
         var below = max(visible.lowerBound, firstTop)..<visible.upperBound
+        guard !below.isEmpty else {
+            return false
+        }
         return layoutVisibleUnits(at: index, in: &below, anchor: anchor)
     }
 
@@ -2815,7 +3181,8 @@ package final class ReplyLayout {
                 ? entry.plan.sharedUnits(from: first, to: end)
                 : ArraySlice(entry.plan.units(from: first, to: end)),
             codeColors: entry.codeColors,
-            preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil
+            preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil,
+            laysOutWithCore: laysOutTextWithCore && !hasBackground(entry, in: styleReference)
         )
     }
 
@@ -2831,7 +3198,8 @@ package final class ReplyLayout {
 
     /// Takes the blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
-        let preparesGlyphRuns = MarkdownSurfaceView.drawsTextWithMetalByDefault
+        let preparesGlyphRuns =
+            laysOutTextWithCore || MarkdownSurfaceView.drawsTextWithMetalByDefault
         let work = pending.compactMap { key, unit in
             positions[key].flatMap {
                 entries[$0].isCustom
@@ -2923,7 +3291,7 @@ package final class ReplyLayout {
             nextSerial += 1
         }
         entries[index].stackUnits(from: max(1, kept))
-        entries[index].measureContentWidth()
+        measureUnits(at: index)
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = styleReference
@@ -2997,11 +3365,15 @@ package final class ReplyLayout {
     /// Lays out the units of a block from the first changed one, while `shouldContinue` returns
     /// `true` for the bottom of the units so far and the next unit holds at most
     /// `maximumUnitLength` UTF-16 code units of source.
+    ///
+    /// If `unitAbove` is not `nil`, the units follow it, and the bottom counts from its top, so
+    /// the distance to the first unit counts as ``distance(from:to:)`` places it.
     private nonisolated static func layout(
         _ work: Work,
         width: CGFloat,
         style: LayoutStyle,
         maximumUnitLength: Int = .max,
+        after unitAbove: (any UnitLayout)? = nil,
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
     ) -> LaidOutBlock {
         var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
@@ -3011,8 +3383,8 @@ package final class ReplyLayout {
             work.unit(at: units.count).sourceLength <= maximumUnitLength
         {
             let unit = layoutUnit(at: units.count, of: work, width: width, style: style)
-            if let previous = units.last {
-                offset += previous.layout.advance + unit.layout.leadingSpacing
+            if let previous = units.last?.layout ?? unitAbove {
+                offset += Self.distance(from: previous, to: unit.layout)
             }
             units.append(unit)
         }
@@ -3031,28 +3403,28 @@ package final class ReplyLayout {
     /// returns `true` for the height of the units so far and the next unit holds at most
     /// `maximumUnitLength` UTF-16 code units of source.
     ///
-    /// The height reaches from the top of the units so far to the top of the unit below them,
-    /// whose leading spacing is `spacingBelow`. If `spacingBelow` is `nil`, no unit follows, and
-    /// the height reaches to the bottom of the work's last unit.
+    /// The height reaches from the top of the units so far to the top of `unitBelow`, the unit
+    /// below them. If `unitBelow` is `nil`, no unit follows, and the height reaches to the bottom
+    /// of the work's last unit.
     private nonisolated static func layoutBackward(
         _ work: Work,
         width: CGFloat,
         style: LayoutStyle,
         maximumUnitLength: Int,
-        spacingBelow: CGFloat?,
+        unitBelow: (any UnitLayout)?,
         while shouldContinue: (_ height: CGFloat) -> Bool
     ) -> LaidOutBlock {
         var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
         var height: CGFloat = 0
-        var spacing = spacingBelow
+        var below = unitBelow
         var position = work.units.count
         while position > 0, shouldContinue(height),
             work.unit(at: position - 1).sourceLength <= maximumUnitLength
         {
             position -= 1
             let unit = layoutUnit(at: position, of: work, width: width, style: style)
-            height += spacing.map { unit.layout.advance + $0 } ?? unit.layout.height
-            spacing = unit.layout.leadingSpacing
+            height += below.map { distance(from: unit.layout, to: $0) } ?? unit.layout.height
+            below = unit.layout
             units.append(unit)
         }
         units.reverse()
@@ -3067,6 +3439,88 @@ package final class ReplyLayout {
         )
     }
 
+    /// Returns the distance in points from the top of a unit of a block to the top of the unit
+    /// after it.
+    ///
+    /// The distance is the upper unit's ``UnitLayout/advance`` and the lower unit's
+    /// ``UnitLayout/leadingSpacing``. When the core lays out either of them, it grows by whole
+    /// points where the lower unit's ink would reach more than 1/64 point into the upper unit's
+    /// ink, as ``CoreBlockLayout`` keeps the ink of its paragraphs apart. Two units that TextKit 2
+    /// lays out keep their distance, because TextKit 2 grows its lines to hold their ink.
+    private nonisolated static func distance(
+        from upper: any UnitLayout,
+        to lower: any UnitLayout
+    ) -> CGFloat {
+        let distance = upper.advance + lower.leadingSpacing
+        return distance + inkClearance(from: upper, to: lower, distance: distance)
+    }
+
+    /// Returns the whole points that a unit moves down by so that its ink stays clear of the ink
+    /// of the unit above it, as ``distance(from:to:)`` describes.
+    ///
+    /// - Parameters:
+    ///   - upper: The unit above.
+    ///   - lower: The unit that moves.
+    ///   - distance: The distance in points from the top of the upper unit to the top of the
+    ///     lower one before the move.
+    /// - Returns: 0 when the core lays out neither unit, when either has no lines, or when the
+    ///   ink keeps apart already.
+    private nonisolated static func inkClearance(
+        from upper: any UnitLayout,
+        to lower: any UnitLayout,
+        distance: CGFloat
+    ) -> CGFloat {
+        guard upper is CoreBlockLayout || lower is CoreBlockLayout,
+            let upperInk = upper.verticalInkExtent,
+            let lowerInk = lower.verticalInkExtent
+        else {
+            return 0
+        }
+        return clearance(overlap: upperInk.upperBound - (distance + lowerInk.lowerBound))
+    }
+
+    /// Returns the whole points that end an overlap of ink, which may be up to
+    /// ``CoreBlockLayout/inkTolerance`` deep, or 0 when the ink does not overlap.
+    private nonisolated static func clearance(overlap: CGFloat) -> CGFloat {
+        let tolerance = CoreBlockLayout.inkTolerance
+        return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
+    }
+
+    /// The kinds of the records that a unit which the core lays out can hold.
+    private nonisolated static let coreRecordKinds: Set<RecordKind> = [
+        .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
+        .codeSpan, .link,
+    ]
+
+    /// Lays out a unit with the core, or returns `nil` when TextKit 2 lays it out, as
+    /// ``laysOutTextWithCore`` describes.
+    private nonisolated static func coreLayout(
+        of unit: LayoutUnit,
+        width: CGFloat,
+        style: LayoutStyle
+    ) -> CoreBlockLayout? {
+        let isCoreText = unit.block.records.allSatisfy { record in
+            coreRecordKinds.contains(record.kind)
+                && !(record.kind == .item && record.flags & 1 != 0)
+                && !(record.kind == .link && style.link.isUnderlined)
+        }
+        guard isCoreText, let fonts = CoreFontState.shared,
+            let layout = try? CoreBlockLayout(
+                block: unit.block,
+                source: unit.source,
+                style: style,
+                width: width,
+                fonts: fonts,
+                children: unit.children
+            ),
+            !layout.hasUndrawnDecorations, !layout.changesStyleInsideGlyphs,
+            !layout.drawsMissingGlyph
+        else {
+            return nil
+        }
+        return layout
+    }
+
     private nonisolated static func layoutUnit(
         at position: Int,
         of work: Work,
@@ -3074,6 +3528,12 @@ package final class ReplyLayout {
         style: LayoutStyle
     ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
         let unit = work.unit(at: position)
+        if work.laysOutWithCore, let layout = coreLayout(of: unit, width: width, style: style) {
+            if work.preparesGlyphRuns {
+                layout.prepareForDrawing()
+            }
+            return (layout: layout, lineRuns: layout.lineRuns(upTo: maximumTileHeight))
+        }
         let layout = BlockLayout(
             block: unit.block,
             source: unit.source,
@@ -3263,6 +3723,9 @@ package final class ReplyLayout {
         guard anchor < height else {
             return .below(height: height)
         }
+        if let location = locateAnchorInInkOutsideBox() {
+            return location
+        }
         let index = entries.partitioningIndex { $0.top + $0.height > anchor }
         guard index < entries.count else {
             return .below(height: height)
@@ -3298,20 +3761,60 @@ package final class ReplyLayout {
             version: entry.version,
             unit: unit < entry.units.count ? entry.firstUnitIndex + unit : nil,
             distanceBelowUnit: anchor - entry.top - unitTop,
-            distanceBelowBlock: anchor - entry.top
+            distanceBelowBlock: anchor - entry.top,
+            isInInk: false
+        )
+    }
+
+    /// Returns the place of the anchor in a laid-out unit whose ink reaches above or below its box
+    /// to the anchor, if that ink holds the anchor.
+    ///
+    /// Of the units whose box or ink reaches the anchor, the anchor belongs to the one that
+    /// ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to, as a point there finds a link of
+    /// that unit. When the anchor lies outside the box of that unit, it lies in ink that the core
+    /// lets reach past the units and blocks around the unit. The anchor then keeps its distance
+    /// to the unit while they change, because the reply places them clear of the unit's ink.
+    private func locateAnchorInInkOutsideBox() -> AnchorLocation? {
+        guard inkReach.above > 0 || inkReach.below > 0 else {
+            return nil
+        }
+        var owner: PlacedUnit?
+        for unit in units(drawingIn: CGRect(x: 0, y: anchor, width: 0, height: 0)) {
+            if let upper = owner, PlacedUnit.upperUnitHolds(anchor, upper: upper, lower: unit) {
+                continue
+            }
+            owner = unit
+        }
+        guard let owner, anchor < owner.top || anchor >= owner.top + owner.layout.height,
+            let index = entryIndex(of: owner.id)
+        else {
+            return nil
+        }
+        let entry = entries[index]
+        return .inside(
+            y: anchor,
+            key: entry.key,
+            version: entry.version,
+            unit: owner.id.index,
+            distanceBelowUnit: anchor - owner.top,
+            distanceBelowBlock: anchor - entry.top,
+            isInInk: true
         )
     }
 
     /// Returns the place of the anchor above the first laid-out text or renderer's view from a
-    /// block on, if it starts above the bottom of the visible area.
+    /// block on, if that text's box or ink or the view starts above the bottom of the visible
+    /// area.
     ///
-    /// The blocks before that text have no laid-out units.
+    /// The blocks before that text have no laid-out units. The ink of later units never rises
+    /// into such a block, because the reply places those units clear of it.
     private func locateAnchor(aboveTextFrom start: Int, before bottom: CGFloat) -> AnchorLocation? {
         var index = start
-        while index < entries.count, entries[index].top < bottom {
+        while index < entries.count, entries[index].top - inkReach.above < bottom {
             let entry = entries[index]
             if let first = entry.units.first {
-                guard entry.top + first.offset < bottom else {
+                let rise = min(0, first.layout.verticalInkExtent?.lowerBound ?? 0)
+                guard entry.top + first.offset + rise < bottom else {
                     return nil
                 }
                 return .inside(
@@ -3320,8 +3823,12 @@ package final class ReplyLayout {
                     version: entry.version,
                     unit: entry.firstUnitIndex,
                     distanceBelowUnit: anchor - entry.top - first.offset,
-                    distanceBelowBlock: anchor - entry.top
+                    distanceBelowBlock: anchor - entry.top,
+                    isInInk: false
                 )
+            }
+            guard entry.top < bottom else {
+                return nil
             }
             if entry.isCustom {
                 return .aboveText(
@@ -3349,15 +3856,17 @@ package final class ReplyLayout {
             }
             let entry = entries[index]
             shift = entry.top - padding(of: entry).top + distanceBelowPadding - y
-        case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock):
+        case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock, isInInk):
             guard let index = positions[key], entries[index].version == version else {
                 break
             }
             let entry = entries[index]
             if let unit, entry.units.indices.contains(unit - entry.firstUnitIndex) {
                 let placed = entry.units[unit - entry.firstUnitIndex]
-                shift =
-                    entry.top + placed.offset + min(distanceBelowUnit, placed.layout.height) - y
+                let ink = placed.layout.verticalInkExtent
+                let reach = max(placed.layout.height, ink?.upperBound ?? 0)
+                let rise = isInInk ? min(0, ink?.lowerBound ?? 0) : distanceBelowUnit
+                shift = entry.top + placed.offset + min(max(distanceBelowUnit, rise), reach) - y
             } else {
                 shift = entry.top + min(distanceBelowBlock, entry.height) - y
             }
@@ -3547,7 +4056,7 @@ extension ReplyLayout {
         entries[index].units = []
         entries[index].unitsStyle = nil
         Self.release(consume dropped)
-        entries[index].measureContentWidth()
+        measureUnits(at: index)
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = nil
         entries[index].isPartial = false

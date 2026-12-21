@@ -42,6 +42,8 @@ package final class ReplyDocument {
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
     ///   - style: The fonts, colors and spacing of the reply.
+    ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
+    ///     quotes and list items, as ``ReplyLayout/laysOutTextWithCore`` describes.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
     ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes.
     ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
@@ -52,6 +54,7 @@ package final class ReplyDocument {
     package init(
         width: CGFloat,
         style: LayoutStyle,
+        laysOutTextWithCore: Bool = MarkdownSurfaceView.drawsTextWithMetalByDefault,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)
@@ -63,6 +66,7 @@ package final class ReplyDocument {
         layout = ReplyLayout(
             width: width,
             style: style,
+            laysOutTextWithCore: laysOutTextWithCore,
             schedule: schedule,
             pause: pause,
             nextFrame: nextFrame

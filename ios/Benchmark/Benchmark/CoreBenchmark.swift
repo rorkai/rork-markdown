@@ -4,15 +4,16 @@ import Foundation
 import RorkMarkdown
 import UIKit
 
-/// Measures the core without drawing, for `core-appends` and `core-formulas`.
+/// Measures the core without drawing, for `core-appends`, `core-formulas` and `core-layout`.
 ///
 /// Each measurement prints one line that starts with `BENCHMARK` and holds JSON, and each run ends
 /// with a line that lists the budgets it went over. The runs stay on the main actor, where the
-/// library appends and lays out an open paragraph, and they pause between measurements so that
-/// the main run loop keeps turning.
+/// library appends and lays out an open paragraph, except the layout of whole replies, which runs
+/// where a reply's layout job runs. They pause between measurements so that the main run loop
+/// keeps turning.
 @MainActor
 enum CoreBenchmark {
-    /// Runs the measurements of `kind`, which is `core-appends` or `core-formulas`.
+    /// Runs the measurements of `kind`, which is `core-appends`, `core-formulas` or `core-layout`.
     static func run(_ kind: Scenario.Kind) async {
         let output = Output(
             scenario: kind.rawValue,
@@ -29,6 +30,8 @@ enum CoreBenchmark {
             } catch {
                 over = ["The core refused a formula: \(error)."]
             }
+        case .coreLayout:
+            over = await measureLayout(output)
         default:
             return
         }
@@ -43,6 +46,14 @@ enum CoreBenchmark {
 
     /// How many times each document streams and parses, as in `make benchmark-core`.
     private static let runs = 5
+
+    /// How much longer than TextKit 2 the core may take to lay out a whole reply at the median,
+    /// as a fraction of TextKit 2's median.
+    ///
+    /// Where the core lays out at most one unit of a document, both engines do nearly the same
+    /// work. On an iPhone 17 Pro (2026-12-21), their medians in those documents differed by up
+    /// to 2.8% in four launches. The margin keeps that noise out of the layout budget.
+    private static let layoutMargin = 0.05
 
     /// An append budget of `docs/Engineering.md`, in microseconds.
     private struct AppendBudget {
@@ -481,6 +492,169 @@ enum CoreBenchmark {
             layoutMedianMicroseconds: median(layoutTimes) / 1e3,
             layoutMaxMicroseconds: Double(layoutTimes.max() ?? 0) / 1e3
         )
+    }
+
+    /// The width in points that `core-layout` lays out at, that of a message on an iPhone 17 Pro.
+    private static let layoutWidth: CGFloat = 370
+
+    /// The height in points of the first screen that `core-layout` times, about that of an
+    /// iPhone 17 Pro's screen.
+    private static let firstScreenHeight: CGFloat = 800
+
+    /// What one layout of a document measured, in nanoseconds, and how many units it has.
+    private struct LayoutTimes {
+        var firstScreen: UInt64
+        var whole: UInt64
+        var units: Int
+        var coreUnits: Int
+    }
+
+    private struct LayoutReport: Encodable {
+        var document: String
+        var engine: String
+        var bytes: Int
+        var units: Int
+        var coreUnits: Int
+        var firstScreenMilliseconds: Double
+        var wholeMilliseconds: Double
+    }
+
+    /// Lays out each document with TextKit 2 and with the core, and prints the medians.
+    ///
+    /// In the job for the whole reply, both engines prepare the glyph runs that strips draw, as
+    /// every reply that the core lays out does. The first screen lays out without them in both
+    /// engines. The two times thus differ only in the engine that lays out the text.
+    ///
+    /// - Returns: The documents with units that the core laid out whose whole layout took the
+    ///   core longer at the median than TextKit 2 by more than ``layoutMargin``, which the
+    ///   layout budget of `docs/TextEngineMeasurements.md` rules out.
+    private static func measureLayout(_ output: Output) async -> [String] {
+        let drewTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault
+        MarkdownSurfaceView.drawsTextWithMetalByDefault = true
+        defer {
+            MarkdownSurfaceView.drawsTextWithMetalByDefault = drewTextWithMetal
+        }
+        let style = LayoutStyle.standard(
+            for: UITraitCollection(preferredContentSizeCategory: .large)
+        )
+        let texts = documents.map { name in
+            (
+                name,
+                String(
+                    decoding: resource(name, extension: "md", subdirectory: "documents"),
+                    as: UTF8.self
+                )
+            )
+        }
+        let engines = [false, true]
+        for laysOutTextWithCore in engines {
+            _ = await layOut(texts[0].1, style: style, laysOutTextWithCore: laysOutTextWithCore)
+        }
+        var over: [String] = []
+        for (name, text) in texts {
+            var times: [[LayoutTimes]] = engines.map { _ in [] }
+            for _ in 0..<runs {
+                for (index, laysOutTextWithCore) in engines.enumerated() {
+                    times[index].append(
+                        await layOut(text, style: style, laysOutTextWithCore: laysOutTextWithCore)
+                    )
+                    await pause()
+                }
+            }
+            for (index, laysOutTextWithCore) in engines.enumerated() {
+                output.print(
+                    LayoutReport(
+                        document: name,
+                        engine: laysOutTextWithCore ? "core" : "textkit",
+                        bytes: text.utf8.count,
+                        units: times[index][0].units,
+                        coreUnits: times[index][0].coreUnits,
+                        firstScreenMilliseconds: median(times[index].map(\.firstScreen)) / 1e6,
+                        wholeMilliseconds: median(times[index].map(\.whole)) / 1e6
+                    )
+                )
+            }
+            let textKit = median(times[0].map(\.whole)) / 1e6
+            let core = median(times[1].map(\.whole)) / 1e6
+            if times[1][0].coreUnits > 0, core > textKit * (1 + layoutMargin) {
+                over.append(
+                    "\(name): the core laid out the whole reply in \(core) ms at the median, "
+                        + "and TextKit 2 in \(textKit) ms."
+                )
+            }
+        }
+        return over
+    }
+
+    /// Lays out the first screen of a parsed reply on the main actor, then the whole reply of
+    /// another copy in the job that a view's reply runs off the main actor.
+    ///
+    /// Neither time includes the parse. Both copies parse on the main actor, so the first screen
+    /// takes the path of a short reply's first draw and not the job that lays out the first screen
+    /// of a long one. The whole reply's time ends when its last result is in place on the main
+    /// actor.
+    private static func layOut(
+        _ text: String,
+        style: LayoutStyle,
+        laysOutTextWithCore: Bool
+    ) async -> LayoutTimes {
+        let screen = ReplyDocument(
+            width: layoutWidth,
+            style: style,
+            laysOutTextWithCore: laysOutTextWithCore,
+            schedule: { _ in },
+            largeTextLength: .max
+        )
+        screen.update(text: text, isComplete: true)
+        screen.layout.synchronousBudget = .zero
+        var start = now()
+        screen.layout.ensureLayout(in: 0..<firstScreenHeight)
+        let firstScreen = now() - start
+        let jobs = HeldJobs()
+        let whole = ReplyDocument(
+            width: layoutWidth,
+            style: style,
+            laysOutTextWithCore: laysOutTextWithCore,
+            schedule: { jobs.schedule($0) },
+            largeTextLength: .max
+        )
+        whole.update(text: text, isComplete: true)
+        start = now()
+        jobs.start()
+        await whole.layout.laidOut()
+        let wholeTime = now() - start
+        let units = whole.layout.allUnits()
+        return LayoutTimes(
+            firstScreen: firstScreen,
+            whole: wholeTime,
+            units: units.count,
+            coreUnits: units.count { $0.layout is CoreBlockLayout }
+        )
+    }
+
+    /// Holds the layout jobs that a reply schedules until ``start()``, so that a time can start
+    /// after the parse, and runs those it schedules later as a reply's default scheduler does.
+    @MainActor
+    private final class HeldJobs {
+        private var held: [@MainActor @Sendable () -> Void] = []
+        private var isStarted = false
+
+        func schedule(_ job: @escaping @MainActor @Sendable () -> Void) {
+            if isStarted {
+                Task { job() }
+            } else {
+                held.append(job)
+            }
+        }
+
+        func start() {
+            isStarted = true
+            let jobs = held
+            held.removeAll()
+            for job in jobs {
+                job()
+            }
+        }
     }
 
     private struct Budgets: Encodable {
