@@ -219,13 +219,15 @@ package final class BlockLayout: UnitLayout {
     /// ``isDrawableFromRuns``, ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` each lay out
     /// the lines again. Call it where the block is laid out, off the main thread, so that drawing
     /// the block on the main thread only copies the runs. A block of any length can then draw
-    /// from runs, because no part of the work is left for the main thread.
+    /// from runs, because no part of the work is left for the main thread. The underlines break
+    /// around the ink of the glyphs here too, at 1, 2 and 3 pixels per point.
     ///
     /// ``retainedBytes`` counts the runs as 18 bytes for each glyph and 320 for each run. On an
     /// iOS 27.2 simulator (2026-12-17), the malloc statistics grew by 26 bytes for each glyph of
     /// a Latin paragraph, with 40 glyphs to a run, and by 56 bytes for each glyph of the text
     /// correctness samples, with 8.5 glyphs to a run. It counts each part of a strikethrough or
     /// an underline as a run, and each glyph that an underline keeps to break around as a glyph.
+    /// It also counts the size in memory of each underline rectangle at each of the three scales.
     package func prepareGlyphRuns() {
         guard preparedLines == nil else {
             return
@@ -240,6 +242,8 @@ package final class BlockLayout: UnitLayout {
         drawings.reserveCapacity(lineFragments.count)
         var glyphCount = 0
         var runCount = 0
+        var rectangleCount = 0
+        var inkExtents = TextDecorations.InkExtents()
         for position in lineFragments.indices {
             guard let (coreTextLine, origin) = coreTextLine(at: position, using: &typesetters)
             else {
@@ -248,7 +252,7 @@ package final class BlockLayout: UnitLayout {
             }
             let (fragment, index) = lineFragments[position]
             let string = fragment.textLineFragments[index].attributedString
-            let decorations =
+            var decorations =
                 hasStruckText || hasUnderlinedText
                 ? TextDecorations(line: coreTextLine, origin: origin, string: string) : nil
             if coreTextLaysOut(
@@ -261,9 +265,11 @@ package final class BlockLayout: UnitLayout {
                 isDrawableFromRuns = false
                 return
             }
+            decorations?.prepareUnderlines(using: &inkExtents)
             let runs = Self.glyphRuns(of: coreTextLine, at: origin)
             glyphCount += runs.reduce(0) { $0 + $1.glyphs.count } + (decorations?.glyphCount ?? 0)
             runCount += runs.count + (decorations?.segmentCount ?? 0)
+            rectangleCount += decorations?.preparedRectangleCount ?? 0
             drawings.append(
                 LineDrawing(
                     runs: runs,
@@ -275,7 +281,8 @@ package final class BlockLayout: UnitLayout {
         isDrawableFromRuns = true
         preparedLines = drawings
         measuredInk = measureInk()
-        retainedBytes += 18 * glyphCount + 320 * runCount
+        retainedBytes +=
+            18 * glyphCount + 320 * runCount + MemoryLayout<TextRectangle>.stride * rectangleCount
     }
 
     private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {

@@ -819,10 +819,11 @@ func measuredInkHoldsMirroredStrikethrough() throws {
 }
 
 @Test(
-    "Runs that the layout prepares in one pass equal the runs and rectangles that it builds for each request"
+    "Runs that the layout prepares in one pass equal the runs and rectangles that it builds for each request, with underlined links at 1x, 1.5x, 2x and 3x"
 )
 func preparedRunsMatchRunsBuiltForEachRequest() throws {
-    let style = LayoutStyle.standard(for: .standard)
+    var style = LayoutStyle.standard(for: .standard)
+    style.link.isUnderlined = true
     var compared = 0
     for sample in try LayoutSamples.all() + drawingSamples {
         for (built, prepared) in zip(sample.layouts(style: style), sample.layouts(style: style)) {
@@ -844,15 +845,17 @@ func preparedRunsMatchRunsBuiltForEachRequest() throws {
                         },
                     "\(sample.name), lines \(lines)"
                 )
-                let builtRectangles = built.rectangles(lines: lines, scale: 3)
-                let preparedRectangles = prepared.rectangles(lines: lines, scale: 3)
-                #expect(
-                    builtRectangles.count == preparedRectangles.count
-                        && zip(builtRectangles, preparedRectangles).allSatisfy {
-                            $0.kind == $1.kind && $0.frame == $1.frame && $0.color == $1.color
-                        },
-                    "\(sample.name), lines \(lines)"
-                )
+                for scale in [CGFloat(1), 1.5, 2, 3] {
+                    let builtRectangles = built.rectangles(lines: lines, scale: scale)
+                    let preparedRectangles = prepared.rectangles(lines: lines, scale: scale)
+                    #expect(
+                        builtRectangles.count == preparedRectangles.count
+                            && zip(builtRectangles, preparedRectangles).allSatisfy {
+                                $0.kind == $1.kind && $0.frame == $1.frame && $0.color == $1.color
+                            },
+                        "\(sample.name), lines \(lines), \(scale)x"
+                    )
+                }
             }
             compared += 1
         }
