@@ -69,8 +69,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The time in seconds from the start of a run until it measures.
     private static let warmUp: CFTimeInterval = 1
 
-    /// The number of times that the run has changed its text size or its appearance.
+    /// The number of times that the run has changed its text size, its width or its appearance.
     private var restyles = 0
+
+    /// The points by which `resize-long` narrows its rows now.
+    private var narrowing: CGFloat = 0
+
+    /// The changes of width or text size that the run made and measured.
+    private var relayouts: [Relayout] = []
 
     /// The value of `CACurrentMediaTime()` at which a frame of the run posts the memory warning
     /// that follows a switch of appearance, or `nil` if none is due.
@@ -182,7 +188,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     private var replyWidth: CGFloat {
-        collectionView.bounds.width - 2 * Self.inset
+        collectionView.bounds.width - 2 * Self.inset - narrowing
     }
 
     /// Returns the theme that a ``Markdown`` view has in a trait collection.
@@ -330,6 +336,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let scenario = scenarios[current]
         theme = Self.theme(for: traitCollection)
         layoutMilliseconds = nil
+        narrowing = 0
+        relayouts = []
         if scenario.kind.measuresCore {
             messages = []
             collectionView.reloadData()
@@ -377,7 +385,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         rowHeights = RowHeights()
         staleStrips = StaleStrips()
         measuresReadingPlace = scenario.kind == .scrollUpTranscript
-        keepsReadingPlace = measuresReadingPlace && scenario.keepsReadingPlace
+        keepsReadingPlace =
+            (measuresReadingPlace && scenario.keepsReadingPlace) || scenario.kind == .resizeLong
         readingPlace = nil
         reference = nil
         scrolledSinceReference = 0
@@ -397,9 +406,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         longSection = nil
         isLastSectionRemoved = false
         collectionView.contentOffset.y = -collectionView.adjustedContentInset.top
-        if scenario.kind == .darkModeTranscript {
+        if scenario.kind == .darkModeTranscript || scenario.kind == .resizeLong {
             scrollDirection = 0
             collectionView.contentOffset.y = collectionView.contentSize.height / 3
+        }
+        if scenario.kind == .resizeLong {
+            readingPlace = placeAtScreenTop()
         }
         if scenario.kind == .scrollUpTranscript {
             scrollDirection = -1
@@ -554,7 +566,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return BenchmarkDocuments.scrollUpTranscript().map(Message.init)
         case .flingReversal:
             return BenchmarkDocuments.reversalTranscript().map(Message.init)
-        case .scrollLong, .restyleLong:
+        case .scrollLong, .restyleLong, .resizeLong:
             return [Message(BenchmarkDocuments.longReply())]
         case .scrollParagraph:
             return [Message(BenchmarkDocuments.longParagraph())]
@@ -600,14 +612,20 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             moveThroughMarkerPhases(link, elapsed: elapsed, seconds: scenario.seconds)
             return
         }
-        if scenario.kind == .restyleLong || scenario.kind == .darkModeTranscript {
+        if scenario.kind == .restyleLong || scenario.kind == .darkModeTranscript
+            || scenario.kind == .resizeLong
+        {
             let step = Int(elapsed / Scenario.restyleInterval)
             if step > restyles, step <= Int(scenario.seconds / Scenario.restyleInterval) {
                 restyles = step
-                restyle(scenario.kind, step: step)
+                if scenario.kind == .darkModeTranscript {
+                    restyle(scenario.kind, step: step)
+                } else {
+                    relayout(scenario.kind, step: step)
+                }
             }
         }
-        if scenario.kind == .darkModeTranscript {
+        if scenario.kind == .darkModeTranscript || scenario.kind == .resizeLong {
             if elapsed > scenario.seconds + 1 {
                 finish()
             }
@@ -848,13 +866,79 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         isLastSectionRemoved = isRemoved
     }
 
-    /// Switches the text size of `restyle-long` or the appearance of `dark-mode-transcript`.
+    /// Switches the text size of `restyle-long` or the width of `resize-long`, and measures how
+    /// long the reply takes to show the change and to lay out again.
     ///
-    /// An odd step shows the larger text or dark mode, and an even step goes back. Half an
-    /// interval after a switch of appearance, the frame of the run posts a memory warning, which
-    /// drops the strips that no layer shows. Each switch then draws the strips of its appearance
-    /// again, as the first switch of a session does.
+    /// A switch to the width and text size that the reply already has adds no sample.
+    private func relayout(_ kind: Scenario.Kind, step: Int) {
+        let documents = messages.compactMap(\.existingDocument)
+        let before = documents.map { ($0.width, $0.theme) }
+        let start = CACurrentMediaTime()
+        restyle(kind, step: step)
+        guard zip(before, documents).contains(where: { $0 != ($1.width, $1.theme) }) else {
+            return
+        }
+        relayouts.append(Relayout(start: start))
+        let index = relayouts.count - 1
+        let run = current
+        let changed = messages
+        Task { [weak self] in
+            for message in changed {
+                await message.laidOut()
+            }
+            guard let self, current == run, index == relayouts.count - 1 else {
+                return
+            }
+            relayouts[index].wholeMilliseconds = (CACurrentMediaTime() - start) * 1_000
+        }
+    }
+
+    /// Records the time of the latest change of width or text size once every visible row shows
+    /// the change.
+    ///
+    /// A row shows it once every block in its visible part has units of its current revision in
+    /// the current style, and no view of the reply still shows an earlier layout while the strips
+    /// of the change draw.
+    private func recordShownRelayout() {
+        guard let latest = relayouts.last, latest.visibleMilliseconds == nil else {
+            return
+        }
+        let screen = collectionView.bounds
+        let showsChange = collectionView.indexPathsForVisibleItems.allSatisfy { indexPath in
+            guard indexPath.item < messages.count,
+                let reply = messages[indexPath.item].existingDocument?.reply.layout,
+                let row = collectionView.layoutAttributesForItem(at: indexPath)?.frame
+            else {
+                return true
+            }
+            let top = max(0, screen.minY - row.minY)
+            let bottom = max(top, min(row.height, screen.maxY - row.minY))
+            return reply.shownHeight == reply.height && reply.hasCurrentLayout(in: top..<bottom)
+        }
+        if showsChange {
+            relayouts[relayouts.count - 1].visibleMilliseconds =
+                (CACurrentMediaTime() - latest.start) * 1_000
+        }
+    }
+
+    /// Switches the text size of `restyle-long`, the width of `resize-long` or the appearance of
+    /// `dark-mode-transcript`.
+    ///
+    /// An odd step shows the larger text, the narrower width or dark mode, and an even step goes
+    /// back. Half an interval after a switch of appearance, the frame of the run posts a memory
+    /// warning, which drops the strips that no layer shows. Each switch then draws the strips of
+    /// its appearance again, as the first switch of a session does.
     private func restyle(_ kind: Scenario.Kind, step: Int) {
+        if kind == .resizeLong {
+            narrowing = step.isMultiple(of: 2) ? 0 : Scenario.resizeNarrowing
+            for message in messages {
+                message.existingDocument?.width = replyWidth
+            }
+            let context = UICollectionViewFlowLayoutInvalidationContext()
+            context.invalidateFlowLayoutDelegateMetrics = true
+            collectionView.collectionViewLayout.invalidateLayout(with: context)
+            return
+        }
         if kind == .darkModeTranscript {
             collectionView.overrideUserInterfaceStyle = step.isMultiple(of: 2) ? .light : .dark
             memoryWarningTime = CACurrentMediaTime() + Scenario.restyleInterval / 2
@@ -986,6 +1070,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             if measuresReadingPlace {
                 compareReadingPlace()
             }
+            recordShownRelayout()
             let start = CACurrentMediaTime()
             let stale = visibleSurfaces().reduce(0) { $0 + $1.countStaleVisibleStrips() }
             staleStrips.countFrame(
@@ -1219,6 +1304,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.isHidden = false
         }
         let scenario = scenarios[current]
+        let relayoutTimes = relayouts.isEmpty ? nil : RelayoutTimes(relayouts)
         let selectedLength = scenario.selectsLastMessage ? heldSelectionLength() : nil
         let streamed = messages.last
         let highlighter = highlighter
@@ -1250,6 +1336,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 rows: rows,
                 highlighter: highlighter?.calls,
                 jumps: measuresReadingPlace ? jumps : nil,
+                relayouts: relayoutTimes,
                 colorLag: lags.isEmpty
                     ? nil
                     : ColorLag(
@@ -1307,6 +1394,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The frames in which the text at the top of the screen moved by more than the run
         /// scrolled, or `nil` when the run does not count them.
         var jumps: VisibleJumps?
+
+        /// How long the run's changes of width or text size took to show and to lay out the whole
+        /// reply, or `nil` for a scenario other than `restyle-long` and `resize-long`.
+        var relayouts: RelayoutTimes?
 
         /// How long the code lines that ended during the run waited for a highlighter call to
         /// return with them, or `nil` when the run colors no code.
@@ -1628,6 +1719,47 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             megabytes = Double(info.phys_footprint) / 1_048_576
             peakMegabytes = Double(info.ledger_phys_footprint_peak) / 1_048_576
+        }
+    }
+
+    /// A change of the reply's width or text size, and how long the reply took to follow it.
+    private struct Relayout {
+        /// When the change came, as `CACurrentMediaTime()` returns it.
+        var start: CFTimeInterval
+
+        /// The time until a UI update first committed with every visible row showing the change,
+        /// or `nil` before then.
+        var visibleMilliseconds: Double?
+
+        /// The time until the whole reply was laid out again, or `nil` before then and if
+        /// another change came first.
+        var wholeMilliseconds: Double?
+    }
+
+    /// The median and longest times of a run's changes of width or text size.
+    private struct RelayoutTimes: Encodable {
+        var changes: Int
+
+        /// The changes that the screen did not show, or that did not lay out the whole reply,
+        /// before the next change or the end of the run.
+        var unfinished: Int
+
+        var medianVisibleMilliseconds: Double?
+        var longestVisibleMilliseconds: Double?
+        var medianWholeMilliseconds: Double?
+        var longestWholeMilliseconds: Double?
+
+        init(_ relayouts: [Relayout]) {
+            changes = relayouts.count
+            unfinished = relayouts.count {
+                $0.visibleMilliseconds == nil || $0.wholeMilliseconds == nil
+            }
+            let visible = relayouts.compactMap(\.visibleMilliseconds).sorted()
+            let whole = relayouts.compactMap(\.wholeMilliseconds).sorted()
+            medianVisibleMilliseconds = visible.isEmpty ? nil : visible[visible.count / 2]
+            longestVisibleMilliseconds = visible.last
+            medianWholeMilliseconds = whole.isEmpty ? nil : whole[whole.count / 2]
+            longestWholeMilliseconds = whole.last
         }
     }
 

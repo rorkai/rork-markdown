@@ -1621,7 +1621,9 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// The core finds the caret as ``offset(closestTo:)`` does, on the line itself, so a move by
     /// lines counts every line whatever ink reaches into it. The offset's caret lies on the line,
-    /// as ``offset(_:keptOnLine:startingAt:)`` keeps it.
+    /// as ``offset(_:keptOnLine:startingAt:)`` keeps it, unless the line starts inside a
+    /// character and holds nothing after it. The offset is then the character's end, whose caret
+    /// lies at the start of the next line unless the text ends there.
     ///
     /// - Parameters:
     ///   - x: A distance in points from the left of the block.

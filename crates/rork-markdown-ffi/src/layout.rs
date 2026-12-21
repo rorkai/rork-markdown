@@ -898,9 +898,10 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 /// Finds where the grapheme clusters of a text end, in UTF-16 code units.
 ///
 /// `text` holds UTF-8 text. Its clusters are the extended grapheme clusters of UAX #29 that
-/// `rmd_display_list_create` finds in text without inline formulas, so a style run of that call
-/// ends where one of these clusters ends, at the same place counted in UTF-8 bytes. A host that
-/// moves a caret or extends a selection by cluster uses them to agree with the core. Each end is an
+/// `rmd_display_list_create` finds in text without inline formulas, so that call moves the end of a
+/// style run inside one of these clusters to where the cluster ends, counted in UTF-8 bytes. A host
+/// that ends its style runs, moves a caret or extends a selection by cluster uses them to agree
+/// with the core. Each end is an
 /// offset in UTF-16 code units from the start of the text, and they come in increasing order, so
 /// the last is the length of the text. Empty text has no clusters.
 ///
@@ -961,8 +962,10 @@ pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
 /// Lays out a paragraph and returns its display list.
 ///
 /// `text` holds the paragraph's UTF-8 text, and `runs` give each part of it a font from `state`
-/// and a text style. The runs cover the text in order without gaps, and each one ends between two
-/// grapheme clusters. `style` sets the width and how the lines stack. The display list's line
+/// and a text style. The runs cover the text in order without gaps. A run that ends inside a
+/// grapheme cluster ends where the cluster ends instead, so the cluster takes the font and the
+/// style of its first character, and a run that this leaves without text drops out, as
+/// `rmd_grapheme_cluster_ends` describes. `style` sets the width and how the lines stack. The display list's line
 /// groups hold the lines from the top, in version 1.0 of the format that `docs/DisplayList.md`
 /// specifies, and empty text gives a display list without line groups.
 ///
@@ -1001,8 +1004,8 @@ pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
 /// when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
-/// or longer. It returns the same when the runs leave a gap, end inside a grapheme cluster or name
-/// a font that the state does not hold, and when the style's direction is not one of the
+/// or longer. It returns the same when the runs leave a gap, end inside a character or name a font
+/// that the state does not hold, and when the style's direction is not one of the
 /// `RMD_WRITING_DIRECTION` values or its width is negative or not a number. It returns the same
 /// unless each indent and the location of each tab stop are finite, and unless the default tab
 /// interval, the minimum line height and the line spacing are finite and at least 0. Each tab stop

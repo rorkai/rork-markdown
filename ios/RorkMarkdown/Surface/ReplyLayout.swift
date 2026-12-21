@@ -2470,6 +2470,31 @@ package final class ReplyLayout {
         return false
     }
 
+    /// Returns whether every built-in block in an area shows units of its current revision in
+    /// the current style.
+    ///
+    /// After a new width or style, a block keeps showing its earlier units until a layout job
+    /// lays it out again. The benchmark calls this to measure how long the visible blocks take.
+    ///
+    /// - Parameter visible: The heights to check, in points from the top of the reply.
+    /// - Returns: `false` if a block in the area shows earlier units, units in an earlier style,
+    ///   or an estimated height.
+    package func hasCurrentLayout(in visible: Range<CGFloat>) -> Bool {
+        var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
+        while index < entries.count, entries[index].top < visible.upperBound {
+            let entry = entries[index]
+            if !entry.isCustom,
+                entry.laidOutRevision != entry.revision
+                    || styleReference(of: entry) !== styleReference
+                    || showsEstimate(entry, in: visible)
+            {
+                return false
+            }
+            index += 1
+        }
+        return true
+    }
+
     /// Returns whether the visible area shows units of a block that are not laid out and so have
     /// only an estimated height.
     ///
