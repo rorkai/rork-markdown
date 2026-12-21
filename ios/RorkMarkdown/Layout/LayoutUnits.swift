@@ -131,7 +131,11 @@ package struct LayoutUnits: Sendable {
     ///
     /// Indexes past the last unit stand for the end of the units.
     package func units(from first: Int, to end: Int) -> [LayoutUnit] {
-        Array(sharedUnits(from: first, to: end))
+        let slice = sharedUnits(from: first, to: end)
+        var copy: [LayoutUnit] = []
+        copy.reserveCapacity(slice.count)
+        copy.append(contentsOf: slice)
+        return copy
     }
 
     /// Returns the units from one index up to another without copying them.
@@ -168,7 +172,6 @@ package struct LayoutUnits: Sendable {
     /// Sums the text counts of the units from an index to the end, after those units changed.
     private mutating func sumCounts(from first: Int) {
         countSums.removeSubrange(min(first + 1, countSums.count)...)
-        countSums.reserveCapacity(units.count + 1)
         for unit in units[(countSums.count - 1)...] {
             var sum = countSums[countSums.count - 1]
             sum.halfEms += unit.halfEms

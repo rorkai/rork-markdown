@@ -256,7 +256,6 @@ package final class ReplyLayout {
             guard sums.count <= plan.count else {
                 return
             }
-            sums.reserveCapacity(plan.count + 1)
             for unit in (sums.count - 1)..<plan.count {
                 let height = estimator.height(of: plan, units: unit..<(unit + 1), width: width)
                 sums.append(sums[unit] + height)
@@ -690,6 +689,12 @@ package final class ReplyLayout {
         /// Counts the frames that changed the code of a block that a renderer's view shows while
         /// it streams.
         var liveRevision: UInt64 = 0
+
+        init(key: Key, version: UInt64, plan: LayoutUnits) {
+            self.key = key
+            self.version = version
+            self.plan = plan
+        }
 
         /// The block's id if it is a code block, whose units draw on the code block's card and
         /// never in strips.
