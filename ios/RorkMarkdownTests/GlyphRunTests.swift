@@ -849,23 +849,31 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
         let heights = layout.lines.indices.map {
             (top: layout.top(ofLines: $0..<$0 + 1), bottom: layout.bottom(ofLines: $0..<$0 + 1))
         }
-        for height: CGFloat in [16, 224] {
-            for start in stride(from: -height - 16, through: layout.height + 16, by: 16) {
-                let band = start..<start + height
-                let drawing = heights.indices.filter {
-                    heights[$0].bottom > band.lowerBound && heights[$0].top < band.upperBound
+        for unitTop: CGFloat in [0, 0.1, 333.3, 1_687.6] {
+            var edges = Array(
+                stride(from: unitTop - 240, through: unitTop + layout.height + 16, by: 16)
+            )
+            for line in heights {
+                edges += [unitTop + line.top, unitTop + line.bottom]
+            }
+            for edge in edges {
+                for band in [edge - 224..<edge, edge..<edge + 224, edge..<edge + 16] {
+                    let drawing = heights.indices.filter {
+                        unitTop + heights[$0].bottom > band.lowerBound
+                            && unitTop + heights[$0].top < band.upperBound
+                    }
+                    let found = layout.lineIndices(drawingIn: band, placedAt: unitTop)
+                    if let first = drawing.first, let last = drawing.last {
+                        #expect(found == first..<last + 1, "\(name) at \(unitTop) in \(band)")
+                    } else {
+                        #expect(found.isEmpty, "\(name) at \(unitTop) in \(band)")
+                    }
+                    bands += 1
                 }
-                let found = layout.lineIndices(drawingIn: band)
-                if let first = drawing.first, let last = drawing.last {
-                    #expect(found == first..<last + 1, "\(name) in \(band)")
-                } else {
-                    #expect(found.isEmpty, "\(name) in \(band)")
-                }
-                bands += 1
             }
         }
     }
-    #expect(bands > 9_000)
+    #expect(bands > 100_000)
 }
 
 @Test(
@@ -875,17 +883,19 @@ func lineDrawingHeightsMatchAWalkWhenInkCrossesLines() {
     let tops: [CGFloat] = [0, 10, -50, 30, 40, 60, 55, 200, 90]
     let bottoms: [CGFloat] = [10, 20, 30, 300, 50, 70, 65, 210, 100]
     let heights = LineDrawingHeights(tops: tops, bottoms: bottoms)
-    for start in stride(from: CGFloat(-80), through: 320, by: 4) {
-        for height: CGFloat in [1, 8, 40] {
-            let band = start..<start + height
-            let drawing = tops.indices.filter {
-                bottoms[$0] > band.lowerBound && tops[$0] < band.upperBound
-            }
-            let found = heights.lines(drawingIn: band)
-            if let first = drawing.first, let last = drawing.last {
-                #expect(found == first..<last + 1, "\(band)")
-            } else {
-                #expect(found.isEmpty, "\(band)")
+    for unitTop: CGFloat in [0, 1_687.6] {
+        for start in stride(from: unitTop - 80, through: unitTop + 320, by: 4) {
+            for height: CGFloat in [1, 8, 40] {
+                let band = start..<start + height
+                let drawing = tops.indices.filter {
+                    unitTop + bottoms[$0] > band.lowerBound && unitTop + tops[$0] < band.upperBound
+                }
+                let found = heights.lines(drawingIn: band, placedAt: unitTop)
+                if let first = drawing.first, let last = drawing.last {
+                    #expect(found == first..<last + 1, "\(unitTop) \(band)")
+                } else {
+                    #expect(found.isEmpty, "\(unitTop) \(band)")
+                }
             }
         }
     }

@@ -2041,7 +2041,8 @@ package final class MarkdownSurfaceView: UIView {
         for unit in reply.units(drawingIn: area)
         where isDrawnByStrips(unit, width: width, scale: scale) {
             let lines = unit.layout.lineIndices(
-                drawingIn: area.minY - unit.top..<area.maxY - unit.top
+                drawingIn: area.minY..<area.maxY,
+                placedAt: unit.top
             )
             if !lines.isEmpty {
                 let offset = distance(to: unit.top, fromStripAt: index, of: reply, scale: scale)

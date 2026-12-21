@@ -71,13 +71,18 @@ package protocol UnitLayout: AnyObject {
     /// of the unit.
     func bottom(ofLines range: Range<Int>) -> CGFloat
 
-    /// Returns the run of lines from the first to the last that draws into a band of heights.
+    /// Returns the run of lines from the first to the last that draws into a band of heights,
+    /// with the unit's top at a height.
     ///
-    /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone.
+    /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone. Those
+    /// heights add to `top` before they meet the band, so a line lies on the same side of each
+    /// edge as when the caller adds them itself.
     ///
-    /// - Parameter heights: Distances in points from the top of the unit.
+    /// - Parameters:
+    ///   - heights: Distances in points in the coordinates that `top` is in.
+    ///   - top: The height of the unit's top.
     /// - Returns: The run of line indices, which is empty when no line draws into the band.
-    func lineIndices(drawingIn heights: Range<CGFloat>) -> Range<Int>
+    func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
 
     /// Returns the offset of the caret position nearest to a point.
     ///

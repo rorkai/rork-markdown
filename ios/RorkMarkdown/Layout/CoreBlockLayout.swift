@@ -1407,15 +1407,19 @@ package final class CoreBlockLayout: UnitLayout {
         return bottom
     }
 
-    /// Returns the run of lines from the first to the last that draws into a band of heights.
+    /// Returns the run of lines from the first to the last that draws into a band of heights,
+    /// with the block's top at a height.
     ///
     /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone, which hold
     /// the ink of its glyphs.
     ///
-    /// - Parameter heights: Distances in points from the top of the block.
+    /// - Parameters:
+    ///   - heights: Distances in points in the coordinates that `top` is in.
+    ///   - top: The height of the block's top.
     /// - Returns: The run of line indices, which is empty when no line draws into the band.
-    package func lineIndices(drawingIn heights: Range<CGFloat>) -> Range<Int> {
-        lineDrawingHeights.lines(drawingIn: heights)
+    package func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
+    {
+        lineDrawingHeights.lines(drawingIn: heights, placedAt: top)
     }
 
     /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
