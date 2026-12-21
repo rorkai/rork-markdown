@@ -73,8 +73,9 @@ struct Scenario {
         /// it scrolls.
         case restyleLong = "restyle-long"
 
-        /// Scrolls down and back up through a finished reply that is one paragraph of about
-        /// 325,000 UTF-16 code units, at the speed of `scroll-long`.
+        /// Scrolls down from the top of a finished reply that is one paragraph of about 325,000
+        /// UTF-16 code units, at the speed of `scroll-long`. At the width of an iPhone, the
+        /// paragraph is taller than a run of the default length scrolls.
         case scrollParagraph = "scroll-paragraph"
 
         /// Shows the conversation of `scroll-transcript` a third of the way down, at rest, and
