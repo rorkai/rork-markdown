@@ -332,6 +332,16 @@ fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
 /// in `lookups`, applies those lookups for every script. Each of `lookups` is a lookup type and its
 /// only subtable.
 fn layout_table(features: &[([u8; 4], &[u16])], lookups: &[(u16, &[u8])]) -> Vec<u8> {
+    let lookups: Vec<(u16, u16, &[u8])> = lookups
+        .iter()
+        .map(|&(lookup_type, subtable)| (lookup_type, 0, subtable))
+        .collect();
+    flagged_layout_table(features, &lookups)
+}
+
+/// Returns a table as [`layout_table`] does, from `lookups` that each give a lookup type, the
+/// lookup's flags and its only subtable.
+fn flagged_layout_table(features: &[([u8; 4], &[u16])], lookups: &[(u16, u16, &[u8])]) -> Vec<u8> {
     let feature_count = u16::try_from(features.len()).unwrap_or(0);
     let feature_indices: Vec<u8> = (0..feature_count).flat_map(u16::to_be_bytes).collect();
     let mut feature_records = Vec::new();
@@ -353,11 +363,11 @@ fn layout_table(features: &[([u8; 4], &[u16])], lookups: &[(u16, &[u8])]) -> Vec
     let mut offset = 2 + 2 * count;
     let mut offsets = Vec::new();
     let mut tables = Vec::new();
-    for &(lookup_type, subtable) in lookups {
+    for &(lookup_type, flags, subtable) in lookups {
         offsets.extend(offset.to_be_bytes());
         let table = bytes(&[
             &lookup_type.to_be_bytes(),
-            &0_u16.to_be_bytes(),
+            &flags.to_be_bytes(),
             &1_u16.to_be_bytes(),
             &8_u16.to_be_bytes(),
             subtable,
@@ -415,7 +425,19 @@ fn attachment(mark: u16, base: u16, rise: i16) -> Vec<u8> {
 /// Returns a `GSUB` table whose `calt` feature replaces `first` with `replacement` when two
 /// `next` glyphs follow it.
 fn contextual(first: u16, next: u16, replacement: u16) -> Vec<u8> {
-    let chain = bytes(&[
+    lookup_list(
+        *b"calt",
+        &[
+            (6, &before_two(first, next, 1)),
+            (1, &single(first, replacement)),
+        ],
+    )
+}
+
+/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index `nested` to
+/// `first` when two `next` glyphs follow it.
+fn before_two(first: u16, next: u16, nested: u16) -> Vec<u8> {
+    bytes(&[
         &3_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
@@ -425,18 +447,29 @@ fn contextual(first: u16, next: u16, replacement: u16) -> Vec<u8> {
         &26_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
+        &nested.to_be_bytes(),
         &coverage(first),
         &coverage(next),
-    ]);
-    let single = bytes(&[
-        &2_u16.to_be_bytes(),
-        &8_u16.to_be_bytes(),
+    ])
+}
+
+/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index 1 to `glyph`
+/// when `count` copies of `before` come right before it.
+fn after_copies(glyph: u16, before: u16, count: u16) -> Vec<u8> {
+    let before_at = 16 + 2 * count;
+    bytes(&[
+        &3_u16.to_be_bytes(),
+        &count.to_be_bytes(),
+        &before_at.to_be_bytes().repeat(usize::from(count)),
         &1_u16.to_be_bytes(),
-        &replacement.to_be_bytes(),
-        &coverage(first),
-    ]);
-    lookup_list(*b"calt", &[(6, &chain), (1, &single)])
+        &(before_at + 6).to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &coverage(before),
+        &coverage(glyph),
+    ])
 }
 
 /// Returns a `GSUB` table whose `ccmp` feature replaces `glyph` with `first` and `second`.
@@ -9802,11 +9835,12 @@ impl Random {
     }
 }
 
-/// The pieces that streamed paragraphs are made of, which hold ligatures and kerning pairs that
-/// a change can split, Arabic letters that join across a zero width space, a glyph that moves
-/// the pen back so that a later break fits again, neutrals and brackets whose bidi levels the
-/// text after them decides, Thai words that break by a dictionary, marks and joiners, and
-/// spaces, hyphens and separators that change where lines end.
+/// The pieces that streamed paragraphs are made of. They hold ligatures and kerning pairs that a
+/// change can split, Arabic letters that join across a zero width space, a glyph that moves the
+/// pen back so that a later break fits again, and neutrals and brackets whose bidi levels the text
+/// after them decides. They also hold Thai words, which break only at spaces and punctuation
+/// because the analysis has no dictionary, marks and joiners, and spaces, hyphens and separators
+/// that change where lines end.
 const STREAMED_PIECES: &[&str] = &[
     "a",
     "v",
@@ -10413,6 +10447,159 @@ fn a_leading_mark_that_text_after_a_change_moves_lays_out_as_a_fresh_layout()
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Lays out each of `texts` in one run of the first of `fonts` in one layout that lays out each
+/// again, and returns an error that says where that layout first differs from a fresh layout of
+/// the same text.
+fn check_each_layout_is_fresh(
+    fonts: &[FontInstance],
+    texts: &[String],
+    style: &ParagraphStyle<'_>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut paragraph = ParagraphLayout::new();
+    for text in texts {
+        let runs = one_run(text);
+        let mut expected = Vec::new();
+        Typesetter::new().lay_out(text, &runs, &[], fonts, style, &mut expected)?;
+        paragraph.lay_out(text, &runs, &[], fonts, style)?;
+        if let Some(difference) = first_group_difference(paragraph.line_groups(), &expected) {
+            return Err(format!("{text:?} {style:?}: {difference}").into());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_that_a_lookup_reads_far_before_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = lookup_list(
+        *b"calt",
+        &[(6, &after_copies(7, 6, 68)), (1, &single(7, 3))],
+    );
+    let fonts = [streamed_font(vec![
+        (*b"GSUB", substitution),
+        (*b"GPOS", kerning(6, 18, -30)),
+    ])?];
+    let start = "x".repeat(130);
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}y")],
+        &width(1000.0),
+    )
+}
+
+#[test]
+fn a_change_after_glyphs_that_a_lookup_skips_as_marks_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let classed = flagged_layout_table(
+        &[(*b"calt", &[0])],
+        &[(6, 8, &before_two(4, 7, 1)), (1, 0, &single(4, 3))],
+    );
+    let substituted = flagged_layout_table(
+        &[(*b"calt", &[0, 1])],
+        &[
+            (1, 0, &single(6, 8)),
+            (6, 8, &before_two(4, 7, 2)),
+            (1, 0, &single(4, 3)),
+        ],
+    );
+    let start = format!("a{}y", "x".repeat(100));
+    for (substitution, mark) in [(classed, 6), (substituted, 8)] {
+        let fonts = [streamed_font(vec![
+            (*b"GSUB", substitution),
+            (*b"GPOS", kerning(mark, 18, -30)),
+            (*b"GDEF", mark_glyph(mark)),
+        ])?];
+        check_each_layout_is_fresh(
+            &fonts,
+            &[start.clone(), format!("{start}y")],
+            &width(1000.0),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_in_a_slanted_font_lays_out_as_a_fresh_layout() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [FontInstance {
+        matrix: FontMatrix {
+            c: 0.25,
+            ..FontMatrix::IDENTITY
+        },
+        ..streamed_font(vec![
+            (*b"GSUB", lookups(*b"kern", 1, &single(7, 3))),
+            (*b"GPOS", kerning(4, 5, -60)),
+        ])?
+    }];
+    let start = format!("av{}", "x".repeat(100));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}y")],
+        &width(1000.0),
+    )
+}
+
+#[test]
+fn a_change_in_text_that_shaping_reverses_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [streamed_font(vec![(*b"GSUB", final_form(13, 3))])?];
+    let start = format!("\u{628}\u{202D}\u{627}{}", "1".repeat(105));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}\u{628}")],
+        &width(1000.0),
+    )
+}
+
+#[test]
+fn layouts_can_be_shared_between_threads() {
+    fn shared<T: Send + Sync>() {}
+    shared::<Typesetter>();
+    shared::<ParagraphLayout>();
+}
+
+#[test]
+fn a_paragraph_layout_keeps_its_text_out_of_debug_output() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fonts = [streamed_font(Vec::new())?];
+    let mut paragraph = ParagraphLayout::new();
+    paragraph.lay_out("hidden", &one_run("hidden"), &[], &fonts, &width(100.0))?;
+    assert!(!format!("{paragraph:?}").contains("hidden"));
+    Ok(())
+}
+
+#[test]
+fn a_mark_that_the_font_does_not_attach_takes_the_same_offset_wherever_shaping_starts()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = TestFont::new(&[("w", 59_977), ("x", 503), ("\u{301}", 0)])
+        .outline(2, (53, 457), (0, 503))
+        .outline(3, (-307, -101), (509, 701))
+        .instance()?;
+    let text = format!("{}x\u{301}", "w".repeat(1000));
+    for step in 0..3000_u16 {
+        let instance = FontInstance {
+            point_size: f32::from(step).mul_add(0.000_37, 10.0),
+            ..font.clone()
+        };
+        let mut shaped = [Vec::new(), Vec::new()];
+        for (start, glyphs) in [0, 940].into_iter().zip(&mut shaped) {
+            let properties = SegmentProperties {
+                direction: WritingDirection::LeftToRight,
+                script: *b"Latn",
+                language: None,
+                font_run_start: start,
+                style_run_start: start,
+                font_run_follows_mark: false,
+                text_starts_line: true,
+            };
+            shape(&instance, &text, start..text.len(), &properties, glyphs)?;
+            glyphs.drain(..glyphs.len() - 2);
+        }
+        assert_eq!(shaped[0], shaped[1], "{} points", instance.point_size);
     }
     Ok(())
 }

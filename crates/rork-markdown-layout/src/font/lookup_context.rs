@@ -1,15 +1,28 @@
-//! Finds how far back a change in the text can change the glyphs that the lookups of a font's
-//! `GSUB` and `GPOS` tables give, as [`Font::backward_reach`](super::Font::backward_reach)
-//! describes.
+//! Finds how far the lookups of a font's `GSUB` and `GPOS` tables read around a change in the
+//! text, as [`Font::lookup_reach`](super::Font::lookup_reach) describes.
 
+use read_fonts::tables::gdef::ClassDef;
 use read_fonts::tables::gpos::{Gpos, PositionLookup, PositionSubtables};
-use read_fonts::tables::gsub::{Gsub, LigatureSubst, SubstitutionLookup, SubstitutionSubtables};
+use read_fonts::tables::gsub::{
+    AlternateSubst, Gsub, LigatureSubst, MultipleSubst, SingleSubst, SubstitutionLookup,
+    SubstitutionSubtables,
+};
 use read_fonts::tables::layout::{
     ChainedSequenceContext, FeatureList, LayoutOffsetArray, LookupFlag, SequenceContext,
     SequenceLookupRecord,
 };
-use read_fonts::types::{MajorMinor, Tag};
+use read_fonts::types::{GlyphId, MajorMinor, Tag};
 use read_fonts::{FontRead, ReadError};
+
+/// How far shaping reads around a change in the text in a font, as
+/// [`Font::lookup_reach`](super::Font::lookup_reach) finds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LookupReach {
+    /// How many glyphs before a changed glyph can change with it.
+    pub(crate) backward: u16,
+    /// The most glyphs that a lookup reads before the glyph where it applies.
+    pub(crate) backtrack: u16,
+}
 
 /// The glyphs that a lookup reads before the glyph that it applies at, and from that glyph on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,24 +48,39 @@ impl Reach {
     }
 }
 
-/// Returns how many glyphs before a changed glyph the lookups of `gsub` and `gpos` can change,
-/// which is the sum over their lookups of the glyphs that each reads after the glyph where it
-/// applies, counted once for each feature tag that holds the lookup. Returns `None` when a lookup
-/// can carry a change back by any number of glyphs, when a table has feature variations or a
-/// version after 1.1, and when a table cannot be read.
-pub(super) fn backward_reach(
+/// Returns how far the lookups of `gsub` and `gpos` read around a change, as [`LookupReach`]
+/// holds it. The backward reach is the sum over the lookups of the glyphs that each reads after
+/// the glyph where it applies, counted once for each feature tag that holds the lookup. Returns
+/// `None` when a lookup can carry a change back by any number of glyphs, when a substitution can
+/// give a glyph that `classes` does not class as a mark only glyphs that it does, when a table has
+/// feature variations or a version after 1.1, and when a table cannot be read.
+pub(super) fn lookup_reach(
     gsub: Option<Result<Gsub<'_>, ReadError>>,
     gpos: Option<Result<Gpos<'_>, ReadError>>,
-) -> Option<u16> {
-    let mut sum: u16 = 0;
+    classes: Option<&ClassDef<'_>>,
+) -> Option<LookupReach> {
+    let mut reach = LookupReach {
+        backward: 0,
+        backtrack: 0,
+    };
+    let mut add = |found: LookupReach| -> Option<()> {
+        reach.backward = reach.backward.checked_add(found.backward)?;
+        reach.backtrack = reach.backtrack.max(found.backtrack);
+        Some(())
+    };
     if let Some(gsub) = gsub {
         let gsub = gsub.ok()?;
         if gsub.version() > MajorMinor::VERSION_1_1 || gsub.feature_variations().is_some() {
             return None;
         }
         let lookups = gsub.lookup_list().ok()?.lookups();
+        if let Some(classes) = classes
+            && makes_marks(&lookups, classes)?
+        {
+            return None;
+        }
         let applied = applications(&gsub.feature_list().ok()?, lookups.len())?;
-        sum = sum.checked_add(Lookups::new(lookups).backward_reach(&applied)?)?;
+        add(Lookups::new(lookups).lookup_reach(&applied)?)?;
     }
     if let Some(gpos) = gpos {
         let gpos = gpos.ok()?;
@@ -61,9 +89,164 @@ pub(super) fn backward_reach(
         }
         let lookups = gpos.lookup_list().ok()?.lookups();
         let applied = applications(&gpos.feature_list().ok()?, lookups.len())?;
-        sum = sum.checked_add(Lookups::new(lookups).backward_reach(&applied)?)?;
+        add(Lookups::new(lookups).lookup_reach(&applied)?)?;
     }
-    Some(sum)
+    Some(reach)
+}
+
+/// Returns whether a substitution of `lookups` can replace a glyph that `classes` does not class
+/// as a mark with glyphs that it all classes as marks, which a lookup that skips marks then passes
+/// over, or `None` when a subtable has a format that this does not read. A contextual
+/// substitution changes glyphs only through the lookups that it applies, which are among
+/// `lookups`.
+fn makes_marks<'a>(
+    lookups: &LayoutOffsetArray<'a, SubstitutionLookup<'a>>,
+    classes: &ClassDef<'_>,
+) -> Option<bool> {
+    let mark = |glyph: GlyphId| classes.get(glyph) == 3;
+    for lookup in lookups.iter() {
+        let found = match lookup.ok()?.subtables().ok()? {
+            SubstitutionSubtables::Single(subtables) => any(subtables.iter(), |subtable| {
+                single_makes_marks(&subtable, mark)
+            }),
+            SubstitutionSubtables::Multiple(subtables) => any(subtables.iter(), |subtable| {
+                multiple_makes_marks(&subtable, mark)
+            }),
+            SubstitutionSubtables::Alternate(subtables) => any(subtables.iter(), |subtable| {
+                alternate_makes_marks(&subtable, mark)
+            }),
+            SubstitutionSubtables::Ligature(subtables) => any(subtables.iter(), |subtable| {
+                ligature_makes_marks(&subtable, mark)
+            }),
+            SubstitutionSubtables::Contextual(_)
+            | SubstitutionSubtables::ChainContextual(_)
+            | SubstitutionSubtables::EmptyExtension => Some(false),
+            SubstitutionSubtables::Reverse(_) => None,
+        };
+        if found? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Returns whether `test` holds for an item of `items`, or `None` when an item before the first
+/// that it holds for cannot be read or `test` gives `None` for it.
+fn any<T>(
+    items: impl Iterator<Item = Result<T, ReadError>>,
+    mut test: impl FnMut(T) -> Option<bool>,
+) -> Option<bool> {
+    for item in items {
+        if test(item.ok()?)? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Returns whether `subtable` replaces a glyph that `mark` does not accept with one that it
+/// accepts, or `None` when it has a format that this does not read.
+fn single_makes_marks(subtable: &SingleSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
+    match subtable {
+        SingleSubst::Format1(subtable) => {
+            let delta = i64::from(subtable.delta_glyph_id());
+            Some(subtable.coverage().ok()?.iter().any(|glyph| {
+                let moved = (i64::from(glyph.to_u32()) + delta) & 0xFFFF;
+                !mark(glyph) && u32::try_from(moved).is_ok_and(|moved| mark(GlyphId::new(moved)))
+            }))
+        }
+        SingleSubst::Format2(subtable) => Some(
+            subtable
+                .coverage()
+                .ok()?
+                .iter()
+                .zip(subtable.substitute_glyph_ids())
+                .any(|(glyph, replacement)| !mark(glyph) && mark(replacement.get().into())),
+        ),
+        _ => None,
+    }
+}
+
+/// Returns whether `subtable` replaces a glyph that `mark` does not accept with glyphs that it
+/// all accepts, or `None` when it has a format that this does not read.
+fn multiple_makes_marks(
+    subtable: &MultipleSubst<'_>,
+    mark: impl Fn(GlyphId) -> bool,
+) -> Option<bool> {
+    let MultipleSubst::Format1(subtable) = subtable else {
+        return None;
+    };
+    let glyphs = subtable.coverage().ok()?.iter();
+    any(
+        glyphs
+            .zip(subtable.sequences().iter())
+            .map(|(glyph, sequence)| Ok((glyph, sequence?))),
+        |(glyph, sequence)| {
+            let replacements = sequence.substitute_glyph_ids();
+            Some(
+                !mark(glyph)
+                    && !replacements.is_empty()
+                    && replacements
+                        .iter()
+                        .all(|replacement| mark(replacement.get().into())),
+            )
+        },
+    )
+}
+
+/// Returns whether `subtable` gives a glyph that `mark` does not accept an alternate that it
+/// accepts, or `None` when it has a format that this does not read.
+fn alternate_makes_marks(
+    subtable: &AlternateSubst<'_>,
+    mark: impl Fn(GlyphId) -> bool,
+) -> Option<bool> {
+    let AlternateSubst::Format1(subtable) = subtable else {
+        return None;
+    };
+    let glyphs = subtable.coverage().ok()?.iter();
+    any(
+        glyphs
+            .zip(subtable.alternate_sets().iter())
+            .map(|(glyph, set)| Ok((glyph, set?))),
+        |(glyph, set)| {
+            Some(
+                !mark(glyph)
+                    && set
+                        .alternate_glyph_ids()
+                        .iter()
+                        .any(|alternate| mark(alternate.get().into())),
+            )
+        },
+    )
+}
+
+/// Returns whether `subtable` joins glyphs, one of which `mark` does not accept, into a ligature
+/// that it accepts, or `None` when it has a format that this does not read.
+fn ligature_makes_marks(
+    subtable: &LigatureSubst<'_>,
+    mark: impl Fn(GlyphId) -> bool,
+) -> Option<bool> {
+    let LigatureSubst::Format1(subtable) = subtable else {
+        return None;
+    };
+    let glyphs = subtable.coverage().ok()?.iter();
+    any(
+        glyphs
+            .zip(subtable.ligature_sets().iter())
+            .map(|(glyph, set)| Ok((glyph, set?))),
+        |(first, set)| {
+            any(set.ligatures().iter(), |ligature| {
+                Some(
+                    mark(ligature.ligature_glyph().into())
+                        && (!mark(first)
+                            || ligature
+                                .component_glyph_ids()
+                                .iter()
+                                .any(|component| !mark(component.get().into()))),
+                )
+            })
+        },
+    )
 }
 
 /// Returns for each of `count` lookups how many features with different tags hold it, which bounds
@@ -121,15 +304,26 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
     }
 
     /// Returns the sum over the lookups of the glyphs that each reads after the glyph where it
-    /// applies, counted as often as `applied` gives for it, or `None` when a lookup has no bound.
-    fn backward_reach(&mut self, applied: &[u16]) -> Option<u16> {
-        (0..self.found.len()).try_fold(0_u16, |sum, slot| {
+    /// applies, counted as often as `applied` gives for it, with the most glyphs that a lookup that
+    /// `applied` counts reads before that glyph, or `None` when a lookup has no bound.
+    fn lookup_reach(&mut self, applied: &[u16]) -> Option<LookupReach> {
+        let start = LookupReach {
+            backward: 0,
+            backtrack: 0,
+        };
+        (0..self.found.len()).try_fold(start, |found, slot| {
             let reach = self.reach(u16::try_from(slot).ok()?)?;
-            let back = reach
-                .from
-                .saturating_sub(1)
-                .checked_mul(*applied.get(slot)?)?;
-            sum.checked_add(back)
+            let times = *applied.get(slot)?;
+            Some(LookupReach {
+                backward: found
+                    .backward
+                    .checked_add(reach.from.saturating_sub(1).checked_mul(times)?)?,
+                backtrack: if times > 0 {
+                    found.backtrack.max(reach.before)
+                } else {
+                    found.backtrack
+                },
+            })
         })
     }
 

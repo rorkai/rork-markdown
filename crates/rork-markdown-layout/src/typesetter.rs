@@ -324,6 +324,7 @@ use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use icu_properties::props::{
     BidiClass, DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup,
@@ -722,7 +723,7 @@ pub struct Typesetter {
     pub(crate) table_metrics: bool,
     /// The furthest offset that laying out the current line has read, which [`Self::read`]
     /// records.
-    reach: Cell<u32>,
+    reach: AtomicU32,
     /// Whether [`Self::write_lines`] records the state that each line starts from in
     /// [`Self::line_states`], as a [`ParagraphLayout`] needs it.
     records_lines: bool,
@@ -1175,7 +1176,7 @@ impl Typesetter {
                 let state = self.line_state(start, (top, bottom, last_top, last_line), writer);
                 self.line_states.push(state);
             }
-            self.reach.set(start);
+            self.reach.store(start, Ordering::Relaxed);
             let width = self.frame(text, start).width;
             let (end, hyphenated) = self.line_end(text, fonts, width, start, length)?;
             let metrics = metrics_range(text, start..end);
@@ -1192,7 +1193,7 @@ impl Typesetter {
             bottom = line_bottom;
             top = line_bottom + spacing;
             if self.records_lines {
-                let read_to = self.read_end(text, self.reach.get().max(end));
+                let read_to = self.read_end(text, self.reach.load(Ordering::Relaxed).max(end));
                 if let Some(state) = self.line_states.last_mut() {
                     state.read_to = read_to;
                 }
@@ -1221,7 +1222,7 @@ impl Typesetter {
 
     /// Records that laying out the current line read the text and its layout at `offset`.
     fn read(&self, offset: u32) {
-        self.reach.set(self.reach.get().max(offset));
+        self.reach.fetch_max(offset, Ordering::Relaxed);
     }
 
     /// Returns the furthest offset whose text or layout a line could depend on when laying it out
@@ -2143,7 +2144,7 @@ impl Typesetter {
         let earlier = candidate.end;
         let rest_end = line_break_start(text, &(end..self.next_mandatory));
         let holds_one_short_word = self.holds_one_short_word(text, end, rest_end);
-        if self.reach.get() >= rest_end {
+        if self.reach.load(Ordering::Relaxed) >= rest_end {
             self.read(self.next_mandatory);
         }
         if !holds_one_short_word {

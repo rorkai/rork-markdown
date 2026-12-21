@@ -1,7 +1,9 @@
-use std::mem;
+use std::{fmt, mem};
 
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup};
 use icu_properties::{CodePointMapData, CodePointSetData};
+use read_fonts::tables::gdef::ClassDef;
+use read_fonts::types::GlyphId;
 use rork_markdown_math::Mode;
 
 use super::{
@@ -12,7 +14,8 @@ use super::{
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
 use crate::fallback::{Fallback, FallbackCache, FallbackProvider, FixedFonts};
-use crate::shape::FontInstance;
+use crate::font::Font;
+use crate::shape::{self, FontInstance};
 
 /// The layout of a paragraph that changes, such as one that streams in, which lays out each new
 /// version of the paragraph again from the first line that the change can move and keeps the
@@ -21,13 +24,13 @@ use crate::shape::FontInstance;
 /// Each call gives the same display list that [`Typesetter::lay_out`] or
 /// [`Typesetter::lay_out_with_fallback`] gives for the same input. The layout keeps the previous
 /// version's text, style runs, analysis, items and shaped glyphs, and for each line the state that
-/// the line search and the line groups had where the line started, the furthest offset that
-/// laying out the line read and the shaped cluster boundary at or before its start. A call
-/// analyzes the whole new text and finds the first offset where its text, style runs, analysis,
-/// fallback fonts or items differ from the previous version. It shapes the item that reads that
-/// offset again, from a window before the offset when the lookups of the item's font allow that,
-/// and otherwise whole with the items after it. It then keeps every line that read only text
-/// whose glyphs it kept, and lays out the rest.
+/// the line search and the line groups had where the line started, the furthest offset that laying
+/// out the line read and the shaped cluster boundary at or before its start. A call analyzes the
+/// whole new text and finds the first offset where its text, style runs, analysis, fallback fonts
+/// or items differ from the previous version. It shapes the item that reads that offset again, from
+/// a window before the offset when the lookups and the matrix of the item's font and the item's
+/// direction allow that, and otherwise whole with the items after it. It then keeps every line that
+/// read only text whose glyphs it kept, and lays out the rest.
 ///
 /// A call lays out the whole paragraph again when the paragraph's style changes, when its old or
 /// new text holds a tab or an inline formula, and when fallback had to give a grapheme cluster its
@@ -37,11 +40,18 @@ use crate::shape::FontInstance;
 /// The layout keeps about 2.2 MB for a paragraph of 65 KB of Latin text in 1,462 lines, 1.6 MB of
 /// it in glyphs, besides 0.9 MB for its line groups, so a platform drops it once the paragraph
 /// stops changing and keeps only the display list.
-#[derive(Debug)]
 pub struct ParagraphLayout {
     typesetter: Typesetter,
     line_groups: Vec<LineGroupContents>,
     previous: Option<Previous>,
+}
+
+impl fmt::Debug for ParagraphLayout {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ParagraphLayout")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ParagraphLayout {
@@ -198,7 +208,7 @@ impl ParagraphLayout {
 
 /// What a [`ParagraphLayout`] keeps of the previous version of its paragraph, besides what its
 /// typesetter keeps, and the buffers that a new layout fills.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Previous {
     /// The previous version's text.
     text: String,
@@ -217,7 +227,7 @@ pub(super) struct Previous {
 }
 
 /// A copy of a [`ParagraphStyle`] that owns its tab stops and language.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct KeptStyle {
     width: f64,
     direction: Option<WritingDirection>,
@@ -431,22 +441,29 @@ impl Typesetter {
     /// reads that text.
     ///
     /// The item keeps its old glyphs before a stitch point and takes the rest from shaping the text
-    /// from an earlier window start, as [`Self::window`] finds the two, when its font's
-    /// [`Font::backward_reach`] is at most [`MAX_BACKWARD_REACH`] and the new glyphs from a little
-    /// after the window start up to the stitch point are the old ones. The stitch point first lies
-    /// that reach and two clusters before the change, and the window start [`WINDOW`] clusters
-    /// before it. The lookups of the font carry a change back by no more than that reach, so a
-    /// change can move no glyph before the stitch point, and shaping from the window start gives
-    /// the glyphs that shaping the whole item gives from the stitch point on. When the new glyphs
-    /// before the stitch point still differ from the old ones, a stitch point [`WINDOW`] clusters
-    /// before the change is tried once, with a window start [`WIDE_WINDOW`] clusters before it, and
-    /// after that the items shape again whole.
+    /// from an earlier window start, as [`Self::window`] finds the two, when the new glyphs from a
+    /// little after the window start up to the stitch point are the old ones. It does so only when
+    /// [`Font::lookup_reach`] gives its font a backward reach of at most [`MAX_BACKWARD_REACH`] and
+    /// a backtrack of at most [`MAX_BACKTRACK`]. The stitch point first lies that reach and two
+    /// clusters before the change, and the window start [`WINDOW`] clusters before it. The lookups
+    /// of the font carry a change back by no more than that reach, so a change can move no glyph
+    /// before the stitch point, and shaping from the window start reads everything that a lookup
+    /// that the change can make apply reads, so it gives the glyphs that shaping the whole item
+    /// gives from the stitch point on. When the new glyphs before the stitch point still differ
+    /// from the old ones, a stitch point [`WINDOW`] clusters before the change is tried once, with
+    /// a window start [`WIDE_WINDOW`] clusters before it, and after that the items shape again
+    /// whole.
+    ///
+    /// Shaping part of an item gives the glyphs of shaping all of it only when no choice that
+    /// shaping makes for the whole range changes them. So the item shapes again whole when its
+    /// font's matrix slants it, because a slanted font takes positions from shaping without
+    /// kerning only when that gives the same glyphs over the whole range, and when HarfRust shapes
+    /// it against its direction, as [`shape::keeps_direction`] tells.
     ///
     /// HarfRust's `unsafe_to_concat` flag cannot tell where to shape again, because a `GPOS` pair
     /// lookup sets it on each pair of glyphs that it reads, kerned or not, so SF Pro has it on
     /// every glyph (harfrust 0.16.2, iOS 27.2 simulator, 2026-12-21).
     ///
-    /// [`Font::backward_reach`]: crate::font::Font::backward_reach
     fn reshape(
         &mut self,
         text: &str,
@@ -474,19 +491,24 @@ impl Typesetter {
             item.glyphs = old.glyphs.clone();
         }
         let item = &self.items[first];
-        let reach = fonts[usize::from(item.font)]
-            .font
-            .backward_reach()
-            .filter(|&reach| reach <= MAX_BACKWARD_REACH && item.formula.is_none());
+        let instance = &fonts[usize::from(item.font)];
+        let reach = instance.font.lookup_reach().filter(|reach| {
+            reach.backward <= MAX_BACKWARD_REACH
+                && usize::from(reach.backtrack) <= MAX_BACKTRACK
+                && item.formula.is_none()
+                && instance.matrix.c == 0.0
+                && shape::keeps_direction(&instance.font, item.script, item.properties().direction)
+        });
         let old = old_items
             .get(first)
             .filter(|old| old.range.start == item.range.start);
         if let (Some(reach), Some(old)) = (reach, old) {
             let ends = (item.range.start, changed.min(old.range.end));
             let mut shaped = Vec::new();
-            let reach = usize::from(reach);
+            let reach = usize::from(reach.backward);
             for clusters in [(reach + 2, WINDOW), (WINDOW, WIDE_WINDOW)] {
-                let Some(window) = self.window(text, ends, reach, clusters) else {
+                let Some(window) = self.window((text, &instance.font), ends, reach, clusters)
+                else {
                     break;
                 };
                 if self.stitch(text, fonts, length, (first, old), window, &mut shaped)? {
@@ -505,21 +527,22 @@ impl Typesetter {
     /// before that where shaping the text on each side on its own gives the whole text's glyphs.
     /// Returns `None` when the window reaches the item's start.
     ///
-    /// The counted clusters are those that hold a character that is neither a mark nor
-    /// default-ignorable, because a lookup can pass over the glyphs of the others, and each counted
-    /// cluster holds at least one glyph that no lookup of the font passes over, since none that
-    /// reads more than one glyph skips base glyphs or ligatures. The glyphs are compared from the
-    /// point that lies `reach` counted clusters and two more after the window start, because
-    /// shaping also takes the positions of a pair of glyphs that Core Text kerns from shaping again
-    /// from the cluster before the pair, as [`shape::shape`](crate::shape::shape) describes.
+    /// The counted clusters are those that [`lookups_can_pass`] does not accept, so each holds at
+    /// least one glyph that no lookup of the font passes over, since none that reads more than one
+    /// glyph skips base glyphs or ligatures, and no substitution turns such a glyph into marks. The
+    /// glyphs are compared from the point that lies `reach` counted clusters and two more after the
+    /// window start, because shaping also takes the positions of a pair of glyphs that Core Text
+    /// kerns from shaping again from the cluster before the pair, as
+    /// [`shape::shape`](crate::shape::shape) describes.
     fn window(
         &self,
-        text: &str,
+        (text, font): (&str, &Font),
         (start, end): (u32, u32),
         reach: usize,
         (behind, clusters): (usize, usize),
     ) -> Option<Window> {
         let ahead = reach + 2;
+        let classes = font.glyph_classes();
         let last = self
             .boundaries
             .partition_point(|boundary| boundary.offset < end);
@@ -538,7 +561,12 @@ impl Typesetter {
                 .boundaries
                 .get(index + 1)
                 .map_or(end, |next| next.offset);
-            if next <= end && !lookups_can_pass(&text[bytes(&(boundary.offset..next))]) {
+            if next <= end
+                && !lookups_can_pass(
+                    (font, classes.as_ref()),
+                    &text[bytes(&(boundary.offset..next))],
+                )
+            {
                 counted += 1;
             }
             let Some(stitch) = stitch else {
@@ -786,10 +814,17 @@ const WINDOW: usize = 64;
 /// first one differ from the old ones.
 const WIDE_WINDOW: usize = 4 * WINDOW;
 
-/// The widest [`Font::backward_reach`](crate::font::Font::backward_reach) of a font whose items
+/// The widest backward reach that [`Font::lookup_reach`] gives a font whose items
 /// [`Typesetter::reshape`] shapes again from a window, which leaves 30 of the [`WINDOW`] clusters
 /// of the first window to compare.
 const MAX_BACKWARD_REACH: u16 = 32;
+
+/// The widest backtrack that [`Font::lookup_reach`] gives a font whose items
+/// [`Typesetter::reshape`] shapes again from a window. A change makes a lookup apply or stop
+/// applying only at glyphs up to the backward reach before it, and the window starts at least
+/// that reach and [`WINDOW`] clusters before the change, so shaping from there reads every glyph
+/// that such a lookup reads.
+const MAX_BACKTRACK: usize = WINDOW;
 
 /// Where [`Typesetter::reshape`] shapes the text of an item again from, where it compares the
 /// new glyphs with the old ones from, and its stitch point, before which the item keeps its old
@@ -810,16 +845,22 @@ fn mark_read_end(text: &str, (_, last): (u32, u32)) -> u32 {
         .map_or(0, |character| offset_of(character.len_utf8()))
 }
 
-/// Whether a lookup can pass over every glyph of the cluster that holds `text`, which holds when
-/// each of its characters is a mark or default-ignorable. HarfRust passes over the glyphs of
-/// marks for a lookup that skips them, and over default-ignorable glyphs that a lookup does not
-/// match.
-fn lookups_can_pass(text: &str) -> bool {
+/// Whether a lookup of `font`, whose `GDEF` table gives the glyph classes `classes`, can pass
+/// over every glyph of the cluster that holds `text`. That holds unless one of its characters is
+/// neither a mark nor default-ignorable and, when the font classes its glyphs, the font gives it
+/// a glyph that is not in the class of marks. HarfRust passes over the glyphs in that class for a
+/// lookup that skips marks, or over the glyphs of marks when the font classes no glyphs, and over
+/// default-ignorable glyphs that a lookup does not match.
+fn lookups_can_pass((font, classes): (&Font, Option<&ClassDef<'_>>), text: &str) -> bool {
     let categories = CodePointMapData::<GeneralCategory>::new();
     let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
-    text.chars().all(|character| {
-        GeneralCategoryGroup::Mark.contains(categories.get(character))
-            || ignorable.contains(character)
+    !text.chars().any(|character| {
+        !GeneralCategoryGroup::Mark.contains(categories.get(character))
+            && !ignorable.contains(character)
+            && classes.is_none_or(|classes| {
+                font.glyph(character)
+                    .is_some_and(|glyph| classes.get(GlyphId::new(u32::from(glyph))) != 3)
+            })
     })
 }
 
