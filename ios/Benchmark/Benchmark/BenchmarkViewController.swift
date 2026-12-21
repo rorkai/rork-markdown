@@ -337,6 +337,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         theme = Self.theme(for: traitCollection)
         layoutMilliseconds = nil
         narrowing = 0
+        relayouts = []
         if scenario.kind.measuresCore {
             messages = []
             collectionView.reloadData()
@@ -386,7 +387,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         measuresReadingPlace = scenario.kind == .scrollUpTranscript
         keepsReadingPlace =
             (measuresReadingPlace && scenario.keepsReadingPlace) || scenario.kind == .resizeLong
-        relayouts = []
         readingPlace = nil
         reference = nil
         scrolledSinceReference = 0
@@ -865,9 +865,18 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// Switches the text size of `restyle-long` or the width of `resize-long`, and measures how
     /// long the reply takes to show the change and to lay out again.
+    ///
+    /// A switch that leaves nothing to lay out, such as one to the size that the reply already
+    /// has, adds no sample.
     private func relayout(_ kind: Scenario.Kind, step: Int) {
         let start = CACurrentMediaTime()
         restyle(kind, step: step)
+        guard
+            messages.contains(where: { $0.existingDocument?.reply.layout.isHeightEstimated == true }
+            )
+        else {
+            return
+        }
         relayouts.append(Relayout(start: start))
         let index = relayouts.count - 1
         let run = current
@@ -1294,6 +1303,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             collectionView.isHidden = false
         }
         let scenario = scenarios[current]
+        let relayoutTimes = relayouts.isEmpty ? nil : RelayoutTimes(relayouts)
         let selectedLength = scenario.selectsLastMessage ? heldSelectionLength() : nil
         let streamed = messages.last
         let highlighter = highlighter
@@ -1325,7 +1335,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 rows: rows,
                 highlighter: highlighter?.calls,
                 jumps: measuresReadingPlace ? jumps : nil,
-                relayouts: relayouts.isEmpty ? nil : RelayoutTimes(relayouts),
+                relayouts: relayoutTimes,
                 colorLag: lags.isEmpty
                     ? nil
                     : ColorLag(
