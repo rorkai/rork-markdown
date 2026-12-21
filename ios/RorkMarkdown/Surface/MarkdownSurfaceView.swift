@@ -49,10 +49,12 @@ import UIKit.UIGestureRecognizerSubclass
 ///
 /// After the reply or the appearance changes, a view that shows strips keeps showing the layout
 /// before the change, at that layout's height and in its colors, until the strips of the new
-/// layout near the visible area are ready. It then shows the new layout in one layout pass, with
-/// its height, strips, tiles, code cards, backgrounds and selection. The wait ends early after
-/// ``stripWaitLimit``, and when a scroll shows a part of the view that its layers did not draw.
-/// Tiles then draw the visible units whose strips are not ready.
+/// layout near the visible area are ready. A view whose tiles draw the text until its strips are
+/// ready, as after a new width, keeps showing those tiles the same way. It then shows the new
+/// layout in one layout pass, with its height, strips, tiles, code cards, backgrounds and
+/// selection. The wait ends early after ``stripWaitLimit``, and when a scroll shows a part of the
+/// view that its layers did not draw. Tiles then draw the visible units whose strips are not
+/// ready.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The reply that the view draws.
@@ -159,6 +161,17 @@ package final class MarkdownSurfaceView: UIView {
     /// is not ready.
     private var drawsWithStrips = false
 
+    /// Whether the view shows a change of its reply only together with the strips of the change.
+    ///
+    /// That holds while strips draw the text, and also while tiles draw it until the strips of
+    /// the view's width and appearance are ready, as after a new width. A change in that time
+    /// then waits for its own strips, and the tiles do not draw it first. It holds only if the
+    /// last layout pass found text near the visible area that strips draw, so a view that shows
+    /// only code cards or other blocks that strips never draw shows each change at once.
+    private var showsChangesWithStrips: Bool {
+        stripGeometry != nil && !wantedStripSignatures.isEmpty
+    }
+
     /// The heights around the visible area in which every strip was ready and every unit laid out
     /// in the last layout pass that drew with strips.
     ///
@@ -185,8 +198,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view reported the height or the scroll of the reply's latest layout outside a
     /// layout pass, so that the next pass shows that layout.
     ///
-    /// That happens when a wait for strips ends, and when ``onAnchorShift`` receives the distance
-    /// of a change that needs no wait, because the host scrolls by that distance at once. Until
+    /// That happens when a wait for strips ends, and when a change that needs no wait gives the
+    /// reply a height that the shown layout does not have, or a distance that ``onAnchorShift``
+    /// receives, because the host takes that height or scrolls by that distance at once. Until
     /// that pass, a change of the reply or of the colors starts no wait. The height and the
     /// scroll that the view reported then stay, and the reader sees an earlier layout no longer
     /// than ``stripWaitLimit`` after the change that started a wait.
@@ -265,9 +279,17 @@ package final class MarkdownSurfaceView: UIView {
         stripLayers.filter { !$0.value.isHidden }.mapValues(\.frame)
     }
 
-    /// When a layout pass last found the visible area's top in a new place, that place, and the
-    /// speed that the pass measured.
-    private var lastScroll: (time: CFTimeInterval, top: CGFloat, velocity: CGFloat)?
+    /// What the layout passes measured of the scroll, or `nil` before the first pass.
+    ///
+    /// `time` is when a pass last found the visible area's top or the reply's
+    /// ``ReplyLayout/stripOrigin`` in a new place, and `top` and `origin` are where that pass
+    /// found them. `moved` is when a pass last found the top in a new place while the origin
+    /// stayed. `velocity` is the speed that the passes measured.
+    private var lastScroll:
+        (
+            time: CFTimeInterval, moved: CFTimeInterval, top: CGFloat, origin: CGFloat,
+            velocity: CGFloat
+        )?
 
     /// The clock in seconds that the view measures the scroll's speed with.
     ///
@@ -640,11 +662,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the link that the reader sees at a point of the view.
     ///
-    /// While the strips show an earlier layout than the reply's latest one, a link of the latest
+    /// While the layers show an earlier layout than the reply's latest one, a link of the latest
     /// layout counts only if a shown strip draws the link's unit where the latest layout places
-    /// it. That holds from the change until the layout pass that shows the latest layout, also
-    /// after the wait for its strips ended, so that a tap never opens a link that has not
-    /// appeared yet.
+    /// it. If tiles draw the text, no link counts then. That holds from the change until the
+    /// layout pass that shows the latest layout, also after the wait for its strips ended, so
+    /// that a tap never opens a link that has not appeared yet.
     ///
     /// - Parameter point: The point in the view's coordinates.
     /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
@@ -652,7 +674,8 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply else {
             return nil
         }
-        guard drawsWithStrips, let presentation, presentation.revision != reply.revision else {
+        guard stripGeometry != nil, let presentation, presentation.revision != reply.revision
+        else {
             return reply.link(at: point)
         }
         let pixel = 1 / max(1, traitCollection.displayScale)
@@ -726,11 +749,12 @@ package final class MarkdownSurfaceView: UIView {
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
-    /// the scroll that it waits for, and the anchor moves to the top of that part. If the view
-    /// draws with strips and has not chosen yet to show the latest layout, the reply reports the
-    /// height of the shown layout meanwhile, so that a host resizes only once the view has chosen
-    /// to show the new layout or to wait for its strips. A view that draws only tiles never
-    /// waits, so its reply reports each new height at once.
+    /// the scroll that it waits for, and the anchor moves to the top of that part. If
+    /// ``showsChangesWithStrips`` is on and the view has not chosen yet to show the latest
+    /// layout, the reply reports the height of the shown layout meanwhile, so that a host resizes
+    /// only once the view has chosen to show the new layout or to wait for its strips. A view
+    /// whose text never draws in strips never waits, so its reply reports each new height at
+    /// once.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -740,7 +764,9 @@ package final class MarkdownSurfaceView: UIView {
         guard reply.needsLayout(in: heights) else {
             return
         }
-        if drawsWithStrips, !showsLatestLayoutInNextPass, let presentation {
+        if showsChangesWithStrips, !showsLatestLayoutInNextPass, let presentation,
+            showsDrawnArea(of: presentation)
+        {
             reply.holdHeight(presentation.height, for: self)
         }
         reply.anchor = shown.minY + readerPlaceBelowTop(of: reply)
@@ -770,11 +796,12 @@ package final class MarkdownSurfaceView: UIView {
     /// Starts, keeps or ends the wait for the strips of the reply's latest layout.
     ///
     /// A view that draws with strips waits after its reply changes or its colors change, until
-    /// the strips of the new layout near the visible area are ready. It shows the layout before
-    /// the change meanwhile, at that layout's height, with its selection and its colors. It stops
-    /// waiting after ``stripWaitLimit``, and when a scroll shows a part of the view that its
-    /// layers did not draw. A view that draws only tiles, or whose width or scale changed, never
-    /// waits.
+    /// the strips of the new layout near the visible area are ready. So does a view whose tiles
+    /// draw the text until its strips are ready. It shows the layout before the change
+    /// meanwhile, at that layout's height, with its selection and its colors. It stops waiting
+    /// after ``stripWaitLimit``, and when a scroll shows a part of the view that its layers did
+    /// not draw. A view whose text never draws in strips, or whose width or scale changed since
+    /// it drew, never waits.
     private func updateStripWait() {
         guard stripWaitStart != nil || hasUndecidedChange else {
             return
@@ -799,7 +826,7 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The method asks the cache for the strips that are not ready.
     private func reasonToShowLatestLayout() -> StripWaitEnd? {
-        guard let reply, let presentation, window != nil, drawsWithStrips,
+        guard let reply, let presentation, window != nil, showsChangesWithStrips,
             !isTrackingTextInteraction, !reply.waitsForFirstScreen,
             presentation.width == bounds.width,
             reply.width == bounds.width,
@@ -902,8 +929,10 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The strips reach ``StripCache/trailingDistance`` past that part on either side. A strip
     /// counts as ready if a layer shows it or holds it hidden, and also if it failed to draw,
-    /// because tiles then draw its units. Each strip goes into a hidden layer as soon as it is
-    /// ready, so that showing the latest layout only reveals those layers.
+    /// because tiles then draw its units. While tiles draw the text, a strip of blocks that still
+    /// show an earlier layout counts as ready too, and the method does not ask for it. Each strip
+    /// goes into a hidden layer as soon as it is ready, so that showing the latest layout only
+    /// reveals those layers.
     ///
     /// - Returns: Whether every one of those strips is ready.
     private func requestLatestStrips() -> Bool {
@@ -943,6 +972,9 @@ package final class MarkdownSurfaceView: UIView {
                 continue
             }
             if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
+                continue
+            }
+            guard drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply) else {
                 continue
             }
             isReady = false
@@ -1265,16 +1297,17 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         hasChangeToShow = false
+        let shift = anchorShiftDuringWait
+        anchorShiftDuringWait = 0
+        let scrolls = shift != 0 && onAnchorShift != nil
+        if !isUpdatingLayers, scrolls || reply?.height != presentation?.height {
+            showsLatestLayoutInNextPass = true
+        }
         invalidateIntrinsicContentSize()
         if selection != nil {
             updateSelectionDisplay()
         }
-        let shift = anchorShiftDuringWait
-        anchorShiftDuringWait = 0
-        if shift != 0, let onAnchorShift {
-            if !isUpdatingLayers {
-                showsLatestLayoutInNextPass = true
-            }
+        if scrolls, let onAnchorShift {
             onAnchorShift(shift)
         }
     }
@@ -1423,6 +1456,7 @@ package final class MarkdownSurfaceView: UIView {
         let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
+        var showsTile = false
         for unit in reply.units(drawingIn: area) {
             if stripsDraw, isDrawnByStrips(unit) {
                 continue
@@ -1457,6 +1491,7 @@ package final class MarkdownSurfaceView: UIView {
                         )
                         let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
                         let distance = max(rowDistance, host.distance(to: span))
+                        showsTile = showsTile || distance == 0
                         if let tile = tiles[key] {
                             if tile.superlayer !== host.layer {
                                 insert(tile, into: host.layer)
@@ -1515,8 +1550,19 @@ package final class MarkdownSurfaceView: UIView {
                     )
                 )
             }
-            drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
+        } else if !showsTile || reply.needsLayout(in: max(0, visible.minY)..<max(0, visible.maxY)) {
+            drawn = CGRect(x: area.minX, y: visible.minY, width: area.width, height: 0)
+        } else {
+            let top =
+                reply.needsLayout(in: area.minY..<max(area.minY, visible.minY))
+                ? visible.minY : area.minY
+            let bottom =
+                reply.needsLayout(in: min(area.maxY, visible.maxY)..<area.maxY)
+                ? visible.maxY : area.maxY
+            drawn = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
+                .intersection(area)
         }
+        drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
         var shownStrips: [Int: ShownStrip] = [:]
         if stripsDraw {
             for (index, strip) in stripLayers where !strip.isHidden {
@@ -1551,11 +1597,13 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A strip whose units only moved with the content at the reply's anchor keeps its index and
     /// its pixels, and its layer moves. If a visible strip is not ready, tiles draw every unit
-    /// again until each visible strip is ready. A layer outside the visible area whose strip is
-    /// not ready goes, so that no layer shows text of an earlier layout. A strip without units to
-    /// draw gets no layer, and layers of strips outside that range go. Until the strip renderer
-    /// is ready, if ``StripRenderer/draws(width:scale:)`` returns false for the view, or if a
-    /// strip in range fails to draw, the view keeps its tiles.
+    /// again until each visible strip is ready. Meanwhile the view asks for no strip of blocks
+    /// that still show an earlier layout, because a layout job replaces those soon. A layer
+    /// outside the visible area whose strip is not ready goes, so that no layer shows text of an
+    /// earlier layout. A strip without units to draw gets no layer, and layers of strips outside
+    /// that range go. Until the strip renderer is ready, if ``StripRenderer/draws(width:scale:)``
+    /// returns false for the view, or if a strip in range fails to draw, the view keeps its
+    /// tiles.
     ///
     /// Outside a scroll view, nothing clips the strips that reach past the view. There the view
     /// asks only for the strips of its bounds and shows only their part within its bounds.
@@ -1601,7 +1649,7 @@ package final class MarkdownSurfaceView: UIView {
             indices = Self.stripIndices(from: clip.lowerBound, to: clip.upperBound, of: reply)
         } else {
             stripClipHeights = nil
-            let velocity = scrollVelocity(of: visible)
+            let velocity = scrollVelocity(atTop: visible.minY, origin: reply.stripOrigin)
             let lead = StripCache.lead(atVelocity: velocity)
             let trailing = StripCache.trailingDistance
             indices = Self.stripIndices(
@@ -1666,6 +1714,9 @@ package final class MarkdownSurfaceView: UIView {
             notReady.insert(index)
             if !isVisible {
                 stripLayers.removeValue(forKey: index)?.remove()
+            }
+            guard drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply) else {
+                continue
             }
             requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
         }
@@ -1819,17 +1870,33 @@ package final class MarkdownSurfaceView: UIView {
     /// A pass that finds the top where the last one left it keeps that speed, because UIKit can
     /// lay a view out more than once between two moves. The speed is 0 once the top has stayed in
     /// place for a tenth of a second.
-    private func scrollVelocity(of visible: CGRect) -> CGFloat {
+    ///
+    /// No measurement spans a layout change that moved the strip origin. Such a change moves the
+    /// text, and the host may scroll with it or keep its offset, so the distance that the top
+    /// moved meanwhile says nothing about the scroll. The pass after the change keeps the last
+    /// speed, and the next measurement starts from it. The change does not delay the tenth of a
+    /// second after which a top that stays in place gives a speed of 0.
+    ///
+    /// - Parameters:
+    ///   - top: The top of the visible area, in points from the view's top.
+    ///   - origin: The reply's ``ReplyLayout/stripOrigin``.
+    /// - Returns: The speed, which is positive while the visible area moves toward the end of the
+    ///   reply.
+    private func scrollVelocity(atTop top: CGFloat, origin: CGFloat) -> CGFloat {
         let now = currentTime()
-        guard let last = lastScroll, now - last.time <= 0.1 else {
-            lastScroll = (now, visible.minY, 0)
+        guard let last = lastScroll, now - last.moved <= 0.1 else {
+            lastScroll = (now, now, top, origin, 0)
             return 0
         }
-        guard visible.minY != last.top, now > last.time else {
+        guard origin == last.origin else {
+            lastScroll = (now, last.moved, top, origin, last.velocity)
             return last.velocity
         }
-        let velocity = (visible.minY - last.top) / CGFloat(now - last.time)
-        lastScroll = (now, visible.minY, velocity)
+        guard top != last.top, now > last.time else {
+            return last.velocity
+        }
+        let velocity = (top - last.top) / CGFloat(now - last.time)
+        lastScroll = (now, now, top, origin, velocity)
         return velocity
     }
 
@@ -2005,6 +2072,15 @@ package final class MarkdownSurfaceView: UIView {
     /// How far a line's box may lie outside a strip for the strip to draw the line, in points,
     /// because a line's ink can reach past its box.
     private static let stripReach: CGFloat = 48
+
+    /// Returns whether no layout job replaces a unit that a strip draws.
+    ///
+    /// The method looks only at those units, so a code card or another block that the strip
+    /// does not draw can still wait for its layout, and so can the units of a block after the
+    /// ones that the strip draws.
+    private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
+        plan.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
+    }
 
     /// The lines that a strip draws and what they look like, as of the reply's current layout.
     private struct StripPlan {
