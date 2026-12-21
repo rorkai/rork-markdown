@@ -3,8 +3,6 @@
 //!
 //! The fonts have 1,000 units to the em and are laid out at 10 points, so 100 units are a point.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -452,6 +450,42 @@ fn before_two(first: u16, next: u16, nested: u16) -> Vec<u8> {
         &nested.to_be_bytes(),
         &coverage(first),
         &coverage(next),
+    ])
+}
+
+/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index `nested` to
+/// `glyph` when the glyphs right before it, from the nearest one back, are each one of the glyphs
+/// of `before`, which are sorted.
+fn after(glyph: u16, before: &[&[u16]], nested: u16) -> Vec<u8> {
+    let count = u16::try_from(before.len()).unwrap_or(0);
+    let coverages: Vec<Vec<u8>> = before
+        .iter()
+        .map(|glyphs| {
+            [1, u16::try_from(glyphs.len()).unwrap_or(0)]
+                .into_iter()
+                .chain(glyphs.iter().copied())
+                .flat_map(u16::to_be_bytes)
+                .collect()
+        })
+        .collect();
+    let mut offset = 16 + 2 * count;
+    let mut offsets = Vec::new();
+    for coverage in &coverages {
+        offsets.extend(offset.to_be_bytes());
+        offset += u16::try_from(coverage.len()).unwrap_or(0);
+    }
+    bytes(&[
+        &3_u16.to_be_bytes(),
+        &count.to_be_bytes(),
+        &offsets,
+        &1_u16.to_be_bytes(),
+        &offset.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &nested.to_be_bytes(),
+        &coverages.concat(),
+        &coverage(glyph),
     ])
 }
 
@@ -9910,6 +9944,11 @@ const STREAMED_PIECES: &[&str] = &[
     "~",
     "~~~~~~",
     "\t",
+    "\u{201C}",
+    "\u{201D}",
+    " \u{201D}",
+    "中",
+    "中文",
 ];
 
 /// Returns a font with the characters of [`STREAMED_PIECES`] and `tables`, in which glyph 3 is
@@ -9935,6 +9974,8 @@ fn streamed_font(tables: Vec<([u8; 4], Vec<u8>)>) -> Result<FontInstance, font::
         ("\u{200B}\u{200C}\u{200D}\u{2066}\u{2069}", 0),
         ("*", 400),
         ("~", 500),
+        ("\u{201C}\u{201D}", 400),
+        ("中文", 1000),
     ]);
     tables
         .into_iter()
@@ -9966,16 +10007,21 @@ fn sequence(glyph: u16, replacements: &[u16]) -> Vec<u8> {
     ])
 }
 
-/// Returns a subtable of a `GSUB` lookup of type 3 that gives `glyph` the one alternate
-/// `alternate`.
-fn alternate(glyph: u16, alternate: u16) -> Vec<u8> {
+/// Returns a subtable of a `GSUB` lookup of type 3 that gives `glyph` the alternates
+/// `alternates`.
+fn alternates(glyph: u16, alternates: &[u16]) -> Vec<u8> {
+    let count = u16::try_from(alternates.len()).unwrap_or(0);
     bytes(&[
         &1_u16.to_be_bytes(),
-        &12_u16.to_be_bytes(),
+        &(10 + 2 * count).to_be_bytes(),
         &1_u16.to_be_bytes(),
         &8_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &alternate.to_be_bytes(),
+        &count.to_be_bytes(),
+        &alternates
+            .iter()
+            .copied()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>(),
         &coverage(glyph),
     ])
 }
@@ -10725,7 +10771,7 @@ fn a_change_after_marks_that_shaping_turns_into_other_glyphs_lays_out_as_a_fresh
     for (kind, replacement) in [
         (1, single(3, 5)),
         (2, sequence(3, &[5])),
-        (3, alternate(3, 5)),
+        (3, alternates(3, &[5])),
         (4, ligature_subtable(3, &[(3, 5)])),
     ] {
         let substitution = flagged_layout_table(
@@ -10751,74 +10797,143 @@ fn a_change_after_marks_that_shaping_turns_into_other_glyphs_lays_out_as_a_fresh
     Ok(())
 }
 
-/// An allocator that counts the bytes that each thread holds from it, so that a test can measure
-/// what a value keeps.
-struct CountingAllocator;
-
-thread_local! {
-    static HELD: Cell<i64> = const { Cell::new(0) };
+#[test]
+fn a_change_after_joiners_that_shaping_turns_into_visible_glyphs_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = flagged_layout_table(
+        &[(*b"calt", &[0, 1])],
+        &[
+            (6, 8, &before_two(1, 2, 2)),
+            (1, 0, &single(5, 6)),
+            (1, 0, &single(1, 4)),
+        ],
+    );
+    let fonts = [TestFont::new(&[
+        ("a", 500),
+        ("y", 450),
+        ("x", 500),
+        ("", 520),
+        ("\u{200D}", 0),
+        ("~", 500),
+    ])
+    .table(*b"GSUB", substitution)
+    .table(*b"GDEF", mark_glyph(3))
+    .instance()?];
+    let start = format!("a{}y", "x\u{200D}".repeat(130));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}y")],
+        &width(1000.0),
+    )
 }
-
-/// Adds `bytes` to what the current thread holds, or takes them away when `freed`.
-fn count_held(bytes: usize, freed: bool) {
-    let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
-    let change = if freed { -bytes } else { bytes };
-    let _ = HELD.try_with(|held| held.set(held.get() + change));
-}
-
-// SAFETY: Every method passes its arguments on to `System`, whose promises are the same.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_held(layout.size(), false);
-        // SAFETY: The caller keeps the promises of `GlobalAlloc::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count_held(layout.size(), false);
-        // SAFETY: The caller keeps the promises of `GlobalAlloc::alloc_zeroed`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        count_held(layout.size(), true);
-        // SAFETY: The caller keeps the promises of `GlobalAlloc::dealloc`.
-        unsafe { System.dealloc(pointer, layout) }
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // SAFETY: The caller keeps the promises of `GlobalAlloc::realloc`.
-        let moved = unsafe { System.realloc(pointer, layout, size) };
-        if !moved.is_null() {
-            count_held(layout.size(), true);
-            count_held(size, false);
-        }
-        moved
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
-fn a_paragraph_layout_frees_the_room_of_a_longer_version() -> Result<(), Box<dyn std::error::Error>>
-{
-    let fonts = [streamed_font(Vec::new())?];
-    let style = ParagraphStyle::default();
-    let long = "a".repeat(65_536);
-    let held = || HELD.with(Cell::get);
-    let mut paragraph = ParagraphLayout::new();
-    let before = held();
-    paragraph.lay_out("a", &one_run("a"), &[], &fonts, &style)?;
-    let short = held() - before;
-    paragraph.lay_out(&long, &one_run(&long), &[], &fonts, &style)?;
-    for (text, runs) in [("a", one_run("a")), ("", Vec::new())] {
-        paragraph.lay_out(text, &runs, &[], &fonts, &style)?;
-        let kept = held() - before;
-        assert!(
-            kept <= 2 * short,
-            "{text:?} keeps {kept} bytes against {short}"
-        );
+fn a_change_after_more_ignored_glyphs_than_shaping_marks_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let substitution = flagged_layout_table(
+        &[(*b"calt", &[0, 1, 2, 3])],
+        &[
+            (6, 8, &after(2, &[&[7], &[1]], 4)),
+            (6, 0, &after(2, &[&[4]], 4)),
+            (6, 0, &after(3, &[&[4]], 5)),
+            (1, 0, &single(4, 2)),
+            (1, 0, &single(2, 4)),
+            (1, 0, &single(3, 5)),
+        ],
+    );
+    let fonts = [TestFont::new(&[
+        ("y", 450),
+        ("x", 500),
+        ("a", 500),
+        ("", 520),
+        ("", 540),
+        ("\u{200B}\u{301}", 0),
+        ("w", 480),
+    ])
+    .table(*b"GSUB", substitution)
+    .table(*b"GPOS", kerning(2, 2, -30))
+    .instance()?];
+    for ignored in ["\u{200B}", "\u{301}"] {
+        let start = format!("y{}w{}", ignored.repeat(255), "x".repeat(100));
+        check_each_layout_is_fresh(
+            &fonts,
+            &[start.clone(), format!("{start}a")],
+            &width(1000.0),
+        )?;
     }
     Ok(())
+}
+
+#[test]
+fn a_change_after_marks_that_shaping_adds_and_deletes_again_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let marks = [&[7_u16][..], &[8; 256]].concat();
+    let substitution = flagged_layout_table(
+        &[(*b"calt", &[0, 1, 2, 3, 4])],
+        &[
+            (2, 0, &sequence(6, &marks)),
+            (6, 8, &after(2, &[&[4, 7]], 5)),
+            (6, 8, &after(3, &[&[4]], 6)),
+            (1, 0, &single(4, 2)),
+            (2, 0, &sequence(8, &[])),
+            (1, 0, &single(2, 4)),
+            (1, 0, &single(3, 5)),
+        ],
+    );
+    let fonts = [TestFont::new(&[
+        ("y", 450),
+        ("x", 500),
+        ("a", 500),
+        ("", 520),
+        ("", 540),
+        ("z", 500),
+        ("", 560),
+        ("", 0),
+    ])
+    .table(*b"GSUB", substitution)
+    .table(*b"GPOS", kerning(2, 2, -30))
+    .table(*b"GDEF", mark_glyph(8))
+    .instance()?];
+    let start = format!("yz{}", "x".repeat(100));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}a")],
+        &width(1000.0),
+    )
+}
+
+#[test]
+fn a_change_in_a_font_that_picks_random_alternates_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("x", 500), ("a", 500), ("", 520), ("", 540)])
+            .table(*b"GSUB", lookups(*b"rand", 3, &alternates(1, &[3, 4])))
+            .instance()?,
+    ];
+    let start = format!("x{}", "a".repeat(400));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}x")],
+        &width(10_000.0),
+    )
+}
+
+#[test]
+fn a_change_after_a_letter_that_shaping_stretches_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{628}", 450),
+        ("\u{627}", 450),
+        ("", 100),
+        ("", 450),
+        ("", 100),
+    ])
+    .table(*b"GSUB", lookups(*b"stch", 2, &sequence(1, &[3, 4, 5])))
+    .instance()?];
+    let start = format!("\u{628}{}", "\u{627}".repeat(257));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}\u{627}")],
+        &right_to_left(10_000.0),
+    )
 }

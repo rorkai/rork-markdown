@@ -808,13 +808,16 @@ impl Font {
     /// of glyphs. A reverse chaining substitution does, because it applies from the end of the text
     /// to glyphs that it has already changed, and so does a cursive attachment, which moves every
     /// glyph of a chain with its last. So does a lookup that reads more than one glyph and skips
-    /// base glyphs or ligatures. Nor is there one when a substitution replaces glyphs that the
-    /// `GDEF` table classes as marks with one that it does not, or the other way, or deletes a
-    /// glyph that is not a mark, because the core counts a cluster by the classes of its shaped
-    /// glyphs and a lookup before the substitution saw other classes.
-    /// The `usMaxContext` field of the `OS/2` table is not read, because it gives only the widest
-    /// single lookup and a font tool writes it. SF Pro, SF Hebrew and SF Arabic give backward
-    /// reaches of 18, 9 and 19 and backtracks of 4, 1 and 2 (iOS 27.2 simulator, 2026-12-21).
+    /// base glyphs or ligatures. Nor is there one when a substitution replaces marks, as the `GDEF`
+    /// table classes them, with a glyph that is not one or the other way, adds a mark where a glyph
+    /// that is not one was, or deletes a glyph that is not a mark, because the shaped glyphs then
+    /// need not show what a lookup passed over. A `rand` feature, whose alternates HarfRust picks
+    /// from a random sequence that starts again with each shaped range, gives no bound either, and
+    /// nor do lookups that apply each other more than 64 deep. The `usMaxContext` field of the
+    /// `OS/2` table is not read, because it gives only the widest single lookup and a font tool
+    /// writes it. SF Pro and SF Hebrew give backward reaches of 18 and 9 and backtracks of 4 and 1,
+    /// and SF Arabic, whose `medi` feature replaces marks with other glyphs, gives none (iOS 27.2
+    /// simulator, 2026-12-21).
     pub(crate) fn lookup_reach(&self) -> Option<LookupReach> {
         *self.lookup_reach.get_or_init(|| {
             if [*b"morx", *b"mort", *b"kerx", *b"kern"]

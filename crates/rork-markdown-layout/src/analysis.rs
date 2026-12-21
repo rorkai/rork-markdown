@@ -155,6 +155,18 @@ impl Analysis {
         crate::shrink_to_length(&mut self.word_boundaries);
     }
 
+    /// Returns the bytes that the lists of the analysis take, room past their lengths included.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        crate::held(&self.paragraph_directions)
+            + crate::held(&self.break_opportunities)
+            + crate::held(&self.level_runs)
+            + crate::held(&self.script_runs)
+            + crate::held(&self.grapheme_boundaries)
+            + crate::held(&self.tab_marks)
+            + crate::held(&self.word_boundaries)
+    }
+
     /// The paragraphs of the text in order, each with its direction, which together cover all of
     /// it. Empty text has none.
     ///

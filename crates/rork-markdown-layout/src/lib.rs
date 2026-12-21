@@ -48,3 +48,9 @@ pub(crate) fn shrink_to_length<T>(items: &mut Vec<T>) {
         items.shrink_to(items.len() + items.len() / 16);
     }
 }
+
+/// Returns the bytes that `items` takes, room past its length included.
+#[cfg(test)]
+pub(crate) fn held<T>(items: &Vec<T>) -> usize {
+    items.capacity() * size_of::<T>()
+}

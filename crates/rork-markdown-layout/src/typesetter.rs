@@ -6070,7 +6070,7 @@ struct LineState {
     /// Where the line starts.
     start: u32,
     /// The offset before which everything that laying out the line read lies, as
-    /// [`Typesetter::read_end`] finds it, so that a change from there on can move the line.
+    /// [`Typesetter::read_end`] finds it, so that only a change before it can move the line.
     read_to: u32,
     /// The top of the line, where the line before it ended and its spacing.
     top: f64,

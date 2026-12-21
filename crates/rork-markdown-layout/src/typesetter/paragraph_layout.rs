@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::{fmt, mem};
 
 use icu_properties::props::{
-    DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, JoiningType,
+    DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, HangulSyllableType,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::tables::gdef::ClassDef;
@@ -256,8 +256,6 @@ pub(super) struct Previous {
     analysis: Analysis,
     /// The items of the version before the typesetter's, while a new layout compares them.
     items: Vec<Item>,
-    /// The runs with the fonts of the version before the typesetter's.
-    font_runs: Vec<StyleRun>,
 }
 
 impl Previous {
@@ -266,7 +264,6 @@ impl Previous {
         self.text.shrink_to(self.text.len() + self.text.len() / 16);
         shrink_to_length(&mut self.runs);
         shrink_to_length(&mut self.items);
-        shrink_to_length(&mut self.font_runs);
     }
 }
 
@@ -368,7 +365,7 @@ impl Typesetter {
         self.set_tabs_and_indents(text, style);
         self.find_no_break_space_ends(text);
         self.find_content_ends(text, length);
-        changed = self.find_font_runs(text, given, fallback, changed, previous);
+        changed = self.find_font_runs(text, given, fallback, changed);
         let fonts = fallback.provider.fonts();
         let runs = mem::take(&mut self.runs);
         let mut old_items = mem::replace(&mut self.items, mem::take(&mut previous.items));
@@ -431,19 +428,17 @@ impl Typesetter {
     }
 
     /// Finds the runs with the fonts that fallback gives the text again from the grapheme cluster
-    /// boundary before `changed` on, keeps the old runs in `previous`, and returns the first offset
-    /// where the runs differ from the old ones, or `changed` when that comes first. Without
-    /// fallback, the runs are the style runs `given`.
+    /// boundary before `changed` on, and returns the first offset where the runs differ from the
+    /// old ones, or `changed` when that comes first. Without fallback, the runs are the style runs
+    /// `given`.
     fn find_font_runs(
         &mut self,
         text: &str,
         given: &[StyleRun],
         fallback: &mut Fallback<'_>,
         changed: u32,
-        previous: &mut Previous,
     ) -> u32 {
-        let mut runs = mem::take(&mut previous.font_runs);
-        runs.clear();
+        let mut runs = Vec::with_capacity(self.runs.len());
         let mut changed = changed;
         if fallback.cache.is_some() {
             let from = (0..changed)
@@ -468,7 +463,7 @@ impl Typesetter {
         } else {
             runs.extend_from_slice(given);
         }
-        previous.font_runs = mem::replace(&mut self.runs, runs);
+        self.runs = runs;
         changed
     }
 
@@ -540,6 +535,7 @@ impl Typesetter {
                 && usize::from(reach.backtrack) <= MAX_BACKTRACK
                 && item.formula.is_none()
                 && instance.matrix.c == 0.0
+                && shape::shapes_by_lookups(&instance.font, item.script)
                 && shape::keeps_direction(&instance.font, item.script, item.properties().direction)
         });
         let old = old_items
@@ -565,20 +561,21 @@ impl Typesetter {
 
     /// Returns the window from which [`Self::reshape`] shapes the text of an item again, given a
     /// change at `end` or after it, where `old` is the item's old version, in a font whose lookups
-    /// carry a change back by `reach` glyphs at most. Its stitch point lies `behind` counted
-    /// clusters before `end`, and its start `clusters` counted clusters before the stitch point, or
-    /// at the first boundary before that where shaping the text on each side on its own gives the
-    /// whole text's glyphs. Returns `None` when the window reaches the item's start.
+    /// carry a change back by `reach` glyphs at most. Its stitch point lies `behind` clusters
+    /// before `end`, and its start `clusters` clusters before the stitch point, or at the first
+    /// boundary before that where shaping the text on each side on its own gives the whole text's
+    /// glyphs. Returns `None` when the window reaches the item's start, and when a cluster from
+    /// [`MARKED_SPAN`] old glyphs before the window start up to `end` is one that
+    /// [`lookups_read_every_glyph`] does not accept.
     ///
-    /// The counted clusters are those that [`lookups_can_pass`] does not accept with the old glyphs
-    /// of `old`, so each holds at least one glyph that shaping does not pass over, since no lookup
-    /// that reads more than one glyph skips base glyphs or ligatures, and no substitution deletes
-    /// such a glyph or moves a glyph into or out of the class of marks. The text before the change
-    /// is the old text, so its clusters keep their glyphs up to where the change reaches back. The
-    /// glyphs are compared from the point that lies `reach` counted clusters and two more after the
-    /// window start, because shaping also takes the positions of a pair of glyphs that Core Text
-    /// kerns from shaping again from the cluster before the pair, as
-    /// [`shape::shape`](crate::shape::shape) describes.
+    /// Every lookup reads each glyph of that text, so each cluster holds glyphs that every lookup
+    /// reads, and a lookup that reads across the window start reads no more glyphs than its rules
+    /// name, far fewer than HarfRust marks a break unsafe across. The text before the change is the
+    /// old text, so its clusters keep their glyphs up to where the change reaches back. The glyphs
+    /// are compared from the point that lies `reach` clusters and two more after the window start,
+    /// because shaping also takes the positions of a pair of glyphs that Core Text kerns from
+    /// shaping again from the cluster before the pair, as [`shape::shape`](crate::shape::shape)
+    /// describes.
     fn window(
         &self,
         (text, font, old): (&str, &Font, &Item),
@@ -589,7 +586,6 @@ impl Typesetter {
         let start = old.range.start;
         let ahead = reach + 2;
         let classes = font.glyph_classes();
-        let hidden = font.glyph(' ');
         let old_glyphs = &self.glyphs[old.glyphs.clone()];
         let right_to_left = is_right_to_left(old.level);
         let last = self
@@ -598,26 +594,37 @@ impl Typesetter {
         let mut counted = 0;
         let mut stitch = None;
         let mut compared_from = None;
+        let mut window = None;
+        let mut glyphs_before = 0;
         for index in (0..last).rev() {
             let boundary = &self.boundaries[index];
-            if boundary.offset <= start {
+            let first = boundary.offset == start;
+            if boundary.offset < start {
                 return None;
             }
-            if boundary.edge {
+            if boundary.edge && !first {
                 continue;
             }
             let next = self
                 .boundaries
                 .get(index + 1)
                 .map_or(end, |next| next.offset);
-            let range = boundary.offset..next;
-            if next <= end
-                && !lookups_can_pass(
-                    (classes.as_ref(), hidden),
-                    &text[bytes(&range)],
-                    cluster_glyphs(old_glyphs, right_to_left, range.clone()),
-                )
-            {
+            let range = boundary.offset..next.min(end);
+            let glyphs = cluster_glyphs(old_glyphs, right_to_left, range.clone());
+            if !lookups_read_every_glyph(font, classes.as_ref(), &text[bytes(&range)], glyphs) {
+                return None;
+            }
+            if first {
+                return window;
+            }
+            if window.is_some() {
+                glyphs_before += glyphs.len();
+                if glyphs_before >= MARKED_SPAN {
+                    return window;
+                }
+                continue;
+            }
+            if next <= end {
                 counted += 1;
             }
             let Some(stitch) = stitch else {
@@ -631,7 +638,7 @@ impl Typesetter {
                 compared_from = Some(boundary.offset);
             }
             if counted >= clusters && boundary.safe {
-                return Some(Window {
+                window = Some(Window {
                     start: boundary.offset,
                     compared_from: compared_from?,
                     stitch,
@@ -819,8 +826,9 @@ impl Typesetter {
 
     /// Frees what a [`ParagraphLayout`] does not keep between two layouts, and the room that what
     /// it keeps has past its length. It keeps the analysis, the items, the runs with their fonts,
-    /// the glyphs and the ink of those that it measured, the states that the lines started from,
-    /// and the boundaries of the last [`KEPT_BOUNDARIES`] shaped clusters, as
+    /// the glyphs, the ink of the glyphs that it measured while they are no more than the glyphs
+    /// of the paragraph, the states that the lines started from, and the boundaries of the last
+    /// [`KEPT_BOUNDARIES`] shaped clusters, as
     /// [`Self::find_boundaries_from`] finds the others again when a change reaches them. The rest
     /// is scratch that a layout fills again, and the layout frees it all when it `keeps` nothing
     /// for the next one.
@@ -834,10 +842,13 @@ impl Typesetter {
             kept.boundaries = mem::take(&mut self.boundaries);
             kept.analysis = mem::take(&mut self.analysis);
             kept.analysis.shrink_to_length();
-            kept.glyph_info = mem::take(&mut self.glyph_info);
             kept.items = mem::take(&mut self.items);
             kept.runs = mem::take(&mut self.runs);
             kept.glyphs = mem::take(&mut self.glyphs);
+            if self.glyph_info.len() <= kept.glyphs.len() {
+                kept.glyph_info = mem::take(&mut self.glyph_info);
+                kept.glyph_info.shrink_to_fit();
+            }
             kept.line_states = mem::take(&mut self.line_states);
             shrink_to_length(&mut kept.boundaries);
             shrink_to_length(&mut kept.items);
@@ -851,8 +862,9 @@ impl Typesetter {
 
 /// How many boundaries of shaped clusters a [`ParagraphLayout`] keeps between two layouts, from
 /// the end of the text back, which covers the windows that [`Typesetter::reshape`] reads after an
-/// addition to the end and the lines that such an addition lays out again.
-const KEPT_BOUNDARIES: usize = 512;
+/// addition to the end, the clusters before them that [`Typesetter::window`] checks, and the lines
+/// that such an addition lays out again.
+const KEPT_BOUNDARIES: usize = 1024;
 
 /// How many clusters that [`Typesetter::window`] counts the first window of shaping again spans
 /// before its stitch point, and the second one after it.
@@ -875,6 +887,10 @@ const MAX_BACKWARD_REACH: u16 = 32;
 /// that such a lookup reads.
 const MAX_BACKTRACK: usize = WINDOW;
 
+/// The most glyphs that HarfRust marks a break unsafe across, which a lookup that reads across a
+/// window start of [`Typesetter::window`] has to stay within (harfrust 0.16.2).
+const MARKED_SPAN: usize = 255;
+
 /// Where [`Typesetter::reshape`] shapes the text of an item again from, where it compares the
 /// new glyphs with the old ones from, and its stitch point, before which the item keeps its old
 /// glyphs, as [`Typesetter::window`] finds them.
@@ -894,36 +910,38 @@ fn mark_read_end(text: &str, (_, last): (u32, u32)) -> u32 {
         .map_or(0, |character| offset_of(character.len_utf8()))
 }
 
-/// Whether shaping can pass over every glyph of the cluster that holds `text` and that shaping
-/// gave `glyphs`, in a font whose `GDEF` table gives the glyph classes `classes` and whose glyph
-/// for a hidden character is `hidden`. That holds when each character of the cluster is a mark,
-/// default-ignorable or transparent to Arabic joining, and, when the font classes its glyphs, also
-/// when each of the glyphs is in the class of marks or a hidden character's glyph with no advance.
+/// Returns whether every lookup of `font`, whose `GDEF` table gives the glyph classes `classes`,
+/// reads each glyph of the cluster that holds `text` and that shaping gave `glyphs`. That holds
+/// when no character of the cluster is a mark, default ignorable or a conjoining jamo, each has a
+/// glyph in the font, and neither those glyphs nor the shaped ones are in the class of marks.
 ///
-/// A lookup that skips marks passes over the glyphs in that class, or over the glyphs of marks
-/// when the font classes no glyphs, and any lookup passes over the default-ignorable glyphs that
-/// it does not match. Arabic joining passes over transparent characters, and among them over
-/// format characters such as U+FFF9 that are neither marks nor default-ignorable. The glyphs are
-/// those that shaping gave, so a cluster whose letter shaping composed with its mark into a glyph
-/// in the class of marks counts as one that a lookup passes over.
-fn lookups_can_pass(
-    (classes, hidden): (Option<&ClassDef<'_>>, Option<u16>),
+/// A lookup can pass over marks, as the font classes them or as their characters are when it
+/// classes no glyphs, and over default-ignorable characters. Shaping takes the glyph of each such
+/// character as it starts, since it composes characters only with marks and conjoining jamo, and
+/// in a font that [`Font::lookup_reach`] bounds no substitution makes a glyph a mark.
+fn lookups_read_every_glyph(
+    font: &Font,
+    classes: Option<&ClassDef<'_>>,
     text: &str,
     glyphs: &[ShapedGlyph],
 ) -> bool {
     let categories = CodePointMapData::<GeneralCategory>::new();
-    let joining = CodePointMapData::<JoiningType>::new();
     let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    let syllables = CodePointMapData::<HangulSyllableType>::new();
+    let mark = |glyph: u16| {
+        classes.is_some_and(|classes| classes.get(GlyphId::new(u32::from(glyph))) == 3)
+    };
     text.chars().all(|character| {
-        GeneralCategoryGroup::Mark.contains(categories.get(character))
-            || ignorable.contains(character)
-            || joining.get(character) == JoiningType::Transparent
-    }) || classes.is_some_and(|classes| {
-        glyphs.iter().all(|glyph| {
-            classes.get(GlyphId::new(u32::from(glyph.id))) == 3
-                || (Some(glyph.id) == hidden && glyph.x_advance == 0.0)
-        })
-    })
+        !GeneralCategoryGroup::Mark.contains(categories.get(character))
+            && !ignorable.contains(character)
+            && !matches!(
+                syllables.get(character),
+                HangulSyllableType::LeadingJamo
+                    | HangulSyllableType::VowelJamo
+                    | HangulSyllableType::TrailingJamo
+            )
+            && font.glyph(character).is_some_and(|glyph| !mark(glyph))
+    }) && glyphs.iter().all(|glyph| !mark(glyph.id))
 }
 
 /// Returns the glyphs of `glyphs`, the glyphs of an item in visual order, whose clusters start in
@@ -1035,4 +1053,146 @@ fn first_item_difference(old: &[Item], new: &[Item]) -> Option<u32> {
         .iter()
         .find_map(|items| items.get(shorter))
         .map(|item| item.range.start)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::ParagraphLayout;
+    use crate::font::{self, Font, TableData};
+    use crate::held;
+    use crate::shape::FontInstance;
+    use crate::typesetter::{GlyphInfo, ParagraphStyle, StyleRun};
+
+    /// How many characters from U+4E00 on the font of [`font`] gives glyphs of their own.
+    const HAN: u32 = 16_384;
+
+    /// Returns a font at 10 points whose glyphs each advance by 500 units of 1,000 to the em, in
+    /// which `a` has glyph 1 and each of the [`HAN`] characters from U+4E00 on has a glyph of its
+    /// own.
+    fn font() -> Result<FontInstance, font::Error> {
+        let count = u16::try_from(2 + HAN).unwrap_or(u16::MAX);
+        let numbers = |numbers: &[u32]| -> Vec<u8> {
+            numbers.iter().copied().flat_map(u32::to_be_bytes).collect()
+        };
+        let groups = numbers(&[0x61, 0x61, 1, 0x4E00, 0x4E00 + HAN - 1, 2]);
+        let cmap = [
+            &[0, 0, 0, 1, 0, 3, 0, 10][..],
+            &numbers(&[12, 12 << 16, 16 + 24, 0, 2]),
+            &groups,
+        ]
+        .concat();
+        let mut head = vec![0_u8; 54];
+        head[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5_u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
+        let mut hhea = vec![0_u8; 36];
+        hhea[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
+        hhea[4..6].copy_from_slice(&800_i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200_i16).to_be_bytes());
+        hhea[34..36].copy_from_slice(&count.to_be_bytes());
+        let hmtx = [500_u16, 0].repeat(usize::from(count));
+        let tables: HashMap<[u8; 4], TableData> = [
+            (*b"cmap", cmap),
+            (*b"head", head),
+            (*b"hhea", hhea),
+            (
+                *b"hmtx",
+                hmtx.into_iter().flat_map(u16::to_be_bytes).collect(),
+            ),
+            (
+                *b"maxp",
+                [&0x0000_5000_u32.to_be_bytes()[..], &count.to_be_bytes()].concat(),
+            ),
+        ]
+        .into_iter()
+        .map(|(tag, data)| (tag, TableData::from_owner(data)))
+        .collect();
+        let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
+        Ok(FontInstance::with_point_size(font, 10.0))
+    }
+
+    /// Returns one style run over `text`.
+    fn one_run(text: &str) -> Vec<StyleRun> {
+        vec![StyleRun {
+            range: 0..u32::try_from(text.len()).unwrap_or(u32::MAX),
+            font: 0,
+            style: 0,
+        }]
+    }
+
+    /// Returns the bytes that the lists that `layout` keeps between two layouts take, room past
+    /// their lengths included.
+    fn kept(layout: &ParagraphLayout) -> usize {
+        let typesetter = &layout.typesetter;
+        let groups = layout.line_groups.iter().map(|group| {
+            held(&group.lines)
+                + held(&group.runs)
+                + held(&group.glyphs)
+                + held(&group.vertical_offsets)
+                + held(&group.rectangles)
+                + held(&group.strokes)
+                + held(&group.formula_pieces)
+                + held(&group.pen_positions)
+        });
+        let previous = layout.previous.as_ref().map_or(0, |previous| {
+            previous.text.capacity()
+                + held(&previous.runs)
+                + held(&previous.items)
+                + previous.analysis.held()
+                + held(&previous.style.tab_stops)
+        });
+        held(&typesetter.boundaries)
+            + held(&typesetter.items)
+            + held(&typesetter.runs)
+            + held(&typesetter.glyphs)
+            + held(&typesetter.line_states)
+            + typesetter.glyph_info.capacity() * size_of::<(u32, GlyphInfo)>()
+            + typesetter.analysis.held()
+            + held(&layout.line_groups)
+            + groups.sum::<usize>()
+            + previous
+    }
+
+    #[test]
+    fn a_paragraph_layout_keeps_what_a_short_version_needs_after_a_long_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fonts = [font()?];
+        let style = ParagraphStyle::default();
+        let mut short = ParagraphLayout::new();
+        short.lay_out("a", &one_run("a"), &[], &fonts, &style)?;
+        let short = kept(&short);
+        let letters = "a".repeat(65_536);
+        let han: String = (0x4E00..0x4E00 + HAN).filter_map(char::from_u32).collect();
+        let letter_runs: Vec<StyleRun> = (0..65_536)
+            .map(|at| StyleRun {
+                range: at..at + 1,
+                font: 0,
+                style: 0,
+            })
+            .collect();
+        for (text, runs) in [
+            (&letters, one_run(&letters)),
+            (&letters, letter_runs),
+            (&han, one_run(&han)),
+        ] {
+            for (shorter, shorter_runs) in [
+                ("a", one_run("a")),
+                ("a\t", one_run("a\t")),
+                ("", Vec::new()),
+            ] {
+                let mut layout = ParagraphLayout::new();
+                layout.lay_out(text, &runs, &[], &fonts, &style)?;
+                layout.lay_out(shorter, &shorter_runs, &[], &fonts, &style)?;
+                let kept = kept(&layout);
+                assert!(
+                    kept <= 2 * short,
+                    "{shorter:?} after {} runs keeps {kept} bytes against {short}",
+                    runs.len()
+                );
+            }
+        }
+        Ok(())
+    }
 }

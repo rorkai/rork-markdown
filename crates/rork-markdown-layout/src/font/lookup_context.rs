@@ -52,8 +52,10 @@ impl Reach {
 /// holds it. The backward reach is the sum over the lookups of the glyphs that each reads after
 /// the glyph where it applies, counted once for each feature tag that holds the lookup. Returns
 /// `None` when a lookup can carry a change back by any number of glyphs, when a substitution can
-/// hide a glyph from a lookup that skips marks as [`changes_what_lookups_skip`] tells, when a
-/// table has feature variations or a version after 1.1, and when a table cannot be read.
+/// hide a glyph from a lookup that skips marks as [`changes_what_lookups_skip`] tells, when the
+/// `GSUB` table has a `rand` feature, when a table has feature variations or a version after 1.1,
+/// and when a table cannot be read. HarfRust picks the alternates of `rand` from a sequence of
+/// random numbers that starts again with each shaped range (harfrust 0.16.2).
 pub(super) fn lookup_reach(
     gsub: Option<Result<Gsub<'_>, ReadError>>,
     gpos: Option<Result<Gpos<'_>, ReadError>>,
@@ -73,11 +75,20 @@ pub(super) fn lookup_reach(
         if gsub.version() > MajorMinor::VERSION_1_1 || gsub.feature_variations().is_some() {
             return None;
         }
+        let features = gsub.feature_list().ok()?;
+        let random = Tag::new(b"rand");
+        if features
+            .feature_records()
+            .iter()
+            .any(|record| record.feature_tag() == random)
+        {
+            return None;
+        }
         let lookups = gsub.lookup_list().ok()?.lookups();
         if changes_what_lookups_skip(&lookups, classes)? {
             return None;
         }
-        let applied = applications(&gsub.feature_list().ok()?, lookups.len())?;
+        let applied = applications(&features, lookups.len())?;
         add(Lookups::new(lookups).lookup_reach(&applied)?)?;
     }
     if let Some(gpos) = gpos {
@@ -93,13 +104,14 @@ pub(super) fn lookup_reach(
 }
 
 /// Returns whether a substitution of `lookups` can delete a glyph that is not in the class of marks
-/// that `classes`, the font's `GDEF` glyph classes, gives, or can replace glyphs on one side of
-/// that class with glyphs on the other, or `None` when a subtable has a format that this does not
-/// read. The core counts a cluster by the classes of its shaped glyphs, and a lookup that skips
-/// marks before such a substitution saw other classes. Without glyph classes, HarfRust takes each
-/// glyph's class from its character, which no substitution changes, and only a deletion counts. A
-/// contextual substitution changes glyphs only through the lookups that it applies, which are among
-/// `lookups`.
+/// that `classes`, the font's `GDEF` glyph classes, gives, can replace glyphs on one side of that
+/// class with glyphs on the other, or can give a glyph that is not a mark replacements among which
+/// one is, or `None` when a subtable has a format that this does not read. The core shapes from a
+/// window only where neither the characters nor the shaped glyphs hold a glyph that a lookup can
+/// pass over, and such a substitution can hide one from both. Without glyph classes, HarfRust takes
+/// each glyph's class from its character, which no substitution changes, and only a deletion
+/// counts. A contextual substitution changes glyphs only through the lookups that it applies, which
+/// are among `lookups`.
 fn changes_what_lookups_skip<'a>(
     lookups: &LayoutOffsetArray<'a, SubstitutionLookup<'a>>,
     classes: Option<&ClassDef<'_>>,
@@ -169,7 +181,7 @@ fn single_changes(subtable: &SingleSubst<'_>, mark: impl Fn(GlyphId) -> bool) ->
 }
 
 /// Returns whether `subtable` replaces a glyph that `mark` does not accept with no glyphs or with
-/// glyphs that it all accepts, or one that it accepts with glyphs of which it does not accept
+/// glyphs of which it accepts one, or one that it accepts with glyphs of which it does not accept
 /// one, or `None` when it has a format that this does not read.
 fn multiple_changes(subtable: &MultipleSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
     let MultipleSubst::Format1(subtable) = subtable else {
@@ -190,7 +202,7 @@ fn multiple_changes(subtable: &MultipleSubst<'_>, mark: impl Fn(GlyphId) -> bool
             Some(if mark(glyph) {
                 count < replacements.len()
             } else {
-                count == replacements.len()
+                count > 0 || replacements.is_empty()
             })
         },
     )
@@ -268,6 +280,9 @@ fn applications(features: &FeatureList<'_>, count: usize) -> Option<Vec<u16>> {
     Some(applied)
 }
 
+/// How deep HarfRust applies the lookups that the rules of other lookups apply (harfrust 0.16.2).
+const MAX_NESTING: usize = 64;
+
 /// A lookup of a `GSUB` or `GPOS` table.
 trait Lookup {
     fn flag(&self) -> LookupFlag;
@@ -306,7 +321,7 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
             backtrack: 0,
         };
         (0..self.found.len()).try_fold(start, |found, slot| {
-            let reach = self.reach(u16::try_from(slot).ok()?)?;
+            let reach = self.reach(u16::try_from(slot).ok()?, 0)?;
             let times = *applied.get(slot)?;
             Some(LookupReach {
                 backward: found
@@ -321,9 +336,13 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
         })
     }
 
-    /// Returns the reach of the lookup at `index`, or `None` when it has no bound, as for a
-    /// lookup that applies itself through its rules.
-    fn reach(&mut self, index: u16) -> Option<Reach> {
+    /// Returns the reach of the lookup at `index`, which the rules of `depth` other lookups apply
+    /// in turn, or `None` when it has no bound, as for a lookup that applies itself through its
+    /// rules and for one deeper than [`MAX_NESTING`].
+    fn reach(&mut self, index: u16, depth: usize) -> Option<Reach> {
+        if depth > MAX_NESTING {
+            return None;
+        }
         let slot = usize::from(index);
         match *self.found.get(slot)? {
             Found::Read(reach) => return reach,
@@ -332,7 +351,7 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
         }
         self.found[slot] = Found::Reading;
         let reach = self.lookups.get(slot).ok().and_then(|lookup| {
-            let reach = lookup.reach(&mut |nested| self.reach(nested))?;
+            let reach = lookup.reach(&mut |nested| self.reach(nested, depth + 1))?;
             let skips =
                 LookupFlag::IGNORE_BASE_GLYPHS.to_bits() | LookupFlag::IGNORE_LIGATURES.to_bits();
             (reach.total()? <= 1 || lookup.flag().to_bits() & skips == 0).then_some(reach)
@@ -522,4 +541,50 @@ fn rule_reach(
         });
     }
     Some(reach)
+}
+
+#[cfg(test)]
+mod tests {
+    use read_fonts::tables::gsub::Gsub;
+    use read_fonts::{FontData, FontRead};
+
+    use super::{MAX_NESTING, lookup_reach};
+
+    /// Returns a `GSUB` table that applies none of its `count` lookups, of which each but the last
+    /// applies the next one to glyph 1, and the last replaces glyph 1 with glyph 2.
+    fn nested(count: u16) -> Vec<u8> {
+        let words = |words: &[u16]| -> Vec<u8> {
+            words.iter().copied().flat_map(u16::to_be_bytes).collect()
+        };
+        let mut lookups = Vec::new();
+        for index in 1..count {
+            lookups.push(words(&[6, 0, 1, 8, 3, 0, 1, 16, 0, 1, 0, index, 1, 1, 1]));
+        }
+        lookups.push(words(&[1, 0, 1, 8, 2, 8, 1, 2, 1, 1, 1]));
+        let mut offset = 2 + 2 * count;
+        let mut offsets = Vec::new();
+        for lookup in &lookups {
+            offsets.push(offset);
+            offset += u16::try_from(lookup.len()).unwrap_or(u16::MAX);
+        }
+        [
+            words(&[1, 0, 10, 12, 14, 0, 0, count]),
+            words(&offsets),
+            lookups.concat(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn lookups_nested_deeper_than_harfrust_applies_them_have_no_bound() {
+        for (count, bounded) in [(MAX_NESTING + 1, true), (MAX_NESTING + 2, false)] {
+            let table = nested(u16::try_from(count).unwrap_or(u16::MAX));
+            let gsub = Gsub::read(FontData::new(&table));
+            assert_eq!(
+                lookup_reach(Some(gsub), None, None).is_some(),
+                bounded,
+                "{count} lookups"
+            );
+        }
+    }
 }

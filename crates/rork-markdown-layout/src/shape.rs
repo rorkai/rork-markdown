@@ -4220,6 +4220,30 @@ pub(crate) fn keeps_direction(font: &Font, script: [u8; 4], direction: WritingDi
         || right_to_left_script(script) == (direction == WritingDirection::RightToLeft)
 }
 
+/// Returns whether HarfRust shapes the script that the ISO 15924 tag `script` names in `font` with
+/// its default, Hebrew or Hangul shaper, which change glyphs only through the font's lookups and,
+/// for marks and conjoining jamo, through rules of their own. The shapers of other scripts also
+/// reorder, split, insert and stretch glyphs (harfrust 0.16.2).
+pub(crate) fn shapes_by_lookups(font: &Font, script: [u8; 4]) -> bool {
+    matches!(
+        shaping_script(font, script),
+        Script::LATIN
+            | Script::GREEK
+            | Script::CYRILLIC
+            | Script::ARMENIAN
+            | Script::GEORGIAN
+            | Script::HAN
+            | Script::HIRAGANA
+            | Script::KATAKANA
+            | Script::BOPOMOFO
+            | Script::HANGUL
+            | Script::HEBREW
+            | Script::OLD_ITALIC
+            | Script::COMMON
+            | Script::INHERITED
+    )
+}
+
 /// Returns whether HarfRust gives `script` no direction of its own and shapes it in the direction
 /// of the range, as it does Old Hungarian, Old Italic, Runic and Tifinagh.
 fn has_no_direction(script: Script) -> bool {
