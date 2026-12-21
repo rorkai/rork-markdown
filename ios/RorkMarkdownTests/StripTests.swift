@@ -1098,50 +1098,16 @@ struct StripTests {
     @Test("Strips below a change above the visible area move with their text without drawing again")
     func stripsBelowAChangeMoveWithTheirText() async throws {
         try await loadStripRenderer()
-        let paragraphs: [TestBlock] = (2...60).map {
-            .paragraph([.text("Paragraph \($0). " + LayoutSamples.latin)])
-        }
-        let short = TestDocument([.paragraph([.text("Short opening.")])] + paragraphs)
-        let long = TestDocument(
-            [.paragraph([.text(String(repeating: "A longer opening that wraps. ", count: 8))])]
-                + paragraphs
-        )
-        let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
-        var replacement = PatchChanges()
-        replacement.isFullReplacement = true
-        reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
-        await reply.laidOut()
-        let window = try makeWindow()
-        let scrollView = UIScrollView(frame: window.bounds)
-        window.addSubview(scrollView)
-        window.isHidden = false
-        let surface = MarkdownSurfaceView(frame: scrollView.bounds)
         var now = CACurrentMediaTime()
-        surface.currentTime = { now }
-        surface.stripWaitLimit = .infinity
-        surface.drawsTextWithMetal = true
-        surface.onAnchorShift = { scrollView.contentOffset.y += $0 }
-        surface.reply = reply
-        scrollView.addSubview(surface)
-        surface.frame.size.height = reply.height
-        scrollView.contentSize = surface.frame.size
-        let offset = 2 * scrollView.bounds.height
-        try #require(reply.height > offset + 2 * scrollView.bounds.height)
-        scrollView.contentOffset.y = offset
-        surface.layoutIfNeeded()
-        await StripCache.shared.rendersFinished()
-        surface.layoutIfNeeded()
+        let hosted = try await ScrolledReply(clock: { now }, followsAnchor: true)
+        let surface = hosted.surface
+        let reply = hosted.reply
         let frames = surface.stripFrames
         let rendered = StripCache.shared.statistics.stripsRendered
         let fallbacks = StripCache.shared.statistics.tileFallbacks
         try #require(frames.count > 4)
-        var changes = PatchChanges()
-        changes.changedBlocks[1] = 1
         now += 0.01
-        reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
-        await reply.laidOut()
-        surface.layoutIfNeeded()
-        await StripCache.shared.rendersFinished()
+        await hosted.lengthenOpening()
         let scale = surface.traitCollection.displayScale
         let shift = (reply.stripOrigin * scale).rounded() / scale
         #expect(shift > 0)
@@ -1154,6 +1120,23 @@ struct StripTests {
             #expect(moved[index] == frames[index]?.offsetBy(dx: 0, dy: shift))
         }
         #expect(StripCache.shared.statistics.stripsRendered - rendered <= frames.count - kept.count)
+    }
+
+    @Test("A change above the visible area draws no scroll lead in a host that keeps its offset")
+    func aChangeAboveDrawsNoLeadWhereTheHostKeepsItsOffset() async throws {
+        try await loadStripRenderer()
+        var now = CACurrentMediaTime()
+        let hosted = try await ScrolledReply(clock: { now }, followsAnchor: false)
+        let rendered = StripCache.shared.statistics.stripsRendered
+        now += 0.01
+        await hosted.lengthenOpening()
+        hosted.surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        let shift = hosted.reply.stripOrigin
+        try #require(shift > 0)
+        try #require(hosted.scrollView.contentOffset.y == hosted.offset)
+        let stripsBroughtIntoRange = Int((shift / StripCache.stripHeight).rounded(.up)) + 1
+        #expect(StripCache.shared.statistics.stripsRendered - rendered <= stripsBroughtIntoRange)
     }
 
     @Test("A dark mode switch keeps code cards in light colors until the dark strips are ready")
@@ -1504,6 +1487,77 @@ private struct HostedSurface {
 
     var tileCount: Int {
         countTiles(of: surface)
+    }
+}
+
+/// A reply of a short opening paragraph and 59 longer ones in a scroll view, which shows it two
+/// screens below its top.
+@MainActor
+private struct ScrolledReply {
+    let window: UIWindow
+    let scrollView: UIScrollView
+    let reply: ReplyLayout
+    let surface: MarkdownSurfaceView
+
+    /// The content offset of the scroll view after the initializer returns.
+    let offset: CGFloat
+
+    private let paragraphs: [TestBlock] = (2...60).map {
+        .paragraph([.text("Paragraph \($0). " + LayoutSamples.latin)])
+    }
+
+    /// Shows the reply and waits until the surface shows the strips around the visible area.
+    ///
+    /// - Parameters:
+    ///   - clock: The surface's ``MarkdownSurfaceView/currentTime``.
+    ///   - followsAnchor: Whether the scroll view adds each distance that
+    ///     ``MarkdownSurfaceView/onAnchorShift`` reports to its content offset.
+    /// - Throws: The error from `makeWindow()` if UIKit does not create a window, or an issue if
+    ///   the reply is not long enough to scroll two screens down.
+    init(clock: @escaping () -> CFTimeInterval, followsAnchor: Bool) async throws {
+        let short = TestDocument([.paragraph([.text("Short opening.")])] + paragraphs)
+        reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+        var replacement = PatchChanges()
+        replacement.isFullReplacement = true
+        reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+        await reply.laidOut()
+        window = try makeWindow()
+        let scrollView = UIScrollView(frame: window.bounds)
+        self.scrollView = scrollView
+        window.addSubview(scrollView)
+        window.isHidden = false
+        surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        surface.currentTime = clock
+        surface.stripWaitLimit = .infinity
+        surface.drawsTextWithMetal = true
+        if followsAnchor {
+            surface.onAnchorShift = { scrollView.contentOffset.y += $0 }
+        }
+        surface.reply = reply
+        scrollView.addSubview(surface)
+        surface.frame.size.height = reply.height
+        scrollView.contentSize = surface.frame.size
+        offset = 2 * scrollView.bounds.height
+        try #require(reply.height > offset + 2 * scrollView.bounds.height)
+        scrollView.contentOffset.y = offset
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        surface.layoutIfNeeded()
+    }
+
+    /// Replaces the opening with one that wraps onto more lines, which moves the paragraphs below
+    /// it down, and waits until the strips that the next layout pass asks for are drawn.
+    func lengthenOpening() async {
+        let long = TestDocument(
+            [.paragraph([.text(String(repeating: "A longer opening that wraps. ", count: 8))])]
+                + paragraphs
+        )
+        var changes = PatchChanges()
+        changes.changedBlocks[1] = 1
+        reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+        await reply.laidOut()
+        surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
     }
 }
 

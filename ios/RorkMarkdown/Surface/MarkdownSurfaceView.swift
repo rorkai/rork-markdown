@@ -276,10 +276,11 @@ package final class MarkdownSurfaceView: UIView {
         stripLayers.filter { !$0.value.isHidden }.mapValues(\.frame)
     }
 
-    /// When a layout pass last found the visible area's top in a new place, that place in points
-    /// from ``ReplyLayout/stripOrigin``, the reply's ``ReplyLayout/resets`` then, and the speed
-    /// that the pass measured.
-    private var lastScroll: (time: CFTimeInterval, top: CGFloat, resets: UInt64, velocity: CGFloat)?
+    /// When a layout pass last found the visible area's top or the reply's
+    /// ``ReplyLayout/stripOrigin`` in a new place, that top, that origin, and the speed that the
+    /// pass measured.
+    private var lastScroll:
+        (time: CFTimeInterval, top: CGFloat, origin: CGFloat, velocity: CGFloat)?
 
     /// The clock in seconds that the view measures the scroll's speed with.
     ///
@@ -1638,10 +1639,7 @@ package final class MarkdownSurfaceView: UIView {
             indices = Self.stripIndices(from: clip.lowerBound, to: clip.upperBound, of: reply)
         } else {
             stripClipHeights = nil
-            let velocity = scrollVelocity(
-                atTop: visible.minY - reply.stripOrigin,
-                resets: reply.resets
-            )
+            let velocity = scrollVelocity(atTop: visible.minY, origin: reply.stripOrigin)
             let lead = StripCache.lead(atVelocity: velocity)
             let trailing = StripCache.trailingDistance
             indices = Self.stripIndices(
@@ -1856,32 +1854,38 @@ package final class MarkdownSurfaceView: UIView {
         return Array(visible.clamped(to: indices)) + others
     }
 
-    /// Returns the speed at which the visible area moves through the strips, in points per second.
+    /// Returns the speed at which the visible area moves through the view, in points per second.
     ///
     /// The speed comes from the last two layout passes that found the top in different places.
     /// A pass that finds the top where the last one left it keeps that speed, because UIKit can
     /// lay a view out more than once between two moves. The speed is 0 once the top has stayed in
     /// place for a tenth of a second.
     ///
+    /// No measurement spans a layout change that moved the strip origin. Such a change moves the
+    /// text, and the host may scroll with it or keep its offset, so the distance that the top
+    /// moved meanwhile says nothing about the scroll. The pass after the change keeps the last
+    /// speed, and the next measurement starts from it.
+    ///
     /// - Parameters:
-    ///   - top: The top of the visible area, in points from ``ReplyLayout/stripOrigin``. A layout
-    ///     change that moves the text and the scroll position together moves the origin with
-    ///     them, so it leaves this distance and the speed unchanged.
-    ///   - resets: The reply's ``ReplyLayout/resets``. A reset puts the origin back at the top
-    ///     of the reply, so the speed starts again from 0 after one.
+    ///   - top: The top of the visible area, in points from the view's top.
+    ///   - origin: The reply's ``ReplyLayout/stripOrigin``.
     /// - Returns: The speed, which is positive while the visible area moves toward the end of the
     ///   reply.
-    private func scrollVelocity(atTop top: CGFloat, resets: UInt64) -> CGFloat {
+    private func scrollVelocity(atTop top: CGFloat, origin: CGFloat) -> CGFloat {
         let now = currentTime()
-        guard let last = lastScroll, last.resets == resets, now - last.time <= 0.1 else {
-            lastScroll = (now, top, resets, 0)
+        guard let last = lastScroll, now - last.time <= 0.1 else {
+            lastScroll = (now, top, origin, 0)
             return 0
+        }
+        guard origin == last.origin else {
+            lastScroll = (now, top, origin, last.velocity)
+            return last.velocity
         }
         guard top != last.top, now > last.time else {
             return last.velocity
         }
         let velocity = (top - last.top) / CGFloat(now - last.time)
-        lastScroll = (now, top, resets, velocity)
+        lastScroll = (now, top, origin, velocity)
         return velocity
     }
 
