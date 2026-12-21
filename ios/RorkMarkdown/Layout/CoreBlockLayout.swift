@@ -92,8 +92,9 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// About how many bytes of memory the layout keeps.
     ///
-    /// On an iOS 27.2 simulator (2026-12-20), the estimate lay between 14% below and 23% above
-    /// what the malloc statistics grew by for each of 95 sample blocks.
+    /// On an iOS 27.2 simulator (2026-12-21), the estimate lay between 17% below and 14% above
+    /// what the malloc statistics grew by for 93 of 95 sample blocks, and up to 48% below for the
+    /// other two. For the `math` document in `fixtures/documents`, it lay 3% above.
     package private(set) var retainedBytes = 0
 
     /// Whether the block's text has a strikethrough, an underline or a task box, which the layout
@@ -885,9 +886,10 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns about how many bytes of memory the layout keeps.
     private func estimateRetainedBytes() -> Int {
-        var bytes = 600 + 25 * textLength + 280 * lines.count + lineDrawingHeights.byteCount
+        var bytes = 1_000 + 2 * textLength + 175 * lines.count + lineDrawingHeights.byteCount
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
-            bytes += 1_360 + 90 * paragraph.displayList.lineGroups.reduce(0) { $0 + $1.runCount }
+            let groupBytes = paragraph.displayList.lineGroups.reduce(0) { $0 + $1.bytes.count }
+            bytes += 1_000 + groupBytes * 3 / 2
         }
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
     }
