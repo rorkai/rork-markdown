@@ -325,27 +325,30 @@ fn lookups(feature: [u8; 4], lookup_type: u16, subtable: &[u8]) -> Vec<u8> {
 /// Returns a `GSUB` or `GPOS` table whose `feature`, for every script, applies the first of
 /// `lookups`, each a lookup type with its only subtable, which can name the others.
 fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
-    layout_table(&[(feature, 0)], lookups)
+    layout_table(&[(feature, &[0])], lookups)
 }
 
-/// Returns a `GSUB` or `GPOS` table in which each of `features`, a tag and the index of a lookup in
-/// `lookups`, applies that lookup for every script. Each of `lookups` is a lookup type and its only
-/// subtable.
-fn layout_table(features: &[([u8; 4], u16)], lookups: &[(u16, &[u8])]) -> Vec<u8> {
+/// Returns a `GSUB` or `GPOS` table in which each of `features`, a tag and the indices of lookups
+/// in `lookups`, applies those lookups for every script. Each of `lookups` is a lookup type and its
+/// only subtable.
+fn layout_table(features: &[([u8; 4], &[u16])], lookups: &[(u16, &[u8])]) -> Vec<u8> {
     let feature_count = u16::try_from(features.len()).unwrap_or(0);
     let feature_indices: Vec<u8> = (0..feature_count).flat_map(u16::to_be_bytes).collect();
-    let feature_records: Vec<u8> = features
-        .iter()
-        .zip(0_u16..)
-        .flat_map(|(&(tag, _), index)| {
-            tag.into_iter()
-                .chain((2 + 6 * feature_count + 6 * index).to_be_bytes())
-        })
-        .collect();
-    let feature_tables: Vec<u8> = features
-        .iter()
-        .flat_map(|&(_, lookup)| [0, 1, lookup].into_iter().flat_map(u16::to_be_bytes))
-        .collect();
+    let mut feature_records = Vec::new();
+    let mut feature_tables = Vec::new();
+    let mut feature_end = 2 + 6 * feature_count;
+    for &(tag, indices) in features {
+        feature_records.extend(tag);
+        feature_records.extend(feature_end.to_be_bytes());
+        let lookup_count = u16::try_from(indices.len()).unwrap_or(0);
+        feature_tables.extend(
+            [0, lookup_count]
+                .into_iter()
+                .chain(indices.iter().copied())
+                .flat_map(u16::to_be_bytes),
+        );
+        feature_end += 4 + 2 * lookup_count;
+    }
     let count = u16::try_from(lookups.len()).unwrap_or(0);
     let mut offset = 2 + 2 * count;
     let mut offsets = Vec::new();
@@ -366,7 +369,7 @@ fn layout_table(features: &[([u8; 4], u16)], lookups: &[(u16, &[u8])]) -> Vec<u8
         &0x0001_0000_u32.to_be_bytes(),
         &10_u16.to_be_bytes(),
         &(28 + 2 * feature_count).to_be_bytes(),
-        &(30 + 14 * feature_count).to_be_bytes(),
+        &(28 + 2 * feature_count + feature_end).to_be_bytes(),
         &1_u16.to_be_bytes(),
         b"DFLT",
         &8_u16.to_be_bytes(),
@@ -2514,7 +2517,7 @@ fn marks_that_start_a_line_after_a_space_stay_in_place_when_the_font_attaches_on
     let groups = laid_out(text, &one_run(text), &attached, &width(40.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 10)]);
     let gpos = layout_table(
-        &[(*b"mark", 0), (*b"mkmk", 1)],
+        &[(*b"mark", &[0]), (*b"mkmk", &[1])],
         &[(4, &attachment(1, 4, 700)), (6, &attachment(2, 1, 500))],
     );
     let on_space = [font().table(*b"GPOS", gpos).instance()?];
@@ -9901,20 +9904,29 @@ fn streamed_font(tables: Vec<([u8; 4], Vec<u8>)>) -> Result<FontInstance, font::
 /// Returns a `GSUB` table whose `fina` feature replaces `glyph` with `replacement`, as an Arabic
 /// font gives a letter that joins only the letter before it its final form.
 fn final_form(glyph: u16, replacement: u16) -> Vec<u8> {
-    let single = bytes(&[
+    lookups(*b"fina", 1, &single(glyph, replacement))
+}
+
+/// Returns a subtable of a `GSUB` lookup of type 1 that replaces `glyph` with `replacement`.
+fn single(glyph: u16, replacement: u16) -> Vec<u8> {
+    bytes(&[
         &2_u16.to_be_bytes(),
         &8_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
         &replacement.to_be_bytes(),
         &coverage(glyph),
-    ]);
-    lookups(*b"fina", 1, &single)
+    ])
 }
 
 /// Returns a `GSUB` table whose `calt` feature replaces each glyph of `replacements`, sorted by
 /// the glyph that they replace, with its replacement from the end of the text back when `next` or
 /// a replacement follows it, so that `next` after a row of those glyphs changes the whole row.
 fn cascading(replacements: &[(u16, u16)], next: u16) -> Vec<u8> {
+    lookups(*b"calt", 8, &reverse_chaining(replacements, next))
+}
+
+/// Returns the subtable of a `GSUB` lookup of type 8 that [`cascading`] describes.
+fn reverse_chaining(replacements: &[(u16, u16)], next: u16) -> Vec<u8> {
     let count = u16::try_from(replacements.len()).unwrap_or(0);
     let mut following: Vec<u16> = replacements
         .iter()
@@ -9926,7 +9938,7 @@ fn cascading(replacements: &[(u16, u16)], next: u16) -> Vec<u8> {
     let words = |values: &mut dyn Iterator<Item = u16>| -> Vec<u8> {
         values.flat_map(u16::to_be_bytes).collect()
     };
-    let subtable = bytes(&[
+    bytes(&[
         &1_u16.to_be_bytes(),
         &(12 + 2 * count).to_be_bytes(),
         &0_u16.to_be_bytes(),
@@ -9940,8 +9952,37 @@ fn cascading(replacements: &[(u16, u16)], next: u16) -> Vec<u8> {
         &1_u16.to_be_bytes(),
         &u16::try_from(following.len()).unwrap_or(0).to_be_bytes(),
         &words(&mut following.into_iter()),
-    ]);
-    lookups(*b"calt", 8, &subtable)
+    ])
+}
+
+/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at `nested` to `first`
+/// when the eighth glyph after it is one of `last` and the seven before that are each one of
+/// `between`, where both lists are sorted.
+fn eighth_after(first: u16, between: &[u16], last: &[u16], nested: u16) -> Vec<u8> {
+    let between_at = 38_u16;
+    let last_at = between_at + 4 + 2 * u16::try_from(between.len()).unwrap_or(0);
+    let glyphs = |glyphs: &[u16]| -> Vec<u8> {
+        [1, u16::try_from(glyphs.len()).unwrap_or(0)]
+            .into_iter()
+            .chain(glyphs.iter().copied())
+            .flat_map(u16::to_be_bytes)
+            .collect()
+    };
+    bytes(&[
+        &3_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &32_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &between_at.to_be_bytes().repeat(7),
+        &last_at.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &nested.to_be_bytes(),
+        &coverage(first),
+        &glyphs(between),
+        &glyphs(last),
+    ])
 }
 
 /// A version of a streamed paragraph.
@@ -10232,11 +10273,32 @@ fn a_paragraph_laid_out_again_after_each_change_matches_its_fresh_layout()
 #[test]
 fn a_change_that_a_chain_of_lookups_carries_far_back_lays_out_as_a_fresh_layout()
 -> Result<(), Box<dyn std::error::Error>> {
+    let reverted = layout_table(
+        &[(*b"calt", &[0]), (*b"liga", &[1])],
+        &[
+            (8, &reverse_chaining(&[(4, 8), (6, 3)], 7)),
+            (1, &single(3, 6)),
+        ],
+    );
+    let mut steps = vec![(6, eighth_after(6, &[3, 6], &[3, 7], 14)); 12];
+    steps.extend([
+        (6, eighth_after(4, &[3, 6], &[3], 15)),
+        (1, single(3, 6)),
+        (1, single(6, 3)),
+        (1, single(4, 8)),
+    ]);
+    let steps: Vec<(u16, &[u8])> = steps
+        .iter()
+        .map(|(kind, subtable)| (*kind, subtable.as_slice()))
+        .collect();
+    let stepping = layout_table(&[(*b"calt", &(0..14).collect::<Vec<_>>())], &steps);
     let fonts = [
         streamed_font(vec![(*b"GSUB", cascading(&[(6, 3), (10, 9)], 7))])?,
         streamed_font(vec![(*b"GSUB", backtracking(6, 7, 8))])?,
         streamed_font(vec![(*b"GSUB", cascading(&[(10, 9), (12, 3)], 15))])?,
         streamed_font(vec![(*b"GSUB", backtracking(12, 11, 13))])?,
+        streamed_font(vec![(*b"GSUB", reverted), (*b"GPOS", kerning(6, 6, -30))])?,
+        streamed_font(vec![(*b"GSUB", stepping), (*b"GPOS", kerning(6, 6, -30))])?,
     ];
     let texts = [
         (
@@ -10265,6 +10327,8 @@ fn a_change_that_a_chain_of_lookups_carries_far_back_lays_out_as_a_fresh_layout(
             format!("{}{}\u{5B4} סוף", "שלום עולם ".repeat(60), "ש".repeat(100)),
         ),
         (3, format!("שלום ({} סוף", "ש".repeat(400))),
+        (4, format!("lorem a{}y ipsum", "x".repeat(110))),
+        (5, format!("lorem a{}y ipsum", "x".repeat(103))),
     ];
     let mut random = Random(0x5EED_0002);
     for (font, text) in &texts {
@@ -10304,6 +10368,48 @@ fn a_change_that_a_chain_of_lookups_carries_far_back_lays_out_as_a_fresh_layout(
                 if let Some(difference) = first_group_difference(paragraph.line_groups(), &expected)
                 {
                     panic!("font {font}, {text:?} {runs:?} {style:?}: {difference}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_leading_mark_that_text_after_a_change_moves_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [mark_and_hebrew()?];
+    for spaces in [6, 100] {
+        let start = format!("\u{591}{}", "\u{2007}".repeat(spaces));
+        let texts = [
+            format!("{start} "),
+            format!("{start}\u{5D0}"),
+            start.clone(),
+            format!("{start}\u{5D0}"),
+            format!("{start} "),
+        ];
+        for split in [None, Some(2)] {
+            for width in [6.0, 26.0, 56.0, 1000.0] {
+                let style = right_to_left(width);
+                let mut paragraph = ParagraphLayout::new();
+                for text in &texts {
+                    let mut runs = one_run(text);
+                    if let Some(split) = split {
+                        runs[0].range.end = split;
+                        runs.push(StyleRun {
+                            range: split..u32::try_from(text.len())?,
+                            font: 0,
+                            style: 1,
+                        });
+                    }
+                    let mut expected = Vec::new();
+                    Typesetter::new().lay_out(text, &runs, &[], &fonts, &style, &mut expected)?;
+                    paragraph.lay_out(text, &runs, &[], &fonts, &style)?;
+                    if let Some(difference) =
+                        first_group_difference(paragraph.line_groups(), &expected)
+                    {
+                        panic!("{text:?} {runs:?} {style:?}: {difference}");
+                    }
                 }
             }
         }

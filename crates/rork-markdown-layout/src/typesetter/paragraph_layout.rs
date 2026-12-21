@@ -7,7 +7,7 @@ use rork_markdown_math::Mode;
 use super::{
     Advance, Boundary, Error, InlineFormula, Item, ParagraphStyle, ShapedGlyph, StyleRun, TabStop,
     Typesetter, Writer, add_cluster_boundaries, bytes, check_input, check_metrics, context_end,
-    end_item, is_right_to_left, push_run, runs_ending_with_clusters, shape_text,
+    end_item, index, is_right_to_left, offset_of, push_run, runs_ending_with_clusters, shape_text,
 };
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
@@ -419,32 +419,34 @@ impl Typesetter {
         changed
     }
 
-    /// Shapes the text again from the first item that reads text at `changed` or after it, which
-    /// is the first offset where the text, its style runs, its analysis, its fallback fonts or its
+    /// Shapes the text again from the first item that reads text at `changed` or after it, which is
+    /// the first offset where the text, its style runs, its analysis, its fallback fonts or its
     /// items differ from the version that the typesetter's glyphs and boundaries belong to, whose
     /// items are `old_items`. An item reads the text up to
     /// [`SHAPING_CONTEXT`](super::SHAPING_CONTEXT) characters after it, which HarfRust takes as
-    /// context. Returns the offset before which the glyphs and boundaries are the old ones, or
-    /// `None` when no item reads that text.
+    /// context. An item that starts with a mark that moves at the start of a right-to-left line
+    /// also reads up to the last character that [`Item::line_end_mark`](super::Item) records, and a
+    /// change there counts as a change at the item's start, because it can move the mark. Returns
+    /// the offset before which the glyphs and boundaries are the old ones, or `None` when no item
+    /// reads that text.
     ///
-    /// The item keeps its old glyphs before a stitch point and takes the rest from shaping the
-    /// text from an earlier window start, when its font's [`Font::max_context`] is at most
-    /// [`MAX_CONTEXT`], as [`Self::window`] finds the two, and when the new glyphs from a little
+    /// The item keeps its old glyphs before a stitch point and takes the rest from shaping the text
+    /// from an earlier window start, as [`Self::window`] finds the two, when its font's
+    /// [`Font::backward_reach`] is at most [`MAX_BACKWARD_REACH`] and the new glyphs from a little
     /// after the window start up to the stitch point are the old ones. The stitch point first lies
-    /// a context and two clusters before the change, and the window start [`WINDOW`] clusters
-    /// before it. A lookup of the font reads no further than that context, so a change can move no
-    /// glyph before the stitch point, and shaping from the window start gives the glyphs that
-    /// shaping the whole item gives from the stitch point on, unless a chain of lookups carries a
-    /// change further than one context. Such a chain changes a glyph between the window start and
-    /// the stitch point. Then a stitch point [`WINDOW`] clusters before the change is tried once,
-    /// with a window start [`WIDE_WINDOW`] clusters before it, and after that the items shape
-    /// again whole.
+    /// that reach and two clusters before the change, and the window start [`WINDOW`] clusters
+    /// before it. The lookups of the font carry a change back by no more than that reach, so a
+    /// change can move no glyph before the stitch point, and shaping from the window start gives
+    /// the glyphs that shaping the whole item gives from the stitch point on. When the new glyphs
+    /// before the stitch point still differ from the old ones, a stitch point [`WINDOW`] clusters
+    /// before the change is tried once, with a window start [`WIDE_WINDOW`] clusters before it, and
+    /// after that the items shape again whole.
     ///
     /// HarfRust's `unsafe_to_concat` flag cannot tell where to shape again, because a `GPOS` pair
-    /// lookup sets it on each pair of glyphs that it reads, kerned or not, so SF Pro has it on every
-    /// glyph (harfrust 0.16.2, iOS 27.2 simulator, 2026-12-21).
+    /// lookup sets it on each pair of glyphs that it reads, kerned or not, so SF Pro has it on
+    /// every glyph (harfrust 0.16.2, iOS 27.2 simulator, 2026-12-21).
     ///
-    /// [`Font::max_context`]: crate::font::Font::max_context
+    /// [`Font::backward_reach`]: crate::font::Font::backward_reach
     fn reshape(
         &mut self,
         text: &str,
@@ -452,6 +454,15 @@ impl Typesetter {
         (length, changed): (u32, u32),
         old_items: &[Item],
     ) -> Result<Option<u32>, Error> {
+        let changed = self
+            .items
+            .iter()
+            .filter(|item| {
+                item.line_end_mark
+                    .is_some_and(|mark| mark_read_end(text, mark) > changed)
+            })
+            .map(|item| item.range.start)
+            .fold(changed, u32::min);
         let Some(first) = self
             .items
             .iter()
@@ -463,19 +474,19 @@ impl Typesetter {
             item.glyphs = old.glyphs.clone();
         }
         let item = &self.items[first];
-        let context = fonts[usize::from(item.font)]
+        let reach = fonts[usize::from(item.font)]
             .font
-            .max_context()
-            .filter(|&context| context <= MAX_CONTEXT && item.formula.is_none());
+            .backward_reach()
+            .filter(|&reach| reach <= MAX_BACKWARD_REACH && item.formula.is_none());
         let old = old_items
             .get(first)
             .filter(|old| old.range.start == item.range.start);
-        if let (Some(context), Some(old)) = (context, old) {
+        if let (Some(reach), Some(old)) = (reach, old) {
             let ends = (item.range.start, changed.min(old.range.end));
             let mut shaped = Vec::new();
-            let context = usize::from(context);
-            for clusters in [(context + 2, WINDOW), (WINDOW, WIDE_WINDOW)] {
-                let Some(window) = self.window(text, ends, context, clusters) else {
+            let reach = usize::from(reach);
+            for clusters in [(reach + 2, WINDOW), (WINDOW, WIDE_WINDOW)] {
+                let Some(window) = self.window(text, ends, reach, clusters) else {
                     break;
                 };
                 if self.stitch(text, fonts, length, (first, old), window, &mut shaped)? {
@@ -488,27 +499,27 @@ impl Typesetter {
     }
 
     /// Returns the window from which [`Self::reshape`] shapes the text of an item that starts at
-    /// `start` again, given a change at `end` or after it, in a font whose lookups read `context`
-    /// glyphs at most, with its stitch point `behind` counted clusters before `end` and its start
-    /// `clusters` counted clusters before the stitch point, or at the first boundary before that
-    /// where shaping the text on each side on its own gives the whole text's glyphs. Returns
-    /// `None` when the window reaches the item's start.
+    /// `start` again, given a change at `end` or after it, in a font whose lookups carry a change
+    /// back by `reach` glyphs at most, with its stitch point `behind` counted clusters before `end`
+    /// and its start `clusters` counted clusters before the stitch point, or at the first boundary
+    /// before that where shaping the text on each side on its own gives the whole text's glyphs.
+    /// Returns `None` when the window reaches the item's start.
     ///
     /// The counted clusters are those that hold a character that is neither a mark nor
     /// default-ignorable, because a lookup can pass over the glyphs of the others, and each counted
     /// cluster holds at least one glyph that no lookup of the font passes over, since none that
     /// reads more than one glyph skips base glyphs or ligatures. The glyphs are compared from the
-    /// point that lies `context` counted clusters and two more after the window start, because
-    /// shaping also takes the positions of a pair of glyphs that Core Text kerns from shaping
-    /// again from the cluster before the pair, as [`shape::shape`](crate::shape::shape) describes.
+    /// point that lies `reach` counted clusters and two more after the window start, because
+    /// shaping also takes the positions of a pair of glyphs that Core Text kerns from shaping again
+    /// from the cluster before the pair, as [`shape::shape`](crate::shape::shape) describes.
     fn window(
         &self,
         text: &str,
         (start, end): (u32, u32),
-        context: usize,
+        reach: usize,
         (behind, clusters): (usize, usize),
     ) -> Option<Window> {
-        let reach = context + 2;
+        let ahead = reach + 2;
         let last = self
             .boundaries
             .partition_point(|boundary| boundary.offset < end);
@@ -537,7 +548,7 @@ impl Typesetter {
                 }
                 continue;
             };
-            if compared_from.is_none() && counted + reach >= clusters {
+            if compared_from.is_none() && counted + ahead >= clusters {
                 compared_from = Some(boundary.offset);
             }
             if counted >= clusters && boundary.safe {
@@ -775,9 +786,10 @@ const WINDOW: usize = 64;
 /// first one differ from the old ones.
 const WIDE_WINDOW: usize = 4 * WINDOW;
 
-/// The widest [`Font::max_context`](crate::font::Font::max_context) of a font whose items
-/// [`Typesetter::reshape`] shapes again from a window.
-const MAX_CONTEXT: u16 = 16;
+/// The widest [`Font::backward_reach`](crate::font::Font::backward_reach) of a font whose items
+/// [`Typesetter::reshape`] shapes again from a window, which leaves 30 of the [`WINDOW`] clusters
+/// of the first window to compare.
+const MAX_BACKWARD_REACH: u16 = 32;
 
 /// Where [`Typesetter::reshape`] shapes the text of an item again from, where it compares the
 /// new glyphs with the old ones from, and its stitch point, before which the item keeps its old
@@ -787,6 +799,15 @@ struct Window {
     start: u32,
     compared_from: u32,
     stitch: u32,
+}
+
+/// Returns the end of the last character that shaping reads to decide whether the leading mark
+/// that `mark` records moves, as [`Item::line_end_mark`](super::Item) holds it.
+fn mark_read_end(text: &str, (_, last): (u32, u32)) -> u32 {
+    last + text[index(last)..]
+        .chars()
+        .next()
+        .map_or(0, |character| offset_of(character.len_utf8()))
 }
 
 /// Whether a lookup can pass over every glyph of the cluster that holds `text`, which holds when

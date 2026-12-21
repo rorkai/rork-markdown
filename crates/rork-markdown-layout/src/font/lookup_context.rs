@@ -1,13 +1,14 @@
-//! Finds how many glyphs the lookups of a font's `GSUB` and `GPOS` tables read around the glyph
-//! that they apply at, as [`Font::max_context`](super::Font::max_context) describes.
+//! Finds how far back a change in the text can change the glyphs that the lookups of a font's
+//! `GSUB` and `GPOS` tables give, as [`Font::backward_reach`](super::Font::backward_reach)
+//! describes.
 
 use read_fonts::tables::gpos::{Gpos, PositionLookup, PositionSubtables};
-use read_fonts::tables::gsub::{
-    Gsub, LigatureSubst, ReverseChainSingleSubst, SubstitutionLookup, SubstitutionSubtables,
-};
+use read_fonts::tables::gsub::{Gsub, LigatureSubst, SubstitutionLookup, SubstitutionSubtables};
 use read_fonts::tables::layout::{
-    ChainedSequenceContext, LayoutOffsetArray, LookupFlag, SequenceContext, SequenceLookupRecord,
+    ChainedSequenceContext, FeatureList, LayoutOffsetArray, LookupFlag, SequenceContext,
+    SequenceLookupRecord,
 };
+use read_fonts::types::{MajorMinor, Tag};
 use read_fonts::{FontRead, ReadError};
 
 /// The glyphs that a lookup reads before the glyph that it applies at, and from that glyph on.
@@ -34,23 +35,60 @@ impl Reach {
     }
 }
 
-/// Returns the most glyphs that one lookup of `gsub` or `gpos` reads, with the glyphs that the
-/// lookups it applies read, or `None` when a lookup can read any number of glyphs or a table
-/// cannot be read.
-pub(super) fn max_context(
+/// Returns how many glyphs before a changed glyph the lookups of `gsub` and `gpos` can change,
+/// which is the sum over their lookups of the glyphs that each reads after the glyph where it
+/// applies, counted once for each feature tag that holds the lookup. Returns `None` when a lookup
+/// can carry a change back by any number of glyphs, when a table has feature variations or a
+/// version after 1.1, and when a table cannot be read.
+pub(super) fn backward_reach(
     gsub: Option<Result<Gsub<'_>, ReadError>>,
     gpos: Option<Result<Gpos<'_>, ReadError>>,
 ) -> Option<u16> {
-    let mut most = 0;
+    let mut sum: u16 = 0;
     if let Some(gsub) = gsub {
-        let lookups = gsub.ok()?.lookup_list().ok()?.lookups();
-        most = most.max(Lookups::new(lookups).max_context()?);
+        let gsub = gsub.ok()?;
+        if gsub.version() > MajorMinor::VERSION_1_1 || gsub.feature_variations().is_some() {
+            return None;
+        }
+        let lookups = gsub.lookup_list().ok()?.lookups();
+        let applied = applications(&gsub.feature_list().ok()?, lookups.len())?;
+        sum = sum.checked_add(Lookups::new(lookups).backward_reach(&applied)?)?;
     }
     if let Some(gpos) = gpos {
-        let lookups = gpos.ok()?.lookup_list().ok()?.lookups();
-        most = most.max(Lookups::new(lookups).max_context()?);
+        let gpos = gpos.ok()?;
+        if gpos.version() > MajorMinor::VERSION_1_1 || gpos.feature_variations().is_some() {
+            return None;
+        }
+        let lookups = gpos.lookup_list().ok()?.lookups();
+        let applied = applications(&gpos.feature_list().ok()?, lookups.len())?;
+        sum = sum.checked_add(Lookups::new(lookups).backward_reach(&applied)?)?;
     }
-    Some(most)
+    Some(sum)
+}
+
+/// Returns for each of `count` lookups how many features with different tags hold it, which bounds
+/// how often shaping applies it, because HarfRust applies the lookups of each stage of its plan
+/// once and gives every feature one stage. Returns `None` when a feature cannot be read or names a
+/// lookup past `count`.
+fn applications(features: &FeatureList<'_>, count: usize) -> Option<Vec<u16>> {
+    let mut held: Vec<(u16, Tag)> = Vec::new();
+    for record in features.feature_records() {
+        let feature = record.feature(features.offset_data()).ok()?;
+        let tag = record.feature_tag();
+        held.extend(
+            feature
+                .lookup_list_indices()
+                .iter()
+                .map(|index| (index.get(), tag)),
+        );
+    }
+    held.sort_unstable();
+    held.dedup();
+    let mut applied = vec![0; count];
+    for (index, _) in held {
+        *applied.get_mut(usize::from(index))? += 1;
+    }
+    Some(applied)
 }
 
 /// A lookup of a `GSUB` or `GPOS` table.
@@ -82,10 +120,16 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
         Self { lookups, found }
     }
 
-    fn max_context(&mut self) -> Option<u16> {
-        (0..self.found.len()).try_fold(0, |most, index| {
-            let index = u16::try_from(index).ok()?;
-            Some(most.max(self.reach(index)?.total()?))
+    /// Returns the sum over the lookups of the glyphs that each reads after the glyph where it
+    /// applies, counted as often as `applied` gives for it, or `None` when a lookup has no bound.
+    fn backward_reach(&mut self, applied: &[u16]) -> Option<u16> {
+        (0..self.found.len()).try_fold(0_u16, |sum, slot| {
+            let reach = self.reach(u16::try_from(slot).ok()?)?;
+            let back = reach
+                .from
+                .saturating_sub(1)
+                .checked_mul(*applied.get(slot)?)?;
+            sum.checked_add(back)
         })
     }
 
@@ -150,16 +194,7 @@ impl Lookup for SubstitutionLookup<'_> {
                     Some(reach.widest(chained_context_reach(&subtable.ok()?, nested)?))
                 })
             }
-            SubstitutionSubtables::Reverse(subtables) => {
-                subtables.iter().try_fold(Reach::ONE, |reach, subtable| {
-                    let ReverseChainSingleSubst::Format1(subtable) = subtable.ok()? else {
-                        return None;
-                    };
-                    let from = subtable.lookahead_glyph_count().checked_add(1)?;
-                    let before = subtable.backtrack_glyph_count();
-                    Some(reach.widest(Reach { before, from }))
-                })
-            }
+            SubstitutionSubtables::Reverse(_) => None,
         }
     }
 }
@@ -173,8 +208,8 @@ impl Lookup for PositionLookup<'_> {
         match self.subtables().ok()? {
             PositionSubtables::Single(_) | PositionSubtables::EmptyExtension => Some(Reach::ONE),
             PositionSubtables::Pair(_) => Some(Reach::PAIR),
-            PositionSubtables::Cursive(_)
-            | PositionSubtables::MarkToBase(_)
+            PositionSubtables::Cursive(_) => None,
+            PositionSubtables::MarkToBase(_)
             | PositionSubtables::MarkToLig(_)
             | PositionSubtables::MarkToMark(_) => Some(Reach::BACK),
             PositionSubtables::Contextual(subtables) => {
