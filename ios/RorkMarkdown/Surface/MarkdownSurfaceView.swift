@@ -3475,9 +3475,10 @@ package final class MarkdownSurfaceView: UIView {
     /// the code is wider than the card, the strip renderer can draw the layer's images, as
     /// ``CodeTextLayer/draws(_:)`` decides, and the card's border is opaque. A touch counts only
     /// until the enclosing scroll view drags or decelerates, because the reader then scrolls the
-    /// view and not the code. A wide card whose code scrolls without meeting these conditions, or
-    /// whose layer failed to draw an image, joins ``codeCardsScrollingInTiles`` until its scroll
-    /// ends. A layer whose card no longer meets these conditions ends its scroll there, and a
+    /// view and not the code. A wide card whose code scrolls without meeting these conditions,
+    /// whose layer failed to draw an image, or which tiles draw, joins
+    /// ``codeCardsScrollingInTiles`` until its scroll ends, so that its code never waits for the
+    /// first image of a layer. A layer whose card no longer meets these conditions ends its scroll there, and a
     /// failed layer keeps its last image until tiles draw the card. A layer whose scroll is
     /// ending goes once the visible strips draw the code where the scroll rests. A layer shows
     /// once its first image is ready. If the card's background is translucent, its layer shows
@@ -3508,6 +3509,9 @@ package final class MarkdownSurfaceView: UIView {
             card.drawsCard = !drawsCode
             guard drawsCode else {
                 card.codeTextLayer = nil
+                if scrolls, isWide {
+                    codeCardsScrollingInTiles.insert(block.id)
+                }
                 continue
             }
             guard card.codeTextLayer != nil || scrolls && isWide else {

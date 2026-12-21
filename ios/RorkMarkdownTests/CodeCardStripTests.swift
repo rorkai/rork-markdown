@@ -248,6 +248,70 @@ extension StripTests {
         #expect(card.isHidden)
         #expect(card.codeTextLayer == nil)
     }
+
+    @Test("A narrower view during a drag shows the card's code once and with its scroll view")
+    func narrowerViewDuringADragShowsTheCodeOnce() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
+        let layout = hosted.document.layout
+        let card = try #require(codeCard(of: hosted.surface))
+        try await drag(card, of: hosted, to: 96)
+        let width = card.frame.width
+        hosted.surface.frame.size.width -= 40
+        for offset in [104, 112, 120] as [CGFloat] {
+            card.scrollView.contentOffset = CGPoint(x: offset, y: 0)
+            hosted.surface.layoutIfNeeded()
+            try expectCodeShownOnce(card, of: hosted)
+        }
+        await layout.laidOut()
+        for offset in [128, 136, 144] as [CGFloat] {
+            card.scrollView.contentOffset = CGPoint(x: offset, y: 0)
+            hosted.surface.layoutIfNeeded()
+            try expectCodeShownOnce(card, of: hosted)
+            await StripCache.shared.rendersFinished()
+            hosted.surface.layoutIfNeeded()
+            try expectCodeShownOnce(card, of: hosted)
+        }
+        await settle(hosted)
+        #expect(card.frame.width == width - 40)
+        #expect(hosted.surface.codeCardState(of: card)?.isDrawnByRenderer == false)
+        card.touchUp()
+        await settle(hosted)
+        #expect(card.codeTextLayer == nil)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
+        #expect(hosted.surface.codeCardState(of: card)?.isDrawnByRenderer == true)
+        #expect(hosted.surface.codeCardState(of: card)?.isBehind == false)
+    }
+
+    @Test("A narrower view right after a drag ends shows the card's code once where it stopped")
+    func narrowerViewAfterADragShowsTheCodeOnce() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
+        let layout = hosted.document.layout
+        let card = try #require(codeCard(of: hosted.surface))
+        try await drag(card, of: hosted, to: 96)
+        card.touchUp()
+        hosted.surface.layoutIfNeeded()
+        hosted.surface.frame.size.width -= 40
+        hosted.surface.layoutIfNeeded()
+        try expectCodeShownOnce(card, of: hosted)
+        await layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        try expectCodeShownOnce(card, of: hosted)
+        await settle(hosted)
+        try expectCodeShownOnce(card, of: hosted)
+        #expect(card.codeTextLayer == nil)
+        #expect(card.scrollView.contentOffset.x == 96)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
+    }
+}
+
+/// Expects a surface to show its card's code at its scroll view's offset and nowhere twice.
+@MainActor
+private func expectCodeShownOnce(_ card: CodeBlockView, of hosted: HostedSurface) throws {
+    let state = try #require(hosted.surface.codeCardState(of: card))
+    #expect(!state.isBehind)
+    #expect(!state.isDoubled)
 }
 
 /// A reply with a code block whose first line is many times wider than the card, between two
