@@ -57,57 +57,52 @@ package final class CoreDisplayList: Sendable {
     /// The line groups of the paragraph, from the top.
     package let lineGroups: [LineGroup]
 
-    /// The core's display list, which this object owns and frees when it is deinitialized.
-    ///
-    /// It is `nonisolated(unsafe)` because the core never changes a display list once it creates
-    /// it, and every call on one except the free call may run on any thread at the same time as
-    /// others. Only `deinit` frees it, and no other call can run by then.
-    private nonisolated(unsafe) let displayList: OpaquePointer
+    /// The core's display list, which this object and its line groups share.
+    private let handle: DisplayListHandle
+
+    private var displayList: OpaquePointer {
+        handle.pointer
+    }
 
     /// Takes ownership of a display list from `rmd_display_list_create` and reads its line groups.
     ///
-    /// The display list is freed when the initializer throws.
+    /// The line groups read their bytes where the core keeps them, so the display list stays
+    /// until this object and every copy of its line groups are gone. It is freed when the
+    /// initializer throws.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give a line group.
     ///   ``CoreFontState/Failure/lineGroup(_:)`` if a line group breaks the format.
     init(taking displayList: OpaquePointer) throws(CoreFontState.Failure) {
-        self.displayList = displayList
+        let handle = DisplayListHandle(displayList)
+        self.handle = handle
         var lineGroups: [LineGroup] = []
-        do throws(CoreFontState.Failure) {
-            var count = 0
-            let status = rmd_display_list_line_group_count(displayList, &count)
-            guard status == RMD_OK else {
+        var count = 0
+        let status = rmd_display_list_line_group_count(displayList, &count)
+        guard status == RMD_OK else {
+            throw .status(status)
+        }
+        lineGroups.reserveCapacity(count)
+        for index in 0..<count {
+            var bytes: UnsafePointer<UInt8>?
+            var length = 0
+            let status = rmd_display_list_line_group_bytes(displayList, index, &bytes, &length)
+            guard status == RMD_OK, let bytes else {
                 throw .status(status)
             }
-            lineGroups.reserveCapacity(count)
-            for index in 0..<count {
-                var bytes: UnsafePointer<UInt8>?
-                var length = 0
-                let status = rmd_display_list_line_group_bytes(displayList, index, &bytes, &length)
-                guard status == RMD_OK, let bytes else {
-                    throw .status(status)
-                }
-                do {
-                    lineGroups.append(
-                        try LineGroup(
-                            bytes: Array(UnsafeBufferPointer(start: bytes, count: length))
+            do {
+                lineGroups.append(
+                    try LineGroup(
+                        bytes: LineGroupBytes(
+                            borrowing: UnsafeBufferPointer(start: bytes, count: length),
+                            owner: handle
                         )
                     )
-                } catch {
-                    throw .lineGroup(error)
-                }
+                )
+            } catch {
+                throw .lineGroup(error)
             }
-        } catch {
-            var displayList: OpaquePointer? = displayList
-            _ = rmd_display_list_free(&displayList)
-            throw error
         }
         self.lineGroups = lineGroups
-    }
-
-    deinit {
-        var displayList: OpaquePointer? = displayList
-        _ = rmd_display_list_free(&displayList)
     }
 
     /// Returns the position whose caret lies nearest a point.
@@ -304,5 +299,26 @@ extension RmdRect {
             width: Float(rect.size.width),
             height: Float(rect.size.height)
         )
+    }
+}
+
+/// A display list of the core, freed once nothing holds it.
+///
+/// It is `Sendable`, with its pointer `nonisolated(unsafe)`, because the core never changes a
+/// display list once it creates it, and every call on one except the free call may run on any
+/// thread at the same time as others. A ``CoreDisplayList`` and each of its line groups hold the
+/// handle while they call the core or read the bytes of a line group. So `deinit`, which frees the
+/// display list, runs only after the last call and read have ended, on whichever thread lets go of
+/// the handle last.
+private final class DisplayListHandle: Sendable {
+    nonisolated(unsafe) let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        var pointer: OpaquePointer? = pointer
+        _ = rmd_display_list_free(&pointer)
     }
 }
