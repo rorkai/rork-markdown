@@ -568,6 +568,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return BenchmarkDocuments.reversalTranscript().map(Message.init)
         case .scrollLong, .restyleLong, .resizeLong:
             return [Message(BenchmarkDocuments.longReply())]
+        case .scrollParagraph:
+            return [Message(BenchmarkDocuments.longParagraph())]
         case .relayoutMarkers:
             return [Message(BenchmarkDocuments.markers())]
         }

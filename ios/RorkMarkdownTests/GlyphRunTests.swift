@@ -794,6 +794,113 @@ func measuredInkHoldsDrawnInk() async throws {
     #expect(checked > 300)
 }
 
+@MainActor
+@Test(
+    "A layout finds the lines that draw into a band as a walk over every line finds them, in TextKit 2 with and without prepared runs and in the core"
+)
+func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
+    let style = TextSize.standard.style
+    let fonts = try CoreFontState()
+    let separators = [
+        "A line that ends at a separator\u{2028}",
+        "\u{2028}",
+        "Two\u{2028}\u{2028}separators",
+        "Lines\u{2028}\u{2028}\u{2028}",
+    ].map {
+        LayoutSample(name: $0.debugDescription, document: TestDocument([.paragraph([.text($0)])]))
+    }
+    var layouts: [(name: String, layout: any UnitLayout)] = []
+    for sample in try LayoutSamples.all() + drawingSamples + separators {
+        let source = SourceSpan(sample.document.source)
+        for (index, block) in sample.document.blocks.enumerated() {
+            let name = "\(sample.name) block \(index)"
+            let prepared = BlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width
+            )
+            prepared.prepareGlyphRuns()
+            layouts.append(
+                (
+                    name,
+                    BlockLayout(
+                        block: block,
+                        source: source,
+                        style: style,
+                        width: LayoutSample.width
+                    )
+                )
+            )
+            layouts.append(("\(name) with prepared runs", prepared))
+            if let core = try CoreBlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width,
+                fonts: fonts
+            ) {
+                layouts.append(("\(name) in the core", core))
+            }
+        }
+    }
+    var bands = 0
+    for (name, layout) in layouts {
+        let heights = layout.lines.indices.map {
+            (top: layout.top(ofLines: $0..<$0 + 1), bottom: layout.bottom(ofLines: $0..<$0 + 1))
+        }
+        for unitTop: CGFloat in [0, 0.1, 333.3, 1_687.6] {
+            var edges = Array(
+                stride(from: unitTop - 240, through: unitTop + layout.height + 16, by: 16)
+            )
+            for line in heights {
+                edges += [unitTop + line.top, unitTop + line.bottom]
+            }
+            for edge in edges {
+                for band in [edge - 224..<edge, edge..<edge + 224, edge..<edge + 16] {
+                    let drawing = heights.indices.filter {
+                        unitTop + heights[$0].bottom > band.lowerBound
+                            && unitTop + heights[$0].top < band.upperBound
+                    }
+                    let found = layout.lineIndices(drawingIn: band, placedAt: unitTop)
+                    if let first = drawing.first, let last = drawing.last {
+                        #expect(found == first..<last + 1, "\(name) at \(unitTop) in \(band)")
+                    } else {
+                        #expect(found.isEmpty, "\(name) at \(unitTop) in \(band)")
+                    }
+                    bands += 1
+                }
+            }
+        }
+    }
+    #expect(bands > 100_000)
+}
+
+@Test(
+    "Line heights that reach above earlier lines and below later ones find the lines that draw into a band as a walk over every line finds them"
+)
+func lineDrawingHeightsMatchAWalkWhenInkCrossesLines() {
+    let tops: [CGFloat] = [0, 10, -50, 30, 40, 60, 55, 200, 90]
+    let bottoms: [CGFloat] = [10, 20, 30, 300, 50, 70, 65, 210, 100]
+    let heights = LineDrawingHeights(tops: tops, bottoms: bottoms)
+    for unitTop: CGFloat in [0, 1_687.6] {
+        for start in stride(from: unitTop - 80, through: unitTop + 320, by: 4) {
+            for height: CGFloat in [1, 8, 40] {
+                let band = start..<start + height
+                let drawing = tops.indices.filter {
+                    unitTop + bottoms[$0] > band.lowerBound && unitTop + tops[$0] < band.upperBound
+                }
+                let found = heights.lines(drawingIn: band, placedAt: unitTop)
+                if let first = drawing.first, let last = drawing.last {
+                    #expect(found == first..<last + 1, "\(unitTop) \(band)")
+                } else {
+                    #expect(found.isEmpty, "\(unitTop) \(band)")
+                }
+            }
+        }
+    }
+}
+
 @Test(
     "The ink that a layout measures holds the strikethrough of text in a font that mirrors glyphs"
 )
