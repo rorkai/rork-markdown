@@ -142,11 +142,11 @@ package struct PlacedCodeBlock {
 /// The reply splits each block into units, as ``LayoutUnits`` describes, and stacks the units from
 /// top to bottom. After a patch, only the units from the first changed one to the end of each
 /// changed block lay out again. Applying the patch copies the records and source of only those
-/// units, so the time that an update at the end of a block takes does not grow with the block.
-/// The layout runs off the main actor, one job at a time. Each job takes the waiting blocks nearest
-/// to the visible area, up to a budget of text, so that a new width or style shows on screen before
-/// the rest of the reply lays out. Changes that arrive while a job runs wait for a later job, and a
-/// unit keeps its earlier layout until its new one is ready.
+/// units, so the time that an update at the end of a block takes does not grow with the block. The
+/// layout runs off the main actor, one job at a time. Each job takes the waiting blocks near the
+/// visible area, and then the others nearest to it until their text reaches a budget, so that a new
+/// width or style shows on screen before the rest of the reply lays out. Changes that arrive while
+/// a job runs wait for a later job, and a unit keeps its earlier layout until its new one is ready.
 ///
 /// Until a reply is first laid out, its blocks have heights estimated from the width of their
 /// text, its paragraphs and its line breaks. A view that is about to show the reply calls
