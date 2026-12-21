@@ -121,8 +121,9 @@ public struct Markdown: View {
     /// view, as the swash of a script font can.
     ///
     /// The built-in card of a code block at the top level of the reply draws with Metal, with its
-    /// code, unless a part of its code near the screen draws in tiles by the list above. Such a
-    /// card draws in tiles whole. A whole view keeps its tiles at a display scale that is not a whole number, and when
+    /// code, unless a part of its code near the screen draws in tiles by the list above, or its
+    /// corners need an image of more than 262,144 pixels, as a tall card with a corner radius of
+    /// 60 points at 3x does. Such a card draws in tiles whole. A whole view keeps its tiles at a display scale that is not a whole number, and when
     /// its width with 64 points on each side is more than 8,192 pixels.
     ///
     /// The switch lets you compare the two renderers. Set it before the first Markdown view

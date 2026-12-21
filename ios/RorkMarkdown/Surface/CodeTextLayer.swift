@@ -93,8 +93,8 @@ package final class CodeTextLayer: CALayer {
         }
     }
 
-    /// Whether the strip renderer failed to draw an image, so that the layer hides and ends, and
-    /// the strips draw the code at each offset until the scroll ends.
+    /// Whether the strip renderer failed to draw an image, so that the layer ends with its last
+    /// image, and the strips draw the code at each offset until the scroll ends.
     package private(set) var hasFailed = false
 
     /// Whether the code moved away from ``restingOffset`` since the layer's scroll began.
@@ -143,6 +143,9 @@ package final class CodeTextLayer: CALayer {
     /// Called when the strip renderer fails to draw an image.
     var onFailure: (() -> Void)?
 
+    /// Runs work at the start of the next frame.
+    var nextFrame: ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) }
+
     /// Returns what an image of an area draws, or `nil` if the card no longer exists.
     var content: ((Area) -> StripContent?)?
 
@@ -156,6 +159,7 @@ package final class CodeTextLayer: CALayer {
     private var direction: CGFloat = 0
     private var step: CGFloat = 0
     private var isRetryScheduled = false
+    private var rejected: (area: Area, units: [DrawnUnit])?
     private var imageHeight: CGFloat
     private let imageLayer = CALayer()
     private let maskLayer = CALayer()
@@ -298,15 +302,16 @@ package final class CodeTextLayer: CALayer {
     }
 
     private func covers(_ area: Area) -> Bool {
+        let pixels = { (value: CGFloat) in Int((value * self.placement.scale).rounded()) }
         let width = placement.cardFrame.width
         let full = max(placement.contentWidth, width)
         let low = min(max(0, offset), full)
-        let window = low..<max(low, min(offset + width, full))
+        let high = max(low, min(offset + width, full))
         let rows = placement.visibleRows
-        return area.columns.lowerBound <= window.lowerBound
-            && window.upperBound <= area.columns.upperBound
-            && area.rows.lowerBound <= rows.lowerBound
-            && rows.upperBound <= area.rows.upperBound
+        return pixels(area.columns.lowerBound) <= pixels(low)
+            && pixels(high) <= pixels(area.columns.upperBound)
+            && pixels(area.rows.lowerBound) <= pixels(rows.lowerBound)
+            && pixels(rows.upperBound) <= pixels(area.rows.upperBound)
     }
 
     private func placeImage() {
@@ -359,29 +364,33 @@ package final class CodeTextLayer: CALayer {
         guard let columns, imageHeight > 0, visible.lowerBound < visible.upperBound else {
             return nil
         }
-        var rows = base?.rows
+        let pixels = { (value: CGFloat) in Int((value * scale).rounded()) }
+        let codeTop = pixels(code.lowerBound)
+        let codeBottom = pixels(code.upperBound)
+        let visibleTop = pixels(visible.lowerBound)
+        let visibleBottom = pixels(visible.upperBound)
+        let height = pixels(imageHeight)
+        var rows = base.map { pixels($0.rows.lowerBound)..<pixels($0.rows.upperBound) }
         if let current = rows {
-            let reach = Self.verticalLead / 2
-            let isNearTop =
-                current.lowerBound > code.lowerBound
-                && visible.lowerBound - reach < current.lowerBound
+            let reach = pixels(Self.verticalLead / 2)
+            let isNearTop = current.lowerBound > codeTop && visibleTop - reach < current.lowerBound
             let isNearBottom =
-                current.upperBound < code.upperBound
-                && visible.upperBound + reach > current.upperBound
-            if isNearTop || isNearBottom || current.upperBound - current.lowerBound != imageHeight {
+                current.upperBound < codeBottom && visibleBottom + reach > current.upperBound
+            if isNearTop || isNearBottom || current.count != height {
                 rows = nil
             }
         }
         if rows == nil {
-            let extra = imageHeight - (visible.upperBound - visible.lowerBound)
-            let start = min(
-                max(code.lowerBound, visible.lowerBound - extra / 2),
-                code.upperBound - imageHeight
-            )
-            let top = Self.pixelAligned(max(code.lowerBound, start), scale: scale, rule: .down)
-            rows = top..<top + imageHeight
+            let extra = height - (visibleBottom - visibleTop)
+            let top = max(codeTop, min(visibleTop - extra / 2, codeBottom - height))
+            rows = top..<top + height
         }
-        return rows.map { Area(columns: columns, rows: $0) }
+        return rows.map {
+            Area(
+                columns: columns,
+                rows: CGFloat($0.lowerBound) / scale..<CGFloat($0.upperBound) / scale
+            )
+        }
     }
 
     private func drawIfNeeded() {
@@ -392,11 +401,12 @@ package final class CodeTextLayer: CALayer {
         if let shown, shown.area == area, shown.units == units {
             return
         }
+        if let rejected, rejected.area == area, rejected.units == units {
+            return
+        }
         let free = targets.first { $0 !== shown?.target && !$0.isInUse }
         guard free != nil || targets.count < 2 else {
-            if !isCovering {
-                drawWhenSurfaceFrees()
-            }
+            drawWhenSurfaceFrees()
             return
         }
         guard let content = content?(area) else {
@@ -411,15 +421,14 @@ package final class CodeTextLayer: CALayer {
         }
     }
 
-    /// Draws the next image soon, because Core Animation holds the surface that it would reuse
-    /// and tells no one when it lets go.
+    /// Draws the next image in the next frame, because Core Animation holds the surface that it
+    /// would reuse and tells no one when it lets go.
     private func drawWhenSurfaceFrees() {
         guard !isRetryScheduled else {
             return
         }
         isRetryScheduled = true
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(4))
+        nextFrame { [weak self] in
             self?.isRetryScheduled = false
             self?.drawIfNeeded()
         }
@@ -446,9 +455,11 @@ package final class CodeTextLayer: CALayer {
             surfaceCount += 1
         }
         if let shown, covers(shown.area), !covers(area) {
+            rejected = (area, units)
             drawIfNeeded()
             return
         }
+        rejected = nil
         let wasReady = isReady
         imageLayer.contents = result.image.surface
         imageLayer.contentsScale = placement.scale

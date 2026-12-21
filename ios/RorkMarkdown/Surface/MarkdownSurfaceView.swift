@@ -2470,7 +2470,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns whether strips draw the card of a code block, whose mask must hold at most
-    /// ``CodeCardMask/maximumPixels``.
+    /// ``CodeCardMask/maximumPixels`` and fit a texture.
     private static func isCardDrawnByStrips(_ block: PlacedCodeBlock, scale: CGFloat) -> Bool {
         let background = block.style.codeBlockBackground
         let size = CodeCardMask.imageSize(
@@ -2480,7 +2480,9 @@ package final class MarkdownSurfaceView: UIView {
             pixelWidth: Int((block.frame.width * scale).rounded()),
             pixelHeight: Int((block.frame.height * scale).rounded())
         )
+        let longest = CGFloat(max(size.width, size.height))
         return size.width * size.height <= CodeCardMask.maximumPixels
+            && longest <= StripRenderer.maximumPixelWidth
     }
 
     /// Returns the coverage of a card's background, content and border at a frame.
@@ -3274,8 +3276,8 @@ package final class MarkdownSurfaceView: UIView {
     /// drags or decelerates, because the reader then scrolls the view and not the code. A layer
     /// whose card no longer meets these conditions ends its scroll there. A layer whose scroll
     /// is ending goes once the visible strips draw the code where the scroll rests. A layer whose
-    /// image failed stays, hidden, until its scroll ends, so that the strips draw the code at each
-    /// offset meanwhile. A layer shows once its first image is ready. If the card's background is translucent, its layer shows
+    /// image failed stays with its last image until its scroll ends, so that the strips draw the
+    /// code at each offset meanwhile. A layer shows once its first image is ready. If the card's background is translucent, its layer shows
     /// only while the visible strips leave the card's code out, so that the code never shows
     /// twice.
     private func updateCodeCards(
@@ -3341,7 +3343,7 @@ package final class MarkdownSurfaceView: UIView {
             layer.update(placement)
             layer.move(to: scroll.contentOffset.x)
             layer.isHidden =
-                !layer.isReady || layer.hasFailed
+                !layer.isReady
                 || !placement.isOpaque && !shown.allSatisfy({ $0 == nil })
         }
     }
@@ -3432,6 +3434,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         layer.onFailure = { [weak self] in
             self?.setNeedsLayout()
+        }
+        if let reply {
+            layer.nextFrame = reply.nextFrame
         }
         card.codeTextLayer = layer
         return layer

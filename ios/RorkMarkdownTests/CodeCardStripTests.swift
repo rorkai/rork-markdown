@@ -80,8 +80,8 @@ extension StripTests {
     @Test("The image of a card's code layer has the pixels of the strips at the same offset")
     func codeLayerImageMatchesTheStrips() async throws {
         try await loadStripRenderer()
-        let touched = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
-        let resting = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
+        let touched = try await HostedSurface(text: wideCode, drawsTextWithMetal: true, scale: 3)
+        let resting = try await HostedSurface(text: wideCode, drawsTextWithMetal: true, scale: 3)
         for hosted in [touched, resting] {
             try await scrollCode(of: hosted, to: 37)
         }
