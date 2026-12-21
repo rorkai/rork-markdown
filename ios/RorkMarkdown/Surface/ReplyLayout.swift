@@ -775,6 +775,12 @@ package final class ReplyLayout {
             !key.isPlainText && plan.rootKind == .code ? key.id : nil
         }
 
+        /// Whether the block is placed in the style of its laid-out units, which a new style of
+        /// the reply leaves as they are.
+        var keepsItsStyle: Bool {
+            !isCustom && !units.isEmpty && unitsStyle != nil
+        }
+
         /// Whether a renderer's view shows the block in place of its laid-out units, which the
         /// block then lacks.
         var isCustom: Bool {
@@ -1484,10 +1490,11 @@ package final class ReplyLayout {
     /// A built-in block with laid-out text keeps that layout and its style until a layout job lays
     /// it out again. Until then, the block keeps the places of its text, and a view that shows more
     /// of the block lays out the new part in that style. A block without laid-out text takes the
-    /// new padding and spacing at once, so the reply places every block again and reports how far
-    /// the text at the anchor moved. The views that renderers of the app draw for code blocks do
-    /// not wait for the layout job. They need a new measurement, and the lines of a streaming block
-    /// are built again in the new code style.
+    /// new padding and spacing at once, so the reply places the blocks again from the first such
+    /// block and reports how far the text at the anchor moved. The blocks above it keep their
+    /// places, so a reply whose blocks all show laid-out text places none of them again. The views
+    /// that renderers of the app draw for code blocks do not wait for the layout job. They need a
+    /// new measurement, and the lines of a streaming block are built again in the new code style.
     package func setStyle(_ style: LayoutStyle) {
         let anchorLocation = locateAnchor()
         self.style = style
@@ -1498,7 +1505,11 @@ package final class ReplyLayout {
             forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
         }
-        restack(from: 0)
+        if let first = entries.firstIndex(where: { $0.custom != nil || !$0.keepsItsStyle }) {
+            restack(from: first)
+        } else if entries.isEmpty {
+            restack(from: 0)
+        }
         report(anchorLocation)
         invalidateLayout()
     }
@@ -2409,7 +2420,7 @@ package final class ReplyLayout {
     /// A block that shows a renderer's view, and a block without units, take the latest
     /// ``style``.
     private func styleReference(of entry: Entry) -> StyleReference {
-        if !entry.isCustom, !entry.units.isEmpty, let unitsStyle = entry.unitsStyle {
+        if entry.keepsItsStyle, let unitsStyle = entry.unitsStyle {
             return unitsStyle
         }
         return styleReference
