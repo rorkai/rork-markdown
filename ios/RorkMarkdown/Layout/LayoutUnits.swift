@@ -130,12 +130,15 @@ package struct LayoutUnits: Sendable {
         units.reduce(0) { $0 + $1.retainedBytes }
     }
 
-    /// Returns the length of the text in a run of units, in UTF-16 code units, and the number of
-    /// paragraphs and lines of code in it.
-    package func textCounts(ofUnits range: Range<Int>) -> (characters: Int, paragraphs: Int) {
-        units[range.clamped(to: units.indices)].reduce(into: (0, 0)) { counts, unit in
-            counts.0 += unit.characters
+    /// Returns the width of the text in a run of units in half ems, and the number of paragraphs,
+    /// lines of code and line breaks in it.
+    package func textCounts(
+        ofUnits range: Range<Int>
+    ) -> (halfEms: Int, paragraphs: Int, lineBreaks: Int) {
+        units[range.clamped(to: units.indices)].reduce(into: (0, 0, 0)) { counts, unit in
+            counts.0 += unit.halfEms
             counts.1 += unit.paragraphs
+            counts.2 += unit.lineBreaks
         }
     }
 
@@ -279,11 +282,14 @@ package struct LayoutUnit: Sendable {
     /// with the strings of the records, such as link destinations.
     let retainedBytes: Int
 
-    /// The length of the unit's text in UTF-16 code units.
-    let characters: Int
+    /// The width of the unit's text in half ems, which value 2 of each segment holds.
+    let halfEms: Int
 
     /// The number of paragraphs, headings, table rows and lines of code in the unit.
     let paragraphs: Int
+
+    /// The number of line breaks in the unit's text, hard or soft, with a CRLF as one.
+    let lineBreaks: Int
 
     init(wholeBlock block: PatchBlock, source: [UInt16]) {
         let root = block.records.first
@@ -295,7 +301,10 @@ package struct LayoutUnit: Sendable {
         firstRecord = 0
         sourceLength = range.count
         retainedBytes = 2 * range.count + Self.byteCount(of: records)
-        (characters, paragraphs) = Self.textCounts(of: block.records[...], rootKind: root?.kind)
+        (halfEms, paragraphs, lineBreaks) = Self.textCounts(
+            of: block.records[...],
+            rootKind: root?.kind
+        )
     }
 
     init(
@@ -319,7 +328,10 @@ package struct LayoutUnit: Sendable {
         firstRecord = records.lowerBound
         sourceLength = range.count
         retainedBytes = 2 * range.count + Self.byteCount(of: unitRecords)
-        (characters, paragraphs) = Self.textCounts(of: block.records[records], rootKind: root.kind)
+        (halfEms, paragraphs, lineBreaks) = Self.textCounts(
+            of: block.records[records],
+            rootKind: root.kind
+        )
     }
 
     /// Copies records into a new array that shares no storage with the block they come from.
@@ -342,28 +354,36 @@ package struct LayoutUnit: Sendable {
         }
     }
 
+    /// Counts a line break at each line ending that a text segment keeps outside code, because the
+    /// renderer starts a line there as it does at a hard line break.
     private static func textCounts(
         of records: ArraySlice<PatchRecord>,
         rootKind: RecordKind?
-    ) -> (characters: Int, paragraphs: Int) {
-        var characters = 0
+    ) -> (halfEms: Int, paragraphs: Int, lineBreaks: Int) {
+        var halfEms = 0
         var paragraphs = 0
+        var lineBreaks = 0
         for record in records {
             switch record.kind {
             case .text:
-                characters += Int(record.end) - Int(record.start)
+                halfEms += Int(record.values[2])
                 if rootKind == .code {
                     paragraphs += 1
+                } else {
+                    lineBreaks += Int(record.values[3])
                 }
             case .replaced:
-                characters += record.strings.first?.utf16.count ?? 0
+                halfEms += Int(record.values[2])
+                if record.strings.first == "\n" {
+                    lineBreaks += 1
+                }
             case .paragraph, .heading, .row:
                 paragraphs += 1
             default:
                 break
             }
         }
-        return (characters, paragraphs)
+        return (halfEms, paragraphs, lineBreaks)
     }
 }
 

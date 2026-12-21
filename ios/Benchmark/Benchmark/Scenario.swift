@@ -39,6 +39,17 @@ struct Scenario {
         /// collection view prefetches lays out its first screen on the main actor.
         case scrollTranscriptCold = "scroll-transcript-cold"
 
+        /// Opens the conversation of ``BenchmarkDocuments/scrollUpTranscript()`` at its end right
+        /// after creating the documents of its messages, and scrolls up toward its top at the
+        /// speed of `scroll-long`.
+        ///
+        /// Unless `-keep-place 0` turns it off, the rows keep the text at the top of the screen in
+        /// place, as a chat does while the reader scrolls back. A row that lays out more of its text above that place scrolls the
+        /// conversation by the distance that the text moved. When a row's height changes, the run
+        /// keeps the row at the top of the screen where it was. The run counts the frames in which
+        /// the text at the top of the screen moved by more than the scroll did.
+        case scrollUpTranscript = "scroll-up-transcript"
+
         /// Flings through the conversation of `scroll-transcript`, laid out the same way. Each
         /// fling starts at ``Scenario/flingSpeed`` and slows down as a scroll view with the normal
         /// deceleration rate slows a fling. The next fling starts once one slows below
@@ -117,6 +128,12 @@ struct Scenario {
         var opensReply: Bool {
             self == .openLongSwiftUI || self == .openTablesSwiftUI
         }
+
+        /// Whether the run starts right after creating its documents, so they lay out off the
+        /// main thread while it measures.
+        var laysOutWhileMeasuring: Bool {
+            self == .scrollTranscriptCold || self == .scrollUpTranscript
+        }
     }
 
     var kind: Kind
@@ -138,6 +155,11 @@ struct Scenario {
     /// Whether the run selects all the text of its last message once the message shows, the way
     /// a reader holds a selection while a reply streams.
     var selectsLastMessage = false
+
+    /// Whether the rows of `scroll-up-transcript` keep the text at the top of the screen in
+    /// place. `-keep-place 0` turns it off, so that the run shows how far that text moves in a
+    /// host that only resizes its rows.
+    var keepsReadingPlace = true
 
     /// Returns whether every run draws text with Metal, which `-metal 1` turns on.
     ///
@@ -201,14 +223,16 @@ struct Scenario {
     /// `-highlight 1` colors the code of the streamed reply, `-code-lines 2000` sets the
     /// length of the code block of `stream-code`, and `-renderer streaming` draws code blocks
     /// with a renderer of the kind that ``RendererKind`` names. `-select 1` selects all the text
-    /// of the last message once it shows. The SwiftUI transcript always draws the built-in block
-    /// and holds no selection, so its runs have neither.
+    /// of the last message once it shows, and `-keep-place 0` lets the rows of
+    /// `scroll-up-transcript` move the text at the top of the screen. The SwiftUI transcript
+    /// always draws the built-in block and holds no selection, so its runs have neither.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
         var codeLines = 400
         var renderer: RendererKind?
         var selectsLastMessage = false
+        var keepsReadingPlace = true
         var kinds = Kind.allCases
         var index = arguments.startIndex
         while index + 1 < arguments.endIndex {
@@ -223,6 +247,8 @@ struct Scenario {
                 renderer = RendererKind(rawValue: arguments[index + 1])
             case "-select":
                 selectsLastMessage = arguments[index + 1] == "1"
+            case "-keep-place":
+                keepsReadingPlace = arguments[index + 1] != "0"
             case "-scenario":
                 kinds = arguments[index + 1].split(separator: ",").compactMap {
                     Kind(rawValue: String($0))
@@ -239,7 +265,8 @@ struct Scenario {
                 highlightsCode: highlightsCode,
                 codeLines: codeLines,
                 renderer: $0.showsSwiftUI ? nil : renderer,
-                selectsLastMessage: !$0.showsSwiftUI && selectsLastMessage
+                selectsLastMessage: !$0.showsSwiftUI && selectsLastMessage,
+                keepsReadingPlace: keepsReadingPlace
             )
         }
     }

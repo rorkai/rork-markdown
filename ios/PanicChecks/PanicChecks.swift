@@ -32,7 +32,7 @@ enum PanicChecks {
             + [fontStateFree()]
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
-            + [formulaAccessibilityFree()]
+            + [formulaAccessibilityFree(), textCounts()]
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
@@ -783,6 +783,25 @@ enum PanicChecks {
         check.expect(
             rmd_formula_accessibility_free(&accessibility) == RMD_OK,
             "failed on a cleared pointer"
+        )
+        return check.result
+    }
+
+    private static func textCounts() -> PanicCheck {
+        var check = Expectations(export: "rmd_text_counts")
+        var counts = RmdTextCounts(half_ems: 99, lines: 99, paragraphs: 99)
+        let status = panicking(in: check.export) {
+            rmd_text_counts(text, text.count, &counts)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(
+            counts.half_ems == 0 && counts.lines == 0 && counts.paragraphs == 0,
+            "left counts in its output"
+        )
+        check.expect(
+            rmd_text_counts(text, text.count, &counts) == RMD_OK
+                && counts.half_ems == text.count && counts.lines == 1,
+            "counted \(counts.half_ems) half ems once the panic was over"
         )
         return check.result
     }

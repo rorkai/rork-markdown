@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 12u
+#define RMD_ABI_VERSION 13u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -111,6 +111,28 @@ typedef uint32_t RmdStatus;
  * A format that `rmd_parser_export` writes.
  */
 typedef uint32_t RmdExportFormat;
+
+/**
+ * The counts of a text that estimate its height before its blocks are known.
+ */
+typedef struct {
+  /**
+   * The width of the text in half ems, two for each character whose `East_Asian_Width` is Wide
+   * or Fullwidth and one for every other character, line breaks included.
+   *
+   * Value 2 of each `text` and `replaced` segment in a patch counts the same way.
+   */
+  size_t half_ems;
+  /**
+   * The number of lines that hold more than spaces, ended by a line feed, a carriage return or
+   * both.
+   */
+  size_t lines;
+  /**
+   * The number of runs of lines between lines that hold only spaces or nothing.
+   */
+  size_t paragraphs;
+} RmdTextCounts;
 
 /**
  * The kind of a node of a formula's accessibility tree, one of the `RMD_MATH_EXPRESSION_`
@@ -1353,6 +1375,26 @@ RmdStatus rmd_parser_last_error(const RmdParser *parser,
  * no other thread is using and nothing else frees.
  */
 RmdStatus rmd_parser_free(RmdParser **parser);
+
+/**
+ * Counts the width, the lines and the paragraphs of UTF-8 text.
+ *
+ * A host estimates the height of a reply from these counts before it parses the reply. Each
+ * character counts as it counts in the widths that a patch's segments carry. The count reads the
+ * Markdown source, so it also counts the syntax that segments leave out. Bytes that are not UTF-8 count one half em for each byte
+ * that does not continue a character. `bytes` may be null when `len` is 0. A null `out_counts`
+ * returns `RMD_INVALID_ARGUMENT`. The call reads `bytes` only while it runs, and a panic leaves
+ * `*out_counts` at zeros.
+ *
+ * # Safety
+ *
+ * `bytes` points to `len` readable bytes unless `len` is 0. `out_counts` is null or points to
+ * aligned storage for the counts, which may be uninitialized and which nothing else reads or
+ * writes during the call.
+ */
+RmdStatus rmd_text_counts(const uint8_t *bytes,
+                          size_t len,
+                          RmdTextCounts *out_counts);
 
 /**
  * Reads the accessibility tree and the spoken form of one formula from its TeX.

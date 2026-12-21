@@ -216,7 +216,7 @@ impl<'a> Encoder<'a> {
         match record.kind.string_count() {
             0 => record.values,
             references => {
-                let mut values = [0; 4];
+                let mut values = record.values;
                 for index in 0..references {
                     let [offset, length] = self.pool(record.values[index]);
                     values[2 * index] = offset;
