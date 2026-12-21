@@ -1583,6 +1583,57 @@ fn kerning_stops_at_a_separate_mark_and_at_u200c_where_core_text_stops_it() {
 }
 
 #[test]
+fn hebrew_text_kerns_in_a_font_that_draws_no_hebrew_letter() {
+    let pair_positioning = lookups(
+        *b"kern",
+        2,
+        &bytes(&[
+            &1_u16.to_be_bytes(),
+            &18_u16.to_be_bytes(),
+            &0x0004_u16.to_be_bytes(),
+            &0_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &12_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &3_u16.to_be_bytes(),
+            &(-100_i16).to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &2_u16.to_be_bytes(),
+        ]),
+    );
+    let punctuation = font(
+        character_map(&[(
+            (3, 10),
+            format_12(&[(u32::from(','), 2), (u32::from(' '), 3)]),
+        )]),
+        vec![(*b"GPOS", pair_positioning)],
+    )
+    .expect("the font has a character map");
+    let instance = FontInstance::with_point_size(punctuation, 10.0);
+    let text = "\u{5D0}, \u{5D1}";
+    for (direction, kerned) in [
+        (WritingDirection::RightToLeft, [(3, 3.0), (2, 1.0)]),
+        (WritingDirection::LeftToRight, [(2, 1.0), (3, 3.0)]),
+    ] {
+        let mut glyphs = Vec::new();
+        shape(
+            &instance,
+            text,
+            2..4,
+            &properties(direction, *b"Hebr"),
+            &mut glyphs,
+        )
+        .expect("the text shapes");
+        let advances: Vec<(u16, f64)> = glyphs
+            .iter()
+            .map(|glyph| (glyph.id, glyph.x_advance))
+            .collect();
+        assert_eq!(advances, kerned, "{direction:?}");
+    }
+}
+
+#[test]
 fn a_mark_between_a_pair_stays_on_its_base_when_the_kerning_across_it_goes() {
     let kerned = font(
         character_map(&[(

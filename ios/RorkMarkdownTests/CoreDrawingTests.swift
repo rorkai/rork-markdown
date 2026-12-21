@@ -72,11 +72,8 @@ private func linesMatch(_ core: CoreBlockLayout, _ textKit: BlockLayout) -> Bool
 /// allow.
 ///
 /// The core places some marks and conjuncts of Devanagari elsewhere, which issue #94 records.
-/// Core Text kerns a comma before a space in a right-to-left run of the bold system font and the
-/// core does not, so the text after the comma in the Hebrew heading lies 0.68 points further left
-/// (iOS 27.2 simulator, 2026-12-20).
 func shapesElsewhere(_ block: MatchedBlock) -> Bool {
-    block.name.hasPrefix("devanagari") || block.name.hasPrefix("hebrew heading")
+    block.name.hasPrefix("devanagari")
 }
 
 /// The core's drawing of each block whose lines match TextKit 2's matches TextKit 2's drawing.

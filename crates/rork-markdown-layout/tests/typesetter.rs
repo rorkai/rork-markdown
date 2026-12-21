@@ -2307,6 +2307,29 @@ fn marks_that_the_font_does_not_attach_stack_on_their_base_by_their_combining_cl
 }
 
 #[test]
+fn a_mark_that_the_font_does_not_attach_centers_over_a_digit_in_hebrew_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("0", 500), ("\u{338}", 0)])
+        .outline(1, (50, 450), (0, 700))
+        .outline(2, (0, 100), (0, 700))
+        .table(*b"GPOS", raising(2, 0))
+        .instance()?];
+    let digit = |text: &str| {
+        laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default()).map(|groups| {
+            groups[0]
+                .glyphs
+                .iter()
+                .filter(|glyph| glyph.id != 0)
+                .map(|glyph| (glyph.id, glyph.x))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(digit("0\u{338}")?, [(1, 0.0), (2, 2.0)]);
+    assert_eq!(digit("\u{5D0}0\u{338}")?, [(1, 0.0), (2, 2.0)]);
+    Ok(())
+}
+
+#[test]
 fn a_mark_that_starts_a_line_moves_right_until_its_ink_starts_at_the_pen()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[

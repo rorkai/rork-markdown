@@ -24,9 +24,11 @@ use read_fonts::tables::cmap::{
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::gdef::ClassDef;
 use read_fonts::tables::gpos::Gpos;
+use read_fonts::tables::gsub::Gsub;
 use read_fonts::tables::head::Flags;
 use read_fonts::tables::kern::{self, Kern};
 use read_fonts::tables::kerx::{self, Kerx};
+use read_fonts::tables::layout::ScriptList;
 use read_fonts::tables::name::MacRomanMapping;
 use read_fonts::tables::sbix::{Sbix, Strike};
 use read_fonts::tables::trak::Trak;
@@ -142,6 +144,8 @@ pub struct Font {
     color_tables: Arc<OnceLock<bool>>,
     /// Whether [`Self::offsets_only_from_kern_table`] holds, which its variations share.
     kern_table_offsets: Arc<OnceLock<bool>>,
+    /// Whether [`Self::shapes_hebrew_as_old_italic`] holds, which its variations share.
+    hebrew_as_old_italic: Arc<OnceLock<bool>>,
     /// Whether the `head` table marks the font as a last-resort font.
     last_resort: bool,
     /// The shape plans that HarfRust compiled for the font's face, which its clones and
@@ -306,6 +310,7 @@ impl Font {
             character_set: None,
             color_tables: Arc::default(),
             kern_table_offsets: Arc::default(),
+            hebrew_as_old_italic: Arc::default(),
             last_resort,
             plans: Arc::default(),
             unpositioned_plans: Arc::default(),
@@ -621,6 +626,7 @@ impl Font {
             character_set: self.character_set.clone(),
             color_tables: Arc::clone(&self.color_tables),
             kern_table_offsets: Arc::clone(&self.kern_table_offsets),
+            hebrew_as_old_italic: Arc::clone(&self.hebrew_as_old_italic),
             last_resort: self.last_resort,
             plans: Arc::clone(&self.plans),
             unpositioned_plans: Arc::clone(&self.unpositioned_plans),
@@ -733,6 +739,50 @@ impl Font {
             })
             .as_ref()?;
         Some((font, &self.unpositioned_plans))
+    }
+
+    /// Whether HarfRust shapes Hebrew text in the font as Old Italic. That holds for a font that
+    /// has a `GPOS` table, gives no glyph to a character of the Hebrew script, which lies in the
+    /// Hebrew block or among the presentation forms from U+FB1D to U+FB4F, and has no script for
+    /// Hebrew or Old Italic in its `GSUB` or `GPOS` table.
+    ///
+    /// HarfRust turns the `GPOS` table off for Hebrew unless the table has a script for Hebrew, as
+    /// HarfBuzz does (harfrust 0.16.2, read 2026-12-21). Core Text uses the table's default script
+    /// instead. The system font has no such script, so Core Text gives a comma before a space in
+    /// Hebrew text an advance of 9.11 points at 53 points, and HarfRust gives it 11.70 (iOS 27.2
+    /// simulator, 2026-12-21). A font without Hebrew characters draws only the punctuation, spaces
+    /// and digits of Hebrew text, and the shaper for Hebrew does nothing to them but turn the table
+    /// off. HarfRust shapes Old Italic with its default shaper, in the direction that it is given,
+    /// with the tables' default script. A font with Hebrew characters keeps the shaper for Hebrew,
+    /// which composes letters with their points and orders the points.
+    pub(crate) fn shapes_hebrew_as_old_italic(&self) -> bool {
+        *self.hebrew_as_old_italic.get_or_init(|| {
+            let Some(gpos) = self.tables.get(*b"GPOS") else {
+                return false;
+            };
+            let Ok(gpos) = Gpos::read(FontData::new(gpos.as_ref())) else {
+                return false;
+            };
+            let has_script = |list: Result<ScriptList<'_>, ReadError>| {
+                list.is_ok_and(|list| {
+                    list.script_records().iter().any(|record| {
+                        [b"hebr", b"ital"]
+                            .map(Tag::new)
+                            .contains(&record.script_tag())
+                    })
+                })
+            };
+            !('\u{591}'..='\u{5F4}')
+                .chain('\u{FB1D}'..='\u{FB4F}')
+                .any(|character| self.glyph(character).is_some())
+                && !has_script(gpos.script_list())
+                && self.tables.get(*b"GSUB").is_none_or(|gsub| {
+                    !has_script(
+                        Gsub::read(FontData::new(gsub.as_ref()))
+                            .and_then(|gsub| gsub.script_list()),
+                    )
+                })
+        })
     }
 
     /// Whether every offset along the baseline that HarfRust gives a glyph with an advance in this
