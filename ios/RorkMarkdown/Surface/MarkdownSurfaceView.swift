@@ -2263,8 +2263,9 @@ package final class MarkdownSurfaceView: UIView {
     /// whole pixels. A unit that moves with the origin then keeps its signature.
     ///
     /// The strip draws each card of a code block that it reaches, unless tiles draw the card,
-    /// with the card's code as `cards` gives. It leaves out a card with a unit of code in its
-    /// reach that strips do not draw, as ``isCodeDrawnByStrips(_:scale:)`` decides.
+    /// with the card's code as `cards` gives. It leaves out a card that
+    /// ``isCardDrawnByStrips(_:scale:)`` rejects and a card with a unit of code in its reach that
+    /// strips do not draw, as ``isCodeDrawnByStrips(_:scale:)`` decides.
     private static func stripPlan(
         of reply: ReplyLayout,
         index: Int,
@@ -2311,7 +2312,8 @@ package final class MarkdownSurfaceView: UIView {
         }
         var cards: [PlannedCard] = []
         let own = CGRect(x: 0, y: start, width: width, height: height)
-        for block in reply.codeBlocks(in: own) where !cardsLeftOut.contains(block.id) {
+        for block in reply.codeBlocks(in: own)
+        where !cardsLeftOut.contains(block.id) && isCardDrawnByStrips(block, scale: scale) {
             let top = distance(to: block.frame.minY, fromStripAt: index, of: reply, scale: scale)
             let bottom = distance(
                 to: block.frame.maxY,
@@ -2465,6 +2467,20 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         return (runs, rectangles)
+    }
+
+    /// Returns whether strips draw the card of a code block, whose mask must hold at most
+    /// ``CodeCardMask/maximumPixels``.
+    private static func isCardDrawnByStrips(_ block: PlacedCodeBlock, scale: CGFloat) -> Bool {
+        let background = block.style.codeBlockBackground
+        let size = CodeCardMask.imageSize(
+            cornerRadius: background?.cornerRadius ?? 0,
+            borderWidth: background?.borderWidth ?? 0,
+            scale: scale,
+            pixelWidth: Int((block.frame.width * scale).rounded()),
+            pixelHeight: Int((block.frame.height * scale).rounded())
+        )
+        return size.width * size.height <= CodeCardMask.maximumPixels
     }
 
     /// Returns the coverage of a card's background, content and border at a frame.
@@ -3226,14 +3242,19 @@ package final class MarkdownSurfaceView: UIView {
         layer.restingOffset = card.scrollView.contentOffset.x
     }
 
-    /// Returns the cards with a unit of code in an area of the reply that strips do not draw, as
-    /// ``isCodeDrawnByStrips(_:scale:)`` decides.
+    /// Returns the cards in an area of the reply that strips do not draw, as
+    /// ``isCardDrawnByStrips(_:scale:)`` decides, and those with a unit of code in the area that
+    /// strips do not draw, as ``isCodeDrawnByStrips(_:scale:)`` decides.
     private static func codeCardsKeepingTiles(
         in area: CGRect,
         of reply: ReplyLayout,
         scale: CGFloat
     ) -> Set<UInt64> {
-        var ids: Set<UInt64> = []
+        var ids = Set(
+            reply.codeBlocks(in: area).lazy.filter { !isCardDrawnByStrips($0, scale: scale) }.map(
+                \.id
+            )
+        )
         for unit in reply.units(drawingIn: area) {
             if let id = unit.codeBlock, !ids.contains(id), !isCodeDrawnByStrips(unit, scale: scale)
             {
@@ -3252,8 +3273,9 @@ package final class MarkdownSurfaceView: UIView {
     /// ``CodeTextLayer/draws(_:)`` decides, and the card's border is opaque. A touch counts only until the enclosing scroll view
     /// drags or decelerates, because the reader then scrolls the view and not the code. A layer
     /// whose card no longer meets these conditions ends its scroll there. A layer whose scroll
-    /// is ending goes once the visible strips draw the code where the scroll rests. A layer shows
-    /// once its first image is ready. If the card's background is translucent, its layer shows
+    /// is ending goes once the visible strips draw the code where the scroll rests. A layer whose
+    /// image failed stays, hidden, until its scroll ends, so that the strips draw the code at each
+    /// offset meanwhile. A layer shows once its first image is ready. If the card's background is translucent, its layer shows
     /// only while the visible strips leave the card's code out, so that the code never shows
     /// twice.
     private func updateCodeCards(
@@ -3295,11 +3317,14 @@ package final class MarkdownSurfaceView: UIView {
             }
             let shown = shownCodeOffsets(of: block.id, in: card.frame.intersection(visible))
             if let layer = card.codeTextLayer, layer.isEnding {
-                if scrolls, isUsable, Self.drawsAlike(layer.traits, traitCollection) {
+                let isReusable = scrolls && isUsable && !layer.hasFailed
+                if isReusable, Self.drawsAlike(layer.traits, traitCollection) {
                     layer.isEnding = false
-                } else if shown.allSatisfy({ $0 == layer.restingOffset }) {
+                } else if shown.allSatisfy({ $0 == layer.restingOffset }),
+                    !layer.hasFailed || !scrolls
+                {
                     card.codeTextLayer = nil
-                } else if scrolls, isUsable {
+                } else if isReusable {
                     card.codeTextLayer = nil
                 }
             }
@@ -3316,7 +3341,7 @@ package final class MarkdownSurfaceView: UIView {
             layer.update(placement)
             layer.move(to: scroll.contentOffset.x)
             layer.isHidden =
-                !layer.isReady
+                !layer.isReady || layer.hasFailed
                 || !placement.isOpaque && !shown.allSatisfy({ $0 == nil })
         }
     }
@@ -3403,6 +3428,9 @@ package final class MarkdownSurfaceView: UIView {
             return self.drawnCodeUnits(of: id, in: rows, cardTop: card.frame.minY)
         }
         layer.onReady = { [weak self] in
+            self?.setNeedsLayout()
+        }
+        layer.onFailure = { [weak self] in
             self?.setNeedsLayout()
         }
         card.codeTextLayer = layer

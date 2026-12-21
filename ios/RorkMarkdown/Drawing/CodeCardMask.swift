@@ -96,6 +96,39 @@ package final class CodeCardMask: Sendable {
         Int((max(0, cornerRadius * 1.6, borderWidth) * scale).rounded(.up)) + 1
     }
 
+    /// The most pixels that an image holds.
+    ///
+    /// A card whose image would hold more, such as a long card with a corner radius of half its
+    /// width, draws in tiles, so the shared images stay small.
+    package nonisolated static let maximumPixels = 262_144
+
+    /// Returns the width and height in pixels of the image for cards of a corner radius, border
+    /// width and size.
+    ///
+    /// - Parameters:
+    ///   - cornerRadius: The card's corner radius in points.
+    ///   - borderWidth: The width of the card's border in points.
+    ///   - scale: The number of pixels in a point.
+    ///   - pixelWidth: The card's width in pixels.
+    ///   - pixelHeight: The card's height in pixels.
+    /// - Returns: The image's width and height in pixels.
+    package nonisolated static func imageSize(
+        cornerRadius: CGFloat,
+        borderWidth: CGFloat,
+        scale: CGFloat,
+        pixelWidth: Int,
+        pixelHeight: Int
+    ) -> (width: Int, height: Int) {
+        let longestSide = CGFloat(max(pixelWidth, pixelHeight)) / scale
+        let cap = capPixels(
+            cornerRadius: min(cornerRadius, longestSide),
+            borderWidth: min(borderWidth, longestSide),
+            scale: scale
+        )
+        let side = 2 * cap + 1
+        return (max(1, min(pixelWidth, side)), max(1, min(pixelHeight, side)))
+    }
+
     /// Returns the image for cards of a corner radius, border width and size.
     ///
     /// - Parameters:
@@ -113,19 +146,19 @@ package final class CodeCardMask: Sendable {
         pixelWidth: Int,
         pixelHeight: Int
     ) -> CodeCardMask {
-        let shortestSide = CGFloat(min(pixelWidth, pixelHeight)) / scale
-        let cap = capPixels(
-            cornerRadius: min(cornerRadius, shortestSide / 2),
-            borderWidth: min(borderWidth, shortestSide / 2),
-            scale: scale
+        let size = imageSize(
+            cornerRadius: cornerRadius,
+            borderWidth: borderWidth,
+            scale: scale,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight
         )
-        let side = 2 * cap + 1
         let key = Key(
             cornerRadius: cornerRadius,
             borderWidth: borderWidth,
             scale: scale,
-            pixelWidth: max(1, min(pixelWidth, side)),
-            pixelHeight: max(1, min(pixelHeight, side))
+            pixelWidth: size.width,
+            pixelHeight: size.height
         )
         if let mask = shared[key] {
             return mask

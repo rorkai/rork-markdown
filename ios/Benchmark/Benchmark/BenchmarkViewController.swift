@@ -1750,13 +1750,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// What the drags of `card-sideways` showed.
     ///
-    /// The counts cover the frames from the first drag on, each as the view was about to commit
-    /// it last before the frame's display link callback.
+    /// The counts cover the commits of Core Animation from the first drag on, each read from the
+    /// layers' state right after the commit.
     private struct CardDrags: Encodable {
         /// The drags.
         var drags = 0
 
-        /// The commits of Core Animation counted, one for each frame that the screen showed.
+        /// The commits counted.
         var frames = 0
 
         /// The frames that showed the card's code at another offset than its scroll view's.

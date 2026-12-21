@@ -93,6 +93,10 @@ package final class CodeTextLayer: CALayer {
         }
     }
 
+    /// Whether the strip renderer failed to draw an image, so that the layer hides and ends, and
+    /// the strips draw the code at each offset until the scroll ends.
+    package private(set) var hasFailed = false
+
     /// Whether the code moved away from ``restingOffset`` since the layer's scroll began.
     ///
     /// A touch alone makes the layer draw its first image, so that a drag that follows finds it
@@ -136,6 +140,9 @@ package final class CodeTextLayer: CALayer {
     /// Called when the first image is ready to show.
     var onReady: (() -> Void)?
 
+    /// Called when the strip renderer fails to draw an image.
+    var onFailure: (() -> Void)?
+
     /// Returns what an image of an area draws, or `nil` if the card no longer exists.
     var content: ((Area) -> StripContent?)?
 
@@ -147,6 +154,8 @@ package final class CodeTextLayer: CALayer {
 
     private var placement: Placement
     private var direction: CGFloat = 0
+    private var step: CGFloat = 0
+    private var isRetryScheduled = false
     private var imageHeight: CGFloat
     private let imageLayer = CALayer()
     private let maskLayer = CALayer()
@@ -223,6 +232,7 @@ package final class CodeTextLayer: CALayer {
         if offset != self.offset {
             direction = offset > self.offset ? 1 : -1
         }
+        step = abs(offset - self.offset)
         self.offset = offset
         if !isEnding, offset != restingOffset {
             hasScrolled = true
@@ -289,7 +299,9 @@ package final class CodeTextLayer: CALayer {
 
     private func covers(_ area: Area) -> Bool {
         let width = placement.cardFrame.width
-        let window = offset..<min(offset + width, max(placement.contentWidth, width))
+        let full = max(placement.contentWidth, width)
+        let low = min(max(0, offset), full)
+        let window = low..<max(low, min(offset + width, full))
         let rows = placement.visibleRows
         return area.columns.lowerBound <= window.lowerBound
             && window.upperBound <= area.columns.upperBound
@@ -310,7 +322,7 @@ package final class CodeTextLayer: CALayer {
     }
 
     /// Returns the area that the next image shows, which is the shown one while the reader's view
-    /// of the code stays more than half the lead from its sides.
+    /// of the code stays more than half the lead and the last step of the scroll from its sides.
     private func wantedArea() -> Area? {
         let scale = placement.scale
         let width = placement.cardFrame.width
@@ -322,7 +334,7 @@ package final class CodeTextLayer: CALayer {
         )
         let base = renderingArea ?? shown?.area
         var columns = base?.columns
-        let margin = lead / 2
+        let margin = lead / 2 + step
         if let current = columns {
             let isNearLeft = current.lowerBound > 0 && offset - margin < current.lowerBound
             let isNearRight =
@@ -381,7 +393,13 @@ package final class CodeTextLayer: CALayer {
             return
         }
         let free = targets.first { $0 !== shown?.target && !$0.isInUse }
-        guard free != nil || targets.count < 2, let content = content?(area) else {
+        guard free != nil || targets.count < 2 else {
+            if !isCovering {
+                drawWhenSurfaceFrees()
+            }
+            return
+        }
+        guard let content = content?(area) else {
             return
         }
         renderingArea = area
@@ -393,13 +411,33 @@ package final class CodeTextLayer: CALayer {
         }
     }
 
+    /// Draws the next image soon, because Core Animation holds the surface that it would reuse
+    /// and tells no one when it lets go.
+    private func drawWhenSurfaceFrees() {
+        guard !isRetryScheduled else {
+            return
+        }
+        isRetryScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(4))
+            self?.isRetryScheduled = false
+            self?.drawIfNeeded()
+        }
+    }
+
     private func didDraw(
         _ result: (target: RenderTarget, image: StripImage)?,
         area: Area,
         units: [DrawnUnit]
     ) {
         renderingArea = nil
-        guard superlayer != nil, let result else {
+        guard superlayer != nil else {
+            return
+        }
+        guard let result else {
+            hasFailed = true
+            isEnding = true
+            onFailure?()
             return
         }
         if !targets.contains(where: { $0 === result.target }) {
