@@ -436,6 +436,27 @@ package final class BlockLayout: UnitLayout {
             ? lines[range.upperBound].bounds.minY : height
     }
 
+    /// Returns the run of lines from the first to the last that draws into a band of heights,
+    /// with the block's top at a height.
+    ///
+    /// A line draws over its box, from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line
+    /// alone. The boxes follow each other down the block, so two binary searches find the lines.
+    ///
+    /// - Parameters:
+    ///   - heights: Distances in points in the coordinates that `top` is in.
+    ///   - top: The height of the block's top.
+    /// - Returns: The run of line indices, which is empty when no line draws into the band.
+    package func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
+    {
+        let first = lines.indices.partitioningIndex {
+            top + bottom(ofLines: $0..<$0 + 1) > heights.lowerBound
+        }
+        let end = lines.indices.partitioningIndex {
+            top + self.top(ofLines: $0..<$0 + 1) >= heights.upperBound
+        }
+        return first..<max(first, end)
+    }
+
     /// Returns the UTF-16 offset in ``text`` of the caret position nearest to a point.
     ///
     /// - Parameter point: A point in the block's coordinates. A point above or below the lines

@@ -2040,16 +2040,11 @@ package final class MarkdownSurfaceView: UIView {
         var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)] = []
         for unit in reply.units(drawingIn: area)
         where isDrawnByStrips(unit, width: width, scale: scale) {
-            var lines: Range<Int>?
-            for line in unit.layout.lines.indices {
-                let lineTop = unit.top + unit.layout.top(ofLines: line..<line + 1)
-                let lineBottom = unit.top + unit.layout.bottom(ofLines: line..<line + 1)
-                guard lineBottom > area.minY, lineTop < area.maxY else {
-                    continue
-                }
-                lines = (lines?.lowerBound ?? line)..<line + 1
-            }
-            if let lines {
+            let lines = unit.layout.lineIndices(
+                drawingIn: area.minY..<area.maxY,
+                placedAt: unit.top
+            )
+            if !lines.isEmpty {
                 let offset = distance(to: unit.top, fromStripAt: index, of: reply, scale: scale)
                 units.append((unit, lines, offset))
             }
