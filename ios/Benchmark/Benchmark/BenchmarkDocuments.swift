@@ -197,6 +197,39 @@ enum BenchmarkDocuments {
         }
     }
 
+    /// Returns the conversation of ``transcript(messages:)`` with every 16th reply replaced by a
+    /// list of six Japanese paragraphs of 1,000 to 2,000 characters.
+    ///
+    /// Each paragraph is one layout unit, short enough for the main thread to lay out.
+    static func scrollUpTranscript() -> [TestDocument] {
+        transcript().enumerated().map { index, document in
+            guard index % 32 == 31 else {
+                return document
+            }
+            return TestDocument([
+                .list(
+                    TestList(
+                        items: (0..<6).map { item in
+                            let length = 1_000 + 250 * ((index + item) % 5)
+                            return (nil, [.paragraph([.text(japaneseText(length: length))])])
+                        }
+                    )
+                )
+            ])
+        }
+    }
+
+    /// Returns Japanese text of a number of characters, made of the Japanese sentences in turn.
+    private static func japaneseText(length: Int) -> String {
+        var text = ""
+        var sentence = 0
+        while text.count < length {
+            text += japanese[sentence % japanese.count]
+            sentence += 1
+        }
+        return String(text.prefix(length))
+    }
+
     /// Returns the first 40 messages of ``transcript(messages:)`` with a long reply of six parts
     /// after the 14th and the 28th.
     static func reversalTranscript() -> [TestDocument] {

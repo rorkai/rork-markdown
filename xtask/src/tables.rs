@@ -22,6 +22,8 @@ pub struct Sources<'a> {
     pub entities: &'a str,
     /// The text of `auxiliary/GraphemeBreakProperty.txt`.
     pub grapheme_breaks: &'a str,
+    /// The text of `EastAsianWidth.txt`.
+    pub east_asian_widths: &'a str,
 }
 
 /// Returns the Rust module that holds the tables, or a message that names the line it could not
@@ -31,6 +33,7 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
     let case_folding = case_folding(sources.case_folding)?;
     let entities = entities(sources.entities)?;
     let prepend = prepend(sources.grapheme_breaks)?;
+    let wide = wide(sources.east_asian_widths)?;
     let mut module = String::from(
         "//! The tables behind `characters`, which `make tables` writes from the pinned data that\n\
          //! `NOTICE` names. Change the generator in `xtask/src/tables.rs` instead of this file.\n",
@@ -59,6 +62,12 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
         "PREPEND",
         "The characters whose `Grapheme_Cluster_Break` is Prepend, as inclusive ranges in order.",
         &prepend,
+    );
+    write_ranges(
+        &mut module,
+        "WIDE",
+        "The characters whose `East_Asian_Width` is Wide or Fullwidth, as inclusive ranges in order.",
+        &wide,
     );
     let _ = write!(
         module,
@@ -150,6 +159,30 @@ fn prepend(text: &str) -> Result<Ranges, String> {
     }
     if ranges.is_empty() {
         return Err("GraphemeBreakProperty.txt lists no Prepend characters.".to_owned());
+    }
+    Ok(merged(ranges))
+}
+
+/// Returns the ranges of the characters whose `East_Asian_Width` is Wide or Fullwidth.
+fn wide(text: &str) -> Result<Ranges, String> {
+    let mut ranges = Vec::new();
+    for (number, line) in data_lines(text) {
+        let problem = || format!("EastAsianWidth.txt line {number} is not a range and a width.");
+        let (range, width) = line.split_once(';').ok_or_else(problem)?;
+        if !matches!(width.trim(), "W" | "F") {
+            continue;
+        }
+        let (first, last) = range
+            .trim()
+            .split_once("..")
+            .unwrap_or((range.trim(), range.trim()));
+        ranges.push((
+            code_point(first).ok_or_else(problem)?,
+            code_point(last).ok_or_else(problem)?,
+        ));
+    }
+    if ranges.is_empty() {
+        return Err("EastAsianWidth.txt lists no Wide or Fullwidth characters.".to_owned());
     }
     Ok(merged(ranges))
 }
@@ -324,6 +357,7 @@ mod tests {
             case_folding: "0041; C; 0061;\n",
             entities: "\"&amp;\": { \"codepoints\": [38] }\n",
             grapheme_breaks: "0600..0605    ; Prepend\n",
+            east_asian_widths: "1100..115F     ; W\n",
         };
         assert_eq!(
             module(&sources).unwrap_err(),

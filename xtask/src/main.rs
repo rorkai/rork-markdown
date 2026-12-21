@@ -64,12 +64,12 @@ Commands:
                             font that --font names and the text fonts, and check that neither
                             panics, that the crate's limits hold and that each layout is finite.
                             It takes the options of fuzz apart from --spec.
-  tables <categories> <case-folding> <entities> <grapheme-breaks>
+  tables <categories> <case-folding> <entities> <grapheme-breaks> <east-asian-widths>
                             Write the core's character tables from DerivedGeneralCategory.txt,
-                            CaseFolding.txt and GraphemeBreakProperty.txt of the Unicode
-                            Character Database and from the HTML Standard's entities.json to the
-                            file that --output names, as make tables does after it downloads the
-                            pinned data.
+                            CaseFolding.txt, GraphemeBreakProperty.txt and EastAsianWidth.txt of
+                            the Unicode Character Database and from the HTML Standard's
+                            entities.json to the file that --output names, as make tables does
+                            after it downloads the pinned data.
   math-symbols <symbols> <unicode-xml> <math-classes> <katex-symbols>
                             Write where the math crate's symbols.txt differs from the W3C's
                             unicode.xml, Unicode's MathClass-15.txt and KaTeX's symbols.ts to
@@ -337,10 +337,20 @@ fn check_spec(commonmark: &str, gfm: &str) -> u8 {
 }
 
 fn write_tables(arguments: &Arguments) -> Result<u8, String> {
-    let ([categories, case_folding, entities, grapheme_breaks], Some(output)) = (
+    let (
+        [
+            categories,
+            case_folding,
+            entities,
+            grapheme_breaks,
+            east_asian_widths,
+        ],
+        Some(output),
+    ) = (
         arguments.positional.as_slice(),
         arguments.options.get("--output"),
-    ) else {
+    )
+    else {
         return Err(USAGE.to_owned());
     };
     let module = tables::module(&tables::Sources {
@@ -348,6 +358,7 @@ fn write_tables(arguments: &Arguments) -> Result<u8, String> {
         case_folding: &read_text(case_folding)?,
         entities: &read_text(entities)?,
         grapheme_breaks: &read_text(grapheme_breaks)?,
+        east_asian_widths: &read_text(east_asian_widths)?,
     })?;
     fs::write(output, module).map_err(|error| format!("{output} cannot be written: {error}"))?;
     Ok(0)

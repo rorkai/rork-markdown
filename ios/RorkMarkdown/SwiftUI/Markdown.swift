@@ -38,7 +38,7 @@ import UIKit
 ///
 /// A text of 16 KB or more that does not continue the text before it, such as a finished reply
 /// that a conversation opens, is parsed away from the main thread. Until the parse ends, the
-/// view is as tall as an estimate from the number of characters and lines in the text. The
+/// view is as tall as an estimate from the width and the lines of the text. The
 /// blocks keep that height when they arrive, unless the spacing between them alone is taller,
 /// until their exact heights replace it. If the view was on screen during the parse, the blocks
 /// that start around its visible area then lay out away from the main thread as well, and the

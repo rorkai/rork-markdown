@@ -598,6 +598,20 @@ func fullReplacementReplacesPlainText() async {
 }
 
 @MainActor
+@Test("A plain text tail is estimated with a line for each line ending, a CRLF counting once")
+func plainTextTailEstimateCountsLineEndings() async {
+    let text = (1...8).map { "Line \($0) of a short poem" }.joined(separator: "\r\n")
+    let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
+    reply.synchronousBudget = .zero
+    var replacement = PatchChanges()
+    replacement.isFullReplacement = true
+    reply.apply(replacement, blocks: [], source: Array(text.utf16), plainTextFrom: 0)
+    let estimate = reply.height
+    await reply.laidOut()
+    #expect(abs(estimate - reply.height) < reply.height / 10, "\(estimate) for \(reply.height)")
+}
+
+@MainActor
 @Test("A first screen leaves a paragraph too long to lay out within a frame to the next job")
 func firstScreenLeavesLongParagraphToTheJob() async {
     let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)
@@ -766,12 +780,12 @@ func textInViewStaysWhenTheAreaMovesUpWhileAStyleJobWaits() throws {
     ])
     let reply = unlaidOut(document, style: taller, jobs: HeldJobs())
     reply.synchronousBudget = .zero
-    reply.ensureLayout(in: 700..<950)
+    reply.ensureLayout(in: 627..<877)
     let shown = reply.allUnits().map(\.layout.text)
     try #require(shown.count == 4)
-    reply.anchor = 690
+    reply.anchor = 617
     reply.setStyle(TextSize.standard.style)
-    reply.ensureLayout(in: 690..<940)
+    reply.ensureLayout(in: 617..<867)
 
     #expect(Set(shown).isSubset(of: Set(reply.allUnits().map(\.layout.text))))
 }
@@ -852,7 +866,7 @@ func textInViewStaysWhenAUnitAboveIsTooLong() throws {
     ])
     let reply = unlaidOut(document, width: 340, jobs: HeldJobs())
     reply.synchronousBudget = .zero
-    reply.ensureLayout(in: 260..<445)
+    reply.ensureLayout(in: 236..<421)
     let shown = reply.allUnits().map(\.id.index)
     let first = try #require(reply.allUnits().first)
     try #require(first.id.index == 8)
@@ -897,7 +911,7 @@ func textInViewStaysWhenTheUnitsAboveEndFirst(opensWithALongLink: Bool) async th
     let document = paragraphAboveItems(endingInALongLink: opensWithALongLink)
     let reply = unlaidOut(document, width: 340, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.ensureLayout(in: 700..<1300)
+    reply.ensureLayout(in: 626..<1226)
     let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
@@ -1084,7 +1098,9 @@ func scrollThatKeepsTextInPlaceStopsAtTheTop() throws {
 @MainActor
 @Test("Text in view stays in place when the units above it stop at a long unit and are shorter")
 func textInViewStaysWhenShorterUnitsAboveItStopAtALongUnit() async throws {
-    let breaks: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let breaks: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in
+        [.text("x"), .lineSeparator]
+    }
     let jobs = HeldJobs()
     let document = paragraphAboveItems(firstItem: breaks + longLink())
     let reply = unlaidOut(document, width: 340, jobs: jobs)
@@ -1112,7 +1128,7 @@ func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
     let jobs = HeldJobs()
     let reply = unlaidOut(document, width: 340, jobs: jobs)
     reply.synchronousBudget = .zero
-    reply.ensureLayout(in: 700..<1300)
+    reply.ensureLayout(in: 629..<1229)
     let distance = try distanceAfterScrollingUp(reply, to: "Item 20", by: 470)
     jobs.isHolding = false
     jobs.startNext()
@@ -1126,9 +1142,9 @@ func textInViewStaysWhenTheFirstUnitIsTooLong() async throws {
 @Test("Text in view stays in place when the units above it reach a block too long to lay out")
 func textInViewStaysWhenUnitsAboveItReachABlockTooLongToLayOut() async throws {
     let opening: [TestInline] = (0..<6).flatMap { line -> [TestInline] in
-        line < 5 ? [.text("x"), .lineBreak] : [.text("x")]
+        line < 5 ? [.text("x"), .lineSeparator] : [.text("x")]
     }
-    let lines: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let lines: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in [.text("x"), .lineSeparator] }
     let items = TestList(
         items: (0..<120).map { (nil, [.paragraph([.text("Item number \($0) in the list")])]) }
     )
@@ -1152,7 +1168,9 @@ func textInViewStaysWhenUnitsAboveItReachABlockTooLongToLayOut() async throws {
 @MainActor
 @Test("Text in view stays in place when the units above it reach a block with an estimated end")
 func textInViewStaysWhenUnitsAboveItReachABlockWithAnEstimatedEnd() async throws {
-    let breaks: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let breaks: [TestInline] = (0..<18).flatMap { _ -> [TestInline] in
+        [.text("x"), .lineSeparator]
+    }
     let firstList = TestList(
         items: (0..<7).map {
             (nil, [.paragraph(($0 == 6 ? breaks + longLink() : []) + [.text("Item \($0)")])])
@@ -1935,7 +1953,7 @@ extension SelectionTests {
 @MainActor
 @Test("A view at the end of a scroll view that the reader drags lays out only its visible area")
 func viewAtTheEndOfADraggedScrollViewLaysOutItsVisibleArea() throws {
-    let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineBreak] }
+    let lines: [TestInline] = (0..<20).flatMap { _ -> [TestInline] in [.text("x"), .lineSeparator] }
     let items = TestList(items: (0..<50).map { (nil, [.paragraph(lines + [.text("Item \($0)")])]) })
     let top = unlaidOut(TestDocument([.list(items)]), jobs: HeldJobs()).height + 10
     let document = TestDocument([.list(items), .paragraph([.text("Closing")])])
@@ -2214,10 +2232,10 @@ private func paragraphAboveItems(
     firstItem: [TestInline]? = nil
 ) -> TestDocument {
     let lines: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
-        line < 19 ? [.text("Line"), .lineBreak] : [.text("Line")]
+        line < 19 ? [.text("Line"), .lineSeparator] : [.text("Line")]
     }
     let paragraph = TestBlock.paragraph(
-        endingInALongLink ? lines + [.lineBreak] + longLink() : lines
+        endingInALongLink ? lines + [.lineSeparator] + longLink() : lines
     )
     let note = withANote ? [TestBlock.paragraph([.text("Note")])] : []
     let items = TestList(
@@ -2250,7 +2268,7 @@ private func ensureLayoutAsAView(_ reply: ReplyLayout, in visible: Range<CGFloat
 /// Returns a list of 120 short items in which item 7 has 20 lines.
 private func listWithATallItem() -> TestDocument {
     let tallItem: [TestInline] = (0..<20).flatMap { line -> [TestInline] in
-        line < 19 ? [.text("x"), .lineBreak] : [.text("x")]
+        line < 19 ? [.text("x"), .lineSeparator] : [.text("x")]
     }
     return TestDocument([
         .list(
@@ -2443,41 +2461,4 @@ func fullReplacementDropsRunningLayouts() async {
     jobs.startNext()
     await reply.laidOut()
     #expect(reply.allUnits().map(\.layout.text) == ["Second version"])
-}
-
-@Test("The counts of a text match its lines wherever a line break falls among its bytes")
-func textCountsMatchLines() {
-    let pieces = ["a", " ", "\n", "\r", "\r\n", "\t", "é", "日本", "😀", "\n\n", "  \n"]
-    for indent in 0..<9 {
-        for first in pieces {
-            for second in pieces {
-                for third in pieces {
-                    let text = String(repeating: " ", count: indent) + first + second + third
-                    #expect(
-                        TextCounts(of: text) == countLines(of: text),
-                        "\(text.debugDescription)"
-                    )
-                }
-            }
-        }
-    }
-}
-
-/// Counts a text's characters, its lines that hold more than spaces and their runs, with the
-/// line breaks that `Character` finds.
-private func countLines(of text: String) -> TextCounts {
-    var counts = TextCounts(of: "")
-    counts.characters = text.unicodeScalars.count
-    var followsText = false
-    for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-        let holdsText = line.contains { $0 != " " }
-        if holdsText {
-            counts.lines += 1
-            if !followsText {
-                counts.paragraphs += 1
-            }
-        }
-        followsText = holdsText
-    }
-    return counts
 }

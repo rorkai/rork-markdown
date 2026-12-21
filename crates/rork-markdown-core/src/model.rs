@@ -1,10 +1,13 @@
 //! The document that the parser shows, which grows only at its right edge while a reply streams
 //! in.
 
+use std::ops::Range;
+
+use crate::characters;
 use crate::document::{Block, Document, Record, RecordKind, Strings};
 use crate::math::MathDelimiters;
 use crate::memory;
-use crate::source::Source;
+use crate::source::{Position, Source};
 use crate::writer::RecordPosition;
 
 /// The deepest that a record may sit below its block's root, so that the 64 ancestor entries of a
@@ -35,6 +38,133 @@ pub struct Model {
     /// Buffers that [`Model::wrap`] empties and reuses, so wrapping allocates only as it grows.
     stream: Vec<Record>,
     opened: Vec<(usize, Wrap)>,
+    /// The counts of the text segments of the last block that [`Model::measure_segments`]
+    /// counted, in the order of their starts, and the id of that block.
+    counted: (Vec<SegmentCounts>, u64),
+    /// The counts of the current pass of [`Model::measure_segments`] in the last block, which
+    /// replace those in `counted` from the first segment that the pass counts on.
+    counting: Vec<SegmentCounts>,
+    /// The counts of the source before each checkpoint that [`prefix_counts`] has set, about
+    /// every [`PREFIX_STRIDE`] bytes.
+    prefix: Vec<PrefixCounts>,
+}
+
+/// The byte distance between two checkpoints of the counts of the source.
+const PREFIX_STRIDE: usize = 1024;
+
+/// The width in half ems and the line endings of the source before a byte offset.
+#[derive(Clone, Copy, Debug, Default)]
+struct PrefixCounts {
+    byte: usize,
+    half_ems: usize,
+    line_endings: usize,
+}
+
+/// The width in half ems and the line endings of a text segment, with the range of the source
+/// that they count.
+#[derive(Clone, Copy, Debug)]
+struct SegmentCounts {
+    start: u32,
+    end: Position,
+    half_ems: u32,
+    line_endings: u32,
+}
+
+/// Returns the width of text in half ems, at most `u32::MAX`.
+fn half_ems_of(text: &[u8]) -> u32 {
+    u32::try_from(characters::width_in_half_ems(text)).unwrap_or(u32::MAX)
+}
+
+/// Returns the width in half ems and the line endings of the text between two byte offsets of the
+/// source.
+///
+/// A range longer than two checkpoints counts as the difference of the counts before its ends,
+/// so it costs at most two scans of [`PREFIX_STRIDE`] bytes after the checkpoints that
+/// `prefix` has. A text segment that a patch changes in any way then costs no more than that.
+fn counts_between(
+    prefix: &mut Vec<PrefixCounts>,
+    text: &str,
+    range: Range<usize>,
+    ascii: bool,
+) -> (usize, usize) {
+    let bytes = text.as_bytes();
+    if range.len() <= 2 * PREFIX_STRIDE {
+        let counted = bytes.get(range.clone()).unwrap_or_default();
+        let half_ems = if ascii {
+            counted.len()
+        } else {
+            characters::width_in_half_ems(counted)
+        };
+        return (half_ems, line_endings_in(counted));
+    }
+    let before_end = prefix_counts(prefix, text, range.end);
+    let before_start = prefix_counts(prefix, text, range.start);
+    let split = range
+        .start
+        .checked_sub(1)
+        .and_then(|before| bytes.get(before..=range.start))
+        == Some(b"\r\n");
+    (
+        before_end.half_ems.saturating_sub(before_start.half_ems),
+        (before_end.line_endings + usize::from(split)).saturating_sub(before_start.line_endings),
+    )
+}
+
+/// Returns the counts of the source before a character boundary, and first sets the checkpoints
+/// up to it that `prefix` lacks.
+///
+/// Each checkpoint lies on the first character boundary at least [`PREFIX_STRIDE`] bytes after
+/// the one before that does not fall between a CR and an LF.
+fn prefix_counts(prefix: &mut Vec<PrefixCounts>, text: &str, place: usize) -> PrefixCounts {
+    let bytes = text.as_bytes();
+    let count = |from: PrefixCounts, to: usize| {
+        let counted = bytes.get(from.byte..to).unwrap_or_default();
+        PrefixCounts {
+            byte: to,
+            half_ems: from.half_ems + characters::width_in_half_ems(counted),
+            line_endings: from.line_endings + line_endings_in(counted),
+        }
+    };
+    loop {
+        let last = prefix.last().copied().unwrap_or_default();
+        let mut next = last.byte + PREFIX_STRIDE;
+        if next > place {
+            break;
+        }
+        while !text.is_char_boundary(next) || bytes.get(next - 1..=next) == Some(b"\r\n") {
+            next += 1;
+        }
+        prefix.push(count(last, next));
+    }
+    let checkpoint = prefix.partition_point(|counts| counts.byte <= place);
+    let from = checkpoint
+        .checked_sub(1)
+        .and_then(|index| prefix.get(index))
+        .copied()
+        .unwrap_or_default();
+    count(from, place)
+}
+
+/// Returns the number of line endings in text, with a CRLF as one.
+fn line_endings_in(text: &[u8]) -> usize {
+    let (mut feeds, mut returns) = (0_usize, 0_usize);
+    for chunk in text.chunks(usize::from(u8::MAX)) {
+        let (chunk_feeds, chunk_returns) =
+            chunk.iter().fold((0_u8, 0_u8), |(feeds, returns), &byte| {
+                (
+                    feeds + u8::from(byte == b'\n'),
+                    returns + u8::from(byte == b'\r'),
+                )
+            });
+        feeds += usize::from(chunk_feeds);
+        returns += usize::from(chunk_returns);
+    }
+    let pairs = if returns == 0 {
+        0
+    } else {
+        text.windows(2).filter(|pair| pair == b"\r\n").count()
+    };
+    feeds + returns - pairs
 }
 
 /// The state of a [`Model`] that [`Model::rewind`] restores, which drops every record added
@@ -96,11 +226,120 @@ impl Model {
             path: Vec::new(),
             stream: Vec::new(),
             opened: Vec::new(),
+            counted: (Vec::new(), 0),
+            counting: Vec::new(),
+            prefix: Vec::new(),
         }
     }
 
     pub fn document(&self) -> &Document {
         &self.document
+    }
+
+    /// Sets value 2 of each `text` and `replaced` segment from `from` on to the width of the text
+    /// that the segment shows, in half ems, and value 3 of each `text` segment to the number of
+    /// line endings in it, with a CRLF as one.
+    ///
+    /// The parser calls this before each patch from the first record that changed, so every
+    /// segment that a patch carries has its counts, and the records before `from` kept theirs.
+    ///
+    /// A text segment shows its range of the source, and the source only grows. The model keeps
+    /// the counts of the text segments of the last block, which is the block that appends
+    /// extend. If a segment of that block starts where a counted one starts and ends no earlier,
+    /// its counts are those counts plus the counts of the text after it. A patch that extends a
+    /// paragraph then costs only the text that it adds. Any other segment counts from checkpoints
+    /// of the source, so a pending `$` formula that shortens or splits a long segment costs at
+    /// most two scans of [`PREFIX_STRIDE`] bytes. The source holds back a CR at its end until it
+    /// knows whether an LF follows, so a CRLF never falls across the place where a count stopped.
+    pub fn measure_segments(&mut self, from: RecordPosition, source: &Source) {
+        let Document {
+            blocks, strings, ..
+        } = &mut self.document;
+        let text = source.text();
+        let prefix = &mut self.prefix;
+        let mut position = Position::default();
+        let last_block = blocks.len().checked_sub(1);
+        let last_id = blocks.last().map_or(0, |block| block.id);
+        let (counted, counted_id) = &mut self.counted;
+        if *counted_id != last_id {
+            counted.clear();
+            *counted_id = last_id;
+        }
+        let counting = &mut self.counting;
+        counting.clear();
+        for (index, block) in blocks.iter_mut().enumerate().skip(from.block) {
+            let first = if index == from.block { from.record } else { 0 };
+            let in_last_block = Some(index) == last_block;
+            for record in block.records.iter_mut().skip(first) {
+                match record.kind {
+                    RecordKind::Text => {
+                        let end = record.end as usize;
+                        let ascii = end <= source.ascii_prefix();
+                        let earlier = in_last_block
+                            .then(|| {
+                                let index = counted
+                                    .binary_search_by_key(&record.start, |counts| counts.start)
+                                    .ok()?;
+                                counted.get(index).copied()
+                            })
+                            .flatten()
+                            .filter(|counts| counts.end.units <= end);
+                        let counted = match earlier {
+                            Some(counts) => counts,
+                            None => SegmentCounts {
+                                start: record.start,
+                                end: if ascii {
+                                    Position {
+                                        byte: record.start as usize,
+                                        units: record.start as usize,
+                                    }
+                                } else {
+                                    source.position(position, record.start as usize)
+                                },
+                                half_ems: 0,
+                                line_endings: 0,
+                            },
+                        };
+                        position = if ascii {
+                            Position {
+                                byte: end,
+                                units: end,
+                            }
+                        } else {
+                            source.position(counted.end, end)
+                        };
+                        let (added_half_ems, added_line_endings) =
+                            counts_between(prefix, text, counted.end.byte..position.byte, ascii);
+                        let counts = SegmentCounts {
+                            start: record.start,
+                            end: position,
+                            half_ems: counted
+                                .half_ems
+                                .saturating_add(u32::try_from(added_half_ems).unwrap_or(u32::MAX)),
+                            line_endings: counted.line_endings.saturating_add(
+                                u32::try_from(added_line_endings).unwrap_or(u32::MAX),
+                            ),
+                        };
+                        record.values[2] = counts.half_ems;
+                        record.values[3] = counts.line_endings;
+                        if in_last_block {
+                            counting.push(counts);
+                        }
+                    }
+                    RecordKind::Replaced => {
+                        record.values[2] = half_ems_of(
+                            strings.get(record.values[0]).map_or_default(str::as_bytes),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(first) = counting.first() {
+            let kept = counted.partition_point(|counts| counts.start < first.start);
+            counted.truncate(kept);
+            counted.append(counting);
+        }
     }
 
     /// Returns the bytes that the document and the open records reserve on the heap.
@@ -109,6 +348,9 @@ impl Model {
             + memory::reserved(&self.path)
             + memory::reserved(&self.stream)
             + memory::reserved(&self.opened)
+            + memory::reserved(&self.counted.0)
+            + memory::reserved(&self.counting)
+            + memory::reserved(&self.prefix)
     }
 
     /// Returns the first record that changed since the last call, if any changed.

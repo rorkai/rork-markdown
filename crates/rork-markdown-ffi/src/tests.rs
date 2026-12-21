@@ -422,6 +422,18 @@ fn an_injected_panic_poisons_the_parser_and_frees_what_it_interrupts() {
     let created = unsafe { parser.assume_init() };
     assert_eq!((status, created), (RMD_PANIC, ptr::null_mut()));
     assert_eq!(inject(Function::AbiVersion, || rmd_abi_version()), 0);
+    let mut counts = MaybeUninit::new(RmdTextCounts {
+        half_ems: 1,
+        lines: 1,
+        paragraphs: 1,
+    });
+    // SAFETY: The text is readable, and `counts` is aligned storage for the counts.
+    let status = inject(Function::TextCounts, || unsafe {
+        rmd_text_counts(b"text".as_ptr(), 4, Some(&mut counts))
+    });
+    // SAFETY: `rmd_text_counts` writes its output before anything else.
+    let counts = unsafe { counts.assume_init() };
+    assert_eq!((status, counts), (RMD_PANIC, RmdTextCounts::default()));
 
     let mut host = Host::new();
     let (_, buffer) = host.append(b"text\n\n");

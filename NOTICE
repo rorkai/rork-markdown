@@ -12,10 +12,12 @@ under its own license, which this file gives.
 Unicode Character Database 18.0.0
 https://www.unicode.org/Public/18.0.0/ucd/
 
-crates/rork-markdown-core/src/characters/tables.rs holds the general categories
-P, S and Zs from extracted/DerivedGeneralCategory.txt, the Prepend characters
-from auxiliary/GraphemeBreakProperty.txt and the common and full case foldings
-from CaseFolding.txt, rewritten as Rust arrays by xtask/src/tables.rs.
+xtask/src/tables.rs rewrites parts of these files as Rust arrays in
+crates/rork-markdown-core/src/characters/tables.rs. The general categories P, S
+and Zs come from extracted/DerivedGeneralCategory.txt. The Prepend characters
+come from auxiliary/GraphemeBreakProperty.txt. The Wide and Fullwidth
+characters come from EastAsianWidth.txt. The common and full case foldings
+come from CaseFolding.txt.
 
 UNICODE LICENSE V3
 
