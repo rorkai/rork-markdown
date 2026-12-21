@@ -59,6 +59,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The strip statistics before the run showed its views.
     private var stripsAtStart = StripCache.shared.statistics
 
+    /// The time that the benchmark spent building its test documents before a surface first
+    /// showed strips.
+    private var documentTimeBeforeFirstStrips: CFTimeInterval = 0
+
     /// The strip statistics when the run's warm-up ended, or `nil` before it ends.
     private var stripsAfterWarmUp: StripCache.Statistics?
 
@@ -342,7 +346,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             startSwiftUI(scenario)
             return
         }
-        let next = messages(for: scenario)
+        let next = buildingDocuments { messages(for: scenario) }
         let renderers = scenario.renderer.map { [$0.makeRenderer()] } ?? []
         for message in next {
             message.renderers = renderers
@@ -419,6 +423,21 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         observeUpdates()
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         openTime = nil
+        buildingDocuments { makeTextMessages(for: scenario, streaming: streamed) }
+        let transcript = UIHostingController(rootView: SwiftUITranscript(messages: textMessages))
+        addChild(transcript)
+        transcript.view.frame = view.bounds
+        transcript.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(transcript.view)
+        transcript.didMove(toParent: self)
+        self.transcript = transcript
+        collectionView.isHidden = true
+        followsEnd = true
+        startMeasuring(streams: !scenario.kind.opensReply)
+    }
+
+    /// Sets the messages of a SwiftUI run, with the reply that it streams or opens.
+    private func makeTextMessages(for scenario: Scenario, streaming streamed: Int) {
         switch scenario.kind {
         case .openLongSwiftUI:
             textMessages = [
@@ -443,16 +462,20 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     )
                 ]
         }
-        let transcript = UIHostingController(rootView: SwiftUITranscript(messages: textMessages))
-        addChild(transcript)
-        transcript.view.frame = view.bounds
-        transcript.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(transcript.view)
-        transcript.didMove(toParent: self)
-        self.transcript = transcript
-        collectionView.isHidden = true
-        followsEnd = true
-        startMeasuring(streams: !scenario.kind.opensReply)
+    }
+
+    /// Runs a closure that builds test documents, and returns its result.
+    ///
+    /// The documents stand in for the output of a parser, and a host does not build them. The
+    /// time to first strips therefore leaves out the time that this function spends before a
+    /// surface first shows strips.
+    private func buildingDocuments<Result>(_ build: () -> Result) -> Result {
+        let start = CACurrentMediaTime()
+        let result = build()
+        if StripCache.shared.statistics.firstStripsTime == nil {
+            documentTimeBeforeFirstStrips += CACurrentMediaTime() - start
+        }
+        return result
     }
 
     private func startMeasuring(streams: Bool) {
@@ -1167,7 +1190,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             start: stripsAtStart,
             warmUpEnd: stripsAfterWarmUp ?? StripCache.shared.statistics,
             staleStrips: staleStrips,
-            frameMilliseconds: 1_000 / Double(max(1, framesPerSecond))
+            frameMilliseconds: 1_000 / Double(max(1, framesPerSecond)),
+            documentTime: documentTimeBeforeFirstStrips
         )
         collectionView.overrideUserInterfaceStyle = .unspecified
         if markerPhase != nil {
@@ -1506,7 +1530,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The time from the start of the process to the layout pass in which a surface first
         /// showed strips in place of its tiles, or `nil` if no surface has.
+        ///
+        /// The time leaves out ``secondsBuildingDocuments``.
         var secondsToFirstStrips: Double?
+
+        /// The time that the benchmark spent building its test documents before a surface first
+        /// showed strips.
+        var secondsBuildingDocuments: Double
 
         /// Takes the counts of the warm-up from `start` to `warmUpEnd`, and the other counts from
         /// `warmUpEnd` on.
@@ -1516,11 +1546,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         ///   - warmUpEnd: The statistics when the warm-up ended.
         ///   - staleStrips: The frames with stale strips that the run counted.
         ///   - frameMilliseconds: The time of one frame of the screen.
+        ///   - documentTime: The time that the benchmark spent building its test documents
+        ///     before a surface first showed strips.
         @MainActor init(
             start: StripCache.Statistics,
             warmUpEnd: StripCache.Statistics,
             staleStrips: StaleStrips,
-            frameMilliseconds: Double
+            frameMilliseconds: Double,
+            documentTime: CFTimeInterval
         ) {
             let now = StripCache.shared.statistics
             rendered = now.stripsRendered - warmUpEnd.stripsRendered
@@ -1548,6 +1581,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             largestBytes = now.largestBytes
             budget = now.budget
             secondsToFirstStrips = now.firstStripsTime.flatMap(Self.secondsSinceProcessStart)
+                .map { $0 - documentTime }
+            secondsBuildingDocuments = documentTime
         }
 
         /// Returns the time from the start of the process to a value of `CACurrentMediaTime()`,
