@@ -651,11 +651,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the link that the reader sees at a point of the view.
     ///
-    /// While the strips show an earlier layout than the reply's latest one, a link of the latest
+    /// While the layers show an earlier layout than the reply's latest one, a link of the latest
     /// layout counts only if a shown strip draws the link's unit where the latest layout places
-    /// it. That holds from the change until the layout pass that shows the latest layout, also
-    /// after the wait for its strips ended, so that a tap never opens a link that has not
-    /// appeared yet.
+    /// it. If tiles draw the text, no link counts then. That holds from the change until the
+    /// layout pass that shows the latest layout, also after the wait for its strips ended, so
+    /// that a tap never opens a link that has not appeared yet.
     ///
     /// - Parameter point: The point in the view's coordinates.
     /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
@@ -663,7 +663,8 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply else {
             return nil
         }
-        guard drawsWithStrips, let presentation, presentation.revision != reply.revision else {
+        guard showsChangesWithStrips, let presentation, presentation.revision != reply.revision
+        else {
             return reply.link(at: point)
         }
         let pixel = 1 / max(1, traitCollection.displayScale)
@@ -915,8 +916,10 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The strips reach ``StripCache/trailingDistance`` past that part on either side. A strip
     /// counts as ready if a layer shows it or holds it hidden, and also if it failed to draw,
-    /// because tiles then draw its units. Each strip goes into a hidden layer as soon as it is
-    /// ready, so that showing the latest layout only reveals those layers.
+    /// because tiles then draw its units. While tiles draw the text, a strip of blocks that still
+    /// show an earlier layout counts as ready too, and the method does not ask for it. Each strip
+    /// goes into a hidden layer as soon as it is ready, so that showing the latest layout only
+    /// reveals those layers.
     ///
     /// - Returns: Whether every one of those strips is ready.
     private func requestLatestStrips() -> Bool {
@@ -956,6 +959,12 @@ package final class MarkdownSurfaceView: UIView {
                 continue
             }
             if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
+                continue
+            }
+            guard
+                drawsWithStrips
+                    || reply.hasCurrentLayout(in: plan.top..<plan.top + plan.signature.height)
+            else {
                 continue
             }
             isReady = false
@@ -1528,8 +1537,17 @@ package final class MarkdownSurfaceView: UIView {
                     )
                 )
             }
-            drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
+        } else {
+            let top =
+                reply.needsLayout(in: area.minY..<max(area.minY, visible.minY))
+                ? visible.minY : area.minY
+            let bottom =
+                reply.needsLayout(in: min(area.maxY, visible.maxY)..<area.maxY)
+                ? visible.maxY : area.maxY
+            drawn = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
+                .intersection(area)
         }
+        drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
         var shownStrips: [Int: ShownStrip] = [:]
         if stripsDraw {
             for (index, strip) in stripLayers where !strip.isHidden {

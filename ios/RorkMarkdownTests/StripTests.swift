@@ -994,6 +994,35 @@ struct StripTests {
         #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
     }
 
+    @Test("A link tap while tiles wait for the strips of a change finds no link of the change")
+    func linkTapDuringATileWaitFindsNoNewLink() async throws {
+        try await loadStripRenderer()
+        let text = "A [link](https://one.example) in a paragraph.\n\nA second paragraph."
+        let hosted = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: true,
+            waitsForStrips: false
+        )
+        let layout = hosted.document.layout
+        let unit = try #require(
+            layout.units(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: layout.height))
+                .first { !$0.layout.links.isEmpty }
+        )
+        let frame = try #require(unit.layout.links.first?.frames.first)
+        let point = CGPoint(x: frame.midX, y: unit.top + frame.midY)
+        try #require(hosted.surface.stripFrames.isEmpty)
+        hosted.document.update(
+            text: text.replacingOccurrences(of: "one.example", with: "two.example"),
+            isComplete: true
+        )
+        hosted.surface.layoutIfNeeded()
+        try #require(layout.link(at: point)?.destination == "https://two.example")
+        #expect(hosted.surface.link(at: point) == nil)
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
+    }
+
     @Test("A wait for strips ends at its limit, and tiles draw the text until the strips are ready")
     func stripWaitEndsAtItsLimit() async throws {
         try await loadStripRenderer()
