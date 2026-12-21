@@ -704,6 +704,9 @@ package final class ReplyLayout {
         /// The style that ``units`` were laid out in.
         var unitsStyle: StyleReference?
 
+        /// The width in points that ``units`` were laid out at, or `nil` before the first layout.
+        var unitsWidth: CGFloat?
+
         /// The units of the block's latest revision.
         ///
         /// The layout that the reply shows can be from an older revision. Change the units only
@@ -1440,6 +1443,7 @@ package final class ReplyLayout {
                 measureUnits(at: index)
                 entries[index].firstUnitIndex = 0
                 entries[index].laidOutRevision = nil
+                entries[index].unitsWidth = nil
                 entries[index].isPartial = false
                 entries[index].estimate = estimateHeight(
                     of: entries[index],
@@ -2526,6 +2530,43 @@ package final class ReplyLayout {
         return true
     }
 
+    /// Returns whether every built-in block in an area shows units that were laid out at a width.
+    ///
+    /// After a new width, a block keeps showing units of the earlier width until a layout job
+    /// lays it out again. A change to the block's text after the job started does not count
+    /// here, so a block that streams while the job runs passes once the job's units arrive.
+    ///
+    /// - Parameters:
+    ///   - width: The width in points.
+    ///   - visible: The heights to check, in points from the top of the reply.
+    /// - Returns: `false` if a block in the area shows units of another width or an estimated
+    ///   height.
+    package func showsUnits(laidOutAt width: CGFloat, in visible: Range<CGFloat>) -> Bool {
+        var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
+        while index < entries.count, entries[index].top < visible.upperBound {
+            let entry = entries[index]
+            if !entry.isCustom, entry.unitsWidth != width || showsEstimate(entry, in: visible) {
+                return false
+            }
+            index += 1
+        }
+        return true
+    }
+
+    /// Returns whether a unit's block shows units that were laid out at a width.
+    ///
+    /// - Parameters:
+    ///   - unit: A unit that the reply returned.
+    ///   - width: The width in points.
+    /// - Returns: `false` if the block's units have another width, or if the block is gone.
+    package func isLaidOut(_ unit: PlacedUnit, atWidth width: CGFloat) -> Bool {
+        let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
+        guard let index = positions[key], entries[index].version == unit.id.version else {
+            return false
+        }
+        return entries[index].unitsWidth == width
+    }
+
     /// Returns whether a unit shows its block's current text in the current style, so that no
     /// layout job replaces it.
     ///
@@ -2989,6 +3030,7 @@ package final class ReplyLayout {
         }
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = unitsStyle
+        entries[index].unitsWidth = width
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: entries[index], units: end..<unitCount)
         pending[key] = 0
@@ -3159,6 +3201,7 @@ package final class ReplyLayout {
         entries[index].firstUnitIndex = result.firstUnit
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = unitsStyle
+        entries[index].unitsWidth = width
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(
             of: entries[index],
@@ -3574,6 +3617,7 @@ package final class ReplyLayout {
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = styleReference
+        entries[index].unitsWidth = width
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
@@ -4340,6 +4384,7 @@ extension ReplyLayout {
         measureUnits(at: index)
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = nil
+        entries[index].unitsWidth = nil
         entries[index].isPartial = false
         let isLive = entries[index].custom?.isLive ?? false
         entries[index].estimate =

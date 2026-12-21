@@ -846,6 +846,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply, let presentation, window != nil, showsChangesWithStrips,
             !isTrackingTextInteraction, !reply.waitsForFirstScreen,
             presentation.scale == max(1, traitCollection.displayScale),
+            StripRenderer.draws(width: bounds.width, scale: presentation.scale),
             presentation.revision != reply.revision || presentation.width != bounds.width
                 || !Self.drawsAlike(presentation.traits, traitCollection)
         else {
@@ -870,17 +871,24 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether the reply has the layout whose strips the view waits for in the part of
     /// the view that will be visible once the view shows the latest layout.
     ///
-    /// That part needs no estimated height. If the view's width differs from the shown layout's,
-    /// that part also needs the units of its current revision. Until a layout job lays them out
-    /// at the new width, the units there keep the earlier width, and no strip of them at the new
-    /// width would show the new layout.
+    /// That part needs no estimated height, and its units need the width of
+    /// ``layoutWidth(of:)``. Until a layout job lays them out at a new width, the units there
+    /// keep the earlier width, and no strip of them would show the new layout. A change to their
+    /// text after the job started does not count, so a block that streams during the job does
+    /// not hold the wait back.
     private func hasLayoutForLatestStrips(of reply: ReplyLayout) -> Bool {
         let visible = latestVisibleRect(of: reply)
         let heights = max(0, visible.minY)..<max(0, visible.maxY)
-        guard !reply.needsLayout(in: heights) else {
-            return false
-        }
-        return presentation?.width == bounds.width || reply.hasCurrentLayout(in: heights)
+        return !reply.needsLayout(in: heights)
+            && reply.showsUnits(laidOutAt: layoutWidth(of: reply), in: heights)
+    }
+
+    /// Returns the width that the reply lays out the text of the view at.
+    ///
+    /// A view that sets the reply's width lays it out at its own width, which the reply takes in
+    /// the next layout pass. Otherwise the host sets the reply's width.
+    private func layoutWidth(of reply: ReplyLayout) -> CGFloat {
+        setsReplyWidth && bounds.width > 0 ? bounds.width : reply.width
     }
 
     /// Returns whether the view shows the SwiftUI view of a streaming block near the visible
@@ -961,9 +969,9 @@ package final class MarkdownSurfaceView: UIView {
     /// The strips reach ``StripCache/trailingDistance`` past that part on either side. A strip
     /// counts as ready if a layer shows it or holds it hidden, and also if it failed to draw,
     /// because tiles then draw its units. While tiles draw the text, a strip of blocks that still
-    /// show an earlier layout counts as ready too, and the method does not ask for it. Each strip
-    /// goes into a hidden layer as soon as it is ready, so that showing the latest layout only
-    /// reveals those layers.
+    /// show an earlier layout counts as ready too, and the method does not ask for it. So does a
+    /// strip of units of another width than ``layoutWidth(of:)``. Each strip goes into a hidden
+    /// layer as soon as it is ready, so that showing the latest layout only reveals those layers.
     ///
     /// - Returns: Whether every one of those strips is ready.
     private func requestLatestStrips() -> Bool {
@@ -974,6 +982,7 @@ package final class MarkdownSurfaceView: UIView {
         let traits = traitCollection
         let scale = max(1, traits.displayScale)
         let geometry = Self.stripKey(of: reply, width: width, traits: traits)
+        let layoutWidth = layoutWidth(of: reply)
         let area = latestVisibleRect(of: reply)
             .insetBy(dx: 0, dy: -StripCache.trailingDistance)
         let indices = Self.stripIndices(from: area.minY, to: area.maxY, of: reply)
@@ -1005,7 +1014,9 @@ package final class MarkdownSurfaceView: UIView {
             if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
                 continue
             }
-            guard drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply) else {
+            guard Self.drawsUnits(plan, laidOutAt: layoutWidth, of: reply),
+                drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply)
+            else {
                 continue
             }
             isReady = false
@@ -1642,11 +1653,12 @@ package final class MarkdownSurfaceView: UIView {
     /// strip until a strip of the new width or appearance replaces it. If a visible strip is not
     /// ready, tiles draw every unit again until each visible strip is ready. Meanwhile the view
     /// asks for no strip of blocks that still show an earlier layout, because a layout job
-    /// replaces those soon. A layer outside the visible area whose strip is not ready goes, so
-    /// that no layer shows text of an earlier layout. A strip without units to draw gets no
-    /// layer, and layers of strips outside that range go. Until the strip renderer is ready, if
-    /// ``StripRenderer/draws(width:scale:)`` returns false for the view, or if a strip in range
-    /// fails to draw, the view keeps its tiles.
+    /// replaces those soon. It never asks for a strip of units of an earlier width. A layer
+    /// outside the visible area whose strip is not ready goes, so that no layer shows text of an
+    /// earlier layout. A strip without units to draw gets no layer, and layers of strips outside
+    /// that range go. Until the strip renderer is ready, if ``StripRenderer/draws(width:scale:)``
+    /// returns false for the view, or if a strip in range fails to draw, the view keeps its
+    /// tiles.
     ///
     /// Outside a scroll view, nothing clips the strips that reach past the view. There the view
     /// asks only for the strips of its bounds and shows only their part within its bounds.
@@ -1758,7 +1770,9 @@ package final class MarkdownSurfaceView: UIView {
             if !isVisible {
                 stripLayers.removeValue(forKey: index)?.remove()
             }
-            guard drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply) else {
+            guard Self.drawsUnits(plan, laidOutAt: layoutWidth(of: reply), of: reply),
+                drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply)
+            else {
                 continue
             }
             requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
@@ -2123,6 +2137,18 @@ package final class MarkdownSurfaceView: UIView {
     /// ones that the strip draws.
     private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
         plan.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
+    }
+
+    /// Returns whether every unit that a strip draws was laid out at a width.
+    ///
+    /// The view asks for no strip of units of another width, because a layout job replaces
+    /// them before the view could show the strip.
+    private static func drawsUnits(
+        _ plan: StripPlan,
+        laidOutAt width: CGFloat,
+        of reply: ReplyLayout
+    ) -> Bool {
+        plan.units.allSatisfy { reply.isLaidOut($0.unit, atWidth: width) }
     }
 
     /// The lines that a strip draws and what they look like, as of the reply's current layout.

@@ -1172,6 +1172,62 @@ struct StripTests {
         #expect(hosted.surface.countStaleVisibleStrips() == 0)
     }
 
+    @Test("A narrower view whose visible paragraph streams during the layout job shows its width")
+    func narrowerViewShowsItsWidthWhileItsTextStreams() async throws {
+        try await loadStripRenderer()
+        let jobs = HeldJobs()
+        jobs.isHolding = false
+        let text = "A first paragraph.\n\n" + String(repeating: LayoutSamples.latin + " ", count: 3)
+        let hosted = try await HostedSurface(
+            text: text + "\n\na",
+            drawsTextWithMetal: true,
+            isComplete: false,
+            jobs: jobs
+        )
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1_000
+        let layout = hosted.document.layout
+        let frames = hosted.surface.stripFrames
+        let height = layout.height
+        let limitEnds = StripCache.shared.statistics.stripWaitsEndedByLimit
+        try #require(!frames.isEmpty)
+        jobs.isHolding = true
+        hosted.surface.frame.size.width -= 40
+        hosted.surface.layoutIfNeeded()
+        await jobs.held()
+        while jobs.isHoldingAJob {
+            jobs.startNext()
+        }
+        hosted.document.update(text: text + "\n\na b", isComplete: false)
+        let observer = UIView()
+        await withCheckedContinuation { continuation in
+            var isWaiting = true
+            layout.addChangeObserver(observer) { _ in
+                if isWaiting {
+                    isWaiting = false
+                    continuation.resume()
+                }
+            }
+        }
+        layout.removeChangeObserver(observer)
+        try #require(jobs.isHoldingAJob)
+        try #require(layout.shownHeight == height)
+        now = 2_000
+        hosted.surface.setNeedsLayout()
+        hosted.surface.layoutIfNeeded()
+        #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds + 1)
+        #expect(layout.shownHeight == layout.height)
+        #expect(layout.height > height)
+        #expect(hosted.surface.stripFrames != frames)
+        #expect(!hosted.surface.clipsToBounds)
+        jobs.isHolding = false
+        while jobs.isHoldingAJob {
+            jobs.startNext()
+        }
+        await layout.laidOut()
+    }
+
     @Test("A scroll past the earlier strips of a narrower view draws the text it shows in tiles")
     func scrollPastEarlierStripsOfANarrowerViewDrawsTiles() async throws {
         try await loadStripRenderer()
@@ -1609,6 +1665,7 @@ private struct HostedSurface {
     ///   - laysOutTextWithCore: The reply's ``ReplyLayout/laysOutTextWithCore``.
     ///   - viewportHeight: The height of the scroll view that shows the surface, or `nil` for the
     ///     window's height.
+    ///   - jobs: Starts the reply's layout jobs, or `nil` to start each one at once.
     /// - Throws: The error from `makeWindow()` if UIKit does not create a window.
     init(
         text: String,
@@ -1619,7 +1676,8 @@ private struct HostedSurface {
         scale: CGFloat? = nil,
         preparesGlyphRuns: Bool = false,
         laysOutTextWithCore: Bool = false,
-        viewportHeight: CGFloat? = nil
+        viewportHeight: CGFloat? = nil,
+        jobs: HeldJobs? = nil
     ) async throws {
         window = try makeWindow()
         window.overrideUserInterfaceStyle = .light
@@ -1628,11 +1686,21 @@ private struct HostedSurface {
         scrollView = UIScrollView(frame: viewport)
         window.addSubview(scrollView)
         window.isHidden = false
-        document = ReplyDocument(
-            width: LayoutSample.width,
-            style: style,
-            laysOutTextWithCore: laysOutTextWithCore
-        )
+        document =
+            if let jobs {
+                ReplyDocument(
+                    width: LayoutSample.width,
+                    style: style,
+                    laysOutTextWithCore: laysOutTextWithCore,
+                    schedule: jobs.schedule
+                )
+            } else {
+                ReplyDocument(
+                    width: LayoutSample.width,
+                    style: style,
+                    laysOutTextWithCore: laysOutTextWithCore
+                )
+            }
         document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
         if preparesGlyphRuns {
