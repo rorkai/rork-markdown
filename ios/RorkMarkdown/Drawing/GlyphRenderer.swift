@@ -64,13 +64,18 @@ package struct GlyphRun: Sendable {
         return run
     }
 
-    /// Returns the run without the glyphs whose origins lie outside a range of x, or `nil` if
-    /// no glyph remains.
+    /// Returns the run without the glyphs that draw nothing within a range of x, or `nil` if no
+    /// glyph remains.
     ///
-    /// A glyph's ink can reach past its origin, so the range should reach past the area that
-    /// shows the run by more than a glyph's width.
+    /// The font's bounding box bounds the ink of each glyph around its origin. A run whose font
+    /// gives no bounding box keeps every glyph.
     package func trimmingGlyphs(outside columns: Range<CGFloat>) -> GlyphRun? {
-        let kept = positions.indices.filter { columns.contains(positions[$0].x) }
+        let box = CTFontGetBoundingBox(font as CTFont)
+        guard box.minX.isFinite, box.maxX.isFinite, box.minX <= box.maxX else {
+            return self
+        }
+        let origins = columns.lowerBound - box.maxX..<columns.upperBound - box.minX
+        let kept = positions.indices.filter { origins.contains(positions[$0].x) }
         guard !kept.isEmpty else {
             return nil
         }

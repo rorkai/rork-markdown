@@ -107,7 +107,8 @@ package final class CodeCardMask: Sendable {
         pixelWidth: Int,
         pixelHeight: Int
     ) -> CodeCardMask {
-        let side = 2 * capPixels(cornerRadius: cornerRadius, scale: scale) + 1
+        let longestSide = CGFloat(max(pixelWidth, pixelHeight)) / scale
+        let side = 2 * capPixels(cornerRadius: min(cornerRadius, longestSide), scale: scale) + 1
         let key = Key(
             cornerRadius: cornerRadius,
             borderWidth: borderWidth,

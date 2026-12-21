@@ -1783,7 +1783,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The drags of `card-sideways`, one after another in alternating directions.
     ///
     /// A run loop observer reads how the view shows the card's code just before each commit of
-    /// Core Animation, and each display link callback counts the last of those reads.
+    /// Core Animation, and each display link callback counts the last of those reads. The
+    /// observer is added to the main run loop only, so its callback runs on the main actor.
     @MainActor
     private final class Sideways {
         private enum Phase {
@@ -1801,12 +1802,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         private var lastTime: CFTimeInterval?
         private var isCounting = false
         private var committed: MarkdownSurfaceView.CodeCardState?
-        private var imagesAtStart = 0
+        private let imagesAtStart: Int
         private var observer: CFRunLoopObserver?
 
         init(surface: MarkdownSurfaceView, card: CodeBlockView) {
             self.surface = surface
             self.card = card
+            imagesAtStart = StripCache.shared.statistics.codeImagesRendered
             let observer = CFRunLoopObserverCreateWithHandler(
                 nil,
                 CFRunLoopActivity.beforeWaiting.rawValue,
@@ -1855,7 +1857,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 }
                 if !isCounting {
                     isCounting = true
-                    imagesAtStart = StripCache.shared.statistics.codeImagesRendered
                     drags.footprintAtStartMegabytes = Footprint()?.megabytes ?? 0
                 }
                 drags.drags += 1
@@ -1891,6 +1892,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
             }
             observer = nil
+            drags.mostSurfacesInADrag = max(
+                drags.mostSurfacesInADrag,
+                card.codeTextLayer?.surfaceCount ?? 0
+            )
             card.touchUp()
             drags.imagesRendered = StripCache.shared.statistics.codeImagesRendered - imagesAtStart
             return drags

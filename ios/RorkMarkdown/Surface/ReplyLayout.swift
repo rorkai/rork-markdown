@@ -761,8 +761,7 @@ package final class ReplyLayout {
             self.plan = plan
         }
 
-        /// The block's id if it is a code block, whose units draw on the code block's card and
-        /// never in strips.
+        /// The block's id if it is a code block, whose units draw on the code block's card.
         var codeBlock: UInt64? {
             !key.isPlainText && plan.rootKind == .code ? key.id : nil
         }

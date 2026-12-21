@@ -128,9 +128,8 @@ extension StripTests {
     @Test("Code that streams into a card during a drag ends where the drag stopped")
     func codeStreamingDuringADragEndsWhereTheDragStopped() async throws {
         try await loadStripRenderer()
-        let start = String(
-            wideCode.prefix(through: wideCode.range(of: "let answer = 42\n")!.upperBound)
-        )
+        let marker = try #require(wideCode.range(of: "let answer = 42\n"))
+        let start = String(wideCode.prefix(upTo: marker.upperBound))
         let hosted = try await HostedSurface(
             text: start,
             drawsTextWithMetal: true,

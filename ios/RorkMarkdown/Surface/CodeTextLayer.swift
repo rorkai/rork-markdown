@@ -28,13 +28,25 @@ package final class CodeTextLayer: CALayer {
     /// points.
     static let verticalLead: CGFloat = 64
 
-    /// What an image shows, in the code's coordinates across and the reply's heights down.
+    /// What an image shows, in the code's coordinates across and the card's down.
+    ///
+    /// An image of an area therefore stays correct while the card moves with its code, as when a
+    /// block above it grows.
     struct Area: Equatable {
         /// The code's columns, in points from the left edge of the code and its padding.
         var columns: Range<CGFloat>
 
-        /// The reply's rows, in points from its top, on whole pixels.
+        /// The card's rows, in points from its top, on whole pixels.
         var rows: Range<CGFloat>
+    }
+
+    /// A unit of the code that an image draws.
+    struct DrawnUnit: Equatable {
+        /// The unit's serial, which changes whenever its text does.
+        var serial: UInt64
+
+        /// The distance from the card's top to the unit's top, on whole pixels.
+        var top: CGFloat
     }
 
     /// Where a card and its code lie, as the surface sees them in a layout pass.
@@ -42,7 +54,7 @@ package final class CodeTextLayer: CALayer {
         /// The card's frame in the surface, on whole pixels.
         var cardFrame: CGRect
 
-        /// The rows of the reply that the code draws in, below the row with its language, on
+        /// The rows of the card that the code draws in, below the row with its language, on
         /// whole pixels.
         var codeRows: Range<CGFloat>
 
@@ -96,6 +108,12 @@ package final class CodeTextLayer: CALayer {
             && rows.upperBound <= shown.area.rows.upperBound
     }
 
+    /// The offset of the code at which the layer shows its image, or `nil` before the first
+    /// image is ready.
+    package var shownOffset: CGFloat? {
+        shown.map { $0.area.columns.lowerBound - imageLayer.frame.minX }
+    }
+
     /// The shown image's surface and its frame in the card's coordinates, or `nil` before the
     /// first image is ready.
     package var image: (surface: IOSurface, frame: CGRect)? {
@@ -117,9 +135,8 @@ package final class CodeTextLayer: CALayer {
     /// Returns what an image of an area draws, or `nil` if the card no longer exists.
     var content: ((Area) -> StripContent?)?
 
-    /// Returns the serials of the code's units in some rows, which change whenever their text
-    /// does.
-    var units: ((Range<CGFloat>) -> [UInt64])?
+    /// Returns the units of the code that draw in some rows of the card.
+    var units: ((Range<CGFloat>) -> [DrawnUnit])?
 
     /// The offset of the code that the reader sees.
     private(set) var offset: CGFloat
@@ -131,7 +148,7 @@ package final class CodeTextLayer: CALayer {
     private let maskLayer = CALayer()
     private var shownMask: CodeCardMask.Key?
     private var targets: [RenderTarget] = []
-    private var shown: (area: Area, units: [UInt64], target: RenderTarget)?
+    private var shown: (area: Area, units: [DrawnUnit], target: RenderTarget)?
     private var renderingArea: Area?
 
     /// Creates a hidden layer that draws its first image of the code at an offset.
@@ -207,6 +224,33 @@ package final class CodeTextLayer: CALayer {
         drawIfNeeded()
     }
 
+    /// Returns whether the strip renderer can draw the images of a card, whose sides must fit
+    /// ``StripRenderer/maximumPixelWidth``.
+    ///
+    /// - Parameter placement: Where the card and its code lie.
+    /// - Returns: `true` if an image that reaches the lead past the part of the card that the
+    ///   reader sees fits a texture.
+    static func draws(_ placement: Placement) -> Bool {
+        let scale = placement.scale
+        let width = min(
+            pixelAligned(
+                max(placement.contentWidth, placement.cardFrame.width),
+                scale: scale,
+                rule: .up
+            ),
+            placement.cardFrame.width + 2 * lead
+        )
+        let height = pixelAligned(neededHeight(of: placement), scale: scale, rule: .up)
+        return (width * scale).rounded(.up) <= StripRenderer.maximumPixelWidth
+            && (height * scale).rounded(.up) <= StripRenderer.maximumPixelWidth
+    }
+
+    private static func neededHeight(of placement: Placement) -> CGFloat {
+        let visible = placement.visibleRows.upperBound - placement.visibleRows.lowerBound
+        let codeHeight = placement.codeRows.upperBound - placement.codeRows.lowerBound
+        return min(codeHeight, visible + 2 * verticalLead)
+    }
+
     private func place(_ placement: Placement) {
         self.placement = placement
         let size = placement.cardFrame.size
@@ -214,9 +258,8 @@ package final class CodeTextLayer: CALayer {
             frame = CGRect(origin: .zero, size: size)
             maskLayer.frame = bounds
         }
-        let visible = placement.visibleRows.upperBound - placement.visibleRows.lowerBound
         let codeHeight = placement.codeRows.upperBound - placement.codeRows.lowerBound
-        let height = min(codeHeight, visible + 2 * Self.verticalLead)
+        let height = Self.neededHeight(of: placement)
         if height > imageHeight || imageHeight > codeHeight {
             imageHeight = Self.pixelAligned(height, scale: placement.scale, rule: .up)
         }
@@ -243,7 +286,7 @@ package final class CodeTextLayer: CALayer {
         }
         imageLayer.frame = CGRect(
             x: shown.area.columns.lowerBound - offset,
-            y: shown.area.rows.lowerBound - placement.cardFrame.minY,
+            y: shown.area.rows.lowerBound,
             width: shown.area.columns.upperBound - shown.area.columns.lowerBound,
             height: shown.area.rows.upperBound - shown.area.rows.lowerBound
         )
@@ -336,7 +379,7 @@ package final class CodeTextLayer: CALayer {
     private func didDraw(
         _ result: (target: RenderTarget, image: StripImage)?,
         area: Area,
-        units: [UInt64]
+        units: [DrawnUnit]
     ) {
         renderingArea = nil
         guard superlayer != nil, let result else {
