@@ -1352,17 +1352,22 @@ func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
 /// - Parameters:
 ///   - version: The number that the long paragraph starts with.
 ///   - visibleVersion: The number that the paragraph at index 1 ends with.
+///   - long: The indices of the paragraphs that are as long as the one at index 30.
 /// - Returns: The document, in which every other paragraph starts with its index.
-private func documentWithALongParagraph(version: Int, visibleVersion: Int = 0) -> TestDocument {
+private func documentWithALongParagraph(
+    version: Int,
+    visibleVersion: Int = 0,
+    long: Set<Int> = [30]
+) -> TestDocument {
     let words = String(repeating: "Words that wrap across several lines. ", count: 6)
-    let long = String(repeating: "Long ", count: 9_000)
+    let longText = String(repeating: "Long ", count: 9_000)
     return TestDocument(
         (0..<200).map { index in
-            switch index {
-            case 1: .paragraph([.text("1 " + words + "\(visibleVersion)")])
-            case 30: .paragraph([.text("\(version) " + long)])
-            default: .paragraph([.text("\(index) " + words)])
+            if long.contains(index) {
+                return .paragraph([.text("\(version) " + longText)])
             }
+            return .paragraph([.text("\(index) " + words + (index == 1 ? "\(visibleVersion)" : ""))]
+            )
         }
     )
 }
@@ -1419,6 +1424,35 @@ func changingNearAndFarBlocksDoNotHoldBackTheOthers() async throws {
     }
 
     let next = try #require(reply.allUnits().first { $0.layout.text.hasPrefix("31 ") })
+    #expect(reply.hasCurrentLayout(in: next.top..<(next.top + 1)))
+}
+
+@MainActor
+@Test("Two blocks below the view that change after each job do not hold back the blocks after them")
+func twoChangingFarBlocksDoNotHoldBackTheOthers() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(documentWithALongParagraph(version: 0, long: [30, 31]), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    ensureLayoutAsAView(reply, in: 0..<600)
+    jobs.isHolding = true
+    reply.setWidth(300)
+    try startNextJob(jobs)
+    await nextChange(of: reply)
+    try startNextJob(jobs)
+    await nextChange(of: reply)
+    for version in 1...2 {
+        let changed = documentWithALongParagraph(version: version, long: [30, 31])
+        var changes = PatchChanges()
+        changes.changedBlocks[31] = 0
+        changes.changedBlocks[32] = 0
+        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        try startNextJob(jobs)
+        await nextChange(of: reply)
+    }
+
+    let next = try #require(reply.allUnits().first { $0.layout.text.hasPrefix("32 ") })
     #expect(reply.hasCurrentLayout(in: next.top..<(next.top + 1)))
 }
 

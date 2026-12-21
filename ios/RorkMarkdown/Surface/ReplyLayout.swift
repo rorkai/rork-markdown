@@ -2439,7 +2439,7 @@ package final class ReplyLayout {
         job?.cancel()
         mostPendingText = 0
         lastJobTookNearBlocksAlone = false
-        lastFarJobKeys = []
+        servedFarKeys = []
     }
 
     /// Lays out every built-in block again in layout jobs, from its first unit.
@@ -3288,8 +3288,9 @@ package final class ReplyLayout {
     /// waited.
     private var lastJobTookNearBlocksAlone = false
 
-    /// The blocks that the last layout job that reached past the near blocks took.
-    private var lastFarJobKeys: Set<Key> = []
+    /// The blocks away from the visible area that jobs took since each such block that waits had
+    /// a turn.
+    private var servedFarKeys: Set<Key> = []
 
     /// A block that waits for layout away from the visible area.
     private struct FarBlock {
@@ -3312,10 +3313,11 @@ package final class ReplyLayout {
     /// near blocks and others wait, the job takes the near ones alone, unless the last job did.
     /// Otherwise it takes the near blocks and then the others nearest to the visible area, until
     /// their text reaches ``jobBudget`` or a ``maximumJobCount``th of the most text that waited,
-    /// whichever is more, or all of them if their text fits. Blocks that the last such job took
-    /// come after the others, so that a block that keeps changing cannot hold the others back.
-    /// A block counts as near if any part of it lies near. If no view set a visible area, every
-    /// block counts as near. The visible area is the one that a view set last, so a block that a
+    /// whichever is more, or all of them if their text fits. Blocks that such jobs took since
+    /// every other block had a turn come after the others, so that blocks that keep changing
+    /// cannot hold the others back. A block counts as near if any part of its box or of the ink
+    /// that the reply's units draw past their boxes lies near. If no view set a visible area,
+    /// every block counts as near. The visible area is the one that a view set last, so a block that a
     /// scroll shows while a job runs goes into the next job.
     ///
     /// - Returns: The indices of the blocks' entries in no particular order, each with the first
@@ -3340,8 +3342,8 @@ package final class ReplyLayout {
             let plan = entries[index].plan
             let size = plan.textCounts(ofUnits: unit..<plan.count).halfEms
             pendingText += size
-            let top = entries[index].top
-            let bottom = top + entries[index].height
+            let top = entries[index].top - inkReach.above
+            let bottom = entries[index].top + entries[index].height + inkReach.below
             let distance =
                 areas.map { area in
                     max(0, area.lowerBound - bottom, top - area.upperBound)
@@ -3351,7 +3353,7 @@ package final class ReplyLayout {
                 continue
             }
             farText += size
-            if lastFarJobKeys.contains(key) {
+            if servedFarKeys.contains(key) {
                 repeated.append(FarBlock(distance: distance, index: index, unit: unit, size: size))
             } else {
                 far.append(FarBlock(distance: distance, index: index, unit: unit, size: size))
@@ -3377,24 +3379,36 @@ package final class ReplyLayout {
                     taken += Self.nearest(repeated, reaching: rest, step: screen).blocks
                 }
             }
-            lastFarJobKeys = Set(taken[nearCount...].map { entries[$0.index].key })
+            if far.isEmpty {
+                servedFarKeys = []
+            }
+            servedFarKeys.formUnion(taken[nearCount...].map { entries[$0.index].key })
         }
         for block in taken {
             pending[entries[block.index].key] = nil
         }
         lastJobTookNearBlocksAlone = takesNearBlocksAlone
         if pending.isEmpty {
+            pending = [:]
             mostPendingText = 0
         }
         return taken
     }
+
+    /// The most blocks in the group at the edge of a job's budget that the job sorts by their
+    /// distance.
+    ///
+    /// Blocks that a patch adds after the first layout have no height until a job lays them
+    /// out, so a large addition puts them all at one distance.
+    private static let largestSortedGroup = 64
 
     /// Returns the blocks nearest to the visible area until their text reaches a budget.
     ///
     /// The method groups the blocks by their distance in steps of a screen, or of a 1,024th of
     /// the largest distance if that is more. It takes whole groups, nearest first, and then the
     /// blocks of the next group by their distance, the earlier block first when two are as far,
-    /// until the text reaches the budget. Its time thus grows linearly with the number of
+    /// until the text reaches the budget. If that group holds more than ``largestSortedGroup``
+    /// blocks, it takes the whole group instead. Its time thus grows linearly with the number of
     /// blocks.
     ///
     /// - Parameters:
@@ -3433,6 +3447,10 @@ package final class ReplyLayout {
             } else if blockGroup == edge {
                 edgeBlocks.append(block)
             }
+        }
+        guard edgeBlocks.count <= largestSortedGroup else {
+            taken += edgeBlocks.map { ($0.index, $0.unit) }
+            return (taken, text + edgeBlocks.reduce(0) { $0 + $1.size })
         }
         edgeBlocks.sort { ($0.distance, $0.index) < ($1.distance, $1.index) }
         for block in edgeBlocks {
