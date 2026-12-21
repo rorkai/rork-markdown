@@ -265,8 +265,8 @@ package final class MarkdownSurfaceView: UIView {
         stripLayers.filter { !$0.value.isHidden }.mapValues(\.frame)
     }
 
-    /// When a layout pass last found the visible area's top in a new place, that place, and the
-    /// speed that the pass measured.
+    /// When a layout pass last found the visible area's top in a new place, that place in points
+    /// from ``ReplyLayout/stripOrigin``, and the speed that the pass measured.
     private var lastScroll: (time: CFTimeInterval, top: CGFloat, velocity: CGFloat)?
 
     /// The clock in seconds that the view measures the scroll's speed with.
@@ -1601,7 +1601,7 @@ package final class MarkdownSurfaceView: UIView {
             indices = Self.stripIndices(from: clip.lowerBound, to: clip.upperBound, of: reply)
         } else {
             stripClipHeights = nil
-            let velocity = scrollVelocity(of: visible)
+            let velocity = scrollVelocity(atTop: visible.minY - reply.stripOrigin)
             let lead = StripCache.lead(atVelocity: velocity)
             let trailing = StripCache.trailingDistance
             indices = Self.stripIndices(
@@ -1813,23 +1813,29 @@ package final class MarkdownSurfaceView: UIView {
         return Array(visible.clamped(to: indices)) + others
     }
 
-    /// Returns the speed at which the visible area moves through the view, in points per second.
+    /// Returns the speed at which the visible area moves through the strips, in points per second.
     ///
     /// The speed comes from the last two layout passes that found the top in different places.
     /// A pass that finds the top where the last one left it keeps that speed, because UIKit can
     /// lay a view out more than once between two moves. The speed is 0 once the top has stayed in
     /// place for a tenth of a second.
-    private func scrollVelocity(of visible: CGRect) -> CGFloat {
+    ///
+    /// - Parameter top: The top of the visible area, in points from ``ReplyLayout/stripOrigin``.
+    ///   A layout change that moves the text and the scroll position together moves the origin
+    ///   with them, so it leaves this distance and the speed unchanged.
+    /// - Returns: The speed, which is positive while the visible area moves toward the end of the
+    ///   reply.
+    private func scrollVelocity(atTop top: CGFloat) -> CGFloat {
         let now = currentTime()
         guard let last = lastScroll, now - last.time <= 0.1 else {
-            lastScroll = (now, visible.minY, 0)
+            lastScroll = (now, top, 0)
             return 0
         }
-        guard visible.minY != last.top, now > last.time else {
+        guard top != last.top, now > last.time else {
             return last.velocity
         }
-        let velocity = (visible.minY - last.top) / CGFloat(now - last.time)
-        lastScroll = (now, visible.minY, velocity)
+        let velocity = (top - last.top) / CGFloat(now - last.time)
+        lastScroll = (now, top, velocity)
         return velocity
     }
 

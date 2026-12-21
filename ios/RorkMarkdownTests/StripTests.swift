@@ -1087,6 +1087,8 @@ struct StripTests {
         window.addSubview(scrollView)
         window.isHidden = false
         let surface = MarkdownSurfaceView(frame: scrollView.bounds)
+        var now = CACurrentMediaTime()
+        surface.currentTime = { now }
         surface.stripWaitLimit = .infinity
         surface.drawsTextWithMetal = true
         surface.onAnchorShift = { scrollView.contentOffset.y += $0 }
@@ -1106,9 +1108,11 @@ struct StripTests {
         try #require(frames.count > 4)
         var changes = PatchChanges()
         changes.changedBlocks[1] = 1
+        now += 0.01
         reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
         await reply.laidOut()
         surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
         let scale = surface.traitCollection.displayScale
         let shift = (reply.stripOrigin * scale).rounded() / scale
         #expect(shift > 0)
