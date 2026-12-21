@@ -165,9 +165,11 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// That holds while strips draw the text, and also while tiles draw it until the strips of
     /// the view's width and appearance are ready, as after a new width. A change in that time
-    /// then waits for its own strips, and the tiles do not draw it first.
+    /// then waits for its own strips, and the tiles do not draw it first. It holds only if the
+    /// last layout pass found text near the visible area that strips draw, so a view that shows
+    /// only code cards or other blocks that strips never draw shows each change at once.
     private var showsChangesWithStrips: Bool {
-        stripGeometry != nil
+        stripGeometry != nil && !wantedStripSignatures.isEmpty
     }
 
     /// The heights around the visible area in which every strip was ready and every unit laid out

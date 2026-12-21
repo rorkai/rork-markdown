@@ -1023,6 +1023,36 @@ struct StripTests {
         #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
     }
 
+    @Test(
+        "A view that shows only a code card shows a reply of another card without a wait for strips"
+    )
+    func newCodeCardShowsWithoutAWait() async throws {
+        try await loadStripRenderer()
+        func card(firstLineLength: Int) -> String {
+            let first = "let value = \"" + String(repeating: "a", count: firstLineLength) + "\""
+            let lines = [first] + Array(repeating: "let b = 1", count: 8)
+            return "```swift\n" + lines.joined(separator: "\n") + "\n```"
+        }
+        let hosted = try await HostedSurface(
+            text: card(firstLineLength: 8),
+            drawsTextWithMetal: true
+        )
+        var now: CFTimeInterval = 0
+        hosted.surface.currentTime = { now }
+        hosted.surface.stripWaitLimit = 1
+        let layout = hosted.document.layout
+        let limitEnds = StripCache.shared.statistics.stripWaitsEndedByLimit
+        let longLine = ReplyLayout.largestSynchronousUnit
+        hosted.document.update(text: card(firstLineLength: longLine), isComplete: true)
+        hosted.surface.layoutIfNeeded()
+        try #require(layout.needsLayout(in: 0..<hosted.scrollView.bounds.height))
+        now = 2
+        hosted.surface.setNeedsLayout()
+        hosted.surface.layoutIfNeeded()
+
+        #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds)
+    }
+
     @Test("A wait for strips ends at its limit, and tiles draw the text until the strips are ready")
     func stripWaitEndsAtItsLimit() async throws {
         try await loadStripRenderer()
