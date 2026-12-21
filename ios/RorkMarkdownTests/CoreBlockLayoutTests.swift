@@ -48,6 +48,10 @@ struct LineDifferences {
     /// ends it earlier.
     var breaksEarlierInsideWord = false
 
+    /// Whether TextKit 2 ends the first line whose text differs right before or after a quotation
+    /// mark between an ASCII letter and a Han character.
+    var breaksAtLatinQuotationMark = false
+
     /// Whether every line matches and the bottom of the last line does too, and TextKit 2 rounds
     /// that bottom up to a height one point taller.
     var textKitRoundsHeightPastBottom = false
@@ -59,7 +63,7 @@ struct LineDifferences {
 /// A known cause of differences between ``BlockLayout`` and ``CoreBlockLayout``, which the
 /// comparison accepts until a change removes it.
 ///
-/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20.
+/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20 and 2026-12-21.
 enum KnownDifference: String, CaseIterable, Sendable {
     /// TextKit 2 hyphenates a word wider than its line at a syllable and draws the hyphen, even
     /// with hyphenation off, while the core breaks the word between grapheme clusters. Issue #199
@@ -75,6 +79,11 @@ enum KnownDifference: String, CaseIterable, Sendable {
     /// The layouts end lines at other places in some scripts, such as Hebrew, Persian and
     /// Japanese. Issue #94 records it.
     case scriptLineBreaks = "script line breaks"
+
+    /// TextKit 2 also ends lines right before or after some quotation marks that UAX #14 keeps with
+    /// the text around them, because that text is not all East Asian. The preferred languages
+    /// decide which marks those are, and Apple does not document the choice.
+    case quotationMarks = "quotation marks"
 
     /// TextKit 2 sums line heights with a rounding error, so a block whose lines end on a whole
     /// point, such as 253, can end at 253.00000000000006 and round up to a height of 254.
@@ -101,6 +110,8 @@ enum KnownDifference: String, CaseIterable, Sendable {
         if !differences.ranges.isEmpty {
             if differences.breaksEarlierInsideWord {
                 self = .overlongWord
+            } else if differences.breaksAtLatinQuotationMark {
+                self = .quotationMarks
             } else if Self.scriptsWithOtherBreaks.contains(script) {
                 self = .scriptLineBreaks
             } else {
@@ -162,6 +173,10 @@ func lineDifferences(
             textKitRange.upperBound < range.upperBound
             && isInsideWord(textKitRange.upperBound, of: text)
             && isInsideWord(range.upperBound, of: text)
+        differences.breaksAtLatinQuotationMark = isBesideLatinQuotationMark(
+            textKitRange.upperBound,
+            of: text
+        )
     }
     for (index, (line, textKitLine)) in zip(core.lines, textKit.lines).enumerated() {
         let top = line.bounds.minY
@@ -202,6 +217,23 @@ private func isInsideWord(_ offset: Int, of text: [UInt16]) -> Bool {
     }
 }
 
+/// Returns whether a UTF-16 offset of `text` lies right before or after a quotation mark that
+/// stands between an ASCII letter and a Han character, in either order.
+private func isBesideLatinQuotationMark(_ offset: Int, of text: [UInt16]) -> Bool {
+    func scalar(at index: Int) -> Unicode.Scalar? {
+        text.indices.contains(index) ? Unicode.Scalar(text[index]) : nil
+    }
+    func areLetterAndHan(_ first: Unicode.Scalar, _ second: Unicode.Scalar) -> Bool {
+        first.isASCII && first.properties.isAlphabetic && second.properties.isIdeographic
+    }
+    return [offset - 1, offset].contains { mark in
+        guard text.indices.contains(mark), "‘’“”".utf16.contains(text[mark]),
+            let before = scalar(at: mark - 1), let after = scalar(at: mark + 1)
+        else { return false }
+        return areLetterAndHan(before, after) || areLetterAndHan(after, before)
+    }
+}
+
 /// The width step that the floors in ``matchFloors`` hold for.
 private let defaultWidthStep = 50
 
@@ -218,31 +250,33 @@ private var widthStep: Int {
 /// The fewest blocks whose line ranges and whose line tops match, per iOS version, family and
 /// text size, at the default width step.
 ///
-/// Runs on the iOS 26.5 and 27.2 simulators gave these counts on 2026-12-20, each out of 504
-/// compared blocks, with 56 more that ``CoreBlockLayout`` left to TextKit. Text layout differs
-/// between iOS releases, so each version keeps its own floors.
+/// A block that differs by ``KnownDifference/quotationMarks`` counts as a match, because the
+/// preferred languages decide whether it differs. Runs on the iOS 26.5 and 27.2 simulators, with
+/// English, Spanish and French as the first language, gave at least these counts on 2026-12-22,
+/// each out of 518 compared blocks, with 56 more that ``CoreBlockLayout`` left to TextKit. Text
+/// layout differs between iOS releases, so each version keeps its own floors.
 private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
     "26.5": [
-        "system smallest": (504, 435),
-        "system standard": (504, 422),
-        "system largest": (442, 338),
-        "helvetica smallest": (504, 403),
-        "helvetica standard": (504, 389),
-        "helvetica largest": (504, 377),
-        "times smallest": (504, 428),
-        "times standard": (504, 422),
-        "times largest": (503, 409),
+        "system smallest": (518, 449),
+        "system standard": (518, 436),
+        "system largest": (456, 345),
+        "helvetica smallest": (518, 417),
+        "helvetica standard": (518, 403),
+        "helvetica largest": (518, 390),
+        "times smallest": (518, 442),
+        "times standard": (518, 436),
+        "times largest": (517, 422),
     ],
     "27.2": [
-        "system smallest": (504, 435),
-        "system standard": (504, 422),
-        "system largest": (442, 338),
-        "helvetica smallest": (504, 403),
-        "helvetica standard": (504, 389),
-        "helvetica largest": (504, 377),
-        "times smallest": (504, 428),
-        "times standard": (504, 422),
-        "times largest": (503, 409),
+        "system smallest": (518, 449),
+        "system standard": (518, 436),
+        "system largest": (456, 345),
+        "helvetica smallest": (518, 417),
+        "helvetica standard": (518, 403),
+        "helvetica largest": (518, 390),
+        "times smallest": (518, 442),
+        "times standard": (518, 436),
+        "times largest": (517, 422),
     ],
 ]
 
@@ -294,21 +328,22 @@ func coreLinesMatchTextKit(family: ComparedFamily) throws {
                         continue
                     }
                     cases += 1
-                    if differences.ranges.isEmpty {
+                    let cause = KnownDifference(
+                        sample: sample.name,
+                        family: family,
+                        differences: differences
+                    )
+                    let dependsOnLanguage = cause == .quotationMarks
+                    if differences.ranges.isEmpty || dependsOnLanguage {
                         rangeMatches += 1
                     }
-                    if differences.tops.isEmpty {
+                    if differences.tops.isEmpty || dependsOnLanguage {
                         topMatches += 1
                     }
                     guard !differences.ranges.isEmpty || !differences.tops.isEmpty else {
                         continue
                     }
                     let block = "\(sample.name) block \(blockIndex) at \(Int(width))"
-                    let cause = KnownDifference(
-                        sample: sample.name,
-                        family: family,
-                        differences: differences
-                    )
                     if cause == nil {
                         unexplained.append(block)
                     }
