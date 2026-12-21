@@ -37,6 +37,10 @@ struct TextDecorations {
     /// The segments from left to right.
     private let segments: [Segment]
 
+    /// The rectangles of the underlines at each scale in ``preparedScales``, after
+    /// ``prepareUnderlines(using:)``.
+    private var preparedUnderlines: [(scale: CGFloat, rectangles: [TextRectangle])] = []
+
     /// Whether a strikethrough crosses text in a font whose x-height is not positive, which
     /// gives no height to place the strikethrough at.
     var strikesThroughFontWithoutXHeight: Bool {
@@ -63,6 +67,17 @@ struct TextDecorations {
     /// The number of glyphs that the segments keep, which ``BlockLayout/retainedBytes`` counts
     /// like the glyphs of runs.
     var glyphCount: Int { segments.reduce(0) { $0 + $1.glyphs.count } }
+
+    /// The number of rectangles that ``prepareUnderlines(using:)`` keeps, which
+    /// ``BlockLayout/retainedBytes`` counts.
+    var preparedRectangleCount: Int {
+        preparedUnderlines.reduce(0) { $0 + $1.rectangles.count }
+    }
+
+    /// The pixels per point that ``prepareUnderlines(using:)`` places underlines at.
+    ///
+    /// iPhone and iPad displays have 2 or 3 pixels per point, and Mac displays have 1 or 2.
+    static let preparedScales: [CGFloat] = [1, 2, 3]
 
     /// Finds the struck and underlined text of a Core Text line, or returns `nil` if it has none.
     ///
@@ -157,12 +172,40 @@ struct TextDecorations {
         self.segments = segments.sorted { $0.minX < $1.minX }
     }
 
+    /// Places the underlines at each scale in ``preparedScales`` and keeps their rectangles for
+    /// ``rectangles(scale:)``.
+    ///
+    /// An underline breaks around the ink of the glyphs that reach below the baseline, and finding
+    /// that ink walks the outline of each glyph. Call this where the line is laid out, off the
+    /// main thread, so that drawing the line at one of those scales walks no outline.
+    ///
+    /// - Parameter inkExtents: The ink that the other lines of the block found, which this call
+    ///   reads and adds to.
+    mutating func prepareUnderlines(using inkExtents: inout InkExtents) {
+        guard segments.contains(where: \.isUnderline) else {
+            return
+        }
+        var prepared: [(scale: CGFloat, rectangles: [TextRectangle])] = []
+        for scale in Self.preparedScales {
+            prepared.append((scale, underlines(scale: scale, using: &inkExtents)))
+        }
+        preparedUnderlines = prepared
+    }
+
     /// Returns the rectangles that draw the strikethroughs and then the underlines.
+    ///
+    /// If ``prepareUnderlines(using:)`` placed the underlines at `scale`, the underlines are its
+    /// rectangles. Otherwise this call places them, which walks the outlines of the glyphs that
+    /// they break around.
     ///
     /// - Parameter scale: The pixels per point of the display that the rectangles draw on.
     /// - Returns: The rectangles in the block's coordinates.
     func rectangles(scale: CGFloat) -> [TextRectangle] {
-        strikethroughs(scale: scale) + underlines(scale: scale)
+        if let prepared = preparedUnderlines.first(where: { $0.scale == scale }) {
+            return strikethroughs(scale: scale) + prepared.rectangles
+        }
+        var inkExtents = InkExtents()
+        return strikethroughs(scale: scale) + underlines(scale: scale, using: &inkExtents)
     }
 
     /// Returns the rectangles of the strikethroughs.
@@ -211,7 +254,7 @@ struct TextDecorations {
     /// Underlined segments that touch and share a color share one underline. It is as thick as
     /// the thickest underline of their fonts, and centered where the lowest of those underlines
     /// would be centered. The underline then breaks around the ink of the glyphs.
-    private func underlines(scale: CGFloat) -> [TextRectangle] {
+    private func underlines(scale: CGFloat, using inkExtents: inout InkExtents) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
         var pieces: [[Segment]] = []
         for segment in segments where segment.isUnderline {
@@ -243,17 +286,16 @@ struct TextDecorations {
             for segment in piece {
                 for (glyph, position) in zip(segment.glyphs, segment.positions) {
                     guard
-                        let ink = Self.inkExtent(
+                        let ink = inkExtents.extent(
                             of: glyph,
                             in: segment.font,
-                            at: position,
-                            between: band.top,
-                            and: band.bottom
+                            from: position.y - band.bottom,
+                            to: position.y - band.top
                         )
                     else {
                         continue
                     }
-                    inked.append((ink.minX - gap, ink.maxX + gap))
+                    inked.append((position.x + ink.minX - gap, position.x + ink.maxX + gap))
                 }
             }
             inked.sort { $0.minX < $1.minX }
@@ -350,8 +392,11 @@ struct TextDecorations {
         }
     }
 
-    /// Returns the leftmost and rightmost ink of a glyph between two heights, in the block's
-    /// coordinates, or `nil` if the glyph has no ink there.
+    /// Returns the leftmost and rightmost ink of a glyph between two heights, or `nil` if the
+    /// glyph has no ink there.
+    ///
+    /// The heights and the result are in the glyph's coordinates, whose y axis points up from
+    /// the glyph's origin.
     ///
     /// Curves split into ``curveSteps`` lines. Core Graphics intersects paths with curves
     /// flattened more coarsely, which put the ink of a 53-point glyph 0.01 points inside
@@ -359,15 +404,12 @@ struct TextDecorations {
     private static func inkExtent(
         of glyph: CGGlyph,
         in font: UIFont,
-        at position: CGPoint,
-        between top: CGFloat,
-        and bottom: CGFloat
+        from low: CGFloat,
+        to high: CGFloat
     ) -> (minX: CGFloat, maxX: CGFloat)? {
         guard let path = CTFontCreatePathForGlyph(font as CTFont, glyph, nil) else {
             return nil
         }
-        let low = position.y - bottom
-        let high = position.y - top
         let bounds = path.boundingBoxOfPath
         guard bounds.minY <= high, bounds.maxY >= low else {
             return nil
@@ -443,9 +485,44 @@ struct TextDecorations {
         guard minX <= maxX else {
             return nil
         }
-        return (position.x + minX, position.x + maxX)
+        return (minX, maxX)
     }
 
-    /// The lines that ``inkExtent(of:in:at:between:and:)`` splits each curve into.
+    /// The lines that ``inkExtent(of:in:from:to:)`` splits each curve into.
     private static let curveSteps = 32
+}
+
+extension TextDecorations {
+    /// The leftmost and rightmost ink of glyphs between two heights, which a block finds once
+    /// for each glyph, font and pair of heights.
+    ///
+    /// An underline often breaks around the same few glyphs many times, such as the g, p and y
+    /// of a long link, so the lines of a block share one set.
+    struct InkExtents {
+        private struct Key: Hashable {
+            var font: UIFont
+            var glyph: CGGlyph
+            var low: CGFloat
+            var high: CGFloat
+        }
+
+        private var extents: [Key: (minX: CGFloat, maxX: CGFloat)?] = [:]
+
+        /// Returns ``TextDecorations/inkExtent(of:in:from:to:)`` for a glyph, and keeps the
+        /// extent the first time.
+        mutating func extent(
+            of glyph: CGGlyph,
+            in font: UIFont,
+            from low: CGFloat,
+            to high: CGFloat
+        ) -> (minX: CGFloat, maxX: CGFloat)? {
+            let key = Key(font: font, glyph: glyph, low: low, high: high)
+            if let extent = extents[key] {
+                return extent
+            }
+            let extent = TextDecorations.inkExtent(of: glyph, in: font, from: low, to: high)
+            extents[key] = extent
+            return extent
+        }
+    }
 }
