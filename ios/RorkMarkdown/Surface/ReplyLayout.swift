@@ -2439,6 +2439,7 @@ package final class ReplyLayout {
         job?.cancel()
         mostPendingText = 0
         lastJobTookNearBlocksAlone = false
+        lastJobKeys = []
     }
 
     /// Lays out every built-in block again in layout jobs, from its first unit.
@@ -3272,11 +3273,11 @@ package final class ReplyLayout {
     /// next one.
     private static let jobBudget = 32_768
 
-    /// The most jobs that lay out the text that waits, besides those that take only blocks near
-    /// the visible area.
+    /// The most jobs that lay out the text that waits away from the visible area.
     ///
-    /// A job takes at least this share of the text that waits, so that the work on the main actor
-    /// to pick and install the blocks of all jobs grows linearly with the reply.
+    /// Such a job takes at least this share of the most text that waited, or all the text that
+    /// waits there, so that the work on the main actor to pick and install the blocks of all
+    /// jobs grows linearly with the reply.
     private static let maximumJobCount = 16
 
     /// The most text in half ems that waited for layout since ``pending`` was last empty or a
@@ -3287,16 +3288,34 @@ package final class ReplyLayout {
     /// waited.
     private var lastJobTookNearBlocksAlone = false
 
+    /// The blocks that the last layout job took.
+    private var lastJobKeys: Set<Key> = []
+
+    /// A block that waits for layout away from the visible area.
+    private struct FarBlock {
+        /// The distance in points between the block and the nearest area that counts as near.
+        var distance: CGFloat
+
+        /// The index of the block's entry.
+        var index: Int
+
+        /// The first unit to lay out.
+        var unit: Int
+
+        /// The text from that unit to the block's end, in half ems.
+        var size: Int
+    }
+
     /// Takes the blocks for the next layout job out of ``pending``.
     ///
-    /// If blocks within a screen of the visible area or of ``scrollEndArea`` wait, the job takes
-    /// those blocks alone, unless the last job did. Otherwise it takes those blocks and then the
-    /// other blocks nearest to the visible area, the earlier block first when two are as far. It
-    /// takes at least one of the other blocks, and more until their text would pass
-    /// ``jobBudget`` or a ``maximumJobCount``th of the most text that waited, whichever is more.
-    /// The visible area is the one that a view set last, so a block that a scroll shows while a
-    /// job runs goes into the next job. Blocks away from the visible area thus lay out in every
-    /// other job at least, also while a reply streams into a visible block.
+    /// The blocks within a screen of the visible area or of ``scrollEndArea`` count as near. If
+    /// near blocks and others wait, the job takes the near ones alone, unless the last job did.
+    /// Otherwise it takes the near blocks and then the others nearest to the visible area, until
+    /// their text reaches ``jobBudget`` or a ``maximumJobCount``th of the most text that waited,
+    /// whichever is more. Blocks that the last job took come after the others, so that a block
+    /// that keeps changing cannot hold the others back. If no view set a visible area, every
+    /// block counts as near. The visible area is the one that a view set last, so a block that a
+    /// scroll shows while a job runs goes into the next job.
     ///
     /// - Returns: The indices of the blocks' entries in document order, each with the first unit
     ///   to lay out.
@@ -3305,7 +3324,10 @@ package final class ReplyLayout {
         let areas = [anchor..<(anchor + screen), scrollEndArea].compactMap { area in
             area.map { ($0.lowerBound - screen)..<($0.upperBound + screen) }
         }
-        var candidates: [(distance: CGFloat, index: Int, unit: Int, size: Int)] = []
+        .filter { !$0.isEmpty }
+        var taken: [(index: Int, unit: Int)] = []
+        var far: [FarBlock] = []
+        var repeated: [FarBlock] = []
         var skipped: [Key] = []
         var pendingText = 0
         for (key, unit) in pending {
@@ -3313,44 +3335,105 @@ package final class ReplyLayout {
                 skipped.append(key)
                 continue
             }
+            let plan = entries[index].plan
+            let size = plan.textCounts(ofUnits: unit..<plan.count).halfEms
+            pendingText += size
             let top = entries[index].top + (unit > 0 ? unitTop(unit, ofEntryAt: index) : 0)
             let bottom = entries[index].top + entries[index].height
             let distance =
                 areas.map { area in
                     max(0, area.lowerBound - bottom, top - area.upperBound)
                 }.min() ?? 0
-            let plan = entries[index].plan
-            let size = plan.textCounts(ofUnits: unit..<plan.count).halfEms
-            pendingText += size
-            candidates.append((distance, index, unit, size))
+            if distance == 0 {
+                taken.append((index, unit))
+            } else if lastJobKeys.contains(key) {
+                repeated.append(FarBlock(distance: distance, index: index, unit: unit, size: size))
+            } else {
+                far.append(FarBlock(distance: distance, index: index, unit: unit, size: size))
+            }
         }
         for key in skipped {
             pending[key] = nil
         }
-        candidates.sort { ($0.distance, $0.index) < ($1.distance, $1.index) }
         mostPendingText = max(mostPendingText, pendingText)
-        let budget = max(Self.jobBudget, mostPendingText / Self.maximumJobCount)
-        let takesNearBlocksAlone =
-            !lastJobTookNearBlocksAlone && candidates.first?.distance == 0
-            && (candidates.last?.distance ?? 0) > 0
-        var taken: [(index: Int, unit: Int)] = []
-        var farText = 0
-        for candidate in candidates {
-            if candidate.distance > 0 {
-                guard !takesNearBlocksAlone, farText == 0 || farText + candidate.size <= budget
-                else {
-                    break
-                }
-                farText += candidate.size
+        let waitsFar = !far.isEmpty || !repeated.isEmpty
+        let takesNearBlocksAlone = !taken.isEmpty && waitsFar && !lastJobTookNearBlocksAlone
+        if !takesNearBlocksAlone, waitsFar {
+            let share = (mostPendingText + Self.maximumJobCount - 1) / Self.maximumJobCount
+            let budget = max(Self.jobBudget, share)
+            let fresh = Self.nearest(far, reaching: budget, step: screen)
+            taken += fresh.blocks
+            if fresh.text < budget {
+                taken += Self.nearest(repeated, reaching: budget - fresh.text, step: screen).blocks
             }
-            taken.append((candidate.index, candidate.unit))
-            pending[entries[candidate.index].key] = nil
+        }
+        lastJobKeys = []
+        for block in taken {
+            let key = entries[block.index].key
+            pending[key] = nil
+            lastJobKeys.insert(key)
         }
         lastJobTookNearBlocksAlone = takesNearBlocksAlone
         if pending.isEmpty {
             mostPendingText = 0
         }
         return taken.sorted { $0.index < $1.index }
+    }
+
+    /// Returns the blocks nearest to the visible area until their text reaches a budget.
+    ///
+    /// The method groups the blocks by their distance in steps of a screen, or of a 1,024th of
+    /// the largest distance if that is more. It takes whole groups, nearest first, and then the
+    /// blocks of the next group by their distance, the earlier block first when two are as far,
+    /// until the text reaches the budget. Its time thus grows linearly with the number of
+    /// blocks.
+    ///
+    /// - Parameters:
+    ///   - blocks: The blocks to choose from, in any order.
+    ///   - budget: The text in half ems that the blocks reach together. The block that reaches
+    ///     it is the last one taken.
+    ///   - step: The height of the visible area in points.
+    /// - Returns: The blocks taken, in no particular order, and their text in half ems.
+    private static func nearest(
+        _ blocks: [FarBlock],
+        reaching budget: Int,
+        step: CGFloat
+    ) -> (blocks: [(index: Int, unit: Int)], text: Int) {
+        guard let farthest = blocks.map(\.distance).max() else {
+            return ([], 0)
+        }
+        let groupCount = 1_024
+        let height = max(step, farthest / CGFloat(groupCount), 1)
+        let group = { (block: FarBlock) in min(groupCount, Int(block.distance / height)) }
+        var groupTexts = [Int](repeating: 0, count: groupCount + 1)
+        for block in blocks {
+            groupTexts[group(block)] += block.size
+        }
+        var edge = 0
+        var text = 0
+        while edge < groupCount, text + groupTexts[edge] < budget {
+            text += groupTexts[edge]
+            edge += 1
+        }
+        var taken: [(index: Int, unit: Int)] = []
+        var edgeBlocks: [FarBlock] = []
+        for block in blocks {
+            let blockGroup = group(block)
+            if blockGroup < edge {
+                taken.append((block.index, block.unit))
+            } else if blockGroup == edge {
+                edgeBlocks.append(block)
+            }
+        }
+        edgeBlocks.sort { ($0.distance, $0.index) < ($1.distance, $1.index) }
+        for block in edgeBlocks {
+            guard text < budget else {
+                break
+            }
+            text += block.size
+            taken.append((block.index, block.unit))
+        }
+        return (taken, text)
     }
 
     private func finish(_ results: consuming [LaidOutBlock], generation: UInt64) {

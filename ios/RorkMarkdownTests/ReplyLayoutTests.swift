@@ -1336,6 +1336,47 @@ func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
     #expect(reply.hasCurrentLayout(in: (reply.anchor + 2_500)..<(reply.anchor + 2_800)))
 }
 
+/// Returns a document of 200 paragraphs in which the paragraph at index 30 has more text than a
+/// layout job takes.
+///
+/// - Parameter version: The number that the long paragraph starts with.
+/// - Returns: The document, in which every other paragraph starts with its index.
+private func documentWithALongParagraph(version: Int) -> TestDocument {
+    let words = String(repeating: "Words that wrap across several lines. ", count: 6)
+    let long = String(repeating: "Long ", count: 9_000)
+    return TestDocument(
+        (0..<200).map { index in
+            .paragraph([.text(index == 30 ? "\(version) " + long : "\(index) " + words)])
+        }
+    )
+}
+
+@MainActor
+@Test("A block below the view that changes after each job does not hold back the blocks after it")
+func aChangingFarBlockDoesNotHoldBackTheOthers() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(documentWithALongParagraph(version: 0), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    ensureLayoutAsAView(reply, in: 0..<600)
+    jobs.isHolding = true
+    reply.setWidth(300)
+    jobs.startNext()
+    await nextChange(of: reply)
+    jobs.startNext()
+    await nextChange(of: reply)
+    let changed = documentWithALongParagraph(version: 1)
+    var changes = PatchChanges()
+    changes.changedBlocks[31] = 1
+    reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+    jobs.startNext()
+    await nextChange(of: reply)
+
+    let next = try #require(reply.allUnits().first { $0.layout.text.hasPrefix("31 ") })
+    #expect(reply.hasCurrentLayout(in: next.top..<(next.top + 1)))
+}
+
 @MainActor
 @Test("Text in view stays laid out when a block above it changes its padding with the style")
 func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
