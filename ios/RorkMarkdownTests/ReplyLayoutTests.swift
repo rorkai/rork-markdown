@@ -1275,6 +1275,16 @@ private func drawnLongReply(jobs: HeldJobs) async -> (ReplyLayout, Range<CGFloat
     return (reply, visible)
 }
 
+/// Starts the layout job that waits to run.
+///
+/// - Throws: An error that fails the test if no job waits, so that a test that expects one more
+///   job does not wait forever for its change.
+@MainActor
+private func startNextJob(_ jobs: HeldJobs) throws {
+    try #require(jobs.isHoldingAJob)
+    jobs.startNext()
+}
+
 /// Returns after the reply reports its next change.
 @MainActor
 private func nextChange(of reply: ReplyLayout) async {
@@ -1288,11 +1298,11 @@ private func nextChange(of reply: ReplyLayout) async {
 
 @MainActor
 @Test("A new width lays out the blocks around the visible area before the rest of the reply")
-func newWidthLaysOutTheVisibleBlocksFirst() async {
+func newWidthLaysOutTheVisibleBlocksFirst() async throws {
     let jobs = HeldJobs()
     let (reply, visible) = await drawnLongReply(jobs: jobs)
     reply.setWidth(300)
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
 
     #expect(reply.hasCurrentLayout(in: visible))
@@ -1305,12 +1315,12 @@ func blocksThatAScrollShowsGoIntoTheNextJob() async throws {
     let jobs = HeldJobs()
     let (reply, _) = await drawnLongReply(jobs: jobs)
     reply.setWidth(300)
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
     let top: Range<CGFloat> = 0..<600
     try #require(!reply.hasCurrentLayout(in: top))
     ensureLayoutAsAView(reply, in: top)
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
 
     #expect(reply.hasCurrentLayout(in: top))
@@ -1322,7 +1332,7 @@ func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
     let jobs = HeldJobs()
     let (reply, _) = await drawnLongReply(jobs: jobs)
     reply.setWidth(300)
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
     let changed = longReplyDocument(addition: "More words.")
     var changes = PatchChanges()
@@ -1330,7 +1340,7 @@ func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
     reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
     let below = (reply.anchor + 2_500)..<(reply.anchor + 2_800)
     try #require(!reply.hasCurrentLayout(in: below))
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
 
     #expect(reply.hasCurrentLayout(in: (reply.anchor + 2_500)..<(reply.anchor + 2_800)))
@@ -1339,14 +1349,20 @@ func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
 /// Returns a document of 200 paragraphs in which the paragraph at index 30 has more text than a
 /// layout job takes.
 ///
-/// - Parameter version: The number that the long paragraph starts with.
+/// - Parameters:
+///   - version: The number that the long paragraph starts with.
+///   - visibleVersion: The number that the paragraph at index 1 ends with.
 /// - Returns: The document, in which every other paragraph starts with its index.
-private func documentWithALongParagraph(version: Int) -> TestDocument {
+private func documentWithALongParagraph(version: Int, visibleVersion: Int = 0) -> TestDocument {
     let words = String(repeating: "Words that wrap across several lines. ", count: 6)
     let long = String(repeating: "Long ", count: 9_000)
     return TestDocument(
         (0..<200).map { index in
-            .paragraph([.text(index == 30 ? "\(version) " + long : "\(index) " + words)])
+            switch index {
+            case 1: .paragraph([.text("1 " + words + "\(visibleVersion)")])
+            case 30: .paragraph([.text("\(version) " + long)])
+            default: .paragraph([.text("\(index) " + words)])
+            }
         }
     )
 }
@@ -1362,16 +1378,45 @@ func aChangingFarBlockDoesNotHoldBackTheOthers() async throws {
     ensureLayoutAsAView(reply, in: 0..<600)
     jobs.isHolding = true
     reply.setWidth(300)
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
     let changed = documentWithALongParagraph(version: 1)
     var changes = PatchChanges()
     changes.changedBlocks[31] = 1
     reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
-    jobs.startNext()
+    try startNextJob(jobs)
     await nextChange(of: reply)
+
+    let next = try #require(reply.allUnits().first { $0.layout.text.hasPrefix("31 ") })
+    #expect(reply.hasCurrentLayout(in: next.top..<(next.top + 1)))
+}
+
+@MainActor
+@Test(
+    "A block below the view and a visible block that change after each job do not hold back the blocks between"
+)
+func changingNearAndFarBlocksDoNotHoldBackTheOthers() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(documentWithALongParagraph(version: 0), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    ensureLayoutAsAView(reply, in: 0..<600)
+    jobs.isHolding = true
+    reply.setWidth(300)
+    try startNextJob(jobs)
+    await nextChange(of: reply)
+    for version in 1...3 {
+        let changed = documentWithALongParagraph(version: version, visibleVersion: version)
+        var changes = PatchChanges()
+        changes.changedBlocks[2] = 0
+        changes.changedBlocks[31] = 0
+        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        try startNextJob(jobs)
+        await nextChange(of: reply)
+    }
 
     let next = try #require(reply.allUnits().first { $0.layout.text.hasPrefix("31 ") })
     #expect(reply.hasCurrentLayout(in: next.top..<(next.top + 1)))
