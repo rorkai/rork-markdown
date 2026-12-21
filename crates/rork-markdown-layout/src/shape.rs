@@ -818,7 +818,11 @@ pub(crate) fn shape_line(
     if !matrix.is_supported() {
         return Err(Error::InvalidMatrix);
     }
-    let script = Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
+    let mut script =
+        Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
+    if script == Script::HEBREW && instance.font.shapes_hebrew_as_old_italic() {
+        script = Script::OLD_ITALIC;
+    }
     if shaped.is_empty() {
         return Ok(());
     }
