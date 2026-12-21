@@ -1,7 +1,7 @@
 import CRorkMarkdown
 
 /// The places in a text between the grapheme clusters that the core keeps whole, where its layouts
-/// put carets and end selections and where the style runs that it lays out have to end.
+/// put carets and end selections and where it ends the style runs that it lays out.
 ///
 /// The core segments text into the extended grapheme clusters of UAX #29 with ICU4X, which can
 /// differ from Swift's `Character` and from the composed character sequences of `NSString`. On the

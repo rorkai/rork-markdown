@@ -1666,27 +1666,36 @@ fn a_joiner_at_the_end_of_a_line_keeps_its_cluster_in_the_width()
 }
 
 #[test]
-fn style_runs_that_split_a_grapheme_cluster_are_invalid() -> Result<(), Box<dyn std::error::Error>>
-{
-    let runs = [
-        StyleRun {
-            range: 0..1,
-            font: 0,
-            style: 0,
-        },
-        StyleRun {
-            range: 1..4,
-            font: 0,
-            style: 1,
-        },
-    ];
-    let laid_out = laid_out(
-        "a\u{301}b",
-        &runs,
-        &[latin_and_hebrew()?],
-        &ParagraphStyle::default(),
+fn a_style_run_that_ends_inside_a_grapheme_cluster_ends_with_the_cluster()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [latin_and_hebrew()?];
+    let styles = |ends: &[(u32, u16)]| {
+        let mut start = 0;
+        let runs: Vec<StyleRun> = ends
+            .iter()
+            .map(|&(end, style)| {
+                let run = StyleRun {
+                    range: start..end,
+                    font: 0,
+                    style,
+                };
+                start = end;
+                run
+            })
+            .collect();
+        laid_out("a\u{301}b", &runs, &fonts, &ParagraphStyle::default()).map(|groups| {
+            groups[0]
+                .runs
+                .iter()
+                .map(|run| (run.style, run.text_start, run.text_length))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(styles(&[(1, 0), (4, 1)]), Ok(vec![(0, 0, 2), (1, 2, 1)]));
+    assert_eq!(
+        styles(&[(1, 0), (3, 1), (4, 2)]),
+        Ok(vec![(0, 0, 2), (2, 2, 1)])
     );
-    assert_eq!(laid_out, Err(Error::InvalidRuns));
     Ok(())
 }
 
