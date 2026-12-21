@@ -39,6 +39,7 @@ use crate::shape::ShapePlans;
 
 mod encodings;
 mod images;
+mod lookup_context;
 
 /// The bytes of one font table, which the platform can share without copying them.
 ///
@@ -146,6 +147,8 @@ pub struct Font {
     kern_table_offsets: Arc<OnceLock<bool>>,
     /// Whether [`Self::shapes_hebrew_as_old_italic`] holds, which its variations share.
     hebrew_as_old_italic: Arc<OnceLock<bool>>,
+    /// What [`Self::max_context`] returns, which its variations share.
+    max_context: Arc<OnceLock<Option<u16>>>,
     /// Whether the `head` table marks the font as a last-resort font.
     last_resort: bool,
     /// The shape plans that HarfRust compiled for the font's face, which its clones and
@@ -311,6 +314,7 @@ impl Font {
             color_tables: Arc::default(),
             kern_table_offsets: Arc::default(),
             hebrew_as_old_italic: Arc::default(),
+            max_context: Arc::default(),
             last_resort,
             plans: Arc::default(),
             unpositioned_plans: Arc::default(),
@@ -627,6 +631,7 @@ impl Font {
             color_tables: Arc::clone(&self.color_tables),
             kern_table_offsets: Arc::clone(&self.kern_table_offsets),
             hebrew_as_old_italic: Arc::clone(&self.hebrew_as_old_italic),
+            max_context: Arc::clone(&self.max_context),
             last_resort: self.last_resort,
             plans: Arc::clone(&self.plans),
             unpositioned_plans: Arc::clone(&self.unpositioned_plans),
@@ -782,6 +787,37 @@ impl Font {
                             .and_then(|gsub| gsub.script_list()),
                     )
                 })
+        })
+    }
+
+    /// Returns the most glyphs that one lookup of the font's `GSUB` or `GPOS` table reads, from
+    /// the first glyph that it matches before the glyph where it applies to the last that it
+    /// matches after it, with what the lookups that its rules apply read. Returns `None` when the
+    /// font has a `morx`, `mort`, `kerx` or `kern` table, whose state machines read any number of
+    /// glyphs, when a lookup that reads more than one glyph skips base glyphs or ligatures, when a
+    /// lookup applies itself through its rules, and when a table cannot be read.
+    ///
+    /// That is the maximum context that fontTools finds for the `usMaxContext` field of the `OS/2`
+    /// table, with the glyphs before the glyph where a lookup applies, which fontTools leaves out,
+    /// and the lookups that a rule applies, which it does not read. A lookup that attaches a glyph
+    /// to the glyph before it reads 2. The font's own `usMaxContext` field is not trusted, because
+    /// a font tool writes it. SF Pro, SF Hebrew and SF Arabic give 5, 3 and 5, against the 3, 2
+    /// and 5 of their `usMaxContext` fields (iOS 27.2 simulator, 2026-12-21).
+    pub(crate) fn max_context(&self) -> Option<u16> {
+        *self.max_context.get_or_init(|| {
+            if [*b"morx", *b"mort", *b"kerx", *b"kern"]
+                .into_iter()
+                .any(|tag| self.tables.get(tag).is_some())
+            {
+                return None;
+            }
+            let (gsub, gpos) = (self.tables.get(*b"GSUB"), self.tables.get(*b"GPOS"));
+            lookup_context::max_context(
+                gsub.as_ref()
+                    .map(|gsub| Gsub::read(FontData::new(gsub.as_ref()))),
+                gpos.as_ref()
+                    .map(|gpos| Gpos::read(FontData::new(gpos.as_ref()))),
+            )
         })
     }
 

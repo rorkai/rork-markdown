@@ -1,0 +1,898 @@
+use std::mem;
+
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup};
+use icu_properties::{CodePointMapData, CodePointSetData};
+use rork_markdown_math::Mode;
+
+use super::{
+    Advance, Boundary, Error, InlineFormula, Item, ParagraphStyle, ShapedGlyph, StyleRun, TabStop,
+    Typesetter, Writer, add_cluster_boundaries, bytes, check_input, check_metrics, context_end,
+    end_item, is_right_to_left, push_run, runs_ending_with_clusters, shape_text,
+};
+use crate::analysis::{Analysis, Analyzer};
+use crate::display_list::{LineGroupContents, WritingDirection};
+use crate::fallback::{Fallback, FallbackCache, FallbackProvider, FixedFonts};
+use crate::shape::FontInstance;
+
+/// The layout of a paragraph that changes, such as one that streams in, which lays out each new
+/// version of the paragraph again from the first line that the change can move and keeps the
+/// lines before it.
+///
+/// Each call gives the same display list that [`Typesetter::lay_out`] or
+/// [`Typesetter::lay_out_with_fallback`] gives for the same input. The layout keeps the previous
+/// version's text, style runs, analysis, items and shaped glyphs, and for each line the state that
+/// the line search and the line groups had where the line started, the furthest offset that
+/// laying out the line read and the shaped cluster boundary at or before its start. A call
+/// analyzes the whole new text and finds the first offset where its text, style runs, analysis,
+/// fallback fonts or items differ from the previous version. It shapes the item that reads that
+/// offset again, from a window before the offset when the lookups of the item's font allow that,
+/// and otherwise whole with the items after it. It then keeps every line that read only text
+/// whose glyphs it kept, and lays out the rest.
+///
+/// A call lays out the whole paragraph again when the paragraph's style changes, when its old or
+/// new text holds a tab or an inline formula, and when fallback had to give a grapheme cluster its
+/// own font after shaping. The fonts, or the provider and the fallback cache, are the same on every
+/// call, because the kept glyphs and fonts were taken from them.
+///
+/// The layout keeps about 2.2 MB for a paragraph of 65 KB of Latin text in 1,462 lines, 1.6 MB of
+/// it in glyphs, besides 0.9 MB for its line groups, so a platform drops it once the paragraph
+/// stops changing and keeps only the display list.
+#[derive(Debug)]
+pub struct ParagraphLayout {
+    typesetter: Typesetter,
+    line_groups: Vec<LineGroupContents>,
+    previous: Option<Previous>,
+}
+
+impl Default for ParagraphLayout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ParagraphLayout {
+    /// Creates a layout that has laid out no version of the paragraph yet.
+    #[must_use]
+    pub fn new() -> Self {
+        let mut typesetter = Typesetter::new();
+        typesetter.records_lines = true;
+        Self {
+            typesetter,
+            line_groups: Vec::new(),
+            previous: None,
+        }
+    }
+
+    /// The line groups of the paragraph's last layout, which are empty after an error.
+    #[must_use]
+    pub fn line_groups(&self) -> &[LineGroupContents] {
+        &self.line_groups
+    }
+
+    /// Lays out a version of the paragraph as [`Typesetter::lay_out`] does, and replaces the line
+    /// groups with its display list.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Typesetter::lay_out`].
+    pub fn lay_out(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        formulas: &[InlineFormula<'_>],
+        fonts: &[FontInstance],
+        style: &ParagraphStyle<'_>,
+    ) -> Result<(), Error> {
+        let mut fonts = FixedFonts(fonts);
+        let mut fallback = Fallback {
+            provider: &mut fonts,
+            cache: None,
+            language: style.language,
+        };
+        self.lay_out_runs(text, runs, formulas, &mut fallback, style)
+    }
+
+    /// Lays out a version of the paragraph as [`Typesetter::lay_out_with_fallback`] does, and
+    /// replaces the line groups with its display list.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Typesetter::lay_out_with_fallback`].
+    pub fn lay_out_with_fallback(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        formulas: &[InlineFormula<'_>],
+        provider: &mut dyn FallbackProvider,
+        cache: &FallbackCache,
+        style: &ParagraphStyle<'_>,
+    ) -> Result<(), Error> {
+        let mut fallback = Fallback {
+            provider,
+            cache: Some(cache),
+            language: style.language,
+        };
+        self.lay_out_runs(text, runs, formulas, &mut fallback, style)
+    }
+
+    fn lay_out_runs(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        formulas: &[InlineFormula<'_>],
+        fallback: &mut Fallback<'_>,
+        style: &ParagraphStyle<'_>,
+    ) -> Result<(), Error> {
+        let laid_out = self.lay_out_again(text, runs, formulas, fallback, style);
+        self.typesetter.release(self.previous.is_some());
+        laid_out
+    }
+
+    fn lay_out_again(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        formulas: &[InlineFormula<'_>],
+        fallback: &mut Fallback<'_>,
+        style: &ParagraphStyle<'_>,
+    ) -> Result<(), Error> {
+        let falls_back = fallback.cache.is_some();
+        let previous = self.previous.take();
+        let mut spare = None;
+        if let Some(mut previous) = previous {
+            if formulas.is_empty()
+                && previous.falls_back == falls_back
+                && previous.style.matches(style)
+                && !text.contains('\t')
+            {
+                let relaid = self.typesetter.relay_out(
+                    text,
+                    runs,
+                    fallback,
+                    style,
+                    &mut previous,
+                    &mut self.line_groups,
+                );
+                match relaid {
+                    Ok(true) => {
+                        self.previous = Some(previous);
+                        return Ok(());
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.line_groups.clear();
+                        return Err(error);
+                    }
+                }
+            }
+            spare = Some(previous);
+        }
+        self.typesetter.lay_out_runs(
+            text,
+            runs,
+            (formulas, Mode::Inline),
+            fallback,
+            style,
+            &mut self.line_groups,
+        )?;
+        if formulas.is_empty() && !text.contains('\t') && self.typesetter.refits.is_empty() {
+            let mut previous = spare.unwrap_or_default();
+            let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+            previous.analysis = Analysis::default();
+            previous.text.clear();
+            previous.text.push_str(text);
+            previous.text.shrink_to(text.len() + text.len() / 16);
+            previous.runs.clear();
+            previous.runs.extend_from_slice(&runs_ending_with_clusters(
+                runs,
+                &self.typesetter.analysis,
+                length,
+            ));
+            previous.style = KeptStyle::of(style);
+            previous.falls_back = falls_back;
+            self.previous = Some(previous);
+        }
+        Ok(())
+    }
+}
+
+/// What a [`ParagraphLayout`] keeps of the previous version of its paragraph, besides what its
+/// typesetter keeps, and the buffers that a new layout fills.
+#[derive(Debug, Default)]
+pub(super) struct Previous {
+    /// The previous version's text.
+    text: String,
+    /// The previous version's style runs, ending with grapheme clusters.
+    runs: Vec<StyleRun>,
+    /// The previous version's style.
+    style: KeptStyle,
+    /// Whether the previous version was laid out with fallback.
+    falls_back: bool,
+    /// The analysis of the version before the typesetter's, while a new layout compares them.
+    analysis: Analysis,
+    /// The items of the version before the typesetter's, while a new layout compares them.
+    items: Vec<Item>,
+    /// The runs with the fonts of the version before the typesetter's.
+    font_runs: Vec<StyleRun>,
+}
+
+/// A copy of a [`ParagraphStyle`] that owns its tab stops and language.
+#[derive(Debug, Default)]
+struct KeptStyle {
+    width: f64,
+    direction: Option<WritingDirection>,
+    first_line_head_indent: f64,
+    head_indent: f64,
+    tail_indent: f64,
+    tab_stops: Vec<TabStop>,
+    default_tab_interval: f64,
+    minimum_line_height: f64,
+    line_spacing: f64,
+    language: Option<String>,
+}
+
+impl KeptStyle {
+    fn of(style: &ParagraphStyle<'_>) -> Self {
+        Self {
+            width: style.width,
+            direction: style.direction,
+            first_line_head_indent: style.first_line_head_indent,
+            head_indent: style.head_indent,
+            tail_indent: style.tail_indent,
+            tab_stops: style.tab_stops.to_vec(),
+            default_tab_interval: style.default_tab_interval,
+            minimum_line_height: style.minimum_line_height,
+            line_spacing: style.line_spacing,
+            language: style.language.map(str::to_owned),
+        }
+    }
+
+    fn matches(&self, style: &ParagraphStyle<'_>) -> bool {
+        let ParagraphStyle {
+            width,
+            direction,
+            first_line_head_indent,
+            head_indent,
+            tail_indent,
+            tab_stops,
+            default_tab_interval,
+            minimum_line_height,
+            line_spacing,
+            language,
+        } = *style;
+        [
+            (self.width, width),
+            (self.first_line_head_indent, first_line_head_indent),
+            (self.head_indent, head_indent),
+            (self.tail_indent, tail_indent),
+            (self.default_tab_interval, default_tab_interval),
+            (self.minimum_line_height, minimum_line_height),
+            (self.line_spacing, line_spacing),
+        ]
+        .iter()
+        .all(|(kept, given)| kept.to_bits() == given.to_bits())
+            && self.direction == direction
+            && self.tab_stops == tab_stops
+            && self.language.as_deref() == language
+    }
+}
+
+impl Typesetter {
+    /// Lays out `text` with its style runs `given` again after the layout of the version of the
+    /// paragraph that `previous` holds, as [`ParagraphLayout`] describes, writing to `line_groups`
+    /// only from the first line that the change can move on. Returns `false` without a layout when
+    /// it cannot keep a line that way, and the paragraph then lays out whole.
+    pub(super) fn relay_out(
+        &mut self,
+        text: &str,
+        given: &[StyleRun],
+        fallback: &mut Fallback<'_>,
+        style: &ParagraphStyle<'_>,
+        previous: &mut Previous,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<bool, Error> {
+        let length = check_input(text, given, fallback.provider.fonts(), style)?;
+        if !self.formulas.held.is_empty() || length == 0 {
+            return Ok(false);
+        }
+        mem::swap(&mut self.analysis, &mut previous.analysis);
+        self.analyzer
+            .analyze(text, style.direction, &mut self.analysis)
+            .map_err(|_| Error::TextTooLong)?;
+        let given = &*runs_ending_with_clusters(given, &self.analysis, length);
+        let Some(mut changed) = [
+            first_text_difference(&previous.text, text),
+            previous.analysis.first_difference(&self.analysis),
+            first_style_difference(&previous.runs, given),
+        ]
+        .into_iter()
+        .flatten()
+        .min() else {
+            return Ok(true);
+        };
+        previous.analysis = Analysis::default();
+        self.set_tabs_and_indents(text, style);
+        self.find_no_break_space_ends(text);
+        self.find_content_ends(text, length);
+        changed = self.find_font_runs(text, given, fallback, changed, previous);
+        let fonts = fallback.provider.fonts();
+        let runs = mem::take(&mut self.runs);
+        let mut old_items = mem::replace(&mut self.items, mem::take(&mut previous.items));
+        self.itemize(text, &runs, fonts, style.direction.is_none(), length);
+        self.runs = runs;
+        changed = changed.min(first_item_difference(&old_items, &self.items).unwrap_or(changed));
+        let shaped = self.reshape(text, fonts, (length, changed), &old_items);
+        old_items.clear();
+        previous.items = old_items;
+        let Some(from) = shaped? else {
+            return Ok(false);
+        };
+        if fallback.cache.is_some() {
+            self.refits.clear();
+            self.refit(text, given, fallback);
+            if !self.refits.is_empty() {
+                return Ok(false);
+            }
+        }
+        let fonts = fallback.provider.fonts();
+        check_metrics(&self.runs, fonts)?;
+        self.advances_back = self.glyphs.iter().any(|glyph| glyph.x_advance < 0.0);
+        let Some(restart) = self
+            .line_states
+            .iter()
+            .position(|state| state.read_to > from)
+        else {
+            return Ok(false);
+        };
+        let anchor = self.line_states[restart].boundary;
+        if self
+            .boundaries
+            .first()
+            .is_none_or(|first| first.offset > anchor.0)
+        {
+            self.find_boundaries_from(text, length, anchor, self.items.len());
+        }
+        self.find_endable(text);
+        self.line_states.truncate(restart + 1);
+        self.end_widths.clear();
+        self.window = None;
+        self.following = None;
+        self.next_mandatory = 0;
+        self.hyphens.clear();
+        self.hyphens.resize(fonts.len(), None);
+        let runs = mem::take(&mut self.runs);
+        let mut writer = Writer {
+            groups: line_groups,
+            text_start: 0,
+            held_before: Vec::new(),
+        };
+        let written = self.write_lines(text, &runs, (fonts, &[]), style, &mut writer);
+        self.runs = runs;
+        self.release_tab_stops();
+        previous.text.clear();
+        previous.text.push_str(text);
+        previous.text.shrink_to(text.len() + text.len() / 16);
+        previous.runs.clear();
+        previous.runs.extend_from_slice(given);
+        written.map(|()| true)
+    }
+
+    /// Finds the runs with the fonts that fallback gives the text again from the grapheme cluster
+    /// boundary before `changed` on, keeps the old runs in `previous`, and returns the first offset
+    /// where the runs differ from the old ones, or `changed` when that comes first. Without
+    /// fallback, the runs are the style runs `given`.
+    fn find_font_runs(
+        &mut self,
+        text: &str,
+        given: &[StyleRun],
+        fallback: &mut Fallback<'_>,
+        changed: u32,
+        previous: &mut Previous,
+    ) -> u32 {
+        let mut runs = mem::take(&mut previous.font_runs);
+        runs.clear();
+        let mut changed = changed;
+        if fallback.cache.is_some() {
+            let from = (0..changed)
+                .rev()
+                .find(|&offset| self.analysis.is_grapheme_boundary(offset))
+                .unwrap_or(0);
+            for run in self.runs.iter().take_while(|run| run.range.start < from) {
+                push_run(
+                    &mut runs,
+                    run.range.start..run.range.end.min(from),
+                    run.font,
+                    run.style,
+                );
+            }
+            let before = from.checked_sub(1).and_then(|last| {
+                let base = given.get(given.partition_point(|run| run.range.end <= last))?;
+                let font = runs.last()?;
+                Some((base.font, font.font))
+            });
+            self.fall_back_from(text, given, &[], (from, before), &mut runs, fallback);
+            changed = changed.min(first_style_difference(&self.runs, &runs).unwrap_or(changed));
+        } else {
+            runs.extend_from_slice(given);
+        }
+        previous.font_runs = mem::replace(&mut self.runs, runs);
+        changed
+    }
+
+    /// Shapes the text again from the first item that reads text at `changed` or after it, which
+    /// is the first offset where the text, its style runs, its analysis, its fallback fonts or its
+    /// items differ from the version that the typesetter's glyphs and boundaries belong to, whose
+    /// items are `old_items`. An item reads the text up to
+    /// [`SHAPING_CONTEXT`](super::SHAPING_CONTEXT) characters after it, which HarfRust takes as
+    /// context. Returns the offset before which the glyphs and boundaries are the old ones, or
+    /// `None` when no item reads that text.
+    ///
+    /// The item keeps its old glyphs before a stitch point and takes the rest from shaping the
+    /// text from an earlier window start, when its font's [`Font::max_context`] is at most
+    /// [`MAX_CONTEXT`], as [`Self::window`] finds the two, and when the new glyphs from a little
+    /// after the window start up to the stitch point are the old ones. The stitch point first lies
+    /// a context and two clusters before the change, and the window start [`WINDOW`] clusters
+    /// before it. A lookup of the font reads no further than that context, so a change can move no
+    /// glyph before the stitch point, and shaping from the window start gives the glyphs that
+    /// shaping the whole item gives from the stitch point on, unless a chain of lookups carries a
+    /// change further than one context. Such a chain changes a glyph between the window start and
+    /// the stitch point. Then a stitch point [`WINDOW`] clusters before the change is tried once,
+    /// with a window start [`WIDE_WINDOW`] clusters before it, and after that the items shape
+    /// again whole.
+    ///
+    /// HarfRust's `unsafe_to_concat` flag cannot tell where to shape again, because a `GPOS` pair
+    /// lookup sets it on each pair of glyphs that it reads, kerned or not, so SF Pro has it on every
+    /// glyph (harfrust 0.16.2, iOS 27.2 simulator, 2026-12-21).
+    ///
+    /// [`Font::max_context`]: crate::font::Font::max_context
+    fn reshape(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        (length, changed): (u32, u32),
+        old_items: &[Item],
+    ) -> Result<Option<u32>, Error> {
+        let Some(first) = self
+            .items
+            .iter()
+            .position(|item| context_end(text, item.range.end) > changed)
+        else {
+            return Ok(None);
+        };
+        for (item, old) in self.items[..first].iter_mut().zip(old_items) {
+            item.glyphs = old.glyphs.clone();
+        }
+        let item = &self.items[first];
+        let context = fonts[usize::from(item.font)]
+            .font
+            .max_context()
+            .filter(|&context| context <= MAX_CONTEXT && item.formula.is_none());
+        let old = old_items
+            .get(first)
+            .filter(|old| old.range.start == item.range.start);
+        if let (Some(context), Some(old)) = (context, old) {
+            let ends = (item.range.start, changed.min(old.range.end));
+            let mut shaped = Vec::new();
+            let context = usize::from(context);
+            for clusters in [(context + 2, WINDOW), (WINDOW, WIDE_WINDOW)] {
+                let Some(window) = self.window(text, ends, context, clusters) else {
+                    break;
+                };
+                if self.stitch(text, fonts, length, (first, old), window, &mut shaped)? {
+                    return Ok(Some(window.stitch));
+                }
+            }
+        }
+        self.reshape_items(text, fonts, (length, changed), first, old_items)
+            .map(Some)
+    }
+
+    /// Returns the window from which [`Self::reshape`] shapes the text of an item that starts at
+    /// `start` again, given a change at `end` or after it, in a font whose lookups read `context`
+    /// glyphs at most, with its stitch point `behind` counted clusters before `end` and its start
+    /// `clusters` counted clusters before the stitch point, or at the first boundary before that
+    /// where shaping the text on each side on its own gives the whole text's glyphs. Returns
+    /// `None` when the window reaches the item's start.
+    ///
+    /// The counted clusters are those that hold a character that is neither a mark nor
+    /// default-ignorable, because a lookup can pass over the glyphs of the others, and each counted
+    /// cluster holds at least one glyph that no lookup of the font passes over, since none that
+    /// reads more than one glyph skips base glyphs or ligatures. The glyphs are compared from the
+    /// point that lies `context` counted clusters and two more after the window start, because
+    /// shaping also takes the positions of a pair of glyphs that Core Text kerns from shaping
+    /// again from the cluster before the pair, as [`shape::shape`](crate::shape::shape) describes.
+    fn window(
+        &self,
+        text: &str,
+        (start, end): (u32, u32),
+        context: usize,
+        (behind, clusters): (usize, usize),
+    ) -> Option<Window> {
+        let reach = context + 2;
+        let last = self
+            .boundaries
+            .partition_point(|boundary| boundary.offset < end);
+        let mut counted = 0;
+        let mut stitch = None;
+        let mut compared_from = None;
+        for index in (0..last).rev() {
+            let boundary = &self.boundaries[index];
+            if boundary.offset <= start {
+                return None;
+            }
+            if boundary.edge {
+                continue;
+            }
+            let next = self
+                .boundaries
+                .get(index + 1)
+                .map_or(end, |next| next.offset);
+            if next <= end && !lookups_can_pass(&text[bytes(&(boundary.offset..next))]) {
+                counted += 1;
+            }
+            let Some(stitch) = stitch else {
+                if counted == behind {
+                    stitch = Some(boundary.offset);
+                    counted = 0;
+                }
+                continue;
+            };
+            if compared_from.is_none() && counted + reach >= clusters {
+                compared_from = Some(boundary.offset);
+            }
+            if counted >= clusters && boundary.safe {
+                return Some(Window {
+                    start: boundary.offset,
+                    compared_from: compared_from?,
+                    stitch,
+                });
+            }
+        }
+        None
+    }
+
+    /// Shapes the text of the item at `first`, whose old version is `old`, from the start of
+    /// `window` into `shaped`, and when the new glyphs from the window's comparison point up to
+    /// its stitch point are the old ones, takes the new glyphs from the stitch point on, keeps the
+    /// old ones before it, and shapes the items after it again. Returns whether it did, and
+    /// changes nothing when it did not.
+    fn stitch(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        length: u32,
+        (first, old): (usize, &Item),
+        window: Window,
+        shaped: &mut Vec<ShapedGlyph>,
+    ) -> Result<bool, Error> {
+        let item = &self.items[first];
+        shaped.clear();
+        shape_text(
+            &fonts[usize::from(item.font)],
+            text,
+            window.start..item.range.end,
+            (&item.properties(), &item.line((None, None), false)),
+            shaped,
+        )?;
+        let right_to_left = is_right_to_left(item.level);
+        let before =
+            |offset: u32| move |glyph: &ShapedGlyph| (glyph.cluster < offset) != right_to_left;
+        let split = |glyphs: &[ShapedGlyph]| {
+            [window.compared_from, window.stitch]
+                .map(|offset| glyphs.partition_point(before(offset)))
+        };
+        let old_glyphs = &self.glyphs[old.glyphs.clone()];
+        let ([old_from, old_stitch], [new_from, new_stitch]) = (split(old_glyphs), split(shaped));
+        let compared = |from: usize, stitch: usize| from.min(stitch)..from.max(stitch);
+        let first_new = if right_to_left {
+            new_stitch.checked_sub(1)
+        } else {
+            Some(new_stitch)
+        };
+        if old_glyphs[compared(old_from, old_stitch)] != shaped[compared(new_from, new_stitch)]
+            || first_new
+                .and_then(|at| shaped.get(at))
+                .is_none_or(|glyph| glyph.cluster != window.stitch)
+        {
+            return Ok(false);
+        }
+        let start = old.glyphs.start;
+        let new_glyphs = if right_to_left {
+            self.glyphs.truncate(old.glyphs.end);
+            self.glyphs
+                .splice(start..start + old_stitch, shaped.drain(..new_stitch));
+            start..start + new_stitch
+        } else {
+            self.glyphs.truncate(start + old_stitch);
+            let kept = self.glyphs.len();
+            self.glyphs.extend_from_slice(&shaped[new_stitch..]);
+            kept..self.glyphs.len()
+        };
+        self.items[first].glyphs = start..self.glyphs.len();
+        let kept = self
+            .boundaries
+            .partition_point(|boundary| boundary.offset < window.stitch);
+        let mut advance = self.boundaries[kept].advance;
+        self.boundaries.truncate(kept);
+        let item = &self.items[first];
+        add_cluster_boundaries(
+            &mut self.boundaries,
+            &self.glyphs[new_glyphs],
+            item,
+            &mut advance,
+        );
+        end_item(&mut self.boundaries, text, item, &mut advance);
+        self.shape_items_from(text, fonts, length, (first + 1, advance))?;
+        self.find_last_ends(kept);
+        Ok(true)
+    }
+
+    /// Shapes the items from the item at `first` on again whole, and returns the first offset
+    /// where their glyphs differ from the old ones of `old_items`, or `changed` when that comes
+    /// first. An item that starts before `changed` starts where an old item does, because their
+    /// items differ from `changed` on at the earliest.
+    fn reshape_items(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        (length, changed): (u32, u32),
+        first: usize,
+        old_items: &[Item],
+    ) -> Result<u32, Error> {
+        let glyph_start = first
+            .checked_sub(1)
+            .map_or(0, |last| self.items[last].glyphs.end);
+        let old_glyphs = self.glyphs.split_off(glyph_start);
+        let item_start = self.items[first].range.start;
+        let kept = self
+            .boundaries
+            .partition_point(|boundary| boundary.offset < item_start);
+        let (kept, advance) = match self.boundaries.get(kept) {
+            Some(boundary) if boundary.offset == item_start => {
+                let advance = boundary.advance;
+                self.boundaries.truncate(kept);
+                (kept, advance)
+            }
+            _ => {
+                let line = self
+                    .line_states
+                    .partition_point(|state| state.boundary.0 <= item_start);
+                let anchor = line.checked_sub(1).map_or((0, Advance::default()), |line| {
+                    self.line_states[line].boundary
+                });
+                let advance = self.find_boundaries_from(text, length, anchor, first);
+                (self.boundaries.len(), advance)
+            }
+        };
+        self.shape_items_from(text, fonts, length, (first, advance))?;
+        self.find_last_ends(kept);
+        let mut from = changed;
+        for (index, item) in self.items.iter().enumerate().skip(first) {
+            if item.range.start >= from {
+                break;
+            }
+            let Some(old) = old_items
+                .get(index)
+                .filter(|old| old.range.start == item.range.start)
+            else {
+                break;
+            };
+            let old = &old_glyphs[old.glyphs.start - glyph_start..old.glyphs.end - glyph_start];
+            let new = &self.glyphs[item.glyphs.clone()];
+            if let Some(difference) = first_glyph_difference(old, new, is_right_to_left(item.level))
+            {
+                from = from.min(difference);
+                break;
+            }
+        }
+        Ok(from)
+    }
+
+    /// Finds the boundaries of the shaped clusters again from `anchor`, the offset and the
+    /// advance of an old boundary, through the items before the item at `end`, from the glyphs
+    /// that those items hold, as [`Self::shape_items`] finds them, and returns the advance after
+    /// those items. The boundaries before the anchor are left out.
+    fn find_boundaries_from(
+        &mut self,
+        text: &str,
+        length: u32,
+        (offset, mut advance): (u32, Advance),
+        end: usize,
+    ) -> Advance {
+        self.boundaries.clear();
+        let first = self.items.partition_point(|item| item.range.end <= offset);
+        for item in self.items.get(first..end).unwrap_or_default() {
+            let glyphs = &self.glyphs[item.glyphs.clone()];
+            if item.range.start >= offset {
+                self.boundaries
+                    .push(Boundary::edge(item.range.start, advance));
+                add_cluster_boundaries(&mut self.boundaries, glyphs, item, &mut advance);
+            } else {
+                let right_to_left = is_right_to_left(item.level);
+                let split =
+                    glyphs.partition_point(|glyph| (glyph.cluster < offset) != right_to_left);
+                let after = if right_to_left {
+                    &glyphs[..split]
+                } else {
+                    &glyphs[split..]
+                };
+                add_cluster_boundaries(&mut self.boundaries, after, item, &mut advance);
+            }
+            end_item(&mut self.boundaries, text, item, &mut advance);
+        }
+        if end == self.items.len() {
+            self.boundaries.push(Boundary::edge(length, advance));
+        }
+        self.find_last_ends(0);
+        advance
+    }
+
+    /// Frees what a [`ParagraphLayout`] does not keep between two layouts, which is the scratch
+    /// that a layout fills again, the boundaries of the shaped clusters before the last
+    /// [`KEPT_BOUNDARIES`], which [`Self::find_boundaries_from`] finds again when a change reaches
+    /// them, and the room that the glyphs and the line states have grown past their length. When
+    /// the layout `keeps` nothing for the next one, it frees the glyphs and the boundaries too.
+    fn release(&mut self, keeps: bool) {
+        self.analyzer = Analyzer::new();
+        self.content_ends = Vec::new();
+        self.endable = Vec::new();
+        self.no_break_space_ends = Vec::new();
+        self.same_content_ends = Vec::new();
+        if !keeps {
+            self.glyphs = Vec::new();
+            self.boundaries = Vec::new();
+            self.line_states = Vec::new();
+            return;
+        }
+        let cut = self.boundaries.len().saturating_sub(KEPT_BOUNDARIES);
+        self.boundaries.drain(..cut);
+        self.boundaries.shrink_to(2 * KEPT_BOUNDARIES);
+        shrink_to_length(&mut self.glyphs);
+        shrink_to_length(&mut self.line_states);
+    }
+}
+
+/// How many boundaries of shaped clusters a [`ParagraphLayout`] keeps between two layouts, from
+/// the end of the text back, which covers the windows that [`Typesetter::reshape`] reads after an
+/// addition to the end and the lines that such an addition lays out again.
+const KEPT_BOUNDARIES: usize = 512;
+
+/// Gives back the room that `items` has past a sixteenth more than its length, once it has grown
+/// to an eighth more, so that a list that grows by a little at each layout copies itself about
+/// twice each time it grows by a sixteenth.
+fn shrink_to_length<T>(items: &mut Vec<T>) {
+    if items.capacity() > items.len() + items.len() / 8 {
+        items.shrink_to(items.len() + items.len() / 16);
+    }
+}
+
+/// How many clusters that [`Typesetter::window`] counts the first window of shaping again spans
+/// before its stitch point, and the second one after it.
+const WINDOW: usize = 64;
+
+/// How many clusters that [`Typesetter::window`] counts the second window of shaping again spans
+/// before its stitch point, which [`Typesetter::reshape`] tries once when the new glyphs of the
+/// first one differ from the old ones.
+const WIDE_WINDOW: usize = 4 * WINDOW;
+
+/// The widest [`Font::max_context`](crate::font::Font::max_context) of a font whose items
+/// [`Typesetter::reshape`] shapes again from a window.
+const MAX_CONTEXT: u16 = 16;
+
+/// Where [`Typesetter::reshape`] shapes the text of an item again from, where it compares the
+/// new glyphs with the old ones from, and its stitch point, before which the item keeps its old
+/// glyphs, as [`Typesetter::window`] finds them.
+#[derive(Clone, Copy, Debug)]
+struct Window {
+    start: u32,
+    compared_from: u32,
+    stitch: u32,
+}
+
+/// Whether a lookup can pass over every glyph of the cluster that holds `text`, which holds when
+/// each of its characters is a mark or default-ignorable. HarfRust passes over the glyphs of
+/// marks for a lookup that skips them, and over default-ignorable glyphs that a lookup does not
+/// match.
+fn lookups_can_pass(text: &str) -> bool {
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    text.chars().all(|character| {
+        GeneralCategoryGroup::Mark.contains(categories.get(character))
+            || ignorable.contains(character)
+    })
+}
+
+/// Returns the first offset, in the order of the text, of a cluster whose glyphs differ between
+/// `old` and `new`, the glyphs of one item in visual order, or `None` when they are the same.
+fn first_glyph_difference(
+    old: &[ShapedGlyph],
+    new: &[ShapedGlyph],
+    right_to_left: bool,
+) -> Option<u32> {
+    let same = if right_to_left {
+        old.iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take_while(|(old, new)| old == new)
+            .count()
+    } else {
+        old.iter()
+            .zip(new)
+            .take_while(|(old, new)| old == new)
+            .count()
+    };
+    let cluster = |glyphs: &[ShapedGlyph]| {
+        let index = if right_to_left {
+            glyphs.len().checked_sub(same + 1)
+        } else {
+            Some(same)
+        };
+        index
+            .and_then(|index| glyphs.get(index))
+            .map(|glyph| glyph.cluster)
+    };
+    [cluster(old), cluster(new)].into_iter().flatten().min()
+}
+
+/// Returns the first byte offset where `new` differs from `old`, on a character boundary, or
+/// `None` when they are the same.
+fn first_text_difference(old: &str, new: &str) -> Option<u32> {
+    const CHUNK: usize = 64;
+    if old == new {
+        return None;
+    }
+    let (old, new) = (old.as_bytes(), new.as_bytes());
+    let shorter = old.len().min(new.len());
+    let same_chunks = old[..shorter]
+        .chunks(CHUNK)
+        .zip(new[..shorter].chunks(CHUNK))
+        .take_while(|(old, new)| old == new)
+        .count();
+    let mut common = (same_chunks * CHUNK).min(shorter);
+    common += old[common..shorter]
+        .iter()
+        .zip(&new[common..shorter])
+        .take_while(|(old, new)| old == new)
+        .count();
+    while common > 0 && new.get(common).is_some_and(|&byte| byte & 0xC0 == 0x80) {
+        common -= 1;
+    }
+    Some(u32::try_from(common).unwrap_or(u32::MAX))
+}
+
+/// Returns the first byte offset where the style runs `new` give a byte another font or style
+/// than `old`, or cover bytes that `old` does not, or `None` when they give every byte the same.
+fn first_style_difference(old: &[StyleRun], new: &[StyleRun]) -> Option<u32> {
+    let (mut old, mut new) = (old.iter().peekable(), new.iter().peekable());
+    let mut offset = 0;
+    loop {
+        match (old.peek(), new.peek()) {
+            (None, None) => return None,
+            (Some(a), Some(b)) if (a.font, a.style) == (b.font, b.style) => {
+                offset = a.range.end.min(b.range.end);
+                old.next_if(|run| run.range.end == offset);
+                new.next_if(|run| run.range.end == offset);
+            }
+            _ => return Some(offset),
+        }
+    }
+}
+
+/// Returns the first byte offset where the items `new` shape the text differently from `old`, or
+/// `None` when they shape it alike. An item that only ends at another offset differs from the
+/// earlier of the two ends.
+fn first_item_difference(old: &[Item], new: &[Item]) -> Option<u32> {
+    for (old, new) in old.iter().zip(new) {
+        if !old.shapes_like(new) {
+            return Some(old.range.start.min(new.range.start));
+        }
+        if old.range.end != new.range.end {
+            return Some(old.range.end.min(new.range.end));
+        }
+    }
+    let shorter = old.len().min(new.len());
+    [old, new]
+        .iter()
+        .find_map(|items| items.get(shorter))
+        .map(|item| item.range.start)
+}

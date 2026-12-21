@@ -18,8 +18,8 @@ use rork_markdown_layout::shape::{
     FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
 };
 use rork_markdown_layout::typesetter::{
-    DisplayFormula, Error, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
-    Typesetter,
+    DisplayFormula, Error, InlineFormula, ParagraphLayout, ParagraphStyle, StyleRun, TabAlignment,
+    TabStop, Typesetter,
 };
 use thread_time::thread_time;
 
@@ -9771,5 +9771,542 @@ fn a_line_that_ends_after_a_zero_width_space_or_an_undrawn_soft_hyphen_keeps_the
     }
     let text = "aaaa\u{200B}aaaa";
     assert_eq!(line_widths(text, &fonts, &width(20.0))?, [18.0, 18.5]);
+    Ok(())
+}
+
+/// A `SplitMix64` generator, so that a seed gives the same values on every run.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut value = self.0;
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        value ^ (value >> 31)
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+
+    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+}
+
+/// The pieces that streamed paragraphs are made of, which hold ligatures and kerning pairs that
+/// a change can split, Arabic letters that join across a zero width space, a glyph that moves
+/// the pen back so that a later break fits again, neutrals and brackets whose bidi levels the
+/// text after them decides, Thai words that break by a dictionary, marks and joiners, and
+/// spaces, hyphens and separators that change where lines end.
+const STREAMED_PIECES: &[&str] = &[
+    "a",
+    "v",
+    "av",
+    "va",
+    "v ",
+    "f",
+    "i",
+    "fi",
+    "ffi",
+    "x",
+    "y",
+    "xyy",
+    "word",
+    "lorem",
+    "ipsum",
+    "dolor",
+    " ",
+    " ",
+    " ",
+    " ",
+    "  ",
+    "\u{A0}",
+    "\u{AD}",
+    "\u{2028}",
+    "\n",
+    ".",
+    ",",
+    "(",
+    ")",
+    "[",
+    "]",
+    "!",
+    "-",
+    "12",
+    "3",
+    "\u{301}",
+    "e\u{301}",
+    "\u{200D}",
+    "a\u{200D}v",
+    "\u{200C}",
+    "שלום",
+    "עברית",
+    "א",
+    "(א)",
+    "\u{5B4}",
+    "مرحبا",
+    "ب",
+    "مب",
+    "حمبحم",
+    "مب\u{200B}ح",
+    "\u{200B}",
+    "\u{64E}",
+    "สวัสดี",
+    "ภาษาไทย",
+    "ครับ",
+    "ก",
+    "**",
+    "*",
+    "~",
+    "~~~~~~",
+    "\t",
+];
+
+/// Returns a font with the characters of [`STREAMED_PIECES`] and `tables`, in which glyph 3 is
+/// the ligature of `f` and `i`, the one for `x` before `yy` and the final form of an Arabic
+/// letter, and glyph 18 is the one for `~`.
+fn streamed_font(tables: Vec<([u8; 4], Vec<u8>)>) -> Result<FontInstance, font::Error> {
+    let font = TestFont::new(&[
+        ("f", 300),
+        ("i", 250),
+        ("", 520),
+        ("a", 500),
+        ("v", 480),
+        ("x", 500),
+        ("y", 450),
+        ("bcdeghjklmnopqrstuwz", 500),
+        ("0123456789", 500),
+        (" \u{A0}\t", 250),
+        ("()[].,!-\u{2010}", 300),
+        ("אבגדהוזחטיכלמנסעפצקרשתם", 500),
+        ("ابحرم", 450),
+        ("กคดทบภยรวษสาไ", 500),
+        ("\u{301}\u{5B4}\u{64E}\u{E31}\u{E35}", 0),
+        ("\u{200B}\u{200C}\u{200D}\u{2066}\u{2069}", 0),
+        ("*", 400),
+        ("~", 500),
+    ]);
+    tables
+        .into_iter()
+        .fold(font, |font, (tag, table)| font.table(tag, table))
+        .instance()
+}
+
+/// Returns a `GSUB` table whose `fina` feature replaces `glyph` with `replacement`, as an Arabic
+/// font gives a letter that joins only the letter before it its final form.
+fn final_form(glyph: u16, replacement: u16) -> Vec<u8> {
+    let single = bytes(&[
+        &2_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &replacement.to_be_bytes(),
+        &coverage(glyph),
+    ]);
+    lookups(*b"fina", 1, &single)
+}
+
+/// Returns a `GSUB` table whose `calt` feature replaces each glyph of `replacements`, sorted by
+/// the glyph that they replace, with its replacement from the end of the text back when `next` or
+/// a replacement follows it, so that `next` after a row of those glyphs changes the whole row.
+fn cascading(replacements: &[(u16, u16)], next: u16) -> Vec<u8> {
+    let count = u16::try_from(replacements.len()).unwrap_or(0);
+    let mut following: Vec<u16> = replacements
+        .iter()
+        .map(|&(_, replacement)| replacement)
+        .collect();
+    following.push(next);
+    following.sort_unstable();
+    following.dedup();
+    let words = |values: &mut dyn Iterator<Item = u16>| -> Vec<u8> {
+        values.flat_map(u16::to_be_bytes).collect()
+    };
+    let subtable = bytes(&[
+        &1_u16.to_be_bytes(),
+        &(12 + 2 * count).to_be_bytes(),
+        &0_u16.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &(16 + 4 * count).to_be_bytes(),
+        &count.to_be_bytes(),
+        &words(&mut replacements.iter().map(|&(_, replacement)| replacement)),
+        &1_u16.to_be_bytes(),
+        &count.to_be_bytes(),
+        &words(&mut replacements.iter().map(|&(glyph, _)| glyph)),
+        &1_u16.to_be_bytes(),
+        &u16::try_from(following.len()).unwrap_or(0).to_be_bytes(),
+        &words(&mut following.into_iter()),
+    ]);
+    lookups(*b"calt", 8, &subtable)
+}
+
+/// A version of a streamed paragraph.
+struct Version {
+    text: String,
+    runs: Vec<StyleRun>,
+    formulas: Vec<Range<u32>>,
+}
+
+/// Returns the versions of a paragraph that streams in, made of random pieces and, in some
+/// paragraphs, tabs and formulas, and cut into random chunks, with a version now and then that
+/// changes the text or style before the end, as the closing `**` of a strong span does, which the
+/// next version takes back.
+fn streamed_versions(random: &mut Random, fonts: &[u16]) -> Vec<Version> {
+    let mut text = String::new();
+    let mut formulas = Vec::new();
+    let length = 20 + random.below(1200);
+    let tabs_and_formulas = random.chance(30);
+    while text.len() < length {
+        let piece = *random.pick(STREAMED_PIECES);
+        if tabs_and_formulas && random.chance(3) {
+            let start = u32::try_from(text.len()).unwrap_or(0);
+            text.push_str("\u{2066}x\u{2069}");
+            formulas.push(start..u32::try_from(text.len()).unwrap_or(0));
+        } else if tabs_and_formulas || piece != "\t" {
+            text.push_str(piece);
+        }
+    }
+    let mut runs: Vec<StyleRun> = Vec::new();
+    for (offset, character) in text.char_indices() {
+        let offset = u32::try_from(offset).unwrap_or(0);
+        let end = offset + u32::try_from(character.len_utf8()).unwrap_or(0);
+        let splits = random.chance(if character == '\u{200B}' { 50 } else { 8 });
+        match runs.last_mut() {
+            Some(run) if !splits => run.range.end = end,
+            _ => runs.push(StyleRun {
+                range: offset..end,
+                font: *random.pick(fonts),
+                style: u16::try_from(random.below(3)).unwrap_or(0),
+            }),
+        }
+    }
+    let mut versions = Vec::new();
+    let mut cut = 0;
+    while cut < text.len() {
+        cut = text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+            .find(|&offset| offset > cut)
+            .unwrap_or(text.len());
+        for _ in 0..random.below(12) {
+            cut = text[cut..]
+                .char_indices()
+                .nth(1)
+                .map_or(text.len(), |(offset, _)| cut + offset);
+        }
+        let end = u32::try_from(cut).unwrap_or(0);
+        let prefix = Version {
+            text: text[..cut].to_owned(),
+            runs: runs
+                .iter()
+                .filter(|run| run.range.start < end)
+                .map(|run| StyleRun {
+                    range: run.range.start..run.range.end.min(end),
+                    ..run.clone()
+                })
+                .collect(),
+            formulas: formulas
+                .iter()
+                .filter(|formula| formula.end <= end)
+                .cloned()
+                .collect(),
+        };
+        if random.chance(15) {
+            versions.push(changed_before_the_end(random, &prefix));
+        }
+        versions.push(prefix);
+    }
+    versions
+}
+
+/// Returns `version` with `**` put in at a random character boundary outside its formulas, or
+/// with the style of the text from there on changed.
+fn changed_before_the_end(random: &mut Random, version: &Version) -> Version {
+    let boundaries: Vec<u32> = version
+        .text
+        .char_indices()
+        .map(|(offset, _)| u32::try_from(offset).unwrap_or(0))
+        .filter(|&offset| {
+            !version
+                .formulas
+                .iter()
+                .any(|formula| formula.start < offset && offset < formula.end)
+        })
+        .collect();
+    let at = *random.pick(&boundaries);
+    if random.chance(50) {
+        let runs = version
+            .runs
+            .iter()
+            .flat_map(|run| {
+                let split = at.clamp(run.range.start, run.range.end);
+                [
+                    StyleRun {
+                        range: run.range.start..split,
+                        ..run.clone()
+                    },
+                    StyleRun {
+                        range: split..run.range.end,
+                        style: 3,
+                        ..run.clone()
+                    },
+                ]
+            })
+            .filter(|run| !run.range.is_empty())
+            .collect();
+        return Version {
+            text: version.text.clone(),
+            runs,
+            formulas: version.formulas.clone(),
+        };
+    }
+    let mut text = version.text.clone();
+    text.insert_str(usize::try_from(at).unwrap_or(0), "**");
+    let shift = |offset: u32| if offset > at { offset + 2 } else { offset };
+    let runs = version
+        .runs
+        .iter()
+        .map(|run| StyleRun {
+            range: shift(run.range.start)..shift(run.range.end),
+            ..run.clone()
+        })
+        .collect();
+    let formulas = version
+        .formulas
+        .iter()
+        .map(|formula| {
+            let moved = if formula.start >= at { 2 } else { 0 };
+            formula.start + moved..formula.end + moved
+        })
+        .collect();
+    Version {
+        text,
+        runs,
+        formulas,
+    }
+}
+
+/// Returns where `actual` first differs from `expected`, or `None` when they are equal.
+fn first_group_difference(
+    actual: &[LineGroupContents],
+    expected: &[LineGroupContents],
+) -> Option<String> {
+    if actual == expected {
+        return None;
+    }
+    let index = actual
+        .iter()
+        .zip(expected)
+        .position(|(actual, expected)| actual != expected)
+        .unwrap_or(actual.len().min(expected.len()));
+    Some(format!(
+        "group {index} of {} against {}: {:?} against {:?}",
+        actual.len(),
+        expected.len(),
+        actual.get(index),
+        expected.get(index),
+    ))
+}
+
+/// Returns the fonts of streamed paragraphs, whose lookups form ligatures, kern, move the pen
+/// back, take final forms and change glyphs for the glyphs after or before them. The font at index
+/// 3 lacks the characters of most pieces, so that fallback has to find other fonts for them.
+fn streamed_fonts() -> Result<[FontInstance; 6], font::Error> {
+    Ok([
+        streamed_font(vec![
+            (*b"GSUB", ligature(1, 2, 3)),
+            (*b"GPOS", kerning(4, 5, -120)),
+        ])?,
+        streamed_font(vec![
+            (*b"GSUB", contextual(6, 7, 3)),
+            (*b"GPOS", moving(18, -1500)),
+            (*b"kern", legacy_kerning(5, 17, -90)),
+        ])?,
+        streamed_font(vec![
+            (*b"GSUB", final_form(13, 3)),
+            (*b"GPOS", kerning(5, 4, -60)),
+        ])?,
+        TestFont::new(&[
+            ("abcdefghijklmnopqrstuvwxyz*0123456789", 500),
+            (" ", 250),
+            ("~", 500),
+        ])
+        .table(*b"GPOS", moving(3, -1500))
+        .instance()?,
+        streamed_font(vec![
+            (*b"GSUB", cascading(&[(6, 3)], 7)),
+            (*b"GPOS", kerning(5, 6, -70)),
+        ])?,
+        streamed_font(vec![
+            (*b"GSUB", backtracking(6, 7, 8)),
+            (*b"GPOS", kerning(8, 4, -40)),
+        ])?,
+    ])
+}
+
+#[test]
+fn a_paragraph_laid_out_again_after_each_change_matches_its_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = streamed_fonts()?;
+    let layout = formula_of_glyphs(2);
+    let glyph_fonts = vec![0; layout.glyphs.len()];
+    let tab_stops = [TabStop {
+        location: 12.0,
+        alignment: TabAlignment::Left,
+    }];
+    let mut random = Random(0x5EED_0001);
+    for stream in 0..150 {
+        let falls_back = random.chance(40);
+        let style = ParagraphStyle {
+            width: *random.pick(&[18.0, 24.5, 33.3, 47.0, 80.0, 160.0]),
+            direction: *random.pick(&[
+                None,
+                Some(WritingDirection::LeftToRight),
+                Some(WritingDirection::RightToLeft),
+            ]),
+            first_line_head_indent: *random.pick(&[0.0, 3.0]),
+            head_indent: *random.pick(&[0.0, 1.5]),
+            tail_indent: *random.pick(&[0.0, -2.0]),
+            tab_stops: if random.chance(50) { &tab_stops } else { &[] },
+            line_spacing: *random.pick(&[0.0, 1.5]),
+            minimum_line_height: *random.pick(&[0.0, 14.0]),
+            ..ParagraphStyle::default()
+        };
+        let run_fonts: &[u16] = if falls_back {
+            &[3, 3, 1, 4, 5]
+        } else {
+            &[0, 1, 1, 2, 4, 5]
+        };
+        let mut paragraph = ParagraphLayout::new();
+        let cache = FallbackCache::new();
+        let mut provider = Provider::new(fonts.to_vec(), &[], &[2, 0, 1]);
+        for (number, version) in streamed_versions(&mut random, run_fonts).iter().enumerate() {
+            let formulas: Vec<InlineFormula<'_>> = version
+                .formulas
+                .iter()
+                .map(|range| inline_formula(range.clone(), &layout, &glyph_fonts))
+                .collect();
+            let (text, runs) = (version.text.as_str(), version.runs.as_slice());
+            let mut expected = Vec::new();
+            let (laid_out, fresh) = if falls_back {
+                (
+                    paragraph.lay_out_with_fallback(
+                        text,
+                        runs,
+                        &formulas,
+                        &mut provider,
+                        &cache,
+                        &style,
+                    ),
+                    Typesetter::new().lay_out_with_fallback(
+                        text,
+                        runs,
+                        &formulas,
+                        &mut provider,
+                        &cache,
+                        &style,
+                        &mut expected,
+                    ),
+                )
+            } else {
+                (
+                    paragraph.lay_out(text, runs, &formulas, &fonts, &style),
+                    Typesetter::new().lay_out(text, runs, &formulas, &fonts, &style, &mut expected),
+                )
+            };
+            let context = format!("stream {stream}, version {number}: {text:?} {runs:?} {style:?}");
+            assert_eq!(laid_out, fresh, "{context}");
+            if let Some(difference) = first_group_difference(paragraph.line_groups(), &expected) {
+                panic!("{context}: {difference}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_that_a_chain_of_lookups_carries_far_back_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        streamed_font(vec![(*b"GSUB", cascading(&[(6, 3), (10, 9)], 7))])?,
+        streamed_font(vec![(*b"GSUB", backtracking(6, 7, 8))])?,
+        streamed_font(vec![(*b"GSUB", cascading(&[(10, 9), (12, 3)], 15))])?,
+        streamed_font(vec![(*b"GSUB", backtracking(12, 11, 13))])?,
+    ];
+    let texts = [
+        (
+            0,
+            format!("{}{}y ipsum", "lorem ipsum ".repeat(60), "x ".repeat(60)),
+        ),
+        (
+            2,
+            format!("{}{}\u{5B4} סוף", "שלום עולם ".repeat(60), "ש ".repeat(60)),
+        ),
+        (
+            0,
+            format!("{}{}y ipsum", "lorem ipsum ".repeat(60), "x".repeat(40)),
+        ),
+        (
+            0,
+            format!("{}{}y ipsum", "lorem ipsum ".repeat(60), "x".repeat(100)),
+        ),
+        (1, format!("lorem y{} ipsum", "x".repeat(400))),
+        (
+            2,
+            format!("{}{}\u{5B4} סוף", "שלום עולם ".repeat(60), "ש".repeat(40)),
+        ),
+        (
+            2,
+            format!("{}{}\u{5B4} סוף", "שלום עולם ".repeat(60), "ש".repeat(100)),
+        ),
+        (3, format!("שלום ({} סוף", "ש".repeat(400))),
+    ];
+    let mut random = Random(0x5EED_0002);
+    for (font, text) in &texts {
+        for style in [width(47.0), right_to_left(160.0)] {
+            let mut paragraph = ParagraphLayout::new();
+            let mut versions = Vec::new();
+            let mut cut = 0;
+            while cut < text.len() {
+                cut = text[cut..]
+                    .char_indices()
+                    .nth(1 + random.below(12))
+                    .map_or(text.len(), |(offset, _)| cut + offset);
+                versions.push(Version {
+                    text: text[..cut].to_owned(),
+                    runs: vec![StyleRun {
+                        range: 0..u32::try_from(cut)?,
+                        font: *font,
+                        style: 0,
+                    }],
+                    formulas: Vec::new(),
+                });
+            }
+            let last = versions.len() - 1;
+            for _ in 0..4 {
+                versions.push(changed_before_the_end(&mut random, &versions[last]));
+                versions.push(Version {
+                    text: versions[last].text.clone(),
+                    runs: versions[last].runs.clone(),
+                    formulas: Vec::new(),
+                });
+            }
+            for version in &versions {
+                let (text, runs) = (version.text.as_str(), version.runs.as_slice());
+                let mut expected = Vec::new();
+                Typesetter::new().lay_out(text, runs, &[], &fonts, &style, &mut expected)?;
+                paragraph.lay_out(text, runs, &[], &fonts, &style)?;
+                if let Some(difference) = first_group_difference(paragraph.line_groups(), &expected)
+                {
+                    panic!("font {font}, {text:?} {runs:?} {style:?}: {difference}");
+                }
+            }
+        }
+    }
     Ok(())
 }
