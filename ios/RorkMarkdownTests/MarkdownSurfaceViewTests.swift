@@ -1,6 +1,7 @@
-import RorkMarkdown
 import Testing
 import UIKit
+
+@testable import RorkMarkdown
 
 @MainActor
 @Test("A drag that starts on the text scrolls the enclosing scroll view")
@@ -90,6 +91,104 @@ func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
         frames.run()
     }
     #expect(surface.subviews.flatMap(\.subviews).filter(\.isHidden).count == 4)
+}
+
+@MainActor
+@Test("A code block shows the hidden card that the window's pool kept from a view that left")
+func codeBlockTakesPooledCardOfViewThatLeft() async throws {
+    let window = try makeWindow()
+    window.isHidden = false
+    weak var card: CodeBlockView?
+    do {
+        let first = await surfaceShowingCode(in: window)
+        let shown = try #require(codeCards(in: first).first)
+        card = shown
+        first.reply = nil
+        first.removeFromSuperview()
+    }
+    #expect(card?.isHidden == true)
+    #expect(card?.superview == nil)
+    let second = await surfaceShowingCode(in: window)
+    #expect(codeCards(in: second).count == 1)
+    #expect(codeCards(in: second).first === card)
+    #expect(card?.isHidden == false)
+}
+
+@MainActor
+@Test("Eight views that a reload clears and fills again show their code on the cards they had")
+func reloadedViewsKeepTheirCodeCards() async throws {
+    let window = try makeWindow()
+    window.isHidden = false
+    var surfaces: [MarkdownSurfaceView] = []
+    for _ in 0..<8 {
+        surfaces.append(await surfaceShowingCode(in: window))
+    }
+    let replies = surfaces.compactMap(\.reply)
+    let before = surfaces.flatMap(codeCards(in:))
+    #expect(before.count == 8)
+    for surface in surfaces {
+        surface.reply = nil
+    }
+    for (surface, reply) in zip(surfaces, replies) {
+        surface.reply = reply
+        surface.layoutIfNeeded()
+    }
+    let shown = surfaces.flatMap { codeCards(in: $0).filter { !$0.isHidden } }
+    #expect(shown.count == 8)
+    let built = shown.filter { card in !before.contains { $0 === card } }
+    #expect(built.isEmpty)
+}
+
+@MainActor
+@Test("A pool whose window went away builds no spare card in a view outside every window")
+func poolOfReleasedWindowBuildsNoSpareCard() throws {
+    let queue = SpareTimeQueue(now: { 0 })
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+    weak var released: UIWindow?
+    let pool = try autoreleasepool {
+        let window = try makeWindow()
+        released = window
+        return CodeCardPool.pool(for: window)
+    }
+    try #require(released == nil)
+    pool.buildSpareCards(in: surface, queue: queue, showedCard: false)
+    for _ in 0..<3 {
+        queue.startTurn()
+        queue.doWaitingWork()
+    }
+    #expect(codeCards(in: surface).isEmpty)
+    #expect(pool.cards.isEmpty)
+}
+
+@MainActor
+@Test("A view starts loading the copy symbols of its reply's code blocks when it gets the reply")
+func viewLoadsCopySymbolsWithItsReply() {
+    let size: CGFloat = 13.75
+    var style = TextSize.standard.style
+    style.codeHeader?.symbolSize = size
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+    #expect(!CodeBlockView.hasSymbols(pointSize: size))
+    surface.reply = document.layout
+    #expect(CodeBlockView.hasSymbols(pointSize: size))
+}
+
+@MainActor
+private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceView {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    window.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    return surface
+}
+
+@MainActor
+private func codeCards(in surface: MarkdownSurfaceView) -> [CodeBlockView] {
+    surface.subviews.flatMap(\.subviews).compactMap { $0 as? CodeBlockView }
 }
 
 @MainActor

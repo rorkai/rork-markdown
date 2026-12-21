@@ -71,6 +71,9 @@ package final class MarkdownSurfaceView: UIView {
             cancelStripWait()
             removeAllLayers()
             forgetCodeBlocks()
+            if let reply {
+                loadCopySymbols(for: reply)
+            }
             if change.removesPlace {
                 pendingShift = nil
             }
@@ -380,14 +383,12 @@ package final class MarkdownSurfaceView: UIView {
     private let codeContainer = PassthroughView()
 
     /// The cards of the code blocks near the visible area, by the ids of their blocks.
+    ///
+    /// ``CodeCardPool`` gives the rule that decides who owns a card that the view no longer shows.
     private var codeViews: [UInt64: CodeBlockView] = [:]
 
-    /// Hidden cards that the next code blocks near the visible area show, so that a cell that a
-    /// collection view reuses does not build its cards again.
-    private var reusableCodeViews: [CodeBlockView] = []
-
-    /// The largest number of hidden cards that the view keeps.
-    private static let reusableCodeViewLimit = 4
+    /// The hidden card that the view keeps for its next code block, as ``CodeCardPool`` describes.
+    private var spareCodeView: CodeBlockView?
 
     /// Whether the view builds cards at the next frame for the first screen that a job lays out.
     private var preparesCodeViews = false
@@ -522,6 +523,15 @@ package final class MarkdownSurfaceView: UIView {
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
+    /// Removes the cards that the view does not show from its container before the view leaves
+    /// its window, as ``CodeCardPool`` describes.
+    package override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if window != nil, newWindow !== window {
+            removeHiddenCodeViews()
+        }
+    }
+
     /// Finds the enclosing scroll view and asks for a layout pass, which draws the visible tiles.
     ///
     /// The text interaction follows at the next frame if ``allowsTextSelection`` is on.
@@ -530,6 +540,7 @@ package final class MarkdownSurfaceView: UIView {
         if window == nil {
             endStripWait(.other)
             removeStrips()
+            removeHiddenCodeViews()
         }
         observeScrollView()
         setNeedsLayout()
@@ -2510,6 +2521,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func updateCodeBlocks(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
         var needed: Set<UInt64> = []
+        var showedCard = false
         UIView.performWithoutAnimation {
             for placed in reply.codeBlocks(in: area) {
                 needed.insert(placed.id)
@@ -2520,6 +2532,7 @@ package final class MarkdownSurfaceView: UIView {
                     width: placed.frame.width,
                     height: Self.pixelAligned(placed.frame.maxY, in: reply, scale: scale) - top
                 )
+                showedCard = showedCard || codeViews[placed.id] == nil
                 let card = codeViews[placed.id] ?? makeCodeView(for: placed.id)
                 card.showsCopied = copyConfirmations[placed.id] != nil
                 codeOffsets[placed.id] = card.configure(
@@ -2534,16 +2547,97 @@ package final class MarkdownSurfaceView: UIView {
             codeViews[id] = nil
             remove(card)
         }
+        if !needed.isEmpty, let window {
+            CodeCardPool.pool(for: window).buildSpareCards(
+                in: self,
+                queue: spareTimeQueue,
+                showedCard: showedCard
+            )
+        }
     }
 
+    /// Hides a card that the view no longer shows and gives it to its next owner, as
+    /// ``CodeCardPool`` describes.
     private func remove(_ card: CodeBlockView) {
-        removeGestureRecognizer(card.scrollView.panGestureRecognizer)
-        guard reusableCodeViews.count < Self.reusableCodeViewLimit else {
-            card.removeFromSuperview()
+        card.prepareForReuse()
+        if let window, CodeCardPool.pool(for: window).add(card) {
             return
         }
-        card.prepareForReuse()
-        reusableCodeViews.append(card)
+        if spareCodeView == nil {
+            spareCodeView = card
+        } else {
+            card.removeFromSuperview()
+        }
+    }
+
+    /// Removes every card that the view does not show from its container and releases its spare.
+    ///
+    /// The pool that holds one of those cards keeps it without a superview.
+    private func removeHiddenCodeViews() {
+        spareCodeView = nil
+        let shown = Set(codeViews.values.map(ObjectIdentifier.init))
+        for case let card as CodeBlockView in codeContainer.subviews
+        where !shown.contains(ObjectIdentifier(card)) {
+            card.removeFromSuperview()
+        }
+    }
+
+    /// Adds a hidden spare card that its window's ``CodeCardPool`` builds to the view's
+    /// container.
+    func addSpareCodeView(_ card: CodeBlockView) {
+        card.isHidden = true
+        UIView.performWithoutAnimation {
+            codeContainer.addSubview(card)
+        }
+    }
+
+    /// Configures a spare card for the first code block within a screen of the visible area, so
+    /// that UIKit lays out its row with the language and its copy button now, and hides it.
+    ///
+    /// Without such a block, the card stays unconfigured. A card in another view's container
+    /// moves into this view's container first.
+    func prepareSpareCodeView(_ card: CodeBlockView) {
+        var block: PlacedCodeBlock?
+        if let reply {
+            let visible = visibleRect()
+            let reach = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: reply.height)
+            let area = visible.insetBy(dx: 0, dy: -visible.height).intersection(reach)
+            block = reply.codeBlocks(in: area, limit: 1).first
+        }
+        prepareHiddenCodeView(card, for: block)
+    }
+
+    private func makeHiddenCodeView(for block: PlacedCodeBlock) -> CodeBlockView {
+        let card = CodeBlockView()
+        addSpareCodeView(card)
+        prepareHiddenCodeView(card, for: block)
+        return card
+    }
+
+    private func prepareHiddenCodeView(_ card: CodeBlockView, for block: PlacedCodeBlock?) {
+        UIView.performWithoutAnimation {
+            if card.superview !== codeContainer {
+                codeContainer.addSubview(card)
+            }
+            if let block {
+                card.configure(
+                    block,
+                    frame: block.frame,
+                    contentOffset: 0,
+                    traits: traitCollection
+                )
+            }
+            card.layoutIfNeeded()
+            card.prepareForReuse()
+        }
+    }
+
+    /// Starts loading the copy button's symbols off the main actor if the reply's code blocks
+    /// have a row with the language, so that the first card that the view configures finds them.
+    private func loadCopySymbols(for reply: ReplyLayout) {
+        if let header = reply.style.codeHeader {
+            CodeBlockView.loadSymbols(pointSize: header.symbolSize)
+        }
     }
 
     /// Builds hidden cards, one at each frame from the next, for the code blocks within a screen
@@ -2552,14 +2646,12 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// Building a card and loading the copy symbol for the first time take a few milliseconds,
     /// which the frame that shows the first screen has no room for. Each frame that starts while
-    /// the job still runs builds one card, which keeps it short, and the cards wait among the
-    /// reusable ones. The areas reach a screen beyond what the view shows, because the blocks
-    /// still have estimated places. A job that ends before a frame starts leaves the cards that
-    /// are still missing to the frame that installs its results.
+    /// the job still runs builds one card, which keeps it short, and the cards wait in the
+    /// window's ``CodeCardPool``. The areas reach a screen beyond what the view shows, because the
+    /// blocks still have estimated places. A job that ends before a frame starts leaves the cards
+    /// that are still missing to the frame that installs its results.
     private func prepareCodeViews(for reply: ReplyLayout) {
-        if let header = reply.style.codeHeader {
-            CodeBlockView.loadSymbols(pointSize: header.symbolSize)
-        }
+        loadCopySymbols(for: reply)
         guard !preparesCodeViews else {
             return
         }
@@ -2583,12 +2675,16 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Builds one hidden card for the code blocks that ``prepareCodeViews(for:)`` describes,
-    /// unless the reusable cards cover them.
+    /// unless the cards in the window's pool cover them.
     ///
     /// - Returns: Whether those code blocks need another card.
     private func buildReusableCodeView(for reply: ReplyLayout) -> Bool {
-        let limit = Self.reusableCodeViewLimit
-        guard reusableCodeViews.count < limit else {
+        let limit = CodeCardPool.limit
+        guard let window else {
+            return false
+        }
+        let pool = CodeCardPool.pool(for: window)
+        guard pool.cards.count < limit else {
             return false
         }
         var shown = [visibleRect()]
@@ -2609,30 +2705,28 @@ package final class MarkdownSurfaceView: UIView {
             ids.insert($0.id).inserted
         }
         let wanted = min(blocks.count, limit)
-        guard reusableCodeViews.count < wanted else {
+        guard pool.cards.count < wanted else {
             return false
         }
-        let block = blocks[reusableCodeViews.count]
-        UIView.performWithoutAnimation {
-            let card = CodeBlockView()
-            codeContainer.addSubview(card)
-            card.configure(
-                block,
-                frame: block.frame,
-                contentOffset: 0,
-                traits: traitCollection
-            )
-            card.layoutIfNeeded()
-            card.prepareForReuse()
-            reusableCodeViews.append(card)
+        let card = makeHiddenCodeView(for: blocks[pool.cards.count])
+        if !pool.add(card) {
+            card.removeFromSuperview()
         }
-        return reusableCodeViews.count < wanted
+        return pool.cards.count < wanted
     }
 
+    /// Returns a card for a code block, as ``CodeCardPool`` describes.
     private func makeCodeView(for id: UInt64) -> CodeBlockView {
         let card: CodeBlockView
-        if let reusable = reusableCodeViews.popLast() {
-            card = reusable
+        let spare = spareCodeView
+        spareCodeView = nil
+        if let reused = spare
+            ?? window.flatMap({ CodeCardPool.pool(for: $0).takeCard(for: codeContainer) })
+        {
+            card = reused
+            if card.superview !== codeContainer {
+                codeContainer.addSubview(card)
+            }
             card.isHidden = false
             card.updateColors(traits: traitCollection)
         } else {
