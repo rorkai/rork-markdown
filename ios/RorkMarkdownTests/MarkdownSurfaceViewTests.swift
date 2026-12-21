@@ -115,6 +115,27 @@ func codeBlockTakesPooledCardOfViewThatLeft() async throws {
 }
 
 @MainActor
+@Test("A pool whose window went away builds no spare card in a view outside every window")
+func poolOfReleasedWindowBuildsNoSpareCard() throws {
+    let queue = SpareTimeQueue(now: { 0 })
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+    weak var released: UIWindow?
+    let pool = try autoreleasepool {
+        let window = try makeWindow()
+        released = window
+        return CodeCardPool.pool(for: window)
+    }
+    try #require(released == nil)
+    pool.buildSpareCards(in: surface, queue: queue, showedCard: false)
+    for _ in 0..<3 {
+        queue.startTurn()
+        queue.doWaitingWork()
+    }
+    #expect(codeCards(in: surface).isEmpty)
+    #expect(pool.cards.isEmpty)
+}
+
+@MainActor
 @Test("A view starts loading the copy symbols of its reply's code blocks when it gets the reply")
 func viewLoadsCopySymbolsWithItsReply() {
     let size: CGFloat = 13.75

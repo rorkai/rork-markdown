@@ -132,7 +132,9 @@ final class CodeCardPool: SpareTimeWork {
     }
 
     func doNextPiece() {
-        guard let surface = spareBuilder, surface.window === window, let queue = spareQueue else {
+        guard let window, let surface = spareBuilder, surface.window === window,
+            let queue = spareQueue
+        else {
             spareBuilder = nil
             return
         }
