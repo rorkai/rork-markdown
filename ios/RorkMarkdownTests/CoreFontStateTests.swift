@@ -1013,6 +1013,14 @@ func fallbackPicksTheFontsOfTextKit(sample: FallbackSample) throws {
     #expect(core == coreText)
 }
 
+@Test("A glyph without an advance still has a position at the start of its line")
+func glyphWithoutAdvanceHasAPosition() throws {
+    let state = try CoreFontState()
+    let laidOut = try state.glyphPositions(of: "\u{0315}", in: UIFont.systemFont(ofSize: 17))
+    #expect(laidOut.positions == [0])
+    #expect(laidOut.width == 0)
+}
+
 /// Returns the ids of `glyphs` without the blank glyphs of unlisted variation selectors.
 ///
 /// `glyphs` are the glyphs of `run` of `text` in `font`. Shaping gives a variation selector that

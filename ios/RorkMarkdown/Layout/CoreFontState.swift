@@ -899,6 +899,79 @@ package final class CoreFontState: Sendable {
         return try CoreDisplayList(taking: displayList)
     }
 
+    /// Returns how wide the core lays out a text on one line in a font, in points.
+    ///
+    /// The width runs from the left edge of the line's leftmost run to the right edge of its
+    /// rightmost, so it counts kerning and the fonts that fallback picks for characters that the
+    /// font lacks. Empty text is 0 points wide.
+    ///
+    /// - Parameters:
+    ///   - text: The text, without a line break or a tab.
+    ///   - font: The font, which the call adds to the state if ``add(_:)`` has not.
+    /// - Returns: The width in points.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the font or cannot shape the text.
+    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
+    package func width(of text: String, in font: CTFont) throws(Failure) -> CGFloat {
+        try glyphPositions(of: text, in: font).width
+    }
+
+    /// Returns where the core places the glyphs of a text on one line in a font, with the line's
+    /// width as ``width(of:in:)`` measures it.
+    ///
+    /// - Parameters:
+    ///   - text: The text, without a line break or a tab.
+    ///   - font: The font, which the call adds to the state if ``add(_:)`` has not.
+    /// - Returns: For each UTF-16 offset of `text`, the distance in points from the left edge of
+    ///   the line to the origin of the leftmost glyph whose cluster starts there, or `nil` where
+    ///   no glyph's cluster starts, as inside a ligature.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the font or cannot shape the text.
+    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
+    package func glyphPositions(
+        of text: String,
+        in font: CTFont
+    ) throws(Failure) -> (positions: [CGFloat?], width: CGFloat) {
+        var positions = [CGFloat?](repeating: nil, count: text.utf16.count)
+        guard !text.isEmpty else {
+            return (positions, 0)
+        }
+        let run = StyleRun(
+            range: 0..<text.utf8.count,
+            fontInstance: try instance(of: font),
+            textStyle: 0
+        )
+        let displayList = try displayList(
+            for: text,
+            runs: [run],
+            style: ParagraphStyle(width: .infinity)
+        )
+        var left = Float.infinity
+        var right = -Float.infinity
+        var origins: [(offset: Int, x: Float)] = []
+        for group in displayList.lineGroups {
+            for line in group.lines {
+                for index in line.runIndices {
+                    let run = group.run(at: index)
+                    left = min(left, run.x)
+                    right = max(right, run.x + run.advance)
+                    for glyphIndex in run.glyphIndices {
+                        let glyph = group.glyph(at: glyphIndex)
+                        origins.append(
+                            (run.textRange.lowerBound + Int(glyph.cluster), run.x + glyph.x)
+                        )
+                    }
+                }
+            }
+        }
+        guard left <= right else {
+            return (positions, 0)
+        }
+        for (offset, x) in origins where positions.indices.contains(offset) {
+            let x = CGFloat(x - left)
+            positions[offset] = min(positions[offset] ?? x, x)
+        }
+        return (positions, CGFloat(right - left))
+    }
+
     /// A feature type and one of its selectors in Apple's font feature registry, such as
     /// `kNumberSpacingType` and `kMonospacedNumbersSelector`.
     struct FeatureSelector: Hashable, Sendable {
