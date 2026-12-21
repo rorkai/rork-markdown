@@ -275,7 +275,9 @@ package struct LayoutStyle: Sendable {
 
     /// How far in points each level of a list moves its text from the leading edge.
     ///
-    /// An ordered list moves its text further when its widest number needs the room.
+    /// An ordered list moves its text further when the widest number with as many digits as its
+    /// last number needs the room, as ``ListMarkers`` finds it, or when its last number needs
+    /// more.
     package var listIndent: CGFloat
 
     /// The smallest space in points between a list number and the text of its item.
@@ -302,6 +304,9 @@ package struct LayoutStyle: Sendable {
 
     /// The ink bounds of the glyphs that the style's text draws.
     package let glyphInkBounds = GlyphInkBounds()
+
+    /// The widths of the widest markers of ordered lists in the style's fonts.
+    package let listMarkers = ListMarkers()
 
     /// Creates a layout style.
     package init(
