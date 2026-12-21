@@ -86,7 +86,8 @@ package protocol UnitLayout: AnyObject {
 
     /// Returns the offset of the caret position on a line nearest to a horizontal place.
     ///
-    /// The offset's caret lies on the line, also where the line wraps.
+    /// The offset never splits a character. Its caret lies on the line, also where the line
+    /// wraps, apart from the cases that each layout names.
     ///
     /// - Parameters:
     ///   - x: A distance in points from the left of the unit.

@@ -465,7 +465,13 @@ package final class BlockLayout: UnitLayout {
     /// Returns the offset of the caret position on a line nearest to a horizontal place, from
     /// the caret nearest to the middle of the line.
     ///
-    /// The offset's caret lies on the line, as ``offset(_:keptOnLine:startingAt:)`` keeps it.
+    /// The offset never splits a character, and ``offset(_:keptOnLine:startingAt:)`` moves it back
+    /// onto the line where the line wraps. It comes from the hit test of TextKit 2, though, whose
+    /// offsets and carets near the start of a line can lie on an earlier line, as on a line that
+    /// starts with a combining mark or below a line separator that ends the text. On a line that
+    /// starts inside a character and holds nothing after it, the offset can also be that
+    /// character's end, whose caret lies at the start of the next line unless the text ends
+    /// there.
     ///
     /// - Parameters:
     ///   - x: A distance in points from the left of the block.
