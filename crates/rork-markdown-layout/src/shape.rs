@@ -1181,16 +1181,26 @@ fn pairs_across_stops(
     let hides =
         |index: usize| Some(infos[index].glyph_id) == hidden && positions[index].x_advance == 0;
     let passed = |step: &usize| hides(at(*step)) || is_mark(at(*step));
+    let mut checked = None;
+    let mut cluster_stops = |index: usize| {
+        let cluster = infos[index].cluster;
+        match checked {
+            Some((last, stops)) if last == cluster => stops,
+            _ => {
+                let stops = cluster_text(input, buffer, index)
+                    .chars()
+                    .any(|character| stops_kerning(input.font, character, passing));
+                checked = Some((cluster, stops));
+                stops
+            }
+        }
+    };
     let mut pairs = Vec::new();
     let mut step = 0;
     while step < count {
         let index = at(step);
         let stops = (passing.is_none() && is_mark(index))
-            || (hides(index)
-                && !is_mark(index)
-                && cluster_text(input, buffer, index)
-                    .chars()
-                    .any(|character| stops_kerning(input.font, character, passing)));
+            || (hides(index) && !is_mark(index) && cluster_stops(index));
         if !stops {
             step += 1;
             continue;
