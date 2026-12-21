@@ -279,11 +279,17 @@ package final class MarkdownSurfaceView: UIView {
         stripLayers.filter { !$0.value.isHidden }.mapValues(\.frame)
     }
 
-    /// When a layout pass last found the visible area's top or the reply's
-    /// ``ReplyLayout/stripOrigin`` in a new place, that top, that origin, and the speed that the
-    /// pass measured.
+    /// What the layout passes measured of the scroll, or `nil` before the first pass.
+    ///
+    /// `time` is when a pass last found the visible area's top or the reply's
+    /// ``ReplyLayout/stripOrigin`` in a new place, and `top` and `origin` are where that pass
+    /// found them. `moved` is when a pass last found the top in a new place while the origin
+    /// stayed. `velocity` is the speed that the passes measured.
     private var lastScroll:
-        (time: CFTimeInterval, top: CGFloat, origin: CGFloat, velocity: CGFloat)?
+        (
+            time: CFTimeInterval, moved: CFTimeInterval, top: CGFloat, origin: CGFloat,
+            velocity: CGFloat
+        )?
 
     /// The clock in seconds that the view measures the scroll's speed with.
     ///
@@ -1868,7 +1874,8 @@ package final class MarkdownSurfaceView: UIView {
     /// No measurement spans a layout change that moved the strip origin. Such a change moves the
     /// text, and the host may scroll with it or keep its offset, so the distance that the top
     /// moved meanwhile says nothing about the scroll. The pass after the change keeps the last
-    /// speed, and the next measurement starts from it.
+    /// speed, and the next measurement starts from it. The change does not delay the tenth of a
+    /// second after which a top that stays in place gives a speed of 0.
     ///
     /// - Parameters:
     ///   - top: The top of the visible area, in points from the view's top.
@@ -1877,19 +1884,19 @@ package final class MarkdownSurfaceView: UIView {
     ///   reply.
     private func scrollVelocity(atTop top: CGFloat, origin: CGFloat) -> CGFloat {
         let now = currentTime()
-        guard let last = lastScroll, now - last.time <= 0.1 else {
-            lastScroll = (now, top, origin, 0)
+        guard let last = lastScroll, now - last.moved <= 0.1 else {
+            lastScroll = (now, now, top, origin, 0)
             return 0
         }
         guard origin == last.origin else {
-            lastScroll = (now, top, origin, last.velocity)
+            lastScroll = (now, last.moved, top, origin, last.velocity)
             return last.velocity
         }
         guard top != last.top, now > last.time else {
             return last.velocity
         }
         let velocity = (top - last.top) / CGFloat(now - last.time)
-        lastScroll = (now, top, origin, velocity)
+        lastScroll = (now, now, top, origin, velocity)
         return velocity
     }
 
