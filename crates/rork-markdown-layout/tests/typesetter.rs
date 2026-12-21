@@ -1768,11 +1768,11 @@ fn a_line_that_no_break_opportunity_fits_ends_after_a_no_break_space()
 }
 
 #[test]
-fn a_no_break_space_after_a_soft_hyphen_counts_when_its_own_glyphs_fit()
+fn a_word_after_a_soft_hyphen_breaks_where_the_whole_texts_glyphs_fit()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = format!("a\u{A0}{}\u{AD}a\u{A0}a", "a".repeat(18));
     for ((first, replacement), line_width, line) in
-        [((500, 600), 124.0, (0, 2)), ((600, 500), 106.0, (0, 21))]
+        [((500, 600), 124.0, (0, 2)), ((600, 500), 106.0, (0, 22))]
     {
         let fonts = [
             TestFont::new(&[("a\u{A0}", first), ("", replacement), ("\u{2010}", 1000)])
@@ -1846,14 +1846,14 @@ fn a_soft_hyphen_whose_line_fits_by_its_own_glyphs_ends_it_once_checks_run_short
 }
 
 #[test]
-fn the_lines_of_a_long_word_leave_checks_for_the_line_that_reaches_its_soft_hyphen()
+fn the_lines_of_a_long_word_with_a_soft_hyphen_break_where_the_whole_texts_glyphs_fit()
 -> Result<(), Box<dyn std::error::Error>> {
     let a = |count| "a".repeat(count);
     for (text, line_width, lengths) in [
         (
             format!("{}\u{A0}{}\u{AD}a\u{A0}{}", a(316), a(32), a(10)),
             176.0,
-            [vec![35; 10], vec![12]].concat(),
+            [vec![35; 9], vec![36, 11]].concat(),
         ),
         (
             format!("{}\u{A0}{}\u{AD}{}", a(477), a(30), a(12)),
@@ -2030,14 +2030,14 @@ fn a_soft_hyphen_line_that_only_its_own_glyphs_fit_leaves_the_checks_of_later_en
 }
 
 #[test]
-fn a_no_break_space_end_is_checked_when_the_text_after_it_changes_its_shaping()
+fn a_no_break_space_end_keeps_the_shaping_that_the_text_after_it_gives()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "b\u{A0}a\u{A0} b";
     let fonts = [TestFont::new(&[("ab", 500), ("\u{A0} ", 250), ("x", 900)])
         .table(*b"GSUB", contextual(1, 2, 3))
         .instance()?];
     let groups = laid_out(text, &one_run(text), &fonts, &width(13.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 4), (4, 2)]);
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 3), (5, 1)]);
     Ok(())
 }
 
@@ -7159,14 +7159,14 @@ fn a_cluster_whose_hanging_characters_have_no_glyphs_counts_toward_the_width()
 }
 
 #[test]
-fn a_line_is_shaped_again_when_its_context_can_narrow_several_clusters()
+fn a_cut_keeps_a_substitution_that_the_text_after_it_makes()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "abb";
     let fonts = [TestFont::new(&[("a", 500), ("b", 500), ("", 1500)])
         .table(*b"GSUB", contextual(1, 2, 3))
         .instance()?];
     let groups = laid_out(text, &one_run(text), &fonts, &width(12.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 2), (2, 1)]);
+    assert_eq!(line_ranges(&groups), [(0, 1), (1, 2)]);
     Ok(())
 }
 
@@ -7229,7 +7229,7 @@ fn a_line_fits_a_width_that_its_advances_add_up_to_in_points()
 }
 
 #[test]
-fn hanging_whitespace_that_kerns_its_word_ends_the_line_before_it()
+fn the_kerning_of_a_word_against_hanging_whitespace_counts_toward_its_line()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "ab\u{A0}c";
     let fonts = [
@@ -7238,21 +7238,21 @@ fn hanging_whitespace_that_kerns_its_word_ends_the_line_before_it()
             .instance()?,
     ];
     let groups = laid_out(text, &one_run(text), &fonts, &width(10.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 2), (2, 2)]);
+    assert_eq!(line_ranges(&groups), [(0, 1), (1, 2), (3, 1)]);
     let spaced = [
         TestFont::new(&[("a", 500), ("b", 500), ("c", 500), (" ", 500)])
             .table(*b"GPOS", kerning(2, 4, 200))
             .instance()?,
     ];
     let groups = laid_out("ab c", &one_run("ab c"), &spaced, &width(10.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 2), (2, 2)]);
+    assert_eq!(line_ranges(&groups), [(0, 1), (1, 2), (3, 1)]);
     let groups = laid_out("b c", &one_run("b c"), &spaced, &width(5.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 1), (1, 1), (2, 1)]);
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 1)]);
     Ok(())
 }
 
 #[test]
-fn a_cut_too_wide_once_shaped_again_does_not_end_the_search_for_a_line_end()
+fn a_cut_keeps_the_kerning_that_the_text_after_it_gives_a_ligature()
 -> Result<(), Box<dyn std::error::Error>> {
     let text = "abcd";
     let fonts = [
@@ -7262,7 +7262,7 @@ fn a_cut_too_wide_once_shaped_again_does_not_end_the_search_for_a_line_end()
             .instance()?,
     ];
     let groups = laid_out(text, &one_run(text), &fonts, &width(9.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 3), (3, 1)]);
+    assert_eq!(line_ranges(&groups), [(0, 1), (1, 2), (3, 1)]);
     Ok(())
 }
 
@@ -7479,8 +7479,32 @@ fn a_word_breaks_between_clusters_past_a_soft_hyphen_whose_hyphen_does_not_fit()
 }
 
 #[test]
-fn a_line_that_starts_and_ends_at_unsafe_breaks_fits_by_its_own_glyphs()
+fn a_line_that_starts_at_an_unsafe_break_opportunity_keeps_the_kerning_where_it_breaks_a_word()
 -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a ", 500), ("b", 500), ("d", 500)])
+        .table(*b"GPOS", kerning(1, 1, -50))
+        .instance()?];
+    for (text, ranges, widths) in [
+        (
+            format!("b {}", "a".repeat(40)),
+            vec![(0, 2), (2, 16), (18, 16), (34, 8)],
+            vec![5.0, 72.0, 72.0, 36.5],
+        ),
+        (
+            format!("b ad{}", "a".repeat(40)),
+            vec![(0, 2), (2, 15), (17, 16), (33, 11)],
+            vec![5.0, 68.5, 72.0, 50.0],
+        ),
+    ] {
+        let groups = laid_out(&text, &one_run(&text), &fonts, &width(72.0))?;
+        assert_eq!(line_ranges(&groups), ranges);
+        assert_eq!(line_widths(&text, &fonts, &width(72.0))?, widths);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_lines_that_break_a_kerned_word_keep_its_kerning() -> Result<(), Box<dyn std::error::Error>> {
     let text = "a".repeat(64);
     let fonts = [TestFont::new(&[("a", 500)])
         .table(*b"GPOS", kerning(1, 1, -50))
@@ -7488,7 +7512,7 @@ fn a_line_that_starts_and_ends_at_unsafe_breaks_fits_by_its_own_glyphs()
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(72.0))?;
     assert_eq!(
         line_ranges(&groups),
-        [(0, 15), (15, 15), (30, 15), (45, 15), (60, 4)]
+        [(0, 16), (16, 16), (32, 16), (48, 15), (63, 1)]
     );
     Ok(())
 }
@@ -7657,14 +7681,22 @@ fn a_line_that_its_start_window_measures_too_wide_fits_by_its_own_glyphs()
 }
 
 #[test]
-fn an_estimate_with_glyphs_that_cannot_join_does_not_rule_out_a_line_that_fits()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_line_after_a_cut_fits_by_the_whole_texts_glyphs() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 100), ("z", 500), ("", 400)])
         .table(*b"GSUB", backtracking(1, 2, 3))
         .instance()?];
     let text = format!("z{}", "a".repeat(48));
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(40.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 9), (9, 40)]);
+    assert_eq!(
+        line_ranges(&groups),
+        [(0, 9), (9, 10), (19, 10), (29, 10), (39, 10)]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_estimate_with_glyphs_that_cannot_join_does_not_rule_out_a_line_that_fits()
+-> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("中", 100), ("文", 500), ("", 400)])
         .table(*b"GSUB", backtracking(1, 2, 3))
         .instance()?];
@@ -9595,5 +9627,117 @@ fn runs_of_text_that_hangs_past_the_end_of_a_line_say_so() -> Result<(), Box<dyn
         runs("ab\u{2007}\u{2060} c")?,
         [(false, 0, 2), (false, 2, 1), (true, 3, 2), (false, 5, 1)]
     );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_inside_a_ligature_takes_no_glyph_of_the_text_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "ffff";
+    let fonts = [TestFont::new(&[("f", 500), ("", 900)])
+        .table(*b"GSUB", ligature(1, 1, 2))
+        .table(*b"GPOS", kerning(2, 2, -50))
+        .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(5.0))?;
+    assert_eq!(line_glyphs(&groups), [vec![1], vec![1], vec![1], vec![1]]);
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_inside_a_ligature_breaks_a_word_without_the_kerning_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("dddfi{}", "a".repeat(12));
+    let fonts = [
+        TestFont::new(&[("d", 500), ("f", 500), ("i", 500), ("a", 500), ("", 900)])
+            .table(*b"GSUB", ligature(2, 3, 5))
+            .table(*b"GPOS", kerning(4, 4, -50))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(23.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 4), (8, 5), (13, 4)]);
+    assert_eq!(
+        line_widths(&text, &fonts, &width(23.0))?,
+        [20.0, 19.0, 22.5, 18.5]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_at_a_joiner_after_a_space_breaks_a_word_without_the_kerning_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("b \u{200C}{}", "a".repeat(12));
+    let fonts = [
+        TestFont::new(&[("b", 500), (" ", 250), ("\u{200C}", 0), ("a", 500)])
+            .table(*b"GPOS", kerning(4, 4, -50))
+            .instance()?,
+    ];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(22.6))?;
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 5), (7, 5), (12, 3)]);
+    assert_eq!(
+        line_widths(&text, &fonts, &width(22.6))?,
+        [5.0, 18.5, 22.5, 14.0]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_with_a_mark_draws_the_kerning_where_it_breaks_a_word()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("\u{301}{}", "a".repeat(12));
+    let fonts = [TestFont::new(&[("\u{301}", 0), ("a", 500)])
+        .table(*b"GPOS", kerning(2, 2, -50))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(22.6))?;
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 5), (11, 2)]);
+    assert_eq!(line_widths(&text, &fonts, &width(22.6))?, [22.5, 22.5, 9.5]);
+    Ok(())
+}
+
+#[test]
+fn a_line_longer_than_its_start_window_keeps_the_kerning_inside_and_after_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("b {}", "a".repeat(40));
+    let fonts = [TestFont::new(&[("a ", 500), ("b", 500)])
+        .table(*b"GPOS", kerning(1, 1, -50))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(76.6))?;
+    assert_eq!(line_ranges(&groups), [(0, 2), (2, 17), (19, 17), (36, 6)]);
+    assert_eq!(
+        line_widths(&text, &fonts, &width(76.6))?,
+        [5.0, 76.5, 76.5, 27.5]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_line_that_starts_where_it_breaks_a_word_draws_the_kerning_that_measured_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = "aaaabbb a";
+    let fonts = [TestFont::new(&[("a ", 500), ("b", 400)])
+        .table(*b"GPOS", kerning_on_second(1, 1, -100))
+        .instance()?];
+    let groups = laid_out(text, &one_run(text), &fonts, &width(16.0))?;
+    assert_eq!(line_ranges(&groups), [(0, 3), (3, 5), (8, 1)]);
+    assert_eq!(line_widths(text, &fonts, &width(16.0))?, [14.0, 16.0, 5.0]);
+    Ok(())
+}
+
+#[test]
+fn a_line_that_ends_after_a_zero_width_space_or_an_undrawn_soft_hyphen_keeps_the_kerning_across_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), (" ", 250), ("\u{2010}", 500)])
+        .table(*b"GPOS", kerning(1, 1, -50))
+        .instance()?];
+    for text in ["aaaa\u{200B}aaaa", "aaaa\u{AD}aaaa"] {
+        let groups = laid_out(text, &one_run(text), &fonts, &width(18.2))?;
+        assert_eq!(line_ranges(&groups), [(0, 5), (5, 3), (8, 1)], "{text:?}");
+        assert_eq!(
+            line_widths(text, &fonts, &width(18.2))?,
+            [18.0, 13.5, 5.0],
+            "{text:?}"
+        );
+    }
+    let text = "aaaa\u{200B}aaaa";
+    assert_eq!(line_widths(text, &fonts, &width(20.0))?, [18.0, 18.5]);
     Ok(())
 }

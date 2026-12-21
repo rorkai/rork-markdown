@@ -615,7 +615,11 @@ func reportedSettingKeepsItsValue() {
 struct LineBoxSample: CustomTestStringConvertible, Sendable {
     let name: String
     let font: @Sendable () -> UIFont
-    var text = "Hamburgefonstiv quick brown foxes jump over the lazy dogs"
+    /// The text, whose words each fit the line at every size of the samples.
+    ///
+    /// TextKit 2 hyphenates a word wider than its line and the core does not, as issue #199
+    /// records.
+    var text = "Quick brown foxes jump over the lazy dogs"
 
     var testDescription: String { name }
 
