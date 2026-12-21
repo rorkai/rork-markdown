@@ -1233,42 +1233,6 @@ struct StripTests {
         #expect(strips.tileCount == 1)
     }
 
-    @Test("Strips draw a glyph whose ink reaches far past its line inside its unit as tiles do")
-    func inkFarPastItsLineDrawsLikeTiles() async throws {
-        let text = ".  \n\u{23A8}"
-        try await loadStripRenderer()
-        var style = TextSize.standard.style
-        style.body.font = try #require(UIFont(name: "STIXTwoMath-Regular", size: 150))
-        let tiles = try await HostedSurface(
-            text: text,
-            drawsTextWithMetal: false,
-            style: style,
-            scale: 3,
-            preparesGlyphRuns: true
-        )
-        let strips = try await HostedSurface(
-            text: text,
-            drawsTextWithMetal: true,
-            style: style,
-            scale: 3,
-            preparesGlyphRuns: true
-        )
-        let unit = try #require(strips.document.layout.allUnits().last)
-        let line = unit.layout.lines.count - 1
-        let lineTop = unit.layout.top(ofLines: line..<line + 1)
-        #expect(unit.layout.lineIndices(drawingIn: -CGFloat.infinity..<lineTop - 48).contains(line))
-        #expect(!strips.surface.stripFrames.isEmpty)
-        #expect(strips.tileCount == 0)
-        let expected = tiles.renderedPixels()
-        let width = Int(tiles.surface.bounds.width * 3)
-        let rows = Int((unit.top + lineTop - 160) * 3)..<Int((unit.top + lineTop - 100) * 3)
-        let inkFarAbove = rows.contains { row in
-            (0..<width).contains { expected[(row * width + $0) * 4 + 3] >= 24 }
-        }
-        #expect(inkFarAbove, "The glyph's ink more than 100 points above its line does not draw.")
-        #expect(differentPixels(strips.renderedPixels(), expected) == 0)
-    }
-
     @Test("Asking for the strips of every height of a reply asks for each of its strips once")
     func preparingStripsOfEveryHeightAsksForEachStrip() async throws {
         try await loadStripRenderer()

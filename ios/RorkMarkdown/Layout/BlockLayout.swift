@@ -140,26 +140,16 @@ package final class BlockLayout: UnitLayout {
     /// read of ``horizontalInkExtent``.
     package var largestGlyphInk: LargestGlyphInk? { measuredInk?.largestGlyphs }
 
-    /// The horizontal extent and the largest glyphs of the ink of all lines.
-    private struct Ink {
-        var extent: ClosedRange<CGFloat>?
-        var largestGlyphs: LargestGlyphInk
-    }
+    private var measuredInk: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk)?
 
-    private var measuredInk: Ink?
-
-    private var ink: Ink {
+    private var ink: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
         if let measuredInk {
             return measuredInk
         }
-        let ink = measureInk().ink
+        let ink = measureInk()
         measuredInk = ink
         return ink
     }
-
-    /// The heights that each line draws over, its box joined with the ink of its glyphs and
-    /// backgrounds, once ``prepareGlyphRuns()`` has measured that ink.
-    private var lineDrawingHeights: LineDrawingHeights?
 
     private let style: LayoutStyle
     private let contentStorage = NSTextContentStorage()
@@ -302,33 +292,16 @@ package final class BlockLayout: UnitLayout {
         }
         isDrawableFromRuns = true
         preparedLines = drawings
-        let (ink, lineInk) = measureInk()
-        measuredInk = ink
-        let heights = LineDrawingHeights(
-            tops: lines.indices.map { index in
-                min(top(ofLines: index..<index + 1), lineInk[index]?.lowerBound ?? .infinity)
-            },
-            bottoms: lines.indices.map { index in
-                max(bottom(ofLines: index..<index + 1), lineInk[index]?.upperBound ?? -.infinity)
-            }
-        )
-        lineDrawingHeights = heights
+        measuredInk = measureInk()
         retainedBytes +=
             18 * glyphCount + 320 * runCount + MemoryLayout<TextRectangle>.stride * rectangleCount
-            + heights.byteCount
     }
 
-    /// Measures the ink of all lines.
-    ///
-    /// - Returns: The ink, and the heights that the glyphs and backgrounds of each line cover
-    ///   when the block has prepared its runs, with `nil` for a line without either. Without
-    ///   prepared runs, each line has `nil`.
-    private func measureInk() -> (ink: Ink, lineInk: [ClosedRange<CGFloat>?]) {
+    private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
-        var lineInk = [ClosedRange<CGFloat>?](repeating: nil, count: lines.count)
         if let preparedLines {
-            for (index, drawing) in zip(lines.indices, preparedLines) {
-                lineInk[index] = Self.add(drawing, to: &ink)
+            for drawing in preparedLines {
+                Self.add(drawing, to: &ink)
             }
         } else {
             let hasStruckOrUnderlinedText = hasStruckText || hasUnderlinedText
@@ -350,30 +323,18 @@ package final class BlockLayout: UnitLayout {
         for box in taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
         }
-        return (Ink(extent: ink.drawnExtent, largestGlyphs: ink.largestGlyphs), lineInk)
+        return (ink.drawnExtent, ink.largestGlyphs)
     }
 
     /// Adds the glyphs, backgrounds and decorations of a line to an extent of ink.
-    ///
-    /// - Returns: The heights that the line's glyphs and backgrounds cover, or `nil` if none of
-    ///   them has bounds.
-    @discardableResult
-    private static func add(
-        _ drawing: LineDrawing,
-        to ink: inout HorizontalInk
-    ) -> ClosedRange<CGFloat>? {
-        var heights = ink.add(drawing.runs)
+    private static func add(_ drawing: LineDrawing, to ink: inout HorizontalInk) {
+        ink.add(drawing.runs)
         for background in drawing.backgrounds {
             ink.add(background.frame.minX...background.frame.maxX)
-            let frame = background.frame
-            heights =
-                heights.map { min($0.lowerBound, frame.minY)...max($0.upperBound, frame.maxY) }
-                ?? frame.minY...frame.maxY
         }
         if let decorations = drawing.decorations?.horizontalExtent {
             ink.add(decorations)
         }
-        return heights
     }
 
     /// Where the paragraph that holds a line starts.
@@ -477,18 +438,12 @@ package final class BlockLayout: UnitLayout {
 
     /// Returns the run of lines from the first to the last that draws into a band of heights.
     ///
-    /// A line draws over its box from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line
-    /// alone. After ``prepareGlyphRuns()``, it also draws over the ink of its glyphs and
-    /// backgrounds, which can reach past its box in a font whose glyphs are taller than its
-    /// lines. The boxes grow with the index, so a block without prepared runs finds the lines by
-    /// their boxes alone.
+    /// A line draws over its box, from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line
+    /// alone. The boxes follow each other down the block, so two binary searches find the lines.
     ///
     /// - Parameter heights: Distances in points from the top of the block.
     /// - Returns: The run of line indices, which is empty when no line draws into the band.
     package func lineIndices(drawingIn heights: Range<CGFloat>) -> Range<Int> {
-        if let lineDrawingHeights {
-            return lineDrawingHeights.lines(drawingIn: heights)
-        }
         let first = lines.indices.partitioningIndex {
             bottom(ofLines: $0..<$0 + 1) > heights.lowerBound
         }

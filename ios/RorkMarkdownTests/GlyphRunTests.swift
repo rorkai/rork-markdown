@@ -801,18 +801,19 @@ func measuredInkHoldsDrawnInk() async throws {
 func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
     let style = TextSize.standard.style
     let fonts = try CoreFontState()
-    var layouts: [(name: String, layout: any UnitLayout, includesInk: Bool)] = []
-    for sample in try LayoutSamples.all() + drawingSamples {
+    let separators = [
+        "A line that ends at a separator\u{2028}",
+        "\u{2028}",
+        "Two\u{2028}\u{2028}separators",
+        "Lines\u{2028}\u{2028}\u{2028}",
+    ].map {
+        LayoutSample(name: $0.debugDescription, document: TestDocument([.paragraph([.text($0)])]))
+    }
+    var layouts: [(name: String, layout: any UnitLayout)] = []
+    for sample in try LayoutSamples.all() + drawingSamples + separators {
         let source = SourceSpan(sample.document.source)
         for (index, block) in sample.document.blocks.enumerated() {
             let name = "\(sample.name) block \(index)"
-            let unprepared = BlockLayout(
-                block: block,
-                source: source,
-                style: style,
-                width: LayoutSample.width
-            )
-            _ = unprepared.horizontalInkExtent
             let prepared = BlockLayout(
                 block: block,
                 source: source,
@@ -820,8 +821,18 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
                 width: LayoutSample.width
             )
             prepared.prepareGlyphRuns()
-            layouts.append((name, unprepared, false))
-            layouts.append(("\(name) with prepared runs", prepared, prepared.isDrawableFromRuns))
+            layouts.append(
+                (
+                    name,
+                    BlockLayout(
+                        block: block,
+                        source: source,
+                        style: style,
+                        width: LayoutSample.width
+                    )
+                )
+            )
+            layouts.append(("\(name) with prepared runs", prepared))
             if let core = try CoreBlockLayout(
                 block: block,
                 source: source,
@@ -829,13 +840,15 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
                 width: LayoutSample.width,
                 fonts: fonts
             ) {
-                layouts.append(("\(name) in the core", core, false))
+                layouts.append(("\(name) in the core", core))
             }
         }
     }
     var bands = 0
-    for (name, layout, includesInk) in layouts {
-        let heights = drawingHeights(of: layout, includingInk: includesInk)
+    for (name, layout) in layouts {
+        let heights = layout.lines.indices.map {
+            (top: layout.top(ofLines: $0..<$0 + 1), bottom: layout.bottom(ofLines: $0..<$0 + 1))
+        }
         for height: CGFloat in [16, 224] {
             for start in stride(from: -height - 16, through: layout.height + 16, by: 16) {
                 let band = start..<start + height
@@ -855,36 +868,26 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
     #expect(bands > 9_000)
 }
 
-/// Returns the heights that each line of a layout draws over, from the top to the bottom that
-/// the layout gives for the line alone and, if `includingInk` is true, over the ink of the line's
-/// glyphs and backgrounds.
-@MainActor
-private func drawingHeights(
-    of layout: any UnitLayout,
-    includingInk: Bool
-) -> [(top: CGFloat, bottom: CGFloat)] {
-    layout.lines.indices.map { index in
-        let lines = index..<index + 1
-        var top = layout.top(ofLines: lines)
-        var bottom = layout.bottom(ofLines: lines)
-        guard includingInk else {
-            return (top, bottom)
-        }
-        for run in layout.glyphRuns(lines: lines) {
-            for (glyph, position) in zip(run.glyphs, run.positions) {
-                let ink = GlyphRasterizer.inkBounds(of: glyph, in: run.font as CTFont)
-                if !ink.isNull {
-                    top = min(top, position.y - ink.maxY)
-                    bottom = max(bottom, position.y - ink.minY)
-                }
+@Test(
+    "Line heights that reach above earlier lines and below later ones find the lines that draw into a band as a walk over every line finds them"
+)
+func lineDrawingHeightsMatchAWalkWhenInkCrossesLines() {
+    let tops: [CGFloat] = [0, 10, -50, 30, 40, 60, 55, 200, 90]
+    let bottoms: [CGFloat] = [10, 20, 30, 300, 50, 70, 65, 210, 100]
+    let heights = LineDrawingHeights(tops: tops, bottoms: bottoms)
+    for start in stride(from: CGFloat(-80), through: 320, by: 4) {
+        for height: CGFloat in [1, 8, 40] {
+            let band = start..<start + height
+            let drawing = tops.indices.filter {
+                bottoms[$0] > band.lowerBound && tops[$0] < band.upperBound
+            }
+            let found = heights.lines(drawingIn: band)
+            if let first = drawing.first, let last = drawing.last {
+                #expect(found == first..<last + 1, "\(band)")
+            } else {
+                #expect(found.isEmpty, "\(band)")
             }
         }
-        for rectangle in layout.rectangles(lines: lines, scale: 3)
-        where rectangle.kind == .background {
-            top = min(top, rectangle.frame.minY)
-            bottom = max(bottom, rectangle.frame.maxY)
-        }
-        return (top, bottom)
     }
 }
 

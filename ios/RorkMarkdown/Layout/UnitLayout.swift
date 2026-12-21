@@ -73,8 +73,7 @@ package protocol UnitLayout: AnyObject {
 
     /// Returns the run of lines from the first to the last that draws into a band of heights.
     ///
-    /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone, and over
-    /// the ink of its glyphs where the layout has measured that ink past those heights.
+    /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone.
     ///
     /// - Parameter heights: Distances in points from the top of the unit.
     /// - Returns: The run of line indices, which is empty when no line draws into the band.
