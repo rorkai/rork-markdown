@@ -15,6 +15,8 @@ import UIKit
         ("\u{1F44B}", "\u{1F3FD}"),
         ("1", "\u{FE0F}\u{20E3}"),
         ("\u{645}\u{6CC}", "\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{6CC}\u{645}"),
+        ("\u{1B13}\u{1B44}", "\u{1B31}"),
+        ("\u{11107}\u{11133}", "\u{11107}\u{1112C}"),
     ]
 )
 func styleRunsKeepClustersWhole(styled: String, rest: String) {
@@ -31,12 +33,7 @@ func styleRunsKeepClustersWhole(styled: String, rest: String) {
             style: TextSize.standard.style,
             width: LayoutSample.width
         )
-        var boundaries: Set<Int> = []
-        var offset = 0
-        for character in text.string.string {
-            boundaries.insert(offset)
-            offset += character.utf16.count
-        }
+        let boundaries = GraphemeClusterBoundaries(of: text.string.string)
         var splits: [Int] = []
         text.string.enumerateAttributes(in: NSRange(location: 0, length: text.string.length)) {
             _,

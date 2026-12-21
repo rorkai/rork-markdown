@@ -949,6 +949,26 @@ func codeSpanInsideACoreClusterDrawsItsBackground() async throws {
 }
 
 @MainActor
+@Test(
+    "A code span that ends inside a cluster that Swift or NSString splits lays out with the core",
+    arguments: [
+        "`\u{1B13}\u{1B44}`\u{1B31} words.",
+        "`\u{11107}\u{11133}`\u{11107}\u{1112C} words.",
+    ]
+)
+func codeSpanInsideASplitClusterLaysOutWithTheCore(text: String) async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let unit = try #require(document.layout.allUnits().first)
+    #expect(unit.layout is CoreBlockLayout)
+}
+
+@MainActor
 @Test("A list item whose ink reaches into view stays laid out while the items below it wait")
 func listItemWithInkInViewStaysLaidOut() async throws {
     let jobs = HeldJobs()

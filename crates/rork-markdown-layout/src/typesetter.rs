@@ -317,6 +317,7 @@
 //! 26.5 and 27.2 simulators the same day. Push-out was observed on macOS 27.0.1 and on the iOS 26.5
 //! and 27.2 simulators on 2026-12-17, and it moved the same words on all three.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -561,7 +562,7 @@ pub enum Error {
     /// The text is 4 GiB or longer, so a 32-bit byte offset cannot reach all of it.
     TextTooLong,
     /// The style runs do not cover the text in order without gaps, a run is empty or does not end
-    /// on a grapheme cluster boundary, or a run names a font that the fonts do not hold.
+    /// on a character boundary, or a run names a font that the fonts do not hold.
     InvalidRuns,
     /// The width is negative or not a number, an indent or the location of a tab stop is not
     /// finite, or the default tab interval, the minimum line height or the line spacing is
@@ -593,8 +594,8 @@ impl fmt::Display for Error {
         formatter.write_str(match self {
             Self::TextTooLong => "the text is 4 GiB or longer",
             Self::InvalidRuns => {
-                "the style runs do not cover the text on grapheme cluster boundaries, or name a \
-                 missing font"
+                "the style runs do not cover the text on character boundaries, or name a missing \
+                 font"
             }
             Self::InvalidStyle => {
                 "the width is negative or not a number, an indent or tab stop is not finite, or \
@@ -728,7 +729,12 @@ impl Typesetter {
     /// Lays out a paragraph and replaces what `line_groups` held with its display list.
     ///
     /// `runs` gives each byte of `text` its font instance and text style, and each run's font is
-    /// an index into `fonts`. `formulas` gives the inline formulas in the order of the text, which
+    /// an index into `fonts`. A run that ends inside a grapheme cluster ends at the cluster's end
+    /// instead, so the cluster takes the font and the style of its first character, and a run that
+    /// this leaves without text drops out. A host can find clusters by another rule, as Swift's
+    /// `Character` ends one inside the Balinese conjunct U+1B13 U+1B44 U+1B31, which the layout
+    /// keeps whole (iOS 27.2 simulator, 2026-12-20).
+    /// `formulas` gives the inline formulas in the order of the text, which
     /// [`InlineFormula`] describes. `style` sets the width and how the lines stack. Lines stack
     /// from y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
     /// Empty text has no lines. When the last character of `text` ends a line, such as a line
@@ -756,7 +762,7 @@ impl Typesetter {
     /// # Errors
     ///
     /// Returns [`Error::TextTooLong`] when `text` is 4 GiB or longer, [`Error::InvalidRuns`] when
-    /// `runs` leave a gap, split a grapheme cluster or name a missing font, and
+    /// `runs` leave a gap, end inside a character or name a missing font, and
     /// [`Error::InvalidStyle`] when a value in `style` cannot be laid out. Returns
     /// [`Error::InvalidPointSize`] when a point size is negative or not finite, or a position or an
     /// advance in the layout is not finite, [`Error::InvalidMatrix`] when shaping does not support
@@ -958,16 +964,7 @@ impl Typesetter {
         self.analyzer
             .analyze(text, None, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;
-        let mut start = 0;
-        runs.retain_mut(|run| {
-            let mut end = run.range.end.max(start);
-            while end < length && !self.analysis.is_grapheme_boundary(end) {
-                end += 1;
-            }
-            run.range = start..end;
-            start = end;
-            !run.range.is_empty()
-        });
+        end_runs_with_clusters(runs, &self.analysis, length);
         Ok(())
     }
 
@@ -1074,12 +1071,7 @@ impl Typesetter {
         self.analyzer
             .analyze(analyzed, style.direction, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;
-        if given
-            .iter()
-            .any(|run| !self.analysis.is_grapheme_boundary(run.range.end))
-        {
-            return Err(Error::InvalidRuns);
-        }
+        let given = &*runs_ending_with_clusters(given, &self.analysis, length);
         self.set_tabs_and_indents(text, style);
         self.hold_formulas_in_analysis(text);
         self.find_no_break_space_ends(text);
@@ -8106,6 +8098,41 @@ fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
     } else {
         Err(Error::InvalidStyle)
     }
+}
+
+/// Returns `runs`, or a copy of them that [`end_runs_with_clusters`] aligned when one of them ends
+/// inside a grapheme cluster of `analysis`.
+fn runs_ending_with_clusters<'a>(
+    runs: &'a [StyleRun],
+    analysis: &Analysis,
+    length: u32,
+) -> Cow<'a, [StyleRun]> {
+    if runs
+        .iter()
+        .all(|run| analysis.is_grapheme_boundary(run.range.end))
+    {
+        Cow::Borrowed(runs)
+    } else {
+        let mut aligned = runs.to_vec();
+        end_runs_with_clusters(&mut aligned, analysis, length);
+        Cow::Owned(aligned)
+    }
+}
+
+/// Moves the end of each of `runs` that lies inside a grapheme cluster of `analysis` to the end of
+/// that cluster, so that the cluster takes the font and the style of its first character, and drops
+/// the runs left without text. `runs` cover the `length` bytes of the analyzed text in order.
+fn end_runs_with_clusters(runs: &mut Vec<StyleRun>, analysis: &Analysis, length: u32) {
+    let mut start = 0;
+    runs.retain_mut(|run| {
+        let mut end = run.range.end.max(start);
+        while end < length && !analysis.is_grapheme_boundary(end) {
+            end += 1;
+        }
+        run.range = start..end;
+        start = end;
+        !run.range.is_empty()
+    });
 }
 
 fn check_runs(text: &str, runs: &[StyleRun], fonts: usize) -> Result<(), Error> {
