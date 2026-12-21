@@ -1094,19 +1094,18 @@ package final class ReplyLayout {
     /// Whether the core lays out the reply's paragraphs, headings, quotes and list items instead
     /// of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds any of the following:
-    ///
-    /// - Struck or underlined text, or a task.
-    /// - A formula, a table or an image.
-    /// - A code block or HTML.
+    /// A unit stays with TextKit 2 when it holds a formula, a table, an image, a code block or
+    /// HTML.
     ///
     /// The units of a heading with a background stay with TextKit 2 too, which keeps their ink
     /// inside the background. A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
     /// does for text of a script that breaks into words by a dictionary, such as Thai. It stays
-    /// when the color, the background or a link of its text changes inside a glyph, as
-    /// ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, and when the core would draw a
-    /// missing glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes.
+    /// when the color, the background, a strikethrough, an underline or a link of its text
+    /// changes inside a glyph, as ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, when
+    /// the core would draw a missing glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes,
+    /// and when it strikes through a font without an x-height, as
+    /// ``CoreBlockLayout/strikesThroughFontWithoutXHeight`` describes.
     package let laysOutTextWithCore: Bool
 
     /// Starts each layout job on the main actor some time after the reply asks for it.
@@ -3514,7 +3513,7 @@ package final class ReplyLayout {
     /// The kinds of the records that a unit which the core lays out can hold.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .codeSpan, .link,
+        .strikethrough, .codeSpan, .link,
     ]
 
     /// Lays out a unit with the core, or returns `nil` when TextKit 2 lays it out, as
@@ -3524,11 +3523,7 @@ package final class ReplyLayout {
         width: CGFloat,
         style: LayoutStyle
     ) -> CoreBlockLayout? {
-        let isCoreText = unit.block.records.allSatisfy { record in
-            coreRecordKinds.contains(record.kind)
-                && !(record.kind == .item && record.flags & 1 != 0)
-                && !(record.kind == .link && style.link.isUnderlined)
-        }
+        let isCoreText = unit.block.records.allSatisfy { coreRecordKinds.contains($0.kind) }
         guard isCoreText, let fonts = CoreFontState.shared,
             let layout = try? CoreBlockLayout(
                 block: unit.block,
@@ -3538,7 +3533,7 @@ package final class ReplyLayout {
                 fonts: fonts,
                 children: unit.children
             ),
-            !layout.hasUndrawnDecorations, !layout.changesStyleInsideGlyphs,
+            !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
             !layout.drawsMissingGlyph
         else {
             return nil

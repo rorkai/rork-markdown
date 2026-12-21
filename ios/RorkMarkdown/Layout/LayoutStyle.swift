@@ -70,6 +70,56 @@ package struct TaskBoxStyle: Sendable {
         self.fillColor = fillColor
         self.checkColor = checkColor
     }
+
+    /// Returns where a box goes on the tab that holds it in a line.
+    ///
+    /// The box centers on half the x-height of the tab's font above the baseline, with its top
+    /// on a whole point. It starts where the tab starts, or ends where the tab ends in a
+    /// paragraph that runs right to left.
+    ///
+    /// - Parameters:
+    ///   - tab: The frame of the tab, in the block's coordinates.
+    ///   - baseline: The line's baseline, in the block's coordinates.
+    ///   - font: The tab's font, or `nil` to center the box half its side above the baseline.
+    ///   - isRightToLeft: Whether the tab's paragraph runs right to left.
+    /// - Returns: The box's frame, in the block's coordinates.
+    package func frame(
+        onTab tab: CGRect,
+        baseline: CGFloat,
+        font: UIFont?,
+        isRightToLeft: Bool
+    ) -> CGRect {
+        let center = baseline - (font?.xHeight ?? side) / 2
+        let x = isRightToLeft ? tab.maxX - side : tab.minX
+        return CGRect(x: x, y: (center - side / 2).rounded(), width: side, height: side)
+    }
+
+    /// Returns the rectangles that draw a box, which are its box and, if its task is done, its
+    /// check mark.
+    ///
+    /// - Parameters:
+    ///   - frame: The box's frame.
+    ///   - isChecked: Whether the box's task is done.
+    /// - Returns: The box, then the check mark of a done task.
+    package func rectangles(in frame: CGRect, isChecked: Bool) -> [TextRectangle] {
+        guard isChecked else {
+            return [
+                TextRectangle(
+                    kind: .uncheckedTaskBox(cornerRadius: cornerRadius),
+                    frame: frame,
+                    color: borderColor
+                )
+            ]
+        }
+        return [
+            TextRectangle(
+                kind: .checkedTaskBox(cornerRadius: cornerRadius),
+                frame: frame,
+                color: fillColor
+            ),
+            TextRectangle(kind: .checkMark, frame: frame, color: checkColor),
+        ]
+    }
 }
 
 /// The space in points that a block keeps between its edges and its text.
