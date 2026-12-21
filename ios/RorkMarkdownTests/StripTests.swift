@@ -1053,6 +1053,25 @@ struct StripTests {
         #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds)
     }
 
+    @Test("A reply cleared and filled again before the next layout pass reports no earlier height")
+    func clearedAndRefilledReplyReportsNoEarlierHeight() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(
+            text: "A first paragraph.\n\nA second paragraph.",
+            drawsTextWithMetal: true,
+            waitsForStrips: false
+        )
+        let layout = hosted.document.layout
+        let shown = layout.shownHeight
+        try #require(shown > 0)
+        try #require(hosted.surface.stripFrames.isEmpty)
+        hosted.document.update(text: "", isComplete: true)
+        try #require(layout.shownHeight == 0)
+        hosted.document.update(text: "Another reply.", isComplete: true)
+
+        #expect(layout.shownHeight != shown)
+    }
+
     @Test("A wait for strips ends at its limit, and tiles draw the text until the strips are ready")
     func stripWaitEndsAtItsLimit() async throws {
         try await loadStripRenderer()

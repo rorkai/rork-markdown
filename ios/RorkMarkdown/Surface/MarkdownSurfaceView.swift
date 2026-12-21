@@ -198,8 +198,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view reported the height or the scroll of the reply's latest layout outside a
     /// layout pass, so that the next pass shows that layout.
     ///
-    /// That happens when a wait for strips ends, and when ``onAnchorShift`` receives the distance
-    /// of a change that needs no wait, because the host scrolls by that distance at once. Until
+    /// That happens when a wait for strips ends, and when a change that needs no wait gives the
+    /// reply a height that the shown layout does not have, or a distance that ``onAnchorShift``
+    /// receives, because the host takes that height or scrolls by that distance at once. Until
     /// that pass, a change of the reply or of the colors starts no wait. The height and the
     /// scroll that the view reported then stay, and the reader sees an earlier layout no longer
     /// than ``stripWaitLimit`` after the change that started a wait.
@@ -1290,16 +1291,17 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         hasChangeToShow = false
+        let shift = anchorShiftDuringWait
+        anchorShiftDuringWait = 0
+        let scrolls = shift != 0 && onAnchorShift != nil
+        if !isUpdatingLayers, scrolls || reply?.height != presentation?.height {
+            showsLatestLayoutInNextPass = true
+        }
         invalidateIntrinsicContentSize()
         if selection != nil {
             updateSelectionDisplay()
         }
-        let shift = anchorShiftDuringWait
-        anchorShiftDuringWait = 0
-        if shift != 0, let onAnchorShift {
-            if !isUpdatingLayers {
-                showsLatestLayoutInNextPass = true
-            }
+        if scrolls, let onAnchorShift {
             onAnchorShift(shift)
         }
     }
