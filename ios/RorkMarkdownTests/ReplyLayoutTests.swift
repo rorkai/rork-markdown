@@ -1248,6 +1248,64 @@ func paragraphsAtAnEarlierWidthKeepTheirSpacing() throws {
     #expect(abs(c.top - b.top - spacing) < 0.5)
 }
 
+/// Returns a reply of 400 paragraphs that a view drew and shows in the middle, after every job
+/// for it ended, and the area that the view shows.
+@MainActor
+private func drawnLongReply(jobs: HeldJobs) async -> (ReplyLayout, Range<CGFloat>) {
+    let words = String(repeating: "Words that wrap across several lines. ", count: 6)
+    let document = TestDocument((0..<400).map { .paragraph([.text("\($0) " + words)]) })
+    jobs.isHolding = false
+    let reply = unlaidOut(document, jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    let middle = (reply.height / 2).rounded()
+    let visible = middle..<(middle + 600)
+    ensureLayoutAsAView(reply, in: visible)
+    jobs.isHolding = true
+    return (reply, visible)
+}
+
+/// Returns after the reply reports its next change.
+@MainActor
+private func nextChange(of reply: ReplyLayout) async {
+    await withCheckedContinuation { continuation in
+        reply.onChange = { [weak reply] _ in
+            reply?.onChange = nil
+            continuation.resume()
+        }
+    }
+}
+
+@MainActor
+@Test("A new width lays out the blocks around the visible area before the rest of the reply")
+func newWidthLaysOutTheVisibleBlocksFirst() async {
+    let jobs = HeldJobs()
+    let (reply, visible) = await drawnLongReply(jobs: jobs)
+    reply.setWidth(300)
+    jobs.startNext()
+    await nextChange(of: reply)
+
+    #expect(reply.hasCurrentLayout(in: visible))
+    #expect(!reply.hasCurrentLayout(in: 0..<600))
+}
+
+@MainActor
+@Test("Blocks that a scroll shows while a new width lays out go into the next job")
+func blocksThatAScrollShowsGoIntoTheNextJob() async throws {
+    let jobs = HeldJobs()
+    let (reply, _) = await drawnLongReply(jobs: jobs)
+    reply.setWidth(300)
+    jobs.startNext()
+    await nextChange(of: reply)
+    let top: Range<CGFloat> = 0..<600
+    try #require(!reply.hasCurrentLayout(in: top))
+    ensureLayoutAsAView(reply, in: top)
+    jobs.startNext()
+    await nextChange(of: reply)
+
+    #expect(reply.hasCurrentLayout(in: top))
+}
+
 @MainActor
 @Test("Text in view stays laid out when a block above it changes its padding with the style")
 func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
