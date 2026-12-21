@@ -277,8 +277,9 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// When a layout pass last found the visible area's top in a new place, that place in points
-    /// from ``ReplyLayout/stripOrigin``, and the speed that the pass measured.
-    private var lastScroll: (time: CFTimeInterval, top: CGFloat, velocity: CGFloat)?
+    /// from ``ReplyLayout/stripOrigin``, the reply's ``ReplyLayout/resets`` then, and the speed
+    /// that the pass measured.
+    private var lastScroll: (time: CFTimeInterval, top: CGFloat, resets: UInt64, velocity: CGFloat)?
 
     /// The clock in seconds that the view measures the scroll's speed with.
     ///
@@ -1537,6 +1538,8 @@ package final class MarkdownSurfaceView: UIView {
                     )
                 )
             }
+        } else if reply.needsLayout(in: max(0, visible.minY)..<max(0, visible.maxY)) {
+            drawn = CGRect(x: area.minX, y: visible.minY, width: area.width, height: 0)
         } else {
             let top =
                 reply.needsLayout(in: area.minY..<max(area.minY, visible.minY))
@@ -1634,7 +1637,10 @@ package final class MarkdownSurfaceView: UIView {
             indices = Self.stripIndices(from: clip.lowerBound, to: clip.upperBound, of: reply)
         } else {
             stripClipHeights = nil
-            let velocity = scrollVelocity(atTop: visible.minY - reply.stripOrigin)
+            let velocity = scrollVelocity(
+                atTop: visible.minY - reply.stripOrigin,
+                resets: reply.resets
+            )
             let lead = StripCache.lead(atVelocity: velocity)
             let trailing = StripCache.trailingDistance
             indices = Self.stripIndices(
@@ -1859,22 +1865,25 @@ package final class MarkdownSurfaceView: UIView {
     /// lay a view out more than once between two moves. The speed is 0 once the top has stayed in
     /// place for a tenth of a second.
     ///
-    /// - Parameter top: The top of the visible area, in points from ``ReplyLayout/stripOrigin``.
-    ///   A layout change that moves the text and the scroll position together moves the origin
-    ///   with them, so it leaves this distance and the speed unchanged.
+    /// - Parameters:
+    ///   - top: The top of the visible area, in points from ``ReplyLayout/stripOrigin``. A layout
+    ///     change that moves the text and the scroll position together moves the origin with
+    ///     them, so it leaves this distance and the speed unchanged.
+    ///   - resets: The reply's ``ReplyLayout/resets``. A reset puts the origin back at the top
+    ///     of the reply, so the speed starts again from 0 after one.
     /// - Returns: The speed, which is positive while the visible area moves toward the end of the
     ///   reply.
-    private func scrollVelocity(atTop top: CGFloat) -> CGFloat {
+    private func scrollVelocity(atTop top: CGFloat, resets: UInt64) -> CGFloat {
         let now = currentTime()
-        guard let last = lastScroll, now - last.time <= 0.1 else {
-            lastScroll = (now, top, 0)
+        guard let last = lastScroll, last.resets == resets, now - last.time <= 0.1 else {
+            lastScroll = (now, top, resets, 0)
             return 0
         }
         guard top != last.top, now > last.time else {
             return last.velocity
         }
         let velocity = (top - last.top) / CGFloat(now - last.time)
-        lastScroll = (now, top, velocity)
+        lastScroll = (now, top, resets, velocity)
         return velocity
     }
 
