@@ -812,7 +812,7 @@ package final class ReplyLayout {
 
         mutating func replacePlan(with plan: LayoutUnits) {
             self.plan = plan
-            estimatedHeights.discard(from: 0)
+            estimatedHeights = EstimatedUnitHeights()
         }
 
         /// Sums the estimated heights of the units that have no sum yet. ``unitTop(_:)`` reads

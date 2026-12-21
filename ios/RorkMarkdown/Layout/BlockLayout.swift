@@ -1774,7 +1774,7 @@ extension RandomAccessCollection where Index == Int {
         var low = startIndex
         var high = endIndex
         while low < high {
-            let middle = (low + high) / 2
+            let middle = low + (high - low) / 2
             if belongsInSecondPartition(self[middle]) {
                 high = middle
             } else {
