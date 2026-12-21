@@ -47,6 +47,14 @@ enum CoreBenchmark {
     /// How many times each document streams and parses, as in `make benchmark-core`.
     private static let runs = 5
 
+    /// How much longer than TextKit 2 the core may take to lay out a whole reply at the median,
+    /// as a fraction of TextKit 2's median.
+    ///
+    /// Where the core lays out at most one unit of a document, both engines do nearly the same
+    /// work. On an iPhone 17 Pro (2026-12-21), their medians in those documents differed by up
+    /// to 2.8% in four launches. The margin keeps that noise out of the layout budget.
+    private static let layoutMargin = 0.05
+
     /// An append budget of `docs/Engineering.md`, in microseconds.
     private struct AppendBudget {
         var documents: [String]
@@ -518,11 +526,8 @@ enum CoreBenchmark {
     /// engines. The two times thus differ only in the engine that lays out the text.
     ///
     /// - Returns: The documents with units that the core laid out whose whole layout took the
-    ///   core longer at the median than TextKit 2 took in its slowest run, which the layout
-    ///   budget of `docs/TextEngineMeasurements.md` rules out. The margin up to that run is the
-    ///   spread of TextKit 2's own runs. On an iPhone 17 Pro (2026-12-21), in documents where the
-    ///   core lays out one unit, the medians of the two engines differed by up to 2.7%, and the
-    ///   medians of one engine differed by up to 8.4% from one launch to the next.
+    ///   core longer at the median than TextKit 2 by more than ``layoutMargin``, which the
+    ///   layout budget of `docs/TextEngineMeasurements.md` rules out.
     private static func measureLayout(_ output: Output) async -> [String] {
         let drewTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault
         MarkdownSurfaceView.drawsTextWithMetalByDefault = true
@@ -569,15 +574,12 @@ enum CoreBenchmark {
                     )
                 )
             }
-            let textKitTimes = times[0].map(\.whole)
-            let textKit = median(textKitTimes) / 1e6
-            let slowestTextKit = Double(textKitTimes.max() ?? 0) / 1e6
+            let textKit = median(times[0].map(\.whole)) / 1e6
             let core = median(times[1].map(\.whole)) / 1e6
-            if times[1][0].coreUnits > 0, core > slowestTextKit {
+            if times[1][0].coreUnits > 0, core > textKit * (1 + layoutMargin) {
                 over.append(
                     "\(name): the core laid out the whole reply in \(core) ms at the median, "
-                        + "TextKit 2 in \(textKit) ms at the median and \(slowestTextKit) ms "
-                        + "at most."
+                        + "and TextKit 2 in \(textKit) ms."
                 )
             }
         }
