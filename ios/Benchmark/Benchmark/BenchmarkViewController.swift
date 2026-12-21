@@ -1765,6 +1765,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The frames that showed nothing in some of the card's code that the screen shows.
         var uncoveredFrames = 0
 
+        /// The frames that showed some of the card's code twice, at two offsets.
+        var doubledFrames = 0
+
         /// The frames in which tiles drew the card's code rather than strips or its own layer.
         var framesNotDrawnByRenderer = 0
 
@@ -1789,9 +1792,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private final class Sideways {
         private enum Phase {
             case resting(since: CFTimeInterval?)
-            case touched(at: CFTimeInterval)
+            case touched(at: CFTimeInterval, pulls: Bool)
             case dragging(since: CFTimeInterval)
             case decelerating(speed: CGFloat)
+            case pulling(since: CFTimeInterval, distance: CGFloat)
+            case bouncing(since: CFTimeInterval, from: CGFloat)
         }
 
         private let surface: MarkdownSurfaceView
@@ -1799,6 +1804,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         private var drags = CardDrags()
         private var phase = Phase.resting(since: nil)
         private var direction: CGFloat = 1
+        private var hasPulled = false
         private var lastTime: CFTimeInterval?
         private var isCounting = false
         private let imagesAtStart: Int
@@ -1824,14 +1830,16 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 guard time - since >= Scenario.cardRestTime else {
                     return
                 }
+                let pulls = scroll.contentOffset.x <= 1 && !hasPulled
+                hasPulled = pulls
                 if direction > 0, scroll.contentOffset.x >= largest - 1 {
                     direction = -1
                 } else if direction < 0, scroll.contentOffset.x <= 1 {
                     direction = 1
                 }
                 card.touchDown()
-                phase = .touched(at: time)
-            case .touched(let at):
+                phase = .touched(at: time, pulls: pulls)
+            case .touched(let at, let pulls):
                 guard time - at >= Scenario.cardTouchLead else {
                     return
                 }
@@ -1840,7 +1848,25 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     drags.footprintAtStartMegabytes = Footprint()?.megabytes ?? 0
                 }
                 drags.drags += 1
-                phase = .dragging(since: time)
+                phase = pulls ? .pulling(since: time, distance: 0) : .dragging(since: time)
+            case .pulling(let since, let distance):
+                let distance = distance + Scenario.cardDragSpeed * CGFloat(elapsed)
+                let width = scroll.bounds.width
+                let pulled = (1 - 1 / (distance * 0.55 / width + 1)) * width
+                place(at: -pulled)
+                phase =
+                    time - since >= Scenario.cardDragTime
+                    ? .bouncing(since: time, from: scroll.contentOffset.x)
+                    : .pulling(since: since, distance: distance)
+            case .bouncing(let since, let from):
+                let progress = CGFloat((time - since) / Scenario.cardBounceTime)
+                let offset = from * (1 + progress) * exp(-progress)
+                guard abs(offset) < 0.5 else {
+                    place(at: offset)
+                    return
+                }
+                place(at: 0)
+                lift(at: time)
             case .dragging(let since):
                 move(by: direction * Scenario.cardDragSpeed * CGFloat(elapsed), largest: largest)
                 if time - since >= Scenario.cardDragTime {
@@ -1856,14 +1882,18 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     phase = .decelerating(speed: next)
                     return
                 }
-                drags.mostSurfacesInADrag = max(
-                    drags.mostSurfacesInADrag,
-                    card.codeTextLayer?.surfaceCount ?? 0
-                )
-                card.touchUp()
+                lift(at: time)
                 direction = -direction
-                phase = .resting(since: time)
             }
+        }
+
+        private func lift(at time: CFTimeInterval) {
+            drags.mostSurfacesInADrag = max(
+                drags.mostSurfacesInADrag,
+                card.codeTextLayer?.surfaceCount ?? 0
+            )
+            card.touchUp()
+            phase = .resting(since: time)
         }
 
         /// Stops counting and returns what the drags showed.
@@ -1879,10 +1909,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
 
         private func move(by distance: CGFloat, largest: CGFloat) {
-            let scroll = card.scrollView
+            place(at: min(max(0, card.scrollView.contentOffset.x + distance), largest))
+        }
+
+        private func place(at offset: CGFloat) {
             let scale = max(1, card.traitCollection.displayScale)
-            let offset = min(max(0, scroll.contentOffset.x + distance), largest)
-            scroll.contentOffset.x = (offset * scale).rounded() / scale
+            card.scrollView.contentOffset.x = (offset * scale).rounded() / scale
         }
 
         /// Counts how the view shows the card's code in the commit that just ended, once the first
@@ -1894,6 +1926,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             drags.frames += 1
             drags.behindFrames += state.isBehind ? 1 : 0
             drags.uncoveredFrames += state.isUncovered ? 1 : 0
+            drags.doubledFrames += state.isDoubled ? 1 : 0
             drags.framesNotDrawnByRenderer += state.isDrawnByRenderer ? 0 : 1
             drags.peakFootprintMegabytes = max(
                 drags.peakFootprintMegabytes,

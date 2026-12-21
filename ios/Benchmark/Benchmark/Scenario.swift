@@ -137,7 +137,11 @@ struct Scenario {
         /// lands before a pan begins. It moves at ``Scenario/cardDragSpeed`` for
         /// ``Scenario/cardDragTime``, slows down at a scroll view's normal deceleration rate until
         /// it is slower than 20 points per second, and lifts. The next drag starts
-        /// ``Scenario/cardRestTime`` later. `-card-lines` sets the number of lines in each card.
+        /// ``Scenario/cardRestTime`` later. Whenever the code rests at its start, the next drag
+        /// first pulls it right past its start for ``Scenario/cardDragTime``, as far as the
+        /// rubber band of a scroll view lets a finger at ``Scenario/cardDragSpeed`` pull it, and
+        /// lets it spring back with ``Scenario/cardBounceTime``. `-card-lines` sets the number of
+        /// lines in each card.
         case cardSideways = "card-sideways"
 
         /// Scrolls down and back up through the conversation of `card-sideways` at 2,400 points
@@ -257,6 +261,10 @@ struct Scenario {
 
     /// The time between the end of one drag of `card-sideways` and the touch of the next.
     static let cardRestTime: TimeInterval = 0.4
+
+    /// The time constant of the critically damped spring that brings the code of `card-sideways`
+    /// back to its start after a pull past it, which settles in about 0.6 seconds.
+    static let cardBounceTime: TimeInterval = 0.08
 
     /// The time between two changes of the reply's text in `relayout-markers`.
     static let editInterval: TimeInterval = 0.5

@@ -435,9 +435,14 @@ package final class MarkdownSurfaceView: UIView {
     /// A block keeps its offset while its card leaves the visible area and comes back.
     private(set) var codeOffsets: [UInt64: CGFloat] = [:]
 
-    /// The cards that tiles draw while strips draw the rest, because a unit of their code within
-    /// the reach of a strip that the view shows is not one that strips draw.
+    /// The cards that tiles draw while strips draw the rest, because strips cannot draw the card
+    /// or a unit of its code within the reach of a strip that the view shows, or because its code
+    /// scrolls as ``codeCardsScrollingInTiles`` holds.
     private var codeCardsKeepingTiles: Set<UInt64> = []
+
+    /// The cards whose code scrolls sideways without a ``CodeTextLayer`` that can show it, which
+    /// tiles draw until the scroll ends, so that the code moves with the scroll.
+    private var codeCardsScrollingInTiles: Set<UInt64> = []
 
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     private var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
@@ -1351,6 +1356,10 @@ package final class MarkdownSurfaceView: UIView {
         /// Whether some of the code that the reader sees shows nothing.
         package var isUncovered: Bool
 
+        /// Whether some of the code shows twice, at the strips' offset and at the offset of the
+        /// card's ``CodeTextLayer``.
+        package var isDoubled: Bool
+
         /// Whether strips or the card's ``CodeTextLayer`` draw the code, rather than tiles.
         package var isDrawnByRenderer: Bool
     }
@@ -1364,31 +1373,74 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A card whose ``CodeTextLayer`` shows is behind when the layer shows its image at an offset
     /// half a pixel or more from its scroll view's, and uncovered where the image does not reach.
-    /// Otherwise the card's code is behind where a visible strip draws it at another offset, and
-    /// uncovered where a visible strip leaves it out. Tiles move with the card's scroll view, so
-    /// a card that tiles draw is neither.
+    /// Its code shows twice where a visible strip draws the code at another offset beside the
+    /// image, or anywhere under an image without the card's background. Otherwise the card's code
+    /// is behind where a visible strip draws it at another offset, and uncovered where a visible
+    /// strip leaves it out. Tiles move with the card's scroll view, so a card that tiles draw is
+    /// neither.
     package func codeCardState(of card: CodeBlockView) -> CodeCardState? {
         guard let id = codeViews.first(where: { $0.value === card })?.key else {
             return nil
         }
         let offset = card.scrollView.contentOffset.x
+        let scale = max(1, traitCollection.displayScale)
+        let shown = shownCodeOffsets(of: id, in: card.frame.intersection(visibleRect()))
         if let layer = card.codeTextLayer, !layer.isHidden {
-            let scale = max(1, traitCollection.displayScale)
+            let isOpaque =
+                reply?.codeBlocks(in: card.frame).first { $0.id == id }.map(hasOpaqueBackground)
+                ?? true
             return CodeCardState(
                 isBehind: layer.shownOffset.map { abs($0 - offset) >= 0.5 / scale } ?? true,
                 isUncovered: !layer.isCovering,
+                isDoubled: shown.contains {
+                    $0.map {
+                        abs($0 - offset) >= 0.5 / scale
+                            && (!isOpaque
+                                || Self.showsCodeTwice(
+                                    card,
+                                    layer: layer,
+                                    stripOffset: $0,
+                                    scale: scale
+                                ))
+                    } ?? false
+                },
                 isDrawnByRenderer: true
             )
         }
         guard drawsWithStrips, !card.drawsCard else {
-            return CodeCardState(isBehind: false, isUncovered: false, isDrawnByRenderer: false)
+            return CodeCardState(
+                isBehind: false,
+                isUncovered: false,
+                isDoubled: false,
+                isDrawnByRenderer: false
+            )
         }
-        let shown = shownCodeOffsets(of: id, in: card.frame.intersection(visibleRect()))
         return CodeCardState(
             isBehind: shown.contains { $0 != nil && $0 != offset },
             isUncovered: shown.contains(nil),
+            isDoubled: false,
             isDrawnByRenderer: true
         )
+    }
+
+    /// Returns whether strips that draw a card's code at an offset show some of it where the
+    /// image of the card's layer does not reach.
+    private static func showsCodeTwice(
+        _ card: CodeBlockView,
+        layer: CodeTextLayer,
+        stripOffset: CGFloat,
+        scale: CGFloat
+    ) -> Bool {
+        guard let image = layer.image else {
+            return false
+        }
+        let width = card.bounds.width
+        let full = max(width, card.scrollView.contentSize.width)
+        let low = max(0, -stripOffset)
+        let high = min(width, full - stripOffset)
+        let tolerance = 0.5 / scale
+        return low < high
+            && (image.frame.minX > low + tolerance || image.frame.maxX < high - tolerance)
     }
 
     /// Reports what a change of the layout moved once the view shows the change.
@@ -1771,6 +1823,7 @@ package final class MarkdownSurfaceView: UIView {
             height: CGFloat(indices.count) * StripCache.stripHeight + 2 * Self.stripReach
         )
         codeCardsKeepingTiles = Self.codeCardsKeepingTiles(in: reach, of: reply, scale: scale)
+            .union(codeCardsScrollingInTiles)
         var plans: [(index: Int, plan: StripPlan)] = []
         let cards = cardDrawing
         for index in Self.visibleFirst(indices, visible: visibleIndices) {
@@ -3351,12 +3404,14 @@ package final class MarkdownSurfaceView: UIView {
     /// The strips draw a card when they draw the view's text and every unit of its code. A card
     /// that the strips draw gets a layer while the reader touches, drags or flicks its code, if
     /// the code is wider than the card, the strip renderer can draw the layer's images, as
-    /// ``CodeTextLayer/draws(_:)`` decides, and the card's border is opaque. A touch counts only until the enclosing scroll view
-    /// drags or decelerates, because the reader then scrolls the view and not the code. A layer
-    /// whose card no longer meets these conditions ends its scroll there. A layer whose scroll
-    /// is ending goes once the visible strips draw the code where the scroll rests. A layer whose
-    /// image failed stays with its last image until its scroll ends, so that the strips draw the
-    /// code at each offset meanwhile. A layer shows once its first image is ready. If the card's background is translucent, its layer shows
+    /// ``CodeTextLayer/draws(_:)`` decides, and the card's border is opaque. A touch counts only
+    /// until the enclosing scroll view drags or decelerates, because the reader then scrolls the
+    /// view and not the code. A wide card whose code scrolls without meeting these conditions, or
+    /// whose layer failed to draw an image, joins ``codeCardsScrollingInTiles`` until its scroll
+    /// ends. A layer whose card no longer meets these conditions ends its scroll there, and a
+    /// failed layer keeps its last image until tiles draw the card. A layer whose scroll is
+    /// ending goes once the visible strips draw the code where the scroll rests. A layer shows
+    /// once its first image is ready. If the card's background is translucent, its layer shows
     /// only while the visible strips leave the card's code out, so that the code never shows
     /// twice.
     private func updateCodeCards(
@@ -3367,14 +3422,9 @@ package final class MarkdownSurfaceView: UIView {
         scale: CGFloat
     ) {
         let viewScrolls = scrollView.map { $0.isDragging || $0.isDecelerating } ?? false
+        codeCardsScrollingInTiles.formIntersection(codeViews.keys)
         for block in reply.codeBlocks(in: area) {
             guard let card = codeViews[block.id] else {
-                continue
-            }
-            let drawsCode = stripsDraw && !codeCardsKeepingTiles.contains(block.id)
-            card.drawsCard = !drawsCode
-            guard drawsCode else {
-                card.codeTextLayer = nil
                 continue
             }
             let scroll = card.scrollView
@@ -3382,6 +3432,15 @@ package final class MarkdownSurfaceView: UIView {
             let scrolls =
                 scroll.isDragging || scroll.isDecelerating
                 || card.isTouched && !viewScrolls
+            if !scrolls, codeCardsScrollingInTiles.remove(block.id) != nil {
+                setNeedsLayout()
+            }
+            let drawsCode = stripsDraw && !codeCardsKeepingTiles.contains(block.id)
+            card.drawsCard = !drawsCode
+            guard drawsCode else {
+                card.codeTextLayer = nil
+                continue
+            }
             guard card.codeTextLayer != nil || scrolls && isWide else {
                 continue
             }
@@ -3392,6 +3451,10 @@ package final class MarkdownSurfaceView: UIView {
                 scale: scale
             )
             let isUsable = isWide && CodeTextLayer.draws(placement) && hasOpaqueBorder(block)
+            if scrolls, isWide, !isUsable || card.codeTextLayer?.hasFailed == true {
+                codeCardsScrollingInTiles.insert(block.id)
+                setNeedsLayout()
+            }
             if let layer = card.codeTextLayer, !layer.isEnding, !scrolls || !isUsable {
                 endCodeScroll(of: card)
                 setNeedsLayout()
@@ -3666,6 +3729,7 @@ package final class MarkdownSurfaceView: UIView {
             confirmation.cancel()
         }
         copyConfirmations = [:]
+        codeCardsScrollingInTiles = []
         for card in codeViews.values {
             card.codeTextLayer = nil
             card.scrollToStart()

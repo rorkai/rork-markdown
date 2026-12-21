@@ -192,7 +192,8 @@ package final class CodeBlockView: UIView, UIScrollViewDelegate {
     ///   - block: The code block, whose style the card takes.
     ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
     ///   - contentOffset: The horizontal content offset to show, which the view keeps inside the
-    ///     code's width.
+    ///     code's width. While the reader touches, drags or flicks the code, the view keeps the
+    ///     offset that the scroll gives it, past an end of the code too.
     ///   - traits: The traits that the card's colors resolve with.
     /// - Returns: The horizontal content offset that the view shows.
     @discardableResult
@@ -234,7 +235,7 @@ package final class CodeBlockView: UIView, UIScrollViewDelegate {
         }
         let largest = max(0, contentSize.width - scrollFrame.width)
         let offset = min(max(0, contentOffset), largest)
-        if !scrollView.isTracking, !scrollView.isDecelerating,
+        if !isTouched, !scrollView.isTracking, !scrollView.isDecelerating,
             abs(scrollView.contentOffset.x - offset) > 0.01
         {
             scrollView.contentOffset = CGPoint(x: offset, y: 0)

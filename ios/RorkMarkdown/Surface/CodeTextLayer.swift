@@ -7,10 +7,12 @@ package import UIKit
 /// code, so nothing draws again at each offset. The layer shows an image of the code that reaches
 /// ``lead`` past each side of the part of the card that the reader sees and ``verticalLead``
 /// above and below it, and it moves the image with the code in the same transaction as the
-/// scroll view. When the reader's view of the code comes within half the lead of the image's
-/// side, the strip renderer draws the next image, with three quarters of the lead on the side
-/// that the code scrolls toward. The layer draws its images into two surfaces, which it reuses
-/// while it lasts.
+/// scroll view. The image reaches the lead past an end of the code too, so that it still covers
+/// the card when the reader pulls the code past that end and the scroll view bounces it back.
+/// When the reader's view of the code comes within half the lead and the last step of the scroll
+/// of the image's side, the strip renderer draws the next image, which reaches one and a half
+/// leads past the side that the code scrolls toward and half a lead past the other. The layer
+/// draws its images into two surfaces, which it reuses while it lasts.
 ///
 /// The layer shows its image only where the card's content is whole and its border covers
 /// nothing, through the ``CodeCardMask/Channel/inside`` channel of the card's mask, which it
@@ -33,7 +35,8 @@ package final class CodeTextLayer: CALayer {
     /// An image of an area therefore stays correct while the card moves with its code, as when a
     /// block above it grows.
     struct Area: Equatable {
-        /// The code's columns, in points from the left edge of the code and its padding.
+        /// The code's columns, in points from the left edge of the code and its padding, reaching
+        /// at most ``CodeTextLayer/lead`` past either end of the code.
         var columns: Range<CGFloat>
 
         /// The card's rows, in points from its top, on whole pixels.
@@ -93,8 +96,8 @@ package final class CodeTextLayer: CALayer {
         }
     }
 
-    /// Whether the strip renderer failed to draw an image, so that the layer ends with its last
-    /// image, and the strips draw the code at each offset until the scroll ends.
+    /// Whether the strip renderer failed to draw an image, so that the layer ends and shows its
+    /// last image until the surface draws the code without it.
     package private(set) var hasFailed = false
 
     /// Whether the code moved away from ``restingOffset`` since the layer's scroll began.
@@ -253,17 +256,19 @@ package final class CodeTextLayer: CALayer {
     ///   reader sees fits a texture.
     static func draws(_ placement: Placement) -> Bool {
         let scale = placement.scale
-        let width = min(
-            pixelAligned(
-                max(placement.contentWidth, placement.cardFrame.width),
-                scale: scale,
-                rule: .up
-            ),
-            placement.cardFrame.width + 2 * lead
-        )
         let height = pixelAligned(neededHeight(of: placement), scale: scale, rule: .up)
-        return (width * scale).rounded(.up) <= StripRenderer.maximumPixelWidth
+        return CGFloat(bandPixels(of: placement)) <= StripRenderer.maximumPixelWidth
             && (height * scale).rounded(.up) <= StripRenderer.maximumPixelWidth
+    }
+
+    /// Returns the width of an image in pixels, which is the card's and the lead past each side.
+    private static func bandPixels(of placement: Placement) -> Int {
+        let scale = placement.scale
+        return Int((placement.cardFrame.width * scale).rounded()) + 2 * leadPixels(scale: scale)
+    }
+
+    private static func leadPixels(scale: CGFloat) -> Int {
+        Int((lead * scale).rounded(.up))
     }
 
     private static func neededHeight(of placement: Placement) -> CGFloat {
@@ -330,33 +335,30 @@ package final class CodeTextLayer: CALayer {
     /// of the code stays more than half the lead and the last step of the scroll from its sides.
     private func wantedArea() -> Area? {
         let scale = placement.scale
-        let width = placement.cardFrame.width
-        let full = max(placement.contentWidth, width)
-        let lead = Self.lead
-        let bandWidth = min(
-            Self.pixelAligned(full, scale: scale, rule: .up),
-            width + 2 * lead
-        )
+        let pixels = { (value: CGFloat) in Int((value * scale).rounded()) }
+        let width = pixels(placement.cardFrame.width)
+        let full = max(Int((placement.contentWidth * scale).rounded(.up)), width)
+        let lead = Self.leadPixels(scale: scale)
+        let bandWidth = Self.bandPixels(of: placement)
         let base = renderingArea ?? shown?.area
-        var columns = base?.columns
-        let margin = lead / 2 + step
+        let view = offset * scale
+        let margin = (Self.lead / 2 + step) * scale
+        var columns = base.map { pixels($0.columns.lowerBound)..<pixels($0.columns.upperBound) }
         if let current = columns {
-            let isNearLeft = current.lowerBound > 0 && offset - margin < current.lowerBound
+            let isNearLeft =
+                current.lowerBound > -lead && view - margin < CGFloat(current.lowerBound)
             let isNearRight =
-                current.upperBound < full && offset + width + margin > current.upperBound
-            if isNearLeft || isNearRight || current.upperBound - current.lowerBound != bandWidth {
+                current.upperBound < full + lead
+                && view + CGFloat(width) + margin > CGFloat(current.upperBound)
+            if isNearLeft || isNearRight || current.count != bandWidth {
                 columns = nil
             }
         }
         if columns == nil {
-            let behind = direction == 0 ? lead : lead / 2
-            let ahead = direction == 0 ? lead : lead * 1.5
+            let behind = direction == 0 ? Self.lead : Self.lead / 2
+            let ahead = direction == 0 ? Self.lead : Self.lead * 1.5
             let start = direction >= 0 ? offset - behind : offset - ahead
-            let low = Self.pixelAligned(
-                min(max(0, start), max(0, full - bandWidth)),
-                scale: scale,
-                rule: .down
-            )
+            let low = min(max(-lead, Int((start * scale).rounded(.down))), full + lead - bandWidth)
             columns = low..<low + bandWidth
         }
         let code = placement.codeRows
@@ -364,7 +366,6 @@ package final class CodeTextLayer: CALayer {
         guard let columns, imageHeight > 0, visible.lowerBound < visible.upperBound else {
             return nil
         }
-        let pixels = { (value: CGFloat) in Int((value * scale).rounded()) }
         let codeTop = pixels(code.lowerBound)
         let codeBottom = pixels(code.upperBound)
         let visibleTop = pixels(visible.lowerBound)
@@ -387,7 +388,7 @@ package final class CodeTextLayer: CALayer {
         }
         return rows.map {
             Area(
-                columns: columns,
+                columns: CGFloat(columns.lowerBound) / scale..<CGFloat(columns.upperBound) / scale,
                 rows: CGFloat($0.lowerBound) / scale..<CGFloat($0.upperBound) / scale
             )
         }
@@ -401,7 +402,9 @@ package final class CodeTextLayer: CALayer {
         if let shown, shown.area == area, shown.units == units {
             return
         }
-        if let rejected, rejected.area == area, rejected.units == units {
+        if let rejected, rejected.area == area, rejected.units == units, let shown,
+            covers(shown.area), !covers(area)
+        {
             return
         }
         let free = targets.first { $0 !== shown?.target && !$0.isInUse }

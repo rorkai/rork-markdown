@@ -77,6 +77,57 @@ extension StripTests {
         try await expectCardMatchesTiles(hosted, text: wideCode, offset: 1_200)
     }
 
+    @Test("A pull past the start of a card's code at rest shows the code once in each frame")
+    func pullPastTheStartShowsTheCodeOnce() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
+        let card = try #require(codeCard(of: hosted.surface))
+        card.touchDown()
+        await settle(hosted)
+        let layer = try #require(card.codeTextLayer)
+        #expect(layer.isReady)
+        for offset in [-8, -16, -32, -64] as [CGFloat] {
+            card.scrollView.contentOffset = CGPoint(x: offset, y: 0)
+            hosted.surface.layoutIfNeeded()
+            let state = try #require(hosted.surface.codeCardState(of: card))
+            #expect(!state.isDoubled)
+            #expect(!state.isBehind)
+            #expect(!state.isUncovered)
+        }
+        card.scrollView.contentOffset = .zero
+        card.touchUp()
+        await settle(hosted)
+        #expect(card.codeTextLayer == nil)
+        try await expectCardMatchesTiles(hosted, text: wideCode, offset: 0)
+    }
+
+    @Test(
+        "A card whose code scrolls without a code layer leaves the code to its tiles until the scroll ends"
+    )
+    func codeScrollingWithoutALayerKeepsTiles() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.codeBlockBackground?.borderColor = UIColor.black.withAlphaComponent(0.25)
+        let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true, style: style)
+        let card = try #require(codeCard(of: hosted.surface))
+        #expect(hosted.surface.codeCardState(of: card)?.isDrawnByRenderer == true)
+        card.touchDown()
+        await settle(hosted)
+        #expect(card.codeTextLayer == nil)
+        for step in 1...12 {
+            card.scrollView.contentOffset = CGPoint(x: CGFloat(step) * 8, y: 0)
+            hosted.surface.layoutIfNeeded()
+            let state = try #require(hosted.surface.codeCardState(of: card))
+            #expect(!state.isDrawnByRenderer)
+            #expect(!state.isBehind)
+            #expect(!state.isUncovered)
+        }
+        card.touchUp()
+        await settle(hosted)
+        #expect(hosted.surface.codeCardState(of: card)?.isDrawnByRenderer == true)
+        try await expectCardMatchesTiles(hosted, text: wideCode, offset: 96, style: style)
+    }
+
     @Test("The image of a card's code layer has the pixels of the strips at the same offset")
     func codeLayerImageMatchesTheStrips() async throws {
         try await loadStripRenderer()
