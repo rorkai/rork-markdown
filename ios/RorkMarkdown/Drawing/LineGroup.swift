@@ -244,7 +244,7 @@ package struct LineGroup: Sendable {
     private static let formulaPieceLength = 64
 
     /// The line group's bytes.
-    package let bytes: [UInt8]
+    package let bytes: LineGroupBytes
 
     /// The minor version of the format that the line group was written with.
     ///
@@ -292,12 +292,21 @@ package struct LineGroup: Sendable {
     private let strokesStart: Int
     private let formulaPiecesStart: Int
 
-    /// Reads a line group after checking every rule of the format.
+    /// Reads a copy of a line group's bytes after checking every rule of the format.
     ///
     /// - Parameter bytes: The line group's bytes.
     /// - Throws: The first check that the bytes fail, in the order that `docs/DisplayList.md`
     ///   gives.
     package init(bytes: [UInt8]) throws(LineGroupError) {
+        try self.init(bytes: LineGroupBytes(bytes))
+    }
+
+    /// Reads a line group after checking every rule of the format.
+    ///
+    /// - Parameter bytes: The line group's bytes.
+    /// - Throws: The first check that the bytes fail, in the order that `docs/DisplayList.md`
+    ///   gives.
+    package init(bytes: LineGroupBytes) throws(LineGroupError) {
         guard bytes.count >= Self.headerLength else {
             throw .short
         }
@@ -761,15 +770,15 @@ package struct LineGroup: Sendable {
         Self.float(in: bytes, at: offset)
     }
 
-    private static func uint16(in bytes: [UInt8], at offset: Int) -> UInt16 {
+    private static func uint16(in bytes: LineGroupBytes, at offset: Int) -> UInt16 {
         UInt16(bytes[offset]) | UInt16(bytes[offset + 1]) << 8
     }
 
-    private static func uint32(in bytes: [UInt8], at offset: Int) -> UInt32 {
+    private static func uint32(in bytes: LineGroupBytes, at offset: Int) -> UInt32 {
         (0..<4).reduce(0) { $0 | UInt32(bytes[offset + $1]) << (8 * $1) }
     }
 
-    private static func float(in bytes: [UInt8], at offset: Int) -> Float {
+    private static func float(in bytes: LineGroupBytes, at offset: Int) -> Float {
         Float(bitPattern: uint32(in: bytes, at: offset))
     }
 }
