@@ -2,22 +2,33 @@ import UIKit
 
 /// The hidden code block cards that the surface views of one window share.
 ///
-/// When a code block leaves a surface's visible area, its card goes to the pool of the surface's
-/// window and stays hidden in that surface's container. A surface that needs a card takes one
-/// from the pool and moves it into its own container. While a transcript scrolled on the iOS 27.2
-/// simulator on 2026-12-21, moving a card and showing it took about 0.2 ms, and building one and
-/// adding it to the window took 0.8 to 1.4 ms.
+/// Every card has one owner, and a card that loses its owner leaves its superview and goes away
+/// at once. The owner is one of these.
 ///
-/// The pool holds its cards strongly, so a card outlives the surface where it waits. Before a
-/// surface leaves the window, it calls ``removeCards(from:)`` for its container. Every card in the
-/// pool therefore sits hidden in a view of the pool's window or has no superview.
+/// - The surface that shows the card in its container.
+/// - The surface that keeps the card hidden in its container as its one spare.
+/// - The pool of a window, which holds at most ``limit`` hidden cards, counting the one that it
+///   builds. Each of them sits in the container of a surface in that window or has no superview.
+///
+/// A surface that stops showing a card gives it to its window's pool. If the pool is full or the
+/// surface has no window, the surface keeps the card as its spare, and if it has one already, it
+/// releases the card. A surface that needs a card takes its spare, then a card of the pool in its
+/// own container, then any card of the pool, and builds a card only if none is left. A surface
+/// that leaves its window removes every card that it does not show from its container and
+/// releases its spare. The pool keeps its own cards without a superview, and the cards of a pool
+/// that went away with its window go away with it.
+///
+/// While a transcript scrolled on the iOS 27.2 simulator on 2026-12-21, moving a card into a
+/// surface and showing it took about 0.2 ms, and building one and adding it to the window took 0.8
+/// to 1.4 ms.
 ///
 /// While a surface shows code blocks and the pool holds fewer than ``spareCount`` cards, the pool
-/// builds spare cards in the main thread's spare time, in that surface's container. Building a
-/// card in one piece took 1.2 to 1.8 ms on that simulator, so the pool builds each card in three
-/// pieces. It creates the card, adds it to the container, and then configures it and lays it out.
-/// No piece runs in a turn in which a surface showed a card that it did not show before, because
-/// that turn also draws the code of the card.
+/// builds a spare card in the main thread's spare time, in that surface's container. Building a
+/// card in one piece took 1.2 to 1.8 ms on that simulator, so the pool builds it in three pieces.
+/// It creates the card, adds it to the container, and then configures it and lays it out. No piece
+/// runs in a turn in which a surface showed a card that it did not show before, because that turn
+/// also draws the code of the card. The pool releases a card that it has not finished once it
+/// holds ``spareCount`` cards or loses the surface that builds it.
 @MainActor
 final class CodeCardPool: SpareTimeWork {
     /// The largest number of cards that a pool holds.
@@ -39,7 +50,7 @@ final class CodeCardPool: SpareTimeWork {
     private var spareCard: CodeBlockView?
 
     /// The queue that does the pieces of the spare cards.
-    private var spareQueue: SpareTimeQueue?
+    private weak var spareQueue: SpareTimeQueue?
 
     /// The turn of ``spareQueue`` in which a surface last showed a card that it did not show
     /// before, or `nil` if no surface did.
@@ -76,12 +87,15 @@ final class CodeCardPool: SpareTimeWork {
     /// Adds a hidden card that ``CodeBlockView/prepareForReuse()`` prepared.
     ///
     /// - Returns: `true` if the pool holds the card, and `false` if it holds ``limit`` cards
-    ///   already. If the result is `false`, the caller removes the card from its superview.
+    ///   already. If the result is `false`, the caller keeps the card or releases it.
     func add(_ card: CodeBlockView) -> Bool {
         guard cards.count < Self.limit, !cards.contains(where: { $0 === card }) else {
             return false
         }
         cards.append(card)
+        if cards.count >= Self.spareCount {
+            releaseSpareCard()
+        }
         return true
     }
 
@@ -93,15 +107,6 @@ final class CodeCardPool: SpareTimeWork {
     func takeCard(for container: UIView) -> CodeBlockView? {
         let index = cards.lastIndex { $0.superview === container } ?? cards.indices.last
         return index.map { cards.remove(at: $0) }
-    }
-
-    /// Removes the cards that wait in a container from that container and keeps them.
-    ///
-    /// A surface calls it before it leaves the window, so that no card waits outside the window.
-    func removeCards(from container: UIView) {
-        for card in cards + [spareCard].compactMap(\.self) where card.superview === container {
-            card.removeFromSuperview()
-        }
     }
 
     /// Builds spare cards in a surface's container in the spare time of its queue, until the
@@ -128,14 +133,15 @@ final class CodeCardPool: SpareTimeWork {
     }
 
     var isWaiting: Bool {
-        spareBuilder != nil && cards.count < Self.spareCount
+        spareCard != nil || (spareBuilder != nil && cards.count < Self.spareCount)
     }
 
     func doNextPiece() {
         guard let window, let surface = spareBuilder, surface.window === window,
-            let queue = spareQueue
+            let queue = spareQueue, cards.count < Self.spareCount
         else {
             spareBuilder = nil
+            releaseSpareCard()
             return
         }
         guard queue.currentTurn != showTurn else {
@@ -156,5 +162,10 @@ final class CodeCardPool: SpareTimeWork {
         if !add(card) {
             card.removeFromSuperview()
         }
+    }
+
+    private func releaseSpareCard() {
+        spareCard?.removeFromSuperview()
+        spareCard = nil
     }
 }

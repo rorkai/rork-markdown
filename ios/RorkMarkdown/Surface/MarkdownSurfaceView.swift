@@ -384,9 +384,11 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The cards of the code blocks near the visible area, by the ids of their blocks.
     ///
-    /// A card that the view no longer needs goes to the ``CodeCardPool`` of its window, and a
-    /// block that comes near the visible area takes a card from there before the view builds one.
+    /// ``CodeCardPool`` gives the rule that decides who owns a card that the view no longer shows.
     private var codeViews: [UInt64: CodeBlockView] = [:]
+
+    /// The hidden card that the view keeps for its next code block, as ``CodeCardPool`` describes.
+    private var spareCodeView: CodeBlockView?
 
     /// Whether the view builds cards at the next frame for the first screen that a job lays out.
     private var preparesCodeViews = false
@@ -521,14 +523,12 @@ package final class MarkdownSurfaceView: UIView {
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
-    /// Removes the hidden cards of its window's ``CodeCardPool`` from the view before the view
-    /// leaves the window.
-    ///
-    /// The pool keeps those cards, so another view of the window can show them later.
+    /// Removes the cards that the view does not show from its container before the view leaves
+    /// its window, as ``CodeCardPool`` describes.
     package override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
-        if let window, newWindow !== window {
-            CodeCardPool.existingPool(for: window)?.removeCards(from: codeContainer)
+        if window != nil, newWindow !== window {
+            removeHiddenCodeViews()
         }
     }
 
@@ -540,6 +540,7 @@ package final class MarkdownSurfaceView: UIView {
         if window == nil {
             endStripWait(.other)
             removeStrips()
+            removeHiddenCodeViews()
         }
         observeScrollView()
         setNeedsLayout()
@@ -2555,13 +2556,29 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Hides a card that the view no longer shows and adds it to its window's pool, or removes it
-    /// if the view has no window or the pool is full.
+    /// Hides a card that the view no longer shows and gives it to its next owner, as
+    /// ``CodeCardPool`` describes.
     private func remove(_ card: CodeBlockView) {
         card.prepareForReuse()
-        guard let window, CodeCardPool.pool(for: window).add(card) else {
-            card.removeFromSuperview()
+        if let window, CodeCardPool.pool(for: window).add(card) {
             return
+        }
+        if spareCodeView == nil {
+            spareCodeView = card
+        } else {
+            card.removeFromSuperview()
+        }
+    }
+
+    /// Removes every card that the view does not show from its container and releases its spare.
+    ///
+    /// The pool that holds one of those cards keeps it without a superview.
+    private func removeHiddenCodeViews() {
+        spareCodeView = nil
+        let shown = Set(codeViews.values.map(ObjectIdentifier.init))
+        for case let card as CodeBlockView in codeContainer.subviews
+        where !shown.contains(ObjectIdentifier(card)) {
+            card.removeFromSuperview()
         }
     }
 
@@ -2698,11 +2715,15 @@ package final class MarkdownSurfaceView: UIView {
         return pool.cards.count < wanted
     }
 
-    /// Returns a card for a code block, from the window's pool if it holds one.
+    /// Returns a card for a code block, as ``CodeCardPool`` describes.
     private func makeCodeView(for id: UInt64) -> CodeBlockView {
         let card: CodeBlockView
-        if let window, let pooled = CodeCardPool.pool(for: window).takeCard(for: codeContainer) {
-            card = pooled
+        let spare = spareCodeView
+        spareCodeView = nil
+        if let reused = spare
+            ?? window.flatMap({ CodeCardPool.pool(for: $0).takeCard(for: codeContainer) })
+        {
+            card = reused
             if card.superview !== codeContainer {
                 codeContainer.addSubview(card)
             }

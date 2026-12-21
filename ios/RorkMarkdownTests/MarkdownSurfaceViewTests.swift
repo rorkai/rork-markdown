@@ -115,6 +115,31 @@ func codeBlockTakesPooledCardOfViewThatLeft() async throws {
 }
 
 @MainActor
+@Test("Eight views that a reload clears and fills again show their code on the cards they had")
+func reloadedViewsKeepTheirCodeCards() async throws {
+    let window = try makeWindow()
+    window.isHidden = false
+    var surfaces: [MarkdownSurfaceView] = []
+    for _ in 0..<8 {
+        surfaces.append(await surfaceShowingCode(in: window))
+    }
+    let replies = surfaces.compactMap(\.reply)
+    let before = surfaces.flatMap(codeCards(in:))
+    #expect(before.count == 8)
+    for surface in surfaces {
+        surface.reply = nil
+    }
+    for (surface, reply) in zip(surfaces, replies) {
+        surface.reply = reply
+        surface.layoutIfNeeded()
+    }
+    let shown = surfaces.flatMap { codeCards(in: $0).filter { !$0.isHidden } }
+    #expect(shown.count == 8)
+    let built = shown.filter { card in !before.contains { $0 === card } }
+    #expect(built.isEmpty)
+}
+
+@MainActor
 @Test("A pool whose window went away builds no spare card in a view outside every window")
 func poolOfReleasedWindowBuildsNoSpareCard() throws {
     let queue = SpareTimeQueue(now: { 0 })
