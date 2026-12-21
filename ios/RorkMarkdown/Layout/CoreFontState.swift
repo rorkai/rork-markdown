@@ -359,6 +359,13 @@ package final class CoreFontState: Sendable {
     /// the core walks the list from its start for each grapheme cluster that it looks up.
     private let cascades = Mutex([CascadeKey: Cascade]())
 
+    /// The state that every reply lays out with, or `nil` when the core was built for another
+    /// version of the C ABI or cannot create a state.
+    ///
+    /// It keeps each font that a layout adds for as long as the process runs. Any thread can lay
+    /// out with it and add fonts to it, also while layouts on other threads use it.
+    package static let shared = try? CoreFontState()
+
     /// Creates a state without fonts.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core was built for another version of the C ABI or

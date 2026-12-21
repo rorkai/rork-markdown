@@ -88,8 +88,26 @@ public struct Markdown: View {
     /// after the first view needs them. Views that exist keep the renderer they started with. The
     /// default is `false`.
     ///
+    /// The switch also lets the core lay out the paragraphs, headings, quotes and list items of
+    /// the replies created from then on, instead of TextKit. TextKit still lays out table rows,
+    /// and each of the others that holds any of the following:
+    ///
+    /// - Struck or underlined text, or a task.
+    /// - A formula, an image, a code block or HTML.
+    /// - Text of a script that breaks into words by a dictionary, such as Thai.
+    /// - A vertical tab, or more than 256 tabs in one paragraph.
+    /// - A change of color, background or link inside a glyph or a character, such as a link
+    ///   that ends inside the ligature of `f[i](https://example.com)` in some fonts.
+    /// - A mark that no font holds together with the letter before it, such as U+0332 after the
+    ///   Devanagari letter ka, which TextKit draws from a second font.
+    ///
+    /// TextKit also lays out a heading with a background, so that its text stays inside the
+    /// background.
+    ///
     /// The view makes the choice for each paragraph, heading, quote, list item and table row. One
-    /// of these still draws in tiles with TextKit if any of the following is true:
+    /// that the core lays out draws in tiles when it draws an outline glyph of an emoji font, such
+    /// as half of a flag. One that TextKit lays out still draws in tiles if any of the following
+    /// is true:
     ///
     /// - Core Text draws an outline glyph of an emoji font in it, such as half of a flag.
     /// - It holds struck text in a font whose x-height is not positive.
@@ -98,8 +116,9 @@ public struct Markdown: View {
     /// - Core Text orders its right-to-left text differently from TextKit.
     /// - TextKit adds a hyphen at one of its line breaks.
     /// - It is longer than 2,048 UTF-16 code units and lays out on the main thread.
-    /// - Its ink reaches more than 64 points past a side of the view, as the swash of a script
-    ///   font can.
+    ///
+    /// Either one also draws in tiles when its ink reaches more than 64 points past a side of the
+    /// view, as the swash of a script font can.
     ///
     /// The built-in cards of code blocks at the top level of the reply always draw their text in
     /// tiles. A whole view keeps its tiles at a display scale that is not a whole number, and when

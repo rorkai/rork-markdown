@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use rork_markdown_layout::analysis::{Analysis, Analyzer, Error, LevelRun, ScriptRun};
+use rork_markdown_layout::analysis::{
+    Analysis, Analyzer, Error, LevelRun, ScriptRun, grapheme_cluster_ends,
+};
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::display_list::WritingDirection::{LeftToRight, RightToLeft};
 use thread_time::thread_time;
@@ -188,6 +190,30 @@ fn grapheme_boundaries_lie_between_clusters_and_at_both_ends_of_the_text() {
         .filter(|&offset| analysis.is_grapheme_boundary(offset))
         .collect();
     assert_eq!(boundaries, [0, 3, 4]);
+}
+
+#[test]
+fn grapheme_cluster_ends_are_the_boundaries_that_the_analysis_finds() {
+    for text in [
+        "a\u{301}b",
+        "\u{1B13}\u{1B44}\u{1B31}\u{1B13}",
+        "\u{11107}\u{11133}\u{11107}\u{1112C}",
+        "\u{915}\u{94D}\u{937}\u{93F} \u{301}x",
+        "\u{1F469}\u{200D}\u{1F4BB}\u{1F1FA}\u{1F1F8}\u{2764}\u{FE0F}",
+        "\u{1100}\u{1161}\u{11A8}\u{AC00}",
+        "a\r\nb\n\u{301}\u{2029}c\u{2028}\u{301}\r",
+        "\u{202E}a\u{2068}b\u{2069}\u{202C}\t\u{17B6}",
+    ] {
+        let analysis = analyzed(text, None).expect("the text is short");
+        let length = u32::try_from(text.len()).expect("the text is short");
+        let boundaries: Vec<usize> = (1..=length)
+            .filter(|&offset| analysis.is_grapheme_boundary(offset))
+            .map(|offset| offset as usize)
+            .collect();
+        let ends: Vec<usize> = grapheme_cluster_ends(text).collect();
+        assert_eq!(ends, boundaries, "{text:?}");
+    }
+    assert_eq!(grapheme_cluster_ends("").count(), 0);
 }
 
 #[test]

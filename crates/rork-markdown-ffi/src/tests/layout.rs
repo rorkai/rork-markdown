@@ -956,9 +956,12 @@ fn the_other_layout_exports_reject_a_null_argument_and_empty_their_outputs() {
             rmd_display_list_line_group_bytes(display_list.as_ref(), 0, None, Some(&mut len)),
             rmd_display_list_free(None),
             rmd_font_state_free(None),
+            rmd_grapheme_cluster_ends(ptr::null(), 1, ptr::null_mut(), 0, Some(&mut count)),
+            rmd_grapheme_cluster_ends(b"a".as_ptr(), 1, ptr::null_mut(), 1, Some(&mut count)),
+            rmd_grapheme_cluster_ends(b"a".as_ptr(), 1, ptr::null_mut(), 0, None),
         ]
     };
-    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 7]);
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 10]);
     // SAFETY: Each export writes its outputs before anything else.
     let outputs = unsafe { (count.assume_init(), bytes.assume_init(), len.assume_init()) };
     assert_eq!(outputs, (0, ptr::null(), 0));
@@ -1102,6 +1105,42 @@ fn selection_rect(rect: RmdRect, contains_start: bool, contains_end: bool) -> Rm
         contains_start,
         contains_end,
     }
+}
+
+/// Calls `rmd_grapheme_cluster_ends` with room for `capacity` ends, and returns its status, the
+/// ends that it wrote and the number of clusters that it counted.
+fn cluster_ends(text: &[u8], capacity: usize) -> (RmdStatus, Vec<u32>, usize) {
+    let mut ends = vec![u32::MAX; capacity];
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: `text` holds `text.len()` readable bytes, `ends` holds `capacity` writable values,
+    // and `count` is aligned storage.
+    let status = unsafe {
+        rmd_grapheme_cluster_ends(
+            text.as_ptr(),
+            text.len(),
+            ends.as_mut_ptr(),
+            capacity,
+            Some(&mut count),
+        )
+    };
+    // SAFETY: `rmd_grapheme_cluster_ends` writes `*out_count` before anything else.
+    let count = unsafe { count.assume_init() };
+    ends.truncate(count.min(capacity));
+    (status, ends, count)
+}
+
+#[test]
+fn grapheme_cluster_ends_count_utf16_code_units_and_fill_only_the_room_given() {
+    let _exclusive = exclusive();
+    let text = "a\u{1B13}\u{1B44}\u{1B31}\u{1F469}\u{200D}\u{1F4BB}\r\n\u{301}";
+    let ends = vec![1, 4, 9, 11, 12];
+    assert_eq!(cluster_ends(text.as_bytes(), 8), (RMD_OK, ends, 5));
+    assert_eq!(cluster_ends(text.as_bytes(), 2), (RMD_OK, vec![1, 4], 5));
+    assert_eq!(cluster_ends(b"", 1), (RMD_OK, Vec::new(), 0));
+    assert_eq!(
+        cluster_ends(b"a\xFF", 2),
+        (RMD_INVALID_ARGUMENT, Vec::new(), 0)
+    );
 }
 
 #[test]
@@ -1514,6 +1553,9 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     assert_eq!(outcome, (RMD_PANIC, 0));
     assert_eq!(source.contexts_released(), 1);
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+
+    let outcome = inject(Function::GraphemeClusterEnds, || cluster_ends(b"ab", 2));
+    assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
 
     let runs = [run(0..3, 0, 0)];
     let outcome = inject(Function::DisplayListCreate, || fonts.lay_out("abc", &runs));

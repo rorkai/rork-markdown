@@ -163,20 +163,24 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Returns the range of the character before or after a position.
+    ///
+    /// The range holds the whole character, also from a position inside one where a line of the
+    /// core's layout starts.
     package func characterRange(
         byExtending position: UITextPosition,
         in direction: UITextLayoutDirection
     ) -> UITextRange? {
-        switch direction {
-        case .left, .up:
-            self.position(position, movedByCharacters: -1).flatMap {
-                textRange(from: $0, to: position)
-            }
-        default:
-            self.position(position, movedByCharacters: 1).flatMap {
-                textRange(from: position, to: $0)
-            }
+        let backward = direction == .left || direction == .up
+        guard let reply, let start = self.position(position),
+            let moved = reply.position(start, movedByCharacters: backward ? -1 : 1),
+            let range =
+                backward
+                ? reply.characterAlignedRange(from: moved, to: start)
+                : reply.characterAlignedRange(from: start, to: moved)
+        else {
+            return nil
         }
+        return SurfaceTextRange(start: range.start, end: range.end)
     }
 
     private func position(

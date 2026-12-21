@@ -215,9 +215,12 @@ extension ReplyLayout {
     /// Returns the position a number of lines above or below another, nearest to the horizontal
     /// place of its caret.
     ///
-    /// The move counts the laid-out lines from the caret's line and lands on the middle of the
-    /// last one. A caret in a code block at the root keeps its place past the edge of the block's
-    /// card, so a move from a part of a line that the card hides keeps its column.
+    /// The move counts the laid-out lines from the caret's line and lands on the last one, as
+    /// ``UnitLayout/offset(closestTo:onLine:)`` finds the caret on it. A line that holds only part
+    /// of a character has no caret of its own, so a move down onto it lands after the character
+    /// and a move up lands before it. A caret in a code block at the root keeps its place past the
+    /// edge of the block's card, so a move from a part of a line that the card hides keeps its
+    /// column.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
@@ -238,12 +241,8 @@ extension ReplyLayout {
             return position
         }
         let caret = start.unit.layout.caretRect(at: start.offset)
-        let startLines = start.unit.layout.lines
         var unit = start.unit
-        var line = min(
-            startLines.partitioningIndex { $0.bounds.maxY > caret.midY },
-            startLines.count - 1
-        )
+        var line = start.unit.layout.line(ofCaretAt: start.offset) ?? -1
         for _ in 0..<lines.magnitude {
             guard let next = self.line(besideLine: line, of: unit, below: lines > 0) else {
                 return nil
@@ -253,11 +252,15 @@ extension ReplyLayout {
         guard unit.layout.lines.indices.contains(line) else {
             return nil
         }
-        let point = CGPoint(
-            x: caret.midX - offset(of: start.unit, in: offsets),
-            y: unit.top + unit.layout.lines[line].bounds.midY
-        )
-        return closestPosition(to: point, scrolledBy: offsets)
+        let x = caret.midX - offset(of: start.unit, in: offsets) + offset(of: unit, in: offsets)
+        let layout = unit.layout
+        var found = layout.offset(closestTo: x, onLine: line)
+        if lines < 0, found > 0,
+            layout.caretRect(at: found).minY >= layout.heights(ofLine: line).upperBound
+        {
+            found = layout.characterRange(containing: found - 1).lowerBound
+        }
+        return ReplyTextPosition(unit: unit.id, offset: found)
     }
 
     /// Returns the unit and the index of the laid-out line above or below a line of a unit, or
@@ -367,8 +370,8 @@ extension ReplyLayout {
 
     /// Returns the character under a point.
     ///
-    /// The point picks the character on its side of the nearest caret. If that caret is at the
-    /// start or the end of a unit's text, the point picks the unit's first or last character.
+    /// The unit nearest to the point finds the character, as ``UnitLayout/characterRange(at:)``
+    /// describes for its layout.
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the reply.
@@ -380,18 +383,13 @@ extension ReplyLayout {
         at point: CGPoint,
         scrolledBy offsets: [UInt64: CGFloat] = [:]
     ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
-        guard let unit = unit(nearestTo: point.y), unit.layout.textLength > 0 else {
+        guard let unit = unit(nearestTo: point.y) else {
             return nil
         }
-        let layout = unit.layout
         let local = CGPoint(x: point.x + offset(of: unit, in: offsets), y: point.y - unit.top)
-        let caret = layout.offset(closestTo: local)
-        let caretX = layout.caretRect(at: caret).midX
-        let isAfterCaret = layout.isRightToLeft(at: caret) ? local.x < caretX : local.x > caretX
-        let range =
-            caret == 0 || (isAfterCaret && caret < layout.textLength)
-            ? layout.characterRange(containing: caret)
-            : layout.characterRange(containing: caret - 1)
+        guard let range = unit.layout.characterRange(at: local) else {
+            return nil
+        }
         return (
             ReplyTextPosition(unit: unit.id, offset: range.lowerBound),
             ReplyTextPosition(unit: unit.id, offset: range.upperBound)
@@ -486,7 +484,8 @@ extension ReplyLayout {
     }
 
     /// Returns the rectangles that a selection from one position to another covers on the lines
-    /// that overlap an area of the reply, with the selection's ends.
+    /// whose ``UnitLayout/heights(ofLine:)`` overlap an area of the reply, with the selection's
+    /// ends.
     ///
     /// The work grows with the lines in the area, not with the selection, so a view can show a
     /// long selection near its visible part at the cost of that part. Each rectangle in the area
@@ -520,7 +519,7 @@ extension ReplyLayout {
         var rects: [ReplySelectionRect] = []
         var holdsStart = false
         var holdsEnd = false
-        for unit in units(in: area) {
+        for unit in units(drawingIn: area) {
             if compare(unit.id, first.unit.id) == .orderedAscending {
                 continue
             }
@@ -633,12 +632,26 @@ extension ReplyLayout {
     }
 
     /// Returns the laid-out unit nearest to a height in the reply.
+    ///
+    /// A unit reaches as far as its box and its ink. Of two units that both reach the height, the
+    /// one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to wins.
     private func unit(nearestTo y: CGFloat) -> PlacedUnit? {
         var reach: CGFloat = 64
         while true {
-            let nearby = units(in: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach))
-            let nearest = nearby.min { first, second in
-                Self.distance(from: y, to: first) < Self.distance(from: y, to: second)
+            var nearest: PlacedUnit?
+            for unit in units(drawingIn: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach)) {
+                guard let best = nearest else {
+                    nearest = unit
+                    continue
+                }
+                let distance = Self.distance(from: y, to: unit)
+                let bestDistance = Self.distance(from: y, to: best)
+                if distance < bestDistance
+                    || (distance == 0 && bestDistance == 0
+                        && !PlacedUnit.upperUnitHolds(y, upper: best, lower: unit))
+                {
+                    nearest = unit
+                }
             }
             if let nearest {
                 return nearest
@@ -651,6 +664,7 @@ extension ReplyLayout {
     }
 
     private static func distance(from y: CGFloat, to unit: PlacedUnit) -> CGFloat {
-        max(0, unit.top - y, y - unit.top - unit.layout.height)
+        let extent = unit.verticalExtent
+        return max(0, extent.lowerBound - y, y - extent.upperBound)
     }
 }

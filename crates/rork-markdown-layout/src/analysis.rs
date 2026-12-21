@@ -59,6 +59,7 @@ use std::ops::Range;
 
 use icu_properties::props::{BidiClass, GeneralCategory, GeneralCategoryGroup, LineBreak, Script};
 use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyNamesShortBorrowed};
+use icu_segmenter::GraphemeClusterSegmenter;
 use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection};
 
 use crate::display_list::WritingDirection;
@@ -342,6 +343,18 @@ impl Analysis {
             }
         }
     }
+}
+
+/// Returns the byte offsets in `text` where its grapheme clusters end, in increasing order.
+///
+/// The ends are the boundaries after the start of the text that [`Analysis::is_grapheme_boundary`]
+/// finds in text without inline formulas, so each style run of such text ends at one of them. The
+/// clusters are the extended grapheme clusters of UAX #29, which breaks before and after every
+/// character that ends a paragraph but keeps a carriage return and the line feed after it in one
+/// cluster, so the clusters of the whole text are those of its paragraphs.
+/// The last end is the length of the text, and empty text has none.
+pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
+    GraphemeClusterSegmenter::new().segment_str(text).skip(1)
 }
 
 /// The length of U+2066 in UTF-8, which starts every inline formula.
