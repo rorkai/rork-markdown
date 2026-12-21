@@ -165,30 +165,42 @@ package struct BlockText {
     ///
     /// A segment can end inside a cluster, for example when a link's text is a letter and the
     /// text after the link starts with a combining accent. Without this pass, the accent would sit
-    /// outside the link and outside its style. The pass walks Swift's grapheme clusters and the
-    /// starts of the runs together, so its time grows with the length of the text.
+    /// outside the link and outside its style. The clusters are those that the core keeps whole,
+    /// which ``GraphemeClusterBoundaries`` finds, so that the attributes change where the style runs
+    /// of the core's layout change. Finding them takes time that grows with the length of the
+    /// text, so the pass finds them only when a run starts next to a character outside ASCII or
+    /// between a carriage return and a line feed. Every other place between two ASCII characters
+    /// ends a cluster by UAX #29.
     private mutating func alignRunsToClusters() {
+        let units = string.mutableString
         var runStarts: [Int] = []
+        var startsBesideOtherCharacters = false
         string.enumerateAttributes(in: NSRange(location: 0, length: string.length)) { _, run, _ in
+            guard run.location > 0 else {
+                return
+            }
             runStarts.append(run.location)
+            let before = units.character(at: run.location - 1)
+            let after = units.character(at: run.location)
+            if before >= 0x80 || after >= 0x80 || (before == 0x0D && after == 0x0A) {
+                startsBesideOtherCharacters = true
+            }
         }
-        var clusters: [NSRange] = []
-        var nextRun = 0
-        var clusterStart = 0
-        for character in string.string {
-            let clusterEnd = clusterStart + character.utf16.count
-            while nextRun < runStarts.count, runStarts[nextRun] <= clusterStart {
-                nextRun += 1
+        guard startsBesideOtherCharacters else {
+            return
+        }
+        let boundaries = GraphemeClusterBoundaries(of: string.string)
+        var clusters: [Range<Int>] = []
+        for start in runStarts where !boundaries.contains(start) {
+            let cluster = boundaries.cluster(containing: start)
+            if clusters.last != cluster {
+                clusters.append(cluster)
             }
-            if nextRun < runStarts.count, runStarts[nextRun] < clusterEnd {
-                clusters.append(NSRange(location: clusterStart, length: clusterEnd - clusterStart))
-            }
-            clusterStart = clusterEnd
         }
         for cluster in clusters {
             string.setAttributes(
-                string.attributes(at: cluster.location, effectiveRange: nil),
-                range: cluster
+                string.attributes(at: cluster.lowerBound, effectiveRange: nil),
+                range: NSRange(cluster)
             )
         }
     }
