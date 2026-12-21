@@ -894,25 +894,7 @@ package final class BlockLayout: UnitLayout {
     /// Returns the rectangles that draw a task box, which are its box and, if it is checked, its
     /// check mark.
     private func taskBoxRectangles(_ index: Int) -> [TextRectangle] {
-        let box = taskBoxes[index]
-        let style = style.taskBox
-        guard box.isChecked else {
-            return [
-                TextRectangle(
-                    kind: .uncheckedTaskBox(cornerRadius: style.cornerRadius),
-                    frame: box.frame,
-                    color: style.borderColor
-                )
-            ]
-        }
-        return [
-            TextRectangle(
-                kind: .checkedTaskBox(cornerRadius: style.cornerRadius),
-                frame: box.frame,
-                color: style.fillColor
-            ),
-            TextRectangle(kind: .checkMark, frame: box.frame, color: style.checkColor),
-        ]
+        style.taskBox.rectangles(in: taskBoxes[index].frame, isChecked: taskBoxes[index].isChecked)
     }
 
     /// Returns the backgrounds of the text on a Core Text line.
@@ -1807,16 +1789,18 @@ package final class BlockLayout: UnitLayout {
             else {
                 return nil
             }
-            let side = style.taskBox.side
             let font =
                 contentStorage.attributedString?.attribute(
                     .font,
                     at: task.location,
                     effectiveRange: nil
                 ) as? UIFont
-            let center = lines[index].baseline - (font?.xHeight ?? side) / 2
-            let x = lineParagraphs[index].isRightToLeft ? segment.maxX - side : segment.minX
-            let frame = CGRect(x: x, y: (center - side / 2).rounded(), width: side, height: side)
+            let frame = style.taskBox.frame(
+                onTab: segment,
+                baseline: lines[index].baseline,
+                font: font,
+                isRightToLeft: lineParagraphs[index].isRightToLeft
+            )
             return (frame, task.isChecked, index)
         }
     }

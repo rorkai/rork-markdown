@@ -4,6 +4,10 @@ import RorkMarkdown
 import Testing
 import UIKit
 
+/// An inline HTML tag, which keeps the unit that holds it with TextKit 2 in the font of the text
+/// around it.
+private let textKitTag = "<b>"
+
 @MainActor
 private func laidOutReply(_ text: String, engine: TextEngine) async -> ReplyLayout {
     let document = ReplyDocument(
@@ -62,6 +66,7 @@ func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
             == (engine == .core
                 ? [
                     "Heading", "Some bold, italics, code and a link.", "A quote", "•\tAn item",
+                    "\tA task", "Some struck text.",
                 ] : [])
     )
 }
@@ -171,12 +176,14 @@ func coreInkStaysInsideTheReply() async throws {
 func coreInkStaysClearOfCardsAndEmptyUnits() async throws {
     let below = "g\(String(repeating: "\u{0316}", count: 12)) sinks."
     let above = "A\(String(repeating: "\u{0301}", count: 8)) rises."
-    let struck = allUnits(of: await laidOutReply("~~\(below)~~\n\n\(above)", engine: .core))
-    try #require(struck.count == 2)
-    #expect(struck[0].layout is BlockLayout)
+    let mixed = allUnits(
+        of: await laidOutReply("\(below) \(textKitTag)\n\n\(above)", engine: .core)
+    )
+    try #require(mixed.count == 2)
+    #expect(mixed[0].layout is BlockLayout)
     #expect(
-        try ink(of: struck[1]).lowerBound
-            >= struck[0].top + struck[0].layout.height - CoreBlockLayout.inkTolerance
+        try ink(of: mixed[1]).lowerBound
+            >= mixed[0].top + mixed[0].layout.height - CoreBlockLayout.inkTolerance
     )
     let headed = await laidOutReply("\(below)\n\n#\n\n\(above)", engine: .core)
     let units = allUnits(of: headed)
@@ -882,7 +889,7 @@ func anchorInRisingInkStaysWithinItsReplacement() async throws {
     let inkTop = max(try ink(of: units[1]).lowerBound, try ink(of: units[0]).upperBound)
     try #require(inkTop < boxBottom - 1)
     reply.anchor = (inkTop + boxBottom) / 2
-    document.update(text: text + " ~~Struck~~ words.", isComplete: false)
+    document.update(text: text + " \(textKitTag) words.", isComplete: false)
     await reply.laidOut()
     let replacement = try #require(reply.allUnits().last)
     try #require(replacement.layout is BlockLayout)
@@ -1101,7 +1108,7 @@ func lineSpacingBelowATextKitUnitKeepsNoRoom() async throws {
             style: style,
             laysOutTextWithCore: laysOutTextWithCore
         )
-        document.update(text: "- # ~~Head~~\n- next", isComplete: true)
+        document.update(text: "- # Head \(textKitTag)\n- next", isComplete: true)
         await document.layout.laidOut()
         let units = document.layout.allUnits()
         let head = try #require(units.first { $0.layout.text.contains("Head") })
@@ -1126,7 +1133,7 @@ func risingInkStaysClearOfAQuoteRuleAbove() async throws {
         laysOutTextWithCore: true
     )
     let marked = "i" + String(repeating: "\u{0301}", count: 6)
-    document.update(text: "> ~~quote~~\n\n\(marked)", isComplete: true)
+    document.update(text: "> quote \(textKitTag)\n\n\(marked)", isComplete: true)
     await document.layout.laidOut()
     let units = document.layout.allUnits()
     let quote = try #require(units.first { $0.layout.text.contains("quote") })
@@ -1134,6 +1141,51 @@ func risingInkStaysClearOfAQuoteRuleAbove() async throws {
     try #require(quote.layout is BlockLayout && below.layout is CoreBlockLayout)
     let rule = try #require(quote.layout.lines.last).bounds.maxY
     #expect(try ink(of: below).lowerBound >= quote.top + rule - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test("Ink that rises from a unit of the core stays clear of a task box above it")
+func risingInkStaysClearOfATaskBoxAbove() async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    let marked = "A" + String(repeating: "\u{0301}", count: 5)
+    document.update(text: "- [x] abc\n\n\(marked)", isComplete: true)
+    await document.layout.laidOut()
+    let units = document.layout.allUnits()
+    let task = try #require(units.first { $0.layout.text.contains("abc") })
+    let below = try #require(units.first { $0.layout.text.unicodeScalars.contains("\u{0301}") })
+    let core = try #require(task.layout as? CoreBlockLayout)
+    try #require(below.layout is CoreBlockLayout)
+    let box = try #require(
+        core.rectangles(lines: core.lines.indices, scale: 2).first { rectangle in
+            if case .checkedTaskBox = rectangle.kind { true } else { false }
+        }
+    )
+    let boxBottom = task.top + box.frame.maxY
+    #expect(try ink(of: below).lowerBound >= boxBottom - CoreBlockLayout.inkTolerance)
+}
+
+@MainActor
+@Test("A unit of the core draws all of a task box that reaches below its lines")
+func coreDrawsATaskBoxBelowItsLines() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "HelveticaNeue", size: 12))
+    let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
+    document.update(text: "- [ ] A", isComplete: true)
+    await document.layout.laidOut()
+    let core = try #require(document.layout.allUnits().first?.layout as? CoreBlockLayout)
+    let lines = core.lines.indices
+    let box = try #require(
+        core.rectangles(lines: lines, scale: 2).first { rectangle in
+            if case .uncheckedTaskBox = rectangle.kind { true } else { false }
+        }
+    )
+    try #require(box.frame.maxY > core.height)
+    #expect(core.top(ofLines: lines) <= box.frame.minY)
+    #expect(core.bottom(ofLines: lines) >= box.frame.maxY)
 }
 
 @MainActor
@@ -1147,7 +1199,7 @@ func markInOneParagraphLeavesTheSpacingOfOthersOut() async throws {
             style: style,
             laysOutTextWithCore: true
         )
-        document.update(text: "- ~~\(letter)~~\n  # Head\n- next", isComplete: true)
+        document.update(text: "- \(letter) \(textKitTag)\n  # Head\n- next", isComplete: true)
         await document.layout.laidOut()
         let units = document.layout.allUnits()
         let item = try #require(units.first { $0.layout.text.contains("Head") })
