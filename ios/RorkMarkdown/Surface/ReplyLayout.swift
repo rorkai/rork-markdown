@@ -2429,16 +2429,21 @@ package final class ReplyLayout {
         return entry.top + entry.height + padding(of: entry).bottom
     }
 
-    /// Lays out every built-in block again in a layout job, from its first unit.
-    ///
-    /// Each block keeps its units until the job's results replace them.
     /// Makes the results of the layout jobs that run now stale, and stops the job for the rest of
     /// the reply.
+    ///
+    /// The next job then takes the blocks near the visible area alone, and the jobs after it
+    /// size themselves by the text that waits from then on.
     private func startLayoutGeneration() {
         layoutGeneration += 1
         job?.cancel()
+        mostPendingText = 0
+        lastJobTookNearBlocksAlone = false
     }
 
+    /// Lays out every built-in block again in layout jobs, from its first unit.
+    ///
+    /// Each block keeps its units until a job's results replace them.
     private func invalidateLayout() {
         startLayoutGeneration()
         for index in entries.indices where !entries[index].isCustom {
@@ -3259,20 +3264,39 @@ package final class ReplyLayout {
         }
     }
 
-    /// The most text in half ems that a layout job takes when no block near the visible area waits.
+    /// The least text in half ems that a layout job takes when it takes blocks away from the
+    /// visible area.
     ///
     /// On an iPhone 17 Pro simulator with iOS 27.2, a job of this size takes about 30 ms
     /// (2026-12-21). A block that a scroll shows while a job runs waits about that long for the
     /// next one.
     private static let jobBudget = 32_768
 
+    /// The most jobs that lay out the text that waits, besides those that take only blocks near
+    /// the visible area.
+    ///
+    /// A job takes at least this share of the text that waits, so that the work on the main actor
+    /// to pick and install the blocks of all jobs grows linearly with the reply.
+    private static let maximumJobCount = 16
+
+    /// The most text in half ems that waited for layout since ``pending`` was last empty or a
+    /// generation started.
+    private var mostPendingText = 0
+
+    /// Whether the last layout job took only blocks near the visible area while other blocks
+    /// waited.
+    private var lastJobTookNearBlocksAlone = false
+
     /// Takes the blocks for the next layout job out of ``pending``.
     ///
     /// If blocks within a screen of the visible area or of ``scrollEndArea`` wait, the job takes
-    /// those blocks alone. Otherwise it takes the blocks nearest to the visible area, the earlier
-    /// block first when two are as far, until their text would pass ``jobBudget``. A block larger
-    /// than the budget goes alone. The visible area is the one that a view set last, so a block
-    /// that a scroll shows while a job runs goes into the next job.
+    /// those blocks alone, unless the last job did. Otherwise it takes those blocks and then the
+    /// other blocks nearest to the visible area, the earlier block first when two are as far. It
+    /// takes at least one of the other blocks, and more until their text would pass
+    /// ``jobBudget`` or a ``maximumJobCount``th of the most text that waited, whichever is more.
+    /// The visible area is the one that a view set last, so a block that a scroll shows while a
+    /// job runs goes into the next job. Blocks away from the visible area thus lay out in every
+    /// other job at least, also while a reply streams into a visible block.
     ///
     /// - Returns: The indices of the blocks' entries in document order, each with the first unit
     ///   to lay out.
@@ -3281,8 +3305,9 @@ package final class ReplyLayout {
         let areas = [anchor..<(anchor + screen), scrollEndArea].compactMap { area in
             area.map { ($0.lowerBound - screen)..<($0.upperBound + screen) }
         }
-        var candidates: [(distance: CGFloat, index: Int, unit: Int)] = []
+        var candidates: [(distance: CGFloat, index: Int, unit: Int, size: Int)] = []
         var skipped: [Key] = []
+        var pendingText = 0
         for (key, unit) in pending {
             guard let index = positions[key], !entries[index].isCustom else {
                 skipped.append(key)
@@ -3294,25 +3319,36 @@ package final class ReplyLayout {
                 areas.map { area in
                     max(0, area.lowerBound - bottom, top - area.upperBound)
                 }.min() ?? 0
-            candidates.append((distance, index, unit))
+            let plan = entries[index].plan
+            let size = plan.textCounts(ofUnits: unit..<plan.count).halfEms
+            pendingText += size
+            candidates.append((distance, index, unit, size))
         }
         for key in skipped {
             pending[key] = nil
         }
         candidates.sort { ($0.distance, $0.index) < ($1.distance, $1.index) }
+        mostPendingText = max(mostPendingText, pendingText)
+        let budget = max(Self.jobBudget, mostPendingText / Self.maximumJobCount)
+        let takesNearBlocksAlone =
+            !lastJobTookNearBlocksAlone && candidates.first?.distance == 0
+            && (candidates.last?.distance ?? 0) > 0
         var taken: [(index: Int, unit: Int)] = []
-        var text = 0
+        var farText = 0
         for candidate in candidates {
-            let plan = entries[candidate.index].plan
-            let size = plan.textCounts(ofUnits: candidate.unit..<plan.count).halfEms
-            if candidate.distance > 0, !taken.isEmpty,
-                candidates[0].distance == 0 || text + size > Self.jobBudget
-            {
-                break
+            if candidate.distance > 0 {
+                guard !takesNearBlocksAlone, farText == 0 || farText + candidate.size <= budget
+                else {
+                    break
+                }
+                farText += candidate.size
             }
-            text += size
             taken.append((candidate.index, candidate.unit))
             pending[entries[candidate.index].key] = nil
+        }
+        lastJobTookNearBlocksAlone = takesNearBlocksAlone
+        if pending.isEmpty {
+            mostPendingText = 0
         }
         return taken.sorted { $0.index < $1.index }
     }

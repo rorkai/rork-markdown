@@ -1248,12 +1248,22 @@ func paragraphsAtAnEarlierWidthKeepTheirSpacing() throws {
     #expect(abs(c.top - b.top - spacing) < 0.5)
 }
 
+/// Returns a document of paragraphs that each wrap across several lines.
+///
+/// - Parameter addition: Text that the paragraph at index 200 ends with.
+/// - Returns: A document of 400 paragraphs, each starting with its index.
+private func longReplyDocument(addition: String = "") -> TestDocument {
+    let words = String(repeating: "Words that wrap across several lines. ", count: 6)
+    return TestDocument(
+        (0..<400).map { .paragraph([.text("\($0) " + words + ($0 == 200 ? addition : ""))]) }
+    )
+}
+
 /// Returns a reply of 400 paragraphs that a view drew and shows in the middle, after every job
 /// for it ended, and the area that the view shows.
 @MainActor
 private func drawnLongReply(jobs: HeldJobs) async -> (ReplyLayout, Range<CGFloat>) {
-    let words = String(repeating: "Words that wrap across several lines. ", count: 6)
-    let document = TestDocument((0..<400).map { .paragraph([.text("\($0) " + words)]) })
+    let document = longReplyDocument()
     jobs.isHolding = false
     let reply = unlaidOut(document, jobs: jobs)
     await reply.laidOut()
@@ -1304,6 +1314,26 @@ func blocksThatAScrollShowsGoIntoTheNextJob() async throws {
     await nextChange(of: reply)
 
     #expect(reply.hasCurrentLayout(in: top))
+}
+
+@MainActor
+@Test("Blocks away from the visible area lay out after a new width while a visible block changes")
+func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
+    let jobs = HeldJobs()
+    let (reply, _) = await drawnLongReply(jobs: jobs)
+    reply.setWidth(300)
+    jobs.startNext()
+    await nextChange(of: reply)
+    let changed = longReplyDocument(addition: "More words.")
+    var changes = PatchChanges()
+    changes.changedBlocks[201] = 1
+    reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+    let below = (reply.anchor + 2_500)..<(reply.anchor + 2_800)
+    try #require(!reply.hasCurrentLayout(in: below))
+    jobs.startNext()
+    await nextChange(of: reply)
+
+    #expect(reply.hasCurrentLayout(in: (reply.anchor + 2_500)..<(reply.anchor + 2_800)))
 }
 
 @MainActor
