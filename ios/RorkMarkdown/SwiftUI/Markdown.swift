@@ -95,9 +95,10 @@ public struct Markdown: View {
     /// - A formula, an image, a code block or HTML.
     /// - Text of a script that breaks into words by a dictionary, such as Thai.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
-    /// - A change of color, background, strikethrough, underline or link inside a glyph or a
-    ///   character, such as a link that ends inside the ligature of `f[i](https://example.com)`
-    ///   in some fonts.
+    /// - A change of color, background, strikethrough, underline or link inside a glyph, such as
+    ///   a link that ends inside the ligature of `f[i](https://example.com)` in some fonts. A
+    ///   change inside a character, such as `~~a~~` followed by a combining accent, gives the
+    ///   whole character the style of its first part.
     /// - Struck text in a font whose x-height is not positive.
     /// - A mark that no font holds together with the letter before it, such as U+0332 after the
     ///   Devanagari letter ka, which TextKit draws from a second font.
