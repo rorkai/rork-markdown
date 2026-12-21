@@ -1446,6 +1446,7 @@ package final class MarkdownSurfaceView: UIView {
         let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
+        var showsTile = false
         for unit in reply.units(drawingIn: area) {
             if stripsDraw, isDrawnByStrips(unit) {
                 continue
@@ -1480,6 +1481,7 @@ package final class MarkdownSurfaceView: UIView {
                         )
                         let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
                         let distance = max(rowDistance, host.distance(to: span))
+                        showsTile = showsTile || distance == 0
                         if let tile = tiles[key] {
                             if tile.superlayer !== host.layer {
                                 insert(tile, into: host.layer)
@@ -1538,7 +1540,7 @@ package final class MarkdownSurfaceView: UIView {
                     )
                 )
             }
-        } else if reply.needsLayout(in: max(0, visible.minY)..<max(0, visible.maxY)) {
+        } else if !showsTile || reply.needsLayout(in: max(0, visible.minY)..<max(0, visible.maxY)) {
             drawn = CGRect(x: area.minX, y: visible.minY, width: area.width, height: 0)
         } else {
             let top =
