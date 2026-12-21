@@ -38,6 +38,21 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
+    /// A reply that is one paragraph of about `length` UTF-16 code units, made of sentences with
+    /// bold, italic and inline code and links.
+    static func longParagraph(length: Int = 325_000) -> TestDocument {
+        var inlines: [TestInline] = []
+        var size = 0
+        var seed = 0
+        while size < length {
+            let part = Self.inlines(seed) + [.text(" ")]
+            size += TestDocument([.paragraph(part)]).source.count
+            inlines += part
+            seed += 1
+        }
+        return TestDocument([.paragraph(inlines)])
+    }
+
     /// The number of sections in ``markers(longSection:sections:)``.
     static let markerSections = 120
 

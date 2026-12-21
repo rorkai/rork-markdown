@@ -68,6 +68,10 @@ struct Scenario {
         /// Scrolls down and back up through a finished 318 KB reply.
         case scrollLong = "scroll-long"
 
+        /// Scrolls down and back up through a finished reply that is one paragraph of about
+        /// 325,000 UTF-16 code units, at the speed of `scroll-long`.
+        case scrollParagraph = "scroll-paragraph"
+
         /// Scrolls through the reply of `scroll-long` as that run does, and switches its text
         /// between two sizes every ``Scenario/restyleInterval``, so the reply lays out again while
         /// it scrolls.

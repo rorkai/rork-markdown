@@ -794,6 +794,100 @@ func measuredInkHoldsDrawnInk() async throws {
     #expect(checked > 300)
 }
 
+@MainActor
+@Test(
+    "A layout finds the lines that draw into a band as a walk over every line finds them, in TextKit 2 with and without prepared runs and in the core"
+)
+func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
+    let style = TextSize.standard.style
+    let fonts = try CoreFontState()
+    var layouts: [(name: String, layout: any UnitLayout, includesInk: Bool)] = []
+    for sample in try LayoutSamples.all() + drawingSamples {
+        let source = SourceSpan(sample.document.source)
+        for (index, block) in sample.document.blocks.enumerated() {
+            let name = "\(sample.name) block \(index)"
+            let unprepared = BlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width
+            )
+            _ = unprepared.horizontalInkExtent
+            let prepared = BlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width
+            )
+            prepared.prepareGlyphRuns()
+            layouts.append((name, unprepared, false))
+            layouts.append(("\(name) with prepared runs", prepared, prepared.isDrawableFromRuns))
+            if let core = try CoreBlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width,
+                fonts: fonts
+            ) {
+                layouts.append(("\(name) in the core", core, false))
+            }
+        }
+    }
+    var bands = 0
+    for (name, layout, includesInk) in layouts {
+        let heights = drawingHeights(of: layout, includingInk: includesInk)
+        for height: CGFloat in [16, 224] {
+            for start in stride(from: -height - 16, through: layout.height + 16, by: 16) {
+                let band = start..<start + height
+                let drawing = heights.indices.filter {
+                    heights[$0].bottom > band.lowerBound && heights[$0].top < band.upperBound
+                }
+                let found = layout.lineIndices(drawingIn: band)
+                if let first = drawing.first, let last = drawing.last {
+                    #expect(found == first..<last + 1, "\(name) in \(band)")
+                } else {
+                    #expect(found.isEmpty, "\(name) in \(band)")
+                }
+                bands += 1
+            }
+        }
+    }
+    #expect(bands > 9_000)
+}
+
+/// Returns the heights that each line of a layout draws over, from the top to the bottom that
+/// the layout gives for the line alone and, if `includingInk` is true, over the ink of the line's
+/// glyphs and backgrounds.
+@MainActor
+private func drawingHeights(
+    of layout: any UnitLayout,
+    includingInk: Bool
+) -> [(top: CGFloat, bottom: CGFloat)] {
+    layout.lines.indices.map { index in
+        let lines = index..<index + 1
+        var top = layout.top(ofLines: lines)
+        var bottom = layout.bottom(ofLines: lines)
+        guard includingInk else {
+            return (top, bottom)
+        }
+        for run in layout.glyphRuns(lines: lines) {
+            for (glyph, position) in zip(run.glyphs, run.positions) {
+                let ink = GlyphRasterizer.inkBounds(of: glyph, in: run.font as CTFont)
+                if !ink.isNull {
+                    top = min(top, position.y - ink.maxY)
+                    bottom = max(bottom, position.y - ink.minY)
+                }
+            }
+        }
+        for rectangle in layout.rectangles(lines: lines, scale: 3)
+        where rectangle.kind == .background {
+            top = min(top, rectangle.frame.minY)
+            bottom = max(bottom, rectangle.frame.maxY)
+        }
+        return (top, bottom)
+    }
+}
+
 @Test(
     "The ink that a layout measures holds the strikethrough of text in a font that mirrors glyphs"
 )

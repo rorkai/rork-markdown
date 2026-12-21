@@ -2040,16 +2040,10 @@ package final class MarkdownSurfaceView: UIView {
         var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)] = []
         for unit in reply.units(drawingIn: area)
         where isDrawnByStrips(unit, width: width, scale: scale) {
-            var lines: Range<Int>?
-            for line in unit.layout.lines.indices {
-                let lineTop = unit.top + unit.layout.top(ofLines: line..<line + 1)
-                let lineBottom = unit.top + unit.layout.bottom(ofLines: line..<line + 1)
-                guard lineBottom > area.minY, lineTop < area.maxY else {
-                    continue
-                }
-                lines = (lines?.lowerBound ?? line)..<line + 1
-            }
-            if let lines {
+            let lines = unit.layout.lineIndices(
+                drawingIn: area.minY - unit.top..<area.maxY - unit.top
+            )
+            if !lines.isEmpty {
                 let offset = distance(to: unit.top, fromStripAt: index, of: reply, scale: scale)
                 units.append((unit, lines, offset))
             }
@@ -2102,19 +2096,31 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether strips draw a unit.
     ///
     /// Strips draw a unit outside code blocks if its layout's runs hold all that it draws, what
-    /// it draws stays within ``StripRenderer/horizontalMargin`` of the view's sides, and the glyph
-    /// atlas holds the bitmaps of its glyphs at the view's scale. The unit's drawing bounds settle
-    /// the margin when they stay within it, and otherwise its ink does. Tiles draw a unit whose
-    /// glyph is too large for the atlas, so the strips of the other units stay. A layout that has
-    /// not measured its ink counts as fitting the atlas, because measuring it here would lay its
-    /// lines out again on the main thread. If one of its glyphs does not fit, the strip that
-    /// draws it fails and the view draws in tiles.
+    /// it draws stays within ``StripRenderer/horizontalMargin`` of the view's sides and within
+    /// ``stripReach`` of the heights that the reply finds the unit by, and the glyph atlas holds
+    /// the bitmaps of its glyphs at the view's scale. The unit's drawing bounds settle the margin
+    /// when they stay within it, and otherwise its ink does. A strip finds a unit only within
+    /// ``stripReach`` of its ``PlacedUnit/verticalExtent``, so a line that draws farther from it,
+    /// as the measured ink of a glyph taller than its TextKit line can, would lose its ink in the
+    /// strips that do not find the unit. Tiles draw such a unit and a unit whose glyph is too
+    /// large for the atlas, so the strips of the other units stay. A layout that has not measured
+    /// its ink counts as fitting the atlas, because measuring it here would lay its lines out
+    /// again on the main thread. If one of its glyphs does not fit, the strip that draws it fails
+    /// and the view draws in tiles.
     private static func isDrawnByStrips(
         _ unit: PlacedUnit,
         width: CGFloat,
         scale: CGFloat
     ) -> Bool {
         guard unit.codeBlock == nil, unit.layout.isDrawableFromRuns else {
+            return false
+        }
+        let extent = unit.verticalExtent
+        let above = -CGFloat.infinity..<extent.lowerBound - stripReach - unit.top
+        let below = extent.upperBound + stripReach - unit.top..<CGFloat.infinity
+        guard unit.layout.lineIndices(drawingIn: above).isEmpty,
+            unit.layout.lineIndices(drawingIn: below).isEmpty
+        else {
             return false
         }
         let margin = StripRenderer.horizontalMargin

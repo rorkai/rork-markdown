@@ -1,8 +1,9 @@
 import CoreText
 import UIKit
 
-/// Gathers the horizontal extent of what a layout draws and the sizes of its largest glyphs, and
-/// looks up the ink bounds of each glyph of a font once.
+/// Gathers the horizontal extent of what a layout draws and the sizes of its largest glyphs, gives
+/// the heights that the glyphs of each set of runs cover, and looks up the ink bounds of each
+/// glyph of a font once.
 struct HorizontalInk {
     /// The sizes of the largest ink among the glyphs added.
     private(set) var largestGlyphs = LargestGlyphInk()
@@ -34,7 +35,13 @@ struct HorizontalInk {
     }
 
     /// Adds each glyph of some runs with ``GlyphRasterizer/inkBounds(of:in:)`` at its position.
-    mutating func add(_ runs: [GlyphRun]) {
+    ///
+    /// - Returns: The heights from the top of the layout that the glyphs' ink covers, or `nil`
+    ///   if none of the glyphs has bounds.
+    @discardableResult
+    mutating func add(_ runs: [GlyphRun]) -> ClosedRange<CGFloat>? {
+        var top = CGFloat.infinity
+        var bottom = -CGFloat.infinity
         for run in runs {
             let isColor = CTFontGetSymbolicTraits(run.font as CTFont).contains(.traitColorGlyphs)
             var bounds = inkBounds.removeValue(forKey: run.font) ?? [:]
@@ -49,10 +56,13 @@ struct HorizontalInk {
                 if !glyphBounds.isNull {
                     minX = min(minX, position.x + glyphBounds.minX)
                     maxX = max(maxX, position.x + glyphBounds.maxX)
+                    top = min(top, position.y - glyphBounds.maxY)
+                    bottom = max(bottom, position.y - glyphBounds.minY)
                     largestGlyphs.add(glyphBounds, isColor: isColor)
                 }
             }
             inkBounds[run.font] = bounds
         }
+        return top <= bottom ? top...bottom : nil
     }
 }

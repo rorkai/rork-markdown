@@ -342,6 +342,10 @@ package final class CoreBlockLayout: UnitLayout {
     /// The heights that each line holds, as ``offset(closestTo:)`` describes.
     private var heldHeights: [Range<CGFloat>] = []
 
+    /// The heights that each line draws over, from ``top(ofLines:)`` to ``bottom(ofLines:)`` of
+    /// the line alone.
+    private var lineDrawingHeights = LineDrawingHeights(tops: [], bottoms: [])
+
     /// Returns whether a UTF-16 code unit ends a paragraph, as it does for TextKit 2.
     ///
     /// The block's text separates paragraphs with line feeds. A line of a code block or of raw
@@ -826,6 +830,10 @@ package final class CoreBlockLayout: UnitLayout {
             floor = min(floor, heights(ofLine: index).lowerBound)
             return floor
         }.reversed()
+        lineDrawingHeights = LineDrawingHeights(
+            tops: lines.indices.map { top(ofLines: $0..<$0 + 1) },
+            bottoms: lines.indices.map { bottom(ofLines: $0..<$0 + 1) }
+        )
         links = findLinks(in: string, characters: characters)
         contentWidth = width
         if !wrapsLines {
@@ -877,7 +885,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns about how many bytes of memory the layout keeps.
     private func estimateRetainedBytes() -> Int {
-        var bytes = 600 + 25 * textLength + 280 * lines.count
+        var bytes = 600 + 25 * textLength + 280 * lines.count + lineDrawingHeights.byteCount
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
             bytes += 1_360 + 90 * paragraph.displayList.lineGroups.reduce(0) { $0 + $1.runCount }
         }
@@ -1397,6 +1405,17 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         return bottom
+    }
+
+    /// Returns the run of lines from the first to the last that draws into a band of heights.
+    ///
+    /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone, which hold
+    /// the ink of its glyphs.
+    ///
+    /// - Parameter heights: Distances in points from the top of the block.
+    /// - Returns: The run of line indices, which is empty when no line draws into the band.
+    package func lineIndices(drawingIn heights: Range<CGFloat>) -> Range<Int> {
+        lineDrawingHeights.lines(drawingIn: heights)
     }
 
     /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
