@@ -2062,15 +2062,13 @@ package final class MarkdownSurfaceView: UIView {
     /// because a line's ink can reach past its box.
     private static let stripReach: CGFloat = 48
 
-    /// Returns whether each unit that a strip draws shows the latest layout of its block.
+    /// Returns whether no layout job replaces a unit that a strip draws.
     ///
     /// The method looks only at those units, so a code card or another block that the strip
-    /// does not draw can still wait for its layout.
+    /// does not draw can still wait for its layout, and so can the units of a block after the
+    /// ones that the strip draws.
     private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
-        plan.units.allSatisfy { drawn in
-            let top = drawn.unit.top
-            return reply.hasCurrentLayout(in: top..<top + max(1, drawn.unit.layout.height))
-        }
+        plan.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
     }
 
     /// The lines that a strip draws and what they look like, as of the reply's current layout.

@@ -1499,6 +1499,41 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
 }
 
 @MainActor
+@Test("Items of a list before the item that changes stay current while a job waits for the rest")
+func listItemsBeforeAChangeStayCurrent() async throws {
+    func list(lastItem: String) -> TestDocument {
+        TestDocument([
+            .list(
+                TestList(
+                    items: (1...30).map {
+                        (nil, [.paragraph([.text($0 == 30 ? lastItem : "Item number \($0)")])])
+                    }
+                )
+            )
+        ])
+    }
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(list(lastItem: "Item number 30"), jobs: jobs)
+    await reply.laidOut()
+    jobs.isHolding = true
+    reply.synchronousBudget = .zero
+    let changed = list(lastItem: "Item number 30, which grows as it streams")
+    var changes = PatchChanges()
+    changes.changedBlocks[1] = changed.blocks[0].records.count - 1
+    reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+    try #require(jobs.isHoldingAJob)
+    let units = reply.allUnits()
+    try #require(units.count == 30)
+
+    #expect(reply.hasCurrentLayout(units[0]))
+    #expect(reply.hasCurrentLayout(units[28]))
+    #expect(!reply.hasCurrentLayout(units[29]))
+    reply.setWidth(300)
+    #expect(!reply.hasCurrentLayout(units[0]))
+}
+
+@MainActor
 @Test("Text in view stays laid out when a block above it changes its padding with the style")
 func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
     var padded = TextSize.standard.style

@@ -2516,6 +2516,31 @@ package final class ReplyLayout {
         return true
     }
 
+    /// Returns whether a unit shows its block's current text in the current style, so that no
+    /// layout job replaces it.
+    ///
+    /// If a change to the block leaves the unit's text as it was, the unit stays current while a
+    /// job waits to lay out the units after it. While a job lays out the block, the unit counts
+    /// as current only if the block's latest revision is laid out.
+    ///
+    /// - Parameter unit: A unit that the reply returned.
+    /// - Returns: `false` if a job waits to lay out the unit or a unit before it, if the unit is
+    ///   in an earlier style, or if its block is gone.
+    package func hasCurrentLayout(_ unit: PlacedUnit) -> Bool {
+        let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
+        guard let index = positions[key], entries[index].version == unit.id.version else {
+            return false
+        }
+        let entry = entries[index]
+        guard styleReference(of: entry) === styleReference else {
+            return false
+        }
+        if let first = pending[key] {
+            return unit.id.index < first
+        }
+        return entry.laidOutRevision == entry.revision
+    }
+
     /// Returns whether the visible area shows units of a block that are not laid out and so have
     /// only an estimated height.
     ///
