@@ -191,11 +191,9 @@ package struct BlockText {
         }
         let boundaries = GraphemeClusterBoundaries(of: string.string)
         var clusters: [Range<Int>] = []
-        for start in runStarts where !boundaries.contains(start) {
-            let cluster = boundaries.cluster(containing: start)
-            if clusters.last != cluster {
-                clusters.append(cluster)
-            }
+        for start in runStarts
+        where start >= clusters.last?.upperBound ?? 0 && !boundaries.contains(start) {
+            clusters.append(boundaries.cluster(containing: start))
         }
         for cluster in clusters {
             string.setAttributes(
