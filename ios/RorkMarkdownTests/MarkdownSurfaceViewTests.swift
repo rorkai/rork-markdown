@@ -1,6 +1,7 @@
-import RorkMarkdown
 import Testing
 import UIKit
+
+@testable import RorkMarkdown
 
 @MainActor
 @Test("A drag that starts on the text scrolls the enclosing scroll view")
@@ -90,6 +91,58 @@ func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
         frames.run()
     }
     #expect(surface.subviews.flatMap(\.subviews).filter(\.isHidden).count == 4)
+}
+
+@MainActor
+@Test("A code block shows the hidden card that the window's pool kept from a view that left")
+func codeBlockTakesPooledCardOfViewThatLeft() async throws {
+    let window = try makeWindow()
+    window.isHidden = false
+    weak var card: CodeBlockView?
+    do {
+        let first = await surfaceShowingCode(in: window)
+        let shown = try #require(codeCards(in: first).first)
+        card = shown
+        first.reply = nil
+        first.removeFromSuperview()
+    }
+    #expect(card?.isHidden == true)
+    #expect(card?.superview == nil)
+    let second = await surfaceShowingCode(in: window)
+    #expect(codeCards(in: second).count == 1)
+    #expect(codeCards(in: second).first === card)
+    #expect(card?.isHidden == false)
+}
+
+@MainActor
+@Test("A view starts loading the copy symbols of its reply's code blocks when it gets the reply")
+func viewLoadsCopySymbolsWithItsReply() {
+    let size: CGFloat = 13.75
+    var style = TextSize.standard.style
+    style.codeHeader?.symbolSize = size
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+    #expect(!CodeBlockView.hasSymbols(pointSize: size))
+    surface.reply = document.layout
+    #expect(CodeBlockView.hasSymbols(pointSize: size))
+}
+
+@MainActor
+private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceView {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.spareTimeQueue = SpareTimeQueue(now: { 0 })
+    window.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    return surface
+}
+
+@MainActor
+private func codeCards(in surface: MarkdownSurfaceView) -> [CodeBlockView] {
+    surface.subviews.flatMap(\.subviews).compactMap { $0 as? CodeBlockView }
 }
 
 @MainActor

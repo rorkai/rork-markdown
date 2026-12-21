@@ -176,13 +176,18 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
         return scrollView.contentOffset.x
     }
 
-    /// Hides the card and stops its scrolling, so that it can show another code block later.
+    /// Hides the card, stops its scrolling and removes its scroll view's pan gesture recognizer
+    /// from the surface that held it, so that any surface can show another code block on it later.
     func prepareForReuse() {
         isHidden = true
         onScroll = nil
         onCopy = nil
         showsCopied = false
         scrollToStart()
+        let pan = scrollView.panGestureRecognizer
+        if let holder = pan.view, holder !== scrollView {
+            holder.removeGestureRecognizer(pan)
+        }
     }
 
     /// Stops the code's scrolling and shows the start of its lines, without telling the surface.
@@ -272,12 +277,17 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     /// The point sizes whose symbols load off the main actor.
     private static var loadingSymbols: Set<CGFloat> = []
 
+    /// Returns whether the copy button's symbols at a point size are loaded or loading.
+    static func hasSymbols(pointSize: CGFloat) -> Bool {
+        loadedSymbols[pointSize] != nil || loadingSymbols.contains(pointSize)
+    }
+
     /// Loads the copy button's symbols at a point size off the main actor, unless they are
     /// loaded or loading already.
     ///
-    /// The first symbol that a process looks up loads the catalog of symbols, which took about
-    /// 2 ms on the iOS 27.0 simulator on 2026-12-15. A card that needs the symbols before they
-    /// arrive looks them up itself.
+    /// The first symbol that a process looks up loads the catalog of symbols, which took 2.9 and
+    /// 11.1 ms in two runs on the iOS 27.2 simulator on 2026-12-21. A card that needs the symbols
+    /// before they arrive looks them up itself.
     ///
     /// - Parameter pointSize: The point size of the symbols, as the style's code header gives it.
     static func loadSymbols(pointSize: CGFloat) {
