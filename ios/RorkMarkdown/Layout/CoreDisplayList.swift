@@ -54,6 +54,28 @@ package final class CoreDisplayList: Sendable {
         package var containsEnd: Bool
     }
 
+    /// A grapheme cluster of a line, with the edges where its text starts and ends.
+    ///
+    /// The text of a right-to-left cluster starts at its right edge. A negative advance can put
+    /// the end edge before the start edge in the cluster's direction.
+    package struct GraphemeEdges: Equatable, Sendable {
+        /// The part of the cluster's text on the line, in UTF-16 code units from the start of the
+        /// paragraph's text.
+        package var textRange: Range<Int>
+
+        /// The distance from the paragraph's left edge to the edge where the text starts.
+        package var start: CGFloat
+
+        /// The distance from the paragraph's left edge to the edge where the text ends.
+        package var end: CGFloat
+
+        /// The direction of the text, `.leftToRight` or `.rightToLeft`.
+        package var writingDirection: NSWritingDirection
+
+        /// The left and right edges of the cluster.
+        package var extent: ClosedRange<CGFloat> { min(start, end)...max(start, end) }
+    }
+
     /// The line groups of the paragraph, from the top.
     package let lineGroups: [LineGroup]
 
@@ -199,8 +221,7 @@ package final class CoreDisplayList: Sendable {
         return rects.map { part in
             SelectionRect(
                 rect: CGRect(part.rect),
-                writingDirection: part.direction == RMD_WRITING_DIRECTION_RIGHT_TO_LEFT
-                    ? .rightToLeft : .leftToRight,
+                writingDirection: NSWritingDirection(part.direction),
                 containsStart: part.contains_start,
                 containsEnd: part.contains_end
             )
@@ -234,6 +255,43 @@ package final class CoreDisplayList: Sendable {
         .map(CGRect.init)
     }
 
+    /// Returns the edges of every grapheme cluster of a line, in the order of the text.
+    ///
+    /// The rectangles that ``selectionRects(for:in:)`` gives for a range on the line lie at these
+    /// edges when the range leaves out the character that ends the line. So one call places every
+    /// link, background and strikethrough on the line, where a selection for each would walk the
+    /// line each time.
+    ///
+    /// A line that continues across line groups gives the clusters of all its parts, whichever of
+    /// them the indices name. The part of a cluster after a line start inside it counts as a
+    /// cluster.
+    ///
+    /// - Parameters:
+    ///   - line: The index of the line in its line group.
+    ///   - group: The index in ``lineGroups`` of the line group that holds the line.
+    /// - Returns: The line's clusters, with distances in points.
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core fails.
+    package func graphemeEdges(
+        ofLine line: Int,
+        inLineGroup group: Int
+    ) throws(CoreFontState.Failure) -> [GraphemeEdges] {
+        let length = lineGroups[group].line(at: line).textRange.count
+        return try Self.fetch(empty: RmdGraphemeEdges(), capacity: length) {
+            edges,
+            capacity,
+            count in
+            rmd_display_list_grapheme_edges(displayList, group, line, edges, capacity, count)
+        }
+        .map { cluster in
+            GraphemeEdges(
+                textRange: Int(cluster.text_start)..<Int(cluster.text_end),
+                start: CGFloat(cluster.start_x),
+                end: CGFloat(cluster.end_x),
+                writingDirection: NSWritingDirection(cluster.direction)
+            )
+        }
+    }
+
     /// Returns the identities of the formulas that the display list lays out as their text, in
     /// the order of the text.
     ///
@@ -249,12 +307,13 @@ package final class CoreDisplayList: Sendable {
     }
 
     /// Returns the values that a call of the core writes to an array, calling it again with a
-    /// larger array when the first one was too small.
+    /// larger array when the first one, which holds `capacity` values, was too small.
     private static func fetch<Value>(
         empty: Value,
+        capacity: Int = 8,
         _ call: (UnsafeMutablePointer<Value>, Int, UnsafeMutablePointer<Int>) -> RmdStatus
     ) throws(CoreFontState.Failure) -> [Value] {
-        var values = [Value](repeating: empty, count: 8)
+        var values = [Value](repeating: empty, count: max(1, capacity))
         var count = 0
         while true {
             let capacity = values.count
@@ -274,6 +333,64 @@ package final class CoreDisplayList: Sendable {
     /// Returns an offset as the core takes it, where an offset past the end means the end.
     private static func offset(_ offset: Int) -> UInt32 {
         UInt32(clamping: offset)
+    }
+}
+
+extension RandomAccessCollection<CoreDisplayList.GraphemeEdges> where Index == Int {
+    /// Returns the clusters that a range of the text covers, out of the clusters of one line in the
+    /// order of the text.
+    ///
+    /// A range that starts inside a cluster covers it, and one that ends inside a cluster does not,
+    /// as in ``CoreDisplayList/selectionRects(for:in:)``. A selection that starts or ends inside a
+    /// typeset formula covers the whole formula, but this method does not extend a range that way,
+    /// because the clusters do not tell which of them belong to a formula.
+    ///
+    /// - Parameter range: Offsets in UTF-16 code units from the start of the paragraph's text.
+    /// - Returns: The covered clusters, which are none for a range on another line.
+    package func covered(by range: Range<Int>) -> SubSequence {
+        let first = partitioningIndex { $0.textRange.upperBound > range.lowerBound }
+        let end = partitioningIndex { $0.textRange.upperBound > range.upperBound }
+        return self[first..<Swift.max(first, end)]
+    }
+
+    /// Returns the left and right edges of each stretch of the clusters that lie side by side and
+    /// run in one direction, from left to right.
+    ///
+    /// The clusters follow one another in the text of one line. A cluster whose end edge a
+    /// negative advance puts before its start edge is a stretch of its own, as in
+    /// ``CoreDisplayList/selectionRects(for:in:)``. Edges up to 0.001 points apart count as
+    /// touching, in the `Float` arithmetic that the core compares them in.
+    package func contiguousExtents() -> [ClosedRange<CGFloat>] {
+        let tolerance: Float = 0.001
+        func reaches(_ edge: CGFloat, _ other: CGFloat, in direction: NSWritingDirection) -> Bool {
+            let (left, right) = direction == .rightToLeft ? (edge, other) : (other, edge)
+            return Float(left) <= Float(right) + tolerance
+        }
+        var extents: [ClosedRange<CGFloat>] = []
+        var last: (end: CGFloat, direction: NSWritingDirection, isReversed: Bool)?
+        for cluster in self {
+            let direction = cluster.writingDirection
+            let isReversed = !reaches(cluster.end, cluster.start, in: direction)
+            if let previous = last, let extent = extents.last,
+                !isReversed, !previous.isReversed, direction == previous.direction,
+                reaches(previous.end, cluster.start, in: direction),
+                reaches(cluster.end, previous.end, in: direction)
+            {
+                let left = Swift.min(extent.lowerBound, cluster.extent.lowerBound)
+                let right = Swift.max(extent.upperBound, cluster.extent.upperBound)
+                extents[extents.count - 1] = left...right
+            } else {
+                extents.append(cluster.extent)
+            }
+            last = (cluster.end, direction, isReversed)
+        }
+        return extents.sorted { $0.lowerBound < $1.lowerBound }
+    }
+}
+
+extension NSWritingDirection {
+    fileprivate init(_ direction: RmdWritingDirection) {
+        self = direction == RMD_WRITING_DIRECTION_RIGHT_TO_LEFT ? .rightToLeft : .leftToRight
     }
 }
 
