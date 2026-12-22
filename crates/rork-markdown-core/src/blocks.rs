@@ -17,14 +17,15 @@
 //! until later text tells whether they belong to it. These are the line ending after a
 //! paragraph's last line, blank lines after indented code, and a paragraph's opening lines while
 //! they could still be link reference definitions, a task list marker or the header row of a
-//! table.
+//! table. Lines that could be a definition with a long label show anyway, and go again if they
+//! are one, because few long texts in brackets are labels.
 
 use std::ops::Range;
 
 use crate::definition::Definitions;
 use crate::document::{Document, RecordKind};
 use crate::html::{self, Start as HtmlStart};
-use crate::inline::{Inlines, Span};
+use crate::inline::{Inlines, Span, TEXT_LIMIT};
 use crate::leaf::{self, Begin, CODE_INDENT, Context, Pending, Verdict};
 use crate::math::{Closer, Hold, MathDelimiters, Opener, SOURCE_LIMIT};
 use crate::memory;
@@ -458,10 +459,12 @@ struct Paragraph {
     read: usize,
     /// The inline content that the model shows, once it shows the paragraph.
     inlines: Option<Inlines>,
+    /// Whether the model shows lines that could still be a definition, which a long label does.
+    early: bool,
     /// The first byte of each line before `last` that the model shows, because a table that
     /// takes `last` as its header row reads them again without it.
     starts: Vec<usize>,
-    /// What `definitions` held when `last` started, while the paragraph is hidden.
+    /// What `definitions` held when `last` started, while the paragraph could be a definition.
     before: Definitions,
     /// Whether a delimiter row can still turn the paragraph's latest line into the header row of
     /// a table, so that a first line that starts with `|` waits for the next line.
@@ -1234,7 +1237,8 @@ impl Blocks {
             && self.line.matched < self.stack.len()
             && let Open::Paragraph(paragraph) = &mut self.open
         {
-            paragraph.continue_with(&mut self.model, source, &mut self.references, first);
+            let depth = self.stack.len();
+            paragraph.continue_with(&mut self.model, source, &mut self.references, first, depth);
             self.line.status = Status::Settled(Role::Text);
             return;
         }
@@ -1264,7 +1268,14 @@ impl Blocks {
         let role = match verdict {
             Verdict::Text => {
                 if let Open::Paragraph(paragraph) = &mut self.open {
-                    paragraph.continue_with(&mut self.model, source, &mut self.references, first);
+                    let depth = self.stack.len();
+                    paragraph.continue_with(
+                        &mut self.model,
+                        source,
+                        &mut self.references,
+                        first,
+                        depth,
+                    );
                     Role::Text
                 } else if let Open::Table(table) = &mut self.open {
                     table.row = Some(Row::new(first, false));
@@ -1634,6 +1645,9 @@ impl Blocks {
     /// innermost quote grow when such an item holds the paragraph.
     fn hidden_reach(&self) -> usize {
         let depth = self.stack.len();
+        if matches!(&self.open, Open::Paragraph(paragraph) if paragraph.early) {
+            return depth;
+        }
         match self.stack.last() {
             Some(Container {
                 frame: Frame::Item { .. },
@@ -1668,7 +1682,7 @@ impl Blocks {
             Role::Text => {
                 if let Open::Paragraph(paragraph) = open {
                     let counted = paragraph.counts();
-                    paragraph.extend(model, source, references, to, reach);
+                    paragraph.extend(model, source, references, to, (reach, depth));
                     revealed = !counted && paragraph.counts();
                 }
             }
@@ -2213,10 +2227,8 @@ impl Blocks {
         };
         let counted = paragraph.counts();
         paragraph.cancel_task(&mut self.model, source, &mut self.references);
-        if !paragraph.shown() {
-            paragraph.definitions.finish();
-            paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
-        }
+        let depth = self.stack.len();
+        paragraph.settle(&mut self.model, source, &mut self.references, depth);
         let shown = paragraph.shown();
         if let Some(inlines) = &mut paragraph.inlines {
             inlines.finish(&mut self.model, source, &mut self.references);
@@ -2227,7 +2239,6 @@ impl Blocks {
             self.add_child();
         }
         if shown {
-            let depth = self.stack.len();
             self.model.change(depth, |root| {
                 root.kind = RecordKind::Heading;
                 root.flags = 1;
@@ -2249,10 +2260,8 @@ impl Blocks {
         match &mut self.open {
             Open::Paragraph(paragraph) => {
                 let counted = paragraph.counts();
-                if !paragraph.shown() {
-                    paragraph.definitions.finish();
-                    paragraph.reveal(&mut self.model, source, &mut self.references, Arrived::All);
-                }
+                let depth = self.stack.len();
+                paragraph.settle(&mut self.model, source, &mut self.references, depth);
                 revealed = !counted && paragraph.counts();
                 if let Some(inlines) = &mut paragraph.inlines {
                     inlines.finish(&mut self.model, source, &mut self.references);
@@ -2538,59 +2547,64 @@ impl Paragraph {
             before: Definitions::new(),
             table,
             split: false,
+            early: false,
             task: item.map_or(Task::No, |item| Task::Maybe { item }),
         }
     }
 
     /// Returns whether the model shows the paragraph, which it does once the paragraph holds a
-    /// line that is not a link reference definition.
+    /// line that is not a link reference definition, or a label that takes long to arrive.
     fn shown(&self) -> bool {
         self.inlines.is_some()
     }
 
     /// Returns whether the paragraph counts as a block of its container, which it does once it
-    /// shows or once it starts with a task list marker.
+    /// holds a line that is not a definition or once it starts with a task list marker.
     fn counts(&self) -> bool {
-        self.shown() || matches!(self.task, Task::Marker { .. })
+        self.shown() && !self.early || matches!(self.task, Task::Marker { .. })
     }
 
-    /// Starts the paragraph's next line at `first`.
+    /// Starts the paragraph's next line at `first`, for a paragraph whose record would sit at
+    /// `depth`.
     fn continue_with(
         &mut self,
         model: &mut Model,
         source: &Source,
         references: &mut References,
         first: usize,
+        depth: usize,
     ) {
         let previous = self.last;
+        self.definitions.line_break();
+        self.hide_definition(model, source, references, depth);
         if let Some(inlines) = &mut self.inlines {
             inlines.line_break(model, source, references, previous, first);
             self.starts.push(previous.first);
         } else {
-            self.definitions.line_break();
             self.hidden.push(previous);
             let defined = self.definitions.defined().saturating_sub(self.dropped);
             let defined = defined.min(self.hidden.len());
             define(source, references, &self.hidden[..defined]);
             self.hidden.drain(..defined);
             self.dropped += defined;
-            self.before = self.definitions;
         }
+        self.before = self.definitions;
         self.last = span(first);
         self.read = first;
     }
 
     /// Reads the latest line up to `to` and lets the model show it.
     ///
-    /// While the paragraph is hidden, the outermost `reach` open records still grow to hold its
-    /// text.
+    /// The paragraph's record sits at `depth`. While the paragraph is hidden, the outermost
+    /// `reach` open records still grow to hold its text. A long label shows only where all of
+    /// them do, so that none has to shrink again when the label starts a definition.
     fn extend(
         &mut self,
         model: &mut Model,
         source: &Source,
         references: &mut References,
         to: usize,
-        reach: usize,
+        (reach, depth): (usize, usize),
     ) {
         let bytes = source.text().as_bytes();
         let new = &bytes[self.read..to];
@@ -2599,11 +2613,15 @@ impl Paragraph {
         }
         self.last.end = to;
         self.last.ending_end = to;
-        if !self.shown() {
+        if !self.shown() || self.early {
             self.definitions.feed(new);
-            if self.definitions.is_done() {
+            self.hide_definition(model, source, references, depth);
+            let shows = self.definitions.is_done()
+                || reach == depth && self.definitions.label_length() > TEXT_LIMIT;
+            if shows && !self.shown() {
                 self.reveal(model, source, references, Arrived::Part);
             }
+            self.early = self.shown() && !self.definitions.is_done();
         }
         self.read = to;
         if let Some(inlines) = &mut self.inlines {
@@ -2713,6 +2731,39 @@ impl Paragraph {
             .extend(self.hidden.drain(..).map(|line| line.first));
     }
 
+    /// Hides the lines that the model shows early once they turn out to hold a definition.
+    fn hide_definition(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        depth: usize,
+    ) {
+        if self.early && self.definitions.defined() > self.dropped {
+            self.early = false;
+            self.retract(model, source, references, depth);
+        }
+    }
+
+    /// Ends the text that the definitions are read from, and shows the lines that are none.
+    fn settle(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        references: &mut References,
+        depth: usize,
+    ) {
+        if self.shown() && !self.early {
+            return;
+        }
+        self.definitions.finish();
+        self.hide_definition(model, source, references, depth);
+        self.early = false;
+        if !self.shown() {
+            self.reveal(model, source, references, Arrived::All);
+        }
+    }
+
     /// Drops the paragraph's record, which the model shows, and hides its lines again.
     ///
     /// The links in its lines may take over the copies of definitions that they made, once the
@@ -2750,11 +2801,11 @@ impl Paragraph {
         references: &mut References,
         depth: usize,
     ) {
-        if self.shown() {
-            self.retract(model, source, references, depth);
-        } else {
+        if !self.shown() || self.early {
             self.definitions = self.before;
         }
+        self.early = false;
+        self.retract(model, source, references, depth);
         if let Some(previous) = self.hidden.pop() {
             self.last = previous;
             self.split = true;

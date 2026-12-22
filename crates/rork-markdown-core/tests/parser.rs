@@ -161,6 +161,73 @@ fn a_definition_stays_hidden_until_the_text_after_it_settles_it() {
     );
 }
 
+/// A paragraph that starts with a long text in brackets shows while the text could still be the
+/// label of a definition, and goes if it turns out to be one.
+#[test]
+fn a_long_text_in_brackets_shows_before_its_end_at_the_start_of_a_paragraph() {
+    let label = format!("[{}words", "word ".repeat(12));
+    assert_eq!(label.len(), 66);
+    let short = &label[..65];
+    assert_eq!(visible(&streamed(short)), "");
+    assert_eq!(visible(&streamed(&label)), label);
+    let two_lines = format!("{}\n{}", &label[..40], &label[41..]);
+    assert_eq!(visible(&streamed(&two_lines)), two_lines);
+
+    let definition = format!("{label}]: /url");
+    for item in ["", "> ", "- "] {
+        let reply = format!("{item}{definition}");
+        assert_eq!(visible(&streamed(&reply)), definition);
+        assert_eq!(visible(&finished(&reply)), "");
+        assert_eq!(visible(&streamed(&format!("{reply}\n\n"))), "");
+        assert_eq!(
+            visible(&finished(&format!("{reply} and text"))),
+            format!("{definition} and text")
+        );
+    }
+    assert_eq!(
+        visible(&streamed(&format!("{definition}\n'title'\nb"))),
+        "b"
+    );
+    assert_eq!(
+        visible(&streamed(&format!("{definition}\n'title' b"))),
+        "'title' b"
+    );
+}
+
+/// An item that holds only definitions counts no block, so a blank line in it keeps the list
+/// tight, even when the definition showed for a while.
+#[test]
+fn a_definition_that_showed_for_a_while_counts_as_no_block_of_its_item() {
+    let label = "word ".repeat(13);
+    for text in [
+        format!("- [{label}]: /url\n\n  b\n- c"),
+        format!("- b\n\n  [{label}]: /url\n- c"),
+        format!("- [{label}]: /url\n\n- c"),
+        format!("- [{label}] b\n\n  c"),
+        format!("- b\n\n  [{label}] c"),
+    ] {
+        let mut parser = Parser::new();
+        for byte in text.as_bytes() {
+            let _ = parser.push(&[*byte]);
+        }
+        let _ = parser.finish();
+        let short = finished(&text.replace(&label, "word"));
+        assert_eq!(list_flags(&parser), list_flags(&short), "{text:?}");
+    }
+}
+
+/// Returns the flags of each list and item.
+fn list_flags(parser: &Parser) -> Vec<(RecordKind, u16)> {
+    parser
+        .document()
+        .blocks
+        .iter()
+        .flat_map(|block| &block.records)
+        .filter(|record| matches!(record.kind, RecordKind::List | RecordKind::Item))
+        .map(|record| (record.kind, record.flags))
+        .collect()
+}
+
 #[test]
 fn what_only_the_next_line_decides_waits_for_that_line() {
     assert_eq!(

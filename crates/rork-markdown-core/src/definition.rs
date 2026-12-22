@@ -24,35 +24,21 @@ pub struct Definitions {
     /// The number of lines that the current definition holds without a title, while it reads a
     /// title that starts on a later line and could still fail.
     fallback: Option<usize>,
+    /// The characters read of the current definition's label.
+    label: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Start,
-    Label {
-        length: usize,
-        escaped: bool,
-        blank: bool,
-    },
+    Label { escaped: bool, blank: bool },
     Colon,
-    BeforeDestination {
-        broken: bool,
-    },
-    Angle {
-        escaped: bool,
-    },
-    Bare {
-        depth: u32,
-        escaped: bool,
-    },
-    AfterDestination {
-        spaced: bool,
-    },
+    BeforeDestination { broken: bool },
+    Angle { escaped: bool },
+    Bare { depth: u32, escaped: bool },
+    AfterDestination { spaced: bool },
     NextLine,
-    Title {
-        close: u8,
-        escaped: bool,
-    },
+    Title { close: u8, escaped: bool },
     AfterTitle,
     Done,
 }
@@ -65,6 +51,7 @@ impl Definitions {
             line: 0,
             defined: 0,
             fallback: None,
+            label: 0,
         }
     }
 
@@ -72,6 +59,12 @@ impl Definitions {
     /// [`defined`](Self::defined) on are text.
     pub fn is_done(&self) -> bool {
         self.state == State::Done
+    }
+
+    /// Returns the number of characters read of the label of the definition being read, which is
+    /// 0 before its `[`.
+    pub fn label_length(&self) -> usize {
+        self.label
     }
 
     /// Returns the number of lines from the paragraph's start that complete definitions hold.
@@ -92,15 +85,13 @@ impl Definitions {
     /// Reads the line ending between the current line and the next one.
     pub fn line_break(&mut self) {
         self.state = match self.state {
-            State::Label {
-                length,
-                escaped: _,
-                blank,
-            } if length < LABEL_LIMIT => State::Label {
-                length: length + 1,
-                escaped: false,
-                blank,
-            },
+            State::Label { blank, .. } if self.label < LABEL_LIMIT => {
+                self.label += 1;
+                State::Label {
+                    escaped: false,
+                    blank,
+                }
+            }
             State::BeforeDestination { broken: false } => State::BeforeDestination { broken: true },
             State::Bare { depth: 0, .. } | State::AfterDestination { .. } => {
                 self.fallback = Some(self.line + 1);
@@ -112,6 +103,7 @@ impl Definitions {
             },
             State::AfterTitle => {
                 self.defined = self.line + 1;
+                self.label = 0;
                 State::Start
             }
             State::Done => State::Done,
@@ -144,23 +136,17 @@ impl Definitions {
         let control = matches!(byte, 0x01..0x20 | 0x7F);
         self.state = match self.state {
             State::Start if byte == b'[' => State::Label {
-                length: 0,
                 escaped: false,
                 blank: true,
             },
-            State::Label {
-                length,
-                escaped,
-                blank,
-            } => {
-                let length = length + usize::from(byte & 0xC0 != 0x80);
+            State::Label { escaped, blank } => {
+                self.label += usize::from(byte & 0xC0 != 0x80);
                 if !escaped && byte == b']' {
                     if blank { self.fail() } else { State::Colon }
-                } else if length > LABEL_LIMIT || (!escaped && byte == b'[') {
+                } else if self.label > LABEL_LIMIT || (!escaped && byte == b'[') {
                     self.fail()
                 } else {
                     State::Label {
-                        length,
                         escaped: !escaped && byte == b'\\',
                         blank: blank && space,
                     }
@@ -199,6 +185,7 @@ impl Definitions {
             State::NextLine if matches!(byte, b'"' | b'\'' | b'(') => title(byte),
             State::NextLine => {
                 self.defined = self.fallback.take().unwrap_or(self.defined);
+                self.label = 0;
                 self.state = State::Start;
                 return self.step(byte);
             }

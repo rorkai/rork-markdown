@@ -18,7 +18,7 @@ use crate::model::{DEPTH_LIMIT, Kept, Model, Wrap};
 use crate::source::Source;
 
 /// The most characters after a `[` that hide while its `]` may still arrive.
-pub(super) const TEXT_LIMIT: usize = 64;
+pub const TEXT_LIMIT: usize = 64;
 
 /// The most records, and the most delimiters, in the brackets of a link that shows before its
 /// address does.
