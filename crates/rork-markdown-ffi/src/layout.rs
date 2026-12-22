@@ -1681,7 +1681,10 @@ fn unwrapped<'a>(style: &ParagraphStyle<'a>) -> ParagraphStyle<'a> {
 
 /// Writes values into an export's output array until either runs out, and returns how many
 /// values there were.
-fn write<T>(values: impl ExactSizeIterator<Item = T>, out: &mut [MaybeUninit<T>]) -> usize {
+pub(crate) fn write<T>(
+    values: impl ExactSizeIterator<Item = T>,
+    out: &mut [MaybeUninit<T>],
+) -> usize {
     let count = values.len();
     for (slot, value) in out.iter_mut().zip(values) {
         slot.write(value);
@@ -2292,7 +2295,7 @@ impl Drop for Table {
 ///
 /// `values` points to `count` readable values that stay unchanged during the call, unless `count`
 /// is 0.
-unsafe fn values<'a, T>(values: *const T, count: usize) -> Option<&'a [T]> {
+pub(crate) unsafe fn values<'a, T>(values: *const T, count: usize) -> Option<&'a [T]> {
     if count == 0 {
         return Some(&[]);
     }
@@ -2311,7 +2314,10 @@ unsafe fn values<'a, T>(values: *const T, count: usize) -> Option<&'a [T]> {
 ///
 /// `values` points to `capacity` writable values, which may be uninitialized and which nothing
 /// else reads or writes during the call, unless `capacity` is 0.
-unsafe fn outputs<'a, T>(values: *mut T, capacity: usize) -> Option<&'a mut [MaybeUninit<T>]> {
+pub(crate) unsafe fn outputs<'a, T>(
+    values: *mut T,
+    capacity: usize,
+) -> Option<&'a mut [MaybeUninit<T>]> {
     if capacity == 0 {
         return Some(&mut []);
     }
