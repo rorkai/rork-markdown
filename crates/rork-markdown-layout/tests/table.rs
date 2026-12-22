@@ -1,0 +1,308 @@
+//! Sets the widths of table columns and finds the words that they depend on.
+
+use rork_markdown_layout::table::{CellWidths, Error, TableMetrics, column_widths, word_ranges};
+
+const PHONE: TableMetrics = TableMetrics {
+    width: 370.0,
+    point_size: 17.0,
+    cell_padding: 24.0,
+};
+
+/// Returns the cells of rows that have a cell in every column, from the widths of the text and the
+/// word of each cell.
+fn cells(columns: usize, widths: &[(f32, f32)]) -> Vec<CellWidths> {
+    let widths = widths.iter().enumerate();
+    widths
+        .map(|(index, &(text, word))| CellWidths {
+            column: index % columns,
+            text,
+            word,
+        })
+        .collect()
+}
+
+fn words(text: &str) -> Vec<&str> {
+    word_ranges(text)
+        .into_iter()
+        .flatten()
+        .map(|range| &text[range])
+        .collect()
+}
+
+#[test]
+fn columns_take_the_width_of_their_text_when_the_table_fits() {
+    let cells = cells(2, &[(40.0, 40.0), (60.5, 60.5), (81.0, 30.0), (0.0, 0.0)]);
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![88.0, 64.0]));
+    assert_eq!(
+        column_widths(&cells[..3], 2, &PHONE),
+        Ok(vec![88.0, 64.0]),
+        "a row whose last cell has not arrived"
+    );
+}
+
+#[test]
+fn a_row_can_leave_out_cells() {
+    let mut cells = cells(
+        2,
+        &[(40.0, 40.0), (40.0, 40.0), (81.0, 30.0), (100.0, 30.0)],
+    );
+    cells.remove(2);
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![40.0, 104.0]));
+}
+
+#[test]
+fn wide_columns_share_what_narrow_ones_leave() {
+    let wide = TableMetrics {
+        width: 700.0,
+        ..PHONE
+    };
+    let header = [(30.0, 30.0), (50.0, 50.0), (70.0, 70.0)];
+    let row = [(48.0, 48.0), (900.0, 40.0), (400.0, 40.0)];
+    assert_eq!(
+        column_widths(&cells(3, &[header, row].concat()), 3, &wide),
+        Ok(vec![48.0, 290.0, 290.0])
+    );
+    let row = [(400.0, 40.0), (180.0, 40.0), (900.0, 40.0)];
+    assert_eq!(
+        column_widths(&cells(3, &[header, row].concat()), 3, &wide),
+        Ok(vec![222.0, 184.0, 222.0]),
+        "a column with less text than an equal share keeps its width"
+    );
+}
+
+#[test]
+fn a_table_with_too_many_columns_is_wider_than_the_reply() {
+    let cells = cells(
+        4,
+        &[(300.0, 40.0), (300.0, 170.0), (300.0, 40.0), (20.0, 20.0)],
+    );
+    assert_eq!(
+        column_widths(&cells, 4, &PHONE),
+        Ok(vec![136.0, 170.0, 136.0, 24.0])
+    );
+}
+
+#[test]
+fn two_columns_fit_side_by_side_in_larger_text() {
+    let cells = cells(2, &[(900.0, 40.0); 4]);
+    for (point_size, width) in [(17.0, 161.0), (23.0, 161.0), (26.0, 161.0), (27.0, 216.0)] {
+        let metrics = TableMetrics {
+            point_size,
+            ..PHONE
+        };
+        assert_eq!(
+            column_widths(&cells, 2, &metrics),
+            Ok(vec![width, width]),
+            "at {point_size} points"
+        );
+    }
+}
+
+#[test]
+fn a_word_that_fits_half_the_reply_does_not_widen_its_column() {
+    for (point_size, words) in [(23.0, [153.0, 40.0]), (17.0, [153.0, 153.0])] {
+        let metrics = TableMetrics {
+            width: 360.0,
+            point_size,
+            ..PHONE
+        };
+        let header = words.map(|word| (500.0, word));
+        assert_eq!(
+            column_widths(&cells(2, &header), 2, &metrics),
+            Ok(vec![156.0, 156.0]),
+            "at {point_size} points"
+        );
+    }
+}
+
+#[test]
+fn whole_steps_do_not_make_a_table_wrap_that_fits() {
+    let header = [(74.0, 74.0), (245.0, 80.0)];
+    assert_eq!(
+        column_widths(&cells(2, &header), 2, &PHONE),
+        Ok(vec![76.0, 246.0])
+    );
+}
+
+#[test]
+fn whole_steps_do_not_make_a_table_scroll_that_fits() {
+    let header = [(26.0, 26.0), (500.0, 40.0), (500.0, 40.0)];
+    assert_eq!(
+        column_widths(&cells(3, &header), 3, &PHONE),
+        Ok(vec![26.0, 136.0, 136.0])
+    );
+}
+
+#[test]
+fn a_table_that_fits_exactly_does_not_scroll() {
+    let widths = [(64.3, 64.3), (191.9, 191.9), (65.0, 65.0), (257.0, 257.0)];
+    assert_eq!(
+        column_widths(&cells(2, &widths), 2, &PHONE),
+        Ok(vec![65.0, 257.0])
+    );
+}
+
+#[test]
+fn text_that_fills_whole_steps_makes_no_width_negative() {
+    let widths = [(12.1, 12.1), (12.1, 12.1), (72.0, 72.0), (15.999_999, 15.0)];
+    assert_eq!(
+        column_widths(&cells(2, &widths), 2, &PHONE),
+        Ok(vec![72.0, 16.0])
+    );
+}
+
+#[test]
+fn a_long_word_makes_a_column_no_wider_than_the_reply() {
+    let long_word = [(30.0, 30.0), (30.0, 30.0), (30.0, 30.0), (2_000.0, 2_000.0)];
+    assert_eq!(
+        column_widths(&cells(2, &long_word), 2, &PHONE),
+        Ok(vec![32.0, 346.0])
+    );
+    let narrow = TableMetrics {
+        width: 28.0,
+        ..PHONE
+    };
+    assert_eq!(
+        column_widths(&cells(1, &long_word), 1, &narrow),
+        Ok(vec![4.0])
+    );
+}
+
+#[test]
+fn a_long_word_counts_only_before_its_column_wraps() {
+    let header = [(30.0, 30.0), (30.0, 30.0)];
+    let long_word = [(200.0, 200.0), (30.0, 30.0)];
+    let sentences = [(500.0, 30.0), (500.0, 30.0)];
+    let before = cells(2, &[header, long_word, sentences].concat());
+    assert_eq!(column_widths(&before, 2, &PHONE), Ok(vec![200.0, 136.0]));
+    let after = cells(2, &[header, sentences, long_word].concat());
+    assert_eq!(column_widths(&after, 2, &PHONE), Ok(vec![161.0, 161.0]));
+}
+
+#[test]
+fn a_cell_that_fits_a_column_narrower_than_its_steps_does_not_wrap() {
+    let metrics = TableMetrics {
+        width: 380.0,
+        ..PHONE
+    };
+    let header = [(161.0, 40.0), (450.0, 30.0)];
+    assert_eq!(
+        column_widths(&cells(2, &header), 2, &metrics),
+        Ok(vec![166.0, 166.0])
+    );
+    let long_word = [(180.0, 180.0), (30.0, 30.0)];
+    assert_eq!(
+        column_widths(&cells(2, &[header, long_word].concat()), 2, &metrics),
+        Ok(vec![180.0, 152.0])
+    );
+}
+
+#[test]
+fn a_column_that_wraps_never_widens_while_the_table_arrives() {
+    let mut state = 7_u32;
+    let mut random = move |below: u16| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [_, _, low, high] = state.to_le_bytes();
+        f32::from(u16::from_le_bytes([low, high]) % below)
+    };
+    let mut wrapped = 0;
+    for table in 0..150 {
+        let columns = 1 + table % 6;
+        let longest = [60, 200, 900][table % 3];
+        let metrics = TableMetrics {
+            width: 300.0 + random(500),
+            point_size: 12.0 + random(20),
+            ..PHONE
+        };
+        let header: Vec<_> = (0..columns)
+            .map(|_| {
+                let word = random(120);
+                (word + random(60), word)
+            })
+            .collect();
+        let mut cells = cells(columns, &header);
+        let mut widths = column_widths(&cells, columns, &metrics).unwrap_or_default();
+        for index in columns..columns * 8 {
+            let text = random(longest);
+            let word = text.min(random(300));
+            let column = index % columns;
+            cells.push(CellWidths {
+                column,
+                ..CellWidths::default()
+            });
+            for arrived in 1_u16..=24 {
+                let shown = cells.clone();
+                let text = text * f32::from(arrived) / 24.0;
+                let word = text.min(word);
+                cells[index] = CellWidths { column, text, word };
+                let next = column_widths(&cells, columns, &metrics).unwrap_or_default();
+                for column in 0..columns {
+                    let mut shown = shown.iter().filter(|cell| cell.column == column);
+                    if shown.any(|cell| cell.text > widths[column]) {
+                        wrapped += 1;
+                        assert!(
+                            next[column] <= widths[column] + 0.01,
+                            "column {column} of table {table} went from {widths:?} to {next:?}"
+                        );
+                    }
+                }
+                widths = next;
+            }
+        }
+    }
+    assert!(wrapped > 10_000, "only {wrapped} columns wrapped");
+}
+
+#[test]
+fn a_measure_that_is_no_length_and_a_column_past_the_table_are_errors() {
+    for measure in [-1.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            column_widths(&cells(1, &[(measure, 0.0)]), 1, &PHONE),
+            Err(Error::InvalidMeasure)
+        );
+        let metrics = TableMetrics {
+            width: measure,
+            ..PHONE
+        };
+        assert_eq!(column_widths(&[], 1, &metrics), Err(Error::InvalidMeasure));
+    }
+    let cells = cells(2, &[(1.0, 1.0); 2]);
+    assert_eq!(column_widths(&cells, 1, &PHONE), Err(Error::InvalidColumn));
+    assert_eq!(column_widths(&cells, 0, &PHONE), Err(Error::InvalidColumn));
+    assert_eq!(column_widths(&[], 0, &PHONE), Ok(vec![]));
+}
+
+#[test]
+fn words_end_where_a_line_can_end() {
+    assert_eq!(
+        words(" one  two-three\nfour "),
+        ["one", "two-", "three", "four"]
+    );
+    assert_eq!(
+        words("https://example.com/docs/a.html"),
+        ["https://", "example.com/", "docs/", "a.html"]
+    );
+    assert_eq!(words("你好。OK"), ["你", "好。", "OK"]);
+    assert_eq!(words("a\tb 10\u{a0}km"), ["a", "b", "10\u{a0}km"]);
+    assert_eq!(words(" \n"), Vec::<&str>::new());
+}
+
+#[test]
+fn thai_words_end_between_any_two_clusters() {
+    assert_eq!(words("กำแฟ ok"), ["กำ", "แ", "ฟ", "ok"]);
+    assert_eq!(words("ก\u{301}ข"), ["ก\u{301}", "ข"]);
+}
+
+#[test]
+fn a_word_holds_whole_clusters_and_its_soft_hyphens() {
+    assert_eq!(words("a\u{600} b"), ["a\u{600} ", "b"]);
+    assert_eq!(words("a \u{301}b"), ["a \u{301}b"]);
+    assert_eq!(words("ta\u{ad}ble cell"), ["ta\u{ad}ble", "cell"]);
+}
+
+#[test]
+fn a_word_ends_before_white_space_and_starts_with_no_break_spaces() {
+    assert_eq!(words("\u{a0}name\u{a0} "), ["\u{a0}name"]);
+    assert_eq!(words("\u{200b}name\u{200b}\u{200e}"), ["name"]);
+    assert_eq!(words("\u{34f} name"), ["name"]);
+}

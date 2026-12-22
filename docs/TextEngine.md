@@ -552,7 +552,17 @@ The selection tests run against both engines during the migration and compare ca
 
 ## Blocks that are not plain text
 
-A code block lays out without wrapping, as paragraphs that each hold a stretch of its lines, so a long block that streams lays out only its last stretch. A table row stays one paragraph with tab stops between its cells, as it is today, so the migration does not change how a table looks. Laying out each cell as a paragraph, with column widths from the narrowest and widest layout of each cell, is new behavior with a risk of its own, because each streamed row could move every column. It gets a step of its own. Images keep rendering as text, as they do today, and so does math until the steps in [Math.md](Math.md#steps) change it, as [Math](#math) describes. Code cards and the app's own views for code blocks are attachments, whose size the platform supplies. The core leaves room for them, and the platform places its views there.
+A code block lays out without wrapping, as paragraphs that each hold a stretch of its lines, so a long block that streams lays out only its last stretch. A table row stays one paragraph with tab stops between its cells, as it is today, so the migration does not change how a table looks. Laying out each cell as a paragraph, with column widths from the narrowest and widest layout of each cell, is new behavior with a risk of its own, because each streamed row could move every column. It gets a step of its own, for which the core sets the widths as [Table columns](#table-columns) describes. Images keep rendering as text, as they do today, and so does math until the steps in [Math.md](Math.md#steps) change it, as [Math](#math) describes. Code cards and the app's own views for code blocks are attachments, whose size the platform supplies. The core leaves room for them, and the platform places its views there.
+
+### Table columns
+
+The platform lays out each cell on lines that do not wrap and gives the core the width of its text and of one of its words, which `rmd_word_ranges` finds. `rmd_table_column_widths` turns them into the widths of the columns.
+
+A table that fits the reply takes just the width of its text, in steps of 8 points for each column as far as they fit. In a wider table, columns with little text keep the width of their text, and the others share the rest equally and wrap. A column that wraps keeps at least 8 em. On a phone at the standard text size, that leaves about 50 points of a third column visible, which shows that the table scrolls. Two columns of 8 em miss the width of a phone by a few points in larger text, so half the width is enough for a column when it holds 6 em. When even these widths do not fit, the table is wider than the reply and scrolls.
+
+A long word widens its column only when it is in the header row or starts a cell, and only before a cell of the column has wrapped. A column that grew later would put earlier cells back on fewer lines, and the table would get shorter while its reply streams. The price is that a word wider than its column can end up on several lines. The [measurement](TextEngineMeasurements.md#table-columns) compares this rule with others on tables of real replies.
+
+Two cases remain in which a cell needs fewer lines than before. Text can change after it arrived, as when a link shows its source until its end arrives. And a line breaker can need fewer lines in a narrower column. Core Text sets `Risk of missing move / being opposite` in the semibold system font at 17 points on three lines at 172 points and on two at 168 (macOS 27.0.1, 2026-12-22). A platform that shows a streaming table therefore keeps the height of a row that would get shorter.
 
 ## Math
 

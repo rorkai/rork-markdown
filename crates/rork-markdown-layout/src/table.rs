@@ -1,0 +1,387 @@
+//! The widths of a table's columns, and the words of a cell that they depend on.
+//!
+//! A platform lays out each cell on lines that do not wrap, measures its text and its words, and
+//! gives the measures to [`column_widths`] in reading order. The widths follow four rules.
+//!
+//! - A table whose cells all fit on one line within the width of the reply takes just the width
+//!   that its text needs.
+//! - In a wider table, columns with little text keep the width of their text, and the others
+//!   share the rest of the reply's width equally and wrap.
+//! - A column that wraps stays at least 8 em wide, and as wide as the words that
+//!   [`CellWidths::word`] describes, but never wider than the reply. Half the width of the reply
+//!   is enough when it holds 6 em, so that two columns fit side by side in larger text too.
+//! - When even these least widths do not fit, each column takes its least width, and the table is
+//!   wider than the reply and scrolls.
+//!
+//! While a reply streams, its cells arrive in reading order. Text that arrives at the end of the
+//! table makes no column wider once an earlier cell of the column has wrapped, because a wider
+//! column would put that cell back on fewer lines, and the table would get shorter while someone
+//! reads it.
+//! So a word counts only when it starts its cell and no cell before it wrapped in its column. The
+//! words of the header all count, because the header row arrives as a whole. A word that does not
+//! count ends up on several lines when its column is narrower.
+//!
+//! Text can also change after it arrived. A link shows its source until its end arrives. An opening
+//! quotation mark can leave the first word once a Korean letter follows it, and a no-break space
+//! after the first word joins it once a letter follows the space. The widths then follow the new
+//! text, and a column can get wider.
+//!
+//! The rules and the 8 em come from a comparison on tables of real replies, which
+//! `docs/TextEngineMeasurements.md` describes.
+
+use std::fmt;
+use std::mem;
+use std::ops::Range;
+
+use icu_properties::CodePointMapData;
+use icu_properties::props::LineBreak;
+
+use crate::analysis::{self, Analysis, Analyzer};
+use crate::shape::narrow;
+use crate::typesetter::is_tab_whitespace;
+
+/// The widths of columns that show their whole text grow in steps of this many points, so that a
+/// column does not move the ones after it with every letter that arrives.
+const STEP: f64 = 8.0;
+
+/// The least width of a column that wraps, in em.
+///
+/// At the standard text size, two such columns fit a phone and leave a part of the third one
+/// visible, which tells the reader that the table scrolls.
+const LEAST_EMS: f64 = 8.0;
+
+/// The least width in em of a column that takes half the width of the reply.
+const LEAST_EMS_OF_HALF: f64 = 6.0;
+
+/// The column of a cell and the widths of its text in points, measured on lines that do not wrap.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CellWidths {
+    /// The index of the cell's column, from 0 for the first one of a row.
+    pub column: usize,
+    /// The width of the cell's widest line.
+    pub text: f32,
+    /// The width of the widest word in a cell of the header row. In any other cell, the width of
+    /// the text from its start to the end of its first word, so that white space before the word
+    /// counts too. The words are the ranges that [`word_ranges`] finds.
+    pub word: f32,
+}
+
+/// The measures of a table that all its columns share, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TableMetrics {
+    /// The width that the table can take without scrolling.
+    pub width: f32,
+    /// The point size of the table's text, which is one em.
+    pub point_size: f32,
+    /// The padding of a cell on its left and right sides together.
+    pub cell_padding: f32,
+}
+
+/// Why a table has no column widths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Error {
+    /// A measure is negative or not finite.
+    InvalidMeasure,
+    /// A cell lies in a column that the table does not have.
+    InvalidColumn,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidMeasure => "a measure of the table is negative or not finite",
+            Self::InvalidColumn => "a cell lies in a column that the table does not have",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Returns the width in points of each of a table's columns, without the padding of its cells.
+///
+/// `cells` holds the cells in reading order. The first `columns` of them are the header row, and a
+/// later row can leave out cells without text. The module docs describe the rules that the widths
+/// follow.
+///
+/// The widths depend only on the arguments, so a table that streamed ends up with the widths that
+/// it has when it is laid out at once. At a given width, the time grows in proportion to the number
+/// of cells.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidMeasure`] when a measure is negative or not finite, and
+/// [`Error::InvalidColumn`] when the column of a cell is not below `columns`.
+///
+/// # Examples
+///
+/// The first column keeps the width of its text, and the second one takes the rest and wraps.
+///
+/// ```
+/// use rork_markdown_layout::table::{CellWidths, TableMetrics, column_widths};
+///
+/// let metrics = TableMetrics { width: 370.0, point_size: 17.0, cell_padding: 24.0 };
+/// let cells = [
+///     CellWidths { column: 0, text: 38.0, word: 38.0 },
+///     CellWidths { column: 1, text: 90.0, word: 90.0 },
+///     CellWidths { column: 0, text: 52.0, word: 52.0 },
+///     CellWidths { column: 1, text: 640.0, word: 31.0 },
+/// ];
+/// assert_eq!(column_widths(&cells, 2, &metrics)?, [56.0, 266.0]);
+/// # Ok::<(), rork_markdown_layout::table::Error>(())
+/// ```
+pub fn column_widths(
+    cells: &[CellWidths],
+    columns: usize,
+    metrics: &TableMetrics,
+) -> Result<Vec<f32>, Error> {
+    let measures = [metrics.width, metrics.point_size, metrics.cell_padding];
+    let mut measures = measures
+        .into_iter()
+        .chain(cells.iter().flat_map(|cell| [cell.text, cell.word]));
+    if !measures.all(|measure| measure.is_finite() && measure >= 0.0) {
+        return Err(Error::InvalidMeasure);
+    }
+    if cells.iter().any(|cell| cell.column >= columns) {
+        return Err(Error::InvalidColumn);
+    }
+    let mut table = Table::new(columns, metrics);
+    let (header, body) = cells.split_at(columns.min(cells.len()));
+    for cell in header {
+        table.add(*cell, true);
+    }
+    for cell in body {
+        table.add(*cell, false);
+    }
+    Ok(table.widths().into_iter().map(narrow).collect())
+}
+
+/// Finds the words that a column should be wide enough for, as byte ranges in reading order.
+///
+/// A line can end between two of these words, as [`Analysis::break_opportunities`] tells. White
+/// space and invisible characters at the end of a word do not belong to it, while a no-break space
+/// before a word does. No word splits a grapheme cluster. Words can hold punctuation, and an
+/// address such as `https://example.com/docs` is several words, since a line can end after a slash.
+///
+/// Two kinds of text differ from the opportunities. A soft hyphen does not end a word, although a
+/// line can end there, because such a line shows a hyphen that the width of the text before it
+/// leaves out. The scripts whose words only a dictionary finds, such as Thai, count as if a line
+/// could end between any two of their grapheme clusters, because the analysis finds no opportunity
+/// inside a whole phrase, although a platform's own layout does.
+///
+/// # Errors
+///
+/// Returns [`analysis::Error::TextTooLong`] when `text` is 4 GiB or longer.
+///
+/// # Examples
+///
+/// ```
+/// use rork_markdown_layout::table::word_ranges;
+///
+/// assert_eq!(word_ranges("Hello, world")?, [0..6, 7..12]);
+/// # Ok::<(), rork_markdown_layout::analysis::Error>(())
+/// ```
+pub fn word_ranges(text: &str) -> Result<Vec<Range<usize>>, analysis::Error> {
+    let mut analysis = Analysis::new();
+    Analyzer::new().analyze(text, None, &mut analysis)?;
+    let opportunities = analysis.break_opportunities().iter();
+    let mut opportunities = opportunities
+        .filter_map(|opportunity| usize::try_from(opportunity.offset).ok())
+        .peekable();
+    let classes = CodePointMapData::<LineBreak>::new();
+    let mut words = Vec::new();
+    let mut word = 0..0;
+    let mut start = 0;
+    let mut previous = None;
+    for end in analysis::grapheme_cluster_ends(text) {
+        let cluster = &text[start..end];
+        let class = cluster.chars().next().map(|first| classes.get(first));
+        while opportunities.next_if(|&offset| offset < start).is_some() {}
+        let can_end_line = opportunities.next_if_eq(&start).is_some()
+            && !text[..start].ends_with('\u{AD}')
+            || previous == Some(LineBreak::ComplexContext) && class == previous;
+        if can_end_line {
+            let ended = mem::replace(&mut word, start..start);
+            words.extend((!ended.is_empty()).then_some(ended));
+        }
+        if !cluster.chars().all(is_tab_whitespace) {
+            word.end = end;
+        }
+        previous = class;
+        start = end;
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    Ok(words)
+}
+
+/// Rounds a width up to a whole number of steps.
+fn stepped(width: f64) -> f64 {
+    (width / STEP).ceil() * STEP
+}
+
+/// What the cells of one column need so far.
+#[derive(Clone, Copy, Debug, Default)]
+struct Column {
+    /// The width of the widest cell on lines that do not wrap.
+    widest: f64,
+    /// The width of the widest cell in whole steps, which is the most that the column takes.
+    text: f64,
+    /// The width of the widest word that counts.
+    word: f64,
+    /// Whether a cell is known to need more lines than its text has on its own.
+    wraps: bool,
+}
+
+/// The columns of a table while its cells arrive in reading order.
+///
+/// The sums need double precision. In single precision, the widths of a table that fits exactly can
+/// add up to more than the room.
+struct Table {
+    columns: Vec<Column>,
+    /// The width that the text of all columns can take together before the table scrolls, which is
+    /// negative when the padding alone takes more than the width.
+    room: f64,
+    /// The least width of a column that wraps, unless a word needs more.
+    least: f64,
+    /// The most that a column's least width can be, so that one column always fits the reply.
+    most: f64,
+    /// The least widths of all columns together, which never shrink. Once they fill the room, no
+    /// column that wraps gets more than its least width, so nothing has to add up all the columns
+    /// for each cell that follows.
+    least_total: f64,
+    /// The widths of the widest cells of all columns together. No cell wraps while they fit the
+    /// room.
+    widest_total: f64,
+    /// The widths of the text of all columns together, in whole steps.
+    text_total: f64,
+}
+
+impl Table {
+    fn new(columns: usize, metrics: &TableMetrics) -> Self {
+        let width = f64::from(metrics.width);
+        let cell_padding = f64::from(metrics.cell_padding);
+        let point_size = f64::from(metrics.point_size);
+        let padding: f64 = std::iter::repeat_n(cell_padding, columns).sum();
+        let half = width / 2.0 - cell_padding;
+        let least = if half >= LEAST_EMS_OF_HALF * point_size {
+            half.min(LEAST_EMS * point_size)
+        } else {
+            LEAST_EMS * point_size
+        };
+        Self {
+            columns: vec![Column::default(); columns],
+            room: width - padding,
+            least,
+            most: (width - cell_padding).max(0.0),
+            least_total: 0.0,
+            widest_total: 0.0,
+            text_total: 0.0,
+        }
+    }
+
+    /// Takes in the next cell. Its word counts in the header row, and in any other row while no
+    /// cell of its column wraps.
+    ///
+    /// Whether one wraps matters only for a word that is wider than the column has to be already.
+    /// Later cells never undo it.
+    fn add(&mut self, cell: CellWidths, is_header: bool) {
+        let (text, word) = (f64::from(cell.text), f64::from(cell.word));
+        let old = self.columns[cell.column];
+        let mut new = old;
+        if word > old.word.max(self.least) {
+            new.wraps = old.wraps || !is_header && self.wraps(old);
+            if !new.wraps {
+                new.word = word;
+            }
+        }
+        new.widest = old.widest.max(text).max(word);
+        new.text = stepped(new.widest);
+        self.least_total += self.least_width(new) - self.least_width(old);
+        self.widest_total += new.widest - old.widest;
+        self.text_total += new.text - old.text;
+        self.columns[cell.column] = new;
+    }
+
+    /// Returns whether a cell of a column needs more lines than its text has on its own.
+    fn wraps(&self, column: Column) -> bool {
+        self.widest_total > self.room
+            && self.least_width(column) < column.widest
+            && (self.least_total >= self.room || !self.fits(column.widest))
+    }
+
+    /// Returns the least width of a column, which leaves out the rest of its text's last step, so
+    /// that a table never scrolls only because its columns take whole steps.
+    fn least_width(&self, column: Column) -> f64 {
+        let least = column.word.max(self.least);
+        column.widest.min(least).min(self.most)
+    }
+
+    /// Returns the width of a column when the columns that wrap get `share` points each.
+    fn width(&self, column: Column, share: f64) -> f64 {
+        column.text.min(self.least_width(column).max(share))
+    }
+
+    /// Returns whether the table fits the reply when the columns that wrap get `share` points
+    /// each.
+    fn fits(&self, share: f64) -> bool {
+        self.total(share) <= self.room
+    }
+
+    fn total(&self, share: f64) -> f64 {
+        let widths = self.columns.iter().map(|column| self.width(*column, share));
+        widths.sum()
+    }
+
+    /// Returns the widths of the columns.
+    ///
+    /// When no cell wraps but the whole steps do not fit, every column gets the same part of its
+    /// last step.
+    fn widths(&self) -> Vec<f64> {
+        if self.widest_total <= self.room {
+            let part = if self.text_total <= self.room {
+                1.0
+            } else {
+                (self.room - self.widest_total) / (self.text_total - self.widest_total)
+            };
+            let columns = self.columns.iter();
+            return columns
+                .map(|column| column.widest + (column.text - column.widest) * part)
+                .collect();
+        }
+        let share = self.share();
+        let widths = self.columns.iter().map(|column| self.width(*column, share));
+        widths.collect()
+    }
+
+    /// Finds the most that each column that wraps can take while the table fits the reply.
+    ///
+    /// When the least widths do not fit, every column that wraps gets its least width, and the
+    /// others take whole steps.
+    ///
+    /// The table's width grows with the share along straight lines that meet where a column
+    /// leaves its least width or reaches the width of its text, so the share lies on the line
+    /// that starts at the last such point where the table still fits.
+    fn share(&self) -> f64 {
+        if self.least_total > self.room {
+            return self.least.min(self.most);
+        }
+        let columns = self.columns.iter();
+        let mut turns: Vec<f64> = columns
+            .flat_map(|column| [self.least_width(*column), column.text])
+            .collect();
+        turns.sort_by(f64::total_cmp);
+        let fitting = turns.partition_point(|&turn| self.fits(turn));
+        let start = turns[..fitting].last().copied().unwrap_or(0.0);
+        let growing = self
+            .columns
+            .iter()
+            .filter(|column| self.least_width(**column) <= start && start < column.text);
+        let count: f64 = growing.map(|_| 1.0).sum();
+        if count == 0.0 {
+            return start;
+        }
+        start + (self.room - self.total(start)) / count
+    }
+}
