@@ -675,7 +675,9 @@ fn a_nul_reads_and_shows_as_the_replacement_character() {
         parsed("[a]: x\0y\nb\0\n", true),
         "block 1\n  paragraph 9..11\n    text 9..10 \"b\"\n    replaced 10..11 \"\u{FFFD}\"\n"
     );
-    assert!(parsed("[a]: x\0y\n[b]: /b\n\n[c][b]", true).contains("link "));
+    let link = parsed("[b]: /\0\n[a]: x\0y '\0'\n\n[a]", true);
+    assert!(link.contains("\"x\u{FFFD}y\""), "{link}");
+    assert!(link.contains("\"\u{FFFD}\""), "{link}");
     assert_eq!(
         parsed("~~~a\0\n\0x\n", false),
         "block 1\n  code 0..9 flags=1 info=\"a\u{FFFD}\"\n    replaced 6..7 \"\u{FFFD}\"\n    text \
