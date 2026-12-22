@@ -18,13 +18,13 @@
 //! with the mark on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-18), so the
 //! analysis keeps it.
 //!
-//! At quotation marks of the class QU, such as `“`, `’` and `«`, the opportunities follow Unicode
-//! 18, and elsewhere the rules of Unicode 15.1, the only ones that `parley_engine` offers. By those
-//! a line breaks at such a mark only beside a space. Since Unicode 16, UAX #14 also lets a line
-//! break before an opening mark and after a closing one when the characters on both sides of the
-//! mark are East Asian, as around the quoted word in `标记“引号”和`. The rules of Unicode 18 stay at
-//! quotation marks because they let no line break before the U+00B7 in a name such as `多·达`, where
-//! TextKit 2 breaks on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-21).
+//! `parley_engine` offers only the rules of Unicode 15.1, so the analysis takes the opportunities
+//! from ICU4X's segmenter for Unicode 18 instead. Those let a line end after the slash in `km/24h`,
+//! before the number in `costs .50` and between East Asian text and a quotation mark, and they keep
+//! the hyphen of a flag such as `-v` with its letter. Beside the U+00B7 in a name such as `多·达`,
+//! the opportunities stay those of Unicode 15.1, because the later rules let no line break before
+//! it, where TextKit 2 breaks on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-21).
+//! After a soft hyphen, a line can start where either set of rules lets it.
 //!
 //! TextKit 2 also breaks at some quotation marks beside other characters, such as before the
 //! opening one in `里“word”中`. It picks those marks by the reader's preferred languages, which
@@ -443,8 +443,8 @@ pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
     GraphemeClusterSegmenter::new().segment_str(text).skip(1)
 }
 
-/// ICU4X's line segmenter for the rules of Unicode 18, which the analysis uses at quotation marks.
-const QUOTATION_SEGMENTER: LineSegmenterBorrowed<'static> =
+/// ICU4X's line segmenter for the rules of Unicode 18.
+const LINE_SEGMENTER: LineSegmenterBorrowed<'static> =
     LineSegmenter::new_neo_for_non_complex_scripts(LineBreakOptions::default());
 
 /// The length of U+2066 in UTF-8, which starts every inline formula.
@@ -635,7 +635,7 @@ impl Analyzer {
         let mut after_tab = AfterTab::Other;
         let mut after_space = false;
         let mut characters = paragraph.char_indices().peekable();
-        let mut quotation_breaks = QuotationBreaks::new(QUOTATION_SEGMENTER.segment_str(paragraph));
+        let mut line_starts = LineStarts::new(LINE_SEGMENTER.segment_str(paragraph));
         let mut cluster_start = 0;
         let mut tab_cluster = None;
         let mut cluster_has_script = false;
@@ -649,9 +649,8 @@ impl Analyzer {
             let class = line_breaks.get(character);
             let complex_context = class == LineBreak::ComplexContext;
             let resolved = resolved_class(character, class);
-            let can_start_line = quotation_breaks
-                .can_start_line(start, resolved)
-                .unwrap_or_else(|| info.is_some_and(|info| info.is_soft_wrap_opportunity()));
+            let wraps_in_15_1 = info.is_some_and(|info| info.is_soft_wrap_opportunity());
+            let can_start_line = line_starts.can_start_line(start, character, wraps_in_15_1);
             let with_tab = after_tab != AfterTab::Other && resolved == LineBreak::CombiningMark;
             let joins_tab = with_tab || after_tab != AfterTab::Other && resolved == LineBreak::ZWJ;
             let leaves_space =
@@ -1000,36 +999,35 @@ fn resolved_class(character: char, class: LineBreak) -> LineBreak {
     }
 }
 
-/// Where lines can start at the quotation marks of one paragraph, by the rules of Unicode 18.
-struct QuotationBreaks<I: Iterator<Item = usize>> {
-    /// The byte offsets where a line of the paragraph can start, without those already passed.
-    line_starts: Peekable<I>,
-    /// Whether a quotation mark comes before the next character, with only combining marks and
-    /// joiners between them.
-    after_mark: bool,
+/// Where the lines of one paragraph can start.
+struct LineStarts<I: Iterator<Item = usize>> {
+    /// The byte offsets where a line can start by the rules of Unicode 18, without those already
+    /// passed.
+    offsets: Peekable<I>,
+    /// The character before the next one.
+    before: Option<char>,
 }
 
-impl<I: Iterator<Item = usize>> QuotationBreaks<I> {
-    fn new(line_starts: I) -> Self {
+impl<I: Iterator<Item = usize>> LineStarts<I> {
+    fn new(offsets: I) -> Self {
         Self {
-            line_starts: line_starts.peekable(),
-            after_mark: false,
+            offsets: offsets.peekable(),
+            before: None,
         }
     }
 
-    /// Returns whether a line can start at byte `offset`, before a character that UAX #14 resolves
-    /// to `class`, or `None` when no quotation mark is there to decide it.
+    /// Returns whether a line can start at byte `offset`, before `character`, where
+    /// `wraps_in_15_1` says whether the rules of Unicode 15.1 let it.
     ///
     /// The calls go through every character of the paragraph in order.
-    fn can_start_line(&mut self, offset: usize, class: LineBreak) -> Option<bool> {
-        let quotation = class == LineBreak::Quotation;
-        let decides = quotation || self.after_mark;
-        let extends = matches!(class, LineBreak::CombiningMark | LineBreak::ZWJ);
-        self.after_mark = quotation || self.after_mark && extends;
-        decides.then(|| {
-            while self.line_starts.next_if(|&start| start < offset).is_some() {}
-            self.line_starts.peek() == Some(&offset)
-        })
+    fn can_start_line(&mut self, offset: usize, character: char, wraps_in_15_1: bool) -> bool {
+        while self.offsets.next_if(|&start| start < offset).is_some() {}
+        let wraps = self.offsets.peek() == Some(&offset);
+        match (self.before.replace(character), character) {
+            (Some('\u{B7}'), _) | (_, '\u{B7}') => wraps_in_15_1,
+            (Some('\u{AD}'), _) => wraps_in_15_1 || wraps,
+            _ => wraps,
+        }
     }
 }
 
