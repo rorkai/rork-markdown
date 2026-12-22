@@ -9538,9 +9538,13 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         (true, None, f64::INFINITY, (0.0, 36.0, false), (30.0, 0.0)),
     ];
     let cases = cases.map(|case| (&layout, case));
-    let empty = (false, None, 10.0, (0.0, 20.0, true), (10.0, 0.0));
+    let empty = [
+        (false, None, 10.0, (0.0, 20.0, true), (10.0, 0.0)),
+        (false, rtl, 30.0, (10.0, 30.0, false), (30.0, 0.0)),
+    ];
+    let empty = empty.map(|case| (&empty_tag, case));
     for (layout, (closed, direction, width, piece_box, (tag_x, tag_y))) in
-        cases.into_iter().chain([(&empty_tag, empty)])
+        cases.into_iter().chain(empty)
     {
         let mut groups = Vec::new();
         Typesetter::new().lay_out_display(
