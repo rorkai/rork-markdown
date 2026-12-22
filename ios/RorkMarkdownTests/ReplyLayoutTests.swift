@@ -1869,6 +1869,22 @@ func replacementMeasuredBeforeTheResizeMovesTheOffsetByTheShownHeight() throws {
 }
 
 @MainActor
+@Test("Text in view stays in place when a pass runs before the reply above it gets its new height")
+func textStaysInPlaceWhenAPassRunsBeforeTheResize() throws {
+    let (host, view, rows) = try notesAboveRows()
+    let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
+    host.surface.reply = notes(14)
+    let height = host.surface.intrinsicContentSize.height
+    host.scrollView.contentSize.height += height - host.surface.frame.height
+    host.surface.layoutIfNeeded()
+    host.surface.frame.size.height = height
+    view.frame.origin.y = height
+    host.surface.layoutIfNeeded()
+
+    #expect(abs(try rowDistance(of: row, in: host, view: view, rows: rows) - distance) < 0.5)
+}
+
+@MainActor
 @Test("A replacement created at width 0 keeps the offset once the host measures it at its width")
 func replacementCreatedAtWidthZeroKeepsTheOffsetOnceMeasured() throws {
     let (host, view, rows) = try notesAboveRows()
@@ -2011,6 +2027,59 @@ func dragThatStartsBeforeTheResizeKeepsTheOffset() async throws {
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == offset)
+}
+
+@MainActor
+@Test(
+    "A drag moves the text also if the content grows by the same distance before the next frame",
+    arguments: [20, -20]
+)
+func dragMovesTheTextIfTheContentGrowsAsFar(distance: CGFloat) throws {
+    let (reply, _) = rowsAndCode(jobs: HeldJobs())
+    let scrollView = DraggedScrollView()
+    scrollView.isDragged = false
+    let host = try ScrolledReply(reply, in: scrollView)
+    host.attach()
+    host.resize()
+    host.scroll(to: 100)
+    try scrollView.touchDown()
+    scrollView.drag(by: distance)
+    scrollView.contentSize.height += distance
+    host.surface.layoutIfNeeded()
+
+    #expect(scrollView.contentOffset.y == 100 + distance)
+}
+
+@MainActor
+@Test("A view that leaves the scroll view no longer keeps its text in place")
+func viewThatLeavesTheScrollViewKeepsNoPlace() throws {
+    let (host, view, _) = try notesAboveRows()
+    let offset = host.scrollView.contentOffset.y
+    view.removeFromSuperview()
+    host.scrollView.contentSize.height += 200
+    host.scrollView.contentOffset.y += 200
+    host.surface.layoutIfNeeded()
+
+    #expect(host.scrollView.contentOffset.y == offset + 200)
+}
+
+@MainActor
+@Test("A scroll that undoes the host's move during a drag stops at the end of the content")
+func scrollDuringADragStopsAtTheEnd() throws {
+    let (reply, _) = rowsAndCode(jobs: HeldJobs())
+    let scrollView = DraggedScrollView()
+    scrollView.isDragged = false
+    let host = try ScrolledReply(reply, in: scrollView)
+    host.attach()
+    host.resize()
+    scrollView.contentSize.height += 300
+    host.scroll(to: host.end - 20)
+    try scrollView.touchDown()
+    scrollView.contentOffset.y -= 100
+    scrollView.contentSize.height -= 100
+    host.surface.layoutIfNeeded()
+
+    #expect(scrollView.contentOffset.y == host.end)
 }
 
 @MainActor
@@ -2291,13 +2360,32 @@ func viewAtTheEndOfADraggedScrollViewLaysOutItsVisibleArea() throws {
 private final class DraggedScrollView: UIScrollView {
     var isDragged = true
 
+    private let pan = FingerPan()
+
     override var isTracking: Bool { isDragged }
+
+    override var panGestureRecognizer: UIPanGestureRecognizer { pan }
 
     /// Starts a drag with a touch that lands in the scroll view, as the reader's finger does.
     func touchDown() throws {
         let recognizer = try #require(gestureRecognizers?.first { $0 is TouchDownRecognizer })
         isDragged = true
         recognizer.touchesBegan([], with: UIEvent())
+    }
+
+    /// Moves the content with the finger, so that the offset grows by `distance`.
+    func drag(by distance: CGFloat) {
+        pan.distance -= distance
+        contentOffset.y += distance
+    }
+}
+
+/// A pan whose finger moves as far as a test says.
+private final class FingerPan: UIPanGestureRecognizer {
+    var distance: CGFloat = 0
+
+    override func translation(in view: UIView?) -> CGPoint {
+        CGPoint(x: 0, y: distance)
     }
 }
 
@@ -2613,6 +2701,27 @@ func growthUnderAFingerEndsFollowing() async throws {
 }
 
 @MainActor
+@Test("Text in view stays in place when a shorter reply replaces the one above the space it is in")
+func textStaysInPlaceWhenAShorterReplyReplacesTheOneAbove() async throws {
+    let host = try CollectionRows(
+        [
+            await laidOutAtOnce(TestDocument(plainNotes(16))),
+            await laidOutAtOnce(TestDocument(plainNotes(12))),
+            await laidOutAtOnce(TestDocument([.list(plainRows(80))])),
+        ],
+        spaceBelow: 40
+    )
+    try await nextTurn()
+    host.collectionView.contentOffset.y = try #require(host.frame(ofRow: 1)).minY - 20
+    host.layOut()
+    try await nextTurn()
+    host.replies[0] = await laidOutAtOnce(TestDocument(plainNotes(6)))
+    host.reconfigure(0)
+
+    #expect(try #require(host.top(of: 1)) - host.collectionView.contentOffset.y == 20)
+}
+
+@MainActor
 @Test("Text in view stays in place when a header above it in its row grows")
 func textStaysInPlaceWhenAHeaderInItsRowGrows() async throws {
     let replies = [
@@ -2682,7 +2791,7 @@ extension ReplyLayout {
 /// visible area changes height.
 @MainActor
 private final class CollectionRows: NSObject, UICollectionViewDataSource {
-    let replies: [ReplyLayout]
+    var replies: [ReplyLayout]
     let window: UIWindow
     let collectionView: UICollectionView
 
