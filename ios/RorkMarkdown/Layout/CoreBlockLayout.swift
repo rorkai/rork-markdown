@@ -163,6 +163,16 @@ package final class CoreBlockLayout: UnitLayout {
     /// every line down, out to whole points.
     package private(set) lazy var drawingBounds = measureDrawingBounds()
 
+    /// The grapheme clusters of the lines that ``clusters(ofLine:)`` has read, by the index of the
+    /// line, or `nil` except while the layout prepares what it draws.
+    private var preparedClusters: [Int: [CoreDisplayList.GraphemeEdges]]?
+
+    /// How many times the layout has read the grapheme clusters of a line from the core.
+    ///
+    /// Each read walks the whole line. So the layout reads each line at most once while it prepares
+    /// what it draws, however many spans the line holds, and one line for each hit test.
+    package private(set) var clusterReadCount = 0
+
     /// The places between the grapheme clusters of ``text`` that the core keeps whole.
     private lazy var clusterBoundaries = GraphemeClusterBoundaries(of: text)
 
@@ -785,6 +795,10 @@ package final class CoreBlockLayout: UnitLayout {
     /// The core lays out every run of a paragraph in one text style, so the colors, the
     /// backgrounds and the links come from the block's text and the core's geometry.
     private func prepareDrawing(of blockText: BlockText) {
+        preparedClusters = [:]
+        defer {
+            preparedClusters = nil
+        }
         let string = blockText.string
         let characters = string.string as NSString
         let fullRange = NSRange(location: 0, length: string.length)
@@ -929,14 +943,14 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns the strikethroughs and underlines of a line, or `nil` if it has none.
     ///
     /// They follow the rules of ``TextDecorations`` over the core's runs. Each part of a
-    /// strikethrough or an underline spans the core's selection of the grapheme clusters on the
-    /// line that hold the characters of its glyphs, because a line group keeps where each glyph
-    /// sits but not its pen position or its advance. A glyph's characters run from its cluster to
-    /// the next cluster of its run, so a part ends after every character of a ligature. A grapheme
-    /// cluster whose characters lie in several parts of one kind belongs to the first of them that
-    /// holds its first character on the line, so its strikethrough or underline draws once. A part
-    /// spans the clusters that belong to it, from the first to the last, and keeps no width when
-    /// none do.
+    /// strikethrough or an underline spans the grapheme clusters on the line that hold the
+    /// characters of its glyphs, between the edges that ``clusters(ofLine:)`` gives, because a line
+    /// group keeps where each glyph sits but not its pen position or its advance. A glyph's
+    /// characters run from its cluster to the next cluster of its run, so a part ends after every
+    /// character of a ligature. A grapheme cluster whose characters lie in several parts of one
+    /// kind belongs to the first of them that holds its first character on the line, so its
+    /// strikethrough or underline draws once. A part spans the clusters that belong to it, from the
+    /// first to the last, and keeps no width when none do.
     private func decorations(
         ofLine index: Int,
         in string: NSAttributedString,
@@ -995,24 +1009,30 @@ package final class CoreBlockLayout: UnitLayout {
         ) { [self] covered, claimed in
             let end = max(covered.upperBound + 1, clusterEnds[covered.upperBound] ?? 0)
             let held = (covered.lowerBound..<end).clamped(to: lineCharacters)
+            let textStart = paragraphs[placement.paragraph].start
+            let clusters = clusters(ofLine: index)
             var owned: Range<Int>?
-            var cluster = clusterBoundaries.cluster(containing: held.lowerBound)
-            while !cluster.isEmpty, cluster.lowerBound < held.upperBound {
-                let first = max(cluster.lowerBound, lineCharacters.lowerBound)
-                if held.contains(first), claimed.insert(first).inserted {
-                    owned = (owned?.lowerBound ?? first)..<cluster.upperBound
-                }
-                cluster = clusterBoundaries.cluster(containing: cluster.upperBound)
+            var next = clusters.partitioningIndex {
+                textStart + $0.textRange.lowerBound >= held.lowerBound
             }
-            guard let owned = owned?.clamped(to: lineCharacters), !owned.isEmpty else {
+            while next < clusters.count {
+                let cluster = clusters[next].textRange
+                let first = textStart + cluster.lowerBound
+                guard first < held.upperBound else {
+                    break
+                }
+                if claimed.insert(first).inserted {
+                    owned = (owned?.lowerBound ?? first)..<(textStart + cluster.upperBound)
+                }
+                next += 1
+            }
+            guard let owned else {
                 return nil
             }
-            let rects = coreRects(
-                of: owned,
-                onLine: index,
-                characters: characters
-            )
-            guard let minX = rects.map(\.minX).min(), let maxX = rects.map(\.maxX).max() else {
+            let extents = horizontalExtents(of: owned, onLine: index, characters: characters)
+            guard let minX = extents.first?.lowerBound,
+                let maxX = extents.map(\.upperBound).max()
+            else {
                 return nil
             }
             return (minX, maxX - minX)
@@ -1029,16 +1049,16 @@ package final class CoreBlockLayout: UnitLayout {
             guard let index = line(containing: task.location) else {
                 return nil
             }
-            let rects = coreRects(
+            let tab = horizontalExtents(
                 of: task.location..<(task.location + 1),
                 onLine: index,
                 characters: characters
             )
-            guard let tab = rects.first else {
+            guard let left = tab.first?.lowerBound, let right = tab.map(\.upperBound).max() else {
                 return nil
             }
             let frame = style.taskBox.frame(
-                onTab: rects.dropFirst().reduce(tab) { $0.union($1) },
+                onTab: left...right,
                 baseline: lines[index].baseline,
                 font: string.attribute(.font, at: task.location, effectiveRange: nil) as? UIFont,
                 isRightToLeft: placements[index].isRightToLeft
@@ -1133,34 +1153,44 @@ package final class CoreBlockLayout: UnitLayout {
         )
     }
 
-    /// Returns the rectangles that the core gives for a range of text on one line, in the
-    /// coordinates of its paragraph's display list.
+    /// Returns the grapheme clusters of a line, with offsets from the start of the paragraph that
+    /// ``LinePlacement/paragraph`` names.
     ///
-    /// Each rectangle covers grapheme clusters of the range that lie side by side and run in one
-    /// direction. A line break at the end of the range is left out, so that no rectangle runs on
-    /// to the end of the line.
-    private func coreRects(
+    /// While the layout prepares what it draws, it reads the clusters of each line from the core
+    /// once, however many spans the line holds.
+    private func clusters(ofLine index: Int) -> [CoreDisplayList.GraphemeEdges] {
+        if let clusters = preparedClusters?[index] {
+            return clusters
+        }
+        clusterReadCount += 1
+        let part = lineParts[index][0]
+        let clusters =
+            (try? paragraphs[part.paragraph].displayList.graphemeEdges(
+                ofLine: part.line,
+                inLineGroup: part.group
+            )) ?? []
+        preparedClusters?[index] = clusters
+        return clusters
+    }
+
+    /// Returns the left and right edges of each part of a range of ``text`` on a line that lies
+    /// side by side and runs in one direction, from left to right.
+    ///
+    /// A line break at the end of the range is left out, so that no part runs on to the end of the
+    /// line.
+    private func horizontalExtents(
         of range: Range<Int>,
         onLine index: Int,
         characters: NSString
-    ) -> [CGRect] {
-        var range = range
-        while !range.isEmpty, Self.endsLine(characters.character(at: range.upperBound - 1)) {
-            range = range.lowerBound..<(range.upperBound - 1)
+    ) -> [ClosedRange<CGFloat>] {
+        var end = range.upperBound
+        while end > range.lowerBound, Self.endsLine(characters.character(at: end - 1)) {
+            end -= 1
         }
-        let placement = placements[index]
-        let paragraph = paragraphs[placement.paragraph]
-        guard !range.isEmpty,
-            let parts = try? paragraph.displayList.selectionRects(
-                for: (range.lowerBound - paragraph.start)..<(range.upperBound - paragraph.start),
-                in: coreBand(ofLine: index)
-            )
-        else {
-            return []
-        }
-        return parts.map(\.rect).filter {
-            lineIndex(paragraph: placement.paragraph, coreY: $0.midY) == index
-        }
+        let start = paragraphs[placements[index].paragraph].start
+        return clusters(ofLine: index)
+            .covered(by: (range.lowerBound - start)..<(end - start))
+            .contiguousExtents()
     }
 
     /// Returns the indices of the lines that a range of ``text`` reaches.
@@ -1200,26 +1230,26 @@ package final class CoreBlockLayout: UnitLayout {
                 continue
             }
             for index in indices {
-                let rects = coreRects(
+                let extents = horizontalExtents(
                     of: range(background.range, onLine: index),
                     onLine: index,
                     characters: characters
                 )
-                guard !rects.isEmpty else {
+                guard !extents.isEmpty else {
                     continue
                 }
                 let (ascent, descent) =
                     metrics[index] ?? ascentAndDescent(ofLine: index, characters: characters)
                 metrics[index] = (ascent, descent)
                 let baseline = lines[index].baseline
-                for rect in rects {
+                for extent in extents {
                     placed[index].append(
                         TextRectangle(
                             kind: .background,
                             frame: CGRect(
-                                x: rect.minX,
+                                x: extent.lowerBound,
                                 y: baseline - ascent,
-                                width: rect.width,
+                                width: extent.upperBound - extent.lowerBound,
                                 height: ascent + descent
                             ),
                             color: background.color
@@ -1390,12 +1420,16 @@ package final class CoreBlockLayout: UnitLayout {
             for index in indices where !heldHeights[index].isEmpty {
                 let heights = heldHeights[index]
                 let onLine = self.range(linkRange, onLine: index)
-                for rect in coreRects(of: onLine, onLine: index, characters: characters) {
+                for extent in horizontalExtents(
+                    of: onLine,
+                    onLine: index,
+                    characters: characters
+                ) {
                     frames.append(
                         CGRect(
-                            x: rect.minX,
+                            x: extent.lowerBound,
                             y: heights.lowerBound,
-                            width: rect.width,
+                            width: extent.upperBound - extent.lowerBound,
                             height: heights.upperBound - heights.lowerBound
                         )
                     )
@@ -1871,9 +1905,6 @@ package final class CoreBlockLayout: UnitLayout {
     /// caret at each end of the run. A point beside the line's text finds the nearer of the two
     /// characters around the caret nearest to it.
     ///
-    /// The search halves the line's characters until one remains, so it asks the core for the
-    /// selection of a range about as many times as the logarithm of their count.
-    ///
     /// - Parameter point: A point in the block's coordinates.
     /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
     package func characterRange(at point: CGPoint) -> Range<Int>? {
@@ -1881,39 +1912,22 @@ package final class CoreBlockLayout: UnitLayout {
             return nil
         }
         let characters = text as NSString
-        let end = start(ofLineOrEnd: index + 1)
-        var clusters: [Range<Int>] = []
-        var next = start(ofLine: index)
-        while next < end {
-            clusters.append(characterRange(containing: next))
-            next = clusters[clusters.count - 1].upperBound
+        let textStart = paragraphs[placements[index].paragraph].start
+        let clusters = clusters(ofLine: index).filter {
+            !Self.endsLine(characters.character(at: textStart + $0.textRange.upperBound - 1))
+        }
+        if let spanning = clusters.first(where: { $0.extent.contains(point.x) }) {
+            return characterRange(containing: textStart + spanning.textRange.lowerBound)
         }
         func distance(to range: Range<Int>) -> CGFloat {
-            coreRects(of: range, onLine: index, characters: characters).map {
-                max(0, $0.minX - point.x, point.x - $0.maxX)
-            }.min() ?? .infinity
+            clusters.covered(by: (range.lowerBound - textStart)..<(range.upperBound - textStart))
+                .map { max(0, $0.extent.lowerBound - point.x, point.x - $0.extent.upperBound) }
+                .min() ?? .infinity
         }
-        func covers(_ slice: Range<Int>) -> Bool {
-            distance(
-                to: clusters[slice.lowerBound]
-                    .lowerBound..<clusters[slice.upperBound - 1].upperBound
-            )
-                == 0
-        }
-        guard !clusters.isEmpty, covers(clusters.indices) else {
-            let caret = offset(closestTo: point.x, onLine: index)
-            let candidates = [caret, caret - 1].filter { (0..<textLength).contains($0) }
-                .map { characterRange(containing: $0) }
-            return candidates.min { distance(to: $0) < distance(to: $1) }
-        }
-        var slice = clusters.indices
-        while slice.count > 1 {
-            let middle = slice.lowerBound + slice.count / 2
-            slice =
-                covers(slice.lowerBound..<middle)
-                ? slice.lowerBound..<middle : middle..<slice.upperBound
-        }
-        return clusters[slice.lowerBound]
+        let caret = offset(closestTo: point.x, onLine: index)
+        return [caret, caret - 1].filter { (0..<textLength).contains($0) }
+            .map { characterRange(containing: $0) }
+            .min { distance(to: $0) < distance(to: $1) }
     }
 
     /// Returns the index of the line that holds a height, as ``offset(closestTo:)`` describes, or

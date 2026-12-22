@@ -1803,7 +1803,7 @@ package final class BlockLayout: UnitLayout {
                     effectiveRange: nil
                 ) as? UIFont
             let frame = style.taskBox.frame(
-                onTab: segment,
+                onTab: segment.minX...segment.maxX,
                 baseline: lines[index].baseline,
                 font: font,
                 isRightToLeft: lineParagraphs[index].isRightToLeft

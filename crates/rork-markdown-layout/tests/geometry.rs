@@ -5,7 +5,7 @@ use rork_markdown_layout::display_list::{
     FormulaPiece, Glyph, Line, LineGroup, LineGroupContents, Run, WritingDirection,
 };
 use rork_markdown_layout::geometry::{
-    Affinity, Geometry, LineGroups, Point, Position, Rect, SelectionRect,
+    Affinity, Geometry, GraphemeEdges, LineGroups, Point, Position, Rect, SelectionRect,
 };
 use rork_markdown_layout::typesetter::ParagraphStyle;
 
@@ -369,6 +369,58 @@ fn a_line_that_continues_into_the_next_line_group_is_one_line() {
     geometry.selection_rects(1..3, EVERYWHERE, &mut rects);
     assert_eq!(rects.len(), 1);
     assert_eq!((rects[0].rect.x, rects[0].rect.width), (10.0, 20.0));
+}
+
+#[test]
+fn the_edges_of_a_line_come_in_the_order_of_the_text_across_directions_and_line_groups() {
+    let text = utf16("a\u{5D0}\u{5D1}e\u{301}\nx");
+    let mut head = contents(vec![line(0..1, 0.0, vec![run(0..1, false, 0.0, 10.0)])]);
+    head.continues_into_next = true;
+    let accented = TestRun {
+        text: 3..5,
+        right_to_left: false,
+        x: 30.0,
+        advance: 10.0,
+        glyphs: vec![(0, 0.0), (1, 10.0)],
+    };
+    let mut tail = contents(vec![
+        line(1..6, 0.0, vec![run(1..3, true, 10.0, 10.0), accented]),
+        line(6..7, 20.0, vec![run(6..7, false, 0.0, 10.0)]),
+    ]);
+    tail.continues_from_previous = true;
+    let bytes = bytes(vec![head, tail]);
+    let groups = readers(&bytes);
+    let geometry =
+        Geometry::from_display_list(groups.as_slice(), &text, &ParagraphStyle::default());
+
+    let edges = |text, start, end, direction| GraphemeEdges {
+        text,
+        start,
+        end,
+        direction,
+    };
+    let first_line = vec![
+        edges(0..1, 0.0, 10.0, WritingDirection::LeftToRight),
+        edges(1..2, 30.0, 20.0, WritingDirection::RightToLeft),
+        edges(2..3, 20.0, 10.0, WritingDirection::RightToLeft),
+        edges(3..5, 30.0, 40.0, WritingDirection::LeftToRight),
+        edges(5..6, 40.0, 40.0, WritingDirection::LeftToRight),
+    ];
+    let mut out = Vec::new();
+    for (group, line, expected) in [
+        (0, 0, first_line.clone()),
+        (1, 0, first_line),
+        (
+            1,
+            1,
+            vec![edges(6..7, 0.0, 10.0, WritingDirection::LeftToRight)],
+        ),
+        (0, 1, Vec::new()),
+        (2, 0, Vec::new()),
+    ] {
+        geometry.grapheme_edges(group, line, &mut out);
+        assert_eq!(out, expected, "line {line} of line group {group}");
+    }
 }
 
 #[test]
