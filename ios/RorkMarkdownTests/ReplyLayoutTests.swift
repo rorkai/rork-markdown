@@ -2301,6 +2301,228 @@ private final class DraggedScrollView: UIScrollView {
     }
 }
 
+/// Where the row at the top of a collection view grows, measured from the text that the reader
+/// sees at the top of the visible area.
+enum CollectionRowGrowth: String, CaseIterable, CustomTestStringConvertible {
+    /// Paragraphs arrive after the text, so the text keeps its place in the row.
+    case belowText
+
+    /// The first paragraph of the row gets longer, so the text moves down in the row.
+    case aboveText
+
+    var testDescription: String { rawValue }
+}
+
+@MainActor
+@Test(
+    "Text in view stays in place when the collection view row that holds it grows",
+    arguments: CollectionRowGrowth.allCases
+)
+func textStaysInPlaceWhenItsCollectionViewRowGrows(_ growth: CollectionRowGrowth) async throws {
+    let noteBlocks: [TestBlock] = (0..<8).map { .paragraph([.text("Note \($0) of the reply.")]) }
+    let rows = TestList(items: (0..<40).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+    let replies = [
+        await laidOutAtOnce(TestDocument(noteBlocks)),
+        await laidOutAtOnce(TestDocument(noteBlocks)),
+        await laidOutAtOnce(TestDocument([.list(rows)])),
+    ]
+    let host = try CollectionRows(replies)
+    host.collectionView.contentOffset.y = try #require(host.top(of: 1)) + 60
+    host.layOut()
+    let before = try host.top(ofTextWithPrefix: "Note 2", in: 1)
+    var changes = PatchChanges()
+    let grown: TestDocument
+    switch growth {
+    case .belowText:
+        grown = TestDocument(noteBlocks + (0..<10).map { .paragraph([.text("More \($0).")]) })
+        for id in 9...18 {
+            changes.changedBlocks[UInt64(id)] = 0
+        }
+    case .aboveText:
+        let opening = String(repeating: "A much longer opening that wraps. ", count: 40)
+        grown = TestDocument([.paragraph([.text(opening)])] + noteBlocks.dropFirst())
+        changes.changedBlocks[1] = 0
+    }
+    replies[1].apply(changes, blocks: grown.blocks, source: grown.source, plainTextFrom: nil)
+    await nextChange(of: replies[1])
+    host.reconfigure(1)
+    let after = try host.top(ofTextWithPrefix: "Note 2", in: 1)
+
+    #expect(replies[1].height > 400)
+    #expect(abs(after - before) < 0.5)
+}
+
+/// A collection view whose cells show Markdown views at the heights of their replies.
+///
+/// Its layout keeps the rows on screen in place when a row that starts above the visible area
+/// changes height.
+@MainActor
+private final class CollectionRows: NSObject, UICollectionViewDataSource {
+    let replies: [ReplyLayout]
+    let window: UIWindow
+    let collectionView: UICollectionView
+
+    init(_ replies: [ReplyLayout]) throws {
+        self.replies = replies
+        window = try makeWindow()
+        collectionView = UICollectionView(
+            frame: window.bounds,
+            collectionViewLayout: RowKeepingLayout()
+        )
+        super.init()
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.selfSizingInvalidation = .enabledIncludingConstraints
+        collectionView.register(MarkdownCell.self, forCellWithReuseIdentifier: "row")
+        collectionView.dataSource = self
+        window.addSubview(collectionView)
+        window.isHidden = false
+        layOut()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int)
+        -> Int
+    {
+        replies.count
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
+        (cell as? MarkdownCell)?.surface.reply = replies[indexPath.item]
+        return cell
+    }
+
+    /// Sizes a row again after its reply changed, as a host does that reconfigures the row.
+    func reconfigure(_ row: Int) {
+        collectionView.reconfigureItems(at: [IndexPath(item: row, section: 0)])
+        layOut()
+    }
+
+    /// Lays out the window until the cells keep their sizes.
+    func layOut() {
+        for _ in 0..<4 {
+            window.layoutIfNeeded()
+        }
+    }
+
+    func surface(of row: Int) -> MarkdownSurfaceView? {
+        (collectionView.cellForItem(at: IndexPath(item: row, section: 0)) as? MarkdownCell)?.surface
+    }
+
+    /// Returns the top of a row's Markdown view in the content of the collection view.
+    func top(of row: Int) -> CGFloat? {
+        surface(of: row).map { $0.convert(CGPoint.zero, to: collectionView).y }
+    }
+
+    /// Returns how far below the top of the visible area a row's first line of text with a
+    /// prefix starts.
+    func top(ofTextWithPrefix prefix: String, in row: Int) throws -> CGFloat {
+        let unit = try #require(replies[row].allUnits().first { $0.layout.text.hasPrefix(prefix) })
+        return try #require(top(of: row)) + unit.top - collectionView.contentOffset.y
+    }
+}
+
+/// A layout of rows that keeps the rows on screen in place when a row that starts above the
+/// visible area changes height, through the context that invalidates the row's size.
+private final class RowKeepingLayout: UICollectionViewLayout {
+    private var heights: [CGFloat] = []
+    private var frames: [CGRect] = []
+
+    override func prepare() {
+        guard let collectionView else {
+            return
+        }
+        let count = collectionView.numberOfItems(inSection: 0)
+        heights += Array(repeating: 100, count: max(0, count - heights.count))
+        var top: CGFloat = 0
+        frames = (0..<count).map { index in
+            defer { top += heights[index] }
+            return CGRect(x: 0, y: top, width: collectionView.bounds.width, height: heights[index])
+        }
+    }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: collectionView?.bounds.width ?? 0, height: frames.last?.maxY ?? 0)
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect)
+        -> [UICollectionViewLayoutAttributes]?
+    {
+        frames.indices.filter { frames[$0].intersects(rect) }.map(attributes(at:))
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath)
+        -> UICollectionViewLayoutAttributes?
+    {
+        frames.indices.contains(indexPath.item) ? attributes(at: indexPath.item) : nil
+    }
+
+    override func shouldInvalidateLayout(
+        forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
+        withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
+    ) -> Bool {
+        preferredAttributes.frame.height != heights[originalAttributes.indexPath.item]
+    }
+
+    override func invalidationContext(
+        forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
+        withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutInvalidationContext {
+        let context = super.invalidationContext(
+            forPreferredLayoutAttributes: preferredAttributes,
+            withOriginalAttributes: originalAttributes
+        )
+        let index = originalAttributes.indexPath.item
+        let growth = preferredAttributes.frame.height - heights[index]
+        heights[index] = preferredAttributes.frame.height
+        if frames[index].minY < collectionView?.contentOffset.y ?? 0 {
+            context.contentOffsetAdjustment = CGPoint(x: 0, y: growth)
+        }
+        return context
+    }
+
+    private func attributes(at index: Int) -> UICollectionViewLayoutAttributes {
+        let attributes = UICollectionViewLayoutAttributes(
+            forCellWith: IndexPath(item: index, section: 0)
+        )
+        attributes.frame = frames[index]
+        return attributes
+    }
+}
+
+/// A cell that pins a Markdown view to its edges, so that Auto Layout sizes it to the reply.
+private final class MarkdownCell: UICollectionViewCell {
+    let surface = MarkdownSurfaceView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        surface.keepsVisibleContentInPlace = true
+        surface.drawsTextWithMetal = false
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(surface)
+        NSLayoutConstraint.activate([
+            surface.topAnchor.constraint(equalTo: contentView.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            surface.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func preferredLayoutAttributesFitting(
+        _ layoutAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+        let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
+        attributes.frame.size.height = surface.intrinsicContentSize.height
+        return attributes
+    }
+}
+
 /// A Markdown view that keeps the reader's place in a scroll view whose host gives the view the
 /// reply's height in its next layout pass.
 @MainActor
