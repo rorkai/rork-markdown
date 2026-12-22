@@ -8,13 +8,12 @@ import UIKit
 /// A card's layer clips its sublayers to its corners, and Core Animation draws the layer's border
 /// over them. The image's red channel holds the coverage of the layer's background, its green
 /// channel the coverage that the layer clips its sublayers to, and its blue channel the coverage
-/// of its border. Its alpha channel is 255 where the sublayers' coverage is whole and the border
-/// covers nothing, and 0 elsewhere.
+/// of its border.
 ///
 /// The image holds a card's corners, its edges for ``capPixels(cornerRadius:borderWidth:scale:)``
-/// from each corner and one row and column between them. It stretches over a card's frame as a resizable
-/// image with cap insets does, as ``GlyphShaders/source`` describes. A side of a card shorter than
-/// two caps and one pixel has its own image, as long as that side.
+/// from each corner and one row and column between them. It stretches over a card's frame as a
+/// resizable image with cap insets does, as ``GlyphShaders/source`` describes. A side of a card
+/// shorter than two caps and one pixel has its own image, as long as that side.
 ///
 /// Each image is drawn once for its corner radius, border width, scale and size, and then shared.
 package final class CodeCardMask: Sendable {
@@ -46,15 +45,14 @@ package final class CodeCardMask: Sendable {
 
         /// The coverage of the card's border.
         case border
-
-        /// Whether the content's coverage is whole and the border covers nothing.
-        case inside
     }
 
     /// What the image is drawn for.
     package let key: Key
 
     /// The image's pixels, four channels each, from the top row down.
+    ///
+    /// The fourth channel holds nothing.
     package let pixels: [UInt8]
 
     /// The images that cards share, by what each is drawn for.
@@ -207,12 +205,6 @@ package final class CodeCardMask: Sendable {
             }
         }
         CATransaction.commit()
-        for index in 0..<count {
-            let isInside =
-                pixels[index * 4 + Channel.content.rawValue] == 255
-                && pixels[index * 4 + Channel.border.rawValue] == 0
-            pixels[index * 4 + Channel.inside.rawValue] = isInside ? 255 : 0
-        }
         return pixels
     }
 
@@ -306,34 +298,6 @@ package final class CodeCardMask: Sendable {
             bytesPerRow: width,
             space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: false,
-            intent: .defaultIntent
-        )
-    }
-
-    /// The image's ``Channel/inside`` channel as the alpha of a white image, for the mask of a
-    /// layer that stretches it with `contentsCenter`, or `nil` if Core Graphics creates none.
-    package var insideImage: CGImage? {
-        var white = pixels
-        for index in stride(from: 0, to: white.count, by: 4) {
-            let alpha = white[index + Channel.inside.rawValue]
-            white[index] = alpha
-            white[index + 1] = alpha
-            white[index + 2] = alpha
-        }
-        guard let provider = CGDataProvider(data: Data(white) as CFData) else {
-            return nil
-        }
-        return CGImage(
-            width: key.pixelWidth,
-            height: key.pixelHeight,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: key.pixelWidth * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider,
             decode: nil,
             shouldInterpolate: false,

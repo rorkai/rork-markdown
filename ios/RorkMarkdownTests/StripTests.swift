@@ -1845,7 +1845,7 @@ func differentPixels(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
 /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of a
 /// surface's layer draws at the display scale.
 @MainActor
-func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
+private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
     let scale = surface.traitCollection.displayScale
     let width = Int(surface.bounds.width * scale)
     let height = Int(surface.bounds.height * scale)
@@ -1881,7 +1881,7 @@ func codeCards(of surface: MarkdownSurfaceView) -> [UIView] {
 /// Returns the number of a surface's tiles, which are its own sublayers apart from the first,
 /// which holds the block backgrounds, the strips and the layers of subviews.
 @MainActor
-func countTiles(of surface: MarkdownSurfaceView) -> Int {
+private func countTiles(of surface: MarkdownSurfaceView) -> Int {
     (surface.layer.sublayers ?? []).dropFirst().count {
         !($0 is StripLayer) && !($0.delegate is UIView)
     }

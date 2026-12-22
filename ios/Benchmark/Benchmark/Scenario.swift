@@ -209,17 +209,6 @@ struct Scenario {
         return arguments[index + 1] == "1"
     }
 
-    /// Returns the ``CodeTextLayer/lead`` that `-card-lead 64` sets, in points, or `nil` without
-    /// that argument.
-    static func codeImageLead(_ arguments: [String]) -> CGFloat? {
-        guard let index = arguments.firstIndex(of: "-card-lead"), index + 1 < arguments.endIndex,
-            let lead = Double(arguments[index + 1]), lead > 0
-        else {
-            return nil
-        }
-        return CGFloat(lead)
-    }
-
     /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500
     /// characters per second.
     static let unitsPerUpdate = 40

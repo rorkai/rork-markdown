@@ -29,9 +29,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         let arguments = ProcessInfo.processInfo.arguments
         MarkdownSurfaceView.drawsTextWithMetalByDefault = Scenario.drawsTextWithMetal(arguments)
-        if let lead = Scenario.codeImageLead(arguments) {
-            CodeTextLayer.lead = lead
-        }
         let window = UIWindow(windowScene: scene)
         window.rootViewController = BenchmarkViewController(scenarios: Scenario.parse(arguments))
         window.makeKeyAndVisible()

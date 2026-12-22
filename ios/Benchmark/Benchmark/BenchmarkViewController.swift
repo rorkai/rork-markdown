@@ -1776,14 +1776,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The frames that showed some of the card's code twice, at two offsets.
         var doubledFrames = 0
 
-        /// The frames in which tiles drew the card's code rather than strips or its own layer.
-        var framesNotDrawnByRenderer = 0
-
-        /// The images of the card's code that the strip renderer drew.
-        var imagesRendered = 0
-
-        /// The most surfaces that the card's code layer made in one drag.
-        var mostSurfacesInADrag = 0
+        /// The frames in which tiles drew the card's code rather than strips.
+        var framesDrawnByTiles = 0
 
         /// The process's footprint when the first drag started, in megabytes.
         var footprintAtStartMegabytes = 0.0
@@ -1815,12 +1809,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         private var hasPulled = false
         private var lastTime: CFTimeInterval?
         private var isCounting = false
-        private let imagesAtStart: Int
 
         init(surface: MarkdownSurfaceView, card: CodeBlockView) {
             self.surface = surface
             self.card = card
-            imagesAtStart = StripCache.shared.statistics.codeImagesRendered
         }
 
         /// Moves the drag to the time of the next frame.
@@ -1864,7 +1856,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 place(at: -pulled)
                 phase =
                     time - since >= Scenario.cardDragTime
-                    ? .bouncing(since: time, from: scroll.contentOffset.x)
+                    ? .bouncing(since: time, from: -pulled)
                     : .pulling(since: since, distance: distance)
             case .bouncing(let since, let from):
                 let progress = CGFloat((time - since) / Scenario.cardBounceTime)
@@ -1896,10 +1888,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
 
         private func lift(at time: CFTimeInterval) {
-            drags.mostSurfacesInADrag = max(
-                drags.mostSurfacesInADrag,
-                card.codeTextLayer?.surfaceCount ?? 0
-            )
             card.touchUp()
             phase = .resting(since: time)
         }
@@ -1907,12 +1895,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// Stops counting and returns what the drags showed.
         func finish() -> CardDrags {
             isCounting = false
-            drags.mostSurfacesInADrag = max(
-                drags.mostSurfacesInADrag,
-                card.codeTextLayer?.surfaceCount ?? 0
-            )
             card.touchUp()
-            drags.imagesRendered = StripCache.shared.statistics.codeImagesRendered - imagesAtStart
             return drags
         }
 
@@ -1935,7 +1918,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             drags.behindFrames += state.isBehind ? 1 : 0
             drags.uncoveredFrames += state.isUncovered ? 1 : 0
             drags.doubledFrames += state.isDoubled ? 1 : 0
-            drags.framesNotDrawnByRenderer += state.isDrawnByRenderer ? 0 : 1
+            drags.framesDrawnByTiles += state.isDrawnByTiles ? 1 : 0
             drags.peakFootprintMegabytes = max(
                 drags.peakFootprintMegabytes,
                 Footprint()?.megabytes ?? 0

@@ -226,10 +226,8 @@ extension StripContent.CodeCard {
 
 /// A drawn strip, which a layer shows as its contents.
 ///
-/// No one writes to the surface while a layer may show it, so any thread can hand it to Core
-/// Animation. The surface of a strip is never written again after the GPU finishes it. The
-/// surface of a ``RenderTarget`` is written again only once no layer shows it and Core Animation
-/// no longer uses it, as the target requires.
+/// No one writes to the surface after the GPU finishes it, so any thread can hand it to Core
+/// Animation.
 package struct StripImage: @unchecked Sendable {
     /// The strip's pixels in BGRA order with premultiplied alpha.
     package let surface: IOSurface
@@ -248,41 +246,6 @@ package struct StripImage: @unchecked Sendable {
 
     /// What the strip draws, which a snapshot draws again with Core Graphics.
     package let content: StripContent
-}
-
-/// A surface that renders draw into again and again, such as an image of a card's code that a
-/// layer shows while the card scrolls sideways.
-///
-/// Render into a target only while no layer shows its surface and Core Animation no longer uses
-/// it, as `IOSurfaceIsInUse` tells.
-package final class RenderTarget: @unchecked Sendable {
-    /// The target's pixels in BGRA order with premultiplied alpha.
-    package let surface: IOSurface
-
-    /// The texture that renders draw into, which shares the surface's memory.
-    let texture: any MTLTexture
-
-    /// The bytes that the surface holds.
-    package let bytes: Int
-
-    /// The target's width in pixels.
-    package let pixelWidth: Int
-
-    /// The target's height in pixels.
-    package let pixelHeight: Int
-
-    init(surface: IOSurface, texture: any MTLTexture, bytes: Int) {
-        self.surface = surface
-        self.texture = texture
-        self.bytes = bytes
-        pixelWidth = texture.width
-        pixelHeight = texture.height
-    }
-
-    /// Whether Core Animation or another user of the surface still holds it.
-    package var isInUse: Bool {
-        IOSurfaceIsInUse(unsafeBitCast(surface, to: IOSurfaceRef.self))
-    }
 }
 
 /// Draws strips of text with the glyph renderer into textures backed by `IOSurface`.
@@ -439,67 +402,6 @@ package final class StripRenderer {
             serial: serial,
             content: content
         )
-    }
-
-    /// Draws content into a target and returns once the GPU finishes it.
-    ///
-    /// The content draws without the margins that a strip adds for ink past the view's sides,
-    /// into a target as large as the content.
-    ///
-    /// - Parameters:
-    ///   - content: What the image draws, as wide as ``StripContent/width`` and as tall as
-    ///     ``StripContent/height``.
-    ///   - target: A target that the call may draw into again, or `nil` to create one. The call
-    ///     creates another if this one's size is not the content's.
-    /// - Returns: The target that the call drew into and the image, or `nil` if the content's
-    ///   scale is not one that the glyph renderer draws, its size in pixels is not one that fits
-    ///   a texture, or Metal could not create the target, encode all that it draws or finish it.
-    package func render(
-        _ content: StripContent,
-        reusing target: RenderTarget?
-    ) async -> (target: RenderTarget, image: StripImage)? {
-        let scale = content.scale
-        let pixelWidth = (content.width * scale).rounded(.up)
-        let pixelHeight = (content.height * scale).rounded(.up)
-        guard GlyphRenderer.draws(atScale: scale), pixelWidth > 0,
-            pixelWidth <= Self.maximumPixelWidth, pixelHeight > 0,
-            pixelHeight <= Self.maximumPixelWidth
-        else {
-            return nil
-        }
-        var drawn = target
-        if drawn?.pixelWidth != Int(pixelWidth) || drawn?.pixelHeight != Int(pixelHeight) {
-            drawn = makeTarget(width: Int(pixelWidth), height: Int(pixelHeight)).map {
-                RenderTarget(surface: $0.surface, texture: $0.texture, bytes: $0.bytes)
-            }
-        }
-        guard let drawn, let commandBuffer = commandQueue.makeCommandBuffer(),
-            let (serial, isEncoded) = encode(
-                content,
-                shiftedBy: 0,
-                into: drawn.texture,
-                commandBuffer: commandBuffer
-            )
-        else {
-            return nil
-        }
-        let isCompleted = await withCheckedContinuation { continuation in
-            commandBuffer.addCompletedHandler { buffer in
-                continuation.resume(returning: buffer.status == .completed)
-            }
-            commandBuffer.commit()
-        }
-        guard isEncoded, isCompleted else {
-            return nil
-        }
-        let image = StripImage(
-            surface: drawn.surface,
-            frame: CGRect(x: 0, y: 0, width: pixelWidth / scale, height: pixelHeight / scale),
-            bytes: drawn.bytes,
-            serial: serial,
-            content: content
-        )
-        return (drawn, image)
     }
 
     private func makeTarget(
