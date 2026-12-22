@@ -86,9 +86,9 @@ package protocol UnitLayout: AnyObject {
     /// of the unit.
     func bottom(ofLines range: Range<Int>) -> CGFloat
 
-    /// Returns the run of lines from the first to the last that draws into a band of heights,
-    /// with the unit's top at a height.
+    /// Returns the lines that draw into a band of heights, with the unit's top at a height.
     ///
+    /// The lines follow each other except in a table row, where each cell has its own run of them.
     /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone. Those
     /// heights add to `top` before they meet the band, so a line lies on the same side of each
     /// edge as when the caller adds them itself.
@@ -96,8 +96,8 @@ package protocol UnitLayout: AnyObject {
     /// - Parameters:
     ///   - heights: Distances in points in the coordinates that `top` is in.
     ///   - top: The height of the unit's top.
-    /// - Returns: The run of line indices, which is empty when no line draws into the band.
-    func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
+    /// - Returns: The indices in ``lines``, which are empty when no line draws into the band.
+    func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> RangeSet<Int>
 
     /// Returns the offset of the caret position nearest to a point.
     ///
@@ -258,9 +258,24 @@ package protocol UnitLayout: AnyObject {
     ///   - scale: The pixels per point of the display that the rectangles draw on.
     /// - Returns: The rectangles in the unit's coordinates.
     func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle]
+
+    /// Returns the rectangles of some of the lines, which need not follow each other.
+    ///
+    /// They are the ones that ``rectangles(lines:scale:)`` gives for each run of these lines. A
+    /// rectangle that a table row draws behind or between its cells comes once.
+    func rectangles(lines: RangeSet<Int>, scale: CGFloat) -> [TextRectangle]
 }
 
 extension UnitLayout {
+    /// Returns the glyphs of some of the lines, which need not follow each other.
+    package func glyphRuns(lines: RangeSet<Int>) -> [GlyphRun] {
+        lines.ranges.flatMap { glyphRuns(lines: $0) }
+    }
+
+    package func rectangles(lines: RangeSet<Int>, scale: CGFloat) -> [TextRectangle] {
+        lines.ranges.flatMap { rectangles(lines: $0, scale: scale) }
+    }
+
     package func line(besideLine line: Int, below: Bool) -> Int? {
         let target = below ? line + 1 : line - 1
         return lines.indices.contains(target) ? target : nil

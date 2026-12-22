@@ -315,11 +315,9 @@ package final class TableRowLayout: UnitLayout {
             )
         }
         let start = columns.isRightToLeft ? columns.widths.count - 1 : 0
-        for column in columns.widths.indices where column != start {
+        for column in columns.columns(startingBetween: left - borderWidth, and: right)
+        where column != start {
             let x = columns.textEdge(ofColumn: column) - columns.padding.left
-            guard x < right, x + borderWidth > left else {
-                continue
-            }
             shapes.append(
                 TextRectangle(
                     kind: .rule,
@@ -450,33 +448,39 @@ package final class TableRowLayout: UnitLayout {
         return cells.indices.contains(column) ? cells[column] : nil
     }
 
-    /// Calls a closure with each cell that has lines in a range, and with those lines in the
-    /// indices of the cell.
+    /// Calls a closure with each cell that has some of the lines, and with a run of these lines in
+    /// the indices of the cell.
     private func forEachCell(
-        lines range: Range<Int>,
+        lines: RangeSet<Int>,
         _ body: (_ cell: Cell, _ lines: Range<Int>) -> Void
     ) {
-        for cell in cells {
-            let lines = cell.local(lines: range)
-            if !lines.isEmpty {
-                body(cell, lines)
+        for range in lines.ranges {
+            let next = cells.partitioningIndex { $0.firstLine > range.lowerBound }
+            for cell in cells[max(0, next - 1)...] {
+                guard cell.firstLine < range.upperBound else {
+                    break
+                }
+                let lines = cell.local(lines: range)
+                if !lines.isEmpty {
+                    body(cell, lines)
+                }
             }
         }
     }
 
-    /// Calls a closure with the lines of each cell in a range, split where lines beside each other
-    /// move by different distances.
+    /// Calls a closure with the cells that have some of the lines, and with these lines split where
+    /// lines beside each other move by different distances.
     ///
     /// The closure gets the indices of the lines in the cell and the place in the row of the
     /// layout's top-left corner for those lines. It gets no lines of a cell that draws nothing
     /// between the two edges.
     private func forEachPart(
-        lines range: Range<Int>,
+        lines: RangeSet<Int>,
         from left: CGFloat = -.infinity,
         to right: CGFloat = .infinity,
-        _ body: (_ layout: any UnitLayout, _ lines: Range<Int>, _ origin: CGPoint) -> Void
+        _ body: (_ cell: Cell, _ lines: Range<Int>, _ origin: CGPoint) -> Void
     ) {
-        forEachCell(lines: range) { cell, lines in
+        forEachCell(lines: lines) { cell, lines in
             let bounds = cell.drawingBounds
             guard bounds.minX < right, bounds.maxX > left else {
                 return
@@ -485,11 +489,7 @@ package final class TableRowLayout: UnitLayout {
             while start < lines.upperBound {
                 let shift = cell.shifts[start]
                 let end = lines[start...].first { cell.shifts[$0] != shift } ?? lines.upperBound
-                body(
-                    cell.layout,
-                    start..<end,
-                    CGPoint(x: cell.origin.x + shift, y: cell.origin.y)
-                )
+                body(cell, start..<end, CGPoint(x: cell.origin.x + shift, y: cell.origin.y))
                 start = end
             }
         }
@@ -499,26 +499,27 @@ package final class TableRowLayout: UnitLayout {
 
     package func bottom(ofLines range: Range<Int>) -> CGFloat { height }
 
-    /// Returns the run of lines from the first to the last whose text draws into a band of heights,
-    /// with the row's top at a height.
+    /// Returns the lines of each cell whose text draws into a band of heights, with the row's top at
+    /// a height.
     ///
-    /// The run can hold lines that lie outside the band, because the lines of one cell follow those
-    /// of the cell before it. A band that meets the row but none of its text gets the first line,
-    /// so that the row draws its background and its lines there.
-    package func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
-    {
-        var found: Range<Int>?
+    /// A band that meets the row but none of its text gets the first line, so that the row draws
+    /// its background and its lines there.
+    package func lineIndices(
+        drawingIn heights: Range<CGFloat>,
+        placedAt top: CGFloat
+    ) -> RangeSet<Int> {
+        var found = RangeSet<Int>()
         for cell in cells {
             let lines = cell.layout.lineIndices(drawingIn: heights, placedAt: top + cell.origin.y)
-            if !lines.isEmpty {
-                let start = found?.lowerBound ?? cell.firstLine + lines.lowerBound
-                found = start..<(cell.firstLine + lines.upperBound)
+            for run in lines.ranges {
+                let start = cell.firstLine + run.lowerBound
+                found.insert(contentsOf: start..<start + run.count)
             }
         }
-        if found == nil, top < heights.upperBound, top + height > heights.lowerBound {
-            return 0..<min(1, lines.count)
+        if found.isEmpty, top < heights.upperBound, top + height > heights.lowerBound {
+            found.insert(contentsOf: 0..<min(1, lines.count))
         }
-        return found ?? 0..<0
+        return found
     }
 
     /// Returns the offset of the caret position nearest to a point, in the column nearest to it.
@@ -695,10 +696,16 @@ package final class TableRowLayout: UnitLayout {
             }
         }
         drawShapes(.background)
-        forEachPart(lines: range, from: area.minX, to: area.maxX) { layout, lines, origin in
+        let shift = ReplyLayout.drawingShift
+        let drawn = lineIndices(
+            drawingIn: area.minY - shift..<area.maxY + shift,
+            placedAt: 0
+        )
+        .intersection(RangeSet(range))
+        forEachPart(lines: drawn, from: area.minX, to: area.maxX) { cell, lines, origin in
             context.saveGState()
             context.translateBy(x: origin.x, y: origin.y)
-            layout.draw(lines: lines, in: context, for: traits)
+            cell.layout.draw(lines: lines, in: context, for: traits)
             context.restoreGState()
         }
         drawShapes(.rule)
@@ -706,17 +713,25 @@ package final class TableRowLayout: UnitLayout {
 
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
         var runs: [GlyphRun] = []
-        forEachPart(lines: range) { layout, lines, origin in
-            runs += layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+        forEachPart(lines: RangeSet(range)) { cell, lines, origin in
+            runs += cell.layout.glyphRuns(lines: lines).map {
+                $0.offsetBy(dx: origin.x, dy: origin.y)
+            }
         }
         return runs
     }
 
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        var rectangles =
-            range.overlaps(lines.indices) ? shapes(from: -.infinity, to: .infinity) : []
-        forEachPart(lines: range) { layout, lines, origin in
-            rectangles += layout.rectangles(lines: lines, scale: scale).map { rectangle in
+        rectangles(lines: RangeSet(range), scale: scale)
+    }
+
+    package func rectangles(lines drawn: RangeSet<Int>, scale: CGFloat) -> [TextRectangle] {
+        guard !drawn.intersection(RangeSet(lines.indices)).isEmpty else {
+            return []
+        }
+        var rectangles = shapes(from: -.infinity, to: .infinity)
+        forEachPart(lines: drawn) { cell, lines, origin in
+            rectangles += cell.layout.rectangles(lines: lines, scale: scale).map { rectangle in
                 var rectangle = rectangle
                 rectangle.frame = rectangle.frame.offsetBy(dx: origin.x, dy: origin.y)
                 return rectangle

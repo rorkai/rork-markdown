@@ -2088,10 +2088,12 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameters:
     ///   - heights: Distances in points in the coordinates that `top` is in.
     ///   - top: The height of the block's top.
-    /// - Returns: The run of line indices, which is empty when no line draws into the band.
-    package func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
-    {
-        lineDrawingHeights.lines(drawingIn: heights, placedAt: top)
+    /// - Returns: One run of line indices, or none when no line draws into the band.
+    package func lineIndices(
+        drawingIn heights: Range<CGFloat>,
+        placedAt top: CGFloat
+    ) -> RangeSet<Int> {
+        RangeSet(lineDrawingHeights.lines(drawingIn: heights, placedAt: top))
     }
 
     /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
