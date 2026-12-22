@@ -1224,6 +1224,8 @@ fn a_line_that_breaks_inside_a_word_keeps_composed_character_sequences_whole()
     assert_eq!(ranges(killed, 7.0)?, [(0, 1), (1, 3), (4, 1)]);
     let joined = "ကခ\u{103A}\u{200D}ဂင";
     assert_eq!(ranges(joined, 12.0)?, [(0, 1), (1, 4), (5, 1)]);
+    let separate = "က\u{200D}ခ\u{200D}ဂ";
+    assert_eq!(ranges(separate, 7.0)?, [(0, 2), (2, 2), (4, 1)]);
     let split = "ကခ\u{103A}|ဂင";
     assert_eq!(ranges(split, 7.0)?, [(0, 1), (1, 2), (3, 1), (4, 1)]);
     Ok(())

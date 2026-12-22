@@ -45,11 +45,13 @@
 //! TextKit 2 fits such text by the composed character sequences of `NSString`, which can be longer
 //! than grapheme clusters. In text of the class SA, a composed character sequence also holds every
 //! mark after a letter, such as U+102C, and the letter after a virama that follows a letter or a
-//! mark, such as the letter after U+103A or U+17D2, or after a U+200D. A line ends at an
-//! opportunity inside such a sequence only when the whole sequence fits, and a line that breaks
+//! mark, such as the letter after U+103A or U+17D2, also with a U+200D between them. A line ends at
+//! an opportunity inside such a sequence only when the whole sequence fits, and a line that breaks
 //! inside a word does not split one, on the iOS 26.5 and 27.2 simulators (2026-12-22). When not
 //! even the sequence that starts a line fits, the core ends the line at the first opportunity
-//! inside it, or after it when it has none.
+//! inside it, or after it when it has none. It also ends a sequence at the first grapheme cluster
+//! boundary after 32 characters, so that the time that layout takes stays linear in the length of
+//! the text.
 //!
 //! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary, with
 //! two changes that TextKit 2 makes on macOS 27.0.1 and on the iOS 27.2 simulator (2026-12-18).
@@ -1250,7 +1252,7 @@ struct ComposedSequence {
     before: Option<char>,
     /// Whether that character has the class SA, or is a U+200D right after such a character.
     complex_context: bool,
-    /// Whether that character is a virama or a U+200D that joins a letter after it.
+    /// Whether that character is a virama that joins a letter after it, or a U+200D after one.
     joins_letter: bool,
     /// The characters of the sequence so far.
     length: usize,
@@ -1275,7 +1277,7 @@ impl ComposedSequence {
         *self = Self {
             before: Some(character),
             complex_context,
-            joins_letter: joiner
+            joins_letter: joiner && self.joins_letter
                 || complex_context
                     && joins_next_letter(character)
                     && self
