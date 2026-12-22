@@ -2507,6 +2507,33 @@ func rowsStayInPlaceWhenAScrollReachesRowsThatWereNotLoaded() async throws {
     #expect(after == before + 50)
 }
 
+@MainActor
+@Test("Text below a reader between two rows stays in place when the host keeps the end in place")
+func textStaysInPlaceForAReaderBetweenRowsWhenTheHostKeepsTheEnd() async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+        await laidOutAtOnce(TestDocument(plainNotes(40))),
+    ]
+    let host = try CollectionRows(
+        replies,
+        layout: RowKeepingLayout(estimatedHeight: 900, spaceBetween: 40, keepsEnd: true)
+    )
+    for _ in 0..<2 {
+        host.collectionView.contentOffset.y = try #require(host.frame(ofRow: 1)).minY - 20
+        host.layOut()
+    }
+    try await nextTurn()
+    #expect(host.surface(of: 0) == nil)
+    #expect(try #require(host.top(of: 1)) - host.collectionView.contentOffset.y == 20)
+    let height = replies[1].height
+    await replies[1].appendNotes(10, after: 40)
+    host.reconfigure(1)
+
+    #expect(replies[1].height > height + 100)
+    #expect(host.surface(of: 1)?.bounds.height == replies[1].height)
+    #expect(try #require(host.top(of: 1)) - host.collectionView.contentOffset.y == 20)
+}
+
 /// Waits for the next turn of the main run loop, in which the reader has seen the last layout.
 @MainActor
 private func nextTurn() async throws {
@@ -2549,8 +2576,8 @@ extension ReplyLayout {
 
 /// A collection view whose cells show Markdown views at the heights of their replies.
 ///
-/// Its layout keeps the rows on screen in place when a row that starts above the visible area
-/// changes height.
+/// By default, its layout keeps the rows on screen in place when a row that starts above the
+/// visible area changes height.
 @MainActor
 private final class CollectionRows: NSObject, UICollectionViewDataSource {
     let replies: [ReplyLayout]
@@ -2563,14 +2590,15 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
     init(
         _ replies: [ReplyLayout],
         estimatedHeight: CGFloat = 100,
-        spaceBelow: CGFloat = 0
+        spaceBelow: CGFloat = 0,
+        layout: RowKeepingLayout? = nil
     ) throws {
         self.replies = replies
         self.spaceBelow = spaceBelow
         window = try makeWindow()
         collectionView = UICollectionView(
             frame: window.bounds,
-            collectionViewLayout: RowKeepingLayout(estimatedHeight: estimatedHeight)
+            collectionViewLayout: layout ?? RowKeepingLayout(estimatedHeight: estimatedHeight)
         )
         super.init()
         collectionView.contentInsetAdjustmentBehavior = .never
@@ -2639,14 +2667,19 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
 }
 
 /// A layout of rows that keeps the rows on screen in place when a row that starts above the
-/// visible area changes height, through the context that invalidates the row's size.
+/// visible area changes height, or the end of the content when any row does, through the context
+/// that invalidates the row's size.
 private final class RowKeepingLayout: UICollectionViewLayout {
     private let estimatedHeight: CGFloat
+    private let spaceBetween: CGFloat
+    private let keepsEnd: Bool
     private var heights: [CGFloat] = []
     private var frames: [CGRect] = []
 
-    init(estimatedHeight: CGFloat) {
+    init(estimatedHeight: CGFloat, spaceBetween: CGFloat = 0, keepsEnd: Bool = false) {
         self.estimatedHeight = estimatedHeight
+        self.spaceBetween = spaceBetween
+        self.keepsEnd = keepsEnd
         super.init()
     }
 
@@ -2662,7 +2695,7 @@ private final class RowKeepingLayout: UICollectionViewLayout {
         heights += Array(repeating: estimatedHeight, count: max(0, count - heights.count))
         var top: CGFloat = 0
         frames = (0..<count).map { index in
-            defer { top += heights[index] }
+            defer { top += heights[index] + spaceBetween }
             return CGRect(x: 0, y: top, width: collectionView.bounds.width, height: heights[index])
         }
     }
@@ -2701,7 +2734,7 @@ private final class RowKeepingLayout: UICollectionViewLayout {
         let index = originalAttributes.indexPath.item
         let growth = preferredAttributes.frame.height - heights[index]
         heights[index] = preferredAttributes.frame.height
-        if frames[index].minY < collectionView?.contentOffset.y ?? 0 {
+        if keepsEnd || frames[index].minY < collectionView?.contentOffset.y ?? 0 {
             context.contentOffsetAdjustment = CGPoint(x: 0, y: growth)
         }
         return context

@@ -4138,7 +4138,8 @@ private final class ReaderPlace {
         /// The distance from the top of ``holder`` to the place, in the layout that the holder
         /// shows, or from the bottom of the holder's row if ``isBelowHolder`` is `true`.
         ///
-        /// It is negative above the holder, while the reader has not seen the row at the place.
+        /// It is negative above the holder, if the reader has seen no Markdown view at the place
+        /// or above it.
         var point: CGFloat = 0
 
         /// Whether the place lies below the text of ``holder``.
@@ -4586,8 +4587,7 @@ private final class ReaderPlace {
 
     /// Makes the view at `offset` the holder.
     ///
-    /// If there is none, the place has no holder, because no change of a Markdown view moves the
-    /// content at `offset`.
+    /// If there is none, the place has no holder, and the offset stays where the host puts it.
     private func bindHolder(in scrollView: UIScrollView, at offset: CGFloat) {
         let top = topView(at: offset, in: scrollView)
         place.holder = top?.view
@@ -4600,9 +4600,10 @@ private final class ReaderPlace {
 
     /// Returns the Markdown view that shows the text at `offset`, or else the nearest one above it.
     ///
-    /// A view below `offset` would move the reader when a header above it grows. Only if the
-    /// reader has not seen the row at `offset` does this return the first view below it, because
-    /// that view is at the top of what the reader has seen.
+    /// If a collection view has not loaded the row at `offset`, or any Markdown view above it,
+    /// this returns the first view below. The host may correct the offset for the height of a row
+    /// below the reader too, and that view shows how far. In any other scroll view, a view below
+    /// `offset` would move the reader when a header above it grows, so this returns `nil`.
     private func topView(
         at offset: CGFloat,
         in scrollView: UIScrollView
@@ -4611,11 +4612,11 @@ private final class ReaderPlace {
             self.row(of: view, in: scrollView).map { (view: view, row: $0) }
         }
         let top = views.filter { $0.row.top <= offset }.max { $0.row.top < $1.row.top }
-        if let top, offset < top.row.bottom {
+        if let top, offset < top.row.bottom || !isLoadingRow(at: offset, in: scrollView) {
             return top
         }
-        guard isLoadingRow(at: offset, in: scrollView) else {
-            return top
+        guard scrollView is UICollectionView else {
+            return nil
         }
         let visible = offset..<(offset + scrollView.bounds.height)
         return views.filter { visible.contains($0.row.top) }.min { $0.row.top < $1.row.top }
