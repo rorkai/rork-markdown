@@ -15,7 +15,8 @@ extension View {
     /// so `$5 and $10` stays text. While a reply streams in, text after such a `$` that can still
     /// be either one stays hidden for at most 400 milliseconds.
     ///
-    /// A view that gets a new set reads its whole text again and drops the reader's selection.
+    /// A view that gets a new set reads its whole text again and drops the reader's selection. A
+    /// view that shows a document of its host keeps the delimiters of the document.
     ///
     /// - Parameter delimiters: The delimiters to read as math.
     /// - Returns: A view whose Markdown views typeset the formulas between those delimiters.
