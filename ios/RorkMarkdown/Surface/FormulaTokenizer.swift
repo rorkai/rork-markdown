@@ -37,10 +37,9 @@ final class FormulaTokenizer: UITextInputStringTokenizer {
         else {
             return word
         }
-        let edges = formulaEdges(around: position, isForward: isForward)
         return SurfaceTextRange(
-            start: nearer(edges.before, than: start, isForward: false),
-            end: nearer(edges.after, than: end, isForward: true)
+            start: formulaEdge(from: position, to: start, isForward: false) ?? start,
+            end: formulaEdge(from: position, to: end, isForward: true) ?? end
         )
     }
 
@@ -99,46 +98,27 @@ final class FormulaTokenizer: UITextInputStringTokenizer {
             toBoundary: .word,
             inDirection: .storage(isForward ? .forward : .backward)
         )
-        let edges = formulaEdges(around: position, isForward: isForward)
-        let edge = isForward ? edges.after : edges.before
-        guard let boundary, let target = (boundary as? SurfaceTextPosition)?.position else {
-            return edge.map { SurfaceTextPosition($0) } ?? boundary
-        }
-        if let edge {
-            return SurfaceTextPosition(nearer(edge, than: target, isForward: isForward))
-        }
-        guard let formula = formula(at: boundary, isForward: !isForward) else {
-            return boundary
-        }
-        return SurfaceTextPosition(isForward ? formula.start : formula.end)
+        let edge = formulaEdge(
+            from: position,
+            to: (boundary as? SurfaceTextPosition)?.position,
+            isForward: isForward
+        )
+        return edge.map { SurfaceTextPosition($0) } ?? boundary
     }
 
-    /// Returns the edge of a formula if a move in a direction reaches it before a position, and
-    /// otherwise the position.
+    /// Returns the edge of the first formula between a position and another one.
     ///
-    /// UIKit finds one word in a formula and the punctuation around it, as in `($+$)`.
-    private func nearer(
-        _ edge: ReplyTextPosition?,
-        than position: ReplyTextPosition,
+    /// UIKit finds one word in a formula and the punctuation around it, as in `($+$)`, and its next
+    /// word can lie past a formula.
+    private func formulaEdge(
+        from position: UITextPosition,
+        to limit: ReplyTextPosition?,
         isForward: Bool
-    ) -> ReplyTextPosition {
-        guard let edge, let order = surface?.reply?.compare(edge, position) else {
-            return position
+    ) -> ReplyTextPosition? {
+        guard let position = (position as? SurfaceTextPosition)?.position else {
+            return nil
         }
-        return order == (isForward ? .orderedAscending : .orderedDescending) ? edge : position
-    }
-
-    /// Returns the ends of the formulas around the text that a position lies in.
-    private func formulaEdges(
-        around position: UITextPosition,
-        isForward: Bool
-    ) -> (before: ReplyTextPosition?, after: ReplyTextPosition?) {
-        guard let position = (position as? SurfaceTextPosition)?.position,
-            let reply = surface?.reply
-        else {
-            return (nil, nil)
-        }
-        return reply.formulaEdges(around: position, isForward: isForward)
+        return surface?.reply?.formulaEdge(from: position, to: limit, isForward: isForward)
     }
 
     /// Returns the formula that a position lies in, or that starts or ends there in a direction.

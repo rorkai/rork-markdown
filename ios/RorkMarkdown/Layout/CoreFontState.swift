@@ -180,7 +180,7 @@ package final class CoreFontState: Sendable {
         package var range: Range<Int>
 
         /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code
-        /// units, which the display list's formula pieces keep.
+        /// units, which the formula's pieces in the display list keep.
         package var identity: UInt32
 
         /// Whether the formula's closing delimiter has arrived.
@@ -297,35 +297,49 @@ package final class CoreFontState: Sendable {
         }
     }
 
+    /// An attachment of a paragraph, a box that takes the place of a U+FFFC in the paragraph's
+    /// text, as `NSTextAttachment` does in TextKit.
+    ///
+    /// The box sits on the baseline. One wider than its line takes a line of its own and reaches
+    /// past the end of that line.
+    package struct Attachment: Equatable, Sendable {
+        /// The offset of the attachment's U+FFFC in the paragraph's UTF-8 text.
+        package var offset: Int
+
+        /// The attachment's identity, which its piece in the display list keeps.
+        package var identity: UInt32
+
+        /// The width of the box in points, at least 0.
+        package var width: CGFloat
+
+        /// The height of the box above the baseline in points.
+        package var height: CGFloat
+
+        /// The depth of the box below the baseline in points, which can be negative but not below
+        /// the negative of the height.
+        package var depth: CGFloat
+
+        /// Creates an attachment.
+        package init(
+            offset: Int,
+            identity: UInt32,
+            width: CGFloat,
+            height: CGFloat,
+            depth: CGFloat = 0
+        ) {
+            self.offset = offset
+            self.identity = identity
+            self.width = width
+            self.height = height
+            self.depth = depth
+        }
+    }
+
     /// The fonts that the core holds, in the order of their indices, and the index of each font
     /// that fallback can give again.
     private struct Fonts {
         var fonts: [SharedFont] = []
         var indices: [SharedFont: UInt16] = [:]
-    }
-
-    /// A font that two fonts equal by `CFEqual` share as a dictionary key.
-    ///
-    /// It hashes the font's PostScript name and size instead of its `CFHash`, because two fonts
-    /// equal by `CFEqual` can have different values of `CFHash`. Fonts from the cascade list and
-    /// from `CTFontCreateForStringWithLanguage` showed that for PingFang SC, Hiragino Sans and
-    /// Menlo on macOS 27.0.1 (2026-12-17), and a dictionary that holds two such keys stops the
-    /// process.
-    ///
-    /// It is `@unchecked Sendable` because a `CTFont` never changes once it is created, and Core
-    /// Text lets several threads use one font at once, which the core relies on already when it
-    /// reads tables through `CTFontCopyTable` on any thread.
-    private struct SharedFont: Hashable, @unchecked Sendable {
-        let font: CTFont
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            CFEqual(lhs.font, rhs.font)
-        }
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(CTFontCopyPostScriptName(font) as String)
-            hasher.combine(CTFontGetSize(font))
-        }
     }
 
     /// The cascade list of one font for one language, and the index of each font of the list that
@@ -359,12 +373,20 @@ package final class CoreFontState: Sendable {
     /// the core walks the list from its start for each grapheme cluster that it looks up.
     private let cascades = Mutex([CascadeKey: Cascade]())
 
-    /// The state that every reply lays out with, or `nil` when the core was built for another
-    /// version of the C ABI or cannot create a state.
+    /// The state that a reply lays out its next unit with, or `nil` when the core was built for
+    /// another version of the C ABI or cannot create a state.
     ///
-    /// It keeps each font that a layout adds for as long as the process runs. Any thread can lay
-    /// out with it and add fonts to it, also while layouts on other threads use it.
-    package static let shared = try? CoreFontState()
+    /// Read it once for each layout, because a new state can take its place, as
+    /// ``SharedFontStates/stateForLayout()`` describes. Any thread can lay out with it and add
+    /// fonts to it, also while layouts on other threads use it.
+    package static var shared: CoreFontState? { sharedStates.stateForLayout() }
+
+    /// The shared state can make way for a new one once it holds more than 256 fonts.
+    ///
+    /// The layout samples of the tests, with text in more than ten scripts, take 49 fonts at one
+    /// text size. A font took 30 to 60 KB on the iOS 27.2 simulator (2026-12-22), so 256 fonts take
+    /// about 15 MB at most.
+    private static let sharedStates = SharedFontStates(fontLimit: 256)
 
     /// Creates a state without fonts.
     ///
@@ -453,7 +475,7 @@ package final class CoreFontState: Sendable {
     ///   above 255, or when the state already holds 65,536 fonts. It also happens when the font's matrix has a value that is not
     ///   finite, an a that is not positive or a b that is not 0.
     package func add(_ font: CTFont) throws(Failure) -> UInt16 {
-        let shared = SharedFont(font: font)
+        let shared = SharedFont(font)
         return try fonts.withLock { fonts throws(Failure) in
             let index = try addToCore(shared.font)
             fonts.fonts.append(shared)
@@ -462,6 +484,11 @@ package final class CoreFontState: Sendable {
             }
             return index
         }
+    }
+
+    /// The number of fonts that the state holds, with those that fallback added.
+    package var fontCount: Int {
+        fonts.withLock { $0.fonts.count }
     }
 
     /// Returns the font that ``add(_:)`` or fallback gave `index`, or nil when the state holds no
@@ -491,7 +518,7 @@ package final class CoreFontState: Sendable {
     ///
     /// - Throws: ``Failure/status(_:)`` if the core cannot take the font, as ``add(_:)`` does.
     package func instance(of font: CTFont) throws(Failure) -> UInt16 {
-        let shared = SharedFont(font: font)
+        let shared = SharedFont(font)
         return try fonts.withLock { fonts throws(Failure) in
             if let index = fonts.indices[shared] {
                 return index
@@ -864,19 +891,21 @@ package final class CoreFontState: Sendable {
     ///
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
     /// added to this state. Empty text gives a display list without line groups. A paragraph with
-    /// formulas lays each one out as the pieces that the display list's formula pieces name, or
-    /// as its text when the core cannot typeset it, which
-    /// ``CoreDisplayList/formulasShownAsSource()`` then names.
+    /// formulas lays each one out as pieces of its display list, or as its text when the core
+    /// cannot typeset it, which ``CoreDisplayList/formulasShownAsSource()`` then names. Each
+    /// attachment is one piece. The attachments come in the order of the text, outside the
+    /// formulas.
     ///
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas or the style,
-    ///   such as a tab stop that aligns other than left or natural, or a math font without a
-    ///   `MATH` table, or if a font cannot shape the text. ``Failure/lineGroup(_:)`` if the core
-    ///   returns a line group that breaks the format.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas, the
+    ///   attachments or the style, such as a tab stop that aligns other than left or natural, or a
+    ///   math font without a `MATH` table, or if a font cannot shape the text.
+    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
     package func displayList(
         for text: String,
         runs: [StyleRun],
         style: ParagraphStyle,
-        formulas: Formulas? = nil
+        formulas: Formulas? = nil,
+        attachments: [Attachment] = []
     ) throws(Failure) -> CoreDisplayList {
         let coreRuns = runs.map { run in
             RmdStyleRun(
@@ -897,6 +926,15 @@ package final class CoreFontState: Sendable {
                 closed: formula.isClosed,
                 display: formula.isDisplay,
                 shows_source: formula.showsSource
+            )
+        }
+        let coreAttachments = attachments.map { attachment in
+            RmdAttachment(
+                start: UInt32(clamping: attachment.offset),
+                identity: attachment.identity,
+                width: Float(attachment.width),
+                height: Float(attachment.height),
+                depth: Float(attachment.depth)
             )
         }
         var text = text
@@ -928,6 +966,8 @@ package final class CoreFontState: Sendable {
                                 coreRuns,
                                 coreRuns.count,
                                 nil,
+                                coreAttachments,
+                                coreAttachments.count,
                                 &coreStyle,
                                 &displayList
                             )
@@ -973,6 +1013,8 @@ package final class CoreFontState: Sendable {
                             coreRuns,
                             coreRuns.count,
                             &paragraphFormulas,
+                            coreAttachments,
+                            coreAttachments.count,
                             &coreStyle,
                             &displayList
                         )

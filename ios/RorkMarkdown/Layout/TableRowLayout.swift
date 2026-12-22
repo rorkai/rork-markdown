@@ -740,7 +740,7 @@ package final class TableRowLayout: UnitLayout {
     package func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
-    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
+    ) -> [UnitSelectionRect] {
         selectionRects(in: range) { cell, range in
             cell.layout.selectionRects(in: range, onLinesIn: cell.local(heights: heights))
         }
@@ -750,21 +750,25 @@ package final class TableRowLayout: UnitLayout {
     ///
     /// The rectangles of a cell come together, in the order of the text. A tab between two cells
     /// has no rectangle.
-    package func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)] {
+    package func selectionRects(in range: Range<Int>) -> [UnitSelectionRect] {
         selectionRects(in: range) { cell, range in cell.layout.selectionRects(in: range) }
     }
 
     private func selectionRects(
         in range: Range<Int>,
-        _ rects: (Cell, Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)]
-    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
+        _ rects: (Cell, Range<Int>) -> [UnitSelectionRect]
+    ) -> [UnitSelectionRect] {
         cells.flatMap { cell in
             let range = cell.local(range)
             let selected = range.isEmpty ? [] : rects(cell, range)
-            return selected.map { rect, isRightToLeft in
-                (
-                    rect: cell.placed(selection: rect, isRightToLeft: isRightToLeft, of: range),
-                    isRightToLeft: isRightToLeft
+            return selected.map { selected in
+                UnitSelectionRect(
+                    rect: cell.placed(
+                        selection: selected.rect,
+                        isRightToLeft: selected.isRightToLeft,
+                        of: range
+                    ),
+                    isRightToLeft: selected.isRightToLeft
                 )
             }
         }

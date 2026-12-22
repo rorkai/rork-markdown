@@ -1,0 +1,123 @@
+# Showing Images
+
+Draw the images of a reply with a view of your own, without moving the text when one arrives.
+
+## Overview
+
+A ``Markdown`` view loads nothing from the network by itself, so an image shows its alternative
+text until you give the view a renderer. The renderer says how large the box of each image is and
+makes the view that shows in it. Your view decides where the picture comes from, what stands in for
+it while it loads and what a tap does.
+
+```swift
+struct PhotoRenderer: MarkdownImageRenderer {
+    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
+        guard image.isAlone else {
+            return CGSize(width: context.lineHeight, height: context.lineHeight)
+        }
+        return context.size(fitting: 3 / 2, maximumHeight: 320)
+    }
+
+    func makeBody(image: MarkdownImage) -> some View {
+        PhotoView(source: image.source)
+            .clipShape(.rect(cornerRadius: 12))
+            .accessibilityLabel(image.alternativeText)
+    }
+}
+
+Markdown(reply.text, isComplete: !reply.isWriting)
+    .markdownImageRenderer(PhotoRenderer())
+```
+
+A box wraps with the text around it, inside lists and quotes too. An image between words that is no
+higher than ``MarkdownImageContext/lineHeight`` lies in the middle of the letters and leaves its line
+as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative text,
+and so does one whose paragraph, list item or quote also holds an HTML tag or a code block.
+
+### Choose the size before the image loads
+
+The layout asks for the size before your view exists, so take the size from what you know by then,
+such as the width that ``MarkdownImageContext`` offers, a fixed ratio or a size that the address
+states. ``MarkdownImage/isAlone`` tells a photo in a paragraph of its own from a small image between
+words. Fit the picture into the box, or fill the box and clip the picture.
+
+``MarkdownImage/isAlone`` says only what shares the line. A photo after a label, such as "Cover:", is
+not alone, so look at the address too if your replies hold such photos. While a reply streams, an
+icon that starts a line is alone until the text after it arrives, and its box then changes.
+
+The box never changes by itself. If you learn the size of a picture later and want its box to
+follow, keep the sizes in the renderer and give the view a renderer with the new size:
+
+```swift
+struct PhotoRenderer: MarkdownImageRenderer {
+    var sizes: [String: CGSize]
+
+    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
+        let size = sizes[image.source] ?? CGSize(width: 3, height: 2)
+        return context.size(fitting: size.width / size.height, maximumHeight: 320)
+    }
+}
+```
+
+The Markdown view compares the new renderer with the old one. When they differ, it lays out the
+paragraphs with images again and keeps the text that the reader sees in place. The views of the
+images keep their state, so a picture that has loaded stays.
+
+While a reply streams, an image shows nothing until its whole address has arrived. Its box then
+appears at the size that your renderer gives.
+
+### Show loaded images at once
+
+The Markdown view makes your view when the image comes within half a screen of the visible area, and
+drops it with its state once the image is farther away. A picture that comes back starts from the
+first state of your view again. Keep the pictures that loaded in a cache in memory, and read the
+cache when your view is created, so that the first frame shows the picture and not its placeholder:
+
+```swift
+struct PhotoView: View {
+    let source: String
+    @State private var photo: UIImage?
+
+    init(source: String) {
+        self.source = source
+        _photo = State(initialValue: PhotoCache.shared.photo(for: source))
+    }
+
+    var body: some View {
+        Color(.secondarySystemFill)
+            .overlay {
+                if let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .task {
+                if photo == nil {
+                    photo = await PhotoCache.shared.load(source)
+                }
+            }
+    }
+}
+```
+
+Your view can show a notice in the same box when a picture cannot load. If the address alone tells
+that, return a smaller box for it.
+
+### Handle taps
+
+A button in your view takes its own taps. A tap on an image inside a link opens the link unless your
+view handles the tap. The reader can select an image together with the text around it, but no
+selection starts on one. A copied image is its alternative text.
+
+### Make your view accessible
+
+VoiceOver reads the alternative text of an image as part of the sentence around it. It then reaches
+the links of the paragraph and the elements of your view, so a button in your view can be activated.
+Give your view the alternative text as its label. If an image is in a link and your view has no
+control of its own, hide the view with `accessibilityHidden(_:)`, because VoiceOver already finds
+the link. While an image is far from the visible area, your view does not exist yet, and VoiceOver
+finds an element with the alternative text in its place. An image without alternative text has no
+such element, and VoiceOver reads the address of a link around it.
+
+Smart Invert leaves the colors of your view as they are.

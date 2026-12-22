@@ -46,10 +46,13 @@ To show a code block as a view of your own, such as a chart of the data it holds
 to `markdownCodeBlockRenderer(_:)`. <doc:DrawingCodeBlocksWithYourOwnViews> explains which kind
 of renderer to pick.
 
+To load and draw the images of a reply, pass a ``MarkdownImageRenderer`` to
+`markdownImageRenderer(_:)`, as <doc:ShowingImages> describes. Without one, an image shows its
+alternative text.
+
 The library is in early development, and its API can change. The parser reads block structure
 and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task
-list items, and strikethrough and links for bare URLs and email addresses. The view does not
-load images yet, so an image shows its alternative text.
+list items, and strikethrough and links for bare URLs and email addresses.
 
 ## Topics
 
@@ -84,3 +87,10 @@ load images yet, so an image shows its alternative text.
 - ``MarkdownCodeBlockUIViewRepresentable``
 - ``MarkdownStreamingCode``
 - ``MarkdownCodeLine``
+
+### Showing Images
+
+- <doc:ShowingImages>
+- ``MarkdownImageRenderer``
+- ``MarkdownImage``
+- ``MarkdownImageContext``

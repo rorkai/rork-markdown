@@ -14,6 +14,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
     case code
     case blocks
     case tables
+    case images
 
     var id: String {
         rawValue
@@ -30,6 +31,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         case .code: "Code"
         case .blocks: "Block views"
         case .tables: "Tables"
+        case .images: "Images"
         }
     }
 

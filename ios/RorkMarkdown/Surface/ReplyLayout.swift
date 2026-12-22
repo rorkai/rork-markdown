@@ -1,4 +1,5 @@
 import CRorkMarkdown
+import SwiftUI
 package import UIKit
 
 /// A laid-out unit of a reply and where it sits.
@@ -25,12 +26,13 @@ package struct PlacedUnit {
     /// Whether the unit belongs to a heading.
     package let isHeading: Bool
 
-    /// The id of the code block or the table at the root of the reply that holds the unit, or
-    /// `nil` for a unit of another block.
+    /// The card of the code block, the table or the wide display formula at the root of the reply
+    /// that holds the unit, or `nil` for a unit of another block.
     ///
     /// Such a unit can be wider than the reply, and the view scrolls it sideways with the rest of
-    /// the block.
-    package let card: UInt64?
+    /// the block. A unit without such a card can hold wide parts of formulas, each on a card of its
+    /// own, which ``UnitLayout/formulaCards`` gives.
+    package let card: CardID?
 
     /// The heights in points from the top of the reply that the unit's box and its ink span
     /// together.
@@ -94,7 +96,7 @@ package struct PlacedUnit {
 /// Names a unit of a reply across the layouts of its block, until the reply removes or replaces
 /// the block.
 package struct ReplyUnitID: Hashable, Sendable {
-    fileprivate let block: UInt64
+    let block: UInt64
     fileprivate let isPlainText: Bool
     fileprivate let version: UInt64
 
@@ -120,42 +122,121 @@ package struct PlacedBackground {
     package let background: BlockBackground
 }
 
-/// A code block or a table at the root of a reply and the card it sits on.
+/// An image that a renderer of the app draws and where its box sits.
+package struct PlacedImage {
+    /// The offset of the image's `!` in the reply's source, which no other image of the reply has.
+    package let id: UInt32
+
+    package let image: MarkdownImage
+
+    /// The renderer that gave the box its size.
+    package let renderer: ImageRenderer
+
+    /// The box in points from the top-left corner of the reply.
+    package let frame: CGRect
+
+    init(_ laidOut: LaidOutImage, unitTop: CGFloat) {
+        id = laidOut.identity
+        image = laidOut.image
+        renderer = laidOut.renderer
+        frame = laidOut.frame.offsetBy(dx: 0, dy: unitTop)
+    }
+}
+
+/// Names a card of a reply across its layouts.
+package struct CardID: Hashable, Sendable {
+    /// The id of the block at the root of the reply that holds the card.
+    package let block: UInt64
+
+    /// The part of a formula that lies on the card, or `nil` for the card of the whole block.
+    package let formulaPiece: FormulaPieceID?
+
+    /// Names a card.
+    ///
+    /// - Parameters:
+    ///   - block: The id of the block at the root of the reply that holds the card.
+    ///   - formulaPiece: The part of a formula that lies on the card, or `nil` for the card of the
+    ///     whole block.
+    package init(block: UInt64, formulaPiece: FormulaPieceID? = nil) {
+        self.block = block
+        self.formulaPiece = formulaPiece
+    }
+}
+
+/// What lies on a card.
+package enum CardKind: Sendable {
+    /// A code block at the root of the reply.
+    case code
+
+    /// A table at the root of the reply.
+    case table
+
+    /// A display formula at the root of the reply that is wider than the reply.
+    case displayFormula
+
+    /// A part of a formula in a paragraph, a list or a quote that is wider than its line.
+    case formulaPiece
+
+    /// Returns the color, the corners and the border that a style gives the card, or `nil` for a
+    /// card without them.
+    func background(in style: LayoutStyle) -> BlockBackground? {
+        switch self {
+        case .code: style.codeBlockBackground
+        case .table: style.table.card
+        case .displayFormula: style.mathBlockBackground
+        case .formulaPiece: nil
+        }
+    }
+}
+
+/// A card and the columns that a caret or a selection on it can cover.
+struct CardInterior: Equatable {
+    /// Names the card.
+    let id: CardID
+
+    /// The part of the card inside its border and inside the reply, in points from the left edge of
+    /// the reply.
+    let columns: Range<CGFloat>
+}
+
+/// A part of a reply on a card, which scrolls sideways when it is wider than the card.
 package struct PlacedCard {
-    /// The id of the block.
-    package let id: UInt64
+    /// Names the card.
+    package let id: CardID
+
+    /// What lies on the card.
+    package let kind: CardKind
 
     /// The part of the reply that the card covers, in points from the top-left corner of the
     /// reply.
     ///
-    /// The card of a code block is as wide as the reply. The card of a table is as wide as its
-    /// columns, and at most as wide as the reply.
+    /// The card of a code block or a display formula is as wide as the reply. The card of a table
+    /// is as wide as its columns, and at most as wide as the reply. The card of a part of a formula
+    /// is as wide as the line that holds it. Where a formula has no background, its card starts
+    /// left of its line to hold the ink of a glyph that reaches past the line's edge.
     package let frame: CGRect
 
-    /// Where the block's content lies before the reader scrolls it sideways, in points from the
-    /// left edge of the reply.
+    /// Where the content lies before the reader scrolls it sideways, in points from the left edge
+    /// of the reply.
     ///
-    /// It covers at least the card. Content that is wider than the reply goes on past its right
+    /// It covers at least the card. Content that is wider than the card goes on past its right
     /// edge, or past its left edge in a right-to-left table.
     package let content: Range<CGFloat>
 
     /// The language that the info string of a code block names, or `nil` if it names none.
     package let language: String?
 
-    /// Whether the block is a table instead of a code block.
-    package let isTable: Bool
-
     /// The style of the block's layout, which the card's header and colors take.
     package let style: LayoutStyle
 
     /// The color, the corners and the border of the card, or `nil` for a card without them.
     package var background: BlockBackground? {
-        isTable ? style.table.card : style.codeBlockBackground
+        kind.background(in: style)
     }
 
     /// The look of the row with the language and the copy button, which only code blocks have.
     package var header: CodeHeaderStyle? {
-        isTable ? nil : style.codeHeader
+        kind == .code ? style.codeHeader : nil
     }
 }
 
@@ -238,6 +319,8 @@ package final class ReplyLayout {
         private let bodyLineHeight: CGFloat
         private let paragraphSpacing: CGFloat
         private let rowPadding: CGFloat
+        private let letterHeight: CGFloat
+        private let dynamicTypeSize: DynamicTypeSize
 
         init(_ style: LayoutStyle) {
             codeLineDistance = BlockText.lineDistance(of: style.code)
@@ -245,16 +328,28 @@ package final class ReplyLayout {
             bodyLineHeight = style.body.font.lineHeight
             paragraphSpacing = style.paragraphSpacing
             rowPadding = style.table.cellPadding.top + style.table.cellPadding.bottom
+            let reach = BlockText.reach(of: style.body.font)
+            letterHeight = reach.ascent + reach.descent
+            dynamicTypeSize = style.dynamicTypeSize
         }
 
         /// Estimates the height of some units of a block in the style.
+        ///
+        /// An image that shares its line with no text counts with the height of its box.
         ///
         /// - Parameters:
         ///   - plan: The units of the block.
         ///   - units: The indices of the units in `plan` to estimate.
         ///   - width: The width of the reply in points.
+        ///   - imageRenderer: The renderer that gives the boxes of images their sizes, or `nil` when
+        ///     images show their alternative text.
         /// - Returns: The height in points, rounded up, or 0 for no units.
-        func height(of plan: LayoutUnits, units: Range<Int>, width: CGFloat) -> CGFloat {
+        func height(
+            of plan: LayoutUnits,
+            units: Range<Int>,
+            width: CGFloat,
+            imageRenderer: ImageRenderer?
+        ) -> CGFloat {
             guard !units.isEmpty else {
                 return 0
             }
@@ -269,7 +364,38 @@ package final class ReplyLayout {
                 pointSize: bodyPointSize
             )
             let spacing = plan.rootKind == .table ? rowPadding : paragraphSpacing
-            return (lines * bodyLineHeight + CGFloat(paragraphs) * spacing).rounded(.up)
+            let images = imageRenderer.map {
+                imageHeight(of: plan.unitsWithImages(in: units), width: width, renderer: $0)
+            }
+            return (lines * bodyLineHeight + CGFloat(paragraphs) * spacing + (images ?? 0))
+                .rounded(.up)
+        }
+
+        /// Returns how much higher than a line of text the images are that share their lines with no
+        /// text.
+        private func imageHeight(
+            of units: [LayoutUnit],
+            width: CGFloat,
+            renderer: ImageRenderer
+        ) -> CGFloat {
+            let context = MarkdownImageContext(
+                maximumWidth: max(1, width),
+                lineHeight: letterHeight,
+                dynamicTypeSize: dynamicTypeSize
+            )
+            var height: CGFloat = 0
+            for unit in units {
+                let records = unit.block.records
+                for index in records.indices
+                where records[index].kind == .paragraph || records[index].kind == .heading {
+                    let images = ParagraphImages(under: index, in: records, source: unit.source)
+                    for image in images.withoutText {
+                        let box = renderer.size(of: image, in: context)
+                        height += max(0, (box?.height ?? 0) - bodyLineHeight)
+                    }
+                }
+            }
+            return height
         }
 
         /// Estimates how many lines a text fills when it wraps at a width.
@@ -300,7 +426,7 @@ package final class ReplyLayout {
     ///
     /// The estimated places of units without a layout follow these sums. The sums hold for one
     /// width and one estimator. After a change to the block's units, the entry discards the sums
-    /// from the first changed unit, and ``sum(_:width:estimator:)`` adds them again.
+    /// from the first changed unit, and ``sum(_:width:estimator:imageRenderer:)`` adds them again.
     private struct EstimatedUnitHeights {
         private var width: CGFloat?
         private var estimator: HeightEstimator?
@@ -308,8 +434,8 @@ package final class ReplyLayout {
 
         /// The sum of the estimated heights of the units before a unit.
         ///
-        /// Read it only after ``sum(_:width:estimator:)`` for the block's current units. The
-        /// number of units stands for the sum of all of them.
+        /// Read it only after ``sum(_:width:estimator:imageRenderer:)`` for the block's current
+        /// units. The number of units stands for the sum of all of them.
         subscript(unit: Int) -> CGFloat {
             sums[unit]
         }
@@ -324,7 +450,14 @@ package final class ReplyLayout {
         ///   - plan: The block's current units.
         ///   - width: The width of the reply in points.
         ///   - estimator: The estimator of the block's style.
-        mutating func sum(_ plan: LayoutUnits, width: CGFloat, estimator: HeightEstimator) {
+        ///   - imageRenderer: The renderer of the reply's images. After it changes, the entry
+        ///     discards the sums.
+        mutating func sum(
+            _ plan: LayoutUnits,
+            width: CGFloat,
+            estimator: HeightEstimator,
+            imageRenderer: ImageRenderer?
+        ) {
             if self.width != width || self.estimator != estimator {
                 self.width = width
                 self.estimator = estimator
@@ -334,7 +467,12 @@ package final class ReplyLayout {
                 return
             }
             for unit in (sums.count - 1)..<plan.count {
-                let height = estimator.height(of: plan, units: unit..<(unit + 1), width: width)
+                let height = estimator.height(
+                    of: plan,
+                    units: unit..<(unit + 1),
+                    width: width,
+                    imageRenderer: imageRenderer
+                )
                 sums.append(sums[unit] + height)
             }
         }
@@ -580,6 +718,44 @@ package final class ReplyLayout {
         }
     }
 
+    /// The renderer of the app that draws images, or `nil` to show the alternative text of every
+    /// image.
+    package private(set) var imageRenderer: ImageRenderer?
+
+    /// Draws the images with another renderer.
+    ///
+    /// The blocks with images lay out again in a layout job from their first unit with one. Until
+    /// then they keep the boxes that they show. The parts of blocks that are not laid out get new
+    /// estimated heights at once, and the reply reports how far they moved the text at the anchor.
+    /// A renderer of the same type that is equal to the current one changes nothing.
+    package func setImageRenderer(_ renderer: ImageRenderer?) {
+        guard !ImageRenderer.isSame(renderer, imageRenderer) else {
+            return
+        }
+        let anchorLocation = locateAnchor()
+        imageRenderer = renderer
+        var firstChange = entries.count
+        for index in 0..<blockCount where !entries[index].isCustom {
+            guard let unit = entries[index].plan.firstUnitWithImages else {
+                continue
+            }
+            entries[index].discardEstimatedHeights(from: unit)
+            let unitCount = entries[index].plan.count
+            let laidOutEnd = entries[index].firstUnitIndex + entries[index].units.count
+            if entries[index].estimate > 0 {
+                entries[index].estimate = estimateHeight(
+                    of: entries[index],
+                    units: min(laidOutEnd, unitCount)..<unitCount
+                )
+                firstChange = min(firstChange, index)
+            }
+            invalidateLayout(at: index, fromUnit: unit)
+        }
+        restack(from: firstChange)
+        report(anchorLocation)
+        startJob()
+    }
+
     /// Whether the text of the latest changes is final, so that the last line of each code block
     /// counts as ended even without a line break.
     package private(set) var isComplete = false
@@ -809,15 +985,35 @@ package final class ReplyLayout {
             (units.first?.layout as? TableRowLayout)?.columns
         }
 
-        /// Whether the units of the block draw on a card, as those of a code block and of a table
-        /// do.
-        var hasCard: Bool {
-            !key.isPlainText && !isCustom && (plan.rootKind == .code || columns != nil)
+        /// What lies on the card that the units of the block draw on, or `nil` for a block without
+        /// a card.
+        var cardKind: CardKind? {
+            guard !key.isPlainText, !isCustom else {
+                return nil
+            }
+            if plan.rootKind == .code {
+                return .code
+            }
+            if columns != nil {
+                return .table
+            }
+            return wideFormula == nil ? nil : .displayFormula
         }
 
-        /// The block's id if its units draw on a card.
-        var card: UInt64? {
-            hasCard ? key.id : nil
+        /// The layout of the display formula that the block is, or `nil` for another block and for
+        /// a formula that fits the width.
+        var wideFormula: CoreBlockLayout? {
+            guard plan.rootKind == .math, let layout = units.first?.layout as? CoreBlockLayout,
+                layout.contentWidth > layout.width
+            else {
+                return nil
+            }
+            return layout
+        }
+
+        /// Names the card that the units of the block draw on, or `nil` for a block without a card.
+        var card: CardID? {
+            cardKind.map { _ in CardID(block: key.id) }
         }
 
         /// Whether the block is placed in the style of its laid-out units, which a new style of
@@ -968,8 +1164,22 @@ package final class ReplyLayout {
 
         /// Sums the estimated heights of the units that have no sum yet. ``unitTop(_:)`` reads
         /// these sums.
-        mutating func sumEstimatedHeights(width: CGFloat, estimator: HeightEstimator) {
-            estimatedHeights.sum(plan, width: width, estimator: estimator)
+        mutating func sumEstimatedHeights(
+            width: CGFloat,
+            estimator: HeightEstimator,
+            imageRenderer: ImageRenderer?
+        ) {
+            estimatedHeights.sum(
+                plan,
+                width: width,
+                estimator: estimator,
+                imageRenderer: imageRenderer
+            )
+        }
+
+        /// Discards the estimated heights from a unit on, after the renderer of images changed.
+        mutating func discardEstimatedHeights(from unit: Int) {
+            estimatedHeights.discard(from: unit)
         }
 
         /// Returns the distance in points from the top of the block to the top of one of its
@@ -982,8 +1192,8 @@ package final class ReplyLayout {
         ///
         /// The shares follow the block's height rather than the sum of the units' estimates,
         /// because a block that arrived from a parse off the main actor has an estimate scaled to
-        /// the height that the reply kept meanwhile. Call ``sumEstimatedHeights(width:estimator:)``
-        /// first.
+        /// the height that the reply kept meanwhile. Call
+        /// ``sumEstimatedHeights(width:estimator:imageRenderer:)`` first.
         func unitTop(_ unit: Int) -> CGFloat {
             let count = plan.count
             guard laidOutRevision == revision, let first = units.first, let last = units.last
@@ -1080,6 +1290,10 @@ package final class ReplyLayout {
         /// The formulas that keep their source, as ``ReplyLayout/formulasShownAsSource`` holds
         /// them.
         let sourceFormulas: Set<UInt32>
+
+        /// The renderer that gives the boxes of images their sizes, or `nil` to show the
+        /// alternative text of every image.
+        let imageRenderer: ImageRenderer?
 
         /// What the rows of a table need besides their own units, or `nil` for another block.
         let table: TableWork?
@@ -1243,8 +1457,8 @@ package final class ReplyLayout {
     /// Whether the core lays out the reply's paragraphs, headings, quotes, list items, table cells
     /// and thematic breaks instead of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds an image, a code block or HTML, or a list or a
-    /// quote with a table in it. Each cell of any other table has its own engine. A formula keeps a
+    /// A unit stays with TextKit 2 when it holds a code block or HTML, or a list or a quote with a
+    /// table in it. Each cell of any other table has its own engine. A formula or an image keeps a
     /// cell with TextKit 2, and a `<br>` in it does not count as HTML.
     ///
     /// A unit also stays when the core refuses its text, as
@@ -1700,11 +1914,22 @@ package final class ReplyLayout {
         }
     }
 
+    /// Returns the images whose boxes overlap an area of the reply, from top to bottom.
+    ///
+    /// An image that shows its alternative text has no box.
+    package func images(in rect: CGRect) -> [PlacedImage] {
+        units(in: rect).flatMap { unit in
+            unit.layout.images.lazy.map { PlacedImage($0, unitTop: unit.top) }.filter {
+                $0.frame.maxY > rect.minY && $0.frame.minY < rect.maxY
+            }
+        }
+    }
+
     /// Finds the block backgrounds that overlap an area of the reply.
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
-    /// waits for its first layout fills its estimated height. Code blocks and tables at the root
-    /// draw their own card, so ``cards(in:limit:)`` finds them instead.
+    /// waits for its first layout fills its estimated height. Code blocks, tables and wide display
+    /// formulas at the root draw their own card, so ``cards(in:limit:)`` finds them instead.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The backgrounds from top to bottom.
@@ -1719,6 +1944,7 @@ package final class ReplyLayout {
                 break
             }
             if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
+                entry.cardKind == nil,
                 let background = styleReference(of: entry).style.blockBackground.value(
                     of: entry.plan
                 )
@@ -1741,12 +1967,11 @@ package final class ReplyLayout {
         return placed
     }
 
-    /// Finds the code blocks and the tables at the root of the reply that overlap an area of the
-    /// reply.
+    /// Finds the cards that overlap an area of the reply.
     ///
-    /// A code block that waits for its first layout fills its estimated height, and a table has no
-    /// card until then. A block whose view a renderer of the app shows in place of the built-in
-    /// block is not one of them.
+    /// A code block that waits for its first layout fills its estimated height, and a table or a
+    /// formula has no card until then. A block whose view a renderer of the app shows in place of
+    /// the built-in block has none.
     ///
     /// - Parameters:
     ///   - rect: The area to look in, in points from the top of the reply.
@@ -1762,11 +1987,12 @@ package final class ReplyLayout {
             guard top < rect.maxY else {
                 break
             }
-            if entry.height > 0, entry.hasCard {
+            if entry.height > 0, let kind = entry.cardKind {
                 let columns = cardExtent(of: entry)
                 placed.append(
                     PlacedCard(
-                        id: entry.key.id,
+                        id: CardID(block: entry.key.id),
+                        kind: kind,
                         frame: CGRect(
                             x: columns.lowerBound,
                             y: top,
@@ -1775,12 +2001,41 @@ package final class ReplyLayout {
                         ),
                         content: content(of: entry),
                         language: entry.plan.codeLanguage,
-                        isTable: entry.columns != nil,
+                        style: styleReference(of: entry).style
+                    )
+                )
+            } else {
+                placed += formulaCards(of: entry, in: rect).prefix(limit - placed.count)
+            }
+            index += 1
+        }
+        return placed
+    }
+
+    /// Finds the cards of the wide parts of formulas in a block that overlap an area of the reply.
+    private func formulaCards(of entry: Entry, in rect: CGRect) -> [PlacedCard] {
+        let first = entry.units.partitioningIndex {
+            entry.top + $0.offset + $0.layout.height > rect.minY
+        }
+        var placed: [PlacedCard] = []
+        for unit in entry.units[first...] {
+            let top = entry.top + unit.offset
+            guard top < rect.maxY else {
+                break
+            }
+            for card in unit.layout.formulaCards
+            where top + card.frame.maxY > rect.minY && top + card.frame.minY < rect.maxY {
+                placed.append(
+                    PlacedCard(
+                        id: CardID(block: entry.key.id, formulaPiece: card.id),
+                        kind: .formulaPiece,
+                        frame: card.frame.offsetBy(dx: 0, dy: top),
+                        content: card.content,
+                        language: nil,
                         style: styleReference(of: entry).style
                     )
                 )
             }
-            index += 1
         }
         return placed
     }
@@ -1788,17 +2043,27 @@ package final class ReplyLayout {
     /// Returns where the content of a block with a card lies before the reader scrolls it, in
     /// points from the left edge of the reply.
     private func content(of entry: Entry) -> Range<CGFloat> {
-        entry.columns?.extent ?? 0..<max(width, entry.contentWidth)
+        let left = entry.wideFormula?.drawingBounds.minX ?? 0
+        return entry.columns?.extent ?? left..<max(cardWidth(of: entry), entry.contentWidth)
+    }
+
+    /// Returns the width that the card of a block fits.
+    ///
+    /// After the reply gets another width, the card of a table or a formula keeps the width that
+    /// its units fit until a job lays them out again. A card of the new width around the earlier
+    /// units could lose how far the reader scrolled it, or leave some of a table out.
+    private func cardWidth(of entry: Entry) -> CGFloat {
+        entry.columns == nil && entry.wideFormula == nil ? width : entry.unitsWidth ?? width
     }
 
     /// Returns where the card of a block lies, in points from the left edge of the reply.
-    ///
-    /// After the reply gets another width, the card of a table keeps the place that fits its rows
-    /// until a job lays them out again. A card of the new width around the earlier rows could lose
-    /// how far the reader scrolled it, or leave them out.
     private func cardExtent(of entry: Entry) -> Range<CGFloat> {
-        let shownWidth = entry.columns == nil ? width : entry.unitsWidth ?? width
-        return content(of: entry).clamped(to: 0..<shownWidth)
+        let content = content(of: entry)
+        let showsInkBesideReply =
+            entry.wideFormula != nil
+            && styleReference(of: entry).style.mathBlockBackground == nil
+        let left = showsInkBesideReply ? content.lowerBound : 0
+        return content.clamped(to: left..<cardWidth(of: entry))
     }
 
     /// Finds the code blocks at the root of the reply that a renderer of the app draws and that
@@ -2060,13 +2325,13 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the reply.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
-    ///     distance is negative, by the id of its block. A missing block has an offset of 0.
+    ///     distance is negative, by its id. A missing card has an offset of 0.
     ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
     ///     The method skips the links of a unit for which it returns `false`.
     /// - Returns: The link whose text covers the point, or `nil` when no link does.
     package func link(
         at point: CGPoint,
-        scrolledBy offsets: [UInt64: CGFloat] = [:],
+        scrolledBy offsets: [CardID: CGFloat] = [:],
         where isShown: (PlacedUnit) -> Bool = { _ in true }
     ) -> LinkArea? {
         var owners: [PlacedUnit] = []
@@ -2084,13 +2349,12 @@ package final class ReplyLayout {
             owners = [unit]
         }
         for owner in owners {
-            if let card = owner.card, !interior(ofCard: card).contains(point.x) {
+            let y = point.y - owner.top
+            let card = card(of: owner, formulaCard: owner.layout.formulaCard(at: y))
+            if let card, !card.columns.contains(point.x) {
                 continue
             }
-            let local = CGPoint(
-                x: point.x + offset(of: owner, in: offsets),
-                y: point.y - owner.top
-            )
+            let local = CGPoint(x: point.x + offset(of: card?.id, in: offsets), y: y)
             if let link = owner.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
             }) {
@@ -2557,7 +2821,8 @@ package final class ReplyLayout {
     /// A block that a patch turns into one or out of one moves, so that its frame stays clear of
     /// the ink above it.
     private func framesInk(_ entry: Entry) -> Bool {
-        entry.isCustom || entry.hasCard || hasBackground(entry, in: styleReference(of: entry))
+        entry.isCustom || entry.cardKind != nil
+            || hasBackground(entry, in: styleReference(of: entry))
     }
 
     /// Returns whether a block draws a background behind its text and its padding in a style, as
@@ -2571,17 +2836,17 @@ package final class ReplyLayout {
     /// does not have.
     ///
     /// The core draws ink such as a tall stack of accents past the box of its text. In a block with
-    /// a background, the padding grows by whole points at an edge where the ink does so. The
-    /// background then holds all of the block's ink, and the style's padding stays between them.
-    /// The bottom padding is at least large enough for ink that drawing moves down by
-    /// ``drawingShift``.
+    /// a background and in a display formula on a card, the padding grows by whole points at an
+    /// edge where the ink does so. The background or the card then holds all of the block's ink,
+    /// and the style's padding stays between them. The bottom padding is at least large enough for
+    /// ink that drawing moves down by ``drawingShift``.
     private func padding(of entry: Entry) -> BlockPadding {
         guard !entry.isCustom else {
             return .zero
         }
         let reference = styleReference(of: entry)
         var padding = reference.blockPadding.value(of: entry.plan)
-        guard hasBackground(entry, in: reference) else {
+        guard hasBackground(entry, in: reference) || entry.wideFormula != nil else {
             return padding
         }
         if let first = entry.units.first, first.layout.inkCanLeaveItsLine,
@@ -2601,22 +2866,31 @@ package final class ReplyLayout {
         return padding
     }
 
-    /// Returns the part of a card inside its border, in points from the left edge of the reply.
+    /// Returns the card that a part of a unit lies on.
     ///
-    /// - Parameter id: The id of the code block or the table on the card.
-    /// - Returns: The distances to the left and the right edge, or the whole width of the reply if
-    ///   the reply has no such block.
-    func interior(ofCard id: UInt64) -> Range<CGFloat> {
-        guard let position = positions[Key(id: id)] else {
-            return 0..<width
+    /// - Parameters:
+    ///   - unit: The unit.
+    ///   - formulaCard: The card in the unit's ``UnitLayout/formulaCards`` that holds the part, or
+    ///     `nil` for any other part.
+    /// - Returns: The card of the unit's block, or that of the formula, or `nil` for a part without
+    ///   a card.
+    func card(of unit: PlacedUnit, formulaCard: FormulaCard?) -> CardInterior? {
+        if let formulaCard {
+            return CardInterior(
+                id: CardID(block: unit.id.block, formulaPiece: formulaCard.id),
+                columns: max(0, formulaCard.frame.minX)..<formulaCard.frame.maxX
+            )
+        }
+        guard let id = unit.card, let position = positions[Key(id: id.block)],
+            let kind = entries[position].cardKind
+        else {
+            return nil
         }
         let entry = entries[position]
-        let style = styleReference(of: entry).style
-        let background = entry.columns == nil ? style.codeBlockBackground : style.table.card
-        let border = background?.borderWidth ?? 0
+        let border = kind.background(in: styleReference(of: entry).style)?.borderWidth ?? 0
         let card = cardExtent(of: entry)
-        let left = card.lowerBound + border
-        return left..<max(left, card.upperBound - border)
+        let left = max(0, card.lowerBound + border)
+        return CardInterior(id: id, columns: left..<max(left, card.upperBound - border))
     }
 
     /// Returns the style of a block's layout.
@@ -3443,7 +3717,11 @@ package final class ReplyLayout {
     /// units and the estimates.
     private func unitTop(_ unit: Int, ofEntryAt index: Int) -> CGFloat {
         let estimator = styleReference(of: entries[index]).estimator
-        entries[index].sumEstimatedHeights(width: width, estimator: estimator)
+        entries[index].sumEstimatedHeights(
+            width: width,
+            estimator: estimator,
+            imageRenderer: imageRenderer
+        )
         return entries[index].unitTop(unit)
     }
 
@@ -3468,7 +3746,12 @@ package final class ReplyLayout {
     }
 
     private func estimateHeight(of entry: Entry, units: Range<Int>) -> CGFloat {
-        styleReference(of: entry).estimator.height(of: entry.plan, units: units, width: width)
+        styleReference(of: entry).estimator.height(
+            of: entry.plan,
+            units: units,
+            width: width,
+            imageRenderer: imageRenderer
+        )
     }
 
     /// Returns what laying out the units of a block from one of them needs.
@@ -3513,6 +3796,7 @@ package final class ReplyLayout {
             preparesGlyphRuns: preparesDrawing && MarkdownSurfaceView.drawsTextWithMetalByDefault,
             laysOutWithCore: laysOutTextWithCore,
             sourceFormulas: formulasShownAsSource,
+            imageRenderer: imageRenderer,
             table: isTable
                 ? tableWork(of: entry, sharesUnits: sharesUnits, style: reference ?? styleReference)
                 : nil
@@ -4116,7 +4400,8 @@ package final class ReplyLayout {
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
     }
 
-    /// The kinds of the records that a unit which the core lays out can always hold.
+    /// The kinds of the records that a unit which the core lays out can always hold, apart from an
+    /// image, which a table cell cannot.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
         .strikethrough, .codeSpan, .link, .thematicBreak, .math, .row, .cell,
@@ -4131,6 +4416,7 @@ package final class ReplyLayout {
         style: LayoutStyle,
         children: UnitChildren? = nil,
         sourceFormulas: Set<UInt32> = [],
+        imageRenderer: ImageRenderer? = nil,
         wrapsLines: Bool = true
     ) -> CoreBlockLayout? {
         let isCell = block.records.first?.kind == .row
@@ -4138,6 +4424,7 @@ package final class ReplyLayout {
             switch record.kind {
             case .inlineHTML: isCell && BlockText.isLineBreak(record, in: source)
             case .inlineMath: !isCell || record.isWaitingFormula
+            case .image: !isCell
             default: coreRecordKinds.contains(record.kind)
             }
         }
@@ -4150,7 +4437,8 @@ package final class ReplyLayout {
                 fonts: fonts,
                 children: children,
                 sourceFormulas: sourceFormulas,
-                wrapsLines: wrapsLines
+                wrapsLines: wrapsLines,
+                imageRenderer: imageRenderer
             ),
             !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
             !layout.drawsMissingGlyph
@@ -4184,7 +4472,8 @@ package final class ReplyLayout {
                 width: width,
                 style: style,
                 children: unit.children,
-                sourceFormulas: work.sourceFormulas
+                sourceFormulas: work.sourceFormulas,
+                imageRenderer: work.imageRenderer
             )
         {
             if work.preparesDrawing {

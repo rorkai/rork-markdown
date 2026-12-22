@@ -87,13 +87,13 @@ pub use accessibility::{
 pub use layout::{
     RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_TAB_ALIGNMENT_LEFT,
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
-    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdBreakIterator, RmdCascadeFontCallback,
-    RmdCodePointRange, RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback,
-    RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState,
-    RmdFontTable, RmdFormula, RmdFormulas, RmdGraphemeEdges, RmdLineBreaksCallback,
-    RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback, RmdSelectionRect,
-    RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts, RmdTextPosition,
-    RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
+    RmdCascadeFontCallback, RmdCodePointRange, RmdCopyTableCallback, RmdDisplayList,
+    RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics,
+    RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas, RmdGraphemeEdges,
+    RmdLineBreaksCallback, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback,
+    RmdSelectionRect, RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts,
+    RmdTextPosition, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
     rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
@@ -150,7 +150,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 18_u32;
+pub const RMD_ABI_VERSION: u32 = 19_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.

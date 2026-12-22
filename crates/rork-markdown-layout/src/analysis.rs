@@ -53,6 +53,11 @@
 //! none. It also ends a sequence at the first grapheme cluster boundary after 32 characters, so
 //! that the time that layout takes stays linear in the length of the text.
 //!
+//! Grapheme clusters are the extended ones of UAX #29 with one change. U+FFFC, the object
+//! replacement character, is always a cluster of its own, because the host shows a view in its
+//! place. By UAX #29, a combining mark after it would join it, and so would a character before it
+//! that joins the next one, such as the Arabic number sign U+0600.
+//!
 //! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary, with
 //! two changes that TextKit 2 makes on macOS 27.0.1 and on the iOS 27.2 simulator (2026-12-18).
 //! A colon ends a word, as in `key:value`, where UAX #29 and the iOS 26.5 simulator let the colon
@@ -85,7 +90,7 @@
 //! are those of macOS 27.0.1, observed on 2026-12-17. The word boundaries were observed on
 //! 2026-12-17.
 
-use std::iter::Peekable;
+use std::iter::{Peekable, from_fn};
 use std::ops::Range;
 use std::sync::Arc;
 use std::{fmt, mem};
@@ -94,7 +99,7 @@ use icu_properties::props::{BidiClass, GeneralCategory, GeneralCategoryGroup, Li
 use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyNamesShortBorrowed};
 use icu_segmenter::options::LineBreakOptions;
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter, LineSegmenterBorrowed};
-use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection};
+use parley_engine::{AnalysisDataSources, AnalysisOptions, BaseDirection, CharInfo};
 
 use crate::display_list::WritingDirection;
 
@@ -349,23 +354,22 @@ impl Analysis {
         set_bit(&mut self.word_boundaries, offset);
     }
 
-    /// Takes the text in each range of `formulas` as an inline formula, which is one word and one
-    /// grapheme cluster, except that a line can start at each offset of `breaks`, which also
-    /// starts a grapheme cluster there.
+    /// Takes the text in each range of `objects` as an inline formula or an attachment, which is
+    /// one word and one grapheme cluster, except that a line can start at each offset of `breaks`,
+    /// which also starts a grapheme cluster there.
     ///
-    /// The formulas lie in the order of the text without overlapping, each between two grapheme
-    /// clusters, and `breaks` lie inside them in increasing order. The bidi levels stay as the
-    /// analysis resolved them.
+    /// The objects lie in the order of the text without overlapping, and `breaks` lie inside them
+    /// in increasing order. The bidi levels stay as the analysis resolved them.
     ///
     /// UAX #14 attaches a formula's U+2066 to the character before it as a combining mark, so the
     /// break before a formula that follows a Han character lies right after the U+2066. That
     /// break moves before the U+2066, where a line can end before the formula.
-    pub(crate) fn hold_formulas(
+    pub(crate) fn hold_objects(
         &mut self,
-        formulas: impl Iterator<Item = Range<u32>> + Clone,
+        objects: impl Iterator<Item = Range<u32>> + Clone,
         breaks: &[u32],
     ) {
-        for range in formulas.clone() {
+        for range in objects.clone() {
             for offset in range.start + 1..range.end {
                 clear_bit(&mut self.grapheme_boundaries, offset);
                 clear_bit(&mut self.tab_marks, offset);
@@ -376,7 +380,7 @@ impl Analysis {
         for &offset in breaks {
             self.mark_grapheme_boundary(offset);
         }
-        let mut held = formulas.peekable();
+        let mut held = objects.peekable();
         let mut last_kept = None;
         self.break_opportunities.retain_mut(|opportunity| {
             while held
@@ -419,13 +423,33 @@ impl Analysis {
 ///
 /// The ends are the boundaries after the start of the text that [`Analysis::is_grapheme_boundary`]
 /// finds in text without inline formulas, so each style run of such text ends at one of them. The
-/// clusters are the extended grapheme clusters of UAX #29, which breaks before and after every
-/// character that ends a paragraph but keeps a carriage return and the line feed after it in one
-/// cluster, so the clusters of the whole text are those of its paragraphs.
+/// clusters are the extended grapheme clusters of UAX #29, apart from those at U+FFFC as the
+/// module describes. UAX #29 breaks before and after every character that ends a paragraph but
+/// keeps a carriage return and the line feed after it in one cluster, so the clusters of the whole
+/// text are those of its paragraphs.
 /// The last end is the length of the text, and empty text has none.
 pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
-    GraphemeClusterSegmenter::new().segment_str(text).skip(1)
+    let mut object_edges = text
+        .match_indices(OBJECT_REPLACEMENT)
+        .flat_map(|(at, object)| [at, at + object.len()]);
+    let mut ends = GraphemeClusterSegmenter::new().segment_str(text).skip(1);
+    let mut edge = object_edges.find(|&edge| edge > 0);
+    let mut end = ends.next();
+    from_fn(move || {
+        let next = match (edge, end) {
+            (Some(edge), Some(end)) if edge < end => edge,
+            _ => mem::replace(&mut end, ends.next())?,
+        };
+        if edge.is_some_and(|edge| edge <= next) {
+            edge = object_edges.find(|&edge| edge > next);
+        }
+        Some(next)
+    })
 }
+
+/// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment in the text, as
+/// `NSTextAttachment.character` does in TextKit.
+pub(crate) const OBJECT_REPLACEMENT: char = '\u{FFFC}';
 
 /// ICU4X's line segmenter for the rules of Unicode 18.
 const LINE_SEGMENTER: LineSegmenterBorrowed<'static> =
@@ -606,7 +630,7 @@ impl Analyzer {
             let offset = byte_offset(range.start + start);
             let end = byte_offset(range.start + start + character.len_utf8());
             let info = self.analysis.char_info().get(index);
-            let grapheme_start = info.is_none_or(|info| info.is_grapheme_start());
+            let grapheme_start = starts_cluster(paragraph, start, info);
             let hangul = info.is_some_and(|info| info.script == Script::Hangul);
             let class = line_breaks.get(character);
             let resolved = resolved_class(character, class);
@@ -796,6 +820,14 @@ fn joins_no_dictionary_word(script: Script) -> bool {
         script,
         Script::Han | Script::Hiragana | Script::Katakana | Script::Hangul
     )
+}
+
+/// Returns whether a grapheme cluster starts with the character at `offset` in `paragraph`, given
+/// what `parley_engine` found for the character, with the change that the module describes.
+fn starts_cluster(paragraph: &str, offset: usize, info: Option<&CharInfo>) -> bool {
+    info.is_none_or(|info| info.is_grapheme_start())
+        || paragraph[offset..].starts_with(OBJECT_REPLACEMENT)
+        || paragraph[..offset].ends_with(OBJECT_REPLACEMENT)
 }
 
 /// Returns the bidi level of the grapheme cluster that starts with the first character of `rest`,

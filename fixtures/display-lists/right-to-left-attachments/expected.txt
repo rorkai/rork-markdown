@@ -1,0 +1,13 @@
+> 1.bin
+group version=1.0 lines=1 runs=2 glyphs=6 offsets=0 rectangles=0 strokes=0 pieces=2 top=0 bottom=18
+line top=0 height=18 baseline=15 ink=0..18 edges=30..100 text=0..8 direction=rtl
+  run font=0 style=0 level=1 text=5..8 x=30 advance=15
+    glyph 0 cluster=2 x=0
+    glyph 0 cluster=1 x=5
+    glyph 0 cluster=0 x=10
+  run font=0 style=0 level=1 text=0..3 x=85 advance=15
+    glyph 0 cluster=2 x=0
+    glyph 0 cluster=1 x=5
+    glyph 0 cluster=0 x=10
+  piece object=2 object-text=4..5 text=4..5 level=1 edges=45..65 height=15 depth=3 runs=1..1 rectangles=0..0 strokes=0..0 attachment
+  piece object=1 object-text=3..4 text=3..4 level=1 edges=65..85 height=15 depth=3 runs=1..1 rectangles=0..0 strokes=0..0 attachment
