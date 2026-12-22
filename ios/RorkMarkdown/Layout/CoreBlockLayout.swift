@@ -334,7 +334,9 @@ package final class CoreBlockLayout: UnitLayout {
             width: width,
             children: children,
             codeColors: codeColors,
-            firstCodeLine: firstCodeLine
+            firstCodeLine: firstCodeLine,
+            fonts: fonts,
+            gutterFonts: fonts
         )
         let string = blockText.string
         text = string.string

@@ -35,6 +35,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// When the run last asked for strips ahead of the scroll, and the content offset then.
     private var lastPreparation: (time: CFTimeInterval, offset: CGFloat)?
     private var startTime: CFTimeInterval = 0
+
+    /// The device's thermal state and Low Power Mode when the current run started to measure.
+    private var conditionsAtStart = DeviceConditions.Reading()
     private var layoutMilliseconds: Double?
     private var theme = MarkdownTheme(environment: EnvironmentValues())
 
@@ -503,6 +506,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             self?.frame(link)
         }
         startTime = CACurrentMediaTime()
+        conditionsAtStart = DeviceConditions.Reading()
         stripsAfterWarmUp = nil
         meter.start(warmUp: Self.warmUp)
         guard streams else {
@@ -1317,6 +1321,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             phaseSquare.isHidden = true
         }
         let footprint = Footprint()
+        let conditions = DeviceConditions(start: conditionsAtStart, end: DeviceConditions.Reading())
         updateLink?.isEnabled = false
         updateLink = nil
         if let transcript {
@@ -1360,6 +1365,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 cards: cards,
                 strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
                 footprint: footprint,
+                conditions: conditions,
                 rows: rows,
                 highlighter: highlighter?.calls,
                 jumps: measuresReadingPlace ? jumps : nil,
@@ -1417,6 +1423,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The process's memory when the run ended.
         var footprint: Footprint?
+
+        var conditions: DeviceConditions
 
         /// The rows that showed a height other than their document's, or `nil` when the run
         /// shows its messages in SwiftUI.
@@ -1959,6 +1967,35 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             megabytes = Double(info.phys_footprint) / 1_048_576
             peakMegabytes = Double(info.ledger_phys_footprint_peak) / 1_048_576
+        }
+    }
+
+    /// The device's thermal state and Low Power Mode when a run started to measure and when it
+    /// ended.
+    ///
+    /// The system can slow the device as its thermal state rises and in Low Power Mode, so compare
+    /// runs only when they started and ended in the same states.
+    struct DeviceConditions: Encodable {
+        var start: Reading
+        var end: Reading
+
+        struct Reading: Encodable {
+            /// The case of `ProcessInfo.ThermalState`, from `nominal` to `critical`.
+            var thermalState: String
+
+            var isLowPowerModeEnabled: Bool
+
+            init() {
+                let info = ProcessInfo.processInfo
+                switch info.thermalState {
+                case .nominal: thermalState = "nominal"
+                case .fair: thermalState = "fair"
+                case .serious: thermalState = "serious"
+                case .critical: thermalState = "critical"
+                @unknown default: thermalState = "unknown"
+                }
+                isLowPowerModeEnabled = info.isLowPowerModeEnabled
+            }
         }
     }
 

@@ -7,7 +7,8 @@ import UIKit
 /// Measures the core without drawing, for `core-appends`, `core-formulas` and `core-layout`.
 ///
 /// Each measurement prints one line that starts with `BENCHMARK` and holds JSON, and each run ends
-/// with a line that lists the budgets it went over. The runs stay on the main actor, where the
+/// with a line that lists the budgets it went over and the device's thermal state and Low Power
+/// Mode when the run started and ended. The runs stay on the main actor, where the
 /// library appends and lays out an open paragraph, except the layout of whole replies, which runs
 /// where a reply's layout job runs. They pause between measurements so that the main run loop
 /// keeps turning.
@@ -15,6 +16,7 @@ import UIKit
 enum CoreBenchmark {
     /// Runs the measurements of `kind`, which is `core-appends`, `core-formulas` or `core-layout`.
     static func run(_ kind: Scenario.Kind) async {
+        let start = BenchmarkViewController.DeviceConditions.Reading()
         let output = Output(
             scenario: kind.rawValue,
             device: BenchmarkViewController.deviceName,
@@ -35,7 +37,12 @@ enum CoreBenchmark {
         default:
             return
         }
-        output.print(Budgets(overBudget: over))
+        output.print(
+            Budgets(
+                overBudget: over,
+                conditions: .init(start: start, end: .init())
+            )
+        )
     }
 
     /// The documents in `fixtures/documents`, in the order that `make benchmark-core` reports
@@ -660,6 +667,8 @@ enum CoreBenchmark {
     private struct Budgets: Encodable {
         /// The budgets that the run went over, empty when it kept every one.
         var overBudget: [String]
+
+        var conditions: BenchmarkViewController.DeviceConditions
     }
 
     private static func now() -> UInt64 {
