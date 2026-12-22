@@ -573,14 +573,14 @@ func equalFontsOfTwoStatesShareAnIdentifier() throws {
     let listed = try fonts(of: ["A\u{E01EF}"] + texts)
     let instances = FontInstances()
     let identifiers = picked.map { instances.identifier(for: $0 as UIFont) }
-    var pairs = 0
+    var shared: [CTFont] = []
     for font in listed {
         for (other, identifier) in zip(picked, identifiers) where CFEqual(font, other) {
             #expect(instances.identifier(for: font as UIFont) == identifier)
-            pairs += 1
+            shared.append(font)
         }
     }
-    #expect(pairs >= texts.count)
+    #expect(shared.contains { CTFontGetSymbolicTraits($0).contains(.traitColorGlyphs) })
 }
 
 @Test("A layout draws after the font state that it was built with is freed")

@@ -7,7 +7,7 @@ import CoreText
 /// Sans and Menlo on macOS 27.0.1 (2026-12-17), and for the emoji font on the iOS 26.5 simulator
 /// (2026-12-22). A dictionary that holds two such keys stops the process, so any that holds fonts
 /// which fallback picked takes this key. It hashes the font's size and number of glyphs, which
-/// takes as long as `CFHash` does.
+/// equal fonts share.
 ///
 /// It is `@unchecked Sendable` because a `CTFont` never changes once it is created, and Core Text
 /// lets several threads use one font at once, which the core relies on already when it reads

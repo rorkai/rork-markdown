@@ -5,7 +5,7 @@ import Synchronization
 /// A ``CoreFontState`` keeps each of its fonts until it is freed. A layout uses its state only while
 /// it is built, so ``BackgroundRelease`` frees a state that made way for a new one once the layouts
 /// that got it are built. An app that shows its text at one size after another then does not keep
-/// the fonts of every size.
+/// the core's tables and caches for the fonts of every size.
 package final class SharedFontStates: Sendable {
     private struct Shared {
         let state: CoreFontState
