@@ -818,7 +818,11 @@ pub(crate) fn shape_line(
     if !matrix.is_supported() {
         return Err(Error::InvalidMatrix);
     }
-    let script = shaping_script(&instance.font, properties.script);
+    let mut script =
+        Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
+    if script == Script::HEBREW && instance.font.shapes_hebrew_as_old_italic() {
+        script = Script::OLD_ITALIC;
+    }
     if shaped.is_empty() {
         return Ok(());
     }
@@ -4212,85 +4216,16 @@ fn stacked_glyphs(
         .collect()
 }
 
-/// Returns the script that the layout shapes text of the script that the ISO 15924 tag `script`
-/// names in `font` as, which is Old Italic for the Hebrew text that
-/// [`Font::shapes_hebrew_as_old_italic`] holds for.
-fn shaping_script(font: &Font, script: [u8; 4]) -> Script {
-    let script = Script::from_iso15924_tag(Tag::new(&script)).unwrap_or(Script::UNKNOWN);
-    if script == Script::HEBREW && font.shapes_hebrew_as_old_italic() {
-        Script::OLD_ITALIC
-    } else {
-        script
-    }
-}
-
-/// Returns whether HarfRust shapes every range of the script that the ISO 15924 tag `script`
-/// names in `font` in `direction` in that direction, whatever text the range holds.
-///
-/// HarfRust shapes a range whose direction is not its script's own from its other end, but it
-/// keeps the text before and after the range as the context on the same sides, so the text
-/// before the range decides the form of its last character. Whether it does so for a
-/// left-to-right range of a script that runs right to left also depends on whether the range
-/// holds a letter. In SF Arabic, the `ب` that ends a left-to-right range of `ا`, 105 Arabic
-/// digits and `ب` after `ب` and U+202D takes another glyph when shaping starts among the digits
-/// (harfrust 0.16.2, 2026-12-21).
-pub(crate) fn keeps_direction(font: &Font, script: [u8; 4], direction: WritingDirection) -> bool {
-    let script = shaping_script(font, script);
-    has_no_direction(script)
-        || right_to_left_script(script) == (direction == WritingDirection::RightToLeft)
-}
-
-/// Returns whether HarfRust shapes the script that the ISO 15924 tag `script` names in `font` with
-/// its default, Hebrew or Hangul shaper, which change glyphs only through the font's lookups and,
-/// for marks and conjoining jamo, through rules of their own. The shapers of other scripts also
-/// reorder, split, insert and stretch glyphs (harfrust 0.16.2, 2026-12-21).
-pub(crate) fn shapes_by_lookups(font: &Font, script: [u8; 4]) -> bool {
-    matches!(
-        shaping_script(font, script),
-        Script::LATIN
-            | Script::GREEK
-            | Script::CYRILLIC
-            | Script::ARMENIAN
-            | Script::GEORGIAN
-            | Script::HAN
-            | Script::HIRAGANA
-            | Script::KATAKANA
-            | Script::BOPOMOFO
-            | Script::HANGUL
-            | Script::HEBREW
-            | Script::OLD_ITALIC
-            | Script::COMMON
-            | Script::INHERITED
-    )
-}
-
-/// Returns whether HarfRust can give the digits around a fraction slash another value of the
-/// `frac`, `numr` or `dnom` feature than `instance` sets for the text around them, which it can
-/// when that value is above 1. A fraction slash after a run of digits then changes the glyphs of
-/// all of them, however many there are (harfrust 0.16.2, 2026-12-21).
-pub(crate) fn shapes_fractions_apart(instance: &FontInstance) -> bool {
-    instance
-        .features
-        .iter()
-        .any(|setting| matches!(&setting.tag, b"frac" | b"numr" | b"dnom") && setting.value > 1)
-}
-
-/// Returns whether HarfRust gives `script` no direction of its own and shapes it in the direction
-/// of the range, as it does Old Hungarian, Old Italic, Runic and Tifinagh.
-fn has_no_direction(script: Script) -> bool {
-    matches!(
-        script,
-        Script::OLD_HUNGARIAN | Script::OLD_ITALIC | Script::RUNIC | Script::TIFINAGH
-    )
-}
-
 /// Returns whether HarfRust shapes `text`, a range of `script` in `direction`, from right to left,
 /// which puts the glyphs of each cluster in the reverse of the text's order. It does so for a
 /// script that [`right_to_left_script`] accepts, unless the range runs left to right and holds a
-/// decimal digit or a regional indicator but no letter, and for a script that
-/// [`has_no_direction`] accepts when `direction` runs right to left.
+/// decimal digit or a regional indicator but no letter. HarfRust gives Old Hungarian, Old Italic,
+/// Runic and Tifinagh no direction of their own and shapes them in `direction`.
 fn shapes_right_to_left(script: Script, direction: WritingDirection, text: &str) -> bool {
-    if has_no_direction(script) {
+    if matches!(
+        script,
+        Script::OLD_HUNGARIAN | Script::OLD_ITALIC | Script::RUNIC | Script::TIFINAGH
+    ) {
         return direction == WritingDirection::RightToLeft;
     }
     let categories = CodePointMapData::<GeneralCategory>::new();

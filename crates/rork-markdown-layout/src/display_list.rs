@@ -372,17 +372,4 @@ impl LineGroupContents {
     pub fn new() -> Self {
         Self::default()
     }
-
-    /// Gives back the room that the lists of the contents have past their lengths, as
-    /// [`shrink_to_length`](crate::shrink_to_length) does.
-    pub(crate) fn shrink_to_length(&mut self) {
-        crate::shrink_to_length(&mut self.lines);
-        crate::shrink_to_length(&mut self.runs);
-        crate::shrink_to_length(&mut self.glyphs);
-        crate::shrink_to_length(&mut self.vertical_offsets);
-        crate::shrink_to_length(&mut self.rectangles);
-        crate::shrink_to_length(&mut self.strokes);
-        crate::shrink_to_length(&mut self.formula_pieces);
-        crate::shrink_to_length(&mut self.pen_positions);
-    }
 }
