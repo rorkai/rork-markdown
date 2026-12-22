@@ -342,30 +342,6 @@ package final class CoreFontState: Sendable {
         var indices: [SharedFont: UInt16] = [:]
     }
 
-    /// A font that two fonts equal by `CFEqual` share as a dictionary key.
-    ///
-    /// It hashes the font's PostScript name and size instead of its `CFHash`, because two fonts
-    /// equal by `CFEqual` can have different values of `CFHash`. Fonts from the cascade list and
-    /// from `CTFontCreateForStringWithLanguage` showed that for PingFang SC, Hiragino Sans and
-    /// Menlo on macOS 27.0.1 (2026-12-17), and a dictionary that holds two such keys stops the
-    /// process.
-    ///
-    /// It is `@unchecked Sendable` because a `CTFont` never changes once it is created, and Core
-    /// Text lets several threads use one font at once, which the core relies on already when it
-    /// reads tables through `CTFontCopyTable` on any thread.
-    private struct SharedFont: Hashable, @unchecked Sendable {
-        let font: CTFont
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            CFEqual(lhs.font, rhs.font)
-        }
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(CTFontCopyPostScriptName(font) as String)
-            hasher.combine(CTFontGetSize(font))
-        }
-    }
-
     /// The cascade list of one font for one language, and the index of each font of the list that
     /// the state has given the core.
     ///
@@ -397,12 +373,20 @@ package final class CoreFontState: Sendable {
     /// the core walks the list from its start for each grapheme cluster that it looks up.
     private let cascades = Mutex([CascadeKey: Cascade]())
 
-    /// The state that every reply lays out with, or `nil` when the core was built for another
-    /// version of the C ABI or cannot create a state.
+    /// The state that a reply lays out its next unit with, or `nil` when the core was built for
+    /// another version of the C ABI or cannot create a state.
     ///
-    /// It keeps each font that a layout adds for as long as the process runs. Any thread can lay
-    /// out with it and add fonts to it, also while layouts on other threads use it.
-    package static let shared = try? CoreFontState()
+    /// Read it once for each layout, because a new state can take its place, as
+    /// ``SharedFontStates/stateForLayout()`` describes. Any thread can lay out with it and add
+    /// fonts to it, also while layouts on other threads use it.
+    package static var shared: CoreFontState? { sharedStates.stateForLayout() }
+
+    /// The shared state can make way for a new one once it holds more than 256 fonts.
+    ///
+    /// The layout samples of the tests, with text in more than ten scripts, take 49 fonts at one
+    /// text size. A font took 30 to 60 KB on the iOS 27.2 simulator (2026-12-22), so 256 fonts take
+    /// about 15 MB at most.
+    private static let sharedStates = SharedFontStates(fontLimit: 256)
 
     /// Creates a state without fonts.
     ///
@@ -491,7 +475,7 @@ package final class CoreFontState: Sendable {
     ///   above 255, or when the state already holds 65,536 fonts. It also happens when the font's matrix has a value that is not
     ///   finite, an a that is not positive or a b that is not 0.
     package func add(_ font: CTFont) throws(Failure) -> UInt16 {
-        let shared = SharedFont(font: font)
+        let shared = SharedFont(font)
         return try fonts.withLock { fonts throws(Failure) in
             let index = try addToCore(shared.font)
             fonts.fonts.append(shared)
@@ -500,6 +484,11 @@ package final class CoreFontState: Sendable {
             }
             return index
         }
+    }
+
+    /// The number of fonts that the state holds, with those that fallback added.
+    package var fontCount: Int {
+        fonts.withLock { $0.fonts.count }
     }
 
     /// Returns the font that ``add(_:)`` or fallback gave `index`, or nil when the state holds no
@@ -529,7 +518,7 @@ package final class CoreFontState: Sendable {
     ///
     /// - Throws: ``Failure/status(_:)`` if the core cannot take the font, as ``add(_:)`` does.
     package func instance(of font: CTFont) throws(Failure) -> UInt16 {
-        let shared = SharedFont(font: font)
+        let shared = SharedFont(font)
         return try fonts.withLock { fonts throws(Failure) in
             if let index = fonts.indices[shared] {
                 return index

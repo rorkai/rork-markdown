@@ -10,7 +10,7 @@ struct HorizontalInk {
     private var minX = CGFloat.infinity
     private var maxX = -CGFloat.infinity
     private let glyphInkBounds: GlyphInkBounds
-    private var inkBounds: [UIFont: [CGGlyph: CGRect]] = [:]
+    private var inkBounds: [SharedFont: [CGGlyph: CGRect]] = [:]
 
     init(glyphInkBounds: GlyphInkBounds) {
         self.glyphInkBounds = glyphInkBounds
@@ -37,7 +37,8 @@ struct HorizontalInk {
     mutating func add(_ runs: [GlyphRun]) {
         for run in runs {
             let isColor = CTFontGetSymbolicTraits(run.font as CTFont).contains(.traitColorGlyphs)
-            var bounds = inkBounds.removeValue(forKey: run.font) ?? [:]
+            let font = SharedFont(run.font)
+            var bounds = inkBounds.removeValue(forKey: font) ?? [:]
             for (glyph, position) in zip(run.glyphs, run.positions) {
                 let glyphBounds: CGRect
                 if let known = bounds[glyph] {
@@ -52,7 +53,7 @@ struct HorizontalInk {
                     largestGlyphs.add(glyphBounds, isColor: isColor)
                 }
             }
-            inkBounds[run.font] = bounds
+            inkBounds[font] = bounds
         }
     }
 }

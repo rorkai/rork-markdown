@@ -183,7 +183,7 @@ func coreLinesHoldTheirInk(size: TextSize) throws {
 }
 
 /// Returns the core's layout of the first block of a document at the width of the samples.
-private func coreLayout(
+func coreLayout(
     of document: TestDocument,
     style: LayoutStyle = TextSize.standard.style,
     fonts: CoreFontState
