@@ -1565,9 +1565,11 @@ package final class CoreBlockLayout: UnitLayout {
             let paragraph = paragraphs[part.paragraph]
             let group = paragraph.displayList.lineGroups[part.group]
             let line = group.line(at: part.line)
-            let formulaRuns = line.formulaPieceIndices.map { group.formulaPiece(at: $0).runIndices }
-            for runIndex in line.runIndices
-            where !formulaRuns.contains(where: { $0.contains(runIndex) }) {
+            var textRuns = IndexSet(integersIn: line.runIndices)
+            for pieceIndex in line.formulaPieceIndices {
+                textRuns.remove(integersIn: group.formulaPiece(at: pieceIndex).runIndices)
+            }
+            for runIndex in textRuns {
                 let run = group.run(at: runIndex)
                 let runStart = paragraph.start + run.textRange.lowerBound
                 let runEnd = paragraph.start + run.textRange.upperBound
