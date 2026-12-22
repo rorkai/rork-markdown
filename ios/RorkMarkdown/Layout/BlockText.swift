@@ -704,8 +704,10 @@ package struct BlockText {
     ) -> (opening: String, closing: String) {
         let record = records[index]
         let segments = records[(index + 1)..<max(index + 1, index + Int(record.size))]
+        let endsLine = content.last?.isNewline == true
         var opening: String
         var closing: String
+        var closesOnItsOwnLine = endsLine
         switch record.values.first ?? 0 {
         case 1: (opening, closing) = ("$", "$")
         case 2: (opening, closing) = ("$$", "$$")
@@ -714,20 +716,37 @@ package struct BlockText {
         default:
             let fence = Self.fence(around: content)
             (opening, closing) = (fence + "math", fence)
+            closesOnItsOwnLine = true
         }
         if record.isOpenFormula {
-            closing = sourceText(segments.last?.end ?? record.end, record.end)
+            closing = Self.withoutContainerMarkers(
+                sourceText(segments.last?.end ?? record.end, record.end),
+                startsLine: endsLine
+            )
+            closesOnItsOwnLine = endsLine
         }
         if record.kind == .math {
             let gap = segments.first.map { sourceText(record.start, $0.start) } ?? ""
             if (gap + content.prefix(while: \.isWhitespace)).contains(where: \.isNewline) {
                 opening += "\n"
             }
-            if content.last?.isNewline == true, !closing.isEmpty {
+            if closesOnItsOwnLine, !closing.isEmpty {
                 closing = "\n" + closing
             }
         }
         return (opening, closing)
+    }
+
+    /// Returns the source that the core holds back at the end of an open formula without the
+    /// indents and the `>` markers of its lines.
+    ///
+    /// The core holds back only an incomplete command, which starts with a backslash.
+    private static func withoutContainerMarkers(_ source: String, startsLine: Bool) -> String {
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        return lines.enumerated().map { index, line in
+            index > 0 || startsLine ? line.drop { " \t>".contains($0) } : line
+        }
+        .joined(separator: "\n")
     }
 
     /// Returns a run of backticks that no line of a text can end, because it is longer than every

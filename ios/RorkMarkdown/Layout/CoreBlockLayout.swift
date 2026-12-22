@@ -1429,21 +1429,17 @@ package final class CoreBlockLayout: UnitLayout {
     /// side by side and runs in one direction, from left to right.
     ///
     /// A line break at the end of the range is left out, so that no part runs on to the end of the
-    /// line. The core counts the line break after a typeset display formula to the formula, so a
-    /// range that ends with such a formula takes it in.
+    /// line, unless it belongs to an open formula, which the core typesets with it.
     private func horizontalExtents(
         of range: Range<Int>,
         onLine index: Int,
         characters: NSString
     ) -> [ClosedRange<CGFloat>] {
         var end = range.upperBound
-        while end > range.lowerBound, Self.endsLine(characters.character(at: end - 1)) {
-            end -= 1
-        }
-        if let formula = formulas(in: range.lowerBound..<end).last, formula.isDisplay,
-            !formula.showsSource
+        while end > range.lowerBound, Self.endsLine(characters.character(at: end - 1)),
+            formulas(in: (end - 1)..<end).isEmpty
         {
-            end = start(ofLineOrEnd: index + 1)
+            end -= 1
         }
         let start = paragraphs[placements[index].paragraph].start
         return clusters(ofLine: index)
@@ -2287,6 +2283,9 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns the offset whose caret the core puts nearest a horizontal place on a line, or
     /// `nil` if the core finds none.
+    ///
+    /// The core finds the edges of a formula that it typesets. An offset that it finds inside the
+    /// source of another formula moves to the formula's nearer end.
     private func coreOffset(closestTo x: CGFloat, onLine index: Int) -> Int? {
         let placement = placements[index]
         let paragraph = paragraphs[placement.paragraph]
@@ -2301,7 +2300,14 @@ package final class CoreBlockLayout: UnitLayout {
         else {
             return nil
         }
-        return min(max(0, paragraph.start + position.offset), textLength)
+        let offset = min(max(0, paragraph.start + position.offset), textLength)
+        guard let formula = formulas(in: offset..<(offset + 1)).first?.range,
+            formula.lowerBound < offset
+        else {
+            return offset
+        }
+        return offset - formula.lowerBound < formula.upperBound - offset
+            ? formula.lowerBound : formula.upperBound
     }
 
     /// Returns the caret at a UTF-16 offset of ``text``, as tall as the heights that

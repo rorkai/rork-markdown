@@ -30,6 +30,7 @@ private func mathReply(
         ("```math\na\n```", nil),
         ("````math\n\\text{```}\n````", nil),
         ("~~~math\na\n~~~", "```math\na\n```"),
+        ("```math\na", "```math\na\n```"),
         ("> A \\(b\n> c\\) d\n>\n> $$\n> x\n> $$", "A \\(b\nc\\) d\n$$\nx\n$$"),
         ("- One $a$\n- Two $b$", "•\tOne $a$\n•\tTwo $b$"),
         ("$" + String(repeating: "{", count: 200) + String(repeating: "}", count: 200) + "$", nil),
@@ -46,13 +47,20 @@ func copiedFormulasAreTheirSource(sample: (source: String, copy: String?)) async
 @MainActor
 @Test(
     "An open formula copies all of its source and no closing delimiter",
-    arguments: ["Let $$x + \\fra", "$$\nx + \\fra", "Let \\(x + \\fra", "```math\nx\n\\fra"]
+    arguments: [
+        ("$$\nx + \\fra", nil),
+        ("Let \\(x + \\fra", nil),
+        ("Let \\(x\n\\fra", nil),
+        ("```math\nx\n\\fra", nil),
+        ("```math\nx \\fra", nil),
+        ("> $$\n> x\n> \\fra", "$$\nx\n\\fra"),
+    ] as [(String, String?)]
 )
-func openFormulaCopiesItsSource(source: String) async throws {
-    let reply = await mathReply(source, isComplete: false).layout
+func openFormulaCopiesItsSource(sample: (source: String, copy: String?)) async throws {
+    let reply = await mathReply(sample.source, isComplete: false).layout
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
-    #expect(reply.copiedText(from: start, to: end) == source)
+    #expect(reply.copiedText(from: start, to: end) == sample.copy ?? sample.source)
 }
 
 @MainActor
@@ -106,10 +114,35 @@ func formulaIsOneWord() async throws {
     #expect(words.isPosition(before, atBoundary: .word, inDirection: backward))
     #expect(words.isPosition(after, atBoundary: .word, inDirection: forward))
     #expect(!words.isPosition(inside, atBoundary: .word, inDirection: forward))
-    let next = try #require(
-        words.position(from: before, toBoundary: .word, inDirection: forward)
-    )
-    #expect(surface.compare(next, to: after) == .orderedSame)
+    func moves(_ direction: UITextDirection) throws -> [Int] {
+        var offsets: [Int] = []
+        var position = direction == backward ? surface.endOfDocument : surface.beginningOfDocument
+        while let next = words.position(from: position, toBoundary: .word, inDirection: direction) {
+            position = next
+            offsets.append(surface.offset(from: surface.beginningOfDocument, to: position))
+        }
+        return offsets
+    }
+    #expect(try moves(forward) == [3, 4, 11, 12, 14])
+    #expect(try moves(.layout(.right)) == [3, 4, 11, 12, 14])
+    #expect(try moves(backward) == [12, 11, 4, 3, 0])
+}
+
+@MainActor
+@Test("A tap finds the nearer end of a formula, also of one that shows its source")
+func tapFindsTheNearerEndOfAFormula() async throws {
+    for text in ["> $$x + y + z$$\n> next", "> \\(a \\notacommand b\\)\n> next"] {
+        let layout = try #require(await mathReply(text).layout.allUnits().first?.layout)
+        let formula = try #require(layout.formulas.first?.range)
+        let frame = try #require(layout.selectionRects(in: formula).first?.rect)
+        for (place, end) in [(0.3, formula.lowerBound), (0.7, formula.upperBound)] {
+            let point = CGPoint(x: frame.minX + place * frame.width, y: frame.midY)
+            #expect(layout.offset(closestTo: point) == end)
+            #expect(layout.characterRange(at: point) == formula)
+        }
+        #expect(layout.caretRect(at: formula.lowerBound).minX < frame.midX)
+        #expect(layout.caretRect(at: formula.upperBound).minX > frame.midX)
+    }
 }
 
 @MainActor
