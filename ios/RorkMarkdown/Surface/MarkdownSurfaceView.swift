@@ -4633,12 +4633,12 @@ private final class ReaderPlace {
             recordPlace(in: scrollView, at: old)
         }
         if isPan(new - old, in: scrollView) {
-            take(from: scrollView, movedFrom: old)
+            take(from: scrollView)
             snapshots = snapshots.suffix(1)
         } else if returnToPlaceOnScreen(in: scrollView) {
             contentDidChange()
         } else {
-            take(from: scrollView, movedFrom: old)
+            take(from: scrollView)
         }
     }
 
@@ -4835,7 +4835,7 @@ private final class ReaderPlace {
             observedOffset = current
             guard abs(current - target) <= Self.pixel(of: scrollView) else {
                 uncountedDistance += target - offset
-                take(from: scrollView, movedFrom: target)
+                take(from: scrollView)
                 return
             }
             uncountedDistance += current - offset
@@ -4907,24 +4907,11 @@ private final class ReaderPlace {
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
-    ///   - old: The content offset before the scroll that sets the place, or `nil` if there was
-    ///     no scroll.
     ///   - startsOver: Whether the reply that held the place starts over. The place then keeps
     ///     its distance from the top of the view also if the new reply ends above it.
-    private func take(
-        from scrollView: UIScrollView,
-        movedFrom old: CGFloat? = nil,
-        startsOver: Bool = false
-    ) {
+    private func take(from scrollView: UIScrollView, startsOver: Bool = false) {
         let offset = scrollView.contentOffset.y
-        let end = Self.end(of: scrollView, growth: 0)
-        let isAtEnd = abs(offset - end) <= 1
-        if let old {
-            place.followsEnd =
-                isAtEnd || (place.followsEnd && abs(end - offset) <= abs(end - old))
-        } else {
-            place.followsEnd = isAtEnd
-        }
+        place.followsEnd = abs(offset - Self.end(of: scrollView, growth: 0)) <= 1
         bindHolder(in: scrollView, at: offset, startsOver: startsOver)
         takesNextChange = false
         recordPlace(in: scrollView)
@@ -5141,7 +5128,7 @@ private final class ReaderPlace {
             if returnToPlaceOnScreen(in: scrollView) {
                 contentDidChange()
             } else {
-                take(from: scrollView, movedFrom: observedOffset)
+                take(from: scrollView)
             }
         }
         observedOffset = scrollView.contentOffset.y

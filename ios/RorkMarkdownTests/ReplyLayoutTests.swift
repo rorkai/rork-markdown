@@ -2499,6 +2499,40 @@ func readerWhoJumpsToTheEndFollowsItOnceTheLastRowIsSized(spaceBelow: CGFloat) a
 }
 
 @MainActor
+@Test("An app that scrolls to a row lands on it while the rows below have estimated heights")
+func scrollToARowLandsOnItWhileTheRowsBelowAreEstimated() async throws {
+    var replies: [ReplyLayout] = []
+    for _ in 0..<5 {
+        replies.append(await laidOutAtOnce(TestDocument([.list(plainRows(40))])))
+    }
+    let size = NSCollectionLayoutSize(
+        widthDimension: .fractionalWidth(1),
+        heightDimension: .estimated(50)
+    )
+    let rows = NSCollectionLayoutGroup.vertical(
+        layoutSize: size,
+        subitems: [NSCollectionLayoutItem(layoutSize: size)]
+    )
+    let layout = UICollectionViewCompositionalLayout(
+        section: NSCollectionLayoutSection(group: rows)
+    )
+    let host = try CollectionRows([replies[0]], layout: layout)
+    host.collectionView.contentOffset.y = 0
+    try await nextTurn()
+    host.replies = replies
+    host.collectionView.insertItems(at: (1..<5).map { IndexPath(item: $0, section: 0) })
+    try await nextTurn()
+    let top = try #require(host.frame(ofRow: 1)?.minY)
+    let estimatedEnd = host.end
+    host.collectionView.scrollToItem(at: IndexPath(item: 1, section: 0), at: .top, animated: false)
+    host.layOut()
+
+    #expect(estimatedEnd < top)
+    #expect(host.end > top)
+    #expect(host.collectionView.contentOffset.y == top)
+}
+
+@MainActor
 @Test(
     "Text in view stays in place after a jump to a row that the collection view had not loaded",
     arguments: [0, 40]
@@ -2822,7 +2856,7 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
         _ replies: [ReplyLayout],
         estimatedHeight: CGFloat = 100,
         spaceBelow: CGFloat = 0,
-        layout: RowKeepingLayout? = nil
+        layout: UICollectionViewLayout? = nil
     ) throws {
         self.replies = replies
         self.spaceBelow = spaceBelow
