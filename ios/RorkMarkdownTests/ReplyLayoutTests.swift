@@ -2508,29 +2508,33 @@ func rowsStayInPlaceWhenAScrollReachesRowsThatWereNotLoaded() async throws {
 }
 
 @MainActor
-@Test("Text below a reader between two rows stays in place when the host keeps the end in place")
-func textStaysInPlaceForAReaderBetweenRowsWhenTheHostKeepsTheEnd() async throws {
+@Test(
+    "Text below a reader between two rows stays in place when the host keeps the end in place",
+    arguments: [1, 2]
+)
+func textStaysInPlaceForAReaderBetweenRowsWhenTheHostKeepsTheEnd(changed: Int) async throws {
     let replies = [
         await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+        await laidOutAtOnce(TestDocument(plainNotes(8))),
         await laidOutAtOnce(TestDocument(plainNotes(40))),
     ]
     let host = try CollectionRows(
         replies,
         layout: RowKeepingLayout(estimatedHeight: 900, spaceBetween: 40, keepsEnd: true)
     )
-    for _ in 0..<2 {
+    for _ in 0..<3 {
         host.collectionView.contentOffset.y = try #require(host.frame(ofRow: 1)).minY - 20
         host.layOut()
     }
     try await nextTurn()
     #expect(host.surface(of: 0) == nil)
     #expect(try #require(host.top(of: 1)) - host.collectionView.contentOffset.y == 20)
-    let height = replies[1].height
-    await replies[1].appendNotes(10, after: 40)
-    host.reconfigure(1)
+    let height = replies[changed].height
+    await replies[changed].appendNotes(10, after: changed == 1 ? 8 : 40)
+    host.reconfigure(changed)
 
-    #expect(replies[1].height > height + 100)
-    #expect(host.surface(of: 1)?.bounds.height == replies[1].height)
+    #expect(replies[changed].height > height + 100)
+    #expect(host.surface(of: changed)?.bounds.height == replies[changed].height)
     #expect(try #require(host.top(of: 1)) - host.collectionView.contentOffset.y == 20)
 }
 

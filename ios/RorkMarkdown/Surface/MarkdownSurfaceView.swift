@@ -4172,7 +4172,7 @@ private final class ReaderPlace {
         var rowBottom: CGFloat?
 
         /// The end of the content, or `nil` if the reader does not follow it and the place lies
-        /// outside the holder's row.
+        /// below the holder's row.
         ///
         /// The content between that row and the place can then change its height too, and a move
         /// of the offset as far as the end does not tell which of them the host keeps in place.
@@ -4730,11 +4730,10 @@ private final class ReaderPlace {
             return Heights(content: place.followsEnd ? content : nil)
         }
         let height = (place.isBelowHolder ? row.bottom : row.top) + place.point
-        let isInRow = height >= row.top && height <= row.bottom
         return Heights(
             place: height,
             rowBottom: row.bottom,
-            content: place.followsEnd || isInRow ? content : nil
+            content: place.followsEnd || height <= row.bottom ? content : nil
         )
     }
 
