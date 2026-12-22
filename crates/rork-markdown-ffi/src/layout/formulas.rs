@@ -30,8 +30,8 @@ pub struct RmdFormula {
     /// of its U+2066 for an inline formula, and 0 for a display formula.
     pub start: u32,
     /// The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
-    /// that has closed, and the end of the text for an open inline formula and for a display
-    /// formula.
+    /// that has closed. An open inline formula and a display formula end at the end of the text or
+    /// before the separator that ends the paragraph there.
     pub end: u32,
     /// The formula's identity, which is the offset of its opening delimiter in the reply's source,
     /// in UTF-16 code units, and which its pieces in the display list keep.
@@ -130,7 +130,8 @@ pub(super) struct Formulas<'a> {
 impl<'a> Formulas<'a> {
     /// Returns the formulas of `input` when each lies inside `text` as its kind asks, they come
     /// in order without overlapping, each lies inside one of `runs` unless it is empty, and a
-    /// display formula is the paragraph's only formula and spans all of its text.
+    /// display formula is the paragraph's only formula and spans all of its text but the separator
+    /// that ends it.
     ///
     /// It checks only that each formula lies inside a run, and the layout checks the runs.
     pub(super) fn new(
@@ -150,15 +151,16 @@ impl<'a> Formulas<'a> {
             }
             let range = usize::try_from(formula.start).ok()?..usize::try_from(formula.end).ok()?;
             let source = text.get(range.clone())?;
+            let ends_text = matches!(&text[range.end..], "" | "\n" | "\r" | "\r\n" | "\u{2029}");
             let valid = range.start >= end
                 && if formula.display {
-                    list.len() == 1 && range == (0..text.len())
+                    list.len() == 1 && range.start == 0 && ends_text
                 } else {
                     source.starts_with('\u{2066}')
                         && if formula.closed {
                             source.len() >= 2 * ISOLATE_LENGTH && source.ends_with('\u{2069}')
                         } else {
-                            range.end == text.len()
+                            ends_text
                         }
                 }
                 && (range.is_empty()

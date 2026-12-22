@@ -264,6 +264,8 @@ package final class TableRowLayout: UnitLayout {
         links = placed.flatMap { cell in
             cell.layout.links.map { link in
                 var link = link
+                link.range =
+                    (cell.start + link.range.lowerBound)..<(cell.start + link.range.upperBound)
                 link.frames = link.frames.map {
                     cell.placedInColumn($0, onLine: cell.line(at: $0.midY))
                 }

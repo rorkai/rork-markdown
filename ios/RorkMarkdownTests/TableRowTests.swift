@@ -187,7 +187,10 @@ func selectionsEndWhereALineWraps(engine: TextEngine) throws {
     #expect(longer.count == 2 && longer[0].maxX > middle)
 }
 
-@Test("A link stays inside its column", arguments: TextEngine.allCases)
+@Test(
+    "A link stays inside its column and names its place in the row",
+    arguments: TextEngine.allCases
+)
 func linksStayInTheirColumn(engine: TextEngine) throws {
     let spaces = String(repeating: "&#x20;", count: 8)
     let sample = try TableSample(
@@ -203,6 +206,8 @@ func linksStayInTheirColumn(engine: TextEngine) throws {
     try #require(links.count == 2 && links[0].frames.count > 1)
     let end = columns.textEdge(ofColumn: 0) + columns.widths[0]
     #expect(links[0].frames.allSatisfy { $0.maxX <= end + 0.01 })
+    let text = rows[0].text as NSString
+    #expect(links.map { text.substring(with: NSRange($0.range)) } == links.map(\.text))
 }
 
 @Test("Measuring a header cell reads each of its lines from the core once")
