@@ -256,6 +256,57 @@ func spacesStayInTheirColumn(
     #expect(bounds.minX > left - 1 && bounds.maxX < right + 1, "The row draws at \(bounds).")
 }
 
+@Test(
+    "Spaces after a letter that leans out of its column leave the letter whole",
+    arguments: TextEngine.allCases
+)
+func spacesLeaveALeaningLetterWhole(engine: TextEngine) throws {
+    let table = try TableSample(
+        "| A | B |\n|--:|---|\n| *`W`* | |\n| *`W     `* | |",
+        engine: engine
+    )
+    let (columns, rows) = try table.layouts()
+    let end = columns.textEdge(ofColumn: 0) + columns.widths[0]
+    let ink = rows[1...].map { row in
+        InkCanvas(width: row.contentWidth, height: row.height) { context in
+            context.clip(to: CGRect(x: end, y: 2, width: 8, height: row.height))
+            row.draw(lines: 0..<1, in: context, for: .standard)
+        }
+    }
+    #expect(ink[0].inkBounds != nil)
+    #expect(ink[0] == ink[1])
+}
+
+@Test(
+    "The background of a line does not cover an accent that rises from the line below",
+    arguments: TextEngine.allCases
+)
+func accentsDrawOverTheBackgroundAbove(engine: TextEngine) throws {
+    var table = try TableSample(
+        "| A | B |\n|--:|---|\n| `W`<br>`Ǻ     ` | |",
+        engine: engine
+    )
+    let font: UIFont = try #require(UIFont(name: "AvenirNext-Regular", size: 36))
+    table.style.codeSpan.font = font
+    let (columns, rows) = try table.layouts()
+    let row = rows[1]
+    let column = CGRect(
+        x: columns.textEdge(ofColumn: 0),
+        y: 2,
+        width: columns.widths[0],
+        height: row.height - 4
+    )
+    func canvas(drawing parts: [Range<Int>]) -> InkCanvas {
+        InkCanvas(width: row.contentWidth, height: row.height) { context in
+            context.clip(to: column)
+            for lines in parts {
+                row.draw(lines: lines, in: context, for: .standard)
+            }
+        }
+    }
+    #expect(canvas(drawing: [0..<2]) == canvas(drawing: [0..<1, 1..<2]))
+}
+
 @Test("Measuring a header cell reads each of its lines from the core once")
 func headerWordsReadTheirLineOnce() throws {
     let header = String(repeating: "数字列", count: 60)

@@ -135,6 +135,69 @@ package final class TableRowLayout: UnitLayout {
             return text[text.index(text.startIndex, offsetBy: start - 1)] == 0x2028
         }
 
+        /// Calls a closure with some of the cell's lines, split where lines beside each other move by
+        /// different distances.
+        ///
+        /// The closure gets the indices of the lines and the place in the row of the layout's
+        /// top-left corner for those lines.
+        func forEachPart(
+            lines: Range<Int>,
+            _ body: (_ lines: Range<Int>, _ origin: CGPoint) -> Void
+        ) {
+            var start = lines.lowerBound
+            while start < lines.upperBound {
+                let shift = shifts[start]
+                let end = lines[start...].first { shifts[$0] != shift } ?? lines.upperBound
+                body(start..<end, CGPoint(x: origin.x + shift, y: origin.y))
+                start = end
+            }
+        }
+
+        /// Returns the glyphs of some of the cell's lines in the coordinates of the row.
+        func glyphRuns(lines: Range<Int>) -> [GlyphRun] {
+            var runs: [GlyphRun] = []
+            forEachPart(lines: lines) { lines, origin in
+                runs += layout.glyphRuns(lines: lines).map {
+                    $0.offsetBy(dx: origin.x, dy: origin.y)
+                }
+            }
+            return runs
+        }
+
+        /// Returns the rectangles of some of the cell's lines in the coordinates of the row, where
+        /// the background of text ends at the edges of the column's text.
+        func rectangles(lines: Range<Int>, scale: CGFloat) -> [TextRectangle] {
+            var rectangles: [TextRectangle] = []
+            forEachPart(lines: lines) { lines, origin in
+                rectangles += layout.rectangles(lines: lines, scale: scale).map { rectangle in
+                    var rectangle = rectangle
+                    rectangle.frame = rectangle.frame.offsetBy(dx: origin.x, dy: origin.y)
+                    if rectangle.kind == .background {
+                        rectangle.frame = cutOffAtColumn(rectangle.frame)
+                    }
+                    return rectangle
+                }
+            }
+            return rectangles
+        }
+
+        /// Returns those of some lines that have a background that reaches past an edge of the
+        /// column's text.
+        func linesWithCutBackgrounds(among lines: RangeSet<Int>) -> RangeSet<Int> {
+            var found = RangeSet<Int>()
+            for run in lines.ranges {
+                for rectangle in layout.rectangles(lines: run, scale: 1)
+                where rectangle.kind == .background {
+                    let line = line(at: rectangle.frame.midY)
+                    let frame = placed(rectangle.frame, onLine: line)
+                    if frame.minX < origin.x || frame.maxX > origin.x + width {
+                        found.insert(contentsOf: line..<line + 1)
+                    }
+                }
+            }
+            return found
+        }
+
         /// The horizontal extent of the cell's ink in the row.
         ///
         /// The layout knows the extent of all lines together. The ink of one line reaches at most
@@ -155,6 +218,10 @@ package final class TableRowLayout: UnitLayout {
     }
 
     private let cells: [Cell]
+
+    /// The lines that ``linesDrawnFromGlyphs(among:of:)`` looked at in each cell from TextKit 2, and
+    /// those that it found, by the first line of the cell.
+    private var cutLines: [Int: (checked: RangeSet<Int>, found: RangeSet<Int>)] = [:]
 
     /// The color behind the cells, or `nil` for none.
     private let background: UIColor?
@@ -404,7 +471,41 @@ package final class TableRowLayout: UnitLayout {
             } else if preparesGlyphRuns, let layout = cell.layout as? BlockLayout {
                 layout.prepareGlyphRuns()
             }
+            _ = linesDrawnFromGlyphs(among: RangeSet(cell.layout.lines.indices), of: cell)
         }
+    }
+
+    /// Returns those of some lines of a cell that draw from their glyphs and their cut rectangles.
+    ///
+    /// A cell from the core always draws that way. TextKit 2 draws a background together with its
+    /// text, so in its cells only the lines with a background that reaches past the column do. The
+    /// row looks at each of those lines once. The background stays whole in a cell that cannot draw
+    /// from glyph runs.
+    private func linesDrawnFromGlyphs(
+        among lines: RangeSet<Int>,
+        of cell: Cell
+    ) -> RangeSet<Int> {
+        guard let layout = cell.layout as? BlockLayout else {
+            return lines
+        }
+        guard layout.hasBackgrounds else {
+            return RangeSet()
+        }
+        var known = cutLines[cell.firstLine] ?? (checked: RangeSet(), found: RangeSet())
+        let unknown = lines.subtracting(known.checked)
+        if !unknown.isEmpty {
+            let found = cell.linesWithCutBackgrounds(among: unknown)
+            known.checked.formUnion(unknown)
+            known.found.formUnion(found)
+            if !found.isEmpty {
+                layout.prepareGlyphRuns()
+                if !layout.isDrawableFromRuns {
+                    known = (checked: RangeSet(layout.lines.indices), found: RangeSet())
+                }
+            }
+            cutLines[cell.firstLine] = known
+        }
+        return known.found.intersection(lines)
     }
 
     package var isDrawableFromRuns: Bool {
@@ -468,33 +569,6 @@ package final class TableRowLayout: UnitLayout {
                 if !lines.isEmpty {
                     body(cell, lines)
                 }
-            }
-        }
-    }
-
-    /// Calls a closure with the cells that have some of the lines, and with these lines split where
-    /// lines beside each other move by different distances.
-    ///
-    /// The closure gets the indices of the lines in the cell and the place in the row of the
-    /// layout's top-left corner for those lines. It gets no lines of a cell that draws nothing
-    /// between the two edges.
-    private func forEachPart(
-        lines: RangeSet<Int>,
-        from left: CGFloat = -.infinity,
-        to right: CGFloat = .infinity,
-        _ body: (_ cell: Cell, _ lines: Range<Int>, _ origin: CGPoint) -> Void
-    ) {
-        forEachCell(lines: lines) { cell, lines in
-            let bounds = cell.drawingBounds
-            guard bounds.minX < right, bounds.maxX > left else {
-                return
-            }
-            var start = lines.lowerBound
-            while start < lines.upperBound {
-                let shift = cell.shifts[start]
-                let end = lines[start...].first { cell.shifts[$0] != shift } ?? lines.upperBound
-                body(cell, start..<end, CGPoint(x: cell.origin.x + shift, y: cell.origin.y))
-                start = end
             }
         }
     }
@@ -704,67 +778,43 @@ package final class TableRowLayout: UnitLayout {
             }
         }
         drawShapes(.background)
+        let transform = context.userSpaceToDeviceSpaceTransform
+        let scale = (transform.a * transform.a + transform.b * transform.b).squareRoot()
         let shift = ReplyLayout.drawingShift
-        let drawn = lineIndices(
-            drawingIn: area.minY - shift..<area.maxY + shift,
-            placedAt: 0
-        )
-        .intersection(RangeSet(range))
-        forEachPart(lines: drawn, from: area.minX, to: area.maxX) { cell, lines, origin in
-            func draw(_ lines: Range<Int>, clippedTo clip: CGRect?) {
-                context.saveGState()
-                if let clip {
-                    context.clip(to: clip)
+        let heights = area.minY - shift..<area.maxY + shift
+        for cell in cells {
+            let bounds = cell.drawingBounds
+            guard bounds.minX < area.maxX, bounds.maxX > area.minX else {
+                continue
+            }
+            let drawn = cell.layout.lineIndices(drawingIn: heights, placedAt: cell.origin.y)
+                .intersection(RangeSet(cell.local(lines: range)))
+            let fromGlyphs = linesDrawnFromGlyphs(among: drawn, of: cell)
+            let parts = Array(fromGlyphs.ranges) + drawn.subtracting(fromGlyphs).ranges
+            for lines in parts.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                if fromGlyphs.contains(lines.lowerBound) {
+                    let runs = cell.glyphRuns(lines: lines)
+                    let rectangles = cell.rectangles(lines: lines, scale: scale)
+                    traits.performAsCurrent {
+                        GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
+                    }
+                } else {
+                    cell.forEachPart(lines: lines) { lines, origin in
+                        context.saveGState()
+                        context.translateBy(x: origin.x, y: origin.y)
+                        cell.layout.draw(lines: lines, in: context, for: traits)
+                        context.restoreGState()
+                    }
                 }
-                context.translateBy(x: origin.x, y: origin.y)
-                cell.layout.draw(lines: lines, in: context, for: traits)
-                context.restoreGState()
-            }
-            guard clip(of: lines, in: cell, at: origin, area: area) != nil else {
-                draw(lines, clippedTo: nil)
-                return
-            }
-            for line in lines {
-                let line = line..<line + 1
-                draw(line, clippedTo: clip(of: line, in: cell, at: origin, area: area))
             }
         }
         drawShapes(.rule)
     }
 
-    /// Returns the part of an area without what lies past an edge of a cell's column that the
-    /// background of some lines crosses, or `nil` when none crosses an edge.
-    ///
-    /// Lines without such a background need no clip, which could cut off a glyph that reaches past
-    /// the edge.
-    private func clip(
-        of lines: Range<Int>,
-        in cell: Cell,
-        at origin: CGPoint,
-        area: CGRect
-    ) -> CGRect? {
-        let frames = cell.layout.rectangles(lines: lines, scale: 1)
-            .filter { $0.kind == .background }
-            .map { $0.frame.offsetBy(dx: origin.x, dy: 0) }
-        let tolerance: CGFloat = 0.01
-        let left = cell.origin.x
-        let right = left + cell.width
-        let crossesLeft = frames.contains { $0.minX < left - tolerance }
-        let crossesRight = frames.contains { $0.maxX > right + tolerance }
-        guard crossesLeft || crossesRight else {
-            return nil
-        }
-        let start = crossesLeft ? max(left, area.minX) : area.minX
-        let end = crossesRight ? min(right, area.maxX) : area.maxX
-        return CGRect(x: start, y: area.minY, width: max(0, end - start), height: area.height)
-    }
-
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
         var runs: [GlyphRun] = []
-        forEachPart(lines: RangeSet(range)) { cell, lines, origin in
-            runs += cell.layout.glyphRuns(lines: lines).map {
-                $0.offsetBy(dx: origin.x, dy: origin.y)
-            }
+        forEachCell(lines: RangeSet(range)) { cell, lines in
+            runs += cell.glyphRuns(lines: lines)
         }
         return runs
     }
@@ -778,15 +828,8 @@ package final class TableRowLayout: UnitLayout {
             return []
         }
         var rectangles = shapes(from: -.infinity, to: .infinity)
-        forEachPart(lines: drawn) { cell, lines, origin in
-            rectangles += cell.layout.rectangles(lines: lines, scale: scale).map { rectangle in
-                var rectangle = rectangle
-                rectangle.frame = rectangle.frame.offsetBy(dx: origin.x, dy: origin.y)
-                if rectangle.kind == .background {
-                    rectangle.frame = cell.cutOffAtColumn(rectangle.frame)
-                }
-                return rectangle
-            }
+        forEachCell(lines: drawn) { cell, lines in
+            rectangles += cell.rectangles(lines: lines, scale: scale)
         }
         return rectangles
     }

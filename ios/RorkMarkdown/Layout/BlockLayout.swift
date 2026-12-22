@@ -1139,7 +1139,7 @@ package final class BlockLayout: UnitLayout {
     }
 
     /// Whether some of the text has a background.
-    private lazy var hasBackgrounds = hasText(with: .backgroundColor) { _ in true }
+    package private(set) lazy var hasBackgrounds = hasText(with: .backgroundColor) { _ in true }
 
     /// Whether some of the text has a strikethrough.
     private lazy var hasStruckText = hasText(with: .strikethroughStyle, where: Self.isLineStyle)
