@@ -1048,7 +1048,10 @@ fn shape_range(
 /// other mark and across the glyphs where Core Text [`stops_kerning`]. So `V`, U+0301 and `A`
 /// make 51.39 points in SF Pro at 40 points in Core Text, against 48.26 with HarfRust's
 /// kerning, and U+0631, U+200C and U+0627 make 17.50 points in SF Arabic at 30 points, against
-/// 16.31 (macOS 27.0.1, 2026-12-21).
+/// 16.31 (macOS 27.0.1, 2026-12-21). A mark that a substitution splits off an accented letter
+/// stops no kerning, also when marks stand elsewhere in the text. In a test font without a `GDEF`
+/// table that splits U+00E9 into an accent and then a letter, Core Text kept the kerning between
+/// the accent and the glyph before it (macOS 27.0.1, 2026-12-22).
 ///
 /// In a font where [`Font::offsets_only_from_kern_table`] holds, the kerning of a pair is the
 /// offset of its second glyph, which HarfRust also adds to the advances of both glyphs, and the
@@ -1099,9 +1102,7 @@ fn remove_kerning_across_stops(
     if !stops {
         return Ok(());
     }
-    let sources = classes
-        .is_none()
-        .then(|| glyph_sources(font, input.text, input.range.end, buffer, None).0);
+    let sources = classes.is_none().then(|| separate_marks(input, buffer));
     let is_mark = |index: usize| {
         sources.as_ref().map_or_else(
             || classed_as_mark(&buffer.glyph_infos()[index]),
@@ -1173,6 +1174,19 @@ fn remove_kerning_across_stops(
         }
     }
     Ok(())
+}
+
+/// Returns whether each glyph of `buffer`, which holds the glyphs of `input`, stands for nonspacing
+/// marks in a cluster whose text holds a nonspacing mark as a character of its own.
+fn separate_marks(input: &Input<'_>, buffer: &Buffer) -> Vec<bool> {
+    let (marks, _) = glyph_sources(
+        input.font,
+        (input.text, input.range.end),
+        buffer,
+        None,
+        is_nonspacing_mark,
+    );
+    marks
 }
 
 /// Returns the indices in `buffer` of each pair of glyphs that the kerning of HarfRust takes
@@ -1461,7 +1475,13 @@ fn mark_advances(
                 .collect()
         });
     }
-    let (marks, first) = glyph_sources(input.font, input.text, input.range.end, buffer, leading);
+    let (marks, first) = glyph_sources(
+        input.font,
+        (input.text, input.range.end),
+        buffer,
+        leading,
+        may_stand_for_mark,
+    );
     Some(
         marks
             .iter()
@@ -1495,13 +1515,13 @@ fn is_nonspacing_mark(character: char) -> bool {
 /// Returns whether each glyph of `buffer` stands for nonspacing marks of `text`, as
 /// [`ClusterSources`] tells them in the text of its cluster, which ends at the next cluster or at
 /// `end`, and the index of the glyph that stands for the character at byte `leading`. The glyphs
-/// of a cluster whose text holds no character that [`may_stand_for_mark`] stand for none.
+/// of a cluster whose text holds no character that `holds_marks` accepts stand for none.
 fn glyph_sources(
     font: &Font,
-    text: &str,
-    end: usize,
+    (text, end): (&str, usize),
     buffer: &Buffer,
     leading: Option<usize>,
+    holds_marks: fn(char) -> bool,
 ) -> (Vec<bool>, Option<usize>) {
     let infos = buffer.glyph_infos();
     let mut order: Vec<usize> = (0..infos.len()).collect();
@@ -1526,7 +1546,7 @@ fn glyph_sources(
         };
         let to = clusters.get(position + 1).and_then(start).unwrap_or(end);
         let source = text.get(from..to).unwrap_or_default();
-        if !source.chars().any(may_stand_for_mark) {
+        if !source.chars().any(holds_marks) {
             continue;
         }
         let ids = glyphs.iter().map(|&index| infos[index].glyph_id);
@@ -4242,6 +4262,17 @@ pub(crate) fn shapes_by_lookups(font: &Font, script: [u8; 4]) -> bool {
             | Script::COMMON
             | Script::INHERITED
     )
+}
+
+/// Returns whether HarfRust can give the digits around a fraction slash another value of the
+/// `frac`, `numr` or `dnom` feature than `instance` sets for the text around them, which it can
+/// when that value is above 1. A fraction slash after a run of digits then changes the glyphs of
+/// all of them, however many there are (harfrust 0.16.2).
+pub(crate) fn shapes_fractions_apart(instance: &FontInstance) -> bool {
+    instance
+        .features
+        .iter()
+        .any(|setting| matches!(&setting.tag, b"frac" | b"numr" | b"dnom") && setting.value > 1)
 }
 
 /// Returns whether HarfRust gives `script` no direction of its own and shapes it in the direction

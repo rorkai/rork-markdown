@@ -1098,7 +1098,8 @@ impl Typesetter {
         );
         self.shape_items(text, fallback.provider.fonts(), length)?;
         self.refits.clear();
-        if fallback.cache.is_some() && self.refit(text, given, fallback) {
+        let refitted = fallback.cache.is_some() && self.refit(text, given, fallback);
+        if refitted {
             runs.clear();
             self.fall_back(text, given, &self.refits, runs, fallback);
             self.itemize(
@@ -1120,6 +1121,8 @@ impl Typesetter {
                 );
                 self.shape_items(text, fallback.provider.fonts(), length)?;
             }
+        } else {
+            self.refits.clear();
         }
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
@@ -3834,6 +3837,7 @@ impl Typesetter {
             .is_some_and(before)
             && !spaces.scan.ended()
         {
+            self.read_content_after(text, candidate.content_end, mandatory_end);
             let ends = &self.no_break_space_ends[spaces.next..];
             let space = self.no_break_space_end(text, start, ends[0], spaces.partial);
             if space.content_end >= reach && self.is_safe(space.end) && self.is_safe(later) {
@@ -3866,6 +3870,29 @@ impl Typesetter {
             self.check(text, fonts, start, space, width, checked)?;
         }
         Ok(())
+    }
+
+    /// Counts as read the text that tells whether the content of a line up to `mandatory_end`
+    /// reaches `offset`, where the content of the line up to an earlier break opportunity ends.
+    ///
+    /// It does when a character that hangs nowhere, as [`can_hang`] and [`hangs_as_space`] tell,
+    /// ends at `offset` or comes after it. That character is almost always the last one before
+    /// `offset` or one of the next few, so only [`MAX_REACH`] characters after `offset` are
+    /// searched for it, and all the text up to `mandatory_end` counts as read when none is found.
+    fn read_content_after(&self, text: &str, offset: u32, mandatory_end: LineEnd) {
+        let counts = |character: char| !can_hang(character) && !hangs_as_space(character);
+        let (before, after) = text.split_at(index(offset));
+        if before.chars().next_back().is_some_and(counts) {
+            return;
+        }
+        let end = after
+            .char_indices()
+            .take(MAX_REACH)
+            .find(|&(_, character)| counts(character))
+            .map_or(mandatory_end.end, |(at, character)| {
+                offset + offset_of(at + character.len_utf8())
+            });
+        self.read(end);
     }
 
     /// Returns the line end right after the no-break space of `entry`, an entry of

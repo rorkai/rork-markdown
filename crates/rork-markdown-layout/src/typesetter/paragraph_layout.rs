@@ -26,22 +26,24 @@ use crate::shrink_to_length;
 /// lines before it.
 ///
 /// Each call gives the same display list that [`Typesetter::lay_out`] or
-/// [`Typesetter::lay_out_with_fallback`] gives for the same input. The layout keeps the previous
-/// version's text, style runs, analysis, items and shaped glyphs, and for each line the state that
-/// the line search and the line groups had where the line started, the furthest offset that laying
-/// out the line read and the shaped cluster boundary at or before its start. A call analyzes the
-/// whole new text and finds the first offset where its text, style runs, analysis, fallback fonts
-/// or items differ from the previous version. It shapes the item that reads that offset again, from
-/// a window before the offset when the lookups and the matrix of the item's font and the item's
-/// direction allow that, and otherwise whole with the items after it. It then keeps every line that
-/// read only text whose glyphs it kept, and lays out the rest.
+/// [`Typesetter::lay_out_with_fallback`] gives for the same input. A call can also succeed where
+/// those fail, with a font that replaces one character with hundreds of glyphs, because HarfRust
+/// limits how many glyphs it makes by how much text it shapes at once (harfrust 0.16.2). The layout
+/// keeps the previous version's text, style runs, analysis, items and shaped glyphs, and for each
+/// line the state that the line search and the line groups had where the line started, the furthest
+/// offset that laying out the line read and the shaped cluster boundary at or before its start. A
+/// call analyzes the whole new text and finds the first offset where its text, style runs,
+/// analysis, fallback fonts or items differ from the previous version. It shapes the item that
+/// reads that offset again, from a window before the offset when the lookups and the matrix of the
+/// item's font and the item's direction allow that, and otherwise whole with the items after it. It
+/// then keeps every line that read only text whose glyphs it kept, and lays out the rest.
 ///
 /// A call lays out the whole paragraph again when the paragraph's style changes, when its old or
 /// new text holds a tab or an inline formula, and when fallback had to give a grapheme cluster its
 /// own font after shaping. The fonts, or the provider and the fallback cache, are the same on every
 /// call, because the kept glyphs and fonts were taken from them.
 ///
-/// The layout keeps about 2.2 MB for a paragraph of 65 KB of Latin text in 1,462 lines, 1.6 MB of
+/// The layout keeps about 2.1 MB for a paragraph of 65 KB of Latin text in 1,462 lines, 1.6 MB of
 /// it in glyphs, besides 0.9 MB for its line groups, so a platform drops it once the paragraph
 /// stops changing and keeps only the display list.
 ///
@@ -351,17 +353,18 @@ impl Typesetter {
             .analyze(text, style.direction, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;
         let given = &*runs_ending_with_clusters(given, &self.analysis, length);
-        let Some(mut changed) = [
+        let changed = [
             first_text_difference(&previous.text, text),
             previous.analysis.first_difference(&self.analysis),
             first_style_difference(&previous.runs, given),
         ]
         .into_iter()
         .flatten()
-        .min() else {
+        .min();
+        previous.analysis = Analysis::default();
+        let Some(mut changed) = changed else {
             return Ok(true);
         };
-        previous.analysis = Analysis::default();
         self.set_tabs_and_indents(text, style);
         self.find_no_break_space_ends(text);
         self.find_content_ends(text, length);
@@ -380,8 +383,7 @@ impl Typesetter {
         };
         if fallback.cache.is_some() {
             self.refits.clear();
-            self.refit(text, given, fallback);
-            if !self.refits.is_empty() {
+            if self.refit(text, given, fallback) {
                 return Ok(false);
             }
         }
@@ -535,6 +537,7 @@ impl Typesetter {
                 && usize::from(reach.backtrack) <= MAX_BACKTRACK
                 && item.formula.is_none()
                 && instance.matrix.c == 0.0
+                && !shape::shapes_fractions_apart(instance)
                 && shape::shapes_by_lookups(&instance.font, item.script)
                 && shape::keeps_direction(&instance.font, item.script, item.properties().direction)
         });
@@ -652,7 +655,8 @@ impl Typesetter {
     /// `window` into `shaped`, and when the new glyphs from the window's comparison point up to
     /// its stitch point are the old ones, takes the new glyphs from the stitch point on, keeps the
     /// old ones before it, and shapes the items after it again. Returns whether it did, and
-    /// changes nothing when it did not.
+    /// changes nothing when it did not, also when HarfRust cannot shape the window, because it can
+    /// still have room for the glyphs of the whole item.
     fn stitch(
         &mut self,
         text: &str,
@@ -664,13 +668,16 @@ impl Typesetter {
     ) -> Result<bool, Error> {
         let item = &self.items[first];
         shaped.clear();
-        shape_text(
+        let windowed = shape_text(
             &fonts[usize::from(item.font)],
             text,
             window.start..item.range.end,
             (&item.properties(), &item.line((None, None), false)),
             shaped,
-        )?;
+        );
+        if windowed.is_err() {
+            return Ok(false);
+        }
         let right_to_left = is_right_to_left(item.level);
         let before =
             |offset: u32| move |glyph: &ShapedGlyph| (glyph.cluster < offset) != right_to_left;
@@ -914,6 +921,8 @@ fn mark_read_end(text: &str, (_, last): (u32, u32)) -> u32 {
 /// reads each glyph of the cluster that holds `text` and that shaping gave `glyphs`. That holds
 /// when no character of the cluster is a mark, default ignorable or a conjoining jamo, each has a
 /// glyph in the font, and neither those glyphs nor the shaped ones are in the class of marks.
+/// Shaping must also read each glyph where it takes back kerning, so none may be a space without
+/// an advance, which it takes for a hidden character there and passes over.
 ///
 /// A lookup can pass over marks, as the font classes them or as their characters are when it
 /// classes no glyphs, and over default-ignorable characters. Shaping takes the glyph of each such
@@ -941,7 +950,9 @@ fn lookups_read_every_glyph(
                     | HangulSyllableType::TrailingJamo
             )
             && font.glyph(character).is_some_and(|glyph| !mark(glyph))
-    }) && glyphs.iter().all(|glyph| !mark(glyph.id))
+    }) && glyphs.iter().all(|glyph| {
+        !mark(glyph.id) && (glyph.x_advance != 0.0 || Some(glyph.id) != font.glyph(' '))
+    })
 }
 
 /// Returns the glyphs of `glyphs`, the glyphs of an item in visual order, whose clusters start in
@@ -1193,6 +1204,27 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+    #[test]
+    fn an_unchanged_version_adds_nothing_to_what_a_paragraph_layout_keeps()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fonts = [font()?];
+        let text = "a".repeat(65_536);
+        let mut layout = ParagraphLayout::new();
+        let mut kept_bytes = || -> Result<usize, Box<dyn std::error::Error>> {
+            layout.lay_out(
+                &text,
+                &one_run(&text),
+                &[],
+                &fonts,
+                &ParagraphStyle::default(),
+            )?;
+            Ok(kept(&layout))
+        };
+        let once = kept_bytes()?;
+        let twice = kept_bytes()?;
+        assert!(twice <= once, "{twice} bytes after {once}");
         Ok(())
     }
 }

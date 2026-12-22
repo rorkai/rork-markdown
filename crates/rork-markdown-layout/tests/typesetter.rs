@@ -15,7 +15,7 @@ use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
 use rork_markdown_layout::math::{self, FormulaLayout, MathGlyph, MathRule};
 use rork_markdown_layout::shape::{
-    FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
+    FeatureSetting, FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
 };
 use rork_markdown_layout::typesetter::{
     DisplayFormula, Error, InlineFormula, ParagraphLayout, ParagraphStyle, StyleRun, TabAlignment,
@@ -9880,8 +9880,8 @@ impl Random {
 /// change can split, Arabic letters that join across a zero width space, a glyph that moves the
 /// pen back so that a later break fits again, and neutrals and brackets whose bidi levels the text
 /// after them decides. They also hold Thai words, which break only at spaces and punctuation
-/// because the analysis has no dictionary, marks and joiners, and spaces, hyphens and separators
-/// that change where lines end.
+/// because the analysis has no dictionary, marks and joiners, spaces, hyphens and separators that
+/// change where lines end, and a character that no font covers.
 const STREAMED_PIECES: &[&str] = &[
     "a",
     "v",
@@ -9949,6 +9949,7 @@ const STREAMED_PIECES: &[&str] = &[
     " \u{201D}",
     "中",
     "中文",
+    "\u{E000}",
 ];
 
 /// Returns a font with the characters of [`STREAMED_PIECES`] and `tables`, in which glyph 3 is
@@ -10936,4 +10937,134 @@ fn a_change_after_a_letter_that_shaping_stretches_lays_out_as_a_fresh_layout()
         &[start.clone(), format!("{start}\u{627}")],
         &right_to_left(10_000.0),
     )
+}
+
+#[test]
+fn a_change_whose_glyphs_only_the_whole_text_has_room_for_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let gsub = flagged_layout_table(
+        &[(*b"ccmp", &[0, 1])],
+        &[
+            (2, 0, &sequence(2, &[3; 300])),
+            (2, 0, &sequence(3, &[4; 300])),
+        ],
+    );
+    let fonts = [TestFont::new(&[("a", 500), ("b", 500), ("", 1), ("", 1)])
+        .table(*b"GSUB", gsub)
+        .instance()?];
+    let start = "a".repeat(400);
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}b")],
+        &width(1_000_000.0),
+    )
+}
+
+#[test]
+fn a_change_after_hanging_characters_that_reach_the_end_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("ab", 500),
+        ("\u{A0} ", 250),
+        ("-\u{2010}", 300),
+        ("\u{AD}", 0),
+    ])
+    .table(*b"GPOS", kerning(1, 1, -30))
+    .instance()?];
+    let hanging = format!("a{}", "\u{A0}\u{AD}".repeat(19));
+    for after in ["a", "\n", " ", "\u{2007}"] {
+        let longer = format!("{hanging}{after}");
+        check_each_layout_is_fresh(
+            &fonts,
+            &[longer.clone(), hanging.clone(), longer],
+            &width(5.0),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_after_spaces_without_an_advance_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let widening = bytes(&[
+        &1_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
+        &4_u16.to_be_bytes(),
+        &200_u16.to_be_bytes(),
+        &coverage(3),
+    ]);
+    let widened = lookup_list(
+        *b"kern",
+        &[(8, &after(3, &[&[2], &[1]], 1)), (1, &widening)],
+    );
+    let fonts = [
+        TestFont::new(&[("x", 500), ("y", 500), ("v", 500), ("a", 500), (" ", 0)])
+            .table(*b"GPOS", widened)
+            .instance()?,
+    ];
+    let start = format!("xyv{}", " ".repeat(66));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}\u{200C}a")],
+        &width(1000.0),
+    )
+}
+
+#[test]
+fn a_fraction_slash_after_many_digits_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fractions = lookup_list(
+        *b"frac",
+        &[(6, &after(2, &[&[1]], 1)), (3, &alternates(2, &[3, 4, 5]))],
+    );
+    let mut font = TestFont::new(&[
+        ("a", 500),
+        ("0123456789", 500),
+        ("b", 400),
+        ("c", 600),
+        ("d", 700),
+        ("\u{2044}", 300),
+    ])
+    .table(*b"GSUB", fractions)
+    .instance()?;
+    font.features = vec![FeatureSetting {
+        tag: *b"frac",
+        value: 2,
+    }];
+    let start = format!("a{}", "1".repeat(330));
+    check_each_layout_is_fresh(
+        &[font],
+        &[start.clone(), format!("{start}\u{2044}1")],
+        &width(10_000.0),
+    )
+}
+
+#[test]
+fn a_mark_that_shaping_splits_off_a_letter_keeps_its_kerning_beside_other_marks()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("a", 500),
+        ("e", 500),
+        ("\u{E9}", 500),
+        ("\u{301}", 0),
+        ("b", 500),
+    ])
+    .table(*b"GSUB", lookups(*b"ccmp", 2, &sequence(3, &[4, 2])))
+    .table(*b"GPOS", kerning(1, 4, -200))
+    .instance()?];
+    let texts = ["a\u{E9}b", "a\u{E9}bb\u{301}"].map(str::to_owned);
+    for text in &texts {
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out(
+            text,
+            &one_run(text),
+            &[],
+            &fonts,
+            &width(100.0),
+            &mut groups,
+        )?;
+        let origins: Vec<f32> = groups[0].glyphs[..4].iter().map(|glyph| glyph.x).collect();
+        assert_eq!(origins, [0.0, 3.0, 3.0, 8.0], "{text:?}");
+    }
+    check_each_layout_is_fresh(&fonts, &texts, &width(100.0))
 }
