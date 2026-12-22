@@ -2306,7 +2306,8 @@ package final class CoreBlockLayout: UnitLayout {
             ),
             let left = extents.first?.lowerBound, let right = extents.last?.upperBound
         {
-            isNearStart = x - left < right - x
+            let start = caretRect(at: formula.lowerBound).minX
+            isNearStart = (x - left < right - x) == (start - left < right - start)
         } else {
             isNearStart = offset - formula.lowerBound < formula.upperBound - offset
         }

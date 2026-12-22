@@ -177,16 +177,20 @@ func openFormulaEndsOnItsLine() async throws {
 }
 
 @MainActor
-@Test("A move by words does not enter a formula of the next or the previous paragraph")
-func wordMovesStopAtFormulasOfOtherParagraphs() async throws {
-    let document = await mathReply("Let\n\n$x$\n\nbe")
-    let surface = MarkdownSurfaceView(
-        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
-    )
-    surface.reply = document.layout
-    let start = surface.beginningOfDocument
-    let samples = [(3, UITextDirection.storage(.forward), 4), (8, .storage(.backward), 7)]
-    for (offset, direction, stop) in samples {
+@Test("A move by words stops at the edge of a formula in any paragraph")
+func wordMovesStopAtFormulas() async throws {
+    let samples = [
+        ("Let\n\n$x$\n\nbe", 3, UITextDirection.storage(.forward), 4),
+        ("Let\n\n$x$\n\nbe", 8, .storage(.backward), 7),
+        ("Sign:$+$", 4, .storage(.forward), 5), ("$+$-sign", 4, .storage(.backward), 3),
+    ]
+    for (text, offset, direction, stop) in samples {
+        let document = await mathReply(text)
+        let surface = MarkdownSurfaceView(
+            frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+        )
+        surface.reply = document.layout
+        let start = surface.beginningOfDocument
         let position = try #require(surface.position(from: start, offset: offset))
         let boundary = try #require(
             surface.tokenizer.position(from: position, toBoundary: .word, inDirection: direction)
@@ -199,21 +203,22 @@ func wordMovesStopAtFormulasOfOtherParagraphs() async throws {
 @Test("A tap finds the nearer end of a formula, also of one that shows its source")
 func tapFindsTheNearerEndOfAFormula() async throws {
     let samples = [
-        ("> $$x + y + z$$\n> next", false), ("> \\(x+👍🏽\\)\n> next", true),
-        ("Let \\(x+👍🏽\\)שלום", true),
+        ("> $$x + y + z$$\n> next", false, 0.3), ("> \\(x+👍🏽\\)\n> next", true, 0.3),
+        ("Let \\(x+👍🏽\\)שלום", true, 0.3), ("שלום \\(abc👍🏽abc\\) סוף", true, 0.7),
     ]
-    for (text, showsSource) in samples {
+    for (text, showsSource, start) in samples {
         let layout = try #require(await mathReply(text).layout.allUnits().first?.layout)
         #expect(layout.formulas.first?.showsSource == showsSource)
         let formula = try #require(layout.formulas.first?.range)
-        let frame = try #require(layout.selectionRects(in: formula).first?.rect)
-        for (place, end) in [(0.3, formula.lowerBound), (0.7, formula.upperBound)] {
+        let frame = layout.selectionRects(in: formula).reduce(CGRect.null) { $0.union($1.rect) }
+        for (place, end) in [(start, formula.lowerBound), (1 - start, formula.upperBound)] {
             let point = CGPoint(x: frame.minX + place * frame.width, y: frame.midY)
             #expect(layout.offset(closestTo: point) == end)
             #expect(layout.characterRange(at: point) == formula)
         }
-        #expect(layout.caretRect(at: formula.lowerBound).minX < frame.midX)
-        #expect(layout.caretRect(at: formula.upperBound).minX > frame.midX)
+        let carets = [formula.lowerBound, formula.upperBound].map { layout.caretRect(at: $0).minX }
+        #expect((carets[0] < frame.midX) == (start < 0.5))
+        #expect((carets[1] > frame.midX) == (start < 0.5))
     }
 }
 

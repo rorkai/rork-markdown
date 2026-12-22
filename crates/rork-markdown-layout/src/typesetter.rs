@@ -886,14 +886,15 @@ impl Typesetter {
     ///
     /// `text` is the formula's content with the separator that ends the paragraph, if it has one,
     /// and `runs` give it the font instance whose metrics the line box holds and its text style, as
-    /// in [`Self::lay_out`]. The line box grows to the
-    /// height and depth of the formula, rounded up to whole points. Empty text has no lines and
-    /// no piece, as for a formula whose content has not arrived.
+    /// in [`Self::lay_out`]. The line box grows to the height and depth of the formula, rounded up
+    /// to whole points. Empty text has no lines and no piece, as for a formula whose content has
+    /// not arrived.
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the text lies
-    /// across two style runs or `formula` does not match its layout.
+    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the formula's
+    /// range lies across two style runs, leaves out more of the text than the separator, or does
+    /// not match the formula's layout.
     pub fn lay_out_display(
         &mut self,
         text: &str,

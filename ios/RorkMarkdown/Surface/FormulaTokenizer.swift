@@ -99,11 +99,12 @@ final class FormulaTokenizer: UITextInputStringTokenizer {
             toBoundary: .word,
             inDirection: .storage(isForward ? .forward : .backward)
         )
-        guard let boundary, let target = (boundary as? SurfaceTextPosition)?.position else {
-            return boundary
-        }
         let edges = formulaEdges(around: position, isForward: isForward)
-        if let edge = isForward ? edges.after : edges.before {
+        let edge = isForward ? edges.after : edges.before
+        guard let boundary, let target = (boundary as? SurfaceTextPosition)?.position else {
+            return edge.map { SurfaceTextPosition($0) } ?? boundary
+        }
+        if let edge {
             return SurfaceTextPosition(nearer(edge, than: target, isForward: isForward))
         }
         guard let formula = formula(at: boundary, isForward: !isForward) else {

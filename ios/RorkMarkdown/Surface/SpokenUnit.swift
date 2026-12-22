@@ -3,7 +3,8 @@ import UIKit
 /// What VoiceOver reads for a unit with formulas, with each formula in words.
 ///
 /// The view keeps it while the layout of the unit stays the same, so that text that streams in
-/// below does not find the frames of the unit's elements again.
+/// below does not find the frames of the unit's elements again. It does not hold the layout, so a
+/// layout that the reply replaces goes even if VoiceOver never asks for elements again.
 @MainActor
 final class SpokenUnit {
     /// The text of a unit beside its formulas, which tells the language that formulas read in.
@@ -26,7 +27,7 @@ final class SpokenUnit {
         }
     }
 
-    private let layout: any UnitLayout
+    private let formulas: [LaidOutFormula]
     private let isHeading: Bool
     private let characters: NSString
     private var language: FormulaAccessibility.Language?
@@ -34,7 +35,7 @@ final class SpokenUnit {
 
     /// Creates what VoiceOver reads for a unit whose layout holds a formula.
     init(_ unit: PlacedUnit) {
-        layout = unit.layout
+        formulas = unit.layout.formulas
         isHeading = unit.isHeading
         characters = unit.layout.text as NSString
         let text = unit.layout.textBesideFormulas
@@ -52,6 +53,7 @@ final class SpokenUnit {
     /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole.
     ///
     /// - Parameters:
+    ///   - layout: The layout of the unit.
     ///   - view: The view that shows the unit.
     ///   - top: The distance from the top of the view to the top of the unit.
     ///   - frame: The area of the unit in the view, which an element of the whole unit covers.
@@ -59,12 +61,13 @@ final class SpokenUnit {
     /// - Returns: An element for each formula and for each run of text between two of them, and then
     ///   one for each link.
     func elements(
+        of layout: any UnitLayout,
         in view: UIView,
         placedAt top: CGFloat,
         frame: CGRect,
         openLink: @escaping (String) -> Void
     ) -> [SpokenUnitElement] {
-        let elements = elements ?? makeElements(in: view, openLink: openLink)
+        let elements = elements ?? makeElements(of: layout, in: view, openLink: openLink)
         self.elements = elements
         for element in elements {
             element.place(at: top, unitFrame: frame)
@@ -73,10 +76,11 @@ final class SpokenUnit {
     }
 
     private func makeElements(
+        of layout: any UnitLayout,
         in view: UIView,
         openLink: @escaping (String) -> Void
     ) -> [SpokenUnitElement] {
-        let parts = isHeading ? [0..<layout.textLength] : parts()
+        let parts = isHeading ? [0..<characters.length] : parts()
         let frames: [[CGRect]?] = parts.count == 1 ? [nil] : layout.frames(of: parts)
         let elements = zip(parts, frames).map { range, frames in
             let element = SpokenUnitElement(in: view, spoken: self, range: range, frames: frames)
@@ -110,7 +114,7 @@ final class SpokenUnit {
             text += part
         }
         var end = range.lowerBound
-        for formula in layout.formulas(in: range) {
+        for formula in formulas.touching(range) {
             append(characters.substring(with: NSRange(end..<max(end, formula.range.lowerBound))))
             append(label(of: formula))
             end = formula.range.upperBound
@@ -122,7 +126,7 @@ final class SpokenUnit {
     /// Returns the language of the words of a formula, or `nil` for a range that is not one formula,
     /// whose language VoiceOver tells.
     func language(of range: Range<Int>) -> String? {
-        layout.formulas(in: range).first?.range == range ? formulaLanguage().rawValue : nil
+        formulas.touching(range).first?.range == range ? formulaLanguage().rawValue : nil
     }
 
     private func formulaLanguage() -> FormulaAccessibility.Language {
@@ -138,7 +142,7 @@ final class SpokenUnit {
     private func parts() -> [Range<Int>] {
         var parts: [Range<Int>] = []
         var end = 0
-        for formula in layout.formulas {
+        for formula in formulas {
             parts += [run(in: end..<formula.range.lowerBound), formula.range].compactMap(\.self)
             end = formula.range.upperBound
         }

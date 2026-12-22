@@ -3778,6 +3778,7 @@ package final class MarkdownSurfaceView: UIView {
                 words = nearest
                 spoken.words = nearest
                 elements += spoken.elements(
+                    of: unit.layout,
                     in: self,
                     placedAt: unit.top,
                     frame: accessibilityFrame(of: unit)

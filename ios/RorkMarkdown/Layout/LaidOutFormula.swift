@@ -50,3 +50,13 @@ package struct LaidOutFormula: Equatable, Sendable {
         opening + content(in: text) + closing
     }
 }
+
+extension [LaidOutFormula] {
+    /// Returns the formulas that a range of the unit's text touches.
+    ///
+    /// The formulas are those of one unit in the order of its text.
+    package func touching(_ range: Range<Int>) -> ArraySlice<LaidOutFormula> {
+        let first = partitioningIndex { $0.range.upperBound > range.lowerBound }
+        return self[first...].prefix { $0.range.lowerBound < range.upperBound }
+    }
+}

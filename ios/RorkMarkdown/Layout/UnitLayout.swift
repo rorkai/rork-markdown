@@ -310,8 +310,7 @@ extension UnitLayout {
 
     /// Returns the formulas that a range of ``text`` touches.
     package func formulas(in range: Range<Int>) -> ArraySlice<LaidOutFormula> {
-        let first = formulas.partitioningIndex { $0.range.upperBound > range.lowerBound }
-        return formulas[first...].prefix { $0.range.lowerBound < range.upperBound }
+        formulas.touching(range)
     }
 
     /// Looks for text beside thematic breaks in a range.
