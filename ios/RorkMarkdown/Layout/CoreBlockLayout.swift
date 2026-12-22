@@ -668,7 +668,11 @@ package final class CoreBlockLayout: UnitLayout {
             )
             for formula in formulas
             where coreFormulas == nil || shownAsSource.contains(formula.identity) {
-                string.addAttribute(.font, value: formula.sourceFont, range: formula.range)
+                string.addAttribute(
+                    .font,
+                    value: formula.sourceFont,
+                    range: formula.isDisplay ? paragraph : formula.range
+                )
             }
             let runs = try styleRuns(of: paragraph, in: string, text: text)
             let displayList = try fonts.displayList(

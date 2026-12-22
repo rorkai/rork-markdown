@@ -231,6 +231,23 @@ func waitingTextShowsAfterThePause() async throws {
 }
 
 @MainActor
+@Test("A display formula that shows its source leaves the others of its quote typeset")
+func sourceOfOneFormulaLeavesTheOthersTypeset() async throws {
+    let deep = String(repeating: "{", count: 200) + "x" + String(repeating: "}", count: 200)
+    let document = mathDocument()
+    document.update(text: "> $x$\n>\n> $$\(deep)$$\n>\n> $z$", isComplete: true)
+    await document.layout.laidOut()
+    let quote = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    let codeFont = TextSize.standard.style.code.font
+    let showsSource = quote.lines.indices.map { line in
+        quote.glyphRuns(lines: line..<line + 1).contains { $0.font == codeFont }
+    }
+    #expect(showsSource.first == false)
+    #expect(showsSource.last == false)
+    #expect(showsSource.contains(true))
+}
+
+@MainActor
 @Test("The font of code gives a formula no height")
 func codeFontGivesFormulasNoHeight() async throws {
     let text = "A $x$ b\n\n$$x$$"
