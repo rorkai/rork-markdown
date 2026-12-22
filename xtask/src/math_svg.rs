@@ -15,9 +15,7 @@ use std::fs;
 
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, SvgSink};
 use read_fonts::types::GlyphId;
-use rork_markdown_layout::math::{
-    FormulaLayout, FormulaPiece, FormulaRow, FormulaTag, MathGlyph, MathRule,
-};
+use rork_markdown_layout::math::{FormulaLayout, FormulaPiece, MathGlyph, MathRule};
 use rork_markdown_math::{Formula, Mode};
 
 use crate::math_font::{self, MathFontFile};
@@ -74,7 +72,7 @@ pub fn run(
         let layout = font
             .lay_out(&formula, REFERENCE_SIZE)
             .map_err(|error| format!("{line} cannot be laid out: {error}"))?;
-        let layout = scaled(layout, EM / REFERENCE_SIZE);
+        let layout = scaled(with_tags_beside(layout), EM / REFERENCE_SIZE);
         let reference = references
             .iter()
             .find(|(source, _)| source == line)
@@ -160,7 +158,28 @@ fn parse_references(text: &str) -> Result<Vec<(String, Reference)>, String> {
     Ok(references)
 }
 
-/// Returns `layout` with its box, glyph positions, rules, pieces and rows multiplied by `factor`.
+/// Returns `layout` with the tag of each row on the row's baseline, right of the formula by twice
+/// the tag's separation, as a line of infinite width places it.
+fn with_tags_beside(mut layout: FormulaLayout) -> FormulaLayout {
+    for row in std::mem::take(&mut layout.rows) {
+        let Some(tag) = row.tag else {
+            continue;
+        };
+        let x = layout.width + 2.0 * tag.separation;
+        for glyph in &mut layout.glyphs[tag.glyphs] {
+            glyph.x += x;
+            glyph.y += row.baseline;
+        }
+        for rule in &mut layout.rules[tag.rules] {
+            rule.x += x;
+            rule.y += row.baseline;
+        }
+    }
+    layout
+}
+
+/// Returns `layout`, which has no rows, with its box, glyph positions, rules and pieces multiplied
+/// by `factor`.
 fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
     FormulaLayout {
         width: layout.width * factor,
@@ -197,25 +216,7 @@ fn scaled(layout: FormulaLayout, factor: f32) -> FormulaLayout {
                 ..piece
             })
             .collect(),
-        rows: layout
-            .rows
-            .into_iter()
-            .map(|row| FormulaRow {
-                left: row.left * factor,
-                right: row.right * factor,
-                baseline: row.baseline * factor,
-                tag: row.tag.map(|tag| FormulaTag {
-                    width: tag.width * factor,
-                    height: tag.height * factor,
-                    depth: tag.depth * factor,
-                    separation: tag.separation * factor,
-                    shifted_baseline: tag.shifted_baseline * factor,
-                    shift: tag.shift * factor,
-                    ..tag
-                }),
-                ..row
-            })
-            .collect(),
+        rows: layout.rows,
     }
 }
 

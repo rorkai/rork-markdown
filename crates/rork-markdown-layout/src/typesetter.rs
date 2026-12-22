@@ -8268,6 +8268,7 @@ fn tag_beside(row: &FormulaRow, line_width: f64) -> Option<&FormulaTag> {
 /// width. When a row of an `align` would end within its tag's width of a tag beside it, all rows
 /// move left so far that this row is in the middle between the left edge and its tag. An open
 /// formula starts at the start edge, which in a right-to-left line lies before the tags beside it.
+/// An empty tag, such as one that streaming has just opened, takes no room and moves nothing.
 /// A formula wider than the line starts at its left edge. On a line of infinite width, the formula
 /// starts at the left edge and the widest tag follows at twice the separation, so a line as wide
 /// as their extent holds both.
@@ -8300,8 +8301,12 @@ fn place_rows(
         (room / 2.0).max(0.0)
     };
     let together = rows.iter().any(|row| !row.centers);
-    let last_left = |row: &FormulaRow, tag: &FormulaTag| {
-        line_width - tag_advance(tag) - f64::from(tag.separation) - f64::from(row.right)
+    let before_tag = |row: &FormulaRow| {
+        tag_beside(row, line_width)
+            .filter(|tag| tag_advance(tag) > 0.0)
+            .map(|tag| {
+                line_width - tag_advance(tag) - f64::from(tag.separation) - f64::from(row.right)
+            })
     };
     let formula = if !fits_width(width, line_width) {
         0.0
@@ -8318,9 +8323,7 @@ fn place_rows(
     } else if closed {
         rows.iter().map(centered).fold(f64::INFINITY, f64::min)
     } else if direction == WritingDirection::RightToLeft && !follows {
-        rows.iter()
-            .filter_map(|row| tag_beside(row, line_width).map(|tag| last_left(row, tag)))
-            .fold(room, f64::min)
+        rows.iter().filter_map(before_tag).fold(room, f64::min)
     } else {
         0.0
     }
@@ -8336,7 +8339,7 @@ fn place_rows(
         } else if closed {
             centered(row) - formula - f64::from(row.left)
         } else {
-            tag_beside(row, line_width).map_or(0.0, |tag| (last_left(row, tag) - formula).min(0.0))
+            before_tag(row).map_or(0.0, |left| (left - formula).min(0.0))
         };
         parts.push(PlacedPart {
             glyphs: row.glyphs.clone(),
