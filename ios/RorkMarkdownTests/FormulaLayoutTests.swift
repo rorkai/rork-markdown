@@ -64,7 +64,8 @@ func deepFormulaShowsItsSource() async throws {
     document.update(text: deep, isComplete: false)
     await document.layout.laidOut()
     let open = try #require(units(of: document).first?.layout as? CoreBlockLayout)
-    #expect(!isTypeset(open))
+    let codeFont = TextSize.standard.style.code.font
+    #expect(open.glyphRuns(lines: open.lines.indices).allSatisfy { $0.font == codeFont })
     #expect(open.openFormulasShownAsSource == [0])
 
     document.update(text: "$$x$$", isComplete: true)
@@ -181,4 +182,21 @@ func formulaColorIsThatOfItsTextOrTheStyle() async throws {
         await colors(style: style)
             == [.systemIndigo, .systemTeal, .systemIndigo, .systemTeal, .systemIndigo]
     )
+}
+
+@MainActor
+@Test("The font of code gives a formula no height")
+func codeFontGivesFormulasNoHeight() async throws {
+    let text = "A $x$ b\n\n$$x$$"
+    var heights: [[CGFloat]] = []
+    for size: CGFloat in [10, 80] {
+        var style = TextSize.standard.style
+        style.code.font = .monospacedSystemFont(ofSize: size, weight: .regular)
+        style.codeSpan.font = style.code.font
+        let document = mathDocument(style: style)
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        heights.append(units(of: document).map(\.layout.height))
+    }
+    #expect(heights[0] == heights[1])
 }

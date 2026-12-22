@@ -490,65 +490,27 @@ package final class CoreBlockLayout: UnitLayout {
             let paragraphStyle =
                 string.attribute(.paragraphStyle, at: start, effectiveRange: nil)
                 as? NSParagraphStyle ?? NSParagraphStyle.default
-            var paragraphText = characters.substring(with: range)
             let paragraphFormulas = formulas.prefix { $0.range.location < NSMaxRange(range) }
             formulas = formulas.dropFirst(paragraphFormulas.count)
-            for formula in paragraphFormulas {
-                paragraphText = Self.endingLinesWithLineFeeds(
-                    paragraphText,
-                    in: NSRange(
-                        location: formula.range.location - start,
-                        length: formula.range.length
-                    )
-                )
-            }
+            let paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
             if paragraphText.utf16.count(where: { $0 == 0x09 }) > Self.maximumTabsOnLine {
                 return false
-            }
-            var fontRuns: [(font: UIFont, end: Int)] = []
-            string.enumerateAttribute(.font, in: range) { font, runRange, _ in
-                fontRuns.append(
-                    (
-                        font as? UIFont ?? style.body.font,
-                        runRange.location + runRange.length - start
-                    )
-                )
-            }
-            var runs: [CoreFontState.StyleRun] = []
-            var utf8Offset = 0
-            var utf16Offset = 0
-            var scalars = paragraphText.unicodeScalars.makeIterator()
-            for run in fontRuns {
-                let runStart = utf8Offset
-                while utf16Offset < run.end, let scalar = scalars.next() {
-                    utf16Offset += scalar.utf16.count
-                    utf8Offset += scalar.utf8.count
-                }
-                runs.append(
-                    CoreFontState.StyleRun(
-                        range: runStart..<utf8Offset,
-                        fontInstance: try fonts.instance(of: run.font),
-                        textStyle: 0
-                    )
-                )
             }
             var coreStyle = Self.coreStyle(
                 of: paragraphStyle,
                 width: !wrapsLines
                     ? BlockLayout.maximumUnwrappedWidth : width > 0 ? width : .infinity
             )
-            let coreFormulas = try coreFormulas(
-                paragraphFormulas,
-                in: paragraphText,
-                startingAt: start,
-                sourceFormulas: sourceFormulas
-            )
-            var displayList = try fonts.displayList(
-                for: paragraphText,
-                runs: runs,
+            var shownAsSource = sourceFormulas
+            let (runs, coreFormulas, firstLayout) = try layOut(
+                range,
+                of: string,
+                text: paragraphText,
                 style: coreStyle,
-                formulas: coreFormulas
+                formulas: paragraphFormulas,
+                shownAsSource: &shownAsSource
             )
+            var displayList = firstLayout
             if Self.writingDirection(of: displayList) == .rightToLeft,
                 paragraphStyle.baseWritingDirection == .natural,
                 paragraphStyle.firstLineHeadIndent != 0 || paragraphStyle.headIndent != 0
@@ -565,11 +527,8 @@ package final class CoreBlockLayout: UnitLayout {
                     formulas: coreFormulas
                 )
             }
-            if coreFormulas != nil {
-                let shownAsSource = try displayList.formulasShownAsSource()
-                openFormulasShownAsSource += paragraphFormulas.filter { !$0.isClosed }
-                    .map(\.identity).filter(shownAsSource.contains)
-            }
+            openFormulasShownAsSource += paragraphFormulas.filter { !$0.isClosed }
+                .map(\.identity).filter(shownAsSource.contains)
             let isFirst = paragraphs.isEmpty
             let isEmpty =
                 !isFirst && range.length == 1 && Self.endsLine(characters.character(at: start))
@@ -651,8 +610,118 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns a paragraph's text with a line feed for each U+2028 of a formula, because TeX reads
     /// a line feed as the end of a line.
-    private static func endingLinesWithLineFeeds(_ text: String, in range: NSRange) -> String {
-        (text as NSString).replacingOccurrences(of: "\u{2028}", with: "\n", range: range)
+    private static func text(
+        of paragraph: NSRange,
+        in characters: NSString,
+        formulas: ArraySlice<FormulaSpan>
+    ) -> String {
+        let text = characters.substring(with: paragraph)
+        guard !formulas.isEmpty, text.utf16.contains(0x2028) else {
+            return text
+        }
+        let replaced = NSMutableString(string: text)
+        for formula in formulas {
+            replaced.replaceOccurrences(
+                of: "\u{2028}",
+                with: "\n",
+                range: NSRange(
+                    location: formula.range.location - paragraph.location,
+                    length: formula.range.length
+                )
+            )
+        }
+        return replaced as String
+    }
+
+    /// Lays out a paragraph, and again with the font of source text for the formulas that the core
+    /// could not typeset.
+    ///
+    /// The font of a formula's text gives its line a height, so a typeset formula has the font of
+    /// the text around it.
+    ///
+    /// - Parameters:
+    ///   - paragraph: The UTF-16 range of the paragraph in `string`.
+    ///   - string: The block's text, which changes only in the fonts of formulas.
+    ///   - text: The text of the paragraph as the core takes it.
+    ///   - coreStyle: The style of the paragraph.
+    ///   - formulas: The formulas of the paragraph.
+    ///   - shownAsSource: The formulas that show their source, which takes in those of the
+    ///     paragraph that the core could not typeset.
+    /// - Returns: The runs and the formulas of the paragraph, and the display list of them.
+    /// - Throws: ``CoreFontState/Failure`` if the core refuses the text or a font.
+    private func layOut(
+        _ paragraph: NSRange,
+        of string: NSMutableAttributedString,
+        text: String,
+        style coreStyle: CoreFontState.ParagraphStyle,
+        formulas: ArraySlice<FormulaSpan>,
+        shownAsSource: inout Set<UInt32>
+    ) throws(CoreFontState.Failure) -> (
+        [CoreFontState.StyleRun], CoreFontState.Formulas?, CoreDisplayList
+    ) {
+        while true {
+            let coreFormulas = try coreFormulas(
+                formulas,
+                in: text,
+                startingAt: paragraph.location,
+                sourceFormulas: shownAsSource
+            )
+            for formula in formulas
+            where coreFormulas == nil || shownAsSource.contains(formula.identity) {
+                string.addAttribute(.font, value: formula.sourceFont, range: formula.range)
+            }
+            let runs = try styleRuns(of: paragraph, in: string, text: text)
+            let displayList = try fonts.displayList(
+                for: text,
+                runs: runs,
+                style: coreStyle,
+                formulas: coreFormulas
+            )
+            let failed =
+                coreFormulas == nil
+                ? []
+                : try displayList.formulasShownAsSource().filter { !shownAsSource.contains($0) }
+            guard !failed.isEmpty else {
+                return (runs, coreFormulas, displayList)
+            }
+            shownAsSource.formUnion(failed)
+        }
+    }
+
+    /// Returns the runs of a paragraph that each have one font.
+    private func styleRuns(
+        of paragraph: NSRange,
+        in string: NSAttributedString,
+        text: String
+    ) throws(CoreFontState.Failure) -> [CoreFontState.StyleRun] {
+        var fontRuns: [(font: UIFont, end: Int)] = []
+        string.enumerateAttribute(.font, in: paragraph) { font, runRange, _ in
+            fontRuns.append(
+                (
+                    font as? UIFont ?? style.body.font,
+                    runRange.location + runRange.length - paragraph.location
+                )
+            )
+        }
+        var runs: [CoreFontState.StyleRun] = []
+        var utf8Offset = 0
+        var utf16Offset = 0
+        var scalars = text.unicodeScalars.makeIterator()
+        for run in fontRuns {
+            let runStart = utf8Offset
+            while utf16Offset < run.end, let scalar = scalars.next() {
+                utf16Offset += scalar.utf16.count
+                utf8Offset += scalar.utf8.count
+            }
+            runs.append(
+                CoreFontState.StyleRun(
+                    range: runStart..<utf8Offset,
+                    fontInstance: try fonts.instance(of: run.font),
+                    textStyle: 0
+                )
+            )
+        }
+        return runs
     }
 
     /// Returns the formulas of a paragraph as the core takes them.

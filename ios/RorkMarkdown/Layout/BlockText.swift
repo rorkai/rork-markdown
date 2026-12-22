@@ -64,6 +64,9 @@ struct FormulaSpan {
     /// The font of the text around the formula, which gives the formula its size and sets the
     /// words of its `\text`.
     var font: UIFont
+
+    /// The font of the formula's source, which shows when the core cannot typeset it.
+    var sourceFont: UIFont
 }
 
 /// The text of one block as TextKit lays it out, with what the layout draws around the text.
@@ -483,6 +486,9 @@ package struct BlockText {
         case .code, .math:
             var code = context
             code.text = style.code
+            if records[index].kind == .math {
+                code.text.color = mathBlockColor(in: context)
+            }
             code.isLeftToRight = true
             appendLines(at: index, context: code)
         case .html:
@@ -636,13 +642,19 @@ package struct BlockText {
             && (index > 0 || rootChildren == nil)
     }
 
+    /// Returns the color of a display formula, which is that of the text around it unless the style
+    /// gives it one.
+    private func mathBlockColor(in context: Context) -> UIColor {
+        style.mathBlock.color ?? context.text.color
+    }
+
     /// Appends a display formula as a paragraph of its own.
     private mutating func appendDisplayFormula(at index: Int, context: Context) {
         let record = records[index]
         var formula = context
         formula.text = TextStyle(
             font: style.mathBlock.font ?? context.text.font,
-            color: style.mathBlock.color ?? context.text.color,
+            color: mathBlockColor(in: context),
             lineHeight: .natural
         )
         formula.isLeftToRight = true
@@ -654,7 +666,7 @@ package struct BlockText {
             text.append(
                 source,
                 attributes: [
-                    .font: text.style.code.font, .foregroundColor: formula.text.color,
+                    .font: formula.text.font, .foregroundColor: formula.text.color,
                 ]
             )
             let range = NSRange(location: start, length: text.string.length - start)
@@ -665,9 +677,10 @@ package struct BlockText {
                 FormulaSpan(
                     range: range,
                     identity: record.start,
-                    isClosed: record.flags & 1 == 0,
+                    isClosed: !record.isOpenFormula,
                     isDisplay: true,
-                    font: formula.text.font
+                    font: formula.text.font,
+                    sourceFont: text.style.code.font
                 )
             )
         }
@@ -915,42 +928,48 @@ package struct BlockText {
                 appendInlines(of: child, inline: nested, style: text)
             case .image, .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
-            case .inlineMath where fonts != nil:
-                appendInlineFormula(at: child, inline: inline, style: text)
             case .inlineMath:
-                nested.isCode = true
-                appendSource(of: record, attributes: runAttributes(nested, text))
+                appendInlineFormula(at: child, inline: inline, style: text)
             default:
                 appendSource(of: record, attributes: runAttributes(inline, text))
             }
         }
     }
 
-    /// Appends an inline formula, or nothing for a single `$` that may still turn out to be a
-    /// price.
+    /// Appends an inline formula, or its source when TextKit 2 lays out the text.
+    ///
+    /// The text from a single `$` that waits stays hidden.
     private mutating func appendInlineFormula(
         at index: Int,
         inline: Inline,
         style text: TextStyle
     ) {
         let record = records[index]
-        guard record.flags & 2 == 0 else {
+        var attributes = runAttributes(inline, text)
+        guard !record.isWaitingFormula else {
             return
         }
-        var attributes = runAttributes(inline, text)
-        attributes[.font] = style.codeSpan.font ?? text.font
-        if let color = style.inlineMath.color {
+        let color = style.inlineMath.color ?? attributes[.foregroundColor]
+        guard fonts != nil else {
+            var source = inline
+            source.isCode = true
+            attributes = runAttributes(source, text)
             attributes[.foregroundColor] = color
+            appendSource(of: record, attributes: attributes)
+            return
         }
+        attributes[.font] = text.font
+        attributes[.foregroundColor] = color
         let start = string.length
         append(segmentText(of: index), attributes: attributes)
         formulas.append(
             FormulaSpan(
                 range: NSRange(location: start, length: string.length - start),
                 identity: record.start,
-                isClosed: record.flags & 1 == 0,
+                isClosed: !record.isOpenFormula,
                 isDisplay: false,
-                font: text.font
+                font: text.font,
+                sourceFont: style.codeSpan.font ?? text.font
             )
         )
     }

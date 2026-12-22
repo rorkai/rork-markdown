@@ -31,6 +31,19 @@ package struct PatchHeader: Equatable, Sendable {
     }
 }
 
+extension PatchRecord {
+    /// Whether the closing delimiter of a formula has not arrived.
+    var isOpenFormula: Bool {
+        flags & 1 != 0
+    }
+
+    /// Whether the record is the text from a single `$` on that may still turn out to be a formula
+    /// or a price.
+    var isWaitingFormula: Bool {
+        kind == .inlineMath && flags & 2 != 0
+    }
+}
+
 /// One record of a block, as a patch writes it.
 ///
 /// A range counts UTF-16 code units of the reply's source, from `start` up to but not including
