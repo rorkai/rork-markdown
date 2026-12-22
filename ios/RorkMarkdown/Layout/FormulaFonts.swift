@@ -21,13 +21,35 @@ package final class FormulaFonts: Sendable {
         package var monospaced: UIFont
     }
 
-    /// The PostScript name of the system's math font.
-    private static let mathFontName = "STIXTwoMath-Regular"
+    /// The system's math font, or `nil` when the system has none.
+    ///
+    /// The first use creates it, and a use on another thread meanwhile waits until it is there.
+    private static let systemMathFont = UIFont(name: "STIXTwoMath-Regular", size: 17)
 
     private let picked = Mutex<[UIFont: Faces?]>([:])
+    private let isPrepared = Atomic(false)
 
     /// Creates an empty set of fonts.
     package init() {}
+
+    /// Starts to pick the fonts of formulas beside text in a font off the main thread, unless an
+    /// earlier call did.
+    ///
+    /// Creating the math font took 0.6 ms on an iPhone 17 Pro, and 4.6 ms in the first launch after
+    /// the app was installed (2026-12-20). A formula that a view lays out on the main thread before
+    /// the font is there waits for the rest of that time.
+    ///
+    /// - Parameters:
+    ///   - font: The font of the text around the formulas.
+    ///   - faces: The faces of the style that the text is in.
+    package func prepare(beside font: UIFont, of faces: FontFaces) {
+        guard !isPrepared.exchange(true, ordering: .relaxed) else {
+            return
+        }
+        Task.detached(priority: .userInitiated) {
+            _ = self.faces(beside: font, of: faces)
+        }
+    }
 
     /// Picks the fonts of formulas beside text in a font.
     ///
@@ -57,10 +79,10 @@ package final class FormulaFonts: Sendable {
     }
 
     private static func mathFont(beside font: UIFont) -> UIFont? {
-        guard let math = UIFont(name: mathFontName, size: font.pointSize), math.xHeight > 0,
+        guard let math = systemMathFont?.withSize(font.pointSize), math.xHeight > 0,
             font.xHeight > 0
         else {
-            return UIFont(name: mathFontName, size: font.pointSize)
+            return systemMathFont?.withSize(font.pointSize)
         }
         return math.withSize(font.pointSize * font.xHeight / math.xHeight)
     }

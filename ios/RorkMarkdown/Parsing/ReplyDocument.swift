@@ -107,6 +107,9 @@ package final class ReplyDocument {
             pause: pause,
             nextFrame: nextFrame
         )
+        if !mathDelimiters.isEmpty {
+            style.formulaFonts.prepare(beside: style.body.font, of: style.faces)
+        }
         parser = try? CoreParser(mathDelimiters: mathDelimiters)
         if parser == nil {
             consumer.receiveNoSnapshot()
