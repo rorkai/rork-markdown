@@ -92,6 +92,10 @@ const ARRAY_RULE: f64 = 0.04;
 /// of STIX Two Math, which WebKit build 2405 rounded past that sign on 2026-12-17.
 const SIGN_BOUNDARY: &str = r"$$\sqrt{(\gamma)}$$";
 
+/// A label that makes its arrow longer than one equals sign by a whole number of the longest steps
+/// between two of them, which rounding at some point size could count as one step more.
+const EQUALS_BOUNDARY: &str = r"$\scriptscriptstyle\xlongequal{\kern5em}$";
+
 /// How far in ems a measurement may stray from WebKit's, or from a known difference.
 const TOLERANCE: f64 = 0.002;
 
@@ -1291,7 +1295,7 @@ fn glyphs_do_not_depend_on_the_point_size() -> Result<(), String> {
     let lines = list
         .lines()
         .filter(|line| !line.is_empty())
-        .chain([SIGN_BOUNDARY]);
+        .chain([SIGN_BOUNDARY, EQUALS_BOUNDARY]);
     for line in lines {
         let (mode, tex) = split(line)?;
         let formula = Formula::parse(tex, mode).map_err(|error| format!("{line}: {error}"))?;

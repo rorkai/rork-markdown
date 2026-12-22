@@ -6,7 +6,7 @@ use std::ops::Range;
 use read_fonts::tables::math::{MathConstant, StretchAxis};
 use rork_markdown_math::{Accent, Atom, MathList};
 
-use super::stretch::Fit;
+use super::stretch::{Fit, ROUNDING};
 use super::{MathStyle, Typesetter};
 use crate::math::Error;
 use crate::math::boxes::MathBox;
@@ -165,9 +165,11 @@ impl Typesetter<'_> {
         style: MathStyle,
     ) -> Result<MathBox, Error> {
         let rest = width - part.width;
-        let longest_step = part.width - self.mu(4, style);
+        let points = self.points(style.size());
+        let longest_step = self.font.units(part.width - self.mu(4, style), points);
+        let target = self.font.units(rest, points) - ROUNDING;
         let mut copies = 0_u32;
-        while f64::from(copies) * longest_step < rest {
+        while f64::from(copies) * longest_step < target {
             self.produce(part.glyphs.len().max(1))?;
             copies += 1;
         }
