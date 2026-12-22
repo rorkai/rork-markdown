@@ -48,7 +48,8 @@ use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte, mailbo
 use delimiters::{Delimiters, Match};
 use early::Early;
 use formula::{Formula, Shown};
-use link::{Opening, Preview, TEXT_LIMIT};
+pub use link::TEXT_LIMIT;
+use link::{Opening, Preview};
 use tag::{Found, Tag};
 use tail::Tail;
 

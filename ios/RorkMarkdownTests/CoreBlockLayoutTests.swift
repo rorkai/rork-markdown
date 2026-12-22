@@ -92,7 +92,8 @@ enum KnownDifference: String, CaseIterable, Sendable {
     /// Scripts whose samples hold combining marks or characters that a font picked by fallback
     /// draws.
     private static let scriptsWithInkRule: Set<Substring> = [
-        "tibetan", "persian", "arabic", "chinese", "mixed-direction", "emoji",
+        "tibetan", "persian", "arabic", "chinese", "mixed-direction", "emoji", "thai", "burmese",
+        "words",
     ]
 
     /// Finds the cause of the differences in a block of a sample, or returns `nil` when no known
@@ -248,30 +249,30 @@ private var widthStep: Int {
 /// A block that differs by ``KnownDifference/quotationMarks`` counts as a match, because the
 /// preferred languages decide whether it differs. Runs on the iOS 26.5 and 27.2 simulators, with
 /// English, Spanish and French as the first language, gave at least these counts on 2026-12-22,
-/// each out of 518 compared blocks, with 56 more that ``CoreBlockLayout`` left to TextKit. Text
-/// layout differs between iOS releases, so each version keeps its own floors.
+/// each out of 602 compared blocks. Text layout differs between iOS releases, so each version keeps
+/// its own floors.
 private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
     "26.5": [
-        "system smallest": (518, 449),
-        "system standard": (518, 436),
-        "system largest": (456, 345),
-        "helvetica smallest": (518, 417),
-        "helvetica standard": (518, 403),
-        "helvetica largest": (518, 390),
-        "times smallest": (518, 442),
-        "times standard": (518, 436),
-        "times largest": (517, 422),
+        "system smallest": (602, 498),
+        "system standard": (602, 485),
+        "system largest": (536, 394),
+        "helvetica smallest": (602, 466),
+        "helvetica standard": (602, 452),
+        "helvetica largest": (602, 437),
+        "times smallest": (602, 491),
+        "times standard": (602, 485),
+        "times largest": (601, 471),
     ],
     "27.2": [
-        "system smallest": (518, 449),
-        "system standard": (518, 436),
-        "system largest": (456, 345),
-        "helvetica smallest": (518, 417),
-        "helvetica standard": (518, 403),
-        "helvetica largest": (518, 390),
-        "times smallest": (518, 442),
-        "times standard": (518, 436),
-        "times largest": (517, 422),
+        "system smallest": (602, 498),
+        "system standard": (602, 485),
+        "system largest": (536, 394),
+        "helvetica smallest": (602, 466),
+        "helvetica standard": (602, 452),
+        "helvetica largest": (602, 437),
+        "times smallest": (602, 491),
+        "times standard": (602, 485),
+        "times largest": (601, 471),
     ],
 ]
 
