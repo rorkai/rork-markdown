@@ -16,6 +16,7 @@ struct MarkdownStyleInputs: Equatable {
     var textAttributes: [MarkdownInlineElement: AttributeContainer]
     var headingStyle: MarkdownHeadingStyleBox?
     var codeBlockStyle: MarkdownCodeBlockStyleBox?
+    var mathBlockStyle: MarkdownMathBlockStyleBox?
     var layoutDirection: LayoutDirection
 
     init(_ environment: EnvironmentValues) {
@@ -28,6 +29,7 @@ struct MarkdownStyleInputs: Equatable {
         textAttributes = environment.markdownTextAttributes
         headingStyle = environment.markdownHeadingStyle
         codeBlockStyle = environment.markdownCodeBlockStyle
+        mathBlockStyle = environment.markdownMathBlockStyle
         layoutDirection = environment.layoutDirection
     }
 
@@ -37,6 +39,7 @@ struct MarkdownStyleInputs: Equatable {
             && lhs.legibilityWeight == rhs.legibilityWeight
             && lhs.blockSpacing == rhs.blockSpacing && lhs.textAttributes == rhs.textAttributes
             && lhs.headingStyle === rhs.headingStyle && lhs.codeBlockStyle === rhs.codeBlockStyle
+            && lhs.mathBlockStyle === rhs.mathBlockStyle
             && lhs.layoutDirection == rhs.layoutDirection
     }
 }
@@ -60,6 +63,7 @@ struct MarkdownStyleInputs: Equatable {
     var textAttributes: [MarkdownInlineElement: AttributeContainer]
     var headings: [MarkdownBlock]
     var codeBlock: MarkdownBlock
+    var mathBlock: MarkdownBlock
     var layoutDirection: LayoutDirection
 
     /// The default look of headings at levels 1 to 6.
@@ -96,6 +100,12 @@ struct MarkdownStyleInputs: Equatable {
             .background(Color(uiColor: card.color), in: .rect(cornerRadius: card.cornerRadius))
             .border(Color(uiColor: card.borderColor), width: card.borderWidth)
     }
+
+    /// The default look of display formulas, which is the look that ``LayoutStyle/standard(for:)``
+    /// gives them.
+    static let defaultMathBlock = MarkdownBlock()
+        .padding(.top, LayoutStyle.mathBlockInsets.top)
+        .padding(.bottom, LayoutStyle.mathBlockInsets.bottom)
 
     /// Creates the theme that a ``Markdown`` view uses in an environment.
     ///
@@ -135,6 +145,10 @@ struct MarkdownStyleInputs: Equatable {
             inputs.codeBlockStyle?.makeBody(
                 configuration: MarkdownCodeBlockStyleConfiguration(content: code)
             ) ?? code
+        mathBlock =
+            inputs.mathBlockStyle?.makeBody(
+                configuration: MarkdownMathBlockStyleConfiguration(content: Self.defaultMathBlock)
+            ) ?? Self.defaultMathBlock
     }
 
     /// Returns the layout style of the theme.
@@ -168,6 +182,7 @@ struct MarkdownStyleInputs: Equatable {
         style.headings = headings.map(textStyle)
         style.headingPadding = headings.map { $0.padding(in: layoutDirection) }
         style.headingBackgrounds = headings.map(\.background)
+        style.headingSpacing = headings.map { $0.spacingBelow.map { max(0, $0) } }
         style.code = textStyle(codeBlock)
         var codeBlockPadding = codeBlock.padding(in: layoutDirection)
         if codeBlock.headerVisibility != .hidden, var header = style.codeHeader {
@@ -179,8 +194,17 @@ struct MarkdownStyleInputs: Equatable {
         }
         style.codeBlockPadding = codeBlockPadding
         style.codeBlockBackground = codeBlock.background
+        style.codeBlockSpacing = codeBlock.spacingBelow.map { max(0, $0) }
+        style.mathBlock = InlineStyle(
+            font: mathBlock.font.map(uiFont),
+            color: mathBlock.foregroundColor.map { UIColor($0) }
+        )
+        style.mathBlockPadding = mathBlock.padding(in: layoutDirection)
+        style.mathBlockBackground = mathBlock.background
+        style.mathBlockSpacing = mathBlock.spacingBelow.map { max(0, $0) }
         style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
         style.link = inlineStyle(.link, over: style.link)
+        style.inlineMath = inlineStyle(.math, over: style.inlineMath)
         if let blockSpacing {
             style.blockSpacing = max(0, blockSpacing)
         }
