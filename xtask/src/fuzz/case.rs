@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_oracle::Consumer;
 
+use crate::spec;
 use crate::stream::{apply, consumer_model, deliver, model};
 
 /// The most runs that shrinking one failing case may take.
@@ -247,6 +248,10 @@ impl Run {
 
     /// Compares the parser and the consumer with a parser that read the reply so far in one push,
     /// or in one push and a finish once the reply has ended.
+    ///
+    /// Then ends the reply right here, on copies of both parsers, whose models must be equal too.
+    /// When the parser reads no math and the reply holds little besides emphasis, comrak must find
+    /// the same content in it, as [`compares_with_comrak`] says.
     fn compare(&self) -> Result<(), String> {
         let mut reference = Parser::with_math(self.math);
         let _ = reference.push(&self.reply);
@@ -282,8 +287,35 @@ impl Run {
             &consumer_model(&self.consumer),
             name,
             &expected,
-        )
+        )?;
+        let mut ended = self.parser.clone();
+        let _ = ended.finish();
+        let _ = reference.finish();
+        same(
+            "the parser that ends here",
+            &model(ended.document()),
+            "a one-shot parse",
+            &model(reference.document()),
+        )?;
+        let text = ended.text();
+        if self.math.is_empty() && compares_with_comrak(text) {
+            spec::matches_comrak(ended.document(), text)?;
+        }
+        Ok(())
     }
+}
+
+/// Returns whether the check compares the content of a reply with what comrak finds.
+///
+/// A reply of words, spaces, common punctuation and the marks of emphasis, strikethrough and code
+/// holds no construct on which the two differ for a known reason, such as an email address.
+/// comrak 1.4.0 misses some code spans after a run of two or more backticks (2026-12-22), so a
+/// reply with such a run is left out.
+fn compares_with_comrak(text: &str) -> bool {
+    let known = |character: char| {
+        character.is_alphanumeric() || "*_~` \n.,!?\"'，。「」".contains(character)
+    };
+    text.chars().all(known) && !text.contains("``")
 }
 
 /// Returns an error that shows both models unless they are the same.

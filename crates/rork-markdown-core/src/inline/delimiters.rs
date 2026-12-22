@@ -105,6 +105,8 @@ pub struct Match {
     pub content_start: usize,
     pub content_end: usize,
     pub end: usize,
+    /// How many levels deep the match nests, with its own.
+    pub height: u8,
 }
 
 /// The runs and brackets that wait for a match, in the order they start.
@@ -186,8 +188,16 @@ impl Delimiters {
         self.tail = self.tail.max(height);
     }
 
-    /// Adds a run of `byte` that covers `start..end`, which holds at most two bytes for `~`.
-    pub fn push_run(&mut self, start: usize, end: usize, byte: u8, open: bool, close: bool) {
+    /// Adds a run of `byte` that covers `start..end`, which holds at most two bytes for `~`, and
+    /// returns its index.
+    pub fn push_run(
+        &mut self,
+        start: usize,
+        end: usize,
+        byte: u8,
+        open: bool,
+        close: bool,
+    ) -> usize {
         self.push(Entry {
             start,
             end,
@@ -203,7 +213,22 @@ impl Delimiters {
             next: NONE,
             live: true,
             inner: 0,
-        });
+        })
+    }
+
+    /// Returns how many delimiters of the run at `index` still wait for a match.
+    pub fn remaining(&self, index: usize) -> usize {
+        let entry = index
+            .checked_sub(self.base)
+            .and_then(|index| self.entries.get(index));
+        match entry {
+            Some(Entry {
+                live: true,
+                mark: Mark::Run(run),
+                ..
+            }) => run.remaining(),
+            _ => 0,
+        }
     }
 
     /// Adds a bracket that covers `start..end`, which is `[` or `![`.
@@ -498,6 +523,7 @@ impl Delimiters {
                     content_start,
                     content_end,
                     end: content_end + used,
+                    height,
                 });
                 self.get_mut(closer).inner = height;
             } else {

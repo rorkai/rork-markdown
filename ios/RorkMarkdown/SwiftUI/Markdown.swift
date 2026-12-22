@@ -28,6 +28,11 @@ import UIKit
 /// syntax of CommonMark, such as emphasis, links and code spans. The view does not load images
 /// yet, so an image shows its alternative text.
 ///
+/// While the text is not complete, bold, italic and struck-through text and code show in their
+/// style from the first character on, and the mark before them, such as `**`, stays hidden before
+/// the mark that closes them arrives. If the paragraph ends without a closing mark, the opening
+/// one shows as text, as it does in the complete text, and the text after it moves.
+///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
 /// glyphs of one line never reach into the next.

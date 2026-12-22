@@ -4,7 +4,7 @@
 //! model until more text can no longer change its kind, and a part of a block that later text
 //! decides waits for that text.
 
-use rork_markdown_core::{MathDelimiters, Parser};
+use rork_markdown_core::{MathDelimiters, Parser, RecordKind};
 use rork_markdown_oracle::{Consumer, Outcome};
 
 /// Streams chunks through a parser into the reference consumer and returns the consumer's blocks
@@ -56,6 +56,44 @@ fn parsed(text: &str, finish: bool) -> String {
         blocks = deliver(&mut consumer, &parser, &mut length, Some(&patch));
     }
     blocks
+}
+
+/// Returns a parser that read `text` in one push.
+fn streamed(text: &str) -> Parser {
+    let mut parser = Parser::new();
+    let _ = parser.push(text.as_bytes());
+    parser
+}
+
+/// Returns a parser that read all of a reply that is `text`.
+fn finished(text: &str) -> Parser {
+    let mut parser = streamed(text);
+    let _ = parser.finish();
+    parser
+}
+
+/// Returns each UTF-16 unit of the reply that shows, with the kinds of the records that hold it.
+fn styled(parser: &Parser) -> Vec<(u16, Vec<RecordKind>)> {
+    let source: Vec<u16> = parser.text().encode_utf16().collect();
+    let mut shown = Vec::new();
+    for block in &parser.document().blocks {
+        let mut kinds = Vec::new();
+        for record in &block.records {
+            kinds.truncate(usize::from(record.depth));
+            if record.kind.is_segment() {
+                let units = source[record.start as usize..record.end as usize].iter();
+                shown.extend(units.map(|&unit| (unit, kinds.clone())));
+            }
+            kinds.push(record.kind);
+        }
+    }
+    shown
+}
+
+/// Returns the text of the reply that shows.
+fn visible(parser: &Parser) -> String {
+    let units: Vec<u16> = styled(parser).into_iter().map(|(unit, _)| unit).collect();
+    String::from_utf16_lossy(&units)
 }
 
 #[test]
@@ -136,14 +174,7 @@ fn what_only_the_next_line_decides_waits_for_that_line() {
 }
 
 #[test]
-fn an_inline_construct_shows_as_text_until_its_last_byte_arrives() {
-    assert_eq!(
-        shown(&["a `b", "` c"]),
-        [
-            "block 1\n  paragraph 0..4\n    text 0..4 \"a `b\"\n",
-            "block 1\n  paragraph 0..7\n    text 0..2 \"a \"\n    code-span 2..5\n      text 3..4 \"b\"\n    text 5..7 \" c\"\n",
-        ]
-    );
+fn a_construct_without_a_style_shows_as_text_until_its_last_byte_arrives() {
     assert_eq!(
         shown(&["x <a href=", "'x'>b"]),
         [
@@ -151,38 +182,120 @@ fn an_inline_construct_shows_as_text_until_its_last_byte_arrives() {
             "block 1\n  paragraph 0..15\n    text 0..2 \"x \"\n    inline-html 2..14\n      text 2..14 \"<a href='x'>\"\n    text 14..15 \"b\"\n",
         ]
     );
+}
+
+#[test]
+fn a_style_shows_from_its_first_character_and_nothing_that_shows_changes_later() {
+    for text in [
+        "a **bold** b",
+        "*it* is",
+        "~~old~~ new",
+        "call `f(x)` now",
+        "***both*** and",
+        "***a** b* c",
+        "a *b **c*** d",
+        "**use `f(x)` and *this* here** now",
+        "**two\nlines** and `two\nlines` end",
+        "这是**重点**内容,「**重点**」",
+        "**نص عريض** عادي",
+        "**عريض و *مائل* هنا** عادي",
+        "- **item** text",
+        "# A **bold** title",
+        "| a | b |\n| - | - |\n| **x** | `y\\|z` |",
+        "\\*a\\* b\\\nc",
+        "**a** (*b*) \"`c`\" —**d**",
+    ] {
+        let expected = styled(&finished(text));
+        let mut parser = Parser::new();
+        for (start, character) in text.char_indices() {
+            let end = start + character.len_utf8();
+            let _ = parser.push(&text.as_bytes()[start..end]);
+            let now = styled(&parser);
+            assert!(
+                expected.starts_with(&now),
+                "{:?} shows {now:?}, and all of it shows {expected:?}",
+                &text[..end]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_link_in_bold_text_keeps_the_style_around_it() {
     assert_eq!(
-        shown(&["a\\", "\nb"]),
+        shown(&["**see [do", "cs](u) now", "** end"]),
         [
-            "block 1\n  paragraph 0..2\n    text 0..2 \"a\\\\\"\n",
-            "block 1\n  paragraph 0..4\n    text 0..1 \"a\"\n    replaced 2..3 \"\\n\"\n    text 3..4 \"b\"\n",
+            "block 1\n  paragraph 0..9\n    strong 0..9\n      text 2..9 \"see [do\"\n",
+            "block 1\n  paragraph 0..19\n    strong 0..19\n      text 2..6 \"see \"\n      link 6..15 destination=\"u\" title=\"\"\n        text 7..11 \"docs\"\n      text 15..19 \" now\"\n",
+            "block 1\n  paragraph 0..25\n    strong 0..21\n      text 2..6 \"see \"\n      link 6..15 destination=\"u\" title=\"\"\n        text 7..11 \"docs\"\n      text 15..19 \" now\"\n    text 21..25 \" end\"\n",
         ]
     );
 }
 
 #[test]
-fn emphasis_shows_once_the_byte_after_it_arrives_and_no_bracket_before_it_waits() {
+fn a_style_that_opens_once_a_dollar_sign_is_text_holds_the_link_after_it() {
+    let mut parser = Parser::with_math(MathDelimiters::DOLLAR);
+    let patch = parser.push(b"It costs $5 at **[Acme](x)\n");
     assert_eq!(
-        shown(&["a *b*", " c"]),
+        deliver(&mut Consumer::new(), &parser, &mut 0, patch.as_deref()),
+        "block 1\n  paragraph 0..26\n    text 0..15 \"It costs $5 at \"\n    strong 15..26\n      link 17..26 destination=\"x\" title=\"\"\n        text 18..22 \"Acme\"\n"
+    );
+}
+
+#[test]
+fn a_run_that_never_closes_shows_once_its_paragraph_ends() {
+    let after = "block 2\n  paragraph 9..10\n    text 9..10 \"d\"\n";
+    assert_eq!(
+        shown(&["a **b", " c\n", "\nd"]),
         [
-            "block 1\n  paragraph 0..5\n    text 0..5 \"a *b*\"\n",
-            "block 1\n  paragraph 0..7\n    text 0..2 \"a \"\n    emphasis 2..5\n      text 3..4 \"b\"\n    text 5..7 \" c\"\n",
+            "block 1\n  paragraph 0..5\n    text 0..2 \"a \"\n    strong 2..5\n      text 4..5 \"b\"\n".to_owned(),
+            "block 1\n  paragraph 0..7\n    text 0..2 \"a \"\n    strong 2..7\n      text 4..7 \"b c\"\n".to_owned(),
+            format!("block 1\n  paragraph 0..7\n    text 0..7 \"a **b c\"\n{after}"),
         ]
     );
-    assert_eq!(
-        shown(&["x [a *b* c", "](u)"]),
-        [
-            "block 1\n  paragraph 0..10\n    text 0..10 \"x [a *b* c\"\n",
-            "block 1\n  paragraph 0..14\n    text 0..2 \"x \"\n    link 2..14 destination=\"u\" title=\"\"\n      text 3..5 \"a \"\n      emphasis 5..8\n        text 6..7 \"b\"\n      text 8..10 \" c\"\n",
-        ]
-    );
-    assert_eq!(
-        shown(&["x [a *b* c", "] d"]),
-        [
-            "block 1\n  paragraph 0..10\n    text 0..10 \"x [a *b* c\"\n",
-            "block 1\n  paragraph 0..13\n    text 0..5 \"x [a \"\n    emphasis 5..8\n      text 6..7 \"b\"\n    text 8..13 \" c] d\"\n",
-        ]
-    );
+}
+
+#[test]
+fn a_run_that_more_likely_stands_for_itself_shows_at_once() {
+    for text in [
+        "2*x", "2 * x", "f(*)", "a _b", "5 ~6", "``a", "` a", "a ~~~b", "x [**a", "****a",
+    ] {
+        let parser = streamed(text);
+        assert_eq!(visible(&parser), text);
+    }
+    assert_eq!(visible(&streamed("*a *b")), "a *b");
+}
+
+#[test]
+fn a_run_or_a_backslash_waits_for_the_character_after_it() {
+    for (text, shows) in [
+        ("a *", "a "),
+        ("a **", "a "),
+        ("**b*", "b"),
+        ("`b`", "b"),
+        ("a \\", "a "),
+        ("5 * ", "5 *"),
+        ("5 *\n", "5 *"),
+    ] {
+        assert_eq!(visible(&streamed(text)), shows, "{text:?}");
+    }
+}
+
+#[test]
+fn styles_that_are_still_open_nest_no_deeper_than_records_may() {
+    for quotes in 55..=61 {
+        let mut parser = streamed(&"> ".repeat(quotes));
+        for character in "***a `b` ~~_c `d` _e *f* g_ h_~~ i*** ~~***`j".chars() {
+            let _ = parser.push(character.to_string().as_bytes());
+            let records = parser
+                .document()
+                .blocks
+                .iter()
+                .flat_map(|block| &block.records);
+            let deepest = records.map(|record| record.depth).max();
+            assert!(deepest <= Some(63), "{quotes} quotes: {}", parser.text());
+        }
+    }
 }
 
 #[test]

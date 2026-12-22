@@ -142,6 +142,27 @@ pub fn check(examples: &[Example], known: &[(usize, &str)]) -> Report {
     report
 }
 
+/// Compares the blocks and the inline content of a finished document of `text` with what comrak
+/// finds, and returns an error that shows both when they differ.
+pub fn matches_comrak(document: &Document, text: &str) -> Result<(), String> {
+    let mut expected = expected_blocks(text);
+    let mut found = blocks(document, text);
+    if expected == found
+        && let Some(inline) = expected_inlines(text)
+    {
+        expected = inline;
+        found = inlines(document, text);
+    }
+    if expected == found {
+        return Ok(());
+    }
+    Err(format!(
+        "the finished reply holds other content than comrak finds\n  comrak: {}\n  parser: {}",
+        expected.join("\n          "),
+        found.join("\n          ")
+    ))
+}
+
 /// Streams a text one byte at a time and splits it in two at every byte.
 fn stream(text: &str) -> Result<(), String> {
     let bytes = text.as_bytes();
