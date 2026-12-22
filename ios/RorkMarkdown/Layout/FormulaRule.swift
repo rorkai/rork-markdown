@@ -10,6 +10,41 @@ struct FormulaRule {
         var top: CGFloat
     }
 
+    /// The glyphs of a part of a formula, by the height of their ink's top.
+    ///
+    /// A formula can have as many rules as glyphs, as one with `\hdashline` does, so each rule
+    /// looks only at the glyphs that start left of it at its own height.
+    private struct GlyphTops {
+        private var glyphs: [CGFloat: [GlyphInk]]
+
+        init(_ ink: [GlyphInk]) {
+            glyphs = Dictionary(grouping: ink.filter(\.top.isFinite)) { Self.step(at: $0.top) }
+                .mapValues { $0.sorted { $0.x < $1.x } }
+        }
+
+        private static func step(at y: CGFloat) -> CGFloat {
+            (y / joinTolerance).rounded()
+        }
+
+        /// Returns the glyph whose ink reaches the left end of a rule and is as high as the rule
+        /// there, as that of a radical sign does at its bar.
+        func sign(joining rule: CGRect) -> GlyphInk? {
+            let step = Self.step(at: rule.minY)
+            for step in [step - 1, step, step + 1] {
+                guard let glyphs = glyphs[step] else {
+                    continue
+                }
+                let end = glyphs.partitioningIndex { $0.x >= rule.minX }
+                if end > 0, glyphs[end - 1].right >= rule.minX - joinTolerance,
+                    abs(glyphs[end - 1].top - rule.minY) <= joinTolerance
+                {
+                    return glyphs[end - 1]
+                }
+            }
+            return nil
+        }
+    }
+
     /// The largest distance in points between the tops of a radical sign and of its bar, which the
     /// core puts at one height and rounds to `Float` values.
     private static let joinTolerance: CGFloat = 0.02
@@ -45,17 +80,15 @@ struct FormulaRule {
         guard !piece.rectangleIndices.isEmpty else {
             return []
         }
-        let glyphs = glyphInk(of: piece, in: group, baseline: baseline, inkBounds: inkBounds)
+        let glyphs = GlyphTops(
+            glyphInk(of: piece, in: group, baseline: baseline, inkBounds: inkBounds)
+        )
         return piece.rectangleIndices.map { index in
             let frame = group.rectangle(at: index).frame
-            let sign = glyphs.first {
-                $0.x < frame.minX && $0.right >= frame.minX - joinTolerance
-                    && abs($0.top - frame.minY) <= joinTolerance
-            }
             return FormulaRule(
                 frame: frame.offsetBy(dx: 0, dy: offset),
                 color: color,
-                signBaseline: sign.map { $0.baseline + offset }
+                signBaseline: glyphs.sign(joining: frame).map { $0.baseline + offset }
             )
         }
     }
