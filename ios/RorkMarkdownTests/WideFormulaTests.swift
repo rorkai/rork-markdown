@@ -1,0 +1,189 @@
+@_spi(Math) import RorkMarkdown
+import Testing
+import UIKit
+
+private let sum = (0..<8).map { "a_{\($0)} x^{\($0)}" }.joined(separator: " + ")
+private let product = (0..<9).map { "(b_{\($0)} - y^{\($0)})" }.joined()
+
+/// The left and right edges of a wide formula before a scroll, in points from the left edge of its
+/// unit.
+@MainActor
+private func extent(of formula: LaidOutFormula, in layout: any UnitLayout) -> ClosedRange<CGFloat> {
+    layout.caretRect(at: formula.range.lowerBound)
+        .minX...layout.caretRect(at: formula.range.upperBound).minX
+}
+
+@MainActor
+@Test("Taps, moves, selections and copies follow two formulas of an item scrolled apart")
+func geometryFollowsEachScrolledFormula() async throws {
+    let start = [
+        "- Add up all of these parts by hand", "$$\(sum)$$", "and multiply all of the others",
+        "$$\(product)$$", "then",
+    ].joined(separator: "\n\n  ")
+    let hosted = try await HostedSurface(
+        text: start,
+        drawsTextWithMetal: false,
+        isComplete: false,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all
+    )
+    let surface = hosted.surface
+    let reply = hosted.document.layout
+    let offsets: [CGFloat] = [40, 110]
+    func shownCards() -> [CardView] {
+        surface.cards.sorted { $0.frame.minY < $1.frame.minY }
+    }
+    try #require(shownCards().count == 2)
+    for (card, offset) in zip(shownCards(), offsets) {
+        card.scrollView.contentOffset.x = offset
+    }
+    func expectGeometryFollows(_ comment: Comment) throws {
+        surface.layoutIfNeeded()
+        let unit = try #require(reply.allUnits().first)
+        let layout = unit.layout
+        let formulas = layout.formulas
+        try #require(formulas.count == 2 && layout.formulaCards.count == 2, comment)
+        #expect(shownCards().map(\.contentOffset) == offsets, comment)
+        func position(_ offset: Int) throws -> UITextPosition {
+            try #require(surface.position(from: surface.beginningOfDocument, offset: offset))
+        }
+        for (index, formula) in formulas.enumerated() {
+            let frame = shownCards()[index].frame
+            let extent = extent(of: formula, in: layout)
+            let middle = (extent.lowerBound + extent.upperBound) / 2 - offsets[index]
+            for (x, end) in [
+                (middle - 8, formula.range.lowerBound), (middle + 8, formula.range.upperBound),
+            ] {
+                let point = CGPoint(x: x, y: frame.midY)
+                try #require(frame.contains(point), comment)
+                let tapped = try #require(surface.closestPosition(to: point))
+                let offset = surface.offset(from: surface.beginningOfDocument, to: tapped)
+                #expect(offset == end, comment)
+                let above = try #require(
+                    surface.closestPosition(to: CGPoint(x: x, y: frame.minY - 12))
+                )
+                let below = try #require(surface.position(from: above, in: .down, offset: 1))
+                #expect(surface.offset(from: tapped, to: below) == 0, comment)
+            }
+            let selected = try #require(
+                surface.textRange(
+                    from: position(formula.range.lowerBound),
+                    to: position(formula.range.upperBound)
+                )
+            )
+            let shown = surface.selectionRects(for: selected).map(\.rect).filter { $0.width > 0 }
+            #expect(shown.map(\.minX) == [frame.minX], comment)
+            #expect(shown.map(\.maxX) == [frame.maxX], comment)
+        }
+        let start = try #require(reply.textStart)
+        let end = try #require(reply.textEnd)
+        let copy = reply.copiedText(from: start, to: end)
+        let copied = "\n$$\(sum)$$\nand multiply all of the others\n$$\(product)$$\nthen"
+        #expect(copy.contains(copied), comment)
+    }
+    try expectGeometryFollows("at first")
+
+    hosted.document.update(
+        text: start + " " + LayoutSamples.latin + "\n- $$\(sum)$$",
+        isComplete: false
+    )
+    await reply.laidOut()
+    try expectGeometryFollows("after the reply grew")
+
+    surface.frame.size.width -= 40
+    surface.layoutIfNeeded()
+    await reply.laidOut()
+    try expectGeometryFollows("after a new width")
+}
+
+@MainActor
+@Test("A tap and VoiceOver find a link where a scrolled formula shows it")
+func linkMovesWithAScrolledFormula() async throws {
+    let hosted = try await HostedSurface(
+        text: "The [\\(\\frac{\(sum) + \(product)}{2}\\) here](https://example.com) is a link",
+        drawsTextWithMetal: false,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all
+    )
+    let surface = hosted.surface
+    let card = try #require(surface.cards.first)
+    card.scrollView.contentOffset.x = 60
+    surface.layoutIfNeeded()
+    #expect(surface.link(at: CGPoint(x: card.frame.maxX - 8, y: card.frame.midY)) != nil)
+    #expect(surface.link(at: CGPoint(x: card.frame.maxX + 8, y: card.frame.midY)) == nil)
+    let unit = try #require(hosted.document.layout.allUnits().first)
+    let frames = try #require(unit.layout.links.first?.frames)
+    try #require(frames.count == 2)
+    let shown = frames[1].union(
+        CGRect(x: 0, y: frames[0].minY, width: card.frame.maxX, height: 1)
+    )
+    let link = (surface.accessibilityElements ?? [])
+        .compactMap { $0 as? UIAccessibilityElement }
+        .first { $0.accessibilityTraits.contains(.link) }
+    #expect(
+        try #require(link).accessibilityFrame
+            == UIAccessibility.convertToScreenCoordinates(shown, in: surface)
+    )
+}
+
+@MainActor
+@Test("The indent beside a wide formula stays selected while the formula scrolls")
+func indentStaysSelectedBesideAScrolledFormula() async throws {
+    for (text, comment) in [
+        ("- One\n  $$\(sum)$$\n  two", "left to right" as Comment),
+        ("- אחת \\(\\frac{\(sum) + \(product)}{2}\\) שתיים", "right to left"),
+    ] {
+        let hosted = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: false,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
+        )
+        let surface = hosted.surface
+        let card = try #require(surface.cards.first)
+        let whole = try #require(
+            surface.textRange(from: surface.beginningOfDocument, to: surface.endOfDocument)
+        )
+        for offset in [0, 70] as [CGFloat] {
+            card.scrollView.contentOffset.x = offset
+            surface.layoutIfNeeded()
+            let rects = surface.selectionRects(for: whole).map(\.rect).filter {
+                $0.width > 0 && $0.midY > card.frame.minY && $0.midY < card.frame.maxY
+            }
+            #expect(rects.count == 2, comment)
+            #expect(rects.map(\.minX).min() == 0, comment)
+            #expect(rects.map(\.maxX).max() == surface.bounds.width, comment)
+            #expect(rects.map(\.width).reduce(0, +) == surface.bounds.width, comment)
+        }
+    }
+}
+
+@MainActor
+@Test("A display formula at the root lies on the card of its block only while it is too wide")
+func onlyAWideDisplayFormulaHasACard() async throws {
+    var style = TextSize.standard.style
+    style.mathBlockBackground = BlockBackground(color: .yellow, cornerRadius: 8)
+    style.mathBlockPadding = BlockPadding(top: 6, left: 10, bottom: 6, right: 10)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all
+    )
+    let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
+    document.update(text: "$$a_{0} x^{0}", isComplete: false)
+    await document.layout.laidOut()
+    #expect(document.layout.cards(in: area).isEmpty)
+    let box = try #require(document.layout.backgrounds(in: area).first)
+
+    document.update(text: "$$\(sum)$$", isComplete: true)
+    await document.layout.laidOut()
+    #expect(document.layout.backgrounds(in: area).isEmpty)
+    let card = try #require(document.layout.cards(in: area).first)
+    let layout = try #require(document.layout.allUnits().first?.layout)
+    let formula = try #require(layout.formulas.first)
+    #expect(card.background == style.mathBlockBackground)
+    #expect(card.frame.minX == box.frame.minX && card.frame.width == box.frame.width)
+    #expect(extent(of: formula, in: layout).lowerBound == 10)
+    #expect(card.content.upperBound >= extent(of: formula, in: layout).upperBound + 10)
+}

@@ -27,9 +27,6 @@ final class SpokenUnit {
         }
     }
 
-    /// The id of the block on whose card the unit lies, or `nil` for a unit outside cards.
-    private let card: UInt64?
-
     private let formulas: [LaidOutFormula]
     private let isHeading: Bool
     private let characters: NSString
@@ -38,7 +35,6 @@ final class SpokenUnit {
 
     /// Creates what VoiceOver reads for a unit whose layout holds a formula.
     init(_ unit: PlacedUnit) {
-        card = unit.card
         formulas = unit.layout.formulas
         isHeading = unit.isHeading
         characters = unit.layout.text as NSString
@@ -57,24 +53,25 @@ final class SpokenUnit {
     /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole.
     ///
     /// - Parameters:
-    ///   - layout: The layout of the unit.
+    ///   - unit: The unit, as the latest layout places it.
     ///   - view: The view that shows the unit.
-    ///   - top: The distance from the top of the view to the top of the unit.
     ///   - frame: The area of the unit in the view, which an element of the whole unit covers.
     ///   - openLink: Opens a link's destination.
     /// - Returns: An element for each formula and for each run of text between two of them, and then
     ///   one for each link.
     func elements(
-        of layout: any UnitLayout,
-        in view: UIView,
-        placedAt top: CGFloat,
+        of unit: PlacedUnit,
+        in view: MarkdownSurfaceView,
         frame: CGRect,
         openLink: @escaping (String) -> Void
     ) -> [SpokenUnitElement] {
-        let elements = elements ?? makeElements(of: layout, in: view, openLink: openLink)
+        let elements = elements ?? makeElements(of: unit.layout, in: view, openLink: openLink)
         self.elements = elements
         for element in elements {
-            element.place(at: top, unitFrame: frame)
+            element.setAreas(
+                element.frames.map { view.areas(of: $0, in: unit) }
+                    ?? [CardContentElement.Area(rect: frame)]
+            )
         }
         return elements
     }
@@ -89,7 +86,6 @@ final class SpokenUnit {
         let elements = zip(parts, frames).map { range, frames in
             let element = SpokenUnitElement(in: view, spoken: self, range: range, frames: frames)
             element.accessibilityTraits = isHeading ? .header : .staticText
-            element.card = frames == nil ? nil : card
             return element
         }
         let links = layout.links.filter { !$0.frames.isEmpty }.map { link in
@@ -100,7 +96,6 @@ final class SpokenUnit {
                 frames: link.frames
             )
             element.accessibilityTraits = .link
-            element.card = card
             element.activate = { openLink(link.destination) }
             return element
         }
@@ -202,9 +197,8 @@ final class SpokenUnitElement: CardContentElement {
 
     /// The rectangles that the part covers, one for each line, in the coordinates of the unit, or
     /// `nil` for the whole unit.
-    private let frames: [CGRect]?
+    let frames: [CGRect]?
 
-    private var place: (top: CGFloat, unitFrame: CGRect)?
     private lazy var label = spoken?.text(in: range)
 
     /// Creates an element.
@@ -222,23 +216,6 @@ final class SpokenUnitElement: CardContentElement {
         super.init(accessibilityContainer: view)
     }
 
-    /// Moves the element to where the unit lies in the view.
-    ///
-    /// - Parameters:
-    ///   - top: The distance from the top of the view to the top of the unit.
-    ///   - unitFrame: The area of the whole unit in the view.
-    func place(at top: CGFloat, unitFrame: CGRect) {
-        guard place?.top != top || place?.unitFrame != unitFrame else {
-            return
-        }
-        place = (top, unitFrame)
-        accessibilityFrameInContainerSpace =
-            frames.map { frames in
-                frames.dropFirst().reduce(frames.first ?? .zero) { $0.union($1) }
-                    .offsetBy(dx: 0, dy: top)
-            } ?? unitFrame
-    }
-
     override var accessibilityLabel: String? {
         get { label }
         set {}
@@ -251,15 +228,14 @@ final class SpokenUnitElement: CardContentElement {
 
     override var accessibilityPath: UIBezierPath? {
         get {
-            guard let frames, frames.count > 1, let top = place?.top,
+            guard areas.count > 1,
                 let surface = accessibilityContainer as? MarkdownSurfaceView
             else {
                 return nil
             }
             let path = UIBezierPath()
-            for frame in frames.map({ $0.offsetBy(dx: 0, dy: top) }) {
-                let shown = card.map { surface.shownFrame(of: frame, onCard: $0) } ?? frame
-                path.append(UIBezierPath(rect: shown))
+            for area in areas {
+                path.append(UIBezierPath(rect: surface.shownFrame(of: area)))
             }
             return UIAccessibility.convertToScreenCoordinates(path, in: surface)
         }
