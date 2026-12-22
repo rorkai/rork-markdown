@@ -91,6 +91,30 @@ fn a_line_breaks_outside_a_quotation_mark_between_east_asian_characters() {
 }
 
 #[test]
+fn a_line_breaks_by_the_rules_of_unicode_18_apart_from_a_middle_dot() {
+    for expected in [
+        "100 |km/|24h",
+        "costs |.50",
+        "בית-|ספר",
+        "the |-v |flag",
+        "24/7",
+        "多|·|达",
+        "a |· |b",
+        "x·(y)",
+        "x·\u{301}(y)",
+        "α\u{387}(β)",
+        "\u{AD}|a |\u{AD}|b",
+        "a |\u{AD}\u{200E}|b",
+        "ש\u{AD}|ל",
+    ] {
+        assert_eq!(
+            with_bars(&expected.replace('|', "")).as_deref(),
+            Ok(expected)
+        );
+    }
+}
+
+#[test]
 fn two_hangul_characters_have_no_opportunity_between_them() {
     assert_eq!(offsets("안녕하세요 여러분"), Ok(vec![(16, false)]));
     assert_eq!(offsets("한\u{301}글 여러분"), Ok(vec![(9, false)]));
