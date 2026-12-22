@@ -30,6 +30,7 @@ mod bare;
 mod delimiters;
 mod early;
 mod formula;
+mod link;
 mod tag;
 mod tail;
 
@@ -40,13 +41,14 @@ use crate::definition::LABEL_LIMIT;
 use crate::document::RecordKind;
 use crate::escape::{self, Reference, Step};
 use crate::math::{MathDelimiters, Opener};
-use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
+use crate::model::{DEPTH_LIMIT, Kept, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
 use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte, mailbox_character};
 use delimiters::{Delimiters, Match};
 use early::Early;
 use formula::{Formula, Shown};
+use link::Opening;
 use tag::{Found, Tag};
 use tail::Tail;
 
@@ -121,6 +123,8 @@ pub struct Inlines {
     tail: Option<Run>,
     /// What the model shows of a formula or a code span that holds the cursor.
     shown: Option<Shown>,
+    /// The records that a link without an address replaces while its address arrives.
+    replaced: Option<Kept>,
     /// The construct at the cursor that waits for more bytes.
     pending: Pending,
     /// Whether the backslash before the cursor's line ending makes it a hard break.
@@ -131,6 +135,9 @@ pub struct Inlines {
     early: Vec<Early>,
     /// The text inside the latest bracket, which a link may look up as a label.
     label: Label,
+    /// The end of the latest search for the `]` of a bracket. A bracket before it starts no search
+    /// of its own, so no byte is read twice.
+    searched: usize,
     /// Where the text before the cursor that the local part of an email address may start in
     /// begins.
     plain: usize,
@@ -214,6 +221,8 @@ enum Pending {
         tag: Tag,
         at: At,
     },
+    /// The text after the `[` or the `![` at the cursor.
+    Bracket(Opening),
     /// The text after the `]` at the cursor.
     Tail {
         tail: Tail,
@@ -351,11 +360,13 @@ impl Inlines {
             run: Run::new(first),
             tail: None,
             shown: None,
+            replaced: None,
             pending: Pending::None,
             hard: false,
             delimiters: Delimiters::new(),
             early: Vec::new(),
             label: Label::default(),
+            searched: first,
             plain: first,
             joined: usize::MAX,
             joined_run: 0,
@@ -393,11 +404,13 @@ impl Inlines {
             run,
             tail,
             shown,
+            replaced,
             pending,
             hard,
             delimiters,
             early,
             label,
+            searched,
             plain,
             joined,
             joined_run,
@@ -418,6 +431,7 @@ impl Inlines {
         *run = Run::new(first);
         *tail = None;
         *shown = None;
+        *replaced = None;
         *pending = Pending::None;
         *hard = false;
         delimiters.clear();
@@ -425,6 +439,7 @@ impl Inlines {
         label.bracket = None;
         label.text.clear();
         label.characters = 0;
+        *searched = first;
         *plain = first;
         *joined = usize::MAX;
         *joined_run = 0;
@@ -443,6 +458,7 @@ impl Inlines {
             + self.delimiters.memory()
             + self.early.capacity() * size_of::<Early>()
             + self.label.text.capacity()
+            + self.replaced.as_ref().map_or(0, Kept::memory)
             + self.matches.capacity() * size_of::<Match>()
             + self.wraps.capacity() * size_of::<Wrap>()
             + self.destination.capacity()
@@ -544,6 +560,9 @@ impl Inlines {
                 Outcome::Idle | Outcome::Blocked => break,
                 Outcome::Moved => {}
                 Outcome::Act(act) => {
+                    if let Some(replaced) = self.replaced.take() {
+                        model.restore(replaced);
+                    }
                     if self.tail.take().is_some() | self.shown.take().is_some() {
                         model.cut(at(source, self.cursor));
                     }
@@ -553,11 +572,20 @@ impl Inlines {
         }
         match self.pending {
             Pending::None | Pending::Run { .. } => {}
-            Pending::Again if source.text().as_bytes()[self.cursor] == b'\\' => {}
+            Pending::Bracket(_) => {
+                if self.tail.take().is_some() {
+                    model.cut(at(source, self.cursor));
+                }
+            }
+            Pending::Again if matches!(source.text().as_bytes()[self.cursor], b'\\' | b']') => {}
             Pending::Formula(formula) => self.show_waiting_formula(model, source, formula),
             Pending::Code { length, at, count } => {
                 self.show_waiting_code(model, source, length, at, count);
             }
+            Pending::Tail {
+                tail: Tail::Inline(_),
+                ..
+            } => self.show_waiting_link(model, source),
             _ => self.show_tail(model, source),
         }
         self.reach_early(model);
@@ -596,7 +624,7 @@ impl Inlines {
                 };
                 Outcome::Moved
             }
-            b'[' => Outcome::Act(Act::Bracket { image: false }),
+            b'[' => self.begin_bracket(false),
             _ => {
                 let links = self.delimiters.bracket().is_none();
                 let first = self.line_first();
@@ -758,6 +786,7 @@ impl Inlines {
             Pending::Run { length, tildes } => self.run(source, length, tildes),
             Pending::Code { length, at, count } => self.code(bytes, length, at, count),
             Pending::Tag { tag, at } => self.tag(bytes, tag, at),
+            Pending::Bracket(opening) => self.bracket(bytes, opening),
             Pending::Tail { tail, at } => self.tail(bytes, references, tail, at),
             Pending::Url(url) => self.url(source, url),
             Pending::Email(email) => self.email(source, email),
@@ -789,11 +818,11 @@ impl Inlines {
     fn bang(&mut self, bytes: &[u8]) -> Outcome {
         let next = self.cursor + 1;
         if next < self.limit() {
-            return Outcome::Act(if bytes[next] == b'[' {
-                Act::Bracket { image: true }
+            return if bytes[next] == b'[' {
+                self.begin_bracket(true)
             } else {
-                Act::Text(next)
-            });
+                Outcome::Act(Act::Text(next))
+            };
         }
         if self.settled() {
             return Outcome::Act(Act::Text(next));
@@ -1280,7 +1309,6 @@ impl Inlines {
         title: &str,
         end: At,
     ) {
-        let start = self.cursor;
         let bracket = self.delimiters.bracket();
         let mut matches = std::mem::take(&mut self.matches);
         if let Some(bracket) = bracket
@@ -1288,22 +1316,9 @@ impl Inlines {
                 .delimiters
                 .link(nesting(self.outside(model)), &mut matches)
         {
-            let mut link = record(
-                if bracket.image {
-                    RecordKind::Image
-                } else {
-                    RecordKind::Link
-                },
-                at(source, bracket.start),
-                at(source, end.offset),
-            );
-            link.values[0] = model.intern(destination);
-            link.values[1] = model.intern(title);
-            let wrap = Wrap {
-                record: link,
-                content_start: at(source, bracket.end),
-                content_end: at(source, start),
-            };
+            let mut wrap = self.link_wrap(source, &bracket, end.offset);
+            wrap.record.values[0] = model.intern(destination);
+            wrap.record.values[1] = model.intern(title);
             self.label.bracket = None;
             self.apply(
                 model,
@@ -1388,11 +1403,7 @@ impl Inlines {
         for found in matches.drain(..) {
             height = found.height.max(height);
             if !self.close_early(model, source, &found, closer, &mut wraps) {
-                wraps.push(Wrap {
-                    record: record(found.kind, at(source, found.start), at(source, found.end)),
-                    content_start: at(source, found.content_start),
-                    content_end: at(source, found.content_end),
-                });
+                wraps.push(found.wrap(source));
             }
         }
         if let Some((link, levels)) = link {

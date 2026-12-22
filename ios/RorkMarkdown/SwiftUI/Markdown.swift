@@ -34,7 +34,11 @@ import UIKit
 /// closing mark, the opening one shows as text, as it does in the complete text, and the text after
 /// it moves. Inside a style of its own kind, or after a `[` that can still start a link, a `*` or
 /// `~~` shows as text until it closes. So does any other mark, such as `_`. A mark at the very end
-/// of the text shows once the next character arrives.
+/// of the text stays hidden until the next character arrives, which tells what it does.
+///
+/// Text in brackets waits for the character after them, but for no more than 64 characters. A link
+/// then shows its text while its address arrives, and the address stays hidden. Until the whole
+/// address is there, a tap on the link does nothing and VoiceOver reads it as plain text.
 ///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
