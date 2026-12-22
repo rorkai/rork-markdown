@@ -544,6 +544,37 @@ func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
 }
 
+@Test("Layouts share a font state until it holds too many fonts, and it goes with its last layout")
+func sharedFontStateMakesWayForANewOne() throws {
+    let states = SharedFontStates(fontLimit: 4)
+    let document = TestDocument([.paragraph([.text("Bread")])])
+    let block = try #require(document.blocks.first)
+    var layout: CoreBlockLayout?
+    weak var first: CoreFontState?
+    do {
+        let state = try #require(states.current)
+        first = state
+        layout = try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: TextSize.standard.style,
+            width: LayoutSample.width,
+            fonts: state
+        )
+        while state.fontCount < 4 {
+            _ = try state.add(.init(.system, size: 20 + CGFloat(state.fontCount)))
+        }
+        #expect(states.current === state)
+        _ = try state.add(.init(.system, size: 30))
+        #expect(states.current !== state)
+    }
+    #expect(states.current?.fontCount == 0)
+    #expect(first != nil)
+    #expect(layout?.glyphRuns(lines: 0..<1).isEmpty == false)
+    layout = nil
+    #expect(first == nil)
+}
+
 @Test("A face created from the data of the emoji font's file shapes like Core Text")
 func emojiFaceFromItsDataShapesLikeCoreText() throws {
     let installed = CTFontCreateForString(
