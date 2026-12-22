@@ -1081,6 +1081,34 @@ fn line_rects(
     (status, rects)
 }
 
+/// Returns the edges of the grapheme clusters of a line, from an array that holds `capacity` of
+/// them, and how many there are.
+fn grapheme_edges(
+    display_list: *mut RmdDisplayList,
+    line_group: usize,
+    line: usize,
+    capacity: usize,
+) -> (RmdStatus, Vec<RmdGraphemeEdges>, usize) {
+    let mut edges = vec![RmdGraphemeEdges::default(); capacity];
+    let mut count = MaybeUninit::new(usize::MAX);
+    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
+    // `edges` holds `capacity` writable values.
+    let status = unsafe {
+        rmd_display_list_grapheme_edges(
+            display_list.as_ref(),
+            line_group,
+            line,
+            edges.as_mut_ptr(),
+            capacity,
+            Some(&mut count),
+        )
+    };
+    // SAFETY: `rmd_display_list_grapheme_edges` writes `*out_count` before anything else.
+    let count = unsafe { count.assume_init() };
+    edges.truncate(count);
+    (status, edges, count)
+}
+
 /// A rectangle that every line meets.
 const EVERYWHERE: RmdRect = RmdRect {
     x: f32::NEG_INFINITY,
@@ -1197,6 +1225,30 @@ fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
         line_rects(display_list, 0..5, rect(0.0, 12.0, 1.0, 1.0)),
         (RMD_OK, vec![rect(0.0, 10.0, 10.0, 10.0)])
     );
+    let second_line = vec![
+        RmdGraphemeEdges {
+            text_start: 3,
+            text_end: 4,
+            start_x: 0.0,
+            end_x: 5.0,
+            direction: RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+        },
+        RmdGraphemeEdges {
+            text_start: 4,
+            text_end: 5,
+            start_x: 5.0,
+            end_x: 10.0,
+            direction: RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+        },
+    ];
+    assert_eq!(
+        grapheme_edges(display_list, 0, 1, 4),
+        (RMD_OK, second_line.clone(), 2)
+    );
+    assert_eq!(
+        grapheme_edges(display_list, 0, 1, 1),
+        (RMD_OK, second_line[..1].to_vec(), 2)
+    );
 
     // SAFETY: The display list came from `rmd_display_list_create`, and nothing reads its bytes.
     let status = unsafe { rmd_display_list_free(Some(&mut display_list)) };
@@ -1288,6 +1340,10 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
         line_rects(display_list, reversed, EVERYWHERE),
         (RMD_INVALID_ARGUMENT, Vec::new())
     );
+    let invalid = (RMD_INVALID_ARGUMENT, Vec::new(), 0);
+    assert_eq!(grapheme_edges(ptr::null_mut(), 0, 0, 4), invalid);
+    assert_eq!(grapheme_edges(display_list, 1, 0, 4), invalid);
+    assert_eq!(grapheme_edges(display_list, 0, usize::MAX, 4), invalid);
 
     let mut count = MaybeUninit::new(usize::MAX);
     // SAFETY: The display list came from `rmd_display_list_create` and has not been freed, and
@@ -1314,6 +1370,7 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
                 0,
                 None,
             ),
+            rmd_display_list_grapheme_edges(display_list.as_ref(), 0, 0, ptr::null_mut(), 0, None),
             rmd_display_list_formulas_shown_as_source(
                 display_list.as_ref(),
                 ptr::null_mut(),
@@ -1322,7 +1379,7 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
             ),
         ]
     };
-    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 5]);
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 6]);
     // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
     assert_eq!(unsafe { count.assume_init() }, 0);
     take_line_groups(display_list);
@@ -1532,6 +1589,32 @@ fn a_font_matrix_scales_the_advances_of_a_paragraph_with_a_language() {
     assert_eq!((right_edge(0), right_edge(1)), (30.0, 15.0));
 }
 
+/// Asserts that a panic in each export that reads the geometry of a display list of the text `abc`
+/// empties its outputs.
+#[cfg(feature = "panic-injection")]
+fn assert_injected_panics_empty_geometry(display_list: *mut RmdDisplayList) {
+    let outcome = inject(Function::DisplayListClosestPosition, || {
+        closest(display_list, 1.0, 1.0)
+    });
+    assert_eq!(outcome, (RMD_PANIC, RmdTextPosition::default()));
+    let outcome = inject(Function::DisplayListCaretRect, || {
+        caret(display_list, 1, RMD_AFFINITY_DOWNSTREAM)
+    });
+    assert_eq!(outcome, (RMD_PANIC, RmdRect::default()));
+    let outcome = inject(Function::DisplayListSelectionRects, || {
+        selection(display_list, 0..3, EVERYWHERE, 4)
+    });
+    assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
+    let outcome = inject(Function::DisplayListLineRects, || {
+        line_rects(display_list, 0..3, EVERYWHERE)
+    });
+    assert_eq!(outcome, (RMD_PANIC, Vec::new()));
+    let outcome = inject(Function::DisplayListGraphemeEdges, || {
+        grapheme_edges(display_list, 0, 0, 4)
+    });
+    assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
+}
+
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_interrupts() {
@@ -1584,22 +1667,7 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     // SAFETY: `rmd_display_list_line_group_bytes` writes its outputs before anything else.
     let outputs = unsafe { (bytes.assume_init(), len.assume_init()) };
     assert_eq!((status, outputs), (RMD_PANIC, (ptr::null(), 0)));
-    let outcome = inject(Function::DisplayListClosestPosition, || {
-        closest(display_list, 1.0, 1.0)
-    });
-    assert_eq!(outcome, (RMD_PANIC, RmdTextPosition::default()));
-    let outcome = inject(Function::DisplayListCaretRect, || {
-        caret(display_list, 1, RMD_AFFINITY_DOWNSTREAM)
-    });
-    assert_eq!(outcome, (RMD_PANIC, RmdRect::default()));
-    let outcome = inject(Function::DisplayListSelectionRects, || {
-        selection(display_list, 0..3, EVERYWHERE, 4)
-    });
-    assert_eq!(outcome, (RMD_PANIC, Vec::new(), 0));
-    let outcome = inject(Function::DisplayListLineRects, || {
-        line_rects(display_list, 0..3, EVERYWHERE)
-    });
-    assert_eq!(outcome, (RMD_PANIC, Vec::new()));
+    assert_injected_panics_empty_geometry(display_list);
     let mut identities = [u32::MAX];
     let mut shown_as_source = |count: &mut MaybeUninit<usize>| {
         // SAFETY: The display list came from `rmd_display_list_create` and has not been freed,

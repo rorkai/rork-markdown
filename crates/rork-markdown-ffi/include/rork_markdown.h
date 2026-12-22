@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 15u
+#define RMD_ABI_VERSION 16u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -830,6 +830,38 @@ typedef struct {
    */
   bool contains_end;
 } RmdSelectionRect;
+
+/**
+ * A grapheme cluster of a line, with the edges where its text starts and ends, in points from the
+ * paragraph's left edge.
+ *
+ * The text of a right-to-left cluster starts at its right edge. A negative advance can put the
+ * end edge before the start edge in the cluster's direction.
+ */
+typedef struct {
+  /**
+   * The offset where the part of the cluster's text on the line starts, in UTF-16 code units
+   * from the start of the paragraph's text.
+   */
+  uint32_t text_start;
+  /**
+   * The offset where that text ends, which exceeds `text_start`.
+   */
+  uint32_t text_end;
+  /**
+   * The x of the edge where the text starts.
+   */
+  float start_x;
+  /**
+   * The x of the edge where the text ends.
+   */
+  float end_x;
+  /**
+   * The direction of the text, `RMD_WRITING_DIRECTION_LEFT_TO_RIGHT` or
+   * `RMD_WRITING_DIRECTION_RIGHT_TO_LEFT`.
+   */
+  RmdWritingDirection direction;
+} RmdGraphemeEdges;
 
 /**
  * The call succeeded and its outputs are set.
@@ -1963,6 +1995,41 @@ RmdStatus rmd_display_list_line_rects(const RmdDisplayList *display_list,
                                       RmdRect *out_rects,
                                       size_t capacity,
                                       size_t *out_count);
+
+/**
+ * Finds where every grapheme cluster of a line starts and ends, in the order of the text.
+ *
+ * `line` is the index of the line in the line group at the index `line_group`. A line that
+ * continues across line groups gives the clusters of all its parts, whichever of them the indices
+ * name. The rectangles that `rmd_display_list_selection_rects` gives for a range on the line lie
+ * at these edges when the range leaves out the character that ends the line. So one call tells
+ * what every link, background and strikethrough on the line covers, where a selection for each
+ * would walk the line each time. A piece of a formula counts as one cluster, and so does the part
+ * of a cluster after a line start inside it.
+ *
+ * The call writes up to `capacity` clusters to `out_edges` and sets `*out_count` to the number of
+ * clusters that the line has, which can exceed `capacity`. That number is at most the line's
+ * length in UTF-16 code units. A caller whose array was too small calls again with a larger one.
+ * `out_edges` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+ * `out_edges` is null with a nonzero capacity, and when the display list has no such line. It
+ * borrows `display_list` only while it runs. A panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `display_list` is null or a display list from `rmd_display_list_create` that is not being
+ * freed. `out_edges` points to `capacity` writable `RmdGraphemeEdges` values unless `capacity` is
+ * 0, and they may be uninitialized. `out_count` is null or points to aligned storage for a
+ * `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
+ * writes them during the call.
+ */
+RmdStatus rmd_display_list_grapheme_edges(const RmdDisplayList *display_list,
+                                          size_t line_group,
+                                          size_t line,
+                                          RmdGraphemeEdges *out_edges,
+                                          size_t capacity,
+                                          size_t *out_count);
 
 /**
  * Returns the identities of the formulas that a display list lays out as their source, in the

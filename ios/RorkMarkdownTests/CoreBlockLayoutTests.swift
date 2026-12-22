@@ -798,3 +798,54 @@ func underlineStaysClearOfMarksFromTheNextLine() throws {
     let link = try #require(core.links.first)
     #expect(link.frames.contains { $0.contains(middle) }, "\(link.frames) against \(middle)")
 }
+
+/// A line that does not wrap, with a span on each pair of its letters.
+enum LineOfSpans: String, CaseIterable, Sendable {
+    /// A strikethrough, which the change of font inside each pair splits into two parts.
+    case strikethrough
+    case links
+    case codeSpans
+
+    func document(pairs: Int) -> TestDocument {
+        switch self {
+        case .strikethrough:
+            let text = String(repeating: "a字", count: pairs)
+            return .init([.paragraph([.strikethrough([.text(text)])])])
+        case .links:
+            return .init([
+                .paragraph(
+                    (0..<pairs).flatMap { _ in
+                        [TestInline.link("https://example.com", [.text("a")]), .text("字")]
+                    }
+                )
+            ])
+        case .codeSpans:
+            return .init([
+                .paragraph((0..<pairs).flatMap { _ in [TestInline.code("a"), .text("字")] })
+            ])
+        }
+    }
+}
+
+@Test(
+    "The layout reads a line's clusters from the core once, however many spans the line holds",
+    arguments: LineOfSpans.allCases
+)
+func layoutReadsTheClustersOfALineOnce(line: LineOfSpans) throws {
+    let document = line.document(pairs: 200)
+    let block = try #require(document.blocks.first)
+    let layout = try CoreBlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: TextSize.standard.style,
+        width: 0,
+        fonts: CoreFontState()
+    )
+    let core = try #require(layout)
+    try #require(core.lines.count == 1)
+    #expect(core.clusterReadCount == 1)
+
+    let besideTheText = CGPoint(x: core.lines[0].bounds.maxX + 50, y: core.lines[0].baseline)
+    #expect(core.characterRange(at: besideTheText)?.upperBound == core.textLength)
+    #expect(core.clusterReadCount == 2)
+}

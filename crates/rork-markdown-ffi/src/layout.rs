@@ -592,6 +592,28 @@ pub struct RmdSelectionRect {
     pub contains_end: bool,
 }
 
+/// A grapheme cluster of a line, with the edges where its text starts and ends, in points from the
+/// paragraph's left edge.
+///
+/// The text of a right-to-left cluster starts at its right edge. A negative advance can put the
+/// end edge before the start edge in the cluster's direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdGraphemeEdges {
+    /// The offset where the part of the cluster's text on the line starts, in UTF-16 code units
+    /// from the start of the paragraph's text.
+    pub text_start: u32,
+    /// The offset where that text ends, which exceeds `text_start`.
+    pub text_end: u32,
+    /// The x of the edge where the text starts.
+    pub start_x: f32,
+    /// The x of the edge where the text ends.
+    pub end_x: f32,
+    /// The direction of the text, `RMD_WRITING_DIRECTION_LEFT_TO_RIGHT` or
+    /// `RMD_WRITING_DIRECTION_RIGHT_TO_LEFT`.
+    pub direction: RmdWritingDirection,
+}
+
 /// Creates an empty font state.
 ///
 /// On `RMD_OK`, `*out_state` holds a font state that the caller owns and destroys with
@@ -1385,10 +1407,7 @@ pub unsafe extern "C" fn rmd_display_list_selection_rects(
             .selection_rects(start..end, visible, &mut rects);
         let rects = rects.into_iter().map(|part| RmdSelectionRect {
             rect: RmdRect::from(part.rect),
-            direction: match part.direction {
-                WritingDirection::LeftToRight => RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
-                WritingDirection::RightToLeft => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
-            },
+            direction: writing_direction(part.direction),
             contains_start: part.contains_start,
             contains_end: part.contains_end,
         });
@@ -1453,6 +1472,76 @@ pub unsafe extern "C" fn rmd_display_list_line_rects(
             .geometry()
             .line_rects(start..end, visible, &mut rects);
         *out_count = write(rects.into_iter().map(RmdRect::from), out_rects);
+        RMD_OK
+    })
+}
+
+/// Finds where every grapheme cluster of a line starts and ends, in the order of the text.
+///
+/// `line` is the index of the line in the line group at the index `line_group`. A line that
+/// continues across line groups gives the clusters of all its parts, whichever of them the indices
+/// name. The rectangles that `rmd_display_list_selection_rects` gives for a range on the line lie
+/// at these edges when the range leaves out the character that ends the line. So one call tells
+/// what every link, background and strikethrough on the line covers, where a selection for each
+/// would walk the line each time. A piece of a formula counts as one cluster, and so does the part
+/// of a cluster after a line start inside it.
+///
+/// The call writes up to `capacity` clusters to `out_edges` and sets `*out_count` to the number of
+/// clusters that the line has, which can exceed `capacity`. That number is at most the line's
+/// length in UTF-16 code units. A caller whose array was too small calls again with a larger one.
+/// `out_edges` may be null when `capacity` is 0.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_count` is null, when
+/// `out_edges` is null with a nonzero capacity, and when the display list has no such line. It
+/// borrows `display_list` only while it runs. A panic leaves `*out_count` at 0.
+///
+/// # Safety
+///
+/// `display_list` is null or a display list from `rmd_display_list_create` that is not being
+/// freed. `out_edges` points to `capacity` writable `RmdGraphemeEdges` values unless `capacity` is
+/// 0, and they may be uninitialized. `out_count` is null or points to aligned storage for a
+/// `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
+/// writes them during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_display_list_grapheme_edges(
+    display_list: Option<&RmdDisplayList>,
+    line_group: usize,
+    line: usize,
+    out_edges: *mut RmdGraphemeEdges,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        // SAFETY: The caller guarantees that `out_edges` points to `capacity` writable values
+        // that nothing else uses during the call, unless `capacity` is 0, and `outputs` checks
+        // the null pointer.
+        let out_edges = unsafe { outputs(out_edges, capacity) };
+        let (Some(display_list), Some(out_edges), Some(out_count)) =
+            (display_list, out_edges, out_count)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let groups = CheckedLineGroups::new(display_list);
+        if groups
+            .group(line_group)
+            .is_none_or(|group| line >= group.line_count())
+        {
+            return RMD_INVALID_ARGUMENT;
+        }
+        panic_if_selected(Function::DisplayListGraphemeEdges);
+        let mut edges = Vec::new();
+        groups
+            .geometry()
+            .grapheme_edges(line_group, line, &mut edges);
+        let edges = edges.into_iter().map(|cluster| RmdGraphemeEdges {
+            text_start: cluster.text.start,
+            text_end: cluster.text.end,
+            start_x: cluster.start,
+            end_x: cluster.end,
+            direction: writing_direction(cluster.direction),
+        });
+        *out_count = write(edges, out_edges);
         RMD_OK
     })
 }
@@ -1550,6 +1639,14 @@ impl From<Rect> for RmdRect {
             width: rect.width,
             height: rect.height,
         }
+    }
+}
+
+/// Returns the direction of text as the C ABI gives it.
+const fn writing_direction(direction: WritingDirection) -> RmdWritingDirection {
+    match direction {
+        WritingDirection::LeftToRight => RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+        WritingDirection::RightToLeft => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
     }
 }
 

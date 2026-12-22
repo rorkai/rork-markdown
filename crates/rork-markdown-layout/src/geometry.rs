@@ -196,6 +196,23 @@ pub struct SelectionRect {
     pub contains_end: bool,
 }
 
+/// A grapheme cluster of a line, with the edges where its text starts and ends.
+///
+/// The text of a right-to-left cluster starts at its right edge. A negative advance can put the
+/// end edge before the start edge in the cluster's direction.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GraphemeEdges {
+    /// The part of the cluster's text on the line, in UTF-16 code units from the start of the
+    /// paragraph's text.
+    pub text: Range<u32>,
+    /// The distance in points from the paragraph's left edge to the edge where the text starts.
+    pub start: f32,
+    /// The distance in points from the paragraph's left edge to the edge where the text ends.
+    pub end: f32,
+    /// The direction of the text.
+    pub direction: WritingDirection,
+}
+
 /// Where a line group of a paragraph lies.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineGroupExtent {
@@ -620,6 +637,38 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 height: bottom - top,
             });
         }
+    }
+
+    /// Writes to `out` the edges of every grapheme cluster of a line, in the order of the text,
+    /// replacing what `out` held.
+    ///
+    /// `line` is the index of the line in the line group at the index `group`. A line that
+    /// continues across line groups gives the clusters of all its entries, whichever of them the
+    /// indices name. The rectangles that [`Self::selection_rects`] gives for a range on the line
+    /// lie at these edges when the range leaves out the character that ends the line. So one call
+    /// tells what every such range covers, where a selection for each would walk the line each
+    /// time. A piece of a formula counts as one cluster, although a selection covers every piece of
+    /// a formula that it starts or ends inside. The part of a cluster after a line start inside it
+    /// counts as one too. When the paragraph has no such line, `out` ends up empty.
+    pub fn grapheme_edges(&self, group: usize, line: usize, out: &mut Vec<GraphemeEdges>) {
+        out.clear();
+        let Some(line) = self
+            .group(group)
+            .filter(|group| line < group.line_count())
+            .and_then(|_| self.line(group, line))
+        else {
+            return;
+        };
+        out.extend(
+            self.graphemes(&line)
+                .into_iter()
+                .map(|grapheme| GraphemeEdges {
+                    start: grapheme.start_edge(),
+                    end: grapheme.end_edge(),
+                    text: grapheme.text,
+                    direction: grapheme.direction,
+                }),
+        );
     }
 
     /// Runs the selection rectangles of one line, which start at `first` in `out`, on from the
