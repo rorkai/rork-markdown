@@ -1885,6 +1885,23 @@ func textStaysInPlaceWhenAPassRunsBeforeTheResize() throws {
 }
 
 @MainActor
+@Test("Text in view stays in place when the host moves its view after it laid out the one above")
+func textStaysInPlaceWhenItsViewMovesAfterThePassOfTheOneAbove() throws {
+    let (host, view, rows) = try notesAboveRows()
+    let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
+    host.surface.reply = notes(14)
+    let height = host.surface.intrinsicContentSize.height
+    let growth = height - host.surface.frame.height
+    host.scrollView.contentSize.height += growth
+    host.surface.frame.size.height = height
+    host.surface.layoutIfNeeded()
+    view.frame.origin.y += growth
+    view.layoutIfNeeded()
+
+    #expect(abs(try rowDistance(of: row, in: host, view: view, rows: rows) - distance) < 0.5)
+}
+
+@MainActor
 @Test("A replacement created at width 0 keeps the offset once the host measures it at its width")
 func replacementCreatedAtWidthZeroKeepsTheOffsetOnceMeasured() throws {
     let (host, view, rows) = try notesAboveRows()

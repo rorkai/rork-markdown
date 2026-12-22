@@ -1579,6 +1579,28 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    package override var frame: CGRect {
+        didSet {
+            if frame.minY != oldValue.minY {
+                hostDidMoveView()
+            }
+        }
+    }
+
+    package override var center: CGPoint {
+        didSet {
+            if center.y != oldValue.y {
+                hostDidMoveView()
+            }
+        }
+    }
+
+    private func hostDidMoveView() {
+        if let readerPlace, readerPlace.holds(self) {
+            readerPlace.holderDidMove()
+        }
+    }
+
     private func observeScrollView() {
         var ancestor = superview
         while let view = ancestor, !(view is UIScrollView) {
@@ -4363,6 +4385,9 @@ private final class ReaderPlace {
     /// Whether the content changed since the place last scrolled to it.
     private var needsScroll = false
 
+    /// The turn in which the views last scrolled for a change of the content.
+    private var scrollTurn: UInt64?
+
     /// Whether another view may show the text at the top of the visible area since the place last
     /// looked.
     ///
@@ -4687,6 +4712,7 @@ private final class ReaderPlace {
             return
         }
         needsScroll = false
+        scrollTurn = SpareTimeQueue.main.currentTurn
         if returnToPlaceOnScreen(in: scrollView), !holds(view) {
             place.holder?.setNeedsLayout()
         }
@@ -4751,6 +4777,17 @@ private final class ReaderPlace {
         }
         bindHolder(in: scrollView, at: offset)
         recordPlace(in: scrollView)
+    }
+
+    /// Notes that the host moved the holder.
+    ///
+    /// A host can lay out a view that changed its height before it moves the views below. The
+    /// views scrolled too early then, so they scroll again. If they did not scroll in this turn,
+    /// the host moves the holder for another reason, such as an animation, and the offset stays.
+    func holderDidMove() {
+        if scrollTurn == SpareTimeQueue.main.currentTurn {
+            contentDidChange()
+        }
     }
 
     /// Notes that the views or their rows may have moved, so that the next layout pass scrolls
