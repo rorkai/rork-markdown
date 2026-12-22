@@ -172,10 +172,12 @@ pub struct FormulaLayout {
     /// The depth of the box below the baseline.
     pub depth: f32,
     /// The glyphs, in the order of the elements that the math crate's MathML writes for them, so
-    /// each base comes before its subscript and its superscript.
+    /// each base comes before its subscript and its superscript. The glyphs of the tags follow all
+    /// others, where MathML writes the tag of a row before the next row.
     pub glyphs: Vec<MathGlyph>,
     /// The rules, such as fraction bars, in the order of the elements that the math crate's
-    /// MathML writes for them, so a fraction's bar comes before the rules of its numerator.
+    /// MathML writes for them, so a fraction's bar comes before the rules of its numerator. The
+    /// rules of the tags follow all others.
     pub rules: Vec<MathRule>,
     /// The parts of the formula between the places where a line can break inside it, from left
     /// to right, which together hold all of its glyphs and rules but those of its tags.

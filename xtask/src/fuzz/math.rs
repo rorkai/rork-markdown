@@ -341,7 +341,10 @@ fn check_rows(layout: &math::FormulaLayout) -> Result<(), String> {
         .map(|row| (&row.glyphs, &row.rules))
         .chain(tags().map(|tag| (&tag.glyphs, &tag.rules)));
     for (glyphs, rules) in parts {
-        if (glyphs.start, rules.start) != end {
+        if (glyphs.start, rules.start) != end
+            || glyphs.start > glyphs.end
+            || rules.start > rules.end
+        {
             return Err(format!(
                 "the rows do not follow each other: {:?}",
                 layout.rows
@@ -349,7 +352,11 @@ fn check_rows(layout: &math::FormulaLayout) -> Result<(), String> {
         }
         end = (glyphs.end, rules.end);
     }
-    let holds_all = layout.rows.is_empty() || end == (layout.glyphs.len(), layout.rules.len());
+    let holds_all = layout.rows.last().is_none_or(|row| {
+        let piece = &layout.pieces[0];
+        (row.glyphs.end, row.rules.end) == (piece.glyphs.end, piece.rules.end)
+            && end == (layout.glyphs.len(), layout.rules.len())
+    });
     let lengths_are_valid = layout.rows.iter().all(|row| {
         row.left.is_finite()
             && row.right.is_finite()

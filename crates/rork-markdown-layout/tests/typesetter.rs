@@ -9520,6 +9520,10 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500)]).instance()?];
     let layout = tagged_formula();
+    let mut empty_tag = tagged_formula();
+    if let Some(tag) = &mut empty_tag.rows[0].tag {
+        tag.width = 0.0;
+    }
     let glyph_fonts = [0; 5];
     let text = "x\n+y";
     let rtl = Some(WritingDirection::RightToLeft);
@@ -9533,12 +9537,16 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         (true, None, 10.0, (0.0, 20.0, true), (4.0, 12.0)),
         (true, None, f64::INFINITY, (0.0, 36.0, false), (30.0, 0.0)),
     ];
-    for (closed, direction, width, piece_box, (tag_x, tag_y)) in cases {
+    let cases = cases.map(|case| (&layout, case));
+    let empty = (false, None, 10.0, (0.0, 20.0, true), (10.0, 0.0));
+    for (layout, (closed, direction, width, piece_box, (tag_x, tag_y))) in
+        cases.into_iter().chain([(&empty_tag, empty)])
+    {
         let mut groups = Vec::new();
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, &layout, &glyph_fonts),
+            &display_formula(closed, layout, &glyph_fonts),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9561,6 +9569,7 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         };
         let offset = group.vertical_offsets.last().copied().unwrap_or_default();
         assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
+        assert_eq!(run.x + group.glyphs[0].x, piece_box.0);
         assert_eq!((run.x + tag.x, offset), (tag_x, tag_y));
         assert_eq!((piece.height, piece.depth), (7.0, 2.0 + tag_y));
     }

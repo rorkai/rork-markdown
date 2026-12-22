@@ -8336,7 +8336,11 @@ fn place_rows(
         } else if closed {
             centered(row) - formula - f64::from(row.left)
         } else {
-            tag_beside(row, line_width).map_or(0.0, |tag| (last_left(row, tag) - formula).min(0.0))
+            tag_beside(row, line_width).map_or(0.0, |tag| {
+                (last_left(row, tag) - formula)
+                    .min(0.0)
+                    .max(-f64::from(row.left))
+            })
         };
         parts.push(PlacedPart {
             glyphs: row.glyphs.clone(),
