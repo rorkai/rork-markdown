@@ -66,7 +66,7 @@ func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
             == (engine == .core
                 ? [
                     "Heading", "Some bold, italics, code and a link.", "A quote", "•\tAn item",
-                    "\tA task", "Some struck text.",
+                    "\tA task", "Some struck text.", "ภาษาไทยไม่มีช่องว่าง",
                 ] : [])
     )
 }

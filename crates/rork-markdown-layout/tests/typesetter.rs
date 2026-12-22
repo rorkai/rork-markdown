@@ -4,10 +4,14 @@
 //! The fonts have 1,000 units to the em and are laid out at 10 points, so 100 units are a point.
 
 use std::collections::HashMap;
+use std::iter;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+use icu_segmenter::LineSegmenter;
+use icu_segmenter::options::LineBreakOptions;
+use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::display_list::{
     FormulaPiece, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
 };
@@ -563,6 +567,18 @@ fn ligature(first: u16, second: u16, ligature: u16) -> Vec<u8> {
 /// ligature, taking the first pair in `ligatures` of the glyph after it and its ligature.
 fn ligatures(first: u16, ligatures: &[(u16, u16)]) -> Vec<u8> {
     lookups(*b"liga", 4, &ligature_subtable(first, ligatures))
+}
+
+/// Returns a `GSUB` table whose `liga` feature joins `count` copies of `glyph` in a row into
+/// `ligature`.
+fn ligature_of_copies(glyph: u16, count: u16, ligature: u16) -> Vec<u8> {
+    let copies = iter::repeat_n(glyph, usize::from(count) - 1);
+    let subtable = [1, 14 + 2 * count, 1, 8, 1, 4, ligature, count]
+        .into_iter()
+        .chain(copies)
+        .flat_map(u16::to_be_bytes);
+    let subtable = bytes(&[&subtable.collect::<Vec<_>>(), &coverage(glyph)]);
+    lookups(*b"liga", 4, &subtable)
 }
 
 /// Returns a subtable of a `GSUB` lookup of type 4 that joins `first` and the glyph after it into
@@ -1137,6 +1153,91 @@ fn a_word_wider_than_the_line_breaks_between_grapheme_clusters()
     Ok(())
 }
 
+/// A platform that breaks its text at the bars of a marked copy of it.
+struct MarkedBreaks(&'static str);
+
+impl BreakIterator for MarkedBreaks {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        assert_eq!(text, self.0.replace('|', ""));
+        let bars = self.0.match_indices('|').enumerate();
+        breaks.extend(bars.map(|(earlier, (offset, _))| offset - earlier));
+    }
+}
+
+/// Returns a font with the characters of the Burmese tests. Its letters are glyph 1 and the vowel
+/// sign U+102C is glyph 2, which each advance by 5 points. U+103A is glyph 3 and advances by
+/// nothing.
+fn burmese_font() -> TestFont {
+    TestFont::new(&[
+        ("ကခဂင", 500),
+        ("\u{102C}", 500),
+        ("\u{103A}", 0),
+        ("၁၂", 500),
+    ])
+}
+
+/// Returns the text range of every line of the Burmese text in `marked`, which a platform breaks at
+/// its bars, in the font [`burmese_font`].
+fn burmese_line_ranges(
+    marked: &'static str,
+    width: f64,
+) -> Result<Vec<(u32, u32)>, Box<dyn std::error::Error>> {
+    marked_line_ranges(marked, &burmese_font().instance()?, width)
+}
+
+/// Returns the text range of every line of the text in `marked`, which a platform breaks at its
+/// bars, in `font`.
+fn marked_line_ranges(
+    marked: &'static str,
+    font: &FontInstance,
+    width: f64,
+) -> Result<Vec<(u32, u32)>, Box<dyn std::error::Error>> {
+    let text = marked.replace('|', "");
+    let mut typesetter = Typesetter::new();
+    typesetter.set_break_iterator(Some(Arc::new(MarkedBreaks(marked))));
+    let mut groups = Vec::new();
+    let (runs, fonts, style) = (one_run(&text), [font.clone()], self::width(width));
+    typesetter.lay_out(&text, &runs, &[], &fonts, &style, &mut groups)?;
+    Ok(line_ranges(&groups))
+}
+
+#[test]
+fn a_composed_character_sequence_that_a_break_splits_fits_whole_before_the_line_ends_there()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ranges = burmese_line_ranges;
+    let killed = "ကခ|ဂင\u{103A}|က\u{102C}ခ|ဂင|ကခဂင";
+    assert_eq!(ranges(killed, 25.0)?[0], (0, 2));
+    assert_eq!(ranges(killed, 29.0)?[0], (0, 2));
+    assert_eq!(ranges(killed, 30.0)?[0], (0, 5));
+    let open = "ကခ|ဂင|က\u{102C}ခ|ဂင|ကခဂင";
+    assert_eq!(ranges(open, 20.0)?[0], (0, 4));
+    let kerned = burmese_font().table(*b"GPOS", kerning(3, 1, -100));
+    let kerned = kerned.instance()?;
+    assert_eq!(marked_line_ranges(killed, &kerned, 28.0)?[0], (0, 2));
+    assert_eq!(marked_line_ranges(killed, &kerned, 30.0)?[0], (0, 5));
+    Ok(())
+}
+
+#[test]
+fn a_line_that_breaks_inside_a_word_keeps_composed_character_sequences_whole()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ranges = burmese_line_ranges;
+    let vowels = "က\u{102C}ခ\u{102C}ဂ\u{102C}";
+    assert_eq!(ranges(vowels, 17.0)?, [(0, 2), (2, 2), (4, 2)]);
+    let killed = "ကခ\u{103A}ဂင";
+    assert_eq!(ranges(killed, 12.0)?, [(0, 1), (1, 3), (4, 1)]);
+    assert_eq!(ranges(killed, 7.0)?, [(0, 1), (1, 3), (4, 1)]);
+    let joined = "ကခ\u{103A}\u{200D}ဂင";
+    assert_eq!(ranges(joined, 12.0)?, [(0, 1), (1, 4), (5, 1)]);
+    let numbers = "၁\u{102C}၂\u{103A}ဂ";
+    assert_eq!(ranges(numbers, 7.0)?, [(0, 2), (2, 2), (4, 1)]);
+    let separate = "က\u{200D}ခ\u{200D}ဂ";
+    assert_eq!(ranges(separate, 7.0)?, [(0, 2), (2, 2), (4, 1)]);
+    let split = "ကခ\u{103A}|ဂင";
+    assert_eq!(ranges(split, 7.0)?, [(0, 1), (1, 2), (3, 1), (4, 1)]);
+    Ok(())
+}
+
 #[test]
 fn a_line_breaks_between_a_space_and_a_mark_after_it() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("ab ", 500), ("\u{301}\u{200D}", 0)]).instance()?];
@@ -1511,6 +1612,18 @@ fn assert_linear(
     count: usize,
     text: fn(usize) -> String,
 ) -> Result<(), Error> {
+    assert_linear_with_breaks(None, fonts, width, count, text)
+}
+
+/// Checks the time that layout takes as [`assert_linear`] does, with the breaks that the platform
+/// finds.
+fn assert_linear_with_breaks(
+    break_iterator: Option<Arc<dyn BreakIterator>>,
+    fonts: &[FontInstance],
+    width: f64,
+    count: usize,
+    text: fn(usize) -> String,
+) -> Result<(), Error> {
     let style = ParagraphStyle {
         width,
         ..ParagraphStyle::default()
@@ -1524,6 +1637,8 @@ fn assert_linear(
     };
     let (small_text, large_text) = (text(count), text(10 * count));
     let (mut small_typesetter, mut large_typesetter) = (Typesetter::new(), Typesetter::new());
+    small_typesetter.set_break_iterator(break_iterator.clone());
+    large_typesetter.set_break_iterator(break_iterator);
     let (mut small, mut large) = (Duration::MAX, Duration::MAX);
     for _ in 0..3 {
         small = small.min(lay_out(&mut small_typesetter, &small_text)?);
@@ -1631,6 +1746,38 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&joined, 20.0, 1_000, |count| {
         format!("W \u{200C}a{}\tb", "\u{200B}\u{200E}".repeat(count))
     })?;
+    Ok(())
+}
+
+/// A platform that finds a break before each Burmese letter.
+struct SyllableBreaks;
+
+impl BreakIterator for SyllableBreaks {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        breaks.extend(text.match_indices('က').skip(1).map(|(offset, _)| offset));
+    }
+}
+
+#[test]
+fn layout_takes_time_linear_in_the_length_of_composed_character_sequences()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("က", 500), ("\u{102C}", 500), ("\u{103A}", 0)]).instance()?];
+    for text in [
+        (|count| "က\u{103A}".repeat(count)) as fn(usize) -> String,
+        |count| format!("က\u{102C}\u{103A}{}", "က\u{103A}".repeat(count)),
+        |count| format!("က{}", "\u{102C}".repeat(count)),
+        |count| {
+            let group = format!("က{}\u{103A}", "\u{102C}".repeat(30));
+            format!("က\u{103A}{}", group.repeat(count / 10))
+        },
+    ] {
+        for break_iterator in [
+            None,
+            Some(Arc::new(SyllableBreaks) as Arc<dyn BreakIterator>),
+        ] {
+            assert_linear_with_breaks(break_iterator, &fonts, 12.0, 1_000, text)?;
+        }
+    }
     Ok(())
 }
 
@@ -7696,6 +7843,14 @@ fn a_line_that_cannot_end_inside_a_shaped_cluster_ends_between_grapheme_clusters
     ];
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(3.0))?;
     assert_eq!(line_ranges(&groups), [(0, 16), (16, 4)]);
+    let text = "中".repeat(20);
+    let fonts = [TestFont::new(&[("中", 500), ("", 500)])
+        .table(*b"GSUB", ligature_of_copies(1, 20, 2))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(4.0))?;
+    let mut ranges: Vec<_> = (0..16).map(|start| (start, 1)).collect();
+    ranges.push((16, 4));
+    assert_eq!(line_ranges(&groups), ranges);
     Ok(())
 }
 
@@ -10050,9 +10205,9 @@ impl Random {
 /// The pieces that streamed paragraphs are made of. They hold ligatures and kerning pairs that a
 /// change can split, Arabic letters that join across a zero width space, a glyph that moves the
 /// pen back so that a later break fits again, and neutrals and brackets whose bidi levels the text
-/// after them decides. They also hold Thai words, which break only at spaces and punctuation
-/// because the analysis has no dictionary, marks and joiners, spaces, hyphens and separators that
-/// change where lines end, and a character that no font covers.
+/// after them decides. They also hold Thai words and Burmese syllables, whose breaks a dictionary
+/// can move when text follows them, marks and joiners, spaces, hyphens and separators that change
+/// where lines end, and a character that no font covers.
 const STREAMED_PIECES: &[&str] = &[
     "a",
     "v",
@@ -10110,6 +10265,10 @@ const STREAMED_PIECES: &[&str] = &[
     "ภาษาไทย",
     "ครับ",
     "ก",
+    "မင်္ဂလာ",
+    "သည်",
+    "များ",
+    "က",
     "**",
     "*",
     "~",
@@ -10122,6 +10281,15 @@ const STREAMED_PIECES: &[&str] = &[
     "中文",
     "\u{E000}",
 ];
+
+/// A platform that breaks text by the dictionaries of ICU4X.
+struct DictionaryBreaks;
+
+impl BreakIterator for DictionaryBreaks {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        breaks.extend(LineSegmenter::new_dictionary(LineBreakOptions::default()).segment_str(text));
+    }
+}
 
 /// Returns a font with the characters of [`STREAMED_PIECES`] and `tables`, in which glyph 3 is
 /// the ligature of `f` and `i`, the one for `x` before `yy` and the final form of an Arabic
@@ -10142,7 +10310,11 @@ fn streamed_font(tables: Vec<([u8; 4], Vec<u8>)>) -> Result<FontInstance, font::
         ("אבגדהוזחטיכלמנסעפצקרשתם", 500),
         ("ابحرم", 450),
         ("กคดทบภยรวษสาไ", 500),
-        ("\u{301}\u{5B4}\u{64E}\u{E31}\u{E35}", 0),
+        ("ကဂငညမလသ\u{102C}\u{1038}", 500),
+        (
+            "\u{301}\u{5B4}\u{64E}\u{E31}\u{E35}\u{1039}\u{103A}\u{103B}",
+            0,
+        ),
         ("\u{200B}\u{200C}\u{200D}\u{2066}\u{2069}", 0),
         ("*", 400),
         ("~", 500),
@@ -10528,6 +10700,10 @@ fn a_paragraph_laid_out_again_after_each_change_matches_its_fresh_layout()
             &[0, 1, 1, 2, 4, 5]
         };
         let mut paragraph = ParagraphLayout::new();
+        let break_iterator = random
+            .chance(70)
+            .then(|| Arc::new(DictionaryBreaks) as Arc<dyn BreakIterator>);
+        paragraph.set_break_iterator(break_iterator.clone());
         let cache = FallbackCache::new();
         let mut provider = Provider::new(fonts.to_vec(), &[], &[2, 0, 1]);
         for (number, version) in streamed_versions(&mut random, run_fonts).iter().enumerate() {
@@ -10538,6 +10714,8 @@ fn a_paragraph_laid_out_again_after_each_change_matches_its_fresh_layout()
                 .collect();
             let (text, runs) = (version.text.as_str(), version.runs.as_slice());
             let mut expected = Vec::new();
+            let mut typesetter = Typesetter::new();
+            typesetter.set_break_iterator(break_iterator.clone());
             let (laid_out, fresh) = if falls_back {
                 (
                     paragraph.lay_out_with_fallback(
@@ -10548,7 +10726,7 @@ fn a_paragraph_laid_out_again_after_each_change_matches_its_fresh_layout()
                         &cache,
                         &style,
                     ),
-                    Typesetter::new().lay_out_with_fallback(
+                    typesetter.lay_out_with_fallback(
                         text,
                         runs,
                         &formulas,
@@ -10561,7 +10739,7 @@ fn a_paragraph_laid_out_again_after_each_change_matches_its_fresh_layout()
             } else {
                 (
                     paragraph.lay_out(text, runs, &formulas, &fonts, &style),
-                    Typesetter::new().lay_out(text, runs, &formulas, &fonts, &style, &mut expected),
+                    typesetter.lay_out(text, runs, &formulas, &fonts, &style, &mut expected),
                 )
             };
             let context = format!("stream {stream}, version {number}: {text:?} {runs:?} {style:?}");
