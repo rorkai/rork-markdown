@@ -938,7 +938,8 @@ package struct BlockText {
 
     /// Appends an inline formula, or its source when TextKit 2 lays out the text.
     ///
-    /// The text from a single `$` that waits stays hidden.
+    /// The text from a single `$` that waits stays hidden, until the wait takes too long and the
+    /// text shows as any other.
     private mutating func appendInlineFormula(
         at index: Int,
         inline: Inline,
@@ -947,6 +948,9 @@ package struct BlockText {
         let record = records[index]
         var attributes = runAttributes(inline, text)
         guard !record.isWaitingFormula else {
+            if record.showsWaitingText {
+                append(segmentText(of: index), attributes: attributes)
+            }
             return
         }
         let color = style.inlineMath.color ?? attributes[.foregroundColor]

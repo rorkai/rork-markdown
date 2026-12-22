@@ -31,6 +31,29 @@ package final class ReplyDocument {
     private var parser: CoreParser?
     private var consumer = PatchConsumer()
 
+    /// The text from a single `$` on that may still turn out to be a formula.
+    private struct Wait: Equatable {
+        let generation: UInt64
+
+        /// The offset of the `$` in the reply's source.
+        let start: UInt32
+    }
+
+    /// The longest time that such text stays hidden.
+    private static let longestWait = Duration.milliseconds(400)
+
+    /// The most records that follow the record of such text, which ends the reply and has at most
+    /// 64 UTF-16 code units after its `$`.
+    private static let maximumRecordsInWait = 65
+
+    /// The last wait that a pause limits.
+    private var limitedWait: Wait?
+
+    /// The last wait that took too long, so that its text shows.
+    private var endedWait: Wait?
+
+    private let pause: ReplyLayout.HighlightPause
+
     /// Whether the layout shows the whole source as plain text, after the core failed or could
     /// not send a snapshot.
     private var showsOnlyPlainText = false
@@ -53,7 +76,8 @@ package final class ReplyDocument {
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math, where the empty set
     ///     keeps math off.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
-    ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes.
+    ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes, and for the
+    ///     longest time that text after a single `$` stays hidden.
     ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
     ///   - largeTextLength: The length in UTF-8 bytes from which a text that the parser reads
     ///     whole parses off the main actor. Such an update took up to 0.1 ms per KB on an iPhone
@@ -73,6 +97,7 @@ package final class ReplyDocument {
     ) {
         self.largeTextLength = largeTextLength
         self.mathDelimiters = mathDelimiters
+        self.pause = pause
         layout = ReplyLayout(
             width: width,
             style: style,
@@ -359,12 +384,60 @@ package final class ReplyDocument {
         }
         layout.apply(
             changes,
-            blocks: consumer.blocks,
+            blocks: blocksWithEndedWait(),
             source: consumer.source,
             plainTextFrom: consumer.plainTextFrom,
             isComplete: isComplete,
             plans: plans
         )
+    }
+
+    /// The wait that the text ends with, and the place of its record in the consumer's blocks.
+    private var currentWait: (wait: Wait, block: Int, record: Int)? {
+        guard !mathDelimiters.isEmpty, let block = consumer.blocks.indices.last else {
+            return nil
+        }
+        let records = consumer.blocks[block].records
+        guard
+            let record = records.suffix(Self.maximumRecordsInWait + 1)
+                .lastIndex(where: \.isWaitingFormula)
+        else {
+            return nil
+        }
+        let wait = Wait(generation: consumer.generation, start: records[record].start)
+        return (wait, block, record)
+    }
+
+    /// Returns the consumer's blocks, where the text of a wait that took too long shows, and
+    /// starts the pause that limits a new wait.
+    private func blocksWithEndedWait() -> [PatchBlock] {
+        guard let (wait, block, record) = currentWait else {
+            return consumer.blocks
+        }
+        if endedWait == wait {
+            var blocks = consumer.blocks
+            blocks[block].records[record].showsWaitingText = true
+            return blocks
+        }
+        if limitedWait != wait {
+            limitedWait = wait
+            Task { [weak self, pause] in
+                await pause(Self.longestWait)
+                self?.end(wait)
+            }
+        }
+        return consumer.blocks
+    }
+
+    /// Shows the text of a wait, unless something ended the wait before.
+    private func end(_ wait: Wait) {
+        guard textAfterParse == nil, let current = currentWait, current.wait == wait else {
+            return
+        }
+        endedWait = wait
+        var changes = PatchChanges()
+        changes.changedBlocks[consumer.blocks[current.block].id] = current.record
+        showModel(changes)
     }
 }
 

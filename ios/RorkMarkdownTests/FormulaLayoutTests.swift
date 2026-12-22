@@ -5,12 +5,16 @@ import UIKit
 
 /// The reply of a document that reads every math delimiter and lays its text out with the core.
 @MainActor
-private func mathDocument(style: LayoutStyle = TextSize.standard.style) -> ReplyDocument {
+private func mathDocument(
+    style: LayoutStyle = TextSize.standard.style,
+    pause: @escaping ReplyLayout.HighlightPause = { _ in await suspendForever() }
+) -> ReplyDocument {
     ReplyDocument(
         width: LayoutSample.width,
         style: style,
         laysOutTextWithCore: true,
-        mathDelimiters: .all
+        mathDelimiters: .all,
+        pause: pause
     )
 }
 
@@ -18,6 +22,13 @@ private func mathDocument(style: LayoutStyle = TextSize.standard.style) -> Reply
 private func units(of document: ReplyDocument) -> [PlacedUnit] {
     let reply = document.layout
     return reply.units(in: CGRect(x: 0, y: -1, width: reply.width, height: reply.height + 2))
+}
+
+/// Never returns, as a pause that no test ends.
+private func suspendForever() async {
+    let (never, continuation) = AsyncStream.makeStream(of: Void.self)
+    for await _ in never {}
+    continuation.finish()
 }
 
 /// Whether a layout draws glyphs of the math font.
@@ -182,6 +193,41 @@ func formulaColorIsThatOfItsTextOrTheStyle() async throws {
         await colors(style: style)
             == [.systemIndigo, .systemTeal, .systemIndigo, .systemTeal, .systemIndigo]
     )
+}
+
+@MainActor
+@Test("A single dollar sign hides the text after it until a pause ends or a formula closes")
+func waitingTextShowsAfterThePause() async throws {
+    let (ends, end) = AsyncStream.makeStream(of: Void.self)
+    var pauses: [Duration] = []
+    let document = mathDocument { duration in
+        pauses.append(duration)
+        for await _ in ends {
+            return
+        }
+    }
+    func text() async -> [String] {
+        await document.layout.laidOut()
+        return units(of: document).map(\.layout.text)
+    }
+    document.append("The sum $a + b")
+    #expect(await text() == ["The sum "])
+    document.append(" + c")
+    #expect(await text() == ["The sum "])
+
+    end.yield()
+    while await text() == ["The sum "] {
+        await Task.yield()
+    }
+    #expect(await text() == ["The sum $a + b + c"])
+    #expect(pauses == [.milliseconds(400)])
+    document.append(" + d")
+    #expect(await text() == ["The sum $a + b + c + d"])
+
+    document.append("$")
+    #expect(await text() == ["The sum \u{2066}a + b + c + d\u{2069}"])
+    let layout = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    #expect(isTypeset(layout))
 }
 
 @MainActor
