@@ -1409,6 +1409,9 @@ impl Inlines {
     }
 
     /// Shows the text after the cursor as it is, while a construct holds the cursor.
+    ///
+    /// Delimiters at the end of a URL or an email address stay hidden, because they may close a
+    /// style around it.
     fn show_tail(&mut self, model: &mut Model, source: &Source) {
         let mut tail = if let Some(tail) = self.tail {
             tail
@@ -1426,7 +1429,12 @@ impl Inlines {
             }
             run
         };
-        model.show(source, &mut tail, self.read);
+        let mut end = self.read;
+        if matches!(self.pending, Pending::Url(_) | Pending::Email(_)) {
+            let shown = source.text()[self.cursor..end].trim_end_matches(['*', '_', '~']);
+            end = self.cursor + shown.len();
+        }
+        model.show(source, &mut tail, end);
         self.tail = Some(tail);
     }
 

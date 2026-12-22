@@ -22,8 +22,11 @@ use rork_markdown_oracle::Consumer;
 
 use crate::stream::{consumer_model, deliver, fresh, model, one_shot};
 
-/// The number of levels that records may nest below the root of their block.
-const RECORD_DEPTH_LIMIT: usize = 63;
+/// The most levels below the root of a block that a text compared with comrak may nest.
+///
+/// Records may nest three levels deeper. The parser gives a code span a text child and keeps
+/// levels free for inline content, and comrak's tree shows neither.
+const COMPARED_DEPTH: usize = 60;
 
 /// The fence line that opens and closes each example in the spec.
 const FENCE: &str = "````````````````````````````````";
@@ -148,10 +151,10 @@ pub fn check(examples: &[Example], known: &[(usize, &str)]) -> Report {
 /// Compares the blocks and the inline content of a finished document of `text` with what comrak
 /// finds, and returns an error that shows both when they differ.
 ///
-/// A text that comrak nests deeper than records may nest passes without a comparison, because the
-/// parser shows the marks of the innermost levels as text.
+/// A text that comrak nests deeper than [`COMPARED_DEPTH`] passes without a comparison, because
+/// the parser shows marks as text where records would nest too deep.
 pub fn matches_comrak(document: &Document, text: &str) -> Result<(), String> {
-    if depth_in_comrak(text) > RECORD_DEPTH_LIMIT {
+    if depth_in_comrak(text) > COMPARED_DEPTH {
         return Ok(());
     }
     let mut expected = expected_blocks(text);
@@ -870,11 +873,17 @@ mod tests {
     }
 
     #[test]
-    fn compares_emphasis_with_comrak_down_to_the_depth_that_records_may_have() {
-        for stars in 1..=140 {
-            let text = format!("{0}x{0}", "*".repeat(stars));
-            let found = matches_comrak(one_shot(text.as_bytes()).document(), &text);
-            assert_eq!(found, Ok(()), "{stars} asterisks");
+    fn compares_nested_text_with_comrak_until_it_nests_too_deep() {
+        for level in 1..=140 {
+            let marks = "*".repeat(level);
+            for text in [
+                format!("{marks}x{marks}"),
+                format!("{marks}`x`{marks}"),
+                format!("{}**x**", "- ".repeat(level)),
+            ] {
+                let found = matches_comrak(one_shot(text.as_bytes()).document(), &text);
+                assert_eq!(found, Ok(()), "{text}");
+            }
         }
         assert!(matches_comrak(one_shot(b"**x**").document(), "*x*").is_err());
     }

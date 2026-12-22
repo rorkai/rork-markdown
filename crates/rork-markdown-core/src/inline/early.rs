@@ -188,7 +188,8 @@ impl Inlines {
     /// Shows the text after the opening run of `length` backticks at the cursor, while its code
     /// span waits for a closing run.
     ///
-    /// A single backtick before a character other than whitespace shows the text in a code span.
+    /// A single backtick before a character other than whitespace or a combining mark shows the text
+    /// in a code span.
     /// The bytes before `read` went through the search for the closing run, and the last `closing`
     /// of them are backticks, which stay hidden because they may close it. So does the last byte
     /// when it is a backslash that a `|` may follow in a table. Any other run shows the text as it is.
@@ -202,7 +203,8 @@ impl Inlines {
     ) {
         let start = self.cursor + length;
         let next = source.text()[start..self.limit()].chars().next();
-        if length != 1 || next.is_none_or(characters::is_whitespace) {
+        if length != 1 || next.is_none_or(|next| characters::is_whitespace(next) || combines(next))
+        {
             self.show_tail(model, source);
             return;
         }
@@ -271,9 +273,15 @@ fn starts_word(before: Option<char>, after: Option<char>) -> bool {
             || characters::is_wide(before)
             || "([{<>\"'“‘’„‚«‹¿¡–—*_~".contains(before)
     };
-    let opened = |after| {
-        !")]},;:".contains(after)
-            && !matches!(after, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}')
-    };
-    before.is_none_or(opens) && after.is_none_or(opened)
+    let separates = |after| ")]},;:）］｝，；：〕〉》」』】、。".contains(after);
+    before.is_none_or(opens) && !after.is_some_and(|after| separates(after) || combines(after))
+}
+
+/// Returns whether a character can combine with the one before it, so that a delimiter between
+/// them keeps it from the text before the delimiter.
+///
+/// Format characters count too, and so do the few titlecase letters, whose words then show their
+/// opening delimiter until the closing one arrives.
+fn combines(character: char) -> bool {
+    characters::is_word_part(character) && !character.is_numeric()
 }
