@@ -336,8 +336,8 @@ use rork_markdown_math::Mode;
 
 use crate::analysis::{Analysis, Analyzer, BreakIterator};
 use crate::display_list::{
-    FormulaPiece, Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Rectangle, RectangleKind,
-    Run, WritingDirection,
+    Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Piece, Rectangle, RectangleKind, Run,
+    WritingDirection,
 };
 use crate::fallback::{
     Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
@@ -6756,8 +6756,8 @@ impl LineBox {
             text_length: text.end - text.start,
             first_run: index_of(runs.start),
             run_count: index_of(runs.len()),
-            first_formula_piece: index_of(pieces.start),
-            formula_piece_count: index_of(pieces.len()),
+            first_piece: index_of(pieces.start),
+            piece_count: index_of(pieces.len()),
             direction: self.direction,
         }
     }
@@ -6845,7 +6845,7 @@ impl Writer<'_> {
                 }
                 run_index += 1;
             }
-            let first_piece = group.formula_pieces.len();
+            let first_piece = group.pieces.len();
             write_pieces(
                 group,
                 &mut part,
@@ -6865,7 +6865,7 @@ impl Writer<'_> {
                 units(line_start)..units(line_start + offset_of(utf16.len().saturating_sub(1)))
             });
             let runs = first_run..group.runs.len();
-            let line_pieces = first_piece..group.formula_pieces.len();
+            let line_pieces = first_piece..group.pieces.len();
             group
                 .lines
                 .push(line.entry(&part, whole_line, (runs, line_pieces)));
@@ -6948,10 +6948,10 @@ fn write_pieces(
         } else {
             part.text.start.min(text.start)..part.text.end.max(text.end)
         };
-        group.formula_pieces.push(FormulaPiece {
-            formula_id: piece.identity,
-            formula_text_start: piece.formula_text.start,
-            formula_text_length: piece.formula_text.end - piece.formula_text.start,
+        group.pieces.push(Piece {
+            object_id: piece.identity,
+            object_text_start: piece.formula_text.start,
+            object_text_length: piece.formula_text.end - piece.formula_text.start,
             text_start: text.start,
             text_length: text.end - text.start,
             left,

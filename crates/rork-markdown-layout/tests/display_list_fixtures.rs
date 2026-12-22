@@ -12,8 +12,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use rork_markdown_layout::display_list::{
-    FORMULA_PIECE_LENGTH, FormulaPiece, GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line,
-    LineGroup, LineGroupContents, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run,
+    GLYPH_LENGTH, Glyph, HEADER_LENGTH, LINE_LENGTH, Line, LineGroup, LineGroupContents,
+    PIECE_LENGTH, Piece, RECTANGLE_LENGTH, RUN_LENGTH, Rectangle, RectangleKind, Run,
     STROKE_LENGTH, Stroke, VERTICAL_OFFSET_LENGTH, WritingDirection,
 };
 use rork_markdown_layout::font::{Font, TableData};
@@ -56,8 +56,8 @@ fn line(
         text_length: text.1 - text.0,
         first_run: runs.0,
         run_count: runs.1 - runs.0,
-        first_formula_piece: 0,
-        formula_piece_count: 0,
+        first_piece: 0,
+        piece_count: 0,
         direction: WritingDirection::LeftToRight,
     }
 }
@@ -357,7 +357,7 @@ fn task_boxes() -> LineGroupContents {
 /// The formula's numerator and denominator are runs that overlap, its fraction bar is a rule and
 /// the line through its `x` is a stroke. The paragraph's source starts at offset 120 in the
 /// reply, so the formula's `$` lies at 124.
-fn formula_pieces() -> LineGroupContents {
+fn pieces() -> LineGroupContents {
     let mut glyphs = spaced_glyphs(40, 4, 7.5);
     glyphs.extend([
         math_glyph(20, 0.0),
@@ -366,27 +366,27 @@ fn formula_pieces() -> LineGroupContents {
         math_glyph(23, 0.0),
     ]);
     glyphs.extend(spaced_glyphs(50, 3, 7.5));
-    let piece = |text: (u32, u32), edges: (f32, f32), height: f32, depth: f32| FormulaPiece {
-        formula_id: 124,
-        formula_text_start: 4,
-        formula_text_length: 20,
+    let piece = |text: (u32, u32), edges: (f32, f32), height: f32, depth: f32| Piece {
+        object_id: 124,
+        object_text_start: 4,
+        object_text_length: 20,
         text_start: text.0,
         text_length: text.1 - text.0,
         left: edges.0,
         right: edges.1,
         height,
         depth,
-        ..FormulaPiece::default()
+        ..Piece::default()
     };
     LineGroupContents {
         lines: vec![
             Line {
-                formula_piece_count: 1,
+                piece_count: 1,
                 ..line(0.0, 30.0, 20.0, (0.0, 49.0), (0, 13), (0, 4))
             },
             Line {
-                first_formula_piece: 1,
-                formula_piece_count: 1,
+                first_piece: 1,
+                piece_count: 1,
                 ..line(30.0, 26.0, 48.0, (0.0, 32.5), (13, 27), (4, 6))
             },
         ],
@@ -416,14 +416,14 @@ fn formula_pieces() -> LineGroupContents {
             end_y: 41.0,
             thickness: 0.75,
         }],
-        formula_pieces: vec![
-            FormulaPiece {
+        pieces: vec![
+            Piece {
                 first_run: 1,
                 run_count: 3,
                 rectangle_count: 1,
                 ..piece((4, 13), (30.0, 49.0), 12.0, 8.0)
             },
-            FormulaPiece {
+            Piece {
                 first_run: 4,
                 run_count: 1,
                 first_rectangle: 1,
@@ -442,7 +442,7 @@ fn formula_without_glyphs() -> LineGroupContents {
         lines: vec![Line {
             ink_top: 3.0,
             ink_bottom: 19.0,
-            formula_piece_count: 1,
+            piece_count: 1,
             ..line(0.0, 22.0, 16.0, (0.0, 20.0), (0, 15), (0, 0))
         }],
         rectangles: vec![
@@ -451,15 +451,15 @@ fn formula_without_glyphs() -> LineGroupContents {
             rectangle(RectangleKind::Rule, 0, 1.0, 3.0, 0.5, 16.0),
             rectangle(RectangleKind::Rule, 0, 18.5, 3.0, 0.5, 16.0),
         ],
-        formula_pieces: vec![FormulaPiece {
-            formula_id: 0,
-            formula_text_length: 15,
+        pieces: vec![Piece {
+            object_id: 0,
+            object_text_length: 15,
             text_length: 15,
             right: 20.0,
             height: 13.0,
             depth: 3.0,
             rectangle_count: 4,
-            ..FormulaPiece::default()
+            ..Piece::default()
         }],
         ..LineGroupContents::default()
     }
@@ -469,21 +469,21 @@ fn formula_without_glyphs() -> LineGroupContents {
 fn scrolling_formula() -> LineGroupContents {
     LineGroupContents {
         lines: vec![Line {
-            formula_piece_count: 1,
+            piece_count: 1,
             ..line(0.0, 30.0, 20.0, (0.0, 300.0), (0, 56), (0, 1))
         }],
         runs: vec![run(4, (0, 56), 0.0, 420.0, (0, 56))],
         glyphs: spaced_glyphs(100, 56, 7.5),
-        formula_pieces: vec![FormulaPiece {
-            formula_id: 31,
-            formula_text_length: 56,
+        pieces: vec![Piece {
+            object_id: 31,
+            object_text_length: 56,
             text_length: 56,
             right: 420.0,
             height: 12.0,
             depth: 6.0,
             run_count: 1,
             scrolls: true,
-            ..FormulaPiece::default()
+            ..Piece::default()
         }],
         ..LineGroupContents::default()
     }
@@ -492,18 +492,18 @@ fn scrolling_formula() -> LineGroupContents {
 /// A piece whose line continues into the next line group, so each group repeats its entry with the
 /// runs that lie in that group.
 fn continued_formula() -> Vec<LineGroupContents> {
-    let piece = FormulaPiece {
-        formula_id: 8,
-        formula_text_length: 9,
+    let piece = Piece {
+        object_id: 8,
+        object_text_length: 9,
         text_length: 9,
         right: 60.0,
         height: 10.0,
         depth: 4.0,
         run_count: 1,
-        ..FormulaPiece::default()
+        ..Piece::default()
     };
     let line = Line {
-        formula_piece_count: 1,
+        piece_count: 1,
         ..line(0.0, 22.0, 17.0, (0.0, 60.0), (0, 9), (0, 1))
     };
     let first = LineGroupContents {
@@ -511,7 +511,7 @@ fn continued_formula() -> Vec<LineGroupContents> {
         lines: vec![line],
         runs: vec![run(4, (1, 5), 0.0, 30.0, (0, 4))],
         glyphs: spaced_glyphs(80, 4, 7.5),
-        formula_pieces: vec![piece],
+        pieces: vec![piece],
         ..LineGroupContents::default()
     };
     let second = LineGroupContents {
@@ -547,7 +547,7 @@ fn symbol(id: u16, x: f32, y: f32, script: bool) -> MathGlyph {
     }
 }
 
-fn formula_piece(
+fn piece(
     source_start: usize,
     (glyphs, rules): (Range<usize>, Range<usize>),
     (left, right): (f32, f32),
@@ -580,9 +580,9 @@ fn relation() -> FormulaLayout {
         ],
         rules: Vec::new(),
         pieces: vec![
-            formula_piece(0, (0..2, 0..0), (0.0, 12.0), (7.0, 2.0)),
-            formula_piece(2, (2..4, 0..0), (14.0, 27.0), (7.0, 2.0)),
-            formula_piece(4, (4..5, 0..0), (30.0, 35.0), (7.0, 2.0)),
+            piece(0, (0..2, 0..0), (0.0, 12.0), (7.0, 2.0)),
+            piece(2, (2..4, 0..0), (14.0, 27.0), (7.0, 2.0)),
+            piece(4, (4..5, 0..0), (30.0, 35.0), (7.0, 2.0)),
         ],
         rows: Vec::new(),
     }
@@ -601,8 +601,8 @@ fn sum() -> FormulaLayout {
         ],
         rules: Vec::new(),
         pieces: vec![
-            formula_piece(0, (0..2, 0..0), (0.0, 12.0), (7.0, 2.0)),
-            formula_piece(2, (2..3, 0..0), (14.0, 19.0), (7.0, 2.0)),
+            piece(0, (0..2, 0..0), (0.0, 12.0), (7.0, 2.0)),
+            piece(2, (2..3, 0..0), (14.0, 19.0), (7.0, 2.0)),
         ],
         rows: Vec::new(),
     }
@@ -616,7 +616,7 @@ fn letter(id: u16) -> FormulaLayout {
         depth: 2.0,
         glyphs: vec![symbol(id, 0.0, 0.0, false)],
         rules: Vec::new(),
-        pieces: vec![formula_piece(0, (0..1, 0..0), (0.0, 5.0), (7.0, 2.0))],
+        pieces: vec![piece(0, (0..1, 0..0), (0.0, 5.0), (7.0, 2.0))],
         rows: Vec::new(),
     }
 }
@@ -721,7 +721,7 @@ fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
             width: 3.5,
             height: 0.5,
         }],
-        pieces: vec![formula_piece(0, (0..2, 0..1), (0.0, 3.5), (13.0, 8.0))],
+        pieces: vec![piece(0, (0..2, 0..1), (0.0, 3.5), (13.0, 8.0))],
         rows: Vec::new(),
     };
     let square = FormulaLayout {
@@ -730,7 +730,7 @@ fn inline_formulas() -> Outcome<Vec<LineGroupContents>> {
         depth: 2.0,
         glyphs: vec![symbol(22, 0.0, 0.0, false), symbol(26, 5.0, -3.5, true)],
         rules: Vec::new(),
-        pieces: vec![formula_piece(0, (0..2, 0..0), (0.0, 8.5), (7.0, 2.0))],
+        pieces: vec![piece(0, (0..2, 0..0), (0.0, 8.5), (7.0, 2.0))],
         rows: Vec::new(),
     };
     typeset(
@@ -785,7 +785,7 @@ fn formula_of_rules() -> Outcome<Vec<LineGroupContents>> {
             side(1.0, -13.0, 0.5, 16.0),
             side(18.5, -13.0, 0.5, 16.0),
         ],
-        pieces: vec![formula_piece(0, (0..0, 0..4), (0.0, 20.0), (13.0, 3.0))],
+        pieces: vec![piece(0, (0..0, 0..4), (0.0, 20.0), (13.0, 3.0))],
         rows: Vec::new(),
     };
     typeset(
@@ -807,7 +807,7 @@ fn scrolled_formula_piece() -> Outcome<Vec<LineGroupContents>> {
         depth: 2.0,
         glyphs,
         rules: Vec::new(),
-        pieces: vec![formula_piece(0, (0..10, 0..0), (0.0, 50.0), (7.0, 2.0))],
+        pieces: vec![piece(0, (0..10, 0..0), (0.0, 50.0), (7.0, 2.0))],
         rows: Vec::new(),
     };
     typeset("a \u{2066}X\u{2069}, b", 30.0, &[wide])
@@ -839,12 +839,7 @@ fn display_fraction(whole: bool) -> FormulaLayout {
             width: 5.0,
             height: 0.5,
         }],
-        pieces: vec![formula_piece(
-            0,
-            (0..count, 0..1),
-            (0.0, width),
-            (15.0, 10.0),
-        )],
+        pieces: vec![piece(0, (0..count, 0..1), (0.0, width), (15.0, 10.0))],
         rows: Vec::new(),
     }
 }
@@ -899,16 +894,16 @@ fn inverted_box() -> Outcome<Vec<u8>> {
     let top = 16_777_216.0;
     let contents = LineGroupContents {
         lines: vec![Line {
-            formula_piece_count: 1,
+            piece_count: 1,
             ..line(top, 32.0, top + 16.0, (0.0, 20.0), (0, 3), (0, 0))
         }],
-        formula_pieces: vec![FormulaPiece {
-            formula_text_length: 3,
+        pieces: vec![Piece {
+            object_text_length: 3,
             text_length: 3,
             right: 20.0,
             height: 3.0,
             depth: 1.0,
-            ..FormulaPiece::default()
+            ..Piece::default()
         }],
         ..LineGroupContents::default()
     };
@@ -927,7 +922,7 @@ fn formula_piece_at(contents: &LineGroupContents, index: usize) -> usize {
         + contents.vertical_offsets.len() * VERTICAL_OFFSET_LENGTH
         + contents.rectangles.len() * RECTANGLE_LENGTH
         + contents.strokes.len() * STROKE_LENGTH
-        + index * FORMULA_PIECE_LENGTH
+        + index * PIECE_LENGTH
 }
 
 fn newer_minor_version() -> Outcome<Vec<u8>> {
@@ -964,7 +959,7 @@ fn rejections() -> Outcome<Vec<Vec<u8>>> {
     put_u32(&mut too_many_lines, 12, length);
     let longer = u32::try_from(valid.len() + 4)?;
     let glyphs_at = run_at(&styles, styles.runs.len());
-    let formula = formula_pieces();
+    let formula = pieces();
     let formula_valid = formula.to_bytes()?;
     let formula_changed = |change: &dyn Fn(&mut Vec<u8>)| {
         let mut group = formula_valid.clone();
@@ -1009,7 +1004,7 @@ fn valid_cases() -> Vec<(&'static str, Vec<LineGroupContents>)> {
         ("color-and-outline-glyphs", vec![color_and_outline_glyphs()]),
         ("decorations", vec![decorations()]),
         ("task-boxes", vec![task_boxes()]),
-        ("formula-pieces", vec![formula_pieces()]),
+        ("formula-pieces", vec![pieces()]),
         ("formula-without-glyphs", vec![formula_without_glyphs()]),
         ("scrolling-formula", vec![scrolling_formula()]),
         ("continued-formula", continued_formula()),
@@ -1062,7 +1057,7 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
         group.vertical_offset_count(),
         group.rectangle_count(),
         group.stroke_count(),
-        group.formula_piece_count(),
+        group.piece_count(),
         group.top(),
         group.bottom(),
     );
@@ -1094,7 +1089,7 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
         for run in group.runs_of(&line) {
             describe_run(transcript, group, &run);
         }
-        for piece in group.formula_pieces_of(&line) {
+        for piece in group.pieces_of(&line) {
             describe_piece(transcript, &piece);
         }
     }
@@ -1157,13 +1152,13 @@ fn describe_run(transcript: &mut String, group: &LineGroup<'_>, run: &Run) {
     }
 }
 
-fn describe_piece(transcript: &mut String, piece: &FormulaPiece) {
+fn describe_piece(transcript: &mut String, piece: &Piece) {
     let _ = write!(
         transcript,
-        "  piece formula={} formula-text={}..{} text={}..{} edges={}..{} height={} depth={} runs={}..{} rectangles={}..{} strokes={}..{}",
-        piece.formula_id,
-        piece.formula_text_start,
-        u64::from(piece.formula_text_start) + u64::from(piece.formula_text_length),
+        "  piece object={} object-text={}..{} text={}..{} edges={}..{} height={} depth={} runs={}..{} rectangles={}..{} strokes={}..{}",
+        piece.object_id,
+        piece.object_text_start,
+        u64::from(piece.object_text_start) + u64::from(piece.object_text_length),
         piece.text_start,
         u64::from(piece.text_start) + u64::from(piece.text_length),
         piece.left,

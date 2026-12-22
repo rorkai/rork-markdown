@@ -1546,7 +1546,7 @@ package final class CoreBlockLayout: UnitLayout {
             let paragraph = paragraphs[part.paragraph]
             let group = paragraph.displayList.lineGroups[part.group]
             let line = group.line(at: part.line)
-            let formulaRuns = line.formulaPieceIndices.map { group.formulaPiece(at: $0).runIndices }
+            let formulaRuns = line.pieceIndices.map { group.piece(at: $0).runIndices }
             for runIndex in line.runIndices
             where !formulaRuns.contains(where: { $0.contains(runIndex) }) {
                 let run = group.run(at: runIndex)
@@ -1782,13 +1782,13 @@ package final class CoreBlockLayout: UnitLayout {
     /// color of its formula.
     private func formulaPieces(
         onLine index: Int
-    ) -> [(piece: LineGroup.FormulaPiece, group: LineGroup, color: UIColor)] {
+    ) -> [(piece: LineGroup.Piece, group: LineGroup, color: UIColor)] {
         lineParts[index].flatMap { part in
             let paragraph = paragraphs[part.paragraph]
             let group = paragraph.displayList.lineGroups[part.group]
-            return group.line(at: part.line).formulaPieceIndices.map { pieceIndex in
-                let piece = group.formulaPiece(at: pieceIndex)
-                let start = paragraph.start + piece.formulaTextRange.lowerBound
+            return group.line(at: part.line).pieceIndices.map { pieceIndex in
+                let piece = group.piece(at: pieceIndex)
+                let start = paragraph.start + piece.objectTextRange.lowerBound
                 return (piece, group, color(at: start))
             }
         }

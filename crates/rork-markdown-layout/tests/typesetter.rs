@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::display_list::{
-    FormulaPiece, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
+    LineGroup, LineGroupContents, MAX_GLYPHS, Piece, WritingDirection,
 };
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
@@ -9288,14 +9288,11 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
         &ParagraphStyle::default(),
         &mut groups,
     )?;
-    let pieces: Vec<&FormulaPiece> = groups
-        .iter()
-        .flat_map(|group| &group.formula_pieces)
-        .collect();
+    let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
     let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = pieces
         .iter()
         .map(|piece| {
-            let ranges = (piece.formula_id, piece.text_start, piece.text_length);
+            let ranges = (piece.object_id, piece.text_start, piece.text_length);
             (
                 ranges.0,
                 ranges.1,
@@ -9311,7 +9308,7 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let piece_glyphs: usize = groups
         .iter()
         .flat_map(|group| {
-            group.formula_pieces.iter().flat_map(|piece| {
+            group.pieces.iter().flat_map(|piece| {
                 let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
                 group.runs[runs].iter().map(|run| run.glyph_count as usize)
             })
@@ -9473,17 +9470,14 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
             },
             &mut groups,
         )?;
-        let pieces: Vec<&FormulaPiece> = groups
-            .iter()
-            .flat_map(|group| &group.formula_pieces)
-            .collect();
+        let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
         assert_eq!(pieces.len(), 2);
         if width.is_infinite() {
             assert!(pieces[0].right <= pieces[1].left);
         }
         for group in &groups {
             LineGroup::new(&group.to_bytes()?)?;
-            for piece in &group.formula_pieces {
+            for piece in &group.pieces {
                 let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
                 assert!(group.runs[runs].iter().all(|run| run.bidi_level == 126));
             }
@@ -9615,16 +9609,13 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         let [line] = group.lines.as_slice() else {
             panic!("{} lines", group.lines.len());
         };
-        let [piece] = group.formula_pieces.as_slice() else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let [piece] = group.pieces.as_slice() else {
+            panic!("{} pieces", group.pieces.len());
         };
         assert_eq!((line.text_start, line.text_length), (0, 4));
         assert_eq!((line.left, line.right), line_edges);
         assert_eq!((piece.text_start, piece.text_length), (0, 4));
-        assert_eq!(
-            (piece.formula_text_start, piece.formula_text_length),
-            (0, 4)
-        );
+        assert_eq!((piece.object_text_start, piece.object_text_length), (0, 4));
         assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
         assert_eq!(group.rectangles.len(), 1);
     }
@@ -9715,8 +9706,8 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         let [group] = groups.as_slice() else {
             panic!("{} line groups", groups.len());
         };
-        let [piece] = group.formula_pieces.as_slice() else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let [piece] = group.pieces.as_slice() else {
+            panic!("{} pieces", group.pieces.len());
         };
         let [run] = group.runs.as_slice() else {
             panic!("{} runs", group.runs.len());
@@ -9863,9 +9854,8 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
             (tag, last_tag),
         ];
         assert_eq!(placed, expected, "{case:?} {centers}");
-        let ([rule], [piece]) = (group.rectangles.as_slice(), group.formula_pieces.as_slice())
-        else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let ([rule], [piece]) = (group.rectangles.as_slice(), group.pieces.as_slice()) else {
+            panic!("{} pieces", group.pieces.len());
         };
         let rule = (rule.x, rule.y - group.lines[0].baseline);
         assert_eq!(rule, (lefts[2], 11.0 + shift));

@@ -13,9 +13,9 @@ line top=0 height=16 baseline=13 ink=0..16 edges=0..64 text=0..25 direction=ltr
     glyph 21 cluster=0 x=7
   run font=1 style=1 level=2 text=23..25 x=59 advance=5
     glyph 31 cluster=0 x=0
-  piece formula=122 formula-text=2..17 text=2..17 edges=10..30 height=13 depth=3 runs=1..1 rectangles=0..4 strokes=0..0
-  piece formula=140 formula-text=20..25 text=20..23 edges=45..57 height=7 depth=2 runs=2..3 rectangles=4..4 strokes=0..0
-  piece formula=140 formula-text=20..25 text=23..25 edges=57..64 height=7 depth=2 runs=3..4 rectangles=4..4 strokes=0..0
+  piece object=122 object-text=2..17 text=2..17 edges=10..30 height=13 depth=3 runs=1..1 rectangles=0..4 strokes=0..0
+  piece object=140 object-text=20..25 text=20..23 edges=45..57 height=7 depth=2 runs=2..3 rectangles=4..4 strokes=0..0
+  piece object=140 object-text=20..25 text=23..25 edges=57..64 height=7 depth=2 runs=3..4 rectangles=4..4 strokes=0..0
 rectangle rule color=3 x=11 y=0 width=18 height=0.5
 rectangle rule color=3 x=11 y=15.5 width=18 height=0.5
 rectangle rule color=3 x=11 y=0 width=0.5 height=16

@@ -43,7 +43,7 @@ pub const RECTANGLE_LENGTH: usize = 20;
 pub const STROKE_LENGTH: usize = 24;
 
 /// The length of a formula piece's entry, in bytes.
-pub const FORMULA_PIECE_LENGTH: usize = 64;
+pub const PIECE_LENGTH: usize = 64;
 
 /// The most lines that a line group holds.
 pub const MAX_LINES: usize = 32;
@@ -99,9 +99,9 @@ pub struct Line {
     /// runs inside a formula piece.
     pub run_count: u32,
     /// The index of the line's first formula piece in the line group.
-    pub first_formula_piece: u32,
+    pub first_piece: u32,
     /// The number of the line's formula pieces, which follow one another in visual order.
-    pub formula_piece_count: u32,
+    pub piece_count: u32,
     /// The paragraph's direction.
     pub direction: WritingDirection,
 }
@@ -255,14 +255,14 @@ pub struct Stroke {
 /// formula's caret positions and hit area, and its runs and their glyphs may overlap and come in
 /// any order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FormulaPiece {
+pub struct Piece {
     /// The formula's identity, which is the offset of its opening delimiter in the reply's source,
     /// in UTF-16 code units.
-    pub formula_id: u32,
+    pub object_id: u32,
     /// The start of the formula's text range.
-    pub formula_text_start: u32,
+    pub object_text_start: u32,
     /// The length of the formula's text range, in UTF-16 code units.
-    pub formula_text_length: u32,
+    pub object_text_length: u32,
     /// The start of the piece's text range, which lies inside the formula's and the line's.
     pub text_start: u32,
     /// The length of the piece's text range, in UTF-16 code units, at least 1.
@@ -354,7 +354,7 @@ pub struct LineGroupContents {
     /// The strokes, in the order a renderer draws them.
     pub strokes: Vec<Stroke>,
     /// The formula pieces of every line, line after line.
-    pub formula_pieces: Vec<FormulaPiece>,
+    pub pieces: Vec<Piece>,
     /// The pen position of each glyph, in the order of `glyphs`, or nothing when every glyph sits
     /// at its pen position.
     ///

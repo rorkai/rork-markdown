@@ -1304,7 +1304,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                     content = content.max(run.text_start.saturating_add(run.text_length.into()));
                 }
             }
-            for piece in group.formula_pieces_of(entry) {
+            for piece in group.pieces_of(entry) {
                 content = content.max(piece.text_start.saturating_add(piece.text_length));
             }
         }
@@ -1363,7 +1363,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 continue;
             };
             let mut pieces = group
-                .formula_pieces_of(entry)
+                .pieces_of(entry)
                 .map(|piece| {
                     let runs = piece.first_run..piece.first_run.saturating_add(piece.run_count);
                     let text = piece.text_start..piece.text_start.saturating_add(piece.text_length);
@@ -1432,17 +1432,17 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             };
             let pen_positions = self.groups.pen_positions(*group_index);
             let mut piece_runs = Vec::new();
-            for piece in group.formula_pieces_of(entry) {
+            for piece in group.pieces_of(entry) {
                 spans.push(Span {
                     text: piece.text_start..piece.text_start + piece.text_length,
                     start: piece.left,
                     end: piece.right.max(piece.left),
                     direction: WritingDirection::LeftToRight,
                     formula: Some(
-                        piece.formula_text_start
+                        piece.object_text_start
                             ..piece
-                                .formula_text_start
-                                .saturating_add(piece.formula_text_length),
+                                .object_text_start
+                                .saturating_add(piece.object_text_length),
                     ),
                 });
                 piece_runs.push(piece.first_run..piece.first_run + piece.run_count);

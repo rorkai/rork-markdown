@@ -12,7 +12,7 @@ line top=0 height=30 baseline=20 ink=1..29 edges=0..49 text=0..13 direction=ltr
     glyph 21 cluster=0 x=0 y=5
   run font=4 style=0 level=0 text=12..13 x=40 advance=9
     glyph 22 cluster=0 x=0
-  piece formula=124 formula-text=4..24 text=4..13 edges=30..49 height=12 depth=8 runs=1..4 rectangles=0..1 strokes=0..0
+  piece object=124 object-text=4..24 text=4..13 edges=30..49 height=12 depth=8 runs=1..4 rectangles=0..1 strokes=0..0
 line top=30 height=26 baseline=48 ink=31..55 edges=0..32.5 text=13..27 direction=ltr
   run font=4 style=0 level=0 text=21..22 x=1.5 advance=7
     glyph 23 cluster=0 x=0
@@ -20,6 +20,6 @@ line top=30 height=26 baseline=48 ink=31..55 edges=0..32.5 text=13..27 direction
     glyph 50 cluster=0 x=0
     glyph 51 cluster=1 x=7.5
     glyph 52 cluster=2 x=15
-  piece formula=124 formula-text=4..24 text=13..24 edges=0..10 height=9 depth=4 runs=4..5 rectangles=1..1 strokes=0..1
+  piece object=124 object-text=4..24 text=13..24 edges=0..10 height=9 depth=4 runs=4..5 rectangles=1..1 strokes=0..1
 rectangle rule color=0 x=31.5 y=16.5 width=7 height=0.5
 stroke color=0 start=1.5,51.5 end=8.5,41 thickness=0.75

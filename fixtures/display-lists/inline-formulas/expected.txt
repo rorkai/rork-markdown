@@ -27,10 +27,10 @@ line top=0 height=21 baseline=13 ink=0..21 edges=0..80 text=0..32 direction=ltr
     glyph 21 cluster=0 x=7
   run font=1 style=1 level=2 text=31..32 x=75 advance=5
     glyph 31 cluster=0 x=0
-  piece formula=122 formula-text=2..7 text=2..5 edges=10..22 height=7 depth=2 runs=1..2 rectangles=0..0 strokes=0..0
-  piece formula=122 formula-text=2..7 text=5..7 edges=22..29 height=7 depth=2 runs=2..3 rectangles=0..0 strokes=0..0
-  piece formula=127 formula-text=7..17 text=7..17 edges=29..32.5 height=13 depth=8 runs=3..4 rectangles=0..1 strokes=0..0
-  piece formula=142 formula-text=22..27 text=22..27 edges=47.5..56 height=7 depth=2 runs=5..7 rectangles=1..1 strokes=0..0
-  piece formula=148 formula-text=28..32 text=28..31 edges=61..73 height=7 depth=2 runs=8..9 rectangles=1..1 strokes=0..0
-  piece formula=148 formula-text=28..32 text=31..32 edges=73..80 height=7 depth=2 runs=9..10 rectangles=1..1 strokes=0..0
+  piece object=122 object-text=2..7 text=2..5 edges=10..22 height=7 depth=2 runs=1..2 rectangles=0..0 strokes=0..0
+  piece object=122 object-text=2..7 text=5..7 edges=22..29 height=7 depth=2 runs=2..3 rectangles=0..0 strokes=0..0
+  piece object=127 object-text=7..17 text=7..17 edges=29..32.5 height=13 depth=8 runs=3..4 rectangles=0..1 strokes=0..0
+  piece object=142 object-text=22..27 text=22..27 edges=47.5..56 height=7 depth=2 runs=5..7 rectangles=1..1 strokes=0..0
+  piece object=148 object-text=28..32 text=28..31 edges=61..73 height=7 depth=2 runs=8..9 rectangles=1..1 strokes=0..0
+  piece object=148 object-text=28..32 text=31..32 edges=73..80 height=7 depth=2 runs=9..10 rectangles=1..1 strokes=0..0
 rectangle rule color=3 x=29 y=9.75 width=3.5 height=0.5
