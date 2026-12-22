@@ -522,7 +522,7 @@ After the release, the next draw waits longer for the GPU. On the phone, the fir
 
 The path to the bar is a projection, not a measurement, and it covers step 6, where the bar is judged. Three changes before then move the 61.7 MB gap of the second run.
 
-- Step 4 draws code cards in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own. How a card follows its own sideways scroll stays open until the prototype measures it before that step, by drawing the shared layer again in every frame or through a small Metal layer of its own while it scrolls.
+- Step 4 draws code cards in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own. While a card scrolls sideways, tiles of its visible rows draw it.
 - Step 5 takes TextKit's 29.8 MB of layouts out for every unit that the layer draws, when selection, hit testing and VoiceOver move to the core's geometry. Step 6 deletes the rest with the tiles.
 - The core's layouts take their place. The memory budget caps them at a third of the 29.8 MB, 9.9 MB, and the cap is a limit, not an estimate.
 

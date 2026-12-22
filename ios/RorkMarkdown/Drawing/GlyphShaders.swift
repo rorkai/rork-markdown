@@ -31,6 +31,14 @@ package enum GlyphShaders {
     /// ways that two edges on that grid cut a pixel, while the exact area drew a pixel where two
     /// struck runs meet 3 levels away from the tiles (macOS 27 and the iOS 27.2 simulator,
     /// 2026-12-20). All three write premultiplied color for source-over blending.
+    ///
+    /// The masked fragment functions draw what the glyph and rectangle functions draw, scaled by
+    /// one channel of a mask image at fragment texture index 4. The mask covers a frame whose
+    /// edges lie on whole pixels, and its image stretches over the frame as a resizable image
+    /// with cap insets does. The image's pixels left and above its center pixel cover the
+    /// frame's left and top edges one to one, those right and below cover its right and bottom
+    /// edges, and the center pixel covers everything between. Outside the frame, the mask covers
+    /// nothing.
     package static let source = """
         #include <metal_stdlib>
         using namespace metal;
@@ -88,10 +96,16 @@ package enum GlyphShaders {
             return output;
         }
 
-        fragment float4 glyphFragment(
-            GlyphFragment input [[stage_in]],
-            array<texture2d<float>, 4> pages [[texture(0)]],
-            const device GlyphOverlap *overlaps [[buffer(0)]]
+        struct GlyphMask {
+            float4 frame;
+            uint2 size;
+            uint channel;
+        };
+
+        static float4 glyphColor(
+            GlyphFragment input,
+            array<texture2d<float>, 4> pages,
+            const device GlyphOverlap *overlaps
         ) {
             constexpr sampler pixels(coord::pixel, filter::nearest, address::clamp_to_zero);
             float4 sample = pages[input.page].sample(pixels, input.texturePoint);
@@ -114,7 +128,7 @@ package enum GlyphShaders {
             return float4(input.color.rgb * coverage, coverage);
         }
 
-        fragment float4 rectangleFragment(GlyphFragment input [[stage_in]]) {
+        static float4 rectangleColor(GlyphFragment input) {
             float4 edges = rint(input.edges * 256.0) / 256.0;
             float2 low = max(input.position.xy - 0.5, edges.xy);
             float2 high = min(input.position.xy + 0.5, edges.zw);
@@ -122,6 +136,55 @@ package enum GlyphShaders {
             float area = max(floor(covered.x * covered.y * 256.0) - 1.0, 0.0) / 255.0;
             float coverage = area * input.color.a;
             return float4(input.color.rgb * coverage, coverage);
+        }
+
+        static float maskCoverage(
+            float2 position,
+            constant GlyphMask &mask,
+            texture2d<float> image
+        ) {
+            float2 pixel = floor(position) - mask.frame.xy;
+            float2 extent = mask.frame.zw - mask.frame.xy;
+            if (any(pixel < 0.0) || any(pixel >= extent)) {
+                return 0.0;
+            }
+            float2 size = float2(mask.size);
+            float2 center = floor(size * 0.5);
+            float2 tail = size - 1.0 - center;
+            float2 point = select(center, pixel, pixel < center);
+            point = select(point, pixel - (extent - size), pixel > extent - 1.0 - tail);
+            return image.read(uint2(point))[mask.channel];
+        }
+
+        fragment float4 glyphFragment(
+            GlyphFragment input [[stage_in]],
+            array<texture2d<float>, 4> pages [[texture(0)]],
+            const device GlyphOverlap *overlaps [[buffer(0)]]
+        ) {
+            return glyphColor(input, pages, overlaps);
+        }
+
+        fragment float4 rectangleFragment(GlyphFragment input [[stage_in]]) {
+            return rectangleColor(input);
+        }
+
+        fragment float4 maskedGlyphFragment(
+            GlyphFragment input [[stage_in]],
+            array<texture2d<float>, 4> pages [[texture(0)]],
+            texture2d<float> maskImage [[texture(4)]],
+            const device GlyphOverlap *overlaps [[buffer(0)]],
+            constant GlyphMask &mask [[buffer(1)]]
+        ) {
+            return glyphColor(input, pages, overlaps)
+                * maskCoverage(input.position.xy, mask, maskImage);
+        }
+
+        fragment float4 maskedRectangleFragment(
+            GlyphFragment input [[stage_in]],
+            texture2d<float> maskImage [[texture(4)]],
+            constant GlyphMask &mask [[buffer(1)]]
+        ) {
+            return rectangleColor(input) * maskCoverage(input.position.xy, mask, maskImage);
         }
         """
 
@@ -131,14 +194,20 @@ package enum GlyphShaders {
 
     /// The states that the renderer sets on the host's encoder.
     ///
-    /// Both pipelines are built for the same attachment pixel formats and sample count, so one
-    /// render pass can draw with either of them.
+    /// Every pipeline is built for the same attachment pixel formats and sample count, so one
+    /// render pass can draw with any of them.
     struct Pipelines {
         /// The pipeline that draws glyph quads from an atlas page.
         let glyphs: any MTLRenderPipelineState
 
         /// The pipeline that fills rectangles.
         let rectangles: any MTLRenderPipelineState
+
+        /// The pipeline that draws glyph quads from an atlas page through a mask.
+        let maskedGlyphs: any MTLRenderPipelineState
+
+        /// The pipeline that fills rectangles through a mask.
+        let maskedRectangles: any MTLRenderPipelineState
 
         /// A state that passes every fragment and writes neither depth nor stencil values.
         let depthStencilState: any MTLDepthStencilState
@@ -189,8 +258,8 @@ package enum GlyphShaders {
     ///   - stencilAttachmentPixelFormat: The pixel format of the render pass's stencil
     ///     attachment, or `invalid` if it has none.
     ///   - sampleCount: The number of samples for each pixel of the render pass's attachments.
-    /// - Returns: The two pipelines, which blend premultiplied color over the color attachment,
-    ///   and a depth and stencil state that leaves the other attachments unchanged.
+    /// - Returns: The pipelines, which blend premultiplied color over the color attachment, and a
+    ///   depth and stencil state that leaves the other attachments unchanged.
     /// - Throws: The error from Metal if the source does not compile or a pipeline cannot be
     ///   built for the pixel formats and sample count, or ``DepthStencilStateUnavailable`` if the
     ///   device returns no depth and stencil state.
@@ -220,6 +289,10 @@ package enum GlyphShaders {
         let glyphs = try await device.makeRenderPipelineState(descriptor: descriptor)
         descriptor.fragmentFunction = library.makeFunction(name: "rectangleFragment")
         let rectangles = try await device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.fragmentFunction = library.makeFunction(name: "maskedGlyphFragment")
+        let maskedGlyphs = try await device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.fragmentFunction = library.makeFunction(name: "maskedRectangleFragment")
+        let maskedRectangles = try await device.makeRenderPipelineState(descriptor: descriptor)
         let depthStencilDescriptor = MTLDepthStencilDescriptor()
         depthStencilDescriptor.depthCompareFunction = .always
         depthStencilDescriptor.isDepthWriteEnabled = false
@@ -231,6 +304,8 @@ package enum GlyphShaders {
         return Pipelines(
             glyphs: glyphs,
             rectangles: rectangles,
+            maskedGlyphs: maskedGlyphs,
+            maskedRectangles: maskedRectangles,
             depthStencilState: depthStencilState
         )
     }

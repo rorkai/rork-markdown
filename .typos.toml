@@ -18,6 +18,7 @@ locale = "en-us"
 [default.extend-identifiers]
 Nd = "Nd"
 isCancelled = "isCancelled"
+touchesCancelled = "touchesCancelled"
 
 [default.extend-words]
 caf = "caf"

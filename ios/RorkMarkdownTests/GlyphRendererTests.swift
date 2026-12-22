@@ -469,7 +469,10 @@ func compiledShadersMatchTheirSource() throws {
     #if !targetEnvironment(macCatalyst)
         let library = try #require(GlyphShaders.compiledLibrary(device: device))
         #expect(
-            Set(library.functionNames) == ["glyphVertex", "glyphFragment", "rectangleFragment"]
+            Set(library.functionNames) == [
+                "glyphVertex", "glyphFragment", "rectangleFragment", "maskedGlyphFragment",
+                "maskedRectangleFragment",
+            ]
         )
     #endif
 }

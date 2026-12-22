@@ -1,28 +1,55 @@
-import UIKit
+package import UIKit
 
 /// The card of a code block at the root of a reply, with the row that names its language and
 /// copies its code, above code that scrolls sideways.
 ///
-/// The ``MarkdownSurfaceView`` adds the tiles of the block's lines to ``contentView`` in the
-/// horizontal coordinates of the block's layouts, so the code scrolls without drawing again. The
-/// card clips the code to its rounded corners and draws its border above the code.
+/// While the ``MarkdownSurfaceView`` draws the card in tiles, as it does throughout a sideways
+/// scroll, it adds the tiles of the block's lines to ``contentView`` in the horizontal
+/// coordinates of the block's layouts, so the code scrolls without drawing again. The card then
+/// clips the code to its rounded corners and draws its border above the code. While the surface's
+/// strips draw the card, the card draws neither its background nor its border.
 ///
 /// Touches anywhere on the card except the copy button go to the surface below, because the
 /// surface's text interaction selects only text under touches that land on the surface itself.
-/// The surface holds the scroll view's pan gesture recognizer, which begins only on the card.
+/// The surface holds the scroll view's pan gesture recognizer, which begins only on the card,
+/// and ``touchRecognizer``, which tells the card when a touch lands on the code and when the last
+/// touch lifts.
 @MainActor
-final class CodeBlockView: UIView, UIScrollViewDelegate {
+package final class CodeBlockView: UIView, UIScrollViewDelegate {
     /// Scrolls the code sideways.
-    let scrollView = CardScrollView()
+    package let scrollView = CardScrollView()
 
     /// Holds the tiles of the block's lines, as wide as the widest line and its padding.
-    let contentView = UIView()
+    package let contentView = UIView()
 
     /// Called with the scroll view's horizontal content offset after the reader scrolls the code.
     var onScroll: ((CGFloat) -> Void)?
 
     /// Called when the reader taps the copy button.
     var onCopy: (() -> Void)?
+
+    /// Called when a touch lands on the code or the last touch lifts, and when a scroll of the
+    /// code starts or ends.
+    var onScrollStateChange: (() -> Void)?
+
+    /// Tells the card when a touch lands on the code and when the last touch lifts, from the
+    /// view that holds the scroll view's pan gesture recognizer.
+    package let touchRecognizer = TouchDownRecognizer()
+
+    /// Whether a touch landed on the code and has not lifted yet.
+    private(set) var isTouched = false
+
+    /// Whether the card draws its background and border, which it leaves to the surface's strips
+    /// while they draw the card.
+    var drawsCard = true {
+        didSet {
+            guard drawsCard != oldValue else {
+                return
+            }
+            layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
+            updateColors(traits: traitCollection)
+        }
+    }
 
     /// How long the copy button shows a check mark after a copy.
     static let copyConfirmation = Duration.seconds(2.5)
@@ -47,7 +74,7 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
         }
     }
 
-    override init(frame: CGRect) {
+    package override init(frame: CGRect) {
         super.init(frame: frame)
         layer.cornerCurve = .continuous
         layer.masksToBounds = true
@@ -67,6 +94,17 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
         )
         scrollView.addSubview(contentView)
         addSubview(scrollView)
+        touchRecognizer.onTouchDown = { [weak self] touches in
+            guard let self, !isHidden,
+                touches.contains(where: { scrollView.bounds.contains($0.location(in: scrollView)) })
+            else {
+                return
+            }
+            touchDown()
+        }
+        touchRecognizer.onTouchUp = { [weak self] in
+            self?.touchUp()
+        }
         languageLabel.lineBreakMode = .byTruncatingTail
         addSubview(languageLabel)
         copyButton.accessibilityHint = "Copies the complete source to the clipboard"
@@ -80,7 +118,7 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    package required init?(coder: NSCoder) {
         fatalError("CodeBlockView is created in code only.")
     }
 
@@ -91,7 +129,7 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     ///   - width: The width of the card in points.
     ///   - style: The style of the reply.
     /// - Returns: The frames, or `nil` if code blocks have no row with the language.
-    static func headerFrames(
+    package static func headerFrames(
         width: CGFloat,
         style: LayoutStyle
     ) -> (label: CGRect, button: CGRect)? {
@@ -126,7 +164,8 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     ///   - block: The code block, whose style the card takes.
     ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
     ///   - contentOffset: The horizontal content offset to show, which the view keeps inside the
-    ///     code's width.
+    ///     code's width. While the reader touches, drags or flicks the code, the view keeps the
+    ///     offset that the scroll gives it, past an end of the code too.
     ///   - traits: The traits that the card's colors resolve with.
     /// - Returns: The horizontal content offset that the view shows.
     @discardableResult
@@ -145,7 +184,7 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
         if card != style.codeBlockBackground {
             card = style.codeBlockBackground
             layer.cornerRadius = card?.cornerRadius ?? 0
-            layer.borderWidth = card?.borderWidth ?? 0
+            layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
             updateColors(traits: traits)
         }
         let headerHeight = configureHeader(block, width: frame.width, style: style)
@@ -168,7 +207,7 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
         }
         let largest = max(0, contentSize.width - scrollFrame.width)
         let offset = min(max(0, contentOffset), largest)
-        if !scrollView.isTracking, !scrollView.isDecelerating,
+        if !isTouched, !scrollView.isTracking, !scrollView.isDecelerating,
             abs(scrollView.contentOffset.x - offset) > 0.01
         {
             scrollView.contentOffset = CGPoint(x: offset, y: 0)
@@ -177,17 +216,23 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
     }
 
     /// Hides the card, stops its scrolling and removes its scroll view's pan gesture recognizer
-    /// from the surface that held it, so that any surface can show another code block on it later.
+    /// and ``touchRecognizer`` from the surface that held them, so that any surface can show
+    /// another code block on it later.
     func prepareForReuse() {
         isHidden = true
         onScroll = nil
+        onScrollStateChange = nil
         onCopy = nil
         showsCopied = false
+        isTouched = false
+        drawsCard = true
+        contentView.isHidden = false
         scrollToStart()
         let pan = scrollView.panGestureRecognizer
         if let holder = pan.view, holder !== scrollView {
             holder.removeGestureRecognizer(pan)
         }
+        touchRecognizer.view?.removeGestureRecognizer(touchRecognizer)
     }
 
     /// Stops the code's scrolling and shows the start of its lines, without telling the surface.
@@ -199,8 +244,26 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
 
     /// Resolves the card's colors again with new traits.
     func updateColors(traits: UITraitCollection) {
-        layer.backgroundColor = card?.color.resolvedColor(with: traits).cgColor
+        layer.backgroundColor = drawsCard ? card?.color.resolvedColor(with: traits).cgColor : nil
         layer.borderColor = card?.borderColor.resolvedColor(with: traits).cgColor
+    }
+
+    /// Tells the card that a touch landed on its code, as ``touchRecognizer`` does.
+    ///
+    /// A run that scrolls the code without touches, such as a test or a benchmark, calls it
+    /// before it drags.
+    package func touchDown() {
+        isTouched = true
+        onScrollStateChange?()
+    }
+
+    /// Tells the card that the last touch on its code lifted, as ``touchRecognizer`` does.
+    package func touchUp() {
+        guard isTouched else {
+            return
+        }
+        isTouched = false
+        onScrollStateChange?()
     }
 
     /// Plays the haptic that confirms a copy.
@@ -210,7 +273,7 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
 
     /// Returns the copy button for a touch on it, and `nil` for a touch elsewhere, so that the
     /// touch reaches the surface.
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let view = super.hitTest(point, with: event)
         guard let view, view === copyButton || view.isDescendant(of: copyButton) else {
             return nil
@@ -220,11 +283,29 @@ final class CodeBlockView: UIView, UIScrollViewDelegate {
 
     /// Tells the surface where the reader scrolled the code, but not when the view itself moves
     /// the code while it places the card.
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    package func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !isConfiguring else {
             return
         }
         onScroll?(scrollView.contentOffset.x)
+    }
+
+    package func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        onScrollStateChange?()
+    }
+
+    package func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+        if !willDecelerate {
+            onScrollStateChange?()
+        }
+    }
+
+    package func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        onScrollStateChange?()
+    }
+
+    package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        onScrollStateChange?()
     }
 
     private func configureHeader(
@@ -332,8 +413,10 @@ private struct CopySymbols: Sendable {
 
 /// A scroll view whose pan gesture recognizer can sit on another view and begins only for
 /// touches inside the scroll view.
-final class CardScrollView: UIScrollView {
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+package final class CardScrollView: UIScrollView {
+    package override func gestureRecognizerShouldBegin(
+        _ gestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
         if gestureRecognizer === panGestureRecognizer,
             !bounds.contains(gestureRecognizer.location(in: self))
         {
