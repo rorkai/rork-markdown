@@ -759,8 +759,16 @@ func coreGeometryMatchesTextKit() throws {
             {
                 result = .known(.hangingSpace)
             }
+            let end = NSMaxRange((text as NSString).range(of: link.text))
             if result == .unexplained, link.destination == other.destination,
-                coverage(link.frames + other.frames) == coverage(link.frames)
+                end < core.textLength,
+                ["لا", "لأ", "لإ", "لآ"].contains(
+                    (text as NSString).substring(with: NSRange(location: end - 1, length: 2))
+                ),
+                compareCoverage(
+                    link.frames,
+                    other.frames + textKit.selectionRects(in: end..<(end + 1)).map(\.rect)
+                ) == .match
             {
                 result = .known(.ligature)
             }

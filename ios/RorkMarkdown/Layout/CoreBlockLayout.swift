@@ -1027,10 +1027,7 @@ package final class CoreBlockLayout: UnitLayout {
             splitGlyphs.map { splitGlyphs in
                 backgroundEdges.contains { splitGlyphs[$0] != nil }
                     || splitGlyphs.contains { change, glyph in
-                        !Self.drawsNoGlyph(
-                            string.attributedSubstring(from: NSRange(glyph)),
-                            startingAtOrAfter: change - glyph.lowerBound
-                        )
+                        splitsInCoreText(glyph, of: string, at: change)
                     }
             } ?? true
         let decorated =
@@ -1684,7 +1681,7 @@ package final class CoreBlockLayout: UnitLayout {
     private func findLinks(
         in string: NSAttributedString,
         characters: NSString,
-        splitGlyphs: [Int: Range<Int>]
+        splitGlyphs: [Int: SplitGlyph]
     ) -> [LinkArea] {
         var links: [LinkArea] = []
         string.enumerateAttribute(
@@ -1696,9 +1693,9 @@ package final class CoreBlockLayout: UnitLayout {
             }
             var linkRange = range.location..<NSMaxRange(range)
             if let glyph = splitGlyphs[linkRange.upperBound],
-                linkRange.contains(glyph.lowerBound)
+                linkRange.contains(glyph.range.lowerBound)
             {
-                let rest = NSRange(linkRange.upperBound..<glyph.upperBound)
+                let rest = NSRange(linkRange.upperBound..<glyph.range.upperBound)
                 var plain = NSRange()
                 let next = string.attribute(
                     .markdownLinkDestination,
@@ -1783,13 +1780,22 @@ package final class CoreBlockLayout: UnitLayout {
         return lines.indices.map { tops[$0]..<max(tops[$0], bottoms[$0]) }
     }
 
+    /// A glyph of the core's runs whose characters differ in style.
+    private struct SplitGlyph {
+        /// The UTF-16 offsets in ``text`` of the glyph's characters.
+        var range: Range<Int>
+
+        /// The index of the glyph's font in the font state.
+        var fontInstance: UInt16
+    }
+
     /// Finds the glyphs of the core's runs that some UTF-16 offsets of ``text`` lie inside.
     ///
     /// - Parameter offsets: The offsets, in any order.
-    /// - Returns: The range of the characters of each such glyph, by the offset inside it, or `nil`
-    ///   when an offset lies inside a cluster that the core keeps whole.
-    private func glyphs(splitBy offsets: [Int]) -> [Int: Range<Int>]? {
-        var glyphs: [Int: Range<Int>] = [:]
+    /// - Returns: Each such glyph by the offset inside it, or `nil` when an offset lies inside a
+    ///   cluster that the core keeps whole.
+    private func glyphs(splitBy offsets: [Int]) -> [Int: SplitGlyph]? {
+        var glyphs: [Int: SplitGlyph] = [:]
         let inner = offsets.filter { $0 > 0 && $0 < textLength }.sorted()
         guard !inner.isEmpty else {
             return glyphs
@@ -1813,10 +1819,12 @@ package final class CoreBlockLayout: UnitLayout {
                     while next < inner.count, inner[next] < end {
                         let following = glyphStarts.partitioningIndex { $0 > inner[next] }
                         let glyphStart = following > 0 ? glyphStarts[following - 1] : start
+                        let glyphEnd = following < glyphStarts.count ? glyphStarts[following] : end
                         if glyphStart < inner[next] {
-                            glyphs[inner[next]] =
-                                glyphStart..<(following < glyphStarts.count
-                                ? glyphStarts[following] : end)
+                            glyphs[inner[next]] = SplitGlyph(
+                                range: glyphStart..<glyphEnd,
+                                fontInstance: run.fontInstance
+                            )
                         }
                         next += 1
                     }
@@ -1826,21 +1834,35 @@ package final class CoreBlockLayout: UnitLayout {
         return glyphs
     }
 
-    /// Returns whether Core Text draws some characters without a glyph that starts at or after a
-    /// UTF-16 offset inside them, where their attributes change.
+    /// Returns whether Core Text draws the characters of a glyph with a glyph that starts at or
+    /// after a UTF-16 offset inside them, where their attributes change.
     ///
-    /// It is false when Core Text splits a ligature at the change, and when a mark after the
-    /// change, such as a vowel on the alef of a lam and alef, has a glyph of its own.
-    private static func drawsNoGlyph(
-        _ characters: NSAttributedString,
-        startingAtOrAfter offset: Int
+    /// Core Text does so when it splits a ligature at the change, and when a mark after the
+    /// change, such as a vowel on the alef of a lam and alef, has a glyph of its own. The
+    /// characters take the font that the core drew them in, because fallback depends on the text
+    /// before them.
+    private func splitsInCoreText(
+        _ glyph: SplitGlyph,
+        of string: NSAttributedString,
+        at offset: Int
     ) -> Bool {
+        guard let font = fonts.font(at: glyph.fontInstance) else {
+            return true
+        }
+        let characters = NSMutableAttributedString(
+            attributedString: string.attributedSubstring(from: NSRange(glyph.range))
+        )
+        characters.addAttribute(
+            .font,
+            value: font,
+            range: NSRange(location: 0, length: characters.length)
+        )
         let line = CTLineCreateWithAttributedString(characters)
         let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-        return !runs.contains { run in
+        return runs.contains { run in
             var indices = [CFIndex](repeating: 0, count: CTRunGetGlyphCount(run))
             CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
-            return indices.contains { $0 >= offset }
+            return indices.contains { $0 >= offset - glyph.range.lowerBound }
         }
     }
 

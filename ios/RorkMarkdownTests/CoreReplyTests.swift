@@ -1028,6 +1028,7 @@ func changesInsideLamAlefThatStayOnTextKit() async throws {
     style.codeSpan.background = .systemGray5
     for (text, isCore) in [
         ("ل[أَحمد](https://example.com)", false), ("لِ[أحمد](https://example.com)", true),
+        ("\u{FBAE}ل[له](https://example.com)", false),
         ("`ل`أحمد", false), ("ل`أحمد`", false), ("`لأ`حمد", true),
     ] {
         let document = ReplyDocument(
