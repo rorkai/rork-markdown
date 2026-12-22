@@ -427,13 +427,9 @@ package final class CoreFontState: Sendable {
 
     /// Adds a font instance and returns the index that style runs and display lists name it by.
     ///
-    /// The instance takes the font's point size and the value of each variation axis that
-    /// `CTFontCopyVariation` reports. Core Text sets the optical size axis of the system font from
-    /// the point size on its own, and `CTFontCopyVariation` reports that value too. It leaves out
-    /// an axis at its default, which the core also keeps at its default (iOS 27.2 simulator,
-    /// 2026-12-17). The instance also takes the feature settings that ``features(of:)`` reads and
-    /// the a, b, c and d of the font's `CTFontGetMatrix`. The state retains the font until it is
-    /// freed.
+    /// The instance takes the font's point size, the values of the variation axes that
+    /// ``variations(of:)`` reads, the feature settings that ``features(of:)`` reads and the a, b, c
+    /// and d of the font's `CTFontGetMatrix`. The state retains the font until it is freed.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core cannot take the font. That happens when the
     ///   font has no `cmap` table, when one of the feature values that ``features(of:)`` gives is
@@ -600,11 +596,7 @@ package final class CoreFontState: Sendable {
                 context.map { Unmanaged<CTFont>.fromOpaque($0).release() }
             }
         )
-        let variation = CTFontCopyVariation(font) as? [NSNumber: NSNumber] ?? [:]
-        let variations = variation.map {
-            RmdVariation(tag: $0.key.uint32Value, value: $0.value.floatValue)
-        }
-        .sorted { $0.tag < $1.tag }
+        let variations = Self.variations(of: font)
         let features = Self.features(of: font)
         let matrix = CTFontGetMatrix(font)
         let characterSet = Self.characterSet(of: font)
@@ -641,6 +633,56 @@ package final class CoreFontState: Sendable {
             throw .status(status)
         }
         return index
+    }
+
+    /// Returns the values of the variation axes of `font` in the order of the axes' tags, which can
+    /// leave out an axis at its default, where the core keeps it too.
+    ///
+    /// `CTFontCopyVariation` reports the values, among them the optical size that Core Text gives
+    /// the system font for its point size (iOS 27.2 simulator, 2026-12-17). It reports nothing for
+    /// the hidden font `.ThonburiUI-Bold`, which draws bold Thai and is a variable font at the
+    /// weight 700 (iOS 27.2 simulator, 2026-12-22). Core Graphics still gives the values of such a
+    /// font, but it names each axis instead of giving its tag, so the tags come from the `fvar`
+    /// table, which lists the axes in the same order.
+    private static func variations(of font: CTFont) -> [RmdVariation] {
+        if let variation = CTFontCopyVariation(font) as? [NSNumber: NSNumber] {
+            return variation.map {
+                RmdVariation(tag: $0.key.uint32Value, value: $0.value.floatValue)
+            }
+            .sorted { $0.tag < $1.tag }
+        }
+        let graphics = CTFontCopyGraphicsFont(font, nil)
+        guard let values = graphics.variations as? [String: NSNumber],
+            let axes = graphics.variationAxes as? [[String: Any]],
+            let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableFvar), []) as Data?
+        else {
+            return []
+        }
+        return zip(axes, variationAxisTags(inTable: Array(table))).compactMap { axis, tag in
+            (axis[CGFont.variationAxisName as String] as? String).flatMap { values[$0] }.map {
+                RmdVariation(tag: tag, value: $0.floatValue)
+            }
+        }
+        .sorted { $0.tag < $1.tag }
+    }
+
+    /// Returns the tag of each axis in the bytes of an `fvar` table, in the table's order, or as
+    /// many of them as a truncated table holds.
+    private static func variationAxisTags(inTable table: [UInt8]) -> [UInt32] {
+        func integer(at offset: Int, length: Int) -> Int? {
+            guard offset + length <= table.count else {
+                return nil
+            }
+            return table[offset..<(offset + length)].reduce(0) { $0 << 8 | Int($1) }
+        }
+        guard let first = integer(at: 4, length: 2), let count = integer(at: 8, length: 2),
+            let length = integer(at: 10, length: 2)
+        else {
+            return []
+        }
+        return (0..<count).compactMap { axis in
+            integer(at: first + axis * length, length: 4).map { UInt32($0) }
+        }
     }
 
     /// Returns the tracking in font units that Core Text adds to the advance of each glyph of
