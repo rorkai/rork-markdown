@@ -12,7 +12,7 @@ use crate::math::parameters::{GlyphConstruction, GlyphPart};
 /// How many font units a variant or an assembly may fall short of a size that comes back from
 /// points and still reach it, because such a size is a little off the whole units that the table
 /// holds.
-const ROUNDING: f64 = 1.0 / 1024.0;
+pub(super) const ROUNDING: f64 = 1.0 / 1024.0;
 
 /// Which glyph of a construction meets a size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
