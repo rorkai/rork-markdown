@@ -444,32 +444,45 @@ extension ReplyLayout {
         )
     }
 
-    /// Returns the ends of the formulas around the text that a position lies in.
+    /// Returns the edge of the first formula that a move through the text comes to.
     ///
     /// - Parameters:
-    ///   - position: A position outside the formulas.
-    ///   - isForward: Whether the text after the position counts, and not the text before it, where
-    ///     a formula starts or ends at the position.
-    /// - Returns: The end of the formula before the text and the start of the one after it, each
-    ///   `nil` if the unit has no formula there.
-    package func formulaEdges(
-        around position: ReplyTextPosition,
+    ///   - position: The position that the move starts from, outside the formulas.
+    ///   - limit: The position where the move ends, or `nil` for a move to the end of the reply or
+    ///     back to its start.
+    ///   - isForward: Whether the move goes forward.
+    /// - Returns: The start of a formula in a move forward and the end of one in a move backward,
+    ///   which can be `position` itself, or `nil` if the move passes no formula.
+    package func formulaEdge(
+        from position: ReplyTextPosition,
+        to limit: ReplyTextPosition?,
         isForward: Bool
-    ) -> (before: ReplyTextPosition?, after: ReplyTextPosition?) {
-        guard let (unit, offset) = resolve(position) else {
-            return (nil, nil)
+    ) -> ReplyTextPosition? {
+        guard var (unit, offset) = resolve(position) else {
+            return nil
         }
-        let start = isForward ? offset : offset - 1
-        let formulas = unit.layout.formulas
-        let next = formulas.partitioningIndex { $0.range.lowerBound > start }
-        return (
-            next > 0
-                ? ReplyTextPosition(unit: unit.id, offset: formulas[next - 1].range.upperBound)
-                : nil,
-            next < formulas.count
-                ? ReplyTextPosition(unit: unit.id, offset: formulas[next].range.lowerBound)
-                : nil
-        )
+        while true {
+            let formulas = unit.layout.formulas
+            let next = formulas.partitioningIndex {
+                isForward ? $0.range.lowerBound >= offset : $0.range.upperBound > offset
+            }
+            if isForward ? next < formulas.count : next > 0 {
+                let edge = ReplyTextPosition(
+                    unit: unit.id,
+                    offset: isForward
+                        ? formulas[next].range.lowerBound : formulas[next - 1].range.upperBound
+                )
+                let past: ComparisonResult = isForward ? .orderedDescending : .orderedAscending
+                return limit.map { compare(edge, $0) == past } == true ? nil : edge
+            }
+            guard unit.id != limit?.unit,
+                let neighbor = isForward ? self.unit(after: unit.id) : self.unit(before: unit.id)
+            else {
+                return nil
+            }
+            unit = neighbor
+            offset = isForward ? 0 : unit.layout.textLength
+        }
     }
 
     /// Returns a range whose ends lie between characters.

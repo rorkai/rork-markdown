@@ -28,6 +28,8 @@ private func mathReply(
         ("$$\nx = 1 \\\\\ny = 2\n$$", nil),
         ("$$x$$\n\n\\[\ny\n\\]", nil),
         ("```math\na\n```", nil),
+        ("```math\n\n  \na\n\nb\n\n```", nil),
+        ("> ```math\n>\n> a\n> ```", "```math\n\na\n```"),
         ("````math\n\\text{```}\n````", nil),
         ("~~~math\na\n~~~", "```math\na\n```"),
         ("```math\na", "```math\na\n```"),
@@ -183,6 +185,8 @@ func wordMovesStopAtFormulas() async throws {
         ("Let\n\n$x$\n\nbe", 3, UITextDirection.storage(.forward), 4),
         ("Let\n\n$x$\n\nbe", 8, .storage(.backward), 7),
         ("Sign:$+$", 4, .storage(.forward), 5), ("$+$-sign", 4, .storage(.backward), 3),
+        ("Let\n\n$+$-sign", 3, .storage(.forward), 4),
+        ("Sign:$+$\n\nEnd", 9, .storage(.backward), 8),
     ]
     for (text, offset, direction, stop) in samples {
         let document = await mathReply(text)
@@ -285,6 +289,28 @@ func voiceOverReadsFormulasInWords() async {
     )
     #expect(elements.first?.accessibilityTraits == .header)
     #expect(elements.map(\.accessibilityFrameInContainerSpace).allSatisfy { !$0.isEmpty })
+}
+
+@MainActor
+@Test("A heading with a formula inside a quote or a list item is one heading")
+func nestedHeadingIsOneElement() async {
+    let document = await mathReply(
+        "> Above $a$\n>\n> ## Roots of $x$ and $y$\n>\n> Let $b$ be.\n\n- # Step $n$"
+    )
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.reply = document.layout
+    let elements = (surface.accessibilityElements ?? []).compactMap {
+        $0 as? UIAccessibilityElement
+    }
+    let headings = elements.filter { $0.accessibilityTraits == .header }
+    #expect(headings.map(\.accessibilityLabel) == ["Roots of x and y", "•\tStep n"])
+    #expect(
+        elements.map(\.accessibilityLabel) == [
+            "Above", "a", "Roots of x and y", "Let", "b", "be.", "•\tStep n",
+        ]
+    )
 }
 
 @MainActor

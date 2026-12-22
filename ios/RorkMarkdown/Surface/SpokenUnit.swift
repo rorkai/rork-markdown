@@ -28,7 +28,7 @@ final class SpokenUnit {
     }
 
     private let formulas: [LaidOutFormula]
-    private let isHeading: Bool
+    private let headings: [Range<Int>]
     private let characters: NSString
     private var language: FormulaAccessibility.Language?
     private var elements: [SpokenUnitElement]?
@@ -36,7 +36,7 @@ final class SpokenUnit {
     /// Creates what VoiceOver reads for a unit whose layout holds a formula.
     init(_ unit: PlacedUnit) {
         formulas = unit.layout.formulas
-        isHeading = unit.isHeading
+        headings = unit.layout.headings
         characters = unit.layout.text as NSString
         let text = unit.layout.textBesideFormulas
         ownWords = Self.hasWords(text) ? text : nil
@@ -81,11 +81,16 @@ final class SpokenUnit {
         in view: UIView,
         openLink: @escaping (String) -> Void
     ) -> [SpokenUnitElement] {
-        let parts = isHeading ? [0..<characters.length] : parts()
-        let frames: [[CGRect]?] = parts.count == 1 ? [nil] : layout.frames(of: parts)
-        let elements = zip(parts, frames).map { range, frames in
-            let element = SpokenUnitElement(in: view, spoken: self, range: range, frames: frames)
-            element.accessibilityTraits = isHeading ? .header : .staticText
+        let parts = parts()
+        let frames: [[CGRect]?] = parts.count == 1 ? [nil] : layout.frames(of: parts.map(\.range))
+        let elements = zip(parts, frames).map { part, frames in
+            let element = SpokenUnitElement(
+                in: view,
+                spoken: self,
+                range: part.range,
+                frames: frames
+            )
+            element.accessibilityTraits = part.isHeading ? .header : .staticText
             return element
         }
         let links = layout.links.filter { !$0.frames.isEmpty }.map { link in
@@ -136,18 +141,40 @@ final class SpokenUnit {
         return language
     }
 
-    /// Returns the ranges of the formulas and of the runs of text between them, in order.
+    /// Returns the ranges of the headings, of the formulas outside them and of the runs of text
+    /// between them, in order.
     ///
     /// A run of only spaces, bullets and the punctuation of a sentence, such as the period after a
     /// formula, has no range, because it would be a stop where VoiceOver says nothing of use.
-    private func parts() -> [Range<Int>] {
-        var parts: [Range<Int>] = []
+    private func parts() -> [(range: Range<Int>, isHeading: Bool)] {
+        var parts: [(range: Range<Int>, isHeading: Bool)] = []
         var end = 0
+        func append(_ range: Range<Int>, isHeading: Bool = false) {
+            if let range = run(in: range) {
+                parts.append((range, isHeading))
+            }
+            end = range.upperBound
+        }
+        var headings = headings[...]
         for formula in formulas {
-            parts += [run(in: end..<formula.range.lowerBound), formula.range].compactMap(\.self)
+            while let heading = headings.first, heading.lowerBound <= formula.range.lowerBound {
+                append(end..<heading.lowerBound)
+                append(heading, isHeading: true)
+                headings.removeFirst()
+            }
+            guard formula.range.lowerBound >= end else {
+                continue
+            }
+            append(end..<formula.range.lowerBound)
+            parts.append((formula.range, false))
             end = formula.range.upperBound
         }
-        return parts + [run(in: end..<characters.length)].compactMap(\.self)
+        for heading in headings {
+            append(end..<heading.lowerBound)
+            append(heading, isHeading: true)
+        }
+        append(end..<characters.length)
+        return parts
     }
 
     /// Returns a range without the spaces at its ends, or `nil` if VoiceOver would say nothing for

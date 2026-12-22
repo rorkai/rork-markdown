@@ -1898,21 +1898,26 @@ package final class ReplyLayout {
     /// points from the left edge of the reply.
     private func content(of entry: Entry) -> Range<CGFloat> {
         let left = entry.wideFormula?.drawingBounds.minX ?? 0
-        return entry.columns?.extent ?? left..<max(width, entry.contentWidth)
+        return entry.columns?.extent ?? left..<max(cardWidth(of: entry), entry.contentWidth)
+    }
+
+    /// Returns the width that the card of a block fits.
+    ///
+    /// After the reply gets another width, the card of a table or a formula keeps the width that
+    /// its units fit until a job lays them out again. A card of the new width around the earlier
+    /// units could lose how far the reader scrolled it, or leave some of a table out.
+    private func cardWidth(of entry: Entry) -> CGFloat {
+        entry.columns == nil && entry.wideFormula == nil ? width : entry.unitsWidth ?? width
     }
 
     /// Returns where the card of a block lies, in points from the left edge of the reply.
-    ///
-    /// After the reply gets another width, the card of a table keeps the place that fits its rows
-    /// until a job lays them out again. A card of the new width around the earlier rows could lose
-    /// how far the reader scrolled it, or leave them out.
     private func cardExtent(of entry: Entry) -> Range<CGFloat> {
-        let shownWidth = entry.columns == nil ? width : entry.unitsWidth ?? width
         let content = content(of: entry)
         let showsInkBesideReply =
             entry.wideFormula != nil
             && styleReference(of: entry).style.mathBlockBackground == nil
-        return content.clamped(to: (showsInkBesideReply ? content.lowerBound : 0)..<shownWidth)
+        let left = showsInkBesideReply ? content.lowerBound : 0
+        return content.clamped(to: left..<cardWidth(of: entry))
     }
 
     /// Finds the code blocks at the root of the reply that a renderer of the app draws and that

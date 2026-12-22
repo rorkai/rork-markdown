@@ -8,7 +8,8 @@ package struct LaidOutFormula: Equatable, Sendable {
     /// They take in the U+2066 before an inline formula and the U+2069 after a closed one.
     package var range: Range<Int>
 
-    /// The delimiter before the formula in the reply's source, with the line break after it.
+    /// The delimiter before the formula in the reply's source, with the line break and the blank
+    /// lines after it.
     package var opening: String
 
     /// The delimiter after the formula in the reply's source, with the line break before it.
