@@ -42,11 +42,11 @@ import UIKit.UIGestureRecognizerSubclass
 ///
 /// If ``drawsTextWithMetal`` is on, strips 128 points tall that ``StripRenderer`` draws off the
 /// main thread show the units that they can draw near the visible area, and tiles draw only the
-/// other units and the formulas that scroll sideways on a clear background. The strips stack from ``ReplyLayout/stripOrigin``, which moves with the text at
-/// the anchor, so a change above the visible area only moves the strips below it. A strip draws
-/// again when one of its units changes or moves within it, and when the appearance changes. Until
-/// every strip of the visible area is ready, tiles draw all units, and the view replaces them
-/// with strips in one layout pass.
+/// other units and the formulas that scroll sideways on a clear background. The strips stack from
+/// ``ReplyLayout/stripOrigin``, which moves with the text at the anchor, so a change above the
+/// visible area only moves the strips below it. A strip draws again when one of its units changes
+/// or moves within it, and when the appearance changes. Until every strip of the visible area is
+/// ready, tiles draw all units, and the view replaces them with strips in one layout pass.
 ///
 /// After the reply or the appearance changes, a view that shows strips keeps showing the layout
 /// before the change, at that layout's height and in its colors, until the strips of the new
@@ -434,7 +434,9 @@ package final class MarkdownSurfaceView: UIView {
     /// How far in points the reader scrolled each card sideways, as its
     /// ``CardView/contentOffset``, by the ids of the cards.
     ///
-    /// A card keeps its offset while it leaves the visible area and comes back.
+    /// A card keeps its offset while it leaves the visible area and comes back. The offsets of
+    /// blocks and parts of formulas that no longer have a card stay until the view shows another
+    /// reply or the reply resets.
     private(set) var cardOffsets: [CardID: CGFloat] = [:]
 
     /// The cards that tiles draw while strips draw the rest, because strips cannot draw the card

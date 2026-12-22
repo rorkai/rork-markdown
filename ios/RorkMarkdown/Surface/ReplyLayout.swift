@@ -883,8 +883,8 @@ package final class ReplyLayout {
             return wideFormula == nil ? nil : .displayFormula
         }
 
-        /// The layout of the display formula that the block is, or `nil` for another block and for a
-        /// formula that fits the width.
+        /// The layout of the display formula that the block is, or `nil` for another block and for
+        /// a formula that fits the width.
         var wideFormula: CoreBlockLayout? {
             guard plan.rootKind == .math, let layout = units.first?.layout as? CoreBlockLayout,
                 layout.contentWidth > layout.width
@@ -2685,10 +2685,10 @@ package final class ReplyLayout {
     /// does not have.
     ///
     /// The core draws ink such as a tall stack of accents past the box of its text. In a block with
-    /// a background and in a display formula on a card, the padding grows by whole points at an edge
-    /// where the ink does so. The background or the card then holds all of the block's ink, and the
-    /// style's padding stays between them. The bottom padding is at least large enough for ink that
-    /// drawing moves down by ``drawingShift``.
+    /// a background and in a display formula on a card, the padding grows by whole points at an
+    /// edge where the ink does so. The background or the card then holds all of the block's ink,
+    /// and the style's padding stays between them. The bottom padding is at least large enough for
+    /// ink that drawing moves down by ``drawingShift``.
     private func padding(of entry: Entry) -> BlockPadding {
         guard !entry.isCustom else {
             return .zero

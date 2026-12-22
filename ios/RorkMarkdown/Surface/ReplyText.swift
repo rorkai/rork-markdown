@@ -665,8 +665,8 @@ extension ReplyLayout {
         card.flatMap { offsets[$0] } ?? 0
     }
 
-    /// Returns the horizontal content offset in points of the card that a line of a unit lies on, or
-    /// 0 for a line without one.
+    /// Returns the horizontal content offset in points of the card that a line of a unit lies on,
+    /// or 0 for a line without one.
     private func offset(
         ofLine line: Int,
         in unit: PlacedUnit,
