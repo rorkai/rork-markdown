@@ -2534,7 +2534,7 @@ impl Typesetter {
         width: f64,
         (kind, scan): (EndKind, &mut Scan),
     ) -> Result<Fit, Error> {
-        self.measured_to = self.measured_to.max(candidate.end);
+        self.measured_to = self.measured_to.max(candidate.measured().end);
         self.line_checks += 1;
         let (fit, verified) = self.fits(text, fonts, start, candidate, width, kind)?;
         match (fit, verified) {
@@ -2615,7 +2615,7 @@ impl Typesetter {
             }
             _ => return Ok(fit == Fit::TooWide { hyphen_only: true }),
         };
-        if !self.spend_at_soft_hyphen(start, candidate.end) {
+        if !self.spend_at_soft_hyphen(start, candidate.measured().end) {
             return Ok(fit == Fit::TooWide { hyphen_only: true });
         }
         let hyphen = self.drawn_hyphen(text, fonts, start, candidate.end)?;
@@ -2668,7 +2668,8 @@ impl Typesetter {
         width: f64,
         kind: EndKind,
     ) -> Result<bool, Error> {
-        if measured == Measured::Rejected || !self.spend(start, candidate.end, (measured, kind)) {
+        let end = candidate.measured().end;
+        if measured == Measured::Rejected || !self.spend(start, end, (measured, kind)) {
             return Ok(false);
         }
         self.own_glyphs_fit(text, fonts, start, candidate, width)
@@ -3063,7 +3064,7 @@ impl Typesetter {
     ) -> Result<bool, Error> {
         if !self.spend(
             start,
-            candidate.end,
+            candidate.measured().end,
             (Measured::TooWide, EndKind::Opportunity),
         ) {
             return Ok(false);
