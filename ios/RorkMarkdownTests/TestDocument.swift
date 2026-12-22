@@ -30,6 +30,7 @@ indirect enum TestBlock {
 
     /// A table whose first row is its header.
     case table([[[TestInline]]])
+    case thematicBreak
 }
 
 /// A list of a test document.
@@ -169,6 +170,10 @@ struct TestDocument {
                 }
                 close(row)
             }
+            close(index)
+        case .thematicBreak:
+            let index = open(.thematicBreak)
+            write("___")
             close(index)
         }
     }

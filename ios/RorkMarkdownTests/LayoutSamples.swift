@@ -51,8 +51,9 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
 
 /// The documents that the layout tests run on.
 ///
-/// One sample covers each block type, and the text-correctness corpus runs in a paragraph, a
-/// heading, a list item followed by another item, and a quote.
+/// One sample covers each block type and one covers quotation marks in Chinese text. The
+/// text-correctness corpus runs in a paragraph, a heading, a list item followed by another item,
+/// and a quote.
 enum LayoutSamples {
     static let directory = URL(filePath: #filePath)
         .deletingLastPathComponent()
@@ -76,7 +77,8 @@ enum LayoutSamples {
         return entries.map { ($0.name, $0.text) }
     }
 
-    /// Returns the samples for each block type, then the corpus in each block context.
+    /// Returns the samples for each block type and for quotation marks, then the corpus in each
+    /// block context.
     static func all() throws -> [LayoutSample] {
         let corpus = try corpus().flatMap { name, text in
             [
@@ -105,12 +107,25 @@ enum LayoutSamples {
                 ),
             ]
         }
-        return blockTypes + corpus
+        return blockTypes + [chineseQuotationMarks] + corpus
     }
 
     static let latin =
         "Pack the umbrella, the map and a sandwich, because the train north along the coast "
         + "takes most of the morning and the café in the station opens late."
+
+    /// A paragraph that quotes Chinese words and one that quotes Latin words.
+    static let chineseQuotationMarks = LayoutSample(
+        name: "chinese quotation marks",
+        document: TestDocument([
+            .paragraph([
+                .text("先打开“安装模式”，再把支架固定在“离地一米”的位置，然后点“开始”按钮，等屏幕显示‘已连接’三个字。")
+            ]),
+            .paragraph([
+                .text("在“Station”应用里打开“Settings”页面，再点“Sync”按钮，就能看到“Rain”和“Snow”两张卡片。")
+            ]),
+        ])
+    )
 
     static let blockTypes: [LayoutSample] = [
         LayoutSample(

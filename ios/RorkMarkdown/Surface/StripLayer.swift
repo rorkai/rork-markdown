@@ -172,6 +172,9 @@ package final class StripLayer: CALayer {
         )
         content.traits.performAsCurrent {
             GlyphRenderer.draw(content.runs, rectangles: content.rectangles, in: ctx)
+            for card in content.cards {
+                card.draw(scale: content.scale, in: ctx)
+            }
         }
     }
 

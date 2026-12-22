@@ -772,8 +772,7 @@ package final class ReplyLayout {
             self.plan = plan
         }
 
-        /// The block's id if it is a code block, whose units draw on the code block's card and
-        /// never in strips.
+        /// The block's id if it is a code block, whose units draw on the code block's card.
         var codeBlock: UInt64? {
             !key.isPlainText && plan.rootKind == .code ? key.id : nil
         }
@@ -1108,8 +1107,8 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether the core lays out the reply's paragraphs, headings, quotes and list items instead
-    /// of TextKit 2.
+    /// Whether the core lays out the reply's paragraphs, headings, quotes, list items and thematic
+    /// breaks instead of TextKit 2.
     ///
     /// A unit stays with TextKit 2 when it holds a formula, a table, an image, a code block or
     /// HTML.
@@ -3282,8 +3281,7 @@ package final class ReplyLayout {
     ///   - end: The index of the unit to stop before. Without it, the work goes to the end of
     ///     the block.
     ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
-    ///     laying it out. A code block never prepares them, because its units draw on its
-    ///     card.
+    ///     laying it out.
     ///   - sharesUnits: Whether the work shares the storage of the block's units instead of
     ///     copying them. Pass `true` only for a layout that ends before the block can change,
     ///     such as one on the main actor. Otherwise the next change to the block copies every
@@ -3309,7 +3307,7 @@ package final class ReplyLayout {
                 ? entry.plan.sharedUnits(from: first, to: end)
                 : ArraySlice(entry.plan.units(from: first, to: end)),
             codeColors: entry.codeColors,
-            preparesGlyphRuns: preparesGlyphRuns && entry.codeBlock == nil,
+            preparesGlyphRuns: preparesGlyphRuns,
             laysOutWithCore: laysOutTextWithCore && !hasBackground(entry, in: styleReference)
         )
     }
@@ -3822,7 +3820,7 @@ package final class ReplyLayout {
     /// The kinds of the records that a unit which the core lays out can hold.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .link,
+        .strikethrough, .codeSpan, .link, .thematicBreak,
     ]
 
     /// Lays out a unit with the core, or returns `nil` when TextKit 2 lays it out, as

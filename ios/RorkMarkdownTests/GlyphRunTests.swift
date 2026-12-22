@@ -993,6 +993,14 @@ let drawingSamples: [LayoutSample] = {
             document: TestDocument([.quote([.paragraph(words)])])
         ),
         LayoutSample(
+            name: "thematic breaks",
+            document: TestDocument([
+                .thematicBreak,
+                .quote([.paragraph(words), .thematicBreak, .paragraph(hebrew)]),
+                .list(TestList(items: [(nil, [.paragraph(words), .thematicBreak])])),
+            ])
+        ),
+        LayoutSample(
             name: "right-to-left code spans",
             document: TestDocument([.paragraph(hebrew)])
         ),
