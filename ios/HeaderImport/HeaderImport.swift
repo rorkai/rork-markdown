@@ -96,6 +96,15 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
         cascade_font: cascadeFont,
         release_context: release
     )
+    let lineBreaks: RmdLineBreaksCallback = { _, text, length, breaks in
+        guard let text, let breaks, length > 0 else { return }
+        breaks[length - 1] = text[length - 1] == 0x0E04 ? 1 : 0
+    }
+    var breakIterator = RmdBreakIterator(
+        context: context,
+        line_breaks: lineBreaks,
+        release_context: release
+    )
     let runs = [RmdStyleRun(start: 0, end: UInt32(text.count), font: 0, style: 0)]
     let sizedFont: RmdSizedFontCallback = { _, font, pointSize, sized in
         sized?.pointee = font
@@ -185,6 +194,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     &index
                 ),
                 rmd_font_state_set_fallback_provider(state, &provider),
+                rmd_font_state_set_break_iterator(state, &breakIterator),
                 rmd_grapheme_cluster_ends(
                     text,
                     text.count,

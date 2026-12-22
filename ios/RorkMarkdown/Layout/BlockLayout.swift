@@ -583,12 +583,30 @@ package final class BlockLayout: UnitLayout {
         textRange(onLinesIn: heights).contains(offset)
     }
 
+    /// Returns where some ranges of ``text`` lie on a line.
+    ///
+    /// In text that runs only left to right, the line itself knows where a range starts and ends.
+    /// Other text needs a query of the text layout manager for each range, which takes longer the
+    /// further the line is from the start of its paragraph.
     package func extents(
         of ranges: [Range<Int>],
         onLine line: Int
     ) -> [[ClosedRange<CGFloat>]] {
-        ranges.map { range in
-            selectionRects(in: range, onLines: line..<line + 1).map { $0.rect.minX...$0.rect.maxX }
+        let paragraph = lineParagraphs[line]
+        guard !hasRightToLeftText, !paragraph.isRightToLeft else {
+            return ranges.map { range in
+                selectionRects(in: range, onLines: line..<line + 1).map {
+                    $0.rect.minX...$0.rect.maxX
+                }
+            }
+        }
+        let (fragment, index) = lineFragments[line]
+        let textLine = fragment.textLineFragments[index]
+        let left = fragment.layoutFragmentFrame.minX + textLine.typographicBounds.minX
+        return ranges.map { range in
+            let start = textLine.locationForCharacter(at: range.lowerBound - paragraph.start).x
+            let end = textLine.locationForCharacter(at: range.upperBound - paragraph.start).x
+            return [left + start...max(left + start, min(left + end, contentWidth))]
         }
     }
 
@@ -1223,10 +1241,10 @@ package final class BlockLayout: UnitLayout {
         return false
     }
 
-    /// Whether the text holds a letter of a right-to-left script or a right-to-left mark.
-    private var hasRightToLeftText: Bool {
+    /// Whether the text holds a letter of a right-to-left script or a character that makes text
+    /// run right to left.
+    private lazy var hasRightToLeftText =
         contentStorage.attributedString.map { Self.hasRightToLeftCharacters($0.string) } ?? true
-    }
 
     /// Whether the text holds a character outside ASCII that Unicode marks as emoji, the emoji
     /// presentation selector U+FE0F, the keycap mark U+20E3 or a tag character.
@@ -1331,11 +1349,13 @@ package final class BlockLayout: UnitLayout {
         return false
     }
 
-    /// Returns whether a string holds a letter of a right-to-left script or a right-to-left mark.
+    /// Returns whether a string holds a letter of a right-to-left script, a right-to-left mark or
+    /// the start of a right-to-left embedding, override or isolate.
     private static func hasRightToLeftCharacters(_ string: String) -> Bool {
         string.unicodeScalars.contains { scalar in
             switch scalar.value {
-            case 0x0590...0x08FF, 0x200F, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF,
+            case 0x0590...0x08FF, 0x200F, 0x202B, 0x202E, 0x2067, 0xFB1D...0xFDFF, 0xFE70...0xFEFF,
+                0x10800...0x10FFF,
                 0x1E800...0x1EFFF:
                 true
             default:

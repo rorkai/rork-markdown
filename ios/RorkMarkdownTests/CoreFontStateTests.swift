@@ -73,6 +73,11 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                     "\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}"
             ),
             ShapingSample(
+                name: "the bold system font's Thai face",
+                font: { fallback(for: "\u{E01}", size: 17, weight: .bold) },
+                text: "\u{E44}\u{E1B}\u{E40}\u{E2D}\u{E32}\u{E02}\u{E2D}\u{E07}"
+            ),
+            ShapingSample(
                 name: "the system font with monospaced digits",
                 font: { UIFont.monospacedDigitSystemFont(ofSize: 17, weight: .regular) },
                 text: "Totals of 1,111.11 and 8,888.88 over 0123456789 days."
@@ -441,10 +446,15 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
     ]
 }
 
-/// Returns the font that Core Text picks after the system font at `size` points for `character`.
-private func fallback(for character: String, size: CGFloat) -> CTFont {
+/// Returns the font that Core Text picks after the system font at `size` points and `weight` for
+/// `character`.
+private func fallback(
+    for character: String,
+    size: CGFloat,
+    weight: UIFont.Weight = .regular
+) -> CTFont {
     CTFontCreateForString(
-        UIFont.systemFont(ofSize: size),
+        UIFont.systemFont(ofSize: size, weight: weight),
         character as CFString,
         CFRange(location: 0, length: (character as NSString).length)
     )

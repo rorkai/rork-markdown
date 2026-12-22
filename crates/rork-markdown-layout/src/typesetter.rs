@@ -324,6 +324,7 @@ use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem;
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use icu_properties::props::{
@@ -334,7 +335,7 @@ use read_fonts::model;
 use read_fonts::types::F48Dot16;
 use rork_markdown_math::Mode;
 
-use crate::analysis::{Analysis, Analyzer};
+use crate::analysis::{Analysis, Analyzer, BreakIterator};
 use crate::display_list::{
     FormulaPiece, Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Rectangle, RectangleKind,
     Run, WritingDirection,
@@ -740,6 +741,13 @@ impl Typesetter {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Gives the typesetter the platform's break iterator, in place of any earlier one, or takes
+    /// it away with `None`. Later layouts break lines inside text such as Thai where it tells, and
+    /// without one such text breaks only as the [`analysis`](crate::analysis) module describes.
+    pub fn set_break_iterator(&mut self, break_iterator: Option<Arc<dyn BreakIterator>>) {
+        self.analyzer.set_break_iterator(break_iterator);
     }
 
     /// Lays out a paragraph and replaces what `line_groups` held with its display list.
@@ -1309,7 +1317,9 @@ impl Typesetter {
     /// that hang there, as [`Self::content_end`] tells. Each record also holds where the content
     /// ends on a line that starts at a mandatory break, which differs at a mandatory break and at
     /// the end of the text. A soft hyphen right before the opportunity counts as content, because
-    /// the line draws it as a hyphen.
+    /// the line draws it as a hyphen. At an opportunity inside a composed character sequence, as
+    /// [`Analysis::joins_cluster_before`] tells, the content ends where the sequence does, past the
+    /// opportunity, because a line ends there only when the whole sequence fits.
     fn find_content_ends(&mut self, text: &str, length: u32) {
         self.content_ends.clear();
         let opportunities = self.analysis.break_opportunities();
@@ -1327,6 +1337,7 @@ impl Typesetter {
         let (mut content_end, mut spaces_start, mut mandatory_end) = (0, 0, 0);
         let (mut hanging, mut space, mut hanging_at_mandatory) = (true, true, true);
         let mut soft_hyphen = false;
+        let mut whole_sequences = 0;
         for (index, character) in text.char_indices() {
             let offset = offset_of(index);
             let opportunity = opportunities
@@ -1347,7 +1358,14 @@ impl Typesetter {
                 } else {
                     (content_end.min(spaces_start), mandatory_end)
                 };
+                let sequence_end = !self.analysis.joins_cluster_before(offset);
+                if sequence_end {
+                    self.content_ends[whole_sequences..].fill((offset, offset));
+                }
                 record(offset, ends, &mut self.content_ends);
+                if sequence_end {
+                    whole_sequences = self.content_ends.len();
+                }
                 (hanging, space, hanging_at_mandatory) = (true, true, true);
                 soft_hyphen = true;
             }
@@ -1365,6 +1383,7 @@ impl Typesetter {
         if !hanging_at_mandatory {
             mandatory_end = length;
         }
+        self.content_ends[whole_sequences..].fill((length, length));
         let ends = (content_end.min(spaces_start), mandatory_end);
         record(length, ends, &mut self.content_ends);
         self.content_ends.push(ends);
@@ -2469,7 +2488,7 @@ impl Typesetter {
     /// and whether the line must end there.
     fn candidate(&self, index: usize, start: u32, length: u32) -> (LineEnd, bool) {
         let found = self.end_at(index, start, length);
-        self.read(found.0.end);
+        self.read(found.0.end.max(found.0.content_end));
         found
     }
 
@@ -2515,7 +2534,7 @@ impl Typesetter {
         width: f64,
         (kind, scan): (EndKind, &mut Scan),
     ) -> Result<Fit, Error> {
-        self.measured_to = self.measured_to.max(candidate.end);
+        self.measured_to = self.measured_to.max(candidate.measured().end);
         self.line_checks += 1;
         let (fit, verified) = self.fits(text, fonts, start, candidate, width, kind)?;
         match (fit, verified) {
@@ -2596,7 +2615,7 @@ impl Typesetter {
             }
             _ => return Ok(fit == Fit::TooWide { hyphen_only: true }),
         };
-        if !self.spend_at_soft_hyphen(start, candidate.end) {
+        if !self.spend_at_soft_hyphen(start, candidate.measured().end) {
             return Ok(fit == Fit::TooWide { hyphen_only: true });
         }
         let hyphen = self.drawn_hyphen(text, fonts, start, candidate.end)?;
@@ -2649,7 +2668,8 @@ impl Typesetter {
         width: f64,
         kind: EndKind,
     ) -> Result<bool, Error> {
-        if measured == Measured::Rejected || !self.spend(start, candidate.end, (measured, kind)) {
+        let end = candidate.measured().end;
+        if measured == Measured::Rejected || !self.spend(start, end, (measured, kind)) {
             return Ok(false);
         }
         self.own_glyphs_fit(text, fonts, start, candidate, width)
@@ -2930,6 +2950,7 @@ impl Typesetter {
         width: f64,
         kind: EndKind,
     ) -> Result<(Fit, bool), Error> {
+        let candidate = candidate.measured();
         let LineEnd {
             end, content_end, ..
         } = candidate;
@@ -3043,7 +3064,7 @@ impl Typesetter {
     ) -> Result<bool, Error> {
         if !self.spend(
             start,
-            candidate.end,
+            candidate.measured().end,
             (Measured::TooWide, EndKind::Opportunity),
         ) {
             return Ok(false);
@@ -3064,6 +3085,7 @@ impl Typesetter {
         hyphen: Option<f64>,
         width: f64,
     ) -> Result<bool, Error> {
+        let candidate = candidate.measured();
         let own = self.line_width(text, fonts, start, candidate, hyphen.is_some())?
             + hyphen.unwrap_or(0.0);
         self.tabs_fit(text, fonts, start, candidate, own, width, Glyphs::Own)
@@ -3713,7 +3735,8 @@ impl Typesetter {
     /// the same content and, as [`Self::keeps_line_end`] tells, the same glyphs at its end. A line
     /// whose first cluster does not fit takes all of them, so that they hang instead of filling a
     /// line of their own. A line that cannot end where none fits, as [`Self::can_end_at`] tells,
-    /// ends at [`Self::allowed_end`]. `length` is the length of the text.
+    /// ends at [`Self::allowed_end`]. When none fits and `word.end` lies inside the first composed
+    /// character sequence, the line ends at `word.end`. `length` is the length of the text.
     ///
     /// When `spaces_hang` is false, a space counts toward the width wherever it lies, and the line
     /// takes no space after its end. TextKit 2 so breaks a line that fits up to a soft hyphen in
@@ -3777,7 +3800,14 @@ impl Typesetter {
             offset = self.next_cluster_end(offset, word.content_end);
         }
         let fitting = self.last_fitting(text, fonts, start, width, EndKind::Opportunity)?;
-        let mut end = fitting.unwrap_or_else(|| self.allowed_end(first, length));
+        let mut end = fitting.unwrap_or_else(|| {
+            let limit = if self.can_end_at(word.end) {
+                word.end
+            } else {
+                length
+            };
+            self.allowed_end(first.min(limit), limit)
+        });
         let content_end = if spaces_hang {
             self.content_end(text, start, end)
         } else {
@@ -3989,10 +4019,27 @@ impl Typesetter {
             .is_none_or(|boundary| boundary.offset == offset || offset <= boundary.last_end)
     }
 
-    /// Returns `offset` when a line can end there, and otherwise the first grapheme cluster
-    /// boundary after it where a line can end, which comes at the end of the shaped cluster that
-    /// holds `offset` or later, or `limit` when that boundary lies past `limit`.
+    /// Returns `offset` when a line can end there, and otherwise the first boundary after it that
+    /// [`Self::ends_cluster`] lets a line end at and where [`Self::can_end_at`] holds, or `limit`
+    /// when that boundary lies past `limit`. When the first [`MAX_REACH`] such ends that split no
+    /// grapheme cluster all split a composed character sequence, the line ends at the first of
+    /// them, so that the search takes a bounded number of steps.
     fn allowed_end(&self, offset: u32, limit: u32) -> u32 {
+        let first = self.allowed_grapheme_end(offset, limit);
+        let mut end = first;
+        for _ in 0..MAX_REACH {
+            if end >= limit || self.ends_cluster(end) {
+                return end;
+            }
+            end = self.allowed_grapheme_end(self.next_cluster_end(end, limit), limit);
+        }
+        first
+    }
+
+    /// Returns `offset` when it is a grapheme cluster boundary where a line can end, and otherwise
+    /// the first such boundary after it, which comes at the end of the shaped cluster that holds
+    /// `offset` or later, or `limit` when that boundary lies past `limit`.
+    fn allowed_grapheme_end(&self, offset: u32, limit: u32) -> u32 {
         let mut offset = offset;
         while offset < limit {
             if !self.can_end_at(offset) {
@@ -4003,10 +4050,10 @@ impl Typesetter {
                     .boundaries
                     .get(next)
                     .map_or(limit, |boundary| boundary.offset.min(limit));
-            } else if self.ends_cluster(offset) {
+            } else if self.ends_grapheme_cluster(offset) {
                 break;
             } else {
-                offset = self.next_cluster_end(offset, limit);
+                offset = self.next_grapheme_boundary(offset, limit);
             }
         }
         offset
@@ -4028,10 +4075,16 @@ impl Typesetter {
             .unwrap_or(limit)
     }
 
-    /// Returns whether a line that breaks inside a word can end at `offset`, which it can at a
-    /// grapheme cluster boundary other than one before a mark that stays with a tab, as
-    /// [`Analysis::keeps_with_tab`] tells.
+    /// Returns whether a line that breaks inside a word can end at `offset`, which it can where
+    /// [`Self::ends_grapheme_cluster`] holds, other than inside a composed character sequence, as
+    /// [`Analysis::joins_cluster_before`] tells.
     fn ends_cluster(&self, offset: u32) -> bool {
+        self.ends_grapheme_cluster(offset) && !self.analysis.joins_cluster_before(offset)
+    }
+
+    /// Returns whether `offset` is a grapheme cluster boundary other than one before a mark that
+    /// stays with a tab, as [`Analysis::keeps_with_tab`] tells.
+    fn ends_grapheme_cluster(&self, offset: u32) -> bool {
         self.analysis.is_grapheme_boundary(offset) && !self.analysis.keeps_with_tab(offset)
     }
 
@@ -5875,8 +5928,20 @@ struct LineEnd {
     /// Where the line ends.
     end: u32,
     /// Where the line's content ends, counting a soft hyphen right before `end` that the line
-    /// draws as a hyphen.
+    /// draws as a hyphen. It lies past `end` when `end` lies inside a composed character sequence,
+    /// where a line ends only when the whole sequence fits.
     content_end: u32,
+}
+
+impl LineEnd {
+    /// Returns the end of the line whose width decides whether a line can end here, which is this
+    /// end, or the end of the composed character sequence that this end lies inside.
+    fn measured(self) -> Self {
+        Self {
+            end: self.end.max(self.content_end),
+            content_end: self.content_end,
+        }
+    }
 }
 
 /// Which candidates a candidate line end counts among. The ends right after no-break spaces keep

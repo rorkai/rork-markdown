@@ -355,9 +355,8 @@ package final class TableRowLayout: UnitLayout {
     /// The characters that can be the last ones of a line when the row aligns it, which are all but
     /// white space.
     ///
-    /// Foundation counts a zero-width space as white space. Thai text can have one at the end of
-    /// every line, and TextKit 2 gives an empty rectangle for a line's text up to such a space
-    /// (iOS 27.2 simulator, 2026-12-22).
+    /// Foundation counts a zero-width space as white space, but TextKit 2 gives an empty rectangle
+    /// for a line's text up to such a space at its end (iOS 27.2 simulator, 2026-12-22).
     private static let lastCharacters = CharacterSet.whitespacesAndNewlines.inverted
         .union(CharacterSet(charactersIn: "\u{200B}"))
 
@@ -384,9 +383,9 @@ package final class TableRowLayout: UnitLayout {
         guard textEnd < end else {
             return bounds.minX...bounds.maxX
         }
-        let rects = layout.selectionRects(in: start..<textEnd).map(\.rect)
-        let left = max(bounds.minX, rects.map(\.minX).min() ?? bounds.minX)
-        return left...max(left, min(bounds.maxX, rects.map(\.maxX).max() ?? bounds.maxX))
+        let parts = layout.extents(of: [start..<textEnd], onLine: line)[0]
+        let left = max(bounds.minX, parts.map(\.lowerBound).min() ?? bounds.minX)
+        return left...max(left, min(bounds.maxX, parts.map(\.upperBound).max() ?? bounds.maxX))
     }
 
     /// Does what the first draw of each cell would do, so that the thread that draws the row does

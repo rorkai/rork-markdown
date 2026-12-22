@@ -507,7 +507,7 @@ func coreDecoratesAClusterAcrossRunsOnce(text: String) throws {
 /// ``BlockLayout`` in a block whose lines match, which the comparison accepts until a change
 /// removes it.
 ///
-/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20 and 2026-12-21.
+/// The causes come from runs on the iOS 26.5 and 27.2 simulators from 2026-12-20 to 2026-12-22.
 private enum KnownGeometryDifference: String, CaseIterable {
     /// TextKit 2 puts the edge between two glyphs that kern where it would lie without the
     /// kerning in some lines, and the core puts it where the kerning moved the second glyph. The
@@ -523,6 +523,11 @@ private enum KnownGeometryDifference: String, CaseIterable {
     /// TextKit 2 runs the frame of a link over a space that hangs past the width at the end of a
     /// line, and the core stops the frame at the width, as both stop a selection there.
     case hangingSpace
+
+    /// TextKit 2 gives a composed character sequence of `NSString` one caret at its start, and the
+    /// core gives each grapheme cluster its own. A Burmese sequence can hold several clusters,
+    /// such as a letter and the vowel sign U+102C, so the core also has carets inside it.
+    case composedSequence
 
     /// The farthest in points that kerning moves an edge.
     static let kerningReach: CGFloat = 1.25
@@ -602,16 +607,16 @@ private func compareCoverage(_ rects: [CGRect], _ expected: [CGRect]) -> Compari
 /// The core's carets, hit tests, selections and links match TextKit 2's in each block whose lines
 /// match, apart from known differences.
 ///
-/// TextKit 2 moves the carets of some lines away from their text, such as the lines after the
-/// first of a list item by the item's indent, while its selection of each character stays at the
+/// TextKit 2 moves the carets of some lines away from their text, such as the lines after the first
+/// of a list item by the item's indent, while its selection of each character stays at the
 /// character. So a caret matches when it lies at TextKit 2's caret or at an edge of TextKit 2's
-/// selection of a character beside it. A hit test matches when it finds TextKit 2's offset, or an
-/// offset whose caret lies as near the point, give or take how far kerning moves an edge. It also
-/// matches when TextKit 2 finds an offset on another line than the point's, as it finds offset 0
-/// below a line separator that ends the text. A link matches when its frames cover what TextKit 2's
-/// frames cover, however many frames there are, because callers only test points against the
-/// frames and unite them. The comparison runs at the standard text size for the reason that
-/// ``coreDrawsBlocksLikeTextKit()`` gives.
+/// selection of a composed character sequence beside it. A hit test matches when it finds TextKit
+/// 2's offset, or an offset whose caret lies as near the point, give or take how far kerning moves
+/// an edge. It also matches when TextKit 2 finds an offset on another line than the point's, as it
+/// finds offset 0 below a line separator that ends the text. A link matches when its frames cover
+/// what TextKit 2's frames cover, however many frames there are, because callers only test points
+/// against the frames and unite them. The comparison runs at the standard text size for the reason
+/// that ``coreDrawsBlocksLikeTextKit()`` gives.
 @Test("The core's carets, hit tests, selections and links match TextKit 2's in matched blocks")
 func coreGeometryMatchesTextKit() throws {
     let (matched, _) = try matchedBlocks(
@@ -636,23 +641,35 @@ func coreGeometryMatchesTextKit() throws {
         let text = core.text
         var boundaries = text.indices.map { $0.utf16Offset(in: text) }
         boundaries.append(core.textLength)
+        func composedSequence(at offset: Int) -> Range<Int> {
+            let sequence = (text as NSString).rangeOfComposedCharacterSequence(at: offset)
+            return sequence.lowerBound..<sequence.upperBound
+        }
+        func isInsideComposedSequence(_ offset: Int) -> Bool {
+            offset < core.textLength && composedSequence(at: offset).lowerBound < offset
+        }
         for (position, offset) in boundaries.enumerated() {
             let caret = core.caretRect(at: offset)
             let expected = textKit.caretRect(at: offset)
             var edges = [expected.minX]
             for neighbor in [position - 1, position]
             where neighbor >= 0 && neighbor + 1 < boundaries.count {
-                let character = boundaries[neighbor]..<boundaries[neighbor + 1]
-                for part in textKit.selectionRects(in: character)
+                let sequence = composedSequence(at: boundaries[neighbor])
+                let whole =
+                    sequence.lowerBound..<max(sequence.upperBound, boundaries[neighbor + 1])
+                for part in textKit.selectionRects(in: whole)
                 where abs(part.rect.minY - caret.minY) <= 0.01 {
                     edges += [part.rect.minX, part.rect.maxX]
                 }
             }
             let nearest = edges.min { abs($0 - caret.minX) < abs($1 - caret.minX) } ?? 0
-            let result =
+            let isOnLine =
                 abs(caret.minY - expected.minY) <= 0.01
-                    && abs(caret.height - expected.height) <= 0.01
-                ? compare(caret.minX, nearest) : .unexplained
+                && abs(caret.height - expected.height) <= 0.01
+            var result = isOnLine ? compare(caret.minX, nearest) : .unexplained
+            if result == .unexplained, isOnLine, isInsideComposedSequence(offset) {
+                result = .known(.composedSequence)
+            }
             record(
                 "caret",
                 result,
@@ -672,9 +689,16 @@ func coreGeometryMatchesTextKit() throws {
                     || (found.minY == line.bounds.minY && other.minY == line.bounds.minY
                         && abs(abs(found.minX - x) - abs(other.minX - x))
                             <= KnownGeometryDifference.kerningReach)
+                var result = matches ? Comparison.match : .unexplained
+                if !matches, isInsideComposedSequence(offset) {
+                    let sequence = composedSequence(at: offset)
+                    if (sequence.lowerBound...sequence.upperBound).contains(expected) {
+                        result = .known(.composedSequence)
+                    }
+                }
                 record(
                     "hit",
-                    matches ? .match : .unexplained,
+                    result,
                     "\(block.name) hit at \(point): \(offset), TextKit \(expected)"
                 )
             }
@@ -701,6 +725,11 @@ func coreGeometryMatchesTextKit() throws {
             )
             if result == .unexplained, [0x2028, 0x85, 0x0C].contains(units[range.upperBound - 1]) {
                 result = .known(.lineSeparator)
+            }
+            if result == .unexplained,
+                [range.lowerBound, range.upperBound].contains(where: isInsideComposedSequence)
+            {
+                result = .known(.composedSequence)
             }
             record("selection", result, "\(block.name) selection of \(range)")
         }
