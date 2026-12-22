@@ -310,25 +310,10 @@ package final class CoreBlockLayout: UnitLayout {
         var start: Int
     }
 
-    /// The characters whose words only a dictionary finds, which the core cannot break lines
-    /// between yet.
-    ///
-    /// Unicode gives the letters and marks of these scripts the line break class SA. The set
-    /// holds the Unicode blocks of nine such scripts, among them Thai, Lao and Khmer.
-    private static let dictionaryCharacters = CharacterSet(charactersIn: "\u{0E00}"..."\u{0EFF}")
-        .union(CharacterSet(charactersIn: "\u{1000}"..."\u{109F}"))
-        .union(CharacterSet(charactersIn: "\u{1780}"..."\u{17FF}"))
-        .union(CharacterSet(charactersIn: "\u{1950}"..."\u{19FF}"))
-        .union(CharacterSet(charactersIn: "\u{1A20}"..."\u{1AAF}"))
-        .union(CharacterSet(charactersIn: "\u{A9E0}"..."\u{A9FF}"))
-        .union(CharacterSet(charactersIn: "\u{AA60}"..."\u{AADF}"))
-        .union(CharacterSet(charactersIn: "\u{11700}"..."\u{1174F}"))
-
     /// Lays out a block, or returns nil for a block that ``BlockLayout`` has to lay out.
     ///
-    /// That is a block whose text holds a script whose words only a dictionary finds, such as
-    /// Thai, or a paragraph with more than 256 tabs. So is a block whose text holds U+000B, the
-    /// line tabulation, where the core ends a line and TextKit 2 does not.
+    /// That is a block that holds a paragraph with more than 256 tabs, and a block whose text holds
+    /// U+000B, the line tabulation, where the core ends a line and TextKit 2 does not.
     ///
     /// - Parameters:
     ///   - block: The block. Its ranges count UTF-16 code units of `source`.
@@ -375,11 +360,7 @@ package final class CoreBlockLayout: UnitLayout {
         text = string.string
         thematicBreakParagraphs = blockText.thematicBreakParagraphs
         textLength = string.length
-        guard
-            (text as NSString).rangeOfCharacter(from: Self.dictionaryCharacters).location
-                == NSNotFound,
-            !text.utf16.contains(0x0B)
-        else {
+        guard !text.utf16.contains(0x0B) else {
             return nil
         }
         guard try layOutParagraphs(of: blockText, sourceFormulas: sourceFormulas) else {

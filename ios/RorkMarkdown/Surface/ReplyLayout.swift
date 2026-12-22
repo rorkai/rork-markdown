@@ -1125,12 +1125,11 @@ package final class ReplyLayout {
     ///
     /// A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
-    /// does for text of a script that breaks into words by a dictionary, such as Thai. It stays
-    /// when the color, the background, a strikethrough, an underline or a link of its text
-    /// changes inside a glyph, as ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, when
-    /// the core would draw a missing glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes,
-    /// and when it strikes through a font without an x-height, as
-    /// ``CoreBlockLayout/strikesThroughFontWithoutXHeight`` describes.
+    /// does for a paragraph with more than 256 tabs. It stays when the color, the background, a
+    /// strikethrough, an underline or a link of its text changes inside a glyph, as
+    /// ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, when the core would draw a missing
+    /// glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes, and when it strikes through a
+    /// font without an x-height, as ``CoreBlockLayout/strikesThroughFontWithoutXHeight`` describes.
     ///
     /// While this is true, the core and Core Text both measure how far the reply's ordered lists
     /// indent their items, those that TextKit 2 lays out included. The items of a list are then

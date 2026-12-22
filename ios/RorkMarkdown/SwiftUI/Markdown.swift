@@ -106,7 +106,6 @@ public struct Markdown: View {
     /// TextKit still lays out table rows, and each of the others that holds any of the following:
     ///
     /// - An image, a code block or HTML.
-    /// - Text of a script that breaks into words by a dictionary, such as Thai.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
     /// - A change of color, background, strikethrough, underline or link inside a glyph, such as
     ///   a link that ends inside the ligature of `f[i](https://example.com)` in some fonts. A

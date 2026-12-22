@@ -51,9 +51,9 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
 
 /// The documents that the layout tests run on.
 ///
-/// One sample covers each block type and one covers quotation marks in Chinese text. The
-/// text-correctness corpus runs in a paragraph, a heading, a list item followed by another item,
-/// and a quote.
+/// One sample covers each block type, one covers quotation marks in Chinese text and one covers
+/// scripts that are written without spaces between words. The text-correctness corpus runs in a
+/// paragraph, a heading, a list item followed by another item, and a quote.
 enum LayoutSamples {
     static let directory = URL(filePath: #filePath)
         .deletingLastPathComponent()
@@ -77,8 +77,8 @@ enum LayoutSamples {
         return entries.map { ($0.name, $0.text) }
     }
 
-    /// Returns the samples for each block type and for quotation marks, then the corpus in each
-    /// block context.
+    /// Returns the samples for each block type, for quotation marks and for words without spaces,
+    /// then the corpus in each block context.
     static func all() throws -> [LayoutSample] {
         let corpus = try corpus().flatMap { name, text in
             [
@@ -107,7 +107,7 @@ enum LayoutSamples {
                 ),
             ]
         }
-        return blockTypes + [chineseQuotationMarks] + corpus
+        return blockTypes + [chineseQuotationMarks, wordsWithoutSpaces] + corpus
     }
 
     static let latin =
@@ -123,6 +123,28 @@ enum LayoutSamples {
             ]),
             .paragraph([
                 .text("在“Station”应用里打开“Settings”页面，再点“Sync”按钮，就能看到“Rain”和“Snow”两张卡片。")
+            ]),
+        ])
+    )
+
+    /// Paragraphs of Thai, Lao, Khmer and Burmese, some of which quote words or mix in Latin
+    /// letters and digits.
+    static let wordsWithoutSpaces = LayoutSample(
+        name: "words without spaces",
+        document: TestDocument([
+            .paragraph([
+                .text(
+                    "เปิดแอป Settings แล้วแตะ“การเชื่อมต่อ”เพื่อเปิดWi-Fiหรือ5Gในเครื่องของคุณ จากนั้นเลือกเครือข่ายแล้วพิมพ์รหัสผ่านให้ครบ"
+                )
+            ]),
+            .paragraph([
+                .text("ການເດີນທາງໄປສະຖານີລົດໄຟໃຊ້ເວລາປະມານສິບຫ້ານາທີຈາກໂຮງແຮມແຄມແມ່ນ້ຳ ແລະທ່ານຄວນຊື້ປີ້ລ່ວງໜ້າ")
+            ]),
+            .paragraph([
+                .text("ការធ្វើដំណើរទៅស្ថានីយ៍រថភ្លើងចំណាយពេលប្រហែលដប់ប្រាំនាទី ហើយប៉ះ“ការតភ្ជាប់”ដើម្បីបើកWi-Fi។")
+            ]),
+            .paragraph([
+                .text("ဤအကြောင်းအရာကိုနားလည်လွယ်အောင်ရှင်းပြပေးတဲ့အတွက်ကျေးဇူးအများကြီးတင်ပါတယ်။ Settings ကိုဖွင့်ပြီး OK နှိပ်ပါ။")
             ]),
         ])
     )

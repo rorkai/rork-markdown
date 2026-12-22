@@ -418,6 +418,23 @@ package final class CoreFontState: Sendable {
         guard providerStatus == RMD_OK else {
             throw .status(providerStatus)
         }
+        var iterator = RmdBreakIterator(
+            context: nil,
+            line_breaks: { _, text, length, starts in
+                guard let text, let starts else {
+                    return
+                }
+                CoreFontState.markLineBreaks(
+                    in: UnsafeBufferPointer(start: text, count: length),
+                    starts: UnsafeMutableBufferPointer(start: starts, count: length)
+                )
+            },
+            release_context: nil
+        )
+        let iteratorStatus = rmd_font_state_set_break_iterator(state, &iterator)
+        guard iteratorStatus == RMD_OK else {
+            throw .status(iteratorStatus)
+        }
     }
 
     deinit {
@@ -490,6 +507,32 @@ package final class CoreFontState: Sendable {
     /// or nil when the core cannot take it.
     private func index(of font: CTFont) -> UInt16? {
         try? instance(of: font)
+    }
+
+    /// Sets the entry of each code unit of `text` where a line can start to 1 in `starts`, which
+    /// holds as many entries.
+    ///
+    /// The breaks are those of `CFStringTokenizer`'s line break unit, which are the ones where
+    /// TextKit 2 breaks Thai, Lao, Khmer and Burmese text. The tokenizer finds the same breaks in
+    /// every locale (iOS 26.5 and 27.2 simulators, 2026-12-22).
+    private static func markLineBreaks(
+        in text: UnsafeBufferPointer<UInt16>,
+        starts: UnsafeMutableBufferPointer<UInt8>
+    ) {
+        let string = CFStringCreateWithCharacters(nil, text.baseAddress, text.count)
+        let tokenizer = CFStringTokenizerCreate(
+            nil,
+            string,
+            CFRange(location: 0, length: text.count),
+            kCFStringTokenizerUnitLineBreak,
+            nil
+        )
+        while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
+            let start = CFStringTokenizerGetCurrentTokenRange(tokenizer).location
+            if starts.indices.contains(start) {
+                starts[start] = 1
+            }
+        }
     }
 
     /// Returns the index of the font that Core Text picks for a grapheme cluster that the font at
