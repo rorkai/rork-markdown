@@ -1168,7 +1168,12 @@ impl BreakIterator for MarkedBreaks {
 /// sign U+102C is glyph 2, which each advance by 5 points. U+103A is glyph 3 and advances by
 /// nothing.
 fn burmese_font() -> TestFont {
-    TestFont::new(&[("ကခဂင", 500), ("\u{102C}", 500), ("\u{103A}", 0)])
+    TestFont::new(&[
+        ("ကခဂင", 500),
+        ("\u{102C}", 500),
+        ("\u{103A}", 0),
+        ("၁၂", 500),
+    ])
 }
 
 /// Returns the text range of every line of the Burmese text in `marked`, which a platform breaks at
@@ -1224,6 +1229,8 @@ fn a_line_that_breaks_inside_a_word_keeps_composed_character_sequences_whole()
     assert_eq!(ranges(killed, 7.0)?, [(0, 1), (1, 3), (4, 1)]);
     let joined = "ကခ\u{103A}\u{200D}ဂင";
     assert_eq!(ranges(joined, 12.0)?, [(0, 1), (1, 4), (5, 1)]);
+    let numbers = "၁\u{102C}၂\u{103A}ဂ";
+    assert_eq!(ranges(numbers, 7.0)?, [(0, 2), (2, 2), (4, 1)]);
     let separate = "က\u{200D}ခ\u{200D}ဂ";
     assert_eq!(ranges(separate, 7.0)?, [(0, 2), (2, 2), (4, 1)]);
     let split = "ကခ\u{103A}|ဂင";

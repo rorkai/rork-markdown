@@ -44,14 +44,14 @@
 //!
 //! TextKit 2 fits such text by the composed character sequences of `NSString`, which can be longer
 //! than grapheme clusters. In text of the class SA, a composed character sequence also holds every
-//! mark after a letter, such as U+102C, and the letter after a virama that follows a letter or a
-//! mark, such as the letter after U+103A or U+17D2, also with a U+200D between them. A line ends at
-//! an opportunity inside such a sequence only when the whole sequence fits, and a line that breaks
-//! inside a word does not split one, on the iOS 26.5 and 27.2 simulators (2026-12-22). When not
-//! even the sequence that starts a line fits, the core ends the line at the first opportunity
-//! inside it, or after it when it has none. It also ends a sequence at the first grapheme cluster
-//! boundary after 32 characters, so that the time that layout takes stays linear in the length of
-//! the text.
+//! mark after a letter or a digit, such as U+102C, and the letter after a virama that follows a
+//! letter or a mark, such as the letter after U+103A or U+17D2, also with a U+200D between them. A
+//! virama after a digit and its marks joins no letter. A line ends at an opportunity inside such a
+//! sequence only when the whole sequence fits, and a line that breaks inside a word does not split
+//! one, on the iOS 26.5 and 27.2 simulators (2026-12-22). When not even the sequence that starts a
+//! line fits, the core ends the line at the first opportunity inside it, or after it when it has
+//! none. It also ends a sequence at the first grapheme cluster boundary after 32 characters, so
+//! that the time that layout takes stays linear in the length of the text.
 //!
 //! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary, with
 //! two changes that TextKit 2 makes on macOS 27.0.1 and on the iOS 27.2 simulator (2026-12-18).
@@ -1252,6 +1252,8 @@ struct ComposedSequence {
     before: Option<char>,
     /// Whether that character has the class SA, or is a U+200D right after such a character.
     complex_context: bool,
+    /// Whether the sequence starts with a character of the class NU, such as a Burmese digit.
+    after_digit: bool,
     /// Whether that character is a virama that joins a letter after it, or a U+200D after one.
     joins_letter: bool,
     /// The characters of the sequence so far.
@@ -1273,12 +1275,21 @@ impl ComposedSequence {
         let joins = !grapheme_start
             || self.length < LONGEST_SEQUENCE
                 && (self.joins_letter && is_letter(character)
-                    || self.complex_context && complex_context && is_mark(character));
+                    || (self.complex_context || self.after_digit)
+                        && complex_context
+                        && is_mark(character));
+        let after_digit = if joins {
+            self.after_digit
+        } else {
+            class == LineBreak::Numeric
+        };
         *self = Self {
             before: Some(character),
             complex_context,
+            after_digit,
             joins_letter: joiner && self.joins_letter
                 || complex_context
+                    && !after_digit
                     && joins_next_letter(character)
                     && self
                         .before
