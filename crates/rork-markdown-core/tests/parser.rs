@@ -173,31 +173,24 @@ fn a_long_text_in_brackets_shows_before_its_end_at_the_start_of_a_paragraph() {
     let two_lines = format!("{}\n{}", &label[..40], &label[41..]);
     assert_eq!(visible(&streamed(&two_lines)), two_lines);
 
-    let definition = format!("{label}]: /url");
-    for item in ["", "> ", "- "] {
-        let reply = format!("{item}{definition}");
-        assert_eq!(visible(&streamed(&reply)), definition);
-        assert_eq!(visible(&finished(&reply)), "");
-        assert_eq!(visible(&streamed(&format!("{reply}\n\n"))), "");
-        assert_eq!(
-            visible(&finished(&format!("{reply} and text"))),
-            format!("{definition} and text")
-        );
+    for (start, before) in [("", ""), ("> ", ""), ("- ", ""), ("- a\n\n  ", "a")] {
+        let mut parser = streamed(&format!("{start}{label}"));
+        assert_eq!(visible(&parser), format!("{before}{label}"));
+        let _ = parser.push(b"]");
+        assert_eq!(visible(&parser), format!("{before}{label}"));
+        let _ = parser.push(b": ");
+        assert_eq!(visible(&parser), before);
+        let _ = parser.push(b"/url");
+        assert_eq!(visible(&parser), before);
+        let _ = parser.push(b" and text");
+        assert_eq!(visible(&parser), format!("{before}{label}]: /url and text"));
     }
-    assert_eq!(
-        visible(&streamed(&format!("{definition}\n'title'\nb"))),
-        "b"
-    );
-    assert_eq!(
-        visible(&streamed(&format!("{definition}\n'title' b"))),
-        "'title' b"
-    );
 }
 
-/// An item that holds only definitions counts no block, so a blank line in it keeps the list
-/// tight, even when the definition showed for a while.
+/// A definition whose label showed for a while leaves its item as a short one does, so it counts
+/// as no block, which would make the list loose, and a task list marker may follow it.
 #[test]
-fn a_definition_that_showed_for_a_while_counts_as_no_block_of_its_item() {
+fn a_definition_that_showed_for_a_while_leaves_its_item_unchanged() {
     let label = "word ".repeat(13);
     for text in [
         format!("- [{label}]: /url\n\n  b\n- c"),
@@ -205,6 +198,7 @@ fn a_definition_that_showed_for_a_while_counts_as_no_block_of_its_item() {
         format!("- [{label}]: /url\n\n- c"),
         format!("- [{label}] b\n\n  c"),
         format!("- b\n\n  [{label}] c"),
+        format!("- [{label}]: /url\n  [x] c"),
     ] {
         let mut parser = Parser::new();
         for byte in text.as_bytes() {
