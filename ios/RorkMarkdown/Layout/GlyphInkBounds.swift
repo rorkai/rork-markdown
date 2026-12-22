@@ -9,7 +9,7 @@ package import UIKit
 /// bounds of at most ``capacity`` glyphs and forgets them all when it reaches that number.
 package final class GlyphInkBounds: Sendable {
     private struct State {
-        var bounds: [UIFont: [CGGlyph: CGRect]] = [:]
+        var bounds: [SharedFont: [CGGlyph: CGRect]] = [:]
         var count = 0
     }
 
@@ -24,7 +24,8 @@ package final class GlyphInkBounds: Sendable {
     /// Returns ``GlyphRasterizer/inkBounds(of:in:)`` for a glyph, and keeps the bounds the first
     /// time.
     package func bounds(of glyph: CGGlyph, in font: UIFont) -> CGRect {
-        if let bounds = state.withLock({ $0.bounds[font]?[glyph] }) {
+        let shared = SharedFont(font)
+        if let bounds = state.withLock({ $0.bounds[shared]?[glyph] }) {
             return bounds
         }
         let bounds = GlyphRasterizer.inkBounds(of: glyph, in: font as CTFont)
@@ -32,7 +33,7 @@ package final class GlyphInkBounds: Sendable {
             if state.count >= Self.capacity {
                 state = State()
             }
-            if state.bounds[font, default: [:]].updateValue(bounds, forKey: glyph) == nil {
+            if state.bounds[shared, default: [:]].updateValue(bounds, forKey: glyph) == nil {
                 state.count += 1
             }
         }

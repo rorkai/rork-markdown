@@ -1,6 +1,6 @@
 use super::{
-    Error, FormulaPiece, HEADER_LENGTH, Line, LineGroup, LineGroupContents, MAGIC, MAJOR_VERSION,
-    MINOR_VERSION, RectangleKind, Run, WritingDirection,
+    Error, HEADER_LENGTH, Line, LineGroup, LineGroupContents, MAGIC, MAJOR_VERSION, MINOR_VERSION,
+    Piece, RectangleKind, Run, WritingDirection,
 };
 
 impl LineGroupContents {
@@ -26,7 +26,7 @@ impl LineGroupContents {
         let vertical_offset_count = count(self.vertical_offsets.len())?;
         let rectangle_count = count(self.rectangles.len())?;
         let stroke_count = count(self.strokes.len())?;
-        let formula_piece_count = count(self.formula_pieces.len())?;
+        let piece_count = count(self.pieces.len())?;
         let length = HEADER_LENGTH
             + self.lines.len() * super::LINE_LENGTH
             + self.runs.len() * super::RUN_LENGTH
@@ -34,7 +34,7 @@ impl LineGroupContents {
             + self.vertical_offsets.len() * super::VERTICAL_OFFSET_LENGTH
             + self.rectangles.len() * super::RECTANGLE_LENGTH
             + self.strokes.len() * super::STROKE_LENGTH
-            + self.formula_pieces.len() * super::FORMULA_PIECE_LENGTH;
+            + self.pieces.len() * super::PIECE_LENGTH;
         let mut bytes = Vec::with_capacity(length);
         let (top, bottom) = self.extent();
         bytes.extend_from_slice(&MAGIC);
@@ -51,7 +51,7 @@ impl LineGroupContents {
                 vertical_offset_count,
                 rectangle_count,
                 stroke_count,
-                formula_piece_count,
+                piece_count,
                 self.flags(),
             ],
         );
@@ -97,8 +97,8 @@ impl LineGroupContents {
                 ],
             );
         }
-        for piece in &self.formula_pieces {
-            write_formula_piece(&mut bytes, piece);
+        for piece in &self.pieces {
+            write_piece(&mut bytes, piece);
         }
         LineGroup::new(&bytes)?;
         Ok(bytes)
@@ -156,8 +156,8 @@ fn write_line(bytes: &mut Vec<u8>, line: &Line) {
             line.text_length,
             line.first_run,
             line.run_count,
-            line.first_formula_piece,
-            line.formula_piece_count,
+            line.first_piece,
+            line.piece_count,
         ],
     );
     bytes.push(match line.direction {
@@ -194,13 +194,13 @@ fn write_run(bytes: &mut Vec<u8>, run: &Run) {
     );
 }
 
-fn write_formula_piece(bytes: &mut Vec<u8>, piece: &FormulaPiece) {
+fn write_piece(bytes: &mut Vec<u8>, piece: &Piece) {
     write_integers(
         bytes,
         [
-            piece.formula_id,
-            piece.formula_text_start,
-            piece.formula_text_length,
+            piece.object_id,
+            piece.object_text_start,
+            piece.object_text_length,
             piece.text_start,
             piece.text_length,
         ],
@@ -217,8 +217,9 @@ fn write_formula_piece(bytes: &mut Vec<u8>, piece: &FormulaPiece) {
             piece.stroke_count,
         ],
     );
-    bytes.push(u8::from(piece.scrolls));
-    bytes.extend_from_slice(&[0; 3]);
+    bytes.push(u8::from(piece.scrolls) | u8::from(piece.is_attachment) << 1);
+    bytes.push(piece.bidi_level);
+    bytes.extend_from_slice(&[0; 2]);
 }
 
 fn write_floats(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = f32>) {
