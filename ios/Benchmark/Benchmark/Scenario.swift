@@ -203,10 +203,21 @@ struct Scenario {
     /// The setting holds for the whole launch, because a cell keeps the renderer that its
     /// Markdown view started with.
     static func drawsTextWithMetal(_ arguments: [String]) -> Bool {
-        guard let index = arguments.firstIndex(of: "-metal"), index + 1 < arguments.endIndex else {
-            return false
+        value(of: "-metal", in: arguments) == "1"
+    }
+
+    /// Returns whether the core lays out the text of every run, which `-core 0` leaves to
+    /// TextKit 2.
+    static func laysOutTextWithCore(_ arguments: [String]) -> Bool {
+        value(of: "-core", in: arguments) != "0"
+    }
+
+    /// Returns the argument after a launch argument, or `nil` if the launch lacks either.
+    private static func value(of name: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: name), index + 1 < arguments.endIndex else {
+            return nil
         }
-        return arguments[index + 1] == "1"
+        return arguments[index + 1]
     }
 
     /// The UTF-16 code units that each streamed update adds, 40 units every 80 ms, about 500

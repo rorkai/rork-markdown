@@ -66,15 +66,6 @@ private func linesMatch(_ core: CoreBlockLayout, _ textKit: BlockLayout) -> Bool
     }
 }
 
-/// Returns whether the core shapes some glyphs of a block at other positions than Core Text,
-/// so that its drawing and its geometry differ from TextKit 2's by more than the comparisons
-/// allow.
-///
-/// The core places some marks and conjuncts of Devanagari elsewhere, which issue #94 records.
-func shapesElsewhere(_ block: MatchedBlock) -> Bool {
-    block.name.hasPrefix("devanagari")
-}
-
 /// The core's drawing of each block whose lines match TextKit 2's matches TextKit 2's drawing.
 ///
 /// The comparison runs at the standard text size only. At sizes that fall between those of the
@@ -111,7 +102,7 @@ func coreDrawsBlocksLikeTextKit() throws {
     var checked = 0
     var backgrounds = 0
     var rules = 0
-    for block in matched where !shapesElsewhere(block) {
+    for block in matched {
         let core = block.core
         let rectangles = core.rectangles(lines: core.lines.indices, scale: InkCanvas.scale)
         backgrounds += rectangles.count { $0.kind == .background }
@@ -222,7 +213,7 @@ func coreDrawsDecorationsLikeTextKit() throws {
     let (matched, _) = try matchedBlocks(samples, style: style, fonts: CoreFontState())
     var checked = 0
     var kinds: [TextRectangle.Kind] = []
-    for block in matched where !shapesElsewhere(block) {
+    for block in matched {
         let core = block.core
         kinds += core.rectangles(lines: core.lines.indices, scale: InkCanvas.scale).map(\.kind)
         let different = pixelsDifferingFromTextKit(block, size: size)
@@ -639,7 +630,7 @@ func coreGeometryMatchesTextKit() throws {
         case .match: break
         }
     }
-    for block in matched where !shapesElsewhere(block) {
+    for block in matched {
         let core = block.core
         let textKit = block.textKit
         let text = core.text

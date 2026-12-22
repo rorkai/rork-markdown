@@ -528,19 +528,14 @@ enum CoreBenchmark {
 
     /// Lays out each document with TextKit 2 and with the core, and prints the medians.
     ///
-    /// In the job for the whole reply, both engines prepare the glyph runs that strips draw, as
-    /// every reply that the core lays out does. The first screen lays out without them in both
-    /// engines. The two times thus differ only in the engine that lays out the text.
+    /// The job for the whole reply prepares what drawing reads first, as it does on screen. With
+    /// Metal, TextKit 2 then prepares its glyph runs for strips too. The first screen lays out
+    /// without any of it.
     ///
     /// - Returns: The documents with units that the core laid out whose whole layout took the
     ///   core longer at the median than TextKit 2 by more than ``layoutMargin``, which the
     ///   layout budget of `docs/TextEngineMeasurements.md` rules out.
     private static func measureLayout(_ output: Output) async -> [String] {
-        let drewTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault
-        MarkdownSurfaceView.drawsTextWithMetalByDefault = true
-        defer {
-            MarkdownSurfaceView.drawsTextWithMetalByDefault = drewTextWithMetal
-        }
         let style = LayoutStyle.standard(
             for: UITraitCollection(preferredContentSizeCategory: .large)
         )
