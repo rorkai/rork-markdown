@@ -72,6 +72,14 @@ struct FormulaSpan {
     var sourceFont: UIFont
 }
 
+private final class StyleReference: Sendable {
+    let style: LayoutStyle
+
+    init(_ style: LayoutStyle) {
+        self.style = style
+    }
+}
+
 /// The text of one block as TextKit lays it out, with what the layout draws around the text.
 ///
 /// Each paragraph, heading, code line and table row of the block becomes one paragraph of
@@ -104,7 +112,16 @@ package struct BlockText {
 
     private let records: [PatchRecord]
     private let source: SourceSpan
-    private let style: LayoutStyle
+
+    /// The style, behind a reference to keep this value small.
+    ///
+    /// The functions that append nested blocks call each other, and a debug build keeps several
+    /// copies of this value in the stack frame of each.
+    private let styleReference: StyleReference
+
+    private var style: LayoutStyle {
+        styleReference.style
+    }
 
     /// The largest distance in points from the block's leading edge to nested text.
     private let maximumIndent: CGFloat
@@ -163,7 +180,7 @@ package struct BlockText {
     ) {
         records = block.records
         self.source = source
-        self.style = style
+        styleReference = StyleReference(style)
         maximumIndent = max(0, width / 2)
         rootChildren = children
         self.codeColors = codeColors
