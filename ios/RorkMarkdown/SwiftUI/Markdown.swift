@@ -162,12 +162,13 @@ public struct Markdown: View {
     /// Either one also draws in tiles when its ink reaches more than 64 points past a side of the
     /// view, as the swash of a script font can.
     ///
-    /// The built-in card of a code block at the top level of the reply draws with Metal, with its
-    /// code, and draws in tiles while the reader scrolls its code sideways. A card always draws in
-    /// tiles if any of the following is true:
+    /// The built-in card of a code block or a table at the top level of the reply draws with
+    /// Metal, with its code or its cells, and draws in tiles while the reader scrolls it sideways.
+    /// The whole card always draws in tiles if any of the following is true:
     ///
-    /// - A part of its code near the screen draws in tiles by the list above.
-    /// - Its code is wider than the card, and the card's background is not opaque.
+    /// - A part of its text near the screen draws in tiles by the list above.
+    /// - Its content is wider than the card, and the card's background is not opaque. A table has
+    ///   no background by default.
     /// - Its corners need an image of more than 262,144 pixels, as a tall card with a corner
     ///   radius of 60 points at 3x does.
     ///

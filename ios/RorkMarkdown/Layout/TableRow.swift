@@ -93,12 +93,14 @@ package struct TableRow {
     ///   - columns: The table's columns, at least one for each cell.
     ///   - measures: The widths of the row's cells, which tell whether a cell that this value has
     ///     not measured wraps.
+    ///   - style: The look of the table.
     ///   - minimumHeight: The least height of the row in points. While a reply streams, its table
     ///     passes the height that the row had, so that the row does not get shorter.
     /// - Returns: The cells side by side, with their first lines on one baseline.
     package func layout(
         in columns: TableColumns,
         measures: TableRowMeasures,
+        style: TableStyle,
         minimumHeight: CGFloat = 0
     ) -> TableRowLayout {
         let placed = cells.enumerated().map { column, cell in
@@ -111,6 +113,12 @@ package struct TableRow {
                 ?? layOut(cell.block, source, width)
             return (layout: layout, alignment: alignment)
         }
-        return TableRowLayout(cells: placed, columns: columns, minimumHeight: minimumHeight)
+        return TableRowLayout(
+            cells: placed,
+            columns: columns,
+            style: style,
+            isHeader: isHeader,
+            minimumHeight: minimumHeight
+        )
     }
 }

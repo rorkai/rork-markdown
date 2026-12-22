@@ -2,7 +2,7 @@ package import CoreGraphics
 import QuartzCore
 import UIKit
 
-/// The coverage of a code card's background, content and border, as Core Animation draws the
+/// The coverage of a card's background, content and border, as Core Animation draws the
 /// layer of a card with continuous corners, in an image that stretches over cards of any size.
 ///
 /// A card's layer clips its sublayers to its corners, and Core Animation draws the layer's border

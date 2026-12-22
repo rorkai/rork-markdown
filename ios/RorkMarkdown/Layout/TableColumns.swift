@@ -117,9 +117,12 @@ package struct TableColumns: Equatable, Sendable {
     /// Whether the columns run from right to left.
     package let isRightToLeft: Bool
 
-    /// The width in points of all columns with the padding of their cells, or of the reply when
-    /// that is larger.
-    package let contentWidth: CGFloat
+    /// Where the columns lie with the padding of their cells, in points from the left edge of the
+    /// reply.
+    ///
+    /// Columns that are wider than the reply together go on past its right edge, or past its left
+    /// edge in a right-to-left table.
+    package let extent: Range<CGFloat>
 
     /// The distances in points from the left edge of the reply to the text of each column.
     private let textEdges: [CGFloat]
@@ -150,9 +153,11 @@ package struct TableColumns: Equatable, Sendable {
         self.isRightToLeft = isRightToLeft
         let sides = padding.left + padding.right
         let total = widths.reduce(0) { $0 + $1 + sides }
-        contentWidth = max(width, (total - Self.tolerance).rounded(.up))
+        let whole = (total - Self.tolerance).rounded(.up)
+        let size = max(0, total <= width + Self.tolerance ? min(whole, width) : whole)
+        extent = isRightToLeft ? (width - size)..<width : 0..<size
         var edges: [CGFloat] = []
-        var edge = isRightToLeft ? contentWidth : 0
+        var edge = isRightToLeft ? width : 0
         for width in widths {
             if isRightToLeft {
                 edge -= width + sides
@@ -169,10 +174,6 @@ package struct TableColumns: Equatable, Sendable {
     ///
     /// The columns run from right to left when the first letter of the table belongs to
     /// right-to-left text. When the core fails, the columns share the width of the reply equally.
-    ///
-    /// A table does not scroll sideways, so columns that are wider than the reply together shrink
-    /// to its width, each in proportion to its own. A column keeps at least 1 em, so a table with
-    /// very many columns ends past the edge of the reply.
     ///
     /// - Parameters:
     ///   - rows: The measures of the cells of each row, with the header row first and one cell for
@@ -209,47 +210,12 @@ package struct TableColumns: Equatable, Sendable {
         var fitted = [Float](repeating: 0, count: count)
         let status = rmd_table_column_widths(cells, cells.count, count, metrics, &fitted)
         let equal = max(0, width / CGFloat(max(1, count)) - sides)
-        var widths = fitted.map { status == RMD_OK ? CGFloat($0) : equal }
-        let room = max(0, width - CGFloat(count) * sides)
-        if widths.reduce(0, +) > room + Self.tolerance {
-            widths = Self.shrink(widths, to: room, least: pointSize)
-        }
         self.init(
-            widths: widths,
+            widths: fitted.map { status == RMD_OK ? CGFloat($0) : equal },
             padding: padding,
             isRightToLeft: rows.lazy.compactMap(\.isRightToLeft).first ?? false,
             width: width
         )
-    }
-
-    /// Shrinks widths in proportion until they add up to another width.
-    ///
-    /// A width that would get smaller than the least one stays at the least one, or as it is when
-    /// it was smaller before. If the least widths need more room, the result is wider than asked.
-    private static func shrink(
-        _ widths: [CGFloat],
-        to total: CGFloat,
-        least: CGFloat
-    ) -> [CGFloat] {
-        var shrunk = widths
-        var wide = Array(widths.indices)
-        var room = total
-        while !wide.isEmpty {
-            let scale = max(0, room) / wide.reduce(0) { $0 + widths[$1] }
-            let narrow = wide.filter { widths[$0] * scale < least }
-            guard !narrow.isEmpty else {
-                for index in wide {
-                    shrunk[index] = widths[index] * scale
-                }
-                break
-            }
-            for index in narrow {
-                shrunk[index] = min(widths[index], least)
-                room -= shrunk[index]
-            }
-            wide.removeAll { widths[$0] * scale < least }
-        }
-        return shrunk
     }
 
     /// Returns the distance in points from the left edge of the reply to the text of a column.

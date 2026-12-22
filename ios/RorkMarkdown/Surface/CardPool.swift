@@ -1,6 +1,6 @@
 import UIKit
 
-/// The hidden code block cards that the surface views of one window share.
+/// The hidden cards that the surface views of one window share.
 ///
 /// Every card has one owner, and a card that loses its owner leaves its superview and goes away
 /// at once. The owner is one of these.
@@ -22,12 +22,12 @@ import UIKit
 /// surface and showing it took about 0.2 ms, and building one and adding it to the window took 0.8
 /// to 1.4 ms.
 ///
-/// While a surface shows code blocks and the pool holds fewer than ``spareCount`` cards, the pool
+/// While a surface shows cards and the pool holds fewer than ``spareCount`` cards, the pool
 /// builds a spare card in the main thread's spare time, in that surface's container. Building a
 /// card in one piece took 1.2 to 1.8 ms on that simulator, so the pool builds it in three pieces.
 /// It creates the card, adds it to the container, and then configures it and lays it out. No piece
 /// runs in a turn in which a surface showed a card that it did not show before, because that turn
-/// also draws the code of the card. The pool releases a card that it has not finished once it
+/// also draws the content of the card. The pool releases a card that it has not finished once it
 /// holds ``spareCount`` cards or loses the surface that builds it.
 @MainActor
 final class CardPool: SpareTimeWork {
@@ -37,7 +37,7 @@ final class CardPool: SpareTimeWork {
     /// 2026-12-21, so a full pool holds about 0.5 MB.
     static let limit = 4
 
-    /// The number of cards that the pool builds ahead while a surface shows code blocks.
+    /// The number of cards that the pool builds ahead while a surface shows cards.
     static let spareCount = 2
 
     /// The hidden cards, the most recently added last.
@@ -113,7 +113,7 @@ final class CardPool: SpareTimeWork {
     /// pool holds ``spareCount`` cards or the surface leaves the pool's window.
     ///
     /// - Parameters:
-    ///   - surface: The surface that shows code blocks in the pool's window.
+    ///   - surface: The surface that shows cards in the pool's window.
     ///   - queue: The queue of the surface.
     ///   - showedCard: Whether the surface showed a card in this turn that it did not show
     ///     before.

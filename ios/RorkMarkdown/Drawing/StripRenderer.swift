@@ -24,21 +24,22 @@ package struct StripContent: Sendable {
     /// The traits that resolve dynamic colors.
     package var traits: UITraitCollection
 
-    /// The cards of code blocks that the strip draws over its runs and rectangles, from the top.
+    /// The cards that the strip draws over its runs and rectangles, from the top.
     package var cards: [Card]
 
-    /// The card of a code block that a strip draws, with colors that no longer depend on traits.
+    /// The card of a code block or a table that a strip draws, with colors that no longer depend on
+    /// traits.
     ///
-    /// The strip draws the card's background, then its code, then its border, each through the
-    /// channel of ``mask`` that Core Animation draws it through on the card's layer. The code
+    /// The strip draws the card's background, then its content, then its border, each through the
+    /// channel of ``mask`` that Core Animation draws it through on the card's layer. The content
     /// draws only within ``contentArea``, as the card's scroll view clips it.
     package struct Card: Sendable {
         /// The card's frame in points from the view's left edge and the strip's top, with its
         /// edges on whole pixels.
         package var frame: CGRect
 
-        /// The part of the card that the code draws in, below the row with the code's language,
-        /// in the same coordinates as ``frame``.
+        /// The part of the card that the content draws in, below the row with the language of a
+        /// code block, in the same coordinates as ``frame``.
         package var contentArea: CGRect
 
         /// The coverage of the card's background, content and border.
@@ -50,10 +51,10 @@ package struct StripContent: Sendable {
         /// The color of the card's border.
         package var border: UIColor
 
-        /// The runs of the card's code, in the strip's coordinates.
+        /// The runs of the card's content, in the strip's coordinates.
         package var runs: [GlyphRun]
 
-        /// The rectangles of the card's code, in the strip's coordinates.
+        /// The rectangles of the card's content, in the strip's coordinates.
         package var rectangles: [TextRectangle]
 
         /// Describes a card that a strip draws.
@@ -61,13 +62,13 @@ package struct StripContent: Sendable {
         /// - Parameters:
         ///   - frame: The card's frame in points from the view's left edge and the strip's top,
         ///     with its edges on whole pixels.
-        ///   - contentArea: The part of the card that the code draws in, in the same coordinates as
-        ///     `frame`.
+        ///   - contentArea: The part of the card that the content draws in, in the same coordinates
+        ///     as `frame`.
         ///   - mask: The coverage of the card's background, content and border.
         ///   - background: The color of the card's background.
         ///   - border: The color of the card's border.
-        ///   - runs: The runs of the card's code, in the strip's coordinates.
-        ///   - rectangles: The rectangles of the card's code, in the strip's coordinates.
+        ///   - runs: The runs of the card's content, in the strip's coordinates.
+        ///   - rectangles: The rectangles of the card's content, in the strip's coordinates.
         package init(
             frame: CGRect,
             contentArea: CGRect,
@@ -95,7 +96,7 @@ package struct StripContent: Sendable {
     /// - Parameters:
     ///   - runs: The runs, in points from the view's left edge and the strip's top.
     ///   - rectangles: The rectangles, in the same coordinates as `runs`.
-    ///   - cards: The cards of code blocks that the strip draws over `runs` and `rectangles`.
+    ///   - cards: The cards that the strip draws over `runs` and `rectangles`.
     ///   - width: The view's width in points.
     ///   - height: The strip's height in points, a whole number of pixels.
     ///   - scale: The number of pixels in a point.
@@ -497,7 +498,7 @@ package final class StripRenderer {
         return (turn, isEncoded)
     }
 
-    /// Encodes a card's background, code and border, each through its channel of the card's
+    /// Encodes a card's background, content and border, each through its channel of the card's
     /// mask, and returns whether the glyph renderer encoded all of them.
     private func encode(
         _ card: StripContent.Card,

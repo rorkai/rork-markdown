@@ -1,42 +1,59 @@
 package import UIKit
 
-/// The card of a code block at the root of a reply, with the row that names its language and
-/// copies its code, above code that scrolls sideways.
+/// The card of a code block or a table at the root of a reply, whose content scrolls sideways when
+/// it is wider than the card.
+///
+/// The card of a code block has a row above the code that names its language and copies it.
 ///
 /// While the ``MarkdownSurfaceView`` draws the card in tiles, as it does throughout a sideways
-/// scroll, it adds the tiles of the block's lines to ``contentView`` in the horizontal
-/// coordinates of the block's layouts, so the code scrolls without drawing again. The card then
-/// clips the code to its rounded corners and draws its border above the code. While the surface's
+/// scroll, it adds the tiles of the block's lines to ``contentView``, so the content scrolls
+/// without drawing again. The card then clips the content to its rounded corners and draws its
+/// border above the content. While the surface's
 /// strips draw the card, the card draws neither its background nor its border.
 ///
 /// Touches anywhere on the card except the copy button go to the surface below, because the
 /// surface's text interaction selects only text under touches that land on the surface itself.
 /// The surface holds the scroll view's pan gesture recognizer, which begins only on the card,
-/// and ``touchRecognizer``, which tells the card when a touch lands on the code and when the last
-/// touch lifts.
+/// and ``touchRecognizer``, which tells the card when a touch lands on the content and when the
+/// last touch lifts.
 @MainActor
 package final class CardView: UIView, UIScrollViewDelegate {
-    /// Scrolls the code sideways.
+    /// Scrolls the content sideways.
     package let scrollView = CardScrollView()
 
-    /// Holds the tiles of the block's lines, as wide as the widest line and its padding.
+    /// Holds the tiles of the block's lines, as wide as ``PlacedCard/content``.
     package let contentView = UIView()
 
-    /// Called with the scroll view's horizontal content offset after the reader scrolls the code.
+    /// The distance in points from the left edge of the reply to where ``contentView`` starts
+    /// before a scroll, which is negative for a right-to-left table wider than the reply.
+    private(set) var contentLeft: CGFloat = 0
+
+    /// How far in points the content is scrolled to the right of where it starts, or to the left
+    /// when the distance is negative.
+    package var contentOffset: CGFloat {
+        scrollView.contentOffset.x - unscrolledOffset
+    }
+
+    /// The horizontal content offset at which the scroll view shows the start of the content.
+    private var unscrolledOffset: CGFloat {
+        frame.minX - contentLeft
+    }
+
+    /// Called with the new ``contentOffset`` after the reader scrolls the content.
     var onScroll: ((CGFloat) -> Void)?
 
     /// Called when the reader taps the copy button.
     var onCopy: (() -> Void)?
 
-    /// Called when a touch lands on the code or the last touch lifts, and when a scroll of the
-    /// code starts or ends.
+    /// Called when a touch lands on the content or the last touch lifts, and when a scroll of the
+    /// content starts or ends.
     var onScrollStateChange: (() -> Void)?
 
-    /// Tells the card when a touch lands on the code and when the last touch lifts, from the
+    /// Tells the card when a touch lands on the content and when the last touch lifts, from the
     /// view that holds the scroll view's pan gesture recognizer.
     package let touchRecognizer = TouchDownRecognizer()
 
-    /// Whether a touch landed on the code and has not lifted yet.
+    /// Whether a touch landed on the content and has not lifted yet.
     private(set) var isTouched = false
 
     /// Whether the card draws its background and border, which it leaves to the surface's strips
@@ -158,16 +175,16 @@ package final class CardView: UIView, UIScrollViewDelegate {
         )
     }
 
-    /// Places the card and its code.
+    /// Places the card and its content.
     ///
     /// - Parameters:
-    ///   - block: The code block, whose style the card takes.
+    ///   - block: The code block or the table, whose style the card takes.
     ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
-    ///   - contentOffset: The horizontal content offset to show, which the view keeps inside the
-    ///     code's width. While the reader touches, drags or flicks the code, the view keeps the
-    ///     offset that the scroll gives it, past an end of the code too.
+    ///   - contentOffset: The ``contentOffset`` to show, which the view keeps inside the content.
+    ///     While the reader touches, drags or flicks the content, the view keeps the offset that
+    ///     the scroll gives it, past an end of the content too.
     ///   - traits: The traits that the card's colors resolve with.
-    /// - Returns: The horizontal content offset that the view shows.
+    /// - Returns: The ``contentOffset`` that the view shows.
     @discardableResult
     func configure(
         _ block: PlacedCard,
@@ -175,19 +192,22 @@ package final class CardView: UIView, UIScrollViewDelegate {
         contentOffset: CGFloat,
         traits: UITraitCollection
     ) -> CGFloat {
-        let style = block.style
         isConfiguring = true
         defer { isConfiguring = false }
+        let earlierOffset = self.contentOffset
+        let position = scrollView.contentOffset.x
+        let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
         if self.frame != frame {
             self.frame = frame
         }
-        if card != style.codeBlockBackground {
-            card = style.codeBlockBackground
+        contentLeft = block.content.lowerBound
+        if card != block.background {
+            card = block.background
             layer.cornerRadius = card?.cornerRadius ?? 0
             layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
             updateColors(traits: traits)
         }
-        let headerHeight = configureHeader(block, width: frame.width, style: style)
+        let headerHeight = configureHeader(block, width: frame.width)
         let scrollFrame = CGRect(
             x: 0,
             y: headerHeight,
@@ -198,26 +218,33 @@ package final class CardView: UIView, UIScrollViewDelegate {
             scrollView.frame = scrollFrame
         }
         let contentSize = CGSize(
-            width: max(frame.width, block.contentWidth),
+            width: max(frame.width, block.content.upperBound - block.content.lowerBound),
             height: scrollFrame.height
         )
         if scrollView.contentSize != contentSize {
             scrollView.contentSize = contentSize
             contentView.frame = CGRect(origin: .zero, size: contentSize)
         }
+        let isScrolling = isTouched || scrollView.isTracking || scrollView.isDecelerating
         let largest = max(0, contentSize.width - scrollFrame.width)
-        let offset = min(max(0, contentOffset), largest)
-        if !isTouched, !scrollView.isTracking, !scrollView.isDecelerating,
-            abs(scrollView.contentOffset.x - offset) > 0.01
-        {
+        let offset =
+            if isScrolling, largest > 0 {
+                min(
+                    max(earlierOffset + unscrolledOffset, min(0, position)),
+                    largest + max(0, position - end)
+                )
+            } else {
+                min(max(0, contentOffset + unscrolledOffset), largest)
+            }
+        if abs(scrollView.contentOffset.x - offset) > 0.01 {
             scrollView.contentOffset = CGPoint(x: offset, y: 0)
         }
-        return scrollView.contentOffset.x
+        return self.contentOffset
     }
 
     /// Hides the card, stops its scrolling and removes its scroll view's pan gesture recognizer
     /// and ``touchRecognizer`` from the surface that held them, so that any surface can show
-    /// another code block on it later.
+    /// another block on it later.
     func prepareForReuse() {
         isHidden = true
         onScroll = nil
@@ -235,10 +262,10 @@ package final class CardView: UIView, UIScrollViewDelegate {
         touchRecognizer.view?.removeGestureRecognizer(touchRecognizer)
     }
 
-    /// Stops the code's scrolling and shows the start of its lines, without telling the surface.
+    /// Stops the scrolling and shows the start of the content, without telling the surface.
     func scrollToStart() {
         isConfiguring = true
-        scrollView.setContentOffset(.zero, animated: false)
+        scrollView.setContentOffset(CGPoint(x: unscrolledOffset, y: 0), animated: false)
         isConfiguring = false
     }
 
@@ -248,16 +275,16 @@ package final class CardView: UIView, UIScrollViewDelegate {
         layer.borderColor = card?.borderColor.resolvedColor(with: traits).cgColor
     }
 
-    /// Tells the card that a touch landed on its code, as ``touchRecognizer`` does.
+    /// Tells the card that a touch landed on its content, as ``touchRecognizer`` does.
     ///
-    /// A run that scrolls the code without touches, such as a test or a benchmark, calls it
+    /// A run that scrolls the content without touches, such as a test or a benchmark, calls it
     /// before it drags.
     package func touchDown() {
         isTouched = true
         onScrollStateChange?()
     }
 
-    /// Tells the card that the last touch on its code lifted, as ``touchRecognizer`` does.
+    /// Tells the card that the last touch on its content lifted, as ``touchRecognizer`` does.
     package func touchUp() {
         guard isTouched else {
             return
@@ -281,13 +308,13 @@ package final class CardView: UIView, UIScrollViewDelegate {
         return view
     }
 
-    /// Tells the surface where the reader scrolled the code, but not when the view itself moves
-    /// the code while it places the card.
+    /// Tells the surface where the reader scrolled the content, but not when the view itself moves
+    /// the content while it places the card.
     package func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !isConfiguring else {
             return
         }
-        onScroll?(scrollView.contentOffset.x)
+        onScroll?(contentOffset)
     }
 
     package func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -310,21 +337,20 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     private func configureHeader(
         _ block: PlacedCard,
-        width: CGFloat,
-        style: LayoutStyle
+        width: CGFloat
     ) -> CGFloat {
         let layout = HeaderLayout(
             language: block.language,
             width: width,
-            header: style.codeHeader,
-            padding: style.codeBlockPadding
+            header: block.header,
+            padding: block.style.codeBlockPadding
         )
         guard layout != headerLayout else {
-            return style.codeHeader?.height ?? 0
+            return block.header?.height ?? 0
         }
         headerLayout = layout
-        guard let header = style.codeHeader,
-            let frames = Self.headerFrames(width: width, style: style)
+        guard let header = block.header,
+            let frames = Self.headerFrames(width: width, style: block.style)
         else {
             languageLabel.isHidden = true
             copyButton.isHidden = true

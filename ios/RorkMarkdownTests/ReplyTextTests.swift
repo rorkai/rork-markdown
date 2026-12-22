@@ -392,7 +392,7 @@ func scrolledCodeKeepsSelectionInsideItsCard(engine: TextEngine) async throws {
     let block = try #require(reply.cards(in: bounds).first)
     let border = try #require(TextSize.standard.style.codeBlockBackground).borderWidth
     let card = block.frame.insetBy(dx: border, dy: 0)
-    let scrollRange = block.contentWidth - block.frame.width
+    let scrollRange = block.content.upperBound - block.frame.width
     #expect(scrollRange > 0)
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
