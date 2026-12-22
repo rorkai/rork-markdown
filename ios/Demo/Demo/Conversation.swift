@@ -57,9 +57,14 @@ final class Conversation {
         messages = []
         earlierMessages = []
         switch scenario {
-        case .chat, .styled:
+        case .chat:
             add(.reader, SampleReplies.gaugeQuestion)
             add(.assistant, SampleReplies.gaugeAnswer)
+        case .styled:
+            add(.reader, SampleReplies.gaugeQuestion)
+            add(.assistant, SampleReplies.gaugeAnswer)
+            add(.reader, SampleReplies.gaugeChoiceQuestion)
+            add(.assistant, SampleReplies.gaugeChoiceAnswer)
         case .streaming:
             add(.reader, SampleReplies.gaugeQuestion)
             add(.assistant, SampleReplies.gaugeAnswer)

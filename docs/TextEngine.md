@@ -483,7 +483,7 @@ The card draws the border and the rounded corners. Each row draws the background
 
 The content of a card lies in the coordinates of the reply. The columns of a table that is wider than the reply go on past its right edge, and those of a right-to-left table past its left edge. A card that is not scrolled therefore shows the first column in both directions, and it keeps showing it while the table gets wider.
 
-A table has no background color by default, because the color behind the reply belongs to the app. Tiles therefore draw a table that is wider than the reply, for the reason that [Code blocks](#code-blocks) gives. Strips draw every other table, unless a cell near the visible area cannot draw from glyph runs. Tiles then draw the whole table.
+A table has no background color by default, because the color behind the reply belongs to the app. Tiles therefore draw a table that is wider than the reply unless a style gives it an opaque background, for the reason that [Code blocks](#code-blocks) gives. Strips draw every other table, unless a cell near the visible area cannot draw from glyph runs. Tiles then draw the whole table.
 
 ### Shaders
 

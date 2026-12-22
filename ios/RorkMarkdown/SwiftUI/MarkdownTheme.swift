@@ -17,6 +17,7 @@ struct MarkdownStyleInputs: Equatable {
     var headingStyle: MarkdownHeadingStyleBox?
     var codeBlockStyle: MarkdownCodeBlockStyleBox?
     var mathBlockStyle: MarkdownMathBlockStyleBox?
+    var tableStyle: MarkdownTableStyleBox?
     var layoutDirection: LayoutDirection
 
     init(_ environment: EnvironmentValues) {
@@ -30,6 +31,7 @@ struct MarkdownStyleInputs: Equatable {
         headingStyle = environment.markdownHeadingStyle
         codeBlockStyle = environment.markdownCodeBlockStyle
         mathBlockStyle = environment.markdownMathBlockStyle
+        tableStyle = environment.markdownTableStyle
         layoutDirection = environment.layoutDirection
     }
 
@@ -40,7 +42,7 @@ struct MarkdownStyleInputs: Equatable {
             && lhs.blockSpacing == rhs.blockSpacing && lhs.textAttributes == rhs.textAttributes
             && lhs.headingStyle === rhs.headingStyle && lhs.codeBlockStyle === rhs.codeBlockStyle
             && lhs.mathBlockStyle === rhs.mathBlockStyle
-            && lhs.layoutDirection == rhs.layoutDirection
+            && lhs.tableStyle === rhs.tableStyle && lhs.layoutDirection == rhs.layoutDirection
     }
 }
 
@@ -64,6 +66,7 @@ struct MarkdownStyleInputs: Equatable {
     var headings: [MarkdownBlock]
     var codeBlock: MarkdownBlock
     var mathBlock: MarkdownBlock
+    var table: MarkdownTable
     var layoutDirection: LayoutDirection
 
     /// The default look of headings at levels 1 to 6.
@@ -107,6 +110,23 @@ struct MarkdownStyleInputs: Equatable {
         .padding(.top, LayoutStyle.mathBlockInsets.top)
         .padding(.bottom, LayoutStyle.mathBlockInsets.bottom)
 
+    /// The default look of tables, which is ``LayoutStyle/standardTable`` in SwiftUI values, so that
+    /// a table style can change it.
+    static var defaultTable: MarkdownTable {
+        let standard = LayoutStyle.standardTable
+        return MarkdownTable(
+            headerBackgroundColor: Color(uiColor: standard.headerBackground),
+            backgroundColor: Color(uiColor: standard.card.color),
+            cornerRadius: standard.card.cornerRadius,
+            borderColor: Color(uiColor: standard.card.borderColor),
+            borderWidth: standard.card.borderWidth,
+            cellTopPadding: standard.cellPadding.top,
+            cellLeadingPadding: standard.cellPadding.left,
+            cellBottomPadding: standard.cellPadding.bottom,
+            cellTrailingPadding: standard.cellPadding.right
+        )
+    }
+
     /// Creates the theme that a ``Markdown`` view uses in an environment.
     ///
     /// In a SwiftUI view, read the environment with `@Environment(\.self)` below the modifiers
@@ -149,6 +169,10 @@ struct MarkdownStyleInputs: Equatable {
             inputs.mathBlockStyle?.makeBody(
                 configuration: MarkdownMathBlockStyleConfiguration(content: Self.defaultMathBlock)
             ) ?? Self.defaultMathBlock
+        table =
+            inputs.tableStyle?.makeBody(
+                configuration: MarkdownTableStyleConfiguration(content: Self.defaultTable)
+            ) ?? Self.defaultTable
     }
 
     /// Returns the layout style of the theme.
@@ -202,12 +226,46 @@ struct MarkdownStyleInputs: Equatable {
         style.mathBlockPadding = mathBlock.padding(in: layoutDirection)
         style.mathBlockBackground = mathBlock.background
         style.mathBlockSpacing = mathBlock.spacingBelow.map { max(0, $0) }
+        style.table = tableStyle(over: style.body)
         style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
         style.link = inlineStyle(.link, over: style.link)
         style.inlineMath = inlineStyle(.math, over: style.inlineMath)
         if let blockSpacing {
             style.blockSpacing = max(0, blockSpacing)
         }
+        return style
+    }
+
+    /// Returns the look of tables, whose text takes what the table style leaves open from the style
+    /// of paragraphs.
+    private func tableStyle(over body: TextStyle) -> TableStyle {
+        let border = max(0, table.borderWidth)
+        let leading = max(border, table.cellLeadingPadding)
+        let trailing = max(border, table.cellTrailingPadding)
+        let isLeftToRight = layoutDirection == .leftToRight
+        var style = TableStyle(
+            cellPadding: BlockPadding(
+                top: max(border, table.cellTopPadding),
+                left: isLeftToRight ? leading : trailing,
+                bottom: max(border, table.cellBottomPadding),
+                right: isLeftToRight ? trailing : leading
+            ),
+            card: BlockBackground(
+                color: UIColor(table.backgroundColor),
+                cornerRadius: max(0, table.cornerRadius),
+                borderColor: UIColor(table.borderColor),
+                borderWidth: border
+            ),
+            headerBackground: UIColor(table.headerBackgroundColor)
+        )
+        style.spacingBelow = table.spacingBelow.map { max(0, $0) }
+        style.text = TextStyle(
+            font: table.font.map(uiFont) ?? body.font,
+            color: table.foregroundColor.map { UIColor($0) } ?? body.color,
+            lineHeight: table.lineHeight.map(LineHeightRule.init) ?? body.lineHeight
+        )
+        style.headerFont = table.headerFont.map(uiFont)
+        style.headerColor = table.headerForegroundColor.map { UIColor($0) }
         return style
     }
 

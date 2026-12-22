@@ -131,6 +131,9 @@ package struct TableColumns: Equatable, Sendable {
     /// width that they fit.
     private static let tolerance: CGFloat = 0.01
 
+    /// The least width in em that the padding of a cell leaves to the text of a column.
+    private static let leastTextWidth: CGFloat = 6
+
     /// Places columns side by side.
     ///
     /// The columns start at the left edge of the reply, or at its right edge in a right-to-left
@@ -175,6 +178,9 @@ package struct TableColumns: Equatable, Sendable {
     /// The columns run from right to left when the first letter of the table belongs to
     /// right-to-left text. When the core fails, the columns share the width of the reply equally.
     ///
+    /// When some text has to wrap and the padding leaves less than 6 em beside it, the columns fit a
+    /// wider reply. They then keep room for text, and the table scrolls.
+    ///
     /// - Parameters:
     ///   - rows: The measures of the cells of each row, with the header row first and one cell for
     ///     each column in it. A later row can hold fewer cells.
@@ -188,10 +194,12 @@ package struct TableColumns: Equatable, Sendable {
         padding: BlockPadding
     ) {
         let count = rows.first?.cells.count ?? 0
+        var texts = [CGFloat](repeating: 0, count: count)
         var cells: [RmdCellWidths] = []
         cells.reserveCapacity(rows.reduce(0) { $0 + min(count, $1.cells.count) })
         for row in rows {
             for (column, cell) in row.cells.prefix(count).enumerated() {
+                texts[column] = max(texts[column], cell.text)
                 cells.append(
                     RmdCellWidths(
                         column: UInt32(column),
@@ -202,14 +210,16 @@ package struct TableColumns: Equatable, Sendable {
             }
         }
         let sides = padding.left + padding.right
+        let fits = texts.reduce(0) { $0 + $1 + sides } <= width
+        let room = fits ? width : max(width, sides + Self.leastTextWidth * pointSize)
         let metrics = RmdTableMetrics(
-            width: Float(width),
+            width: Float(room),
             point_size: Float(pointSize),
             cell_padding: Float(sides)
         )
         var fitted = [Float](repeating: 0, count: count)
         let status = rmd_table_column_widths(cells, cells.count, count, metrics, &fitted)
-        let equal = max(0, width / CGFloat(max(1, count)) - sides)
+        let equal = max(0, room / CGFloat(max(1, count)) - sides)
         self.init(
             widths: fitted.map { status == RMD_OK ? CGFloat($0) : equal },
             padding: padding,

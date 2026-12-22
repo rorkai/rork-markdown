@@ -374,19 +374,29 @@ package final class TableRowLayout: UnitLayout {
     /// color of the table's border.
     ///
     /// A line lies at the top of its row and at the left of its column, so the last row to arrive
-    /// has no line below it. The row makes the lines whenever it draws, because a row can have far
-    /// more columns than cells, and lines that every row kept would take more memory than the text.
+    /// has no line below it. Two lines never overlap, and neither do a line and the border at the
+    /// top or the sides of the table, because a translucent color would be darker there. The row
+    /// makes the lines whenever it draws, because a row can have far more columns than cells, and
+    /// lines that every row kept would take more memory than the text.
     private func shapes(from left: CGFloat, to right: CGFloat) -> [TextRectangle] {
         let box = Self.box(columns: columns, height: height)
         var shapes: [TextRectangle] = []
         if let background {
             shapes.append(TextRectangle(kind: .background, frame: box, color: background))
         }
+        guard borderWidth > 0 else {
+            return shapes
+        }
         if hasLineAbove {
             shapes.append(
                 TextRectangle(
                     kind: .rule,
-                    frame: CGRect(x: box.minX, y: 0, width: box.width, height: borderWidth),
+                    frame: CGRect(
+                        x: box.minX + borderWidth,
+                        y: 0,
+                        width: max(0, box.width - 2 * borderWidth),
+                        height: borderWidth
+                    ),
                     color: borderColor
                 )
             )
@@ -398,7 +408,12 @@ package final class TableRowLayout: UnitLayout {
             shapes.append(
                 TextRectangle(
                     kind: .rule,
-                    frame: CGRect(x: x, y: 0, width: borderWidth, height: height),
+                    frame: CGRect(
+                        x: x,
+                        y: borderWidth,
+                        width: borderWidth,
+                        height: max(0, height - borderWidth)
+                    ),
                     color: borderColor
                 )
             )

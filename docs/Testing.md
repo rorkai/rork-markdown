@@ -64,7 +64,7 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `streaming` | A reply that streams in 32 characters every 80 ms. |
 | `long` | A reply of about 34 KB, which shows its last screen in its first frame. |
 | `rtl` | An Arabic reply in a right-to-left layout. |
-| `styled` | Custom heading and code block styles, text attributes and block spacing. |
+| `styled` | Custom heading, code block and table styles, text attributes and block spacing. |
 | `history` | The latest 20 of 120 messages, with a button above them that shows 20 earlier ones. |
 | `code` | A reply with Swift and Python code that streams in, colored by a small highlighter. |
 | `blocks` | A reply that streams in with a bar chart and a terminal, which the app's own views draw in place of two code blocks. |

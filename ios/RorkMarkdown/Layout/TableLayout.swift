@@ -156,7 +156,7 @@ package struct TableLayout {
         let columns = TableColumns(
             fitting: rows,
             width: width,
-            pointSize: style.body.font.pointSize,
+            pointSize: style.tableText.font.pointSize,
             padding: style.table.cellPadding
         )
         measured = MeasuredTable(

@@ -28,12 +28,17 @@ never shorter than the natural height of its fonts, so a smaller line height tha
 effect.
 
 Code blocks at the top level show their language and a button that copies the code, and their
-long lines scroll sideways. Code blocks inside lists and quotes wrap their lines. To change how
-headings and code blocks look, write a ``MarkdownHeadingStyle`` or a ``MarkdownCodeBlockStyle``.
-A block style can set a font, a color, padding and a background box with a border, and a code
-block style can hide the row with the language. To color or underline text inside the blocks,
-such as links and code spans, pass text attributes for a ``MarkdownInlineElement``. Set the
-space between blocks with `markdownBlockSpacing(_:)`.
+long lines scroll sideways. Code blocks inside lists and quotes wrap their lines. Tables at the
+top level fit their columns to the text of the cells, and a table that is wider than the view
+scrolls sideways.
+
+To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
+``MarkdownCodeBlockStyle``. A block style can set a font, a color, padding and a background box
+with a border, and a code block style can hide the row with the language. A
+``MarkdownTableStyle`` sets the fonts, the colors, the border and the space in the cells of
+tables. To color or underline text inside the blocks, such as links and code spans, pass text
+attributes for a ``MarkdownInlineElement``. Set the space between blocks with
+`markdownBlockSpacing(_:)`.
 
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
@@ -68,6 +73,9 @@ list items, and strikethrough and links for bare URLs and email addresses.
 - ``MarkdownCodeBlockStyle``
 - ``MarkdownCodeBlockStyleConfiguration``
 - ``MarkdownBlock``
+- ``MarkdownTableStyle``
+- ``MarkdownTableStyleConfiguration``
+- ``MarkdownTable``
 
 ### Styling Text
 
