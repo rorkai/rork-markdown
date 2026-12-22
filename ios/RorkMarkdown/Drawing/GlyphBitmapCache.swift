@@ -5,7 +5,7 @@ package import UIKit
 /// The font instances that glyph keys identify by number, so that a key stays small.
 package final class FontInstances: Sendable {
     private struct State {
-        var identifiers: [UIFont: UInt32] = [:]
+        var identifiers: [SharedFont: UInt32] = [:]
         var fonts: [UIFont] = []
     }
 
@@ -16,12 +16,13 @@ package final class FontInstances: Sendable {
 
     /// Returns a font's identifier, and gives the font the next free one the first time.
     package func identifier(for font: UIFont) -> UInt32 {
-        state.withLock { state in
-            if let identifier = state.identifiers[font] {
+        let shared = SharedFont(font)
+        return state.withLock { state in
+            if let identifier = state.identifiers[shared] {
                 return identifier
             }
             let identifier = UInt32(state.fonts.count)
-            state.identifiers[font] = identifier
+            state.identifiers[shared] = identifier
             state.fonts.append(font)
             return identifier
         }
