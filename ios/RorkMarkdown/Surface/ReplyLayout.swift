@@ -4105,6 +4105,10 @@ package final class ReplyLayout {
     /// per point.
     nonisolated static let drawingShift: CGFloat = 0.5
 
+    /// How far a line's box may lie outside a strip or a tile for it to draw the line, in points,
+    /// because a line's ink can reach past its box.
+    nonisolated static let lineReach: CGFloat = 48
+
     /// Returns the whole points that end an overlap of ink, which may be up to
     /// ``CoreBlockLayout/inkTolerance`` deep, or 0 when the ink does not overlap.
     private nonisolated static func clearance(overlap: CGFloat) -> CGFloat {

@@ -7,7 +7,7 @@ import UIKit
 /// Lays out the rows of a table as a reply does, with TextKit 2 or with the core.
 private struct TableSample {
     let units: LayoutUnits
-    let style: LayoutStyle
+    var style: LayoutStyle
     let engine: TextEngine
     let width: CGFloat
 
@@ -275,6 +275,29 @@ func spacesLeaveALeaningLetterWhole(engine: TextEngine) throws {
     }
     #expect(ink[0].inkBounds != nil)
     #expect(ink[0] == ink[1])
+}
+
+@Test(
+    "Parts of a tall row draw what the whole row draws, also ink that leaves its line",
+    arguments: TextEngine.allCases
+)
+func partsOfARowDrawTheWholeRow(engine: TextEngine) throws {
+    let letters = Array(repeating: "Ǻ", count: 24).joined(separator: "<br>")
+    var table = try TableSample("| A | B |\n|---|--:|\n| \(letters) | b |", engine: engine)
+    table.style.body.font = try #require(UIFont(name: "AvenirNext-Regular", size: 17))
+    let row = try table.layouts().rows[1]
+    let whole = InkCanvas(width: row.contentWidth, height: row.height) { context in
+        row.draw(lines: row.lines.indices, in: context, for: .standard)
+    }
+    let parts = InkCanvas(width: row.contentWidth, height: row.height) { context in
+        for top in stride(from: 0, to: row.height, by: 16) {
+            context.saveGState()
+            context.clip(to: CGRect(x: 0, y: top, width: row.contentWidth, height: 16))
+            row.draw(lines: row.lines.indices, in: context, for: .standard)
+            context.restoreGState()
+        }
+    }
+    #expect(parts == whole)
 }
 
 @Test(

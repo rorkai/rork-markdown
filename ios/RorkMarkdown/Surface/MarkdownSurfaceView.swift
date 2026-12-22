@@ -1899,9 +1899,9 @@ package final class MarkdownSurfaceView: UIView {
         let reach = CGRect(
             x: 0,
             y: reply.stripOrigin + CGFloat(indices.lowerBound) * StripCache.stripHeight
-                - Self.stripReach,
+                - ReplyLayout.lineReach,
             width: bounds.width,
-            height: CGFloat(indices.count) * StripCache.stripHeight + 2 * Self.stripReach
+            height: CGFloat(indices.count) * StripCache.stripHeight + 2 * ReplyLayout.lineReach
         )
         cardsKeepingTiles = Self.cardsKeepingTiles(
             in: reach,
@@ -2351,10 +2351,6 @@ package final class MarkdownSurfaceView: UIView {
         return (pixels - CGFloat(index) * StripCache.stripHeight * scale) / scale
     }
 
-    /// How far a line's box may lie outside a strip for the strip to draw the line, in points,
-    /// because a line's ink can reach past its box.
-    private static let stripReach: CGFloat = 48
-
     /// Returns whether no layout job replaces a unit that a strip draws, on a card or not.
     ///
     /// The method looks only at those units, so a block that the strip does not draw can still
@@ -2466,7 +2462,7 @@ package final class MarkdownSurfaceView: UIView {
         guard height > 0, start + height > 0 else {
             return nil
         }
-        let reach = stripReach
+        let reach = ReplyLayout.lineReach
         let area = CGRect(x: 0, y: start - reach, width: width, height: height + 2 * reach)
         var units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)] = []
         var cardUnits: [UInt64: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]] = [:]

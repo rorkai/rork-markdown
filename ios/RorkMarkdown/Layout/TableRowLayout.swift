@@ -780,8 +780,7 @@ package final class TableRowLayout: UnitLayout {
         drawShapes(.background)
         let transform = context.userSpaceToDeviceSpaceTransform
         let scale = (transform.a * transform.a + transform.b * transform.b).squareRoot()
-        let shift = ReplyLayout.drawingShift
-        let heights = area.minY - shift..<area.maxY + shift
+        let heights = area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
         for cell in cells {
             let bounds = cell.drawingBounds
             guard bounds.minX < area.maxX, bounds.maxX > area.minX else {
