@@ -713,7 +713,7 @@ extension TextDecorations {
     /// of a long link, so the lines of a block share one set.
     struct InkExtents {
         private struct Key: Hashable {
-            var font: UIFont
+            var font: SharedFont
             var glyph: CGGlyph
             var low: CGFloat
             var high: CGFloat
@@ -729,7 +729,7 @@ extension TextDecorations {
             from low: CGFloat,
             to high: CGFloat
         ) -> (minX: CGFloat, maxX: CGFloat)? {
-            let key = Key(font: font, glyph: glyph, low: low, high: high)
+            let key = Key(font: SharedFont(font), glyph: glyph, low: low, high: high)
             if let extent = extents[key] {
                 return extent
             }

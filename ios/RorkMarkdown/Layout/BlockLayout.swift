@@ -27,6 +27,15 @@ package struct LinkArea: Equatable, Sendable {
     package var frames: [CGRect]
 }
 
+/// The box that takes the place of a picture in a laid-out block.
+package struct AttachmentArea: Equatable, Sendable {
+    /// The offset of the picture's `!` in the reply's source, in UTF-16 code units.
+    package var identity: UInt32
+
+    /// The box in the block's coordinates.
+    package var frame: CGRect
+}
+
 /// One block laid out by TextKit 2 at a fixed width, ready to draw.
 ///
 /// You can build and draw a layout on any thread, but only one thread may use it at a time. Each

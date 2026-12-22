@@ -6,7 +6,7 @@ line top=0 height=22 baseline=17 ink=1..21 edges=0..60 text=0..9 direction=ltr
     glyph 81 cluster=1 x=7.5
     glyph 82 cluster=2 x=15
     glyph 83 cluster=3 x=22.5
-  piece formula=8 formula-text=0..9 text=0..9 edges=0..60 height=10 depth=4 runs=0..1 rectangles=0..0 strokes=0..0
+  piece object=8 object-text=0..9 text=0..9 level=0 edges=0..60 height=10 depth=4 runs=0..1 rectangles=0..0 strokes=0..0
 > 2.bin
 group version=1.0 lines=1 runs=1 glyphs=3 offsets=0 rectangles=0 strokes=0 pieces=1 top=0 bottom=22 continues-from-previous
 line top=0 height=22 baseline=17 ink=1..21 edges=0..60 text=0..9 direction=ltr
@@ -14,4 +14,4 @@ line top=0 height=22 baseline=17 ink=1..21 edges=0..60 text=0..9 direction=ltr
     glyph 84 cluster=0 x=0
     glyph 85 cluster=1 x=7.5
     glyph 86 cluster=2 x=15
-  piece formula=8 formula-text=0..9 text=0..9 edges=0..60 height=10 depth=4 runs=0..1 rectangles=0..0 strokes=0..0
+  piece object=8 object-text=0..9 text=0..9 level=0 edges=0..60 height=10 depth=4 runs=0..1 rectangles=0..0 strokes=0..0

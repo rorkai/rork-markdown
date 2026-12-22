@@ -415,27 +415,28 @@ fn add_instance(
     (status, unsafe { index.assume_init() })
 }
 
-/// Calls `rmd_display_list_create` without formulas, with an output that holds a stale pointer.
+/// Calls `rmd_display_list_create` without formulas and attachments, with an output that holds a
+/// stale pointer.
 fn create(
     state: Option<&RmdFontState>,
     text: &[u8],
     runs: &[RmdStyleRun],
     style: Option<&RmdParagraphStyle>,
 ) -> (RmdStatus, *mut RmdDisplayList) {
-    create_with_formulas(state, text, runs, None, style)
+    create_with_objects(state, text, runs, (None, &[]), style)
 }
 
 /// Calls `rmd_display_list_create` with an output that holds a stale pointer.
-fn create_with_formulas(
+fn create_with_objects(
     state: Option<&RmdFontState>,
     text: &[u8],
     runs: &[RmdStyleRun],
-    formulas: Option<&RmdFormulas>,
+    (formulas, attachments): (Option<&RmdFormulas>, &[RmdAttachment]),
     style: Option<&RmdParagraphStyle>,
 ) -> (RmdStatus, *mut RmdDisplayList) {
     let mut display_list = MaybeUninit::new(ptr::dangling_mut());
-    // SAFETY: `text` and `runs` hold as many readable values as their lengths say, and the
-    // formulas' callback keeps the promises of `RmdSizedFontCallback`.
+    // SAFETY: `text`, `runs` and `attachments` hold as many readable values as their lengths say,
+    // and the formulas' callback keeps the promises of `RmdSizedFontCallback`.
     let status = unsafe {
         rmd_display_list_create(
             state,
@@ -444,6 +445,8 @@ fn create_with_formulas(
             runs.as_ptr(),
             runs.len(),
             formulas,
+            attachments.as_ptr(),
+            attachments.len(),
             style,
             Some(&mut display_list),
         )
@@ -823,8 +826,8 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
         assert_eq!(create(state, text, &runs, Some(&STYLE)), invalid);
     }
     let mut display_list = MaybeUninit::new(ptr::dangling_mut());
-    // SAFETY: The counts let the null text and runs stand for one value each, which the call
-    // rejects before reading.
+    // SAFETY: The counts let the null text, runs and attachments stand for one value each, which
+    // the call rejects before reading.
     let statuses = unsafe {
         [
             rmd_display_list_create(
@@ -834,6 +837,8 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 runs.as_ptr(),
                 1,
                 None,
+                ptr::null(),
+                0,
                 Some(&STYLE),
                 Some(&mut display_list),
             ),
@@ -844,6 +849,8 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 ptr::null(),
                 1,
                 None,
+                ptr::null(),
+                0,
                 Some(&STYLE),
                 Some(&mut display_list),
             ),
@@ -854,12 +861,26 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
                 runs.as_ptr(),
                 1,
                 None,
+                ptr::null(),
+                1,
+                Some(&STYLE),
+                Some(&mut display_list),
+            ),
+            rmd_display_list_create(
+                state,
+                text.as_ptr(),
+                3,
+                runs.as_ptr(),
+                1,
+                None,
+                ptr::null(),
+                0,
                 Some(&STYLE),
                 None,
             ),
         ]
     };
-    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 3]);
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 4]);
     // SAFETY: `rmd_display_list_create` writes its output before anything else.
     let display_list = unsafe { display_list.assume_init() };
     assert!(display_list.is_null());

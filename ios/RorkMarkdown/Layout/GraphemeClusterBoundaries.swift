@@ -6,7 +6,8 @@ import CRorkMarkdown
 /// The core segments text into the extended grapheme clusters of UAX #29 with ICU4X, which can
 /// differ from Swift's `Character` and from the composed character sequences of `NSString`. On the
 /// iOS 27.2 simulator (2026-12-20), Swift ends a character after U+1B44 in the Balinese conjunct
-/// U+1B13 U+1B44 U+1B31, which the core keeps whole.
+/// U+1B13 U+1B44 U+1B31, which the core keeps whole. The core also keeps a U+FFFC, which can stand
+/// for a picture, apart from a combining mark after it.
 package struct GraphemeClusterBoundaries: Sendable {
     /// The length of the text in UTF-16 code units.
     package let length: Int

@@ -544,6 +544,74 @@ func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
 }
 
+@Test(
+    "Layouts share a font state until it holds too many fonts and has served as many layouts",
+    arguments: [
+        (fonts: 4, kept: 12), (fonts: 5, kept: 4), (fonts: 16, kept: 12), (fonts: 17, kept: 0),
+    ]
+)
+func sharedFontStateMakesWayForANewOne(fonts: Int, kept: Int) throws {
+    let states = SharedFontStates(fontLimit: 4)
+    let state = try #require(states.stateForLayout())
+    for size in 0..<fonts {
+        _ = try state.add(UIFont.systemFont(ofSize: 12 + CGFloat(size)))
+    }
+    #expect((0..<12).prefix { _ in states.stateForLayout() === state }.count == kept)
+}
+
+@Test("Equal fonts of two font states share an identifier, although their hashes can differ")
+func equalFontsOfTwoStatesShareAnIdentifier() throws {
+    func fonts(of texts: [String]) throws -> [CTFont] {
+        let state = try CoreFontState()
+        for text in texts {
+            _ = try coreLayout(of: TestDocument([.paragraph([.text(text)])]), fonts: state)
+        }
+        return (0..<UInt16(state.fontCount)).compactMap { state.font(at: $0) }
+    }
+    let texts = ["漢字", "한국어", "→", "😀"]
+    let picked = try fonts(of: texts)
+    let listed = try fonts(of: ["A\u{E01EF}"] + texts)
+    let instances = FontInstances()
+    let identifiers = picked.map { instances.identifier(for: $0 as UIFont) }
+    var shared: [CTFont] = []
+    for font in listed {
+        for (other, identifier) in zip(picked, identifiers) where CFEqual(font, other) {
+            #expect(instances.identifier(for: font as UIFont) == identifier)
+            shared.append(font)
+        }
+    }
+    #expect(shared.contains { CTFontGetSymbolicTraits($0).contains(.traitColorGlyphs) })
+}
+
+@Test("A layout draws after the font state that it was built with is freed")
+func layoutOutlivesItsFontState() throws {
+    let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
+    let block = try #require(document.blocks.first)
+    func layOut(with fonts: CoreFontState) throws -> CoreBlockLayout {
+        try #require(
+            try CoreBlockLayout(
+                block: block,
+                source: SourceSpan(document.source),
+                style: TextSize.standard.style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+        )
+    }
+    func ink(of layout: CoreBlockLayout) -> InkCanvas {
+        InkCanvas(width: layout.width, height: layout.height) { context in
+            layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+        }
+    }
+    let kept = try CoreFontState()
+    var state: CoreFontState? = try CoreFontState()
+    weak let freed = state
+    let layout = try layOut(with: #require(state))
+    state = nil
+    #expect(freed == nil)
+    #expect(try ink(of: layout).differingPixels(from: ink(of: layOut(with: kept))) == 0)
+}
+
 @Test("A face created from the data of the emoji font's file shapes like Core Text")
 func emojiFaceFromItsDataShapesLikeCoreText() throws {
     let installed = CTFontCreateForString(

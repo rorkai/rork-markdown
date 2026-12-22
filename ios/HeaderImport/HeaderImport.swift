@@ -120,6 +120,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
             shows_source: false
         )
     ]
+    let attachments = [RmdAttachment(start: 0, identity: 0, width: 1, height: 1, depth: 0)]
     let textFonts = RmdTextFonts(
         regular: 0,
         bold: 0,
@@ -209,6 +210,8 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     runs,
                     runs.count,
                     &formulas,
+                    attachments,
+                    attachments.count,
                     &style,
                     &displayList
                 ),

@@ -301,7 +301,7 @@ func formulaTypesetsInTheMathFontAtItsScriptSize() throws {
     )
     #expect(try displayList.formulasShownAsSource().isEmpty)
     let group = try #require(displayList.lineGroups.first)
-    #expect(group.formulaPieceCount == 1)
+    #expect(group.pieceCount == 1)
     let sizes = (0..<group.runCount).compactMap { index in
         state.font(at: group.run(at: index).fontInstance).map(CTFontGetSize)
     }
