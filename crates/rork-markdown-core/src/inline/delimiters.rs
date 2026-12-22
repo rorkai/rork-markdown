@@ -43,6 +43,16 @@ enum Mark {
     Bracket { image: bool },
 }
 
+impl Mark {
+    /// Returns the number of delimiters in the run, or 1 for a bracket.
+    fn length(self) -> usize {
+        match self {
+            Self::Run(run) => run.length,
+            Self::Bracket { .. } => 1,
+        }
+    }
+}
+
 /// A run of `*`, `_` or `~`.
 #[derive(Clone, Copy, Debug)]
 struct Run {
@@ -434,17 +444,14 @@ impl Delimiters {
     }
 
     /// Returns what [`link`](Self::link) returns and the matches that it makes, and leaves the
-    /// list as it is. Returns `None` too when the brackets hold more than `entries` entries.
-    pub fn preview_link(
-        &mut self,
-        limit: u8,
-        entries: usize,
-        matches: &mut Vec<Match>,
-    ) -> Option<u8> {
+    /// list as it is. Returns `None` too when the brackets hold more than `most` delimiters and
+    /// brackets, because that many can match one by one.
+    pub fn preview_link(&mut self, limit: u8, most: usize, matches: &mut Vec<Match>) -> Option<u8> {
         let waiting = *self.brackets.last()?;
         let from = waiting.index - self.base;
-        if self.entries.len() - from > entries {
-            return None;
+        let mut left = most;
+        for entry in &self.entries[from..] {
+            left = left.checked_sub(entry.mark.length())?;
         }
         let kept = self.entries[from..].to_vec();
         let (last, inactive, tail) = (self.last, self.inactive, self.tail);

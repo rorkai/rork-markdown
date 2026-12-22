@@ -20,10 +20,12 @@ use crate::source::Source;
 /// The most characters after a `[` that hide while its `]` may still arrive.
 pub(super) const TEXT_LIMIT: usize = 64;
 
-/// The most records and delimiters in the brackets of a link that shows before its address does.
+/// The most records, and the most delimiters, in the brackets of a link that shows before its
+/// address does.
 ///
-/// Showing the link copies them, so a longer text shows with its brackets until the `)` arrives.
-/// That keeps the work for each `](` from growing with the paragraph.
+/// Showing the link copies the records and matches the delimiters, so a text with more of either
+/// shows with its brackets until the `)` arrives. That keeps the work for each `](` from growing
+/// with the paragraph.
 const COPY_LIMIT: usize = 256;
 
 /// The link that shows while the address after the `](` at the cursor arrives.
