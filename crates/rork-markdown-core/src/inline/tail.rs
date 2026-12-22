@@ -42,7 +42,8 @@ enum State {
 pub struct Label {
     /// The label's bytes as they are in the source.
     pub text: Vec<u8>,
-    characters: usize,
+    /// The characters read so far.
+    pub characters: usize,
     escaped: bool,
 }
 

@@ -260,12 +260,18 @@ fn text_in_brackets_shows_once_it_can_no_longer_start_a_link_soon() {
     let long = format!("a [{}", "中".repeat(64));
     let longer = format!("{long}b");
     let nested = format!("a [b [{}", "中".repeat(62));
+    let label = format!("a [1][{}", "中".repeat(65));
     for (text, shows) in [
         ("a [", "a "),
         ("a [1]", "a "),
         ("a [1] ", "a [1]"),
         ("a [1],", "a [1],"),
         ("a [1\n", "a [1"),
+        ("a [1][2", "a [1]"),
+        ("a [1][2]", "a [1]"),
+        ("a [1][2].", "a [1][2]."),
+        ("a [1][2\n", "a [1][2"),
+        (&label, &label),
         ("a [b [c] d](u", "a b [c] d"),
         ("a [b](c d", "a [b](c d"),
         ("a [b \\] c", "a "),

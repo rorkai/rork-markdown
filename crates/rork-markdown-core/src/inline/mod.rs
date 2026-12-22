@@ -41,14 +41,14 @@ use crate::definition::LABEL_LIMIT;
 use crate::document::RecordKind;
 use crate::escape::{self, Reference, Step};
 use crate::math::{MathDelimiters, Opener};
-use crate::model::{DEPTH_LIMIT, Kept, Model, Run, Wrap, at, record, text};
+use crate::model::{DEPTH_LIMIT, Model, Run, Wrap, at, record, text};
 use crate::reference::{References, normalize};
 use crate::source::Source;
 use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte, mailbox_character};
 use delimiters::{Delimiters, Match};
 use early::Early;
 use formula::{Formula, Shown};
-use link::Opening;
+use link::{Opening, Preview, TEXT_LIMIT};
 use tag::{Found, Tag};
 use tail::Tail;
 
@@ -123,8 +123,8 @@ pub struct Inlines {
     tail: Option<Run>,
     /// What the model shows of a formula or a code span that holds the cursor.
     shown: Option<Shown>,
-    /// The records that a link without an address replaces while its address arrives.
-    replaced: Option<Kept>,
+    /// The link that shows while its address arrives.
+    preview: Preview,
     /// The construct at the cursor that waits for more bytes.
     pending: Pending,
     /// Whether the backslash before the cursor's line ending makes it a hard break.
@@ -360,7 +360,7 @@ impl Inlines {
             run: Run::new(first),
             tail: None,
             shown: None,
-            replaced: None,
+            preview: Preview::None,
             pending: Pending::None,
             hard: false,
             delimiters: Delimiters::new(),
@@ -404,7 +404,7 @@ impl Inlines {
             run,
             tail,
             shown,
-            replaced,
+            preview,
             pending,
             hard,
             delimiters,
@@ -431,7 +431,7 @@ impl Inlines {
         *run = Run::new(first);
         *tail = None;
         *shown = None;
-        *replaced = None;
+        *preview = Preview::None;
         *pending = Pending::None;
         *hard = false;
         delimiters.clear();
@@ -458,7 +458,7 @@ impl Inlines {
             + self.delimiters.memory()
             + self.early.capacity() * size_of::<Early>()
             + self.label.text.capacity()
-            + self.replaced.as_ref().map_or(0, Kept::memory)
+            + self.preview.memory()
             + self.matches.capacity() * size_of::<Match>()
             + self.wraps.capacity() * size_of::<Wrap>()
             + self.destination.capacity()
@@ -560,8 +560,8 @@ impl Inlines {
                 Outcome::Idle | Outcome::Blocked => break,
                 Outcome::Moved => {}
                 Outcome::Act(act) => {
-                    if let Some(replaced) = self.replaced.take() {
-                        model.restore(replaced);
+                    if let Preview::Shown(kept) = std::mem::take(&mut self.preview) {
+                        model.restore(kept);
                     }
                     if self.tail.take().is_some() | self.shown.take().is_some() {
                         model.cut(at(source, self.cursor));
@@ -1422,6 +1422,8 @@ impl Inlines {
     /// Shows the text after the cursor as it is, while a construct holds the cursor.
     ///
     /// Delimiters at the end of a URL or an email address stay hidden, as [`bare::shown_end`] says.
+    /// So does a short label after a `]` that arrives on the same line, because the text in its
+    /// brackets would hide again if the label turned out to name no link.
     fn show_tail(&mut self, model: &mut Model, source: &Source) {
         let mut tail = if let Some(tail) = self.tail {
             tail
@@ -1439,10 +1441,16 @@ impl Inlines {
             }
             run
         };
-        let mut end = self.read;
-        if matches!(self.pending, Pending::Url(_) | Pending::Email(_)) {
-            end = self.cursor + bare::shown_end(&source.text().as_bytes()[self.cursor..end]);
-        }
+        let end = match &self.pending {
+            Pending::Url(_) | Pending::Email(_) => {
+                self.cursor + bare::shown_end(&source.text().as_bytes()[self.cursor..self.read])
+            }
+            Pending::Tail {
+                tail: Tail::Label(label),
+                ..
+            } if !self.closed() && label.characters <= TEXT_LIMIT => self.cursor + 1,
+            _ => self.read,
+        };
         model.show(source, &mut tail, end);
         self.tail = Some(tail);
     }

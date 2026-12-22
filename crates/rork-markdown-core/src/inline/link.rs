@@ -14,17 +14,39 @@ use super::delimiters::{Bracket, Match};
 use super::{Act, at, record};
 use super::{Inlines, Outcome, Pending, nesting};
 use crate::document::RecordKind;
-use crate::model::{DEPTH_LIMIT, Model, Wrap};
+use crate::model::{DEPTH_LIMIT, Kept, Model, Wrap};
 use crate::source::Source;
 
 /// The most characters after a `[` that hide while its `]` may still arrive.
-const TEXT_LIMIT: usize = 64;
+pub(super) const TEXT_LIMIT: usize = 64;
 
 /// The most records and delimiters in the brackets of a link that shows before its address does.
 ///
 /// Showing the link copies them, so a longer text shows with its brackets until the `)` arrives.
 /// That keeps the work for each `](` from growing with the paragraph.
 const COPY_LIMIT: usize = 256;
+
+/// The link that shows while the address after the `](` at the cursor arrives.
+#[derive(Clone, Debug, Default)]
+pub(super) enum Preview {
+    /// The cursor waits at no such address.
+    #[default]
+    None,
+    /// The source shows instead, because the link would copy too much or nest too deep.
+    Refused,
+    /// The link shows in place of these records.
+    Shown(Kept),
+}
+
+impl Preview {
+    /// Returns the bytes that the replaced records reserve on the heap.
+    pub(super) fn memory(&self) -> usize {
+        match self {
+            Self::None | Self::Refused => 0,
+            Self::Shown(kept) => kept.memory(),
+        }
+    }
+}
 
 /// The search for the `]` that ends the bracket at the cursor.
 #[derive(Clone, Copy, Debug)]
@@ -90,31 +112,33 @@ impl Inlines {
     /// after the `](` at the cursor arrives. Shows the source instead when the link would copy too
     /// much or nest too deep.
     pub(super) fn show_waiting_link(&mut self, model: &mut Model, source: &Source) {
-        if self.replaced.is_some() {
-            return;
+        if matches!(self.preview, Preview::None) {
+            let mut matches = std::mem::take(&mut self.matches);
+            self.preview = self
+                .show_link(model, source, &mut matches)
+                .map_or(Preview::Refused, Preview::Shown);
+            matches.clear();
+            self.matches = matches;
         }
-        let mut matches = std::mem::take(&mut self.matches);
-        if !self.show_link(model, source, &mut matches) {
+        if matches!(self.preview, Preview::Refused) {
             self.show_tail(model, source);
         }
-        matches.clear();
-        self.matches = matches;
     }
 
-    /// Puts the link of the innermost bracket around its text, and returns whether it did.
-    fn show_link(&mut self, model: &mut Model, source: &Source, matches: &mut Vec<Match>) -> bool {
+    /// Puts the link of the innermost bracket around its text, and returns the records that it
+    /// replaced, or `None` when the link would copy too much or nest too deep.
+    fn show_link(
+        &mut self,
+        model: &mut Model,
+        source: &Source,
+        matches: &mut Vec<Match>,
+    ) -> Option<Kept> {
         let limit = nesting(self.outside(model));
-        let Some(bracket) = self.delimiters.bracket() else {
-            return false;
-        };
-        let Some(replaced) = model.keep_from(at(source, bracket.start), COPY_LIMIT) else {
-            return false;
-        };
-        let Some(height) = self.delimiters.preview_link(limit, COPY_LIMIT, matches) else {
-            return false;
-        };
+        let bracket = self.delimiters.bracket()?;
+        let kept = model.keep_from(at(source, bracket.start), COPY_LIMIT)?;
+        let height = self.delimiters.preview_link(limit, COPY_LIMIT, matches)?;
         if model.depth() + usize::from(height) > DEPTH_LIMIT + 1 {
-            return false;
+            return None;
         }
         let mut wraps = std::mem::take(&mut self.wraps);
         wraps.clear();
@@ -122,8 +146,7 @@ impl Inlines {
         wraps.push(self.link_wrap(source, &bracket, self.cursor + 2));
         model.wrap(&mut wraps);
         self.wraps = wraps;
-        self.replaced = Some(replaced);
-        true
+        Some(kept)
     }
 
     /// Returns the container of a link or an image from `bracket` to `end`, whose text ends at the

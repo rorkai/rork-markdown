@@ -36,9 +36,10 @@ import UIKit
 /// `~~` shows as text until it closes. So does any other mark, such as `_`. A mark at the very end
 /// of the text stays hidden until the next character arrives, which tells what it does.
 ///
-/// Text in brackets waits for the character after them, but for no more than 64 characters. A link
-/// then shows its text while its address arrives, and the address stays hidden. Until the whole
-/// address is there, a tap on the link does nothing and VoiceOver reads it as plain text.
+/// Text in brackets waits for the character after them, but for no more than 64 characters. At the
+/// start of a paragraph it can wait longer, because it may define a link. A link then shows its
+/// text while its address arrives, and the address stays hidden. Until the whole address is there,
+/// a tap on the link does nothing and VoiceOver reads it as plain text.
 ///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
