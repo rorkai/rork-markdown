@@ -354,6 +354,43 @@ The documents of these runs were laid out before each run, so no height changed 
 
 No scroll, fling or reversal with strips showed a visible strip without pixels. The streamed reply counted 71 visible strips without pixels, each counted again in each layout pass that found it so. Streaming had that count before this change. On the simulator, the streamed reply counted 110 such strips in each of three runs at 38816e2 and 72 in each of three runs at 419ade4.
 
+## Table columns
+
+These counts chose the rule for the widths of [table columns](TextEngine.md#table-columns). They come from 2,517 different tables in 216,779 replies of the sources below, which the parser of this repository found (2026-12-22). Core Text measured and wrapped the cells on macOS 27.0.1 in the system font, with a semibold header, code at 0.9 times the text size and 12 points of padding on each side of a cell. The computed widths equal those of `rmd_table_column_widths`.
+
+The browser's rule is the automatic table layout of CSS, which gives each column at least the width of its longest word. The fixed rule gives each column the width of its text between 60 and 300 points with padding, whatever the width of the reply. A narrow column here is one that wraps and is narrower than 5 em. The iPad width is 700 points.
+
+| Rule and setting | Lines of all tables | Tables that scroll | Tables with a narrow column | Tables with a word on several lines |
+| --- | --- | --- | --- | --- |
+| Browser, 370 points | 54,637 | 922 | 926 | 0 |
+| Fixed, 370 points | 30,609 | 2,217 | 0 | 53 |
+| Chosen, 370 points | 50,227 | 1,413 | 0 | 292 |
+| Browser, 370 points at the largest text size | 70,601 | 2,389 | 1,622 | 0 |
+| Fixed, 370 points at the largest text size | 77,404 | 2,472 | 0 | 1,667 |
+| Chosen, 370 points at the largest text size | 63,205 | 2,475 | 0 | 911 |
+| Browser, iPad width | 33,232 | 86 | 272 | 0 |
+| Fixed, iPad width | 30,609 | 894 | 0 | 53 |
+| Chosen, iPad width | 33,604 | 202 | 0 | 84 |
+
+Most words on several lines are web addresses, file paths and identifiers, and some are long German, Russian or Swedish words. A least width of 10 em instead of 8 would put fewer words on several lines, but tables with two columns would then scroll on a phone.
+
+The second comparison streamed each table three characters at a time at 370 points. A column moves sideways when a column before it gets wider or narrower.
+
+| When a column gets wider | Steps in which a column moved sideways | Steps in which the table got shorter | Most lines lost in one step |
+| --- | --- | --- | --- |
+| At the end of each cell | 4,794 | 3,350 | 63 |
+| As soon as the arriving text needs it, with every long word | 13,058 | 188 | 46 |
+| As soon as the arriving text needs it, as chosen | 12,458 | 0 | 0 |
+
+Earlier rows wrapped again in 397 of the steps with the chosen rule. At the iPad width, one table got shorter by one line with the chosen rule, because Core Text needs fewer lines for one of its cells in a narrower column.
+
+| Source | Revision | Sample |
+| --- | --- | --- |
+| [WildChat-4.8M](https://huggingface.co/datasets/allenai/WildChat-4.8M) | `c827c6d`, ODC-BY | 500 windows of 100 conversations spread over all 3,199,860 rows and 500 more over the rows from 2,700,000 on, whose models write more tables. Every assistant turn. |
+| [magpie-ultra-v1.0](https://huggingface.co/datasets/argilla/magpie-ultra-v1.0) | `218cd0a`, no license stated | Rows 0 to 24,999, every assistant turn |
+| [s1K-claude-3-7-sonnet](https://huggingface.co/datasets/simplescaling/s1K-claude-3-7-sonnet) | `f56202c`, MIT | All 1,000 rows |
+| [s1K-1.1](https://huggingface.co/datasets/simplescaling/s1K-1.1) | `96c411f`, MIT | All 1,000 rows |
+
 ## Changes shown with their strips
 
 [Frames](TextEngine.md#frames) describes how a view that shows strips shows a change of its reply only together with the strips of the change. The runs below used 10fc999 on the iPhone 17 Pro with iOS 27.0.1 (2026-12-19), against `main` at 5ab4e3a (2026-12-18). Each run lasted 20 seconds. Each scenario ran twice, and `restyle-long` and `stream-long-html` ran three more times, alternating with cb536bb, an earlier revision of this change. In the alternating runs the two revisions measured alike. Rows that name cb536bb come from that revision on the same phone (2026-12-18). The runs of `main` come from that day too. Its three runs of `stream-long-html` alternated with cb536bb.

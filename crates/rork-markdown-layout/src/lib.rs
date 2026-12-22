@@ -10,6 +10,7 @@
 //! module puts these together, breaking a paragraph into lines at a width and writing the lines as
 //! line groups. The [`geometry`] module finds where carets, selections and ranges of text lie in
 //! those lines.
+//! The [`table`] module sets the widths of a table's columns from the measures of its cells.
 //! The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and the
 //! math font's `MATH` table.
 //!
@@ -38,4 +39,5 @@ pub mod font;
 pub mod geometry;
 pub mod math;
 pub mod shape;
+pub mod table;
 pub mod typesetter;
