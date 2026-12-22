@@ -31,7 +31,8 @@ Markdown(reply.text, isComplete: !reply.isWriting)
 
 A box wraps with the text around it, inside lists and quotes too. An image between words that is no
 higher than ``MarkdownImageContext/lineHeight`` lies in the middle of the letters and leaves its line
-as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative text.
+as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative text,
+and so does one whose paragraph, list item or quote also holds an HTML tag or a code block.
 
 ### Choose the size before the image loads
 
@@ -39,6 +40,10 @@ The layout asks for the size before your view exists, so take the size from what
 such as the width that ``MarkdownImageContext`` offers, a fixed ratio or a size that the address
 states. ``MarkdownImage/isAlone`` tells a photo in a paragraph of its own from a small image between
 words. Fit the picture into the box, or fill the box and clip the picture.
+
+``MarkdownImage/isAlone`` says only what shares the line. A photo after a label, such as "Cover:", is
+not alone, so look at the address too if your replies hold such photos. While a reply streams, an
+icon that starts a line is alone until the text after it arrives, and its box then changes.
 
 The box never changes by itself. If you learn the size of a picture later and want its box to
 follow, keep the sizes in the renderer and give the view a renderer with the new size:
@@ -113,6 +118,6 @@ Give your view the alternative text as its label. If an image is in a link and y
 control of its own, hide the view with `accessibilityHidden(_:)`, because VoiceOver already finds
 the link. While an image is far from the visible area, your view does not exist yet, and VoiceOver
 finds an element with the alternative text in its place. An image without alternative text has no
-such element.
+such element, and VoiceOver reads the address of a link around it.
 
 Smart Invert leaves the colors of your view as they are.
