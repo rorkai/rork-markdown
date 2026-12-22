@@ -2747,7 +2747,7 @@ impl Paragraph {
             .extend(self.hidden.drain(..).map(|line| line.first));
     }
 
-    /// Ends the text that the definitions are read from, and shows the lines that are none.
+    /// Settles which of the paragraph's lines are definitions, and shows the other lines.
     fn settle(&mut self, model: &mut Model, source: &Source, references: &mut References) {
         self.definitions.finish();
         self.early = None;

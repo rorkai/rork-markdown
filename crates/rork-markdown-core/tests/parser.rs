@@ -168,7 +168,9 @@ fn a_long_text_in_brackets_shows_before_its_end_at_the_start_of_a_paragraph() {
     let label = format!("[{}words", "word ".repeat(12));
     assert_eq!(label.len(), 66);
     let short = &label[..65];
-    assert_eq!(visible(&streamed(short)), "");
+    for spaces in ["", " ", "   \t"] {
+        assert_eq!(parsed(&format!("{short}{spaces}"), false), "");
+    }
     assert_eq!(visible(&streamed(&label)), label);
     let two_lines = format!("{}\n{}", &label[..40], &label[41..]);
     assert_eq!(visible(&streamed(&two_lines)), two_lines);
@@ -673,6 +675,7 @@ fn a_nul_reads_and_shows_as_the_replacement_character() {
         parsed("[a]: x\0y\nb\0\n", true),
         "block 1\n  paragraph 9..11\n    text 9..10 \"b\"\n    replaced 10..11 \"\u{FFFD}\"\n"
     );
+    assert!(parsed("[a]: x\0y\n[b]: /b\n\n[c][b]", true).contains("link "));
     assert_eq!(
         parsed("~~~a\0\n\0x\n", false),
         "block 1\n  code 0..9 flags=1 info=\"a\u{FFFD}\"\n    replaced 6..7 \"\u{FFFD}\"\n    text \
