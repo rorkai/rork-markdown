@@ -22,6 +22,12 @@ package final class ReplyDocument {
     /// Whether the parser has ended the reply.
     package private(set) var isComplete = false
 
+    /// The TeX delimiters that the parser reads as math.
+    private let mathDelimiters: MarkdownMathDelimiters
+
+    /// The TeX delimiters that replies created later read as math.
+    package static var mathDelimitersByDefault: MarkdownMathDelimiters = []
+
     private var parser: CoreParser?
     private var consumer = PatchConsumer()
 
@@ -44,6 +50,8 @@ package final class ReplyDocument {
     ///   - style: The fonts, colors and spacing of the reply.
     ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
     ///     quotes and list items, as ``ReplyLayout/laysOutTextWithCore`` describes.
+    ///   - mathDelimiters: The TeX delimiters that the parser reads as math, where the empty set
+    ///     keeps math off.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
     ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes.
     ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
@@ -55,6 +63,7 @@ package final class ReplyDocument {
         width: CGFloat,
         style: LayoutStyle,
         laysOutTextWithCore: Bool = ReplyLayout.laysOutTextWithCoreByDefault,
+        mathDelimiters: MarkdownMathDelimiters = ReplyDocument.mathDelimitersByDefault,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)
@@ -63,6 +72,7 @@ package final class ReplyDocument {
         largeTextLength: Int = 16_384
     ) {
         self.largeTextLength = largeTextLength
+        self.mathDelimiters = mathDelimiters
         layout = ReplyLayout(
             width: width,
             style: style,
@@ -71,7 +81,7 @@ package final class ReplyDocument {
             pause: pause,
             nextFrame: nextFrame
         )
-        parser = try? CoreParser()
+        parser = try? CoreParser(mathDelimiters: mathDelimiters)
         if parser == nil {
             consumer.receiveNoSnapshot()
         }
@@ -164,9 +174,14 @@ package final class ReplyDocument {
         textAfterParse = (text, isComplete)
         layout.waitForBlocks(of: text)
         let generation = consumer.generation + 1
-        Task { [weak self] in
+        Task { [weak self, mathDelimiters] in
             let parsed = await BackgroundRelease.shared.pausing {
-                await Self.parse(text, generation: generation, isComplete: isComplete)
+                await Self.parse(
+                    text,
+                    generation: generation,
+                    isComplete: isComplete,
+                    mathDelimiters: mathDelimiters
+                )
             }
             self?.show(parsed)
         }
@@ -190,11 +205,12 @@ package final class ReplyDocument {
     private nonisolated static func parse(
         _ text: String,
         generation: UInt64,
-        isComplete: Bool
+        isComplete: Bool,
+        mathDelimiters: MarkdownMathDelimiters
     ) async -> sending ParsedText {
         var consumer = PatchConsumer()
         consumer.reset(generation: generation, source: text)
-        var parser = try? CoreParser()
+        var parser = try? CoreParser(mathDelimiters: mathDelimiters)
         var changes = PatchChanges()
         if parser != nil {
             changes = deliver(to: &consumer, from: &parser) { parser throws(CoreParser.Failure) in

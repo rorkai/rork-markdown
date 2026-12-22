@@ -1529,7 +1529,7 @@ package final class BlockLayout: UnitLayout {
         }
         contentWidth = width
         if !wrapsLines {
-            let trailing = style.padding(kind: .code, headingLevel: nil).right
+            let trailing = style.codeBlockPadding.right
             if widestLine + trailing > width {
                 contentWidth = (widestLine + trailing).rounded(.up)
             }

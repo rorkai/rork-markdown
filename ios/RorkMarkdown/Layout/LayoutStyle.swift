@@ -172,6 +172,39 @@ package struct BlockBackground: Equatable, Sendable {
     }
 }
 
+/// The values that a style gives the blocks at the root of the reply, by the kind of the block.
+struct BlockValues<Value: Sendable>: Sendable {
+    /// The values of headings of levels 1 to 6, in that order.
+    var headings: [Value]
+
+    var codeBlock: Value
+
+    /// The value of display formulas.
+    var mathBlock: Value
+
+    /// The value of every other block, and of headings without a value of their own.
+    var other: Value
+
+    /// Returns the value of a block.
+    func value(of block: LayoutUnits) -> Value {
+        value(kind: block.rootKind, headingLevel: block.headingLevel)
+    }
+
+    /// Returns the value of a block of a kind.
+    ///
+    /// The level is that of a heading, or `nil` for another kind of block. Levels outside 1 to 6
+    /// take the nearest one.
+    func value(kind: RecordKind?, headingLevel: Int?) -> Value {
+        switch kind {
+        case .heading where !headings.isEmpty:
+            headings[min(max(headingLevel ?? 1, 1), headings.count) - 1]
+        case .code: codeBlock
+        case .math: mathBlock
+        default: other
+        }
+    }
+}
+
 /// The look of the row at the top of a code block that shows the block's language and a button
 /// that copies its code.
 ///
@@ -246,11 +279,24 @@ package struct LayoutStyle: Sendable {
     /// The styles of headings of levels 1 to 6, in that order.
     package var headings: [TextStyle]
 
-    /// The style of code blocks, and of math until it gets a layout of its own.
+    /// The style of code blocks, whose font also shows the source of a display formula that the
+    /// core cannot typeset.
     package var code: TextStyle
 
     package var codeSpan: InlineStyle
     package var link: InlineStyle
+
+    /// The style of inline formulas, which take only its color.
+    ///
+    /// The color applies in quotes and links too. Without one, a formula has the color of the text
+    /// around it.
+    package var inlineMath: InlineStyle
+
+    /// The style of display formulas, which take only its font and its color.
+    ///
+    /// A formula is as large as text in the font. The color applies in quotes too. Without a font
+    /// or a color, a formula takes that of the text around it.
+    package var mathBlock: InlineStyle
 
     /// The space in points between two paragraphs inside one block, such as the items of a loose
     /// list.
@@ -259,15 +305,27 @@ package struct LayoutStyle: Sendable {
     /// The space in points between two blocks of the reply, which their padding adds to.
     package var blockSpacing: CGFloat
 
+    /// The space in points below headings of levels 1 to 6, in that order, where `nil` keeps
+    /// ``blockSpacing``.
+    package var headingSpacing: [CGFloat?]
+
+    /// The space in points below code blocks, or `nil` for ``blockSpacing``.
+    package var codeBlockSpacing: CGFloat?
+
+    /// The space in points below display formulas, or `nil` for ``blockSpacing``.
+    package var mathBlockSpacing: CGFloat?
+
     /// The padding of headings of levels 1 to 6, in that order.
     package var headingPadding: [BlockPadding]
 
     package var codeBlockPadding: BlockPadding
+    package var mathBlockPadding: BlockPadding
 
     /// The backgrounds of headings of levels 1 to 6, in that order, where `nil` draws none.
     package var headingBackgrounds: [BlockBackground?]
 
     package var codeBlockBackground: BlockBackground?
+    package var mathBlockBackground: BlockBackground?
 
     /// The row with the language and the copy button at the top of each code block at the root
     /// of the reply, or `nil` for code blocks without one.
@@ -313,6 +371,9 @@ package struct LayoutStyle: Sendable {
     /// The widths of the widest markers of ordered lists in the style's fonts.
     package let listMarkers = ListMarkers()
 
+    /// The fonts that formulas take beside text in the style's fonts.
+    package let formulaFonts = FormulaFonts()
+
     /// Creates a layout style.
     package init(
         body: TextStyle,
@@ -320,12 +381,19 @@ package struct LayoutStyle: Sendable {
         code: TextStyle,
         codeSpan: InlineStyle,
         link: InlineStyle,
+        inlineMath: InlineStyle,
+        mathBlock: InlineStyle,
         paragraphSpacing: CGFloat,
         blockSpacing: CGFloat,
+        headingSpacing: [CGFloat?],
+        codeBlockSpacing: CGFloat?,
+        mathBlockSpacing: CGFloat?,
         headingPadding: [BlockPadding],
         codeBlockPadding: BlockPadding,
+        mathBlockPadding: BlockPadding,
         headingBackgrounds: [BlockBackground?],
         codeBlockBackground: BlockBackground?,
+        mathBlockBackground: BlockBackground?,
         codeHeader: CodeHeaderStyle?,
         listIndent: CGFloat,
         markerSpacing: CGFloat,
@@ -343,12 +411,19 @@ package struct LayoutStyle: Sendable {
         self.code = code
         self.codeSpan = codeSpan
         self.link = link
+        self.inlineMath = inlineMath
+        self.mathBlock = mathBlock
         self.paragraphSpacing = paragraphSpacing
         self.blockSpacing = blockSpacing
+        self.headingSpacing = headingSpacing
+        self.codeBlockSpacing = codeBlockSpacing
+        self.mathBlockSpacing = mathBlockSpacing
         self.headingPadding = headingPadding
         self.codeBlockPadding = codeBlockPadding
+        self.mathBlockPadding = mathBlockPadding
         self.headingBackgrounds = headingBackgrounds
         self.codeBlockBackground = codeBlockBackground
+        self.mathBlockBackground = mathBlockBackground
         self.codeHeader = codeHeader
         self.listIndent = listIndent
         self.markerSpacing = markerSpacing
@@ -404,59 +479,37 @@ package struct LayoutStyle: Sendable {
         return headings[min(max(level, 1), headings.count) - 1]
     }
 
-    /// Returns the padding of a block, which only headings and code blocks have.
-    func padding(of block: LayoutUnits) -> BlockPadding {
-        padding(kind: block.rootKind, headingLevel: block.headingLevel)
-    }
-
-    /// Returns the padding of a block of a kind.
-    ///
-    /// Only headings and code blocks have padding.
-    ///
-    /// - Parameters:
-    ///   - kind: The kind of the block's root record.
-    ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
-    /// - Returns: The heading's padding for its level, the padding of code blocks, or no padding.
-    func padding(kind: RecordKind?, headingLevel: Int?) -> BlockPadding {
-        Self.padding(
-            kind: kind,
-            headingLevel: headingLevel,
-            headingPadding: headingPadding,
-            codeBlockPadding: codeBlockPadding
+    /// The padding of the blocks at the root of the reply, which headings, code blocks and display
+    /// formulas have.
+    var blockPadding: BlockValues<BlockPadding> {
+        BlockValues(
+            headings: headingPadding,
+            codeBlock: codeBlockPadding,
+            mathBlock: mathBlockPadding,
+            other: .zero
         )
     }
 
-    /// Returns the padding of a block of a kind from the paddings of a style.
-    ///
-    /// - Parameters:
-    ///   - kind: The kind of the block's root record.
-    ///   - headingLevel: The level of a heading, or `nil` for another kind of block.
-    ///   - headingPadding: The padding of each heading level, as ``headingPadding`` holds it.
-    ///   - codeBlockPadding: The padding of code blocks.
-    /// - Returns: The heading's padding for its level, the padding of code blocks, or no padding.
-    static func padding(
-        kind: RecordKind?,
-        headingLevel: Int?,
-        headingPadding: [BlockPadding],
-        codeBlockPadding: BlockPadding
-    ) -> BlockPadding {
-        if let level = headingLevel, !headingPadding.isEmpty {
-            return headingPadding[min(max(level, 1), headingPadding.count) - 1]
-        }
-        return kind == .code ? codeBlockPadding : .zero
+    /// The space in points below the blocks at the root of the reply.
+    var spacingBelow: BlockValues<CGFloat> {
+        BlockValues(
+            headings: headingSpacing.map { $0 ?? blockSpacing },
+            codeBlock: codeBlockSpacing ?? blockSpacing,
+            mathBlock: mathBlockSpacing ?? blockSpacing,
+            other: blockSpacing
+        )
     }
 
-    /// Returns the background of a block, or `nil` for a block without one.
+    /// The backgrounds of the blocks at the root of the reply, where `nil` draws none.
     ///
-    /// Only headings and code blocks can have a background.
-    func background(of block: LayoutUnits) -> BlockBackground? {
-        if let level = block.headingLevel {
-            guard !headingBackgrounds.isEmpty else {
-                return nil
-            }
-            return headingBackgrounds[min(max(level, 1), headingBackgrounds.count) - 1]
-        }
-        return block.rootKind == .code ? codeBlockBackground : nil
+    /// Headings, code blocks and display formulas can have one.
+    var blockBackground: BlockValues<BlockBackground?> {
+        BlockValues(
+            headings: headingBackgrounds,
+            codeBlock: codeBlockBackground,
+            mathBlock: mathBlockBackground,
+            other: nil
+        )
     }
 
     /// Returns the system's text styles at the content size of a trait collection, in the
@@ -527,12 +580,19 @@ package struct LayoutStyle: Sendable {
                 background: .secondarySystemFill
             ),
             link: InlineStyle(color: .link, isUnderlined: false),
+            inlineMath: InlineStyle(),
+            mathBlock: InlineStyle(),
             paragraphSpacing: scaled(8),
             blockSpacing: scaled(8),
+            headingSpacing: Array(repeating: nil, count: headingStyles.count),
+            codeBlockSpacing: nil,
+            mathBlockSpacing: nil,
             headingPadding: Array(repeating: .zero, count: headingStyles.count),
             codeBlockPadding: codeBlockPadding,
+            mathBlockPadding: Self.mathBlockInsets,
             headingBackgrounds: Array(repeating: nil, count: headingStyles.count),
             codeBlockBackground: Self.codeBlockCard,
+            mathBlockBackground: nil,
             codeHeader: codeHeader,
             listIndent: indent(22),
             markerSpacing: scaled(6),
@@ -621,6 +681,9 @@ extension LayoutStyle {
     /// The space in points between the edges of a code block and its code, before the row at its
     /// top.
     package static let codeBlockInsets = BlockPadding(top: 8, left: 16, bottom: 20, right: 16)
+
+    /// The space in points between the edges of a display formula's block and the formula.
+    package static let mathBlockInsets = BlockPadding(top: 4, bottom: 4)
 
     /// The card that code blocks draw behind their code.
     package static let codeBlockCard = BlockBackground(

@@ -126,6 +126,13 @@ package final class CoreBlockLayout: UnitLayout {
     /// it does for U+0332 after the Devanagari letter ka.
     package private(set) var drawsMissingGlyph = false
 
+    /// The formulas that show their source and have not closed, by the offsets of their opening
+    /// delimiters in the reply's source.
+    ///
+    /// The core cannot typeset them, or `sourceFormulas` named them. A formula that grows past
+    /// what the core typesets is one of them.
+    package private(set) var openFormulasShownAsSource: [UInt32] = []
+
     /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` hold everything that
     /// ``draw(lines:in:for:)`` draws, where it draws it.
     ///
@@ -225,6 +232,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// The strikethroughs and underlines of each line, or no entries when the block's text has
     /// none.
     private var lineDecorations: [TextDecorations?] = []
+
+    /// The rules of the formulas on each line that has some, by the index of the line.
+    private var formulaRules: [Int: [FormulaRule]] = [:]
 
     /// The task boxes in the order of their lines, with the index in ``lines`` of each.
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
@@ -332,6 +342,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
+    ///   - sourceFormulas: The formulas that show their source without the core reading them, by
+    ///     the offsets of their opening delimiters in the reply's source.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
     package init?(
         block: PatchBlock,
@@ -341,7 +353,8 @@ package final class CoreBlockLayout: UnitLayout {
         fonts: CoreFontState,
         children: UnitChildren? = nil,
         codeColors: CodeColors = CodeColors(),
-        firstCodeLine: Int = 0
+        firstCodeLine: Int = 0,
+        sourceFormulas: Set<UInt32> = []
     ) throws(CoreFontState.Failure) {
         self.width = width
         self.style = style
@@ -369,7 +382,7 @@ package final class CoreBlockLayout: UnitLayout {
         else {
             return nil
         }
-        guard try layOutParagraphs(of: blockText) else {
+        guard try layOutParagraphs(of: blockText, sourceFormulas: sourceFormulas) else {
             return nil
         }
         measure()
@@ -457,9 +470,17 @@ package final class CoreBlockLayout: UnitLayout {
     /// empty when it holds nothing but one character that ends a line. The core places such a
     /// paragraph so only when it sees the paragraph before, so the layout does it here.
     ///
+    /// - Parameters:
+    ///   - blockText: The block's text.
+    ///   - sourceFormulas: The formulas that show their source, as the initializer takes them.
     /// - Returns: False when a paragraph holds more tabs than the core places on one line.
-    private func layOutParagraphs(of blockText: BlockText) throws(CoreFontState.Failure) -> Bool {
+    /// - Throws: ``CoreFontState/Failure`` if the core refuses the text or a font.
+    private func layOutParagraphs(
+        of blockText: BlockText,
+        sourceFormulas: Set<UInt32>
+    ) throws(CoreFontState.Failure) -> Bool {
         let string = blockText.string
+        var formulas = blockText.formulas[...]
         let characters = text as NSString
         var previousBottom: CGFloat = 0
         var previousSpacing: CGFloat = 0
@@ -469,7 +490,18 @@ package final class CoreBlockLayout: UnitLayout {
             let paragraphStyle =
                 string.attribute(.paragraphStyle, at: start, effectiveRange: nil)
                 as? NSParagraphStyle ?? NSParagraphStyle.default
-            let paragraphText = characters.substring(with: range)
+            var paragraphText = characters.substring(with: range)
+            let paragraphFormulas = formulas.prefix { $0.range.location < NSMaxRange(range) }
+            formulas = formulas.dropFirst(paragraphFormulas.count)
+            for formula in paragraphFormulas {
+                paragraphText = Self.endingLinesWithLineFeeds(
+                    paragraphText,
+                    in: NSRange(
+                        location: formula.range.location - start,
+                        length: formula.range.length
+                    )
+                )
+            }
             if paragraphText.utf16.count(where: { $0 == 0x09 }) > Self.maximumTabsOnLine {
                 return false
             }
@@ -505,10 +537,17 @@ package final class CoreBlockLayout: UnitLayout {
                 width: !wrapsLines
                     ? BlockLayout.maximumUnwrappedWidth : width > 0 ? width : .infinity
             )
+            let coreFormulas = try coreFormulas(
+                paragraphFormulas,
+                in: paragraphText,
+                startingAt: start,
+                sourceFormulas: sourceFormulas
+            )
             var displayList = try fonts.displayList(
                 for: paragraphText,
                 runs: runs,
-                style: coreStyle
+                style: coreStyle,
+                formulas: coreFormulas
             )
             if Self.writingDirection(of: displayList) == .rightToLeft,
                 paragraphStyle.baseWritingDirection == .natural,
@@ -522,8 +561,14 @@ package final class CoreBlockLayout: UnitLayout {
                 displayList = try fonts.displayList(
                     for: paragraphText,
                     runs: runs,
-                    style: coreStyle
+                    style: coreStyle,
+                    formulas: coreFormulas
                 )
+            }
+            if coreFormulas != nil {
+                let shownAsSource = try displayList.formulasShownAsSource()
+                openFormulasShownAsSource += paragraphFormulas.filter { !$0.isClosed }
+                    .map(\.identity).filter(shownAsSource.contains)
             }
             let isFirst = paragraphs.isEmpty
             let isEmpty =
@@ -602,6 +647,78 @@ package final class CoreBlockLayout: UnitLayout {
             lastParagraphSpacing = paragraphStyle.paragraphSpacing
         }
         return true
+    }
+
+    /// Returns a paragraph's text with a line feed for each U+2028 of a formula, because TeX reads
+    /// a line feed as the end of a line.
+    private static func endingLinesWithLineFeeds(_ text: String, in range: NSRange) -> String {
+        (text as NSString).replacingOccurrences(of: "\u{2028}", with: "\n", range: range)
+    }
+
+    /// Returns the formulas of a paragraph as the core takes them.
+    ///
+    /// The formulas of a paragraph share the fonts of the first one, because they lie in text of
+    /// one style.
+    ///
+    /// - Parameters:
+    ///   - spans: The paragraph's formulas.
+    ///   - text: The paragraph's text with the separator that ends it.
+    ///   - start: The UTF-16 offset of the paragraph in the block's text.
+    ///   - sourceFormulas: The formulas that show their source, as the initializer takes them.
+    /// - Returns: The formulas, or `nil` for a paragraph without formulas and when the system has
+    ///   no math font.
+    /// - Throws: ``CoreFontState/Failure`` if the core refuses a font.
+    private func coreFormulas(
+        _ spans: ArraySlice<FormulaSpan>,
+        in text: String,
+        startingAt start: Int,
+        sourceFormulas: Set<UInt32>
+    ) throws(CoreFontState.Failure) -> CoreFontState.Formulas? {
+        guard let first = spans.first,
+            let faces = style.formulaFonts.faces(beside: first.font, of: style.faces)
+        else {
+            return nil
+        }
+        var formulas: [CoreFontState.Formula] = []
+        var index = text.startIndex
+        var length = 0
+        func utf8Offset(of offset: Int) -> Int {
+            let next = String.Index(utf16Offset: offset, in: text)
+            length += text.utf8.distance(from: index, to: next)
+            index = next
+            return length
+        }
+        for span in spans {
+            let location = span.range.location - start
+            let range =
+                span.isDisplay
+                ? 0..<text.utf8.count
+                : utf8Offset(of: location)..<utf8Offset(of: location + span.range.length)
+            formulas.append(
+                CoreFontState.Formula(
+                    range: range,
+                    identity: span.identity,
+                    isClosed: span.isClosed,
+                    isDisplay: span.isDisplay,
+                    showsSource: sourceFormulas.contains(span.identity)
+                )
+            )
+        }
+        return CoreFontState.Formulas(
+            formulas: formulas,
+            mathFont: try fonts.instance(of: faces.math),
+            textFonts: CoreFontState.FormulaTextFonts(
+                regular: try fonts.instance(of: faces.regular),
+                bold: try fonts.instance(of: faces.bold),
+                italic: try fonts.instance(of: faces.italic),
+                boldItalic: try fonts.instance(of: faces.boldItalic),
+                sansSerif: try fonts.instance(of: faces.sansSerif),
+                monospace: try fonts.instance(of: faces.monospaced)
+            ),
+            textStyle: 0,
+            errorTextStyle: 0,
+            ruleColorRole: 0
+        )
     }
 
     /// Returns the core's style for a paragraph style that the block's text holds.
@@ -877,6 +994,12 @@ package final class CoreBlockLayout: UnitLayout {
             measure(painted: extents)
             placeRectangles()
         }
+        for index in blockText.formulas.isEmpty ? 0..<0 : lines.indices {
+            let rules = findFormulaRules(onLine: index)
+            if !rules.isEmpty {
+                formulaRules[index] = rules
+            }
+        }
         strikesThroughFontWithoutXHeight = lineDecorations.contains {
             $0?.strikesThroughFontWithoutXHeight == true
         }
@@ -918,7 +1041,7 @@ package final class CoreBlockLayout: UnitLayout {
         links = findLinks(in: string, characters: characters)
         contentWidth = width
         if !wrapsLines {
-            let trailing = style.padding(kind: .code, headingLevel: nil).right
+            let trailing = style.codeBlockPadding.right
             let limit = BlockLayout.maximumUnwrappedWidth - trailing
             let widestLine =
                 lines.indices.map {
@@ -1107,6 +1230,7 @@ package final class CoreBlockLayout: UnitLayout {
             bytes += 320 * decorations.segmentCount + 18 * decorations.glyphCount
         }
         bytes += 64 * taskBoxes.count
+        bytes += formulaRules.values.reduce(0) { $0 + 80 * $1.count }
         bytes += paintedExtents.count * MemoryLayout<ClosedRange<CGFloat>?>.stride
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
     }
@@ -1359,7 +1483,10 @@ package final class CoreBlockLayout: UnitLayout {
         for part in lineParts[index] {
             let paragraph = paragraphs[part.paragraph]
             let group = paragraph.displayList.lineGroups[part.group]
-            for runIndex in group.line(at: part.line).runIndices {
+            let line = group.line(at: part.line)
+            let formulaRuns = line.formulaPieceIndices.map { group.formulaPiece(at: $0).runIndices }
+            for runIndex in line.runIndices
+            where !formulaRuns.contains(where: { $0.contains(runIndex) }) {
                 let run = group.run(at: runIndex)
                 let runStart = paragraph.start + run.textRange.lowerBound
                 let runEnd = paragraph.start + run.textRange.upperBound
@@ -1589,6 +1716,38 @@ package final class CoreBlockLayout: UnitLayout {
         return false
     }
 
+    /// Returns the parts of formulas on a line, each with the line group that holds it and the
+    /// color of its formula.
+    private func formulaPieces(
+        onLine index: Int
+    ) -> [(piece: LineGroup.FormulaPiece, group: LineGroup, color: UIColor)] {
+        lineParts[index].flatMap { part in
+            let paragraph = paragraphs[part.paragraph]
+            let group = paragraph.displayList.lineGroups[part.group]
+            return group.line(at: part.line).formulaPieceIndices.map { pieceIndex in
+                let piece = group.formulaPiece(at: pieceIndex)
+                let start = paragraph.start + piece.formulaTextRange.lowerBound
+                return (piece, group, color(at: start))
+            }
+        }
+    }
+
+    /// Finds the rules of the formulas on a line.
+    private func findFormulaRules(onLine index: Int) -> [FormulaRule] {
+        formulaPieces(onLine: index).flatMap { piece, group, color in
+            FormulaRule.rules(
+                of: piece,
+                in: group,
+                baseline: lines[index].baseline - placements[index].glyphOffset,
+                offset: placements[index].glyphOffset,
+                color: color
+            ) { glyph, instance in
+                instanceFonts[instance].map { style.glyphInkBounds.bounds(of: glyph, in: $0) }
+                    ?? .null
+            }
+        }
+    }
+
     /// Returns whether a run of the core draws an outline glyph from a font with color glyphs.
     private func drawsOutlineFromColorFont() -> Bool {
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
@@ -1619,6 +1778,9 @@ package final class CoreBlockLayout: UnitLayout {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         for index in lines.indices {
             ink.add(glyphRuns(lines: index..<(index + 1)))
+            for (piece, _, _) in formulaPieces(onLine: index) {
+                ink.add(CGFloat(piece.left)...CGFloat(piece.right))
+            }
         }
         for background in lineBackgrounds.joined() {
             ink.add(background.frame.minX...background.frame.maxX)
@@ -1799,8 +1961,9 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
     ///   - scale: The pixels per point of the display that the rectangles draw on.
     /// - Returns: For each line in order, its backgrounds, then its strikethroughs, then its
-    ///   underlines. Then the rules, then the task boxes, with the check mark of a checked box
-    ///   after it. All are in the block's coordinates.
+    ///   underlines, then the rules of its formulas. Then the thematic breaks and quote bars, then
+    ///   the task boxes, with the check mark of a checked box after it. All are in the block's
+    ///   coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
         for line in range.clamped(to: lines.indices) {
@@ -1810,6 +1973,7 @@ package final class CoreBlockLayout: UnitLayout {
             if lineDecorations.indices.contains(line) {
                 rectangles += lineDecorations[line]?.rectangles(scale: scale) ?? []
             }
+            rectangles += formulaRules[line]?.map { $0.rectangle(scale: scale) } ?? []
         }
         var rules: Set<Int> = []
         for line in range.clamped(to: rulesByLine.indices) {
@@ -1863,6 +2027,7 @@ package final class CoreBlockLayout: UnitLayout {
             if lineDecorations.indices.contains(line) {
                 rectangles += lineDecorations[line]?.rectangles(scale: scale) ?? []
             }
+            rectangles += formulaRules[line]?.map { $0.rectangle(scale: scale) } ?? []
         }
         var rules: Set<Int> = []
         for line in range.clamped(to: rulesByLine.indices) {

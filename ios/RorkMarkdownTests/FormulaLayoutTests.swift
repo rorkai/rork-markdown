@@ -1,0 +1,184 @@
+import CoreGraphics
+@_spi(Math) @testable import RorkMarkdown
+import Testing
+import UIKit
+
+/// The reply of a document that reads every math delimiter and lays its text out with the core.
+@MainActor
+private func mathDocument(style: LayoutStyle = TextSize.standard.style) -> ReplyDocument {
+    ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all
+    )
+}
+
+@MainActor
+private func units(of document: ReplyDocument) -> [PlacedUnit] {
+    let reply = document.layout
+    return reply.units(in: CGRect(x: 0, y: -1, width: reply.width, height: reply.height + 2))
+}
+
+/// Whether a layout draws glyphs of the math font.
+private func isTypeset(_ layout: CoreBlockLayout) -> Bool {
+    layout.glyphRuns(lines: layout.lines.indices).contains {
+        $0.font.fontName == "STIXTwoMath-Regular"
+    }
+}
+
+@MainActor
+@Test("A display formula that streams moves only when it closes, and the text above it never moves")
+func streamingFormulaMovesOnce() async throws {
+    let start = "The roots are \\(r\\) and \\(s\\).\n\n$$\n"
+    let formula = "x = \\frac{-b + \\sqrt{b^2 - 4ac}}{2a}\n"
+    let reply = start + formula + "$$\n\nMore text."
+    let document = mathDocument()
+    var above: Set<String> = []
+    var edges: [CGFloat] = []
+    for length in start.count...reply.count {
+        document.update(text: String(reply.prefix(length)), isComplete: length == reply.count)
+        await document.layout.laidOut()
+        let units = units(of: document)
+        let text = try #require(units.first)
+        above.insert("\(text.top) \(text.layout.height)")
+        if units.count > 1, let edge = units[1].layout.horizontalInkExtent?.lowerBound,
+            edges.last != edge
+        {
+            edges.append(edge)
+        }
+    }
+    #expect(above.count == 1)
+    #expect(edges.count == 2)
+    #expect(edges[0] < 5)
+    let layout = try #require(units(of: document)[1].layout as? CoreBlockLayout)
+    let ink = try #require(layout.horizontalInkExtent)
+    #expect(abs(ink.lowerBound + ink.upperBound - LayoutSample.width) < 2)
+}
+
+@MainActor
+@Test("A formula too deep to typeset shows its source until another text takes its place")
+func deepFormulaShowsItsSource() async throws {
+    let document = mathDocument()
+    let deep = "$$" + String(repeating: "{", count: 200) + "x"
+    document.update(text: deep, isComplete: false)
+    await document.layout.laidOut()
+    let open = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    #expect(!isTypeset(open))
+    #expect(open.openFormulasShownAsSource == [0])
+
+    document.update(text: "$$x$$", isComplete: true)
+    await document.layout.laidOut()
+    let closed = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    #expect(isTypeset(closed))
+}
+
+@Test("A formula that showed its source while it was open keeps it once it closes")
+func formulaKeepsTheSourceItShowed() throws {
+    let parser = try CoreParser(mathDelimiters: .all)
+    var consumer = PatchConsumer()
+    let source = "\\(x\\) and \\(y\\)"
+    consumer.append(source)
+    for case .patch(let bytes) in [try parser.append(source[...]), try parser.finish()] {
+        #expect(consumer.receive(bytes).outcome == .applied)
+    }
+    let block = try #require(consumer.blocks.first)
+    let fonts = try CoreFontState()
+    let mathGlyphs = try [[], [0], [0, 10]].map { (sourceFormulas: Set<UInt32>) in
+        let layout = try #require(
+            try CoreBlockLayout(
+                block: block,
+                source: SourceSpan(Array(source.utf16)),
+                style: TextSize.standard.style,
+                width: LayoutSample.width,
+                fonts: fonts,
+                sourceFormulas: sourceFormulas
+            )
+        )
+        return layout.glyphRuns(lines: layout.lines.indices)
+            .filter { $0.font.fontName == "STIXTwoMath-Regular" }
+            .reduce(0) { $0 + $1.glyphs.count }
+    }
+    #expect(mathGlyphs == [2, 1, 0])
+}
+
+@MainActor
+@Test("The bar of a radical is level with its sign", arguments: [2, 3])
+func radicalBarMeetsItsSign(scale: CGFloat) async throws {
+    for size in stride(from: 13, through: 25, by: 0.75) {
+        var style = TextSize.standard.style
+        style.body.font = .systemFont(ofSize: size)
+        let document = mathDocument(style: style)
+        document.update(text: "\\(\\sqrt{x}\\)", isComplete: true)
+        await document.layout.laidOut()
+        let layout = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+        let bar = try #require(
+            layout.rectangles(lines: layout.lines.indices, scale: scale).first { $0.kind == .rule }
+        )
+        let canvas = InkCanvas(width: layout.width, height: layout.height, scale: scale) {
+            layout.draw(lines: layout.lines.indices, in: $0, for: .standard)
+        }
+        func middleOfInk(atColumn column: CGFloat) -> CGFloat {
+            let column = Int((column + InkCanvas.margin * scale).rounded(.down))
+            let first = Int(((bar.frame.minY + InkCanvas.margin) * scale).rounded(.down)) - 2
+            let last = Int(((bar.frame.maxY + InkCanvas.margin) * scale).rounded(.up)) + 2
+            var sum: CGFloat = 0
+            var weighted: CGFloat = 0
+            for row in first...last {
+                let alpha = CGFloat(canvas.pixels[(row * canvas.pixelWidth + column) * 4 + 3])
+                sum += alpha
+                weighted += alpha * CGFloat(row)
+            }
+            return weighted / sum
+        }
+        let sign = middleOfInk(atColumn: bar.frame.minX * scale - 1)
+        let end = middleOfInk(atColumn: bar.frame.maxX * scale - 2)
+        #expect(abs(sign - end) < 0.1, "\(size) points")
+    }
+}
+
+@MainActor
+@Test("The space below a block is that of its kind, and a block without one has the common space")
+func spaceBelowIsThatOfTheBlock() async throws {
+    var style = TextSize.standard.style
+    style.blockSpacing = 10
+    style.headingSpacing[0] = 21
+    style.mathBlockSpacing = 32
+    style.headingPadding = []
+    style.mathBlockPadding = .zero
+    let document = mathDocument(style: style)
+    document.update(text: "# A\n\nB\n\n$$x$$\n\nC\n\n## D\n\nE", isComplete: true)
+    await document.layout.laidOut()
+    let units = units(of: document)
+    let gaps = zip(units, units.dropFirst()).map { $1.top - $0.top - $0.layout.height }
+    #expect(gaps == [21, 10, 32, 10, 10])
+}
+
+@MainActor
+@Test("A formula has the color of the text around it unless the style gives formulas a color")
+func formulaColorIsThatOfItsTextOrTheStyle() async throws {
+    let text = "$x$\n\n$$x$$\n\n> $x$\n>\n> $$x$$\n\n[$x$](https://example.com)"
+    func colors(style: LayoutStyle) async -> [UIColor] {
+        let document = mathDocument(style: style)
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        return units(of: document).flatMap { unit -> [UIColor] in
+            guard let layout = unit.layout as? CoreBlockLayout else {
+                return []
+            }
+            return layout.glyphRuns(lines: layout.lines.indices).map(\.color)
+        }
+    }
+    var style = TextSize.standard.style
+    let body = style.body.color
+    let quote = style.quoteTextColor
+    let link = try #require(style.link.color)
+    #expect(await colors(style: style) == [body, body, quote, quote, link])
+
+    style.inlineMath.color = .systemIndigo
+    style.mathBlock.color = .systemTeal
+    #expect(
+        await colors(style: style)
+            == [.systemIndigo, .systemTeal, .systemIndigo, .systemTeal, .systemIndigo]
+    )
+}

@@ -12,7 +12,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Turning math on](#turning-math-on-and-off) | Each platform takes a set of delimiters, whose empty value turns math off. Math stays off until typesetting, copy and accessibility ship together, and then every delimiter is on, because Claude, Gemini and Llama write 88% to 98% of their formulas with a single `$`. |
 | [Streaming](#streaming) | A formula typesets as it streams. Text after a single `$` that may be a price is marked in the patch, and the platform leaves it out of layout until 64 code units have arrived after it, the wait is decided, or 400 ms have passed. |
 | [TeX subset](#the-tex-subset) | The commands that KaTeX supports, delivered in tiers by how often replies use them, with TeX's own atom classes. |
-| [Errors](#errors) | A command or token that cannot be typeset shows as its source in an error color, and the rest of the formula typesets. |
+| [Errors](#errors) | A command or token that cannot be typeset shows as its source in the color of the formula, and the rest of the formula typesets. |
 | [Parser and patches](#parser-and-patch-format) | Display math is a block in any container. A formula's identity is the source offset of its opening delimiter. Each state of a formula has one rendered text, with isolate characters around an inline formula. |
 | [Math lists](#math-lists) | A new crate, `rork-markdown-math`, parses TeX into TeX's math lists and writes MathML and the accessibility tree. It has no dependencies and builds for WebAssembly. |
 | [Layout](#layout) | A `math` module of the layout crate typesets math lists with the OpenType MATH table. TeX's rules decide every difference between TeX and MathML Core. |
@@ -176,7 +176,8 @@ public struct MarkdownMathDelimiters: OptionSet, Hashable, Sendable {
 Markdown(reply)
     .markdownMathDelimiters([.doubleDollar, .parentheses, .brackets, .fence])
     .markdownMathFont(named: "STIXTwoMath-Regular")
-    .markdownTextAttributes(AttributeContainer().foregroundColor(.red), for: .mathError)
+    .markdownTextAttributes(AttributeContainer().foregroundColor(.indigo), for: .math)
+    .markdownMathBlockStyle(CardMathBlockStyle())
 ```
 
 ```kotlin
@@ -189,9 +190,9 @@ markdownView.mathDelimiters = MathDelimiter.entries.toSet() - MathDelimiter.Doll
 const renderer = new MarkdownRenderer({ mathDelimiters: ["double-dollar", "parentheses", "brackets", "fence"] });
 ```
 
-`MathDelimiters` in Rust is a small set type with the constants above, `union`, `difference`, `contains` and `|`. `Parser::new` keeps CommonMark's behavior, so the conformance checks run unchanged, and `MathDelimiters::default()` is the empty set. The C function takes the flags in the argument that `rmd_parser_create` already has, returns `RMD_UNSUPPORTED` for a bit it does not know, and keeps math off for `0`. Swift adds `MarkdownInlineElement.math` and `MarkdownInlineElement.mathError`, so the color of formulas and of errors goes through `markdownTextAttributes(_:for:)` like the other kinds of text, and `markdownMathFont(named:)` names a font with a MATH table. Kotlin and the web name the same font and colors in their themes. The names follow each platform's guidelines in [Engineering.md](Engineering.md#public-api).
+`MathDelimiters` in Rust is a small set type with the constants above, `union`, `difference`, `contains` and `|`. `Parser::new` keeps CommonMark's behavior, so the conformance checks run unchanged, and `MathDelimiters::default()` is the empty set. The C function takes the flags in the argument that `rmd_parser_create` already has, returns `RMD_UNSUPPORTED` for a bit it does not know, and keeps math off for `0`. Swift adds `MarkdownInlineElement.math`, so the color of inline formulas goes through `markdownTextAttributes(_:for:)` like that of the other kinds of text. A `MarkdownMathBlockStyle` sets the color, the padding, the background and the border of display formulas and the space below them, as a `MarkdownCodeBlockStyle` does for code blocks. A color that an app sets for formulas applies in quotes and links too, and without one a formula has the color of the text around it. `markdownMathFont(named:)` names a font with a MATH table. Kotlin and the web name the same font and colors in their themes. The names follow each platform's guidelines in [Engineering.md](Engineering.md#public-api).
 
-Math stays off in the platform views until the step that typesets it, which turns on typesetting, copy and VoiceOver together. Until then an app sees no change, and its readers keep seeing formulas read as ordinary Markdown. A release in between would otherwise drop the delimiters of `$x$` and hide text after prices, with nothing to typeset it. Math follows the renderer, so it stays off whenever TextKit draws a reply. Until the engine makes Metal the only renderer, the Swift options and the two new elements are SPI, marked `@_spi(Math)`, which the library's own tests import and its public API leaves out. Rust and the C ABI take the set from Step 1, because they hand math records to a caller that typesets them itself. Kotlin and the web gain their options in the steps that typeset math there. Wherever math typesets, the default is every delimiter, `.all` in Swift, every entry in Kotlin and every name on the web.
+Math stays off in the platform views until the step that typesets it, which turns on typesetting, copy and VoiceOver together. Until then an app sees no change, and its readers keep seeing formulas read as ordinary Markdown. A release in between would otherwise drop the delimiters of `$x$` and hide text after prices, with nothing to typeset it. Math follows the renderer, so it stays off whenever TextKit draws a reply. Until the engine makes Metal the only renderer, the Swift options, the new element and the style are SPI, marked `@_spi(Math)`, which the library's own tests import and its public API leaves out. Rust and the C ABI take the set from Step 1, because they hand math records to a caller that typesets them itself. Kotlin and the web gain their options in the steps that typeset math there. Wherever math typesets, the default is every delimiter, `.all` in Swift, every entry in Kotlin and every name on the web.
 
 | Replies, at 300 characters per second | Single `$` off | On, showing waiting text | On, as this design does |
 | --- | --- | --- | --- |
@@ -325,11 +326,11 @@ Each count is checked before the memory it measures is allocated. Rows are store
 
 ## Errors
 
-A formula with an error still typesets. A command outside the supported subset shows as its name, such as `\foo`, in the error color, as KaTeX shows an undefined command and as MathJax does by default (2026-12-15). A token that cannot stand where it is, such as `&` outside an alignment, a `}` without its `{` or a `\right` without its `\left`, shows as its source in the error color, and layout goes on as if it were absent. A group or environment that a closed formula never closes is closed at its end without a mark, as while it streams, because a reader can do nothing with a red marker for a missing brace.
+A formula with an error still typesets. A command outside the supported subset shows as its name, such as `\foo`, as KaTeX shows an undefined command and as MathJax does by default (2026-12-15). A token that cannot stand where it is, such as `&` outside an alignment, a `}` without its `{` or a `\right` without its `\left`, shows as its source, and layout goes on as if it were absent. A group or environment that a closed formula never closes is closed at its end, as while it streams.
 
-KaTeX turns a whole formula into red source for any error other than an undefined command (KaTeX 0.19.1, 2026-12-15). One typo then hides the formula, so this design marks only the token that failed.
+KaTeX turns a whole formula into red source for any error other than an undefined command (KaTeX 0.19.1, 2026-12-15). One typo then hides the formula, so this design shows only the token that failed as source.
 
-The error color is the color of `mathError` text, which is the platform's red by default and follows dark mode and Increase Contrast. VoiceOver reads an error by its source.
+An error has the color of its formula, because the model made the mistake and a reader can do nothing with a red marker. The C API takes a text style of its own for errors, so another renderer can color them. VoiceOver reads an error by its source.
 
 ## Parser and patch format
 
@@ -502,7 +503,9 @@ Math needs a new kind of input to the engine and new items in the display list. 
 
 ## Drawing
 
-iOS draws a formula with no path of its own. Its glyphs come from the shared atlas, which Core Text rasterizes from the system's STIX Two Math, and its rules and strokes are drawn like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Android draws the same display list once its renderer exists, with the bundled font.
+iOS draws a formula with no path of its own. Its glyphs come from the shared atlas, which Core Text rasterizes from the system's STIX Two Math, and its rules are drawn like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list once its renderer exists, with the bundled font.
+
+Some formulas show their source on iOS until their part of the reply can typeset them. They are the formulas in a table cell, a display formula that starts a list item, and every formula of a block that TextKit 2 lays out, such as a paragraph with an image. Of the 167 tables in the [measured replies](#how-the-replies-were-measured), 8 hold formulas, and 7 of those are among the 13 tables of the Claude replies, so table cells come next. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code. A display formula wider than the text runs past its edge until it scrolls sideways.
 
 The web keeps its text in the DOM, so it draws no display list. The math crate, compiled to WebAssembly with the core, writes MathML Core for each formula, with `display="block"` for display math and the TeX source in an `annotation` with the encoding `application/x-tex`, as KaTeX writes it (KaTeX 0.19.1, 2026-12-15). Chrome, Edge, Firefox and Safari render MathML Core (2026-12-15).
 
