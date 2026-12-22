@@ -513,8 +513,10 @@ package final class CoreFontState: Sendable {
     /// holds as many entries.
     ///
     /// The breaks are those of `CFStringTokenizer`'s line break unit, which are the ones where
-    /// TextKit 2 breaks Thai, Lao, Khmer and Burmese text. The tokenizer finds the same breaks in
-    /// every locale (iOS 26.5 and 27.2 simulators, 2026-12-22).
+    /// TextKit 2 breaks Thai, Lao, Khmer and Burmese text. Inside a run of these letters the
+    /// tokenizer finds the same breaks in every locale. Beside quotation marks its breaks depend
+    /// on the device's preferred languages, as TextKit 2's do (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-22).
     private static func markLineBreaks(
         in text: UnsafeBufferPointer<UInt16>,
         starts: UnsafeMutableBufferPointer<UInt8>
