@@ -1,5 +1,5 @@
 import IOSurface
-import RorkMarkdown
+@_spi(Math) import RorkMarkdown
 import Testing
 import UIKit
 
@@ -296,6 +296,71 @@ extension StripTests {
         }
     }
 
+    @Test("Strips draw a wide display formula on an opaque card with the pixels of its tiles")
+    func stripsDrawWideFormulasLikeTiles() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.mathBlockPadding = BlockPadding(top: 10, left: 12, bottom: 10, right: 12)
+        style.mathBlockBackground = BlockBackground(
+            color: .secondarySystemBackground,
+            cornerRadius: 12
+        )
+        let text = "$$\(wideFormula)$$"
+        let strips = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: true,
+            style: style,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
+        )
+        for offset in [0, 37] as [CGFloat] {
+            try await scrollCode(of: strips, to: offset)
+            try await expectCardMatchesTiles(
+                strips,
+                text: text,
+                offset: offset,
+                hasHeader: false,
+                tolerance: 3,
+                style: style,
+                mathDelimiters: .all
+            )
+        }
+    }
+
+    @Test("Strips draw the text around wide formulas, and tiles draw each formula once")
+    func tilesDrawWideFormulasBesideStrips() async throws {
+        try await loadStripRenderer()
+        let formula = "$$\(wideFormula)$$"
+        let quote = ["A quote", formula, "with two", formula].joined(separator: "\n>\n> ")
+        let text = "\(formula)\n\n> \(quote)"
+        let strips = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: true,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
+        )
+        let tiles = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: false,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
+        )
+        for offset in [0, 37] as [CGFloat] {
+            for hosted in [strips, tiles] {
+                try #require(hosted.surface.cards.count == 3)
+                for card in hosted.surface.cards {
+                    card.scrollView.contentOffset.x = offset
+                }
+                await settle(hosted)
+            }
+            for card in strips.surface.cards {
+                try expectCodeShownOnce(card, of: strips, inTiles: true)
+            }
+            #expect(strips.surface.stripFrames.isEmpty == false && strips.tileCount == 0)
+            #expect(differentPixels(strips.renderedPixels(), tiles.renderedPixels()) == 0)
+        }
+    }
+
     @Test("Tiles draw a table wider than the reply whose rows have no background")
     func tilesDrawWideTablesWithoutBackground() async throws {
         try await loadStripRenderer()
@@ -522,6 +587,9 @@ private func wideTable(isRightToLeft: Bool) -> String {
     return [row(word), separator, row("12"), row("7"), last].joined(separator: "\n")
 }
 
+/// A formula that is wider than a card, with fractions whose bars rectangles draw.
+private let wideFormula = (1...9).map { "\\frac{x^{\($0)}}{\($0)!}" }.joined(separator: " + ")
+
 /// Text many times wider than a card.
 private let longLine = String(repeating: "A line of code far wider than the card. ", count: 8)
 
@@ -631,7 +699,8 @@ private func expectCardMatchesTiles(
     drawsWithStrips: Bool = true,
     hasHeader: Bool = true,
     tolerance: Int = 2,
-    style: LayoutStyle = TextSize.standard.style
+    style: LayoutStyle = TextSize.standard.style,
+    mathDelimiters: MarkdownMathDelimiters = []
 ) async throws {
     let tiles = try await HostedSurface(
         text: text,
@@ -639,6 +708,8 @@ private func expectCardMatchesTiles(
         style: style,
         isComplete: isComplete,
         scale: strips.surface.traitCollection.displayScale,
+        laysOutTextWithCore: !mathDelimiters.isEmpty,
+        mathDelimiters: mathDelimiters,
         userInterfaceStyle: strips.surface.traitCollection.userInterfaceStyle
     )
     try await scrollCode(of: tiles, to: offset)

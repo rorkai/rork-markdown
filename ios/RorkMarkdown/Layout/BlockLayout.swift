@@ -636,7 +636,7 @@ package final class BlockLayout: UnitLayout {
     package func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
-    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
+    ) -> [UnitSelectionRect] {
         let band = lineIndices(in: heights)
         guard !band.isEmpty else {
             return []
@@ -653,7 +653,7 @@ package final class BlockLayout: UnitLayout {
     /// - Parameter range: UTF-16 offsets of ``text``.
     /// - Returns: One rectangle for each part of a line that the range covers, in the block's
     ///   coordinates and in the order of the text, with whether its paragraph runs right to left.
-    package func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)] {
+    package func selectionRects(in range: Range<Int>) -> [UnitSelectionRect] {
         selectionRects(in: range, onLines: lines.indices)
     }
 
@@ -666,7 +666,7 @@ package final class BlockLayout: UnitLayout {
     private func selectionRects(
         in range: Range<Int>,
         onLines kept: Range<Int>
-    ) -> [(rect: CGRect, isRightToLeft: Bool)] {
+    ) -> [UnitSelectionRect] {
         let range = range.clamped(to: 0..<textLength)
         let documentStart = layoutManager.documentRange.location
         guard !range.isEmpty,
@@ -676,7 +676,7 @@ package final class BlockLayout: UnitLayout {
         else {
             return []
         }
-        var rects: [(rect: CGRect, isRightToLeft: Bool)] = []
+        var rects: [UnitSelectionRect] = []
         layoutManager.enumerateTextSegments(
             in: textRange,
             type: .selection,
@@ -688,9 +688,9 @@ package final class BlockLayout: UnitLayout {
             let line = lines[index].bounds
             let width = max(0, min(frame.maxX, contentWidth) - frame.minX)
             rects.append(
-                (
-                    CGRect(x: frame.minX, y: line.minY, width: width, height: line.height),
-                    lineParagraphs[index].isRightToLeft
+                UnitSelectionRect(
+                    rect: CGRect(x: frame.minX, y: line.minY, width: width, height: line.height),
+                    isRightToLeft: lineParagraphs[index].isRightToLeft
                 )
             )
             return true

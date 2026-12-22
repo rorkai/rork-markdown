@@ -347,7 +347,7 @@ func customBlocksTakeSpacingOfAWaitingStyle() async throws {
     let layout = document.layout
     document.update(text: "```\na\n```\n\n```\nb\n```", isComplete: true)
     await layout.laidOut()
-    let ids = layout.cards(in: wholeReply(of: document)).map(\.id)
+    let ids = layout.cards(in: wholeReply(of: document)).map(\.id.block)
     try #require(ids.count == 2)
     style.blockSpacing = 55
     layout.setStyle(style)

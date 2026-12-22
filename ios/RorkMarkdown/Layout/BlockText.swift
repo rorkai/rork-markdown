@@ -116,6 +116,9 @@ package struct BlockText {
     }
     private(set) var taskBoxes: [TaskBoxSpan] = []
 
+    /// The UTF-16 ranges in ``string`` of the headings, in the order of the text.
+    private(set) var headings: [NSRange] = []
+
     /// The formulas that the core typesets, in the order of the text, or no formulas when TextKit
     /// 2 lays out the text, which then shows their source.
     private(set) var formulas: [FormulaSpan] = []
@@ -530,9 +533,11 @@ package struct BlockText {
             if context.isQuoted {
                 heading.text.color = context.text.color
             }
+            let start = string.length == 0 ? 0 : string.length + 1
             appendParagraph(context: heading) { text in
                 text.appendInlines(of: index, inline: Inline(), style: heading.text)
             }
+            headings.append(NSRange(location: start, length: string.length - start))
         case .quote:
             appendQuote(at: index, context: context)
         case .list:
@@ -781,8 +786,11 @@ package struct BlockText {
         }
         if record.kind == .math {
             let gap = segments.first.map { sourceText(record.start, $0.start) } ?? ""
-            if (gap + content.prefix(while: \.isWhitespace)).contains(where: \.isNewline) {
+            if gap.contains(where: \.isNewline) {
                 opening += "\n"
+            }
+            for line in Self.lines(of: content).prefix(while: { $0.allSatisfy(\.isWhitespace) }) {
+                opening += line + "\n"
             }
             if closesOnItsOwnLine, !closing.isEmpty {
                 closing = "\n" + closing

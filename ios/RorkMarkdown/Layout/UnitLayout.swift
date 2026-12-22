@@ -1,5 +1,30 @@
 package import UIKit
 
+/// A rectangle that a selection covers on a line of a unit.
+package struct UnitSelectionRect {
+    /// The rectangle in the unit's coordinates.
+    package var rect: CGRect
+
+    /// Whether the paragraph of the rectangle runs right to left.
+    package var isRightToLeft: Bool
+
+    /// The card that the rectangle scrolls with, or `nil` for a rectangle outside the unit's
+    /// ``UnitLayout/formulaCards``.
+    package var formulaCard: FormulaCard?
+
+    /// Creates a rectangle.
+    ///
+    /// - Parameters:
+    ///   - rect: The rectangle in the unit's coordinates.
+    ///   - isRightToLeft: Whether the paragraph of the rectangle runs right to left.
+    ///   - formulaCard: The card that the rectangle scrolls with.
+    package init(rect: CGRect, isRightToLeft: Bool, formulaCard: FormulaCard? = nil) {
+        self.rect = rect
+        self.isRightToLeft = isRightToLeft
+        self.formulaCard = formulaCard
+    }
+}
+
 /// The laid-out text of one unit of a block, which a reply stacks and a view draws, selects and
 /// reads to VoiceOver.
 ///
@@ -17,6 +42,9 @@ package protocol UnitLayout: AnyObject {
     ///
     /// Such a paragraph is a zero-width space, which stands for text that the reader does not see.
     var thematicBreakParagraphs: Set<Int> { get }
+
+    /// The offsets in ``text`` of the headings that the core laid out, in the order of the text.
+    var headings: [Range<Int>] { get }
 
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
@@ -48,6 +76,13 @@ package protocol UnitLayout: AnyObject {
 
     /// The formulas that the core laid out, in the order of the text.
     var formulas: [LaidOutFormula] { get }
+
+    /// The parts of formulas that scroll sideways on cards of their own, from the top.
+    ///
+    /// ``draw(lines:in:for:)``, ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` leave them
+    /// out, and the points and rectangles on their lines lie where they do before a scroll. A
+    /// layout whose whole block scrolls on one card has none.
+    var formulaCards: [FormulaCard] { get }
 
     /// About how many bytes of memory the layout keeps.
     var retainedBytes: Int { get }
@@ -105,6 +140,13 @@ package protocol UnitLayout: AnyObject {
     ///   finds a position on the nearest line.
     /// - Returns: An offset from 0 to ``textLength``.
     func offset(closestTo point: CGPoint) -> Int
+
+    /// Returns the card on the line that a height finds.
+    ///
+    /// - Parameter y: A distance in points from the top of the unit. A height above or below the
+    ///   lines finds the nearest line, as it does for ``offset(closestTo:)``.
+    /// - Returns: One of ``formulaCards``, or `nil` when the line has none.
+    func formulaCard(at y: CGFloat) -> FormulaCard?
 
     /// Returns the UTF-16 offset of the first character of a line.
     ///
@@ -199,7 +241,7 @@ package protocol UnitLayout: AnyObject {
     func selectionRects(
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
-    ) -> [(rect: CGRect, isRightToLeft: Bool)]
+    ) -> [UnitSelectionRect]
 
     /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as the
     /// heights that ``heights(ofLine:)`` gives for their lines.
@@ -209,7 +251,7 @@ package protocol UnitLayout: AnyObject {
     /// - Parameter range: The offsets of the selection.
     /// - Returns: One rectangle for each part of a line that the range covers, in the order of the
     ///   text, with whether its paragraph runs right to left.
-    func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)]
+    func selectionRects(in range: Range<Int>) -> [UnitSelectionRect]
 
     /// Returns the character of ``text`` that holds an offset.
     ///
@@ -236,6 +278,14 @@ package protocol UnitLayout: AnyObject {
     ///   - context: The context to draw into, with its y axis pointing down.
     ///   - traits: The traits that dynamic colors resolve with.
     func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
+
+    /// Draws the formula of a card where it lies before a scroll.
+    ///
+    /// - Parameters:
+    ///   - card: One of ``formulaCards``.
+    ///   - context: The context to draw into, with its y axis pointing down.
+    ///   - traits: The traits that dynamic colors resolve with.
+    func draw(_ card: FormulaCard, in context: CGContext, for traits: UITraitCollection)
 
     /// Returns the glyphs of some of the lines.
     ///
@@ -284,9 +334,37 @@ extension UnitLayout {
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
     }
 
+    package var headings: [Range<Int>] {
+        []
+    }
+
     /// The formulas of a layout that has none.
     package var formulas: [LaidOutFormula] {
         []
+    }
+
+    package var formulaCards: [FormulaCard] {
+        []
+    }
+
+    package func formulaCard(at y: CGFloat) -> FormulaCard? {
+        nil
+    }
+
+    package func draw(
+        _ card: FormulaCard,
+        in context: CGContext,
+        for traits: UITraitCollection
+    ) {}
+
+    /// Returns the card on a line.
+    ///
+    /// - Parameter line: An index in ``lines``.
+    /// - Returns: The card, or `nil` when the line has none.
+    package func formulaCard(onLine line: Int) -> FormulaCard? {
+        let index = formulaCards.partitioningIndex { $0.line >= line }
+        return index < formulaCards.count && formulaCards[index].line == line
+            ? formulaCards[index] : nil
     }
 
     /// Returns the rectangles that a selection of each range alone covers.
