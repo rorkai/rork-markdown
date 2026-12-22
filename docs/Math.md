@@ -17,7 +17,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Math lists](#math-lists) | A new crate, `rork-markdown-math`, parses TeX into TeX's math lists and writes MathML and the accessibility tree. It has no dependencies and builds for WebAssembly. |
 | [Layout](#layout) | A `math` module of the layout crate typesets math lists with the OpenType MATH table. TeX's rules decide every difference between TeX and MathML Core. |
 | [Font](#the-math-font) | STIX Two Math 2.13 build 171, under the SIL Open Font License, at the size that matches its x-height to the text's. iOS uses the copy that the system ships, and Android and the web bundle it. |
-| [Text engine](#requests-to-the-text-engine) | Eleven numbered requests to the engine and the display list. [TextEngine.md](TextEngine.md#math) accepts all of them, and [DisplayList.md](DisplayList.md) specifies the formula pieces and strokes of requests 5 and 6. |
+| [Text engine](#requests-to-the-text-engine) | Eleven numbered requests to the engine and the display list. [TextEngine.md](TextEngine.md#math) accepts all of them, and [DisplayList.md](DisplayList.md) specifies the pieces and strokes of requests 5 and 6. |
 | [Drawing](#drawing) | iOS and Android draw a formula from the display list like any other text. The web writes MathML Core with TeX's spacing. |
 | [Accessibility](#accessibility) | VoiceOver and TalkBack read each formula's spoken form, and the web exposes MathML. |
 | [Selection and copy](#selection-and-copy) | A formula selects as one unit and copies as its TeX source with its delimiters. |
@@ -430,7 +430,7 @@ Layout gives a box with a width, a height above the baseline and a depth below i
 - The glyphs of each font instance and text style form a run whose glyphs have vertical offsets.
 - Fraction bars, the bars of radicals, `\overline`, `\underline`, rules in arrays and the frame of `\boxed` are rectangles of the rule kind.
 - The diagonal strokes of `\cancel`, `\bcancel` and `\xcancel` are lines with two end points and a thickness.
-- Each piece of a formula on a line has an entry in the line's formula pieces, which request 5 describes.
+- Each piece of a formula on a line has an entry in the line's pieces, which request 5 describes.
 
 A formula's runs can overlap, as a numerator does its denominator. The piece's box edges, not its glyphs, give its caret positions and hit area, so spacing, italics correction and an invisible `\quad` count. A formula with no content, such as one whose content has not arrived or an empty math fence, has no piece and no caret stop. A piece with rules but no glyphs, such as `\boxed{\quad}`, has a piece entry and no run.
 

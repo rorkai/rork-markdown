@@ -2,7 +2,7 @@
 //! run and glyph lies exactly where a test needs it.
 
 use rork_markdown_layout::display_list::{
-    FormulaPiece, Glyph, Line, LineGroup, LineGroupContents, Run, WritingDirection,
+    Glyph, Line, LineGroup, LineGroupContents, Piece, Run, WritingDirection,
 };
 use rork_markdown_layout::geometry::{
     Affinity, Geometry, GraphemeEdges, LineGroups, Point, Position, Rect, SelectionRect,
@@ -58,7 +58,7 @@ struct TestLine {
     top: f32,
     direction: WritingDirection,
     runs: Vec<TestRun>,
-    pieces: Vec<FormulaPiece>,
+    pieces: Vec<Piece>,
     hangs_from: Option<u32>,
 }
 
@@ -108,9 +108,9 @@ fn contents(lines: Vec<TestLine>) -> LineGroupContents {
                 ..Run::default()
             });
         }
-        let first_formula_piece = u32::try_from(contents.formula_pieces.len()).unwrap_or(0);
+        let first_piece = u32::try_from(contents.pieces.len()).unwrap_or(0);
         let piece_count = u32::try_from(test.pieces.len()).unwrap_or(0);
-        contents.formula_pieces.extend(test.pieces);
+        contents.pieces.extend(test.pieces);
         contents.lines.push(Line {
             top: test.top,
             height: 20.0,
@@ -123,8 +123,8 @@ fn contents(lines: Vec<TestLine>) -> LineGroupContents {
             text_length: test.text.end - test.text.start,
             first_run,
             run_count: u32::try_from(test.runs.len()).unwrap_or(u32::MAX),
-            first_formula_piece,
-            formula_piece_count: piece_count,
+            first_piece,
+            piece_count,
             direction: test.direction,
         });
     }
@@ -435,9 +435,9 @@ fn a_formula_has_caret_stops_only_at_its_ends() {
             run(6..7, false, 40.0, 10.0),
         ],
     );
-    formula_line.pieces.push(FormulaPiece {
-        formula_text_start: 1,
-        formula_text_length: 5,
+    formula_line.pieces.push(Piece {
+        object_text_start: 1,
+        object_text_length: 5,
         text_start: 1,
         text_length: 5,
         left: 10.0,
@@ -445,7 +445,7 @@ fn a_formula_has_caret_stops_only_at_its_ends() {
         height: 12.0,
         first_run: 1,
         run_count: 1,
-        ..FormulaPiece::default()
+        ..Piece::default()
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);
@@ -461,6 +461,71 @@ fn a_formula_has_caret_stops_only_at_its_ends() {
         assert!(
             position.is_some_and(|position| position.offset == 1 || position.offset == 6),
             "{position:?} at {x}"
+        );
+    }
+}
+
+#[test]
+fn an_attachment_among_right_to_left_text_starts_at_its_right_edge() {
+    let text = utf16("א\u{FFFC}\u{301}ב");
+    let mut attachment_line = line(
+        0..4,
+        0.0,
+        vec![run(3..4, true, 0.0, 10.0), run(0..1, true, 50.0, 10.0)],
+    );
+    attachment_line.direction = WritingDirection::RightToLeft;
+    attachment_line.runs.insert(1, run(2..3, true, 10.0, 0.0));
+    attachment_line.pieces.push(Piece {
+        object_text_start: 1,
+        object_text_length: 1,
+        text_start: 1,
+        text_length: 1,
+        left: 10.0,
+        right: 50.0,
+        height: 12.0,
+        first_run: 2,
+        bidi_level: 1,
+        is_attachment: true,
+        ..Piece::default()
+    });
+    let bytes = bytes(vec![contents(vec![attachment_line])]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(60.0));
+
+    assert_eq!(caret_x(&geometry, downstream(1)), Some((50.0, 0.0)));
+    assert_eq!(caret_x(&geometry, downstream(2)), Some((10.0, 0.0)));
+    for (x, offset) in [(45.0, 1), (15.0, 2)] {
+        let position = geometry.closest_position(Point { x, y: 5.0 });
+        assert_eq!(position.map(|position| position.offset), Some(offset));
+    }
+    let mut selected = Vec::new();
+    geometry.selection_rects(1..2, EVERYWHERE, &mut selected);
+    assert_eq!(
+        parts(&selected),
+        [(10.0, 40.0, WritingDirection::RightToLeft, true, true)]
+    );
+}
+
+#[test]
+fn a_mark_after_an_object_replacement_character_is_selected_apart_from_it() {
+    let text = utf16("\u{FFFC}\u{301}a");
+    let characters = TestRun {
+        text: 0..3,
+        right_to_left: false,
+        x: 0.0,
+        advance: 24.0,
+        glyphs: vec![(0, 0.0), (1, 10.0), (2, 14.0)],
+    };
+    let bytes = bytes(vec![contents(vec![line(0..3, 0.0, vec![characters])])]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(60.0));
+
+    for (range, x, width) in [(0..1, 0.0, 10.0), (1..2, 10.0, 4.0)] {
+        let mut selected = Vec::new();
+        geometry.selection_rects(range, EVERYWHERE, &mut selected);
+        assert_eq!(
+            parts(&selected),
+            [(x, width, WritingDirection::LeftToRight, true, true)]
         );
     }
 }
@@ -1492,9 +1557,9 @@ fn a_formula_without_width_before_a_trailing_tab_keeps_its_carets_at_the_box() {
         }
         runs.push(run(4..5, false, 35.0, 5.0));
         let mut first = line(0..6, 0.0, runs);
-        first.pieces.push(FormulaPiece {
-            formula_text_start: 1,
-            formula_text_length: 3,
+        first.pieces.push(Piece {
+            object_text_start: 1,
+            object_text_length: 3,
             text_start: 1,
             text_length: 3,
             left: 35.0,
@@ -1502,7 +1567,7 @@ fn a_formula_without_width_before_a_trailing_tab_keeps_its_carets_at_the_box() {
             height: 12.0,
             first_run: 1,
             run_count: glyphs,
-            ..FormulaPiece::default()
+            ..Piece::default()
         });
         let mut groups = contents(vec![
             first,
@@ -2255,9 +2320,9 @@ fn an_invisible_character_that_hangs_with_whitespace_keeps_its_caret_at_the_widt
 #[test]
 fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
     let text = utf16("a$x+y$b");
-    let piece = |text: std::ops::Range<u32>, left: f32, first_run: u32| FormulaPiece {
-        formula_text_start: 1,
-        formula_text_length: 5,
+    let piece = |text: std::ops::Range<u32>, left: f32, first_run: u32| Piece {
+        object_text_start: 1,
+        object_text_length: 5,
         text_start: text.start,
         text_length: text.end - text.start,
         left,
@@ -2265,7 +2330,7 @@ fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
         height: 12.0,
         first_run,
         run_count: 1,
-        ..FormulaPiece::default()
+        ..Piece::default()
     };
     let mut first = line(
         0..3,
@@ -2307,9 +2372,9 @@ fn a_formula_that_wraps_has_caret_stops_only_at_its_outer_edges() {
 #[test]
 fn a_line_that_goes_on_with_a_formula_takes_the_box_of_a_later_line() {
     let text = utf16("ax\ny    ");
-    let piece = |text: std::ops::Range<u32>, left: f32, first_run: u32| FormulaPiece {
-        formula_text_start: 1,
-        formula_text_length: 3,
+    let piece = |text: std::ops::Range<u32>, left: f32, first_run: u32| Piece {
+        object_text_start: 1,
+        object_text_length: 3,
         text_start: text.start,
         text_length: text.end - text.start,
         left,
@@ -2317,7 +2382,7 @@ fn a_line_that_goes_on_with_a_formula_takes_the_box_of_a_later_line() {
         height: 12.0,
         first_run,
         run_count: 1,
-        ..FormulaPiece::default()
+        ..Piece::default()
     };
     let mut first = line(
         0..3,
@@ -2359,9 +2424,9 @@ fn whitespace_after_a_formula_that_scrolls_keeps_its_carets_past_the_formula() {
         ],
     )
     .hanging_from(3);
-    first.pieces.push(FormulaPiece {
-        formula_text_start: 0,
-        formula_text_length: 3,
+    first.pieces.push(Piece {
+        object_text_start: 0,
+        object_text_length: 3,
         text_start: 0,
         text_length: 3,
         left: 0.0,
@@ -2370,7 +2435,7 @@ fn whitespace_after_a_formula_that_scrolls_keeps_its_carets_past_the_formula() {
         first_run: 0,
         run_count: 1,
         scrolls: true,
-        ..FormulaPiece::default()
+        ..Piece::default()
     });
     let mut groups = contents(vec![first]);
     groups.lines[0].right = 30.0;
@@ -2490,9 +2555,9 @@ fn a_point_over_a_formula_finds_the_nearer_of_its_outer_edges() {
         vec![run(1..6, false, 0.0, 4.0), run(0..1, false, 20.0, 10.0)],
     );
     formula_line.direction = WritingDirection::RightToLeft;
-    formula_line.pieces.push(FormulaPiece {
-        formula_text_start: 1,
-        formula_text_length: 5,
+    formula_line.pieces.push(Piece {
+        object_text_start: 1,
+        object_text_length: 5,
         text_start: 1,
         text_length: 5,
         left: 0.0,
@@ -2500,7 +2565,7 @@ fn a_point_over_a_formula_finds_the_nearer_of_its_outer_edges() {
         height: 12.0,
         first_run: 0,
         run_count: 1,
-        ..FormulaPiece::default()
+        ..Piece::default()
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);
@@ -2525,9 +2590,9 @@ fn a_formula_whose_source_starts_with_a_line_feed_keeps_its_box() {
         0.0,
         vec![run(0..1, false, 0.0, 10.0), run(1..3, false, 10.0, 10.0)],
     );
-    formula_line.pieces.push(FormulaPiece {
-        formula_text_start: 1,
-        formula_text_length: 2,
+    formula_line.pieces.push(Piece {
+        object_text_start: 1,
+        object_text_length: 2,
         text_start: 1,
         text_length: 2,
         left: 10.0,
@@ -2535,7 +2600,7 @@ fn a_formula_whose_source_starts_with_a_line_feed_keeps_its_box() {
         height: 12.0,
         first_run: 1,
         run_count: 1,
-        ..FormulaPiece::default()
+        ..Piece::default()
     });
     let bytes = bytes(vec![contents(vec![formula_line])]);
     let groups = readers(&bytes);

@@ -755,6 +755,8 @@ enum PanicChecks {
             runs,
             runs.count,
             nil,
+            nil,
+            0,
             &style,
             &displayList
         )
