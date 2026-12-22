@@ -72,17 +72,23 @@ fn finished(text: &str) -> Parser {
     parser
 }
 
-/// Returns each UTF-16 unit of the reply that shows, with the kinds of the records that hold it.
+/// Returns each UTF-16 unit of the text that shows, with the kinds of the records that hold it.
 fn styled(parser: &Parser) -> Vec<(u16, Vec<RecordKind>)> {
     let source: Vec<u16> = parser.text().encode_utf16().collect();
+    let document = parser.document();
     let mut shown = Vec::new();
-    for block in &parser.document().blocks {
+    for block in &document.blocks {
         let mut kinds = Vec::new();
         for record in &block.records {
             kinds.truncate(usize::from(record.depth));
             if record.kind.is_segment() {
-                let units = source[record.start as usize..record.end as usize].iter();
-                shown.extend(units.map(|&unit| (unit, kinds.clone())));
+                let units = if record.kind == RecordKind::Replaced {
+                    let text = document.strings.get(record.values[0]).unwrap_or_default();
+                    text.encode_utf16().collect()
+                } else {
+                    source[record.start as usize..record.end as usize].to_vec()
+                };
+                shown.extend(units.into_iter().map(|unit| (unit, kinds.clone())));
             }
             kinds.push(record.kind);
         }
@@ -258,7 +264,18 @@ fn a_run_that_never_closes_shows_once_its_paragraph_ends() {
 #[test]
 fn a_run_that_more_likely_stands_for_itself_shows_at_once() {
     for text in [
-        "2*x", "2 * x", "f(*)", "a _b", "5 ~6", "``a", "` a", "a ~~~b", "x [**a", "****a",
+        "2*x",
+        "2 * x",
+        "f(*)",
+        "*\u{FE0F}\u{20E3} b",
+        "*\u{20E3} b",
+        "a _b",
+        "5 ~6",
+        "``a",
+        "` a",
+        "a ~~~b",
+        "x [**a",
+        "****a",
     ] {
         let parser = streamed(text);
         assert_eq!(visible(&parser), text);
@@ -274,6 +291,8 @@ fn a_run_or_a_backslash_waits_for_the_character_after_it() {
         ("**b*", "b"),
         ("`b`", "b"),
         ("a \\", "a "),
+        ("|a|\n|-|\n|`b\\", "ab"),
+        ("|a|\n|-|\n|`b\\`", "ab\\"),
         ("5 * ", "5 *"),
         ("5 *\n", "5 *"),
     ] {

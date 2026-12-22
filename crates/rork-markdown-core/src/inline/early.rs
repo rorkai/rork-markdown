@@ -190,8 +190,8 @@ impl Inlines {
     ///
     /// A single backtick before a character other than whitespace shows the text in a code span.
     /// The bytes before `read` went through the search for the closing run, and the last `closing`
-    /// of them are backticks, which stay hidden because they may close it. So does a backslash
-    /// that a `|` may follow in a table. Any other run shows the text as it is.
+    /// of them are backticks, which stay hidden because they may close it. So does the last byte
+    /// when it is a backslash that a `|` may follow in a table. Any other run shows the text as it is.
     pub(super) fn show_waiting_code(
         &mut self,
         model: &mut Model,
@@ -222,7 +222,7 @@ impl Inlines {
         let mut end = read.offset - closing;
         if read.line == self.lines.len() {
             end = end.min(self.read);
-            if self.pipes && source.text()[..end].ends_with('\\') {
+            if self.pipes && end == self.received && source.text()[..end].ends_with('\\') {
                 end -= 1;
             }
         }
@@ -263,12 +263,13 @@ fn delimiters_of(kind: RecordKind) -> usize {
 /// likely opens than closes or stands for itself.
 ///
 /// Wide characters come before a word too, because Chinese and Japanese put no space between
-/// words. No word starts with punctuation that ends or separates words, as in `(*)`.
+/// words. No word starts with punctuation that ends or separates words, as in `(*)`, or with the
+/// rest of the emoji `*️⃣`.
 fn starts_word(before: Option<char>, after: Option<char>) -> bool {
     let opens = |before| {
         characters::is_whitespace(before)
             || characters::is_wide(before)
             || "([{<>\"'“‘’„‚«‹¿¡–—*_~".contains(before)
     };
-    before.is_none_or(opens) && !after.is_some_and(|after| ")]},;:".contains(after))
+    before.is_none_or(opens) && !after.is_some_and(|after| ")]},;:\u{FE0F}\u{20E3}".contains(after))
 }
