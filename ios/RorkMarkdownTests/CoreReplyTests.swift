@@ -327,9 +327,9 @@ func replyKeepsRoomForInkWhileABlockWaits() async throws {
 
 @MainActor
 @Test(
-    "A heading with a background keeps its text with TextKit 2, and the ink of the core's text around it stays out of the background"
+    "A heading's background keeps its padding around the ink of its text, and the ink of the text around it out"
 )
-func headingBackgroundKeepsTheCoresInkOut() async throws {
+func headingBackgroundHoldsItsInk() async throws {
     var style = TextSize.standard.style
     style.headingPadding = style.headingPadding.map { _ in BlockPadding(top: 6, bottom: 6) }
     style.headingBackgrounds = style.headingPadding.map { _ in
@@ -338,20 +338,60 @@ func headingBackgroundKeepsTheCoresInkOut() async throws {
     let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
     let below = String(repeating: "\u{0316}", count: 12)
     let above = String(repeating: "\u{0301}", count: 12)
-    document.update(text: "g\(below) sinks.\n\n# A\(above)\n\nA\(above) rises.", isComplete: true)
+    document.update(
+        text: "g\(below) sinks.\n\n# A\(above) g\(below)\n\nA\(above) rises.\n\n# Plain",
+        isComplete: true
+    )
     await document.layout.laidOut()
     let reply = document.layout
     let units = allUnits(of: reply)
-    try #require(units.count == 3)
-    #expect(units[0].layout is CoreBlockLayout)
-    #expect(units[1].layout is BlockLayout)
-    #expect(units[2].layout is CoreBlockLayout)
-    let background = try #require(
-        reply.backgrounds(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height))
-            .first
-    ).frame
-    #expect(try ink(of: units[0]).upperBound <= background.minY + CoreBlockLayout.inkTolerance)
-    #expect(try ink(of: units[2]).lowerBound >= background.maxY - CoreBlockLayout.inkTolerance)
+    try #require(units.count == 4)
+    #expect(units.allSatisfy { $0.layout is CoreBlockLayout })
+    let backgrounds = reply.backgrounds(
+        in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
+    ).map(\.frame)
+    try #require(backgrounds.count == 2)
+    let tolerance = CoreBlockLayout.inkTolerance
+    let headingInk = try ink(of: units[1])
+    #expect(headingInk.lowerBound >= backgrounds[0].minY + 6 - tolerance)
+    #expect(headingInk.upperBound <= backgrounds[0].maxY - 6 + tolerance)
+    #expect(try ink(of: units[0]).upperBound <= backgrounds[0].minY + tolerance)
+    #expect(try ink(of: units[2]).lowerBound >= backgrounds[0].maxY - tolerance)
+    #expect(backgrounds[1].height == units[3].layout.height + 12)
+}
+
+@MainActor
+@Test("A reply and a background without padding hold every pixel of the text", arguments: [2, 3])
+func replyHoldsItsPixels(scale: CGFloat) async throws {
+    let plain = TextSize.standard.style
+    var framed = plain
+    framed.headingPadding = plain.headingPadding.map { _ in .zero }
+    framed.headingBackgrounds = plain.headingPadding.map { _ in
+        BlockBackground(color: .systemRed, cornerRadius: 0)
+    }
+    for style in [plain, framed] {
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: true
+        )
+        document.update(text: "# سلام", isComplete: true)
+        await document.layout.laidOut()
+        let reply = document.layout
+        let bounds = CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
+        let unit = try #require(allUnits(of: reply).first)
+        let layout = try #require(unit.layout as? CoreBlockLayout)
+        let canvas = InkCanvas(width: bounds.width, height: reply.height, scale: scale) { context in
+            context.translateBy(x: 0, y: unit.top)
+            layout.draw(lines: 0..<layout.lines.count, in: context, for: TextSize.standard.traits)
+        }
+        let ink = try #require(canvas.inkBounds)
+        #expect(ink.maxY <= reply.height)
+        for background in reply.backgrounds(in: bounds) {
+            #expect(background.frame.minY <= ink.minY)
+            #expect(background.frame.maxY >= ink.maxY)
+        }
+    }
 }
 
 @MainActor
@@ -547,26 +587,25 @@ func anchorInInkBelowTheLastUnitStaysWithIt(marker: String, next: String) async 
 }
 
 @MainActor
-@Test("A heading that a new style gives a background lays out with TextKit 2")
-func headingGivenABackgroundByANewStyleUsesTextKit() async throws {
-    let document = ReplyDocument(
-        width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
-    )
+@Test("A caret on a wrapped line of Hebrew stands at the right edge of the letter after it")
+func caretOnAWrappedHebrewLineStandsAtItsLetter() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(
-        text: "# A\(String(repeating: "\u{0301}", count: 12))\n\nText.",
+        text: String(repeating: "מד הלחץ השני נמצא ליד הברז הראשי. ", count: 6),
         isComplete: true
     )
     await document.layout.laidOut()
-    #expect(allUnits(of: document.layout).first?.layout is CoreBlockLayout)
-    var style = TextSize.standard.style
-    style.headingBackgrounds = style.headingPadding.map { _ in
-        BlockBackground(color: .systemRed, cornerRadius: 0)
+    let layout = try #require(document.layout.allUnits().first).layout
+    try #require(layout.lines.count > 2)
+    var checked = 0
+    for index in layout.text.indices where !layout.text[index].isWhitespace {
+        let offset = index.utf16Offset(in: layout.text)
+        let letter = try #require(layout.selectionRects(in: offset..<(offset + 1)).first).rect
+        let caret = layout.caretRect(at: offset)
+        #expect(caret.minY == letter.minY && abs(caret.minX - letter.maxX) <= 0.5, "\(offset)")
+        checked += 1
     }
-    document.layout.setStyle(style)
-    await document.layout.laidOut()
-    #expect(allUnits(of: document.layout).first?.layout is BlockLayout)
+    #expect(checked > 100)
 }
 
 @MainActor

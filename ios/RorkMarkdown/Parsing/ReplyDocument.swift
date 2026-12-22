@@ -54,7 +54,7 @@ package final class ReplyDocument {
     package init(
         width: CGFloat,
         style: LayoutStyle,
-        laysOutTextWithCore: Bool = MarkdownSurfaceView.drawsTextWithMetalByDefault,
+        laysOutTextWithCore: Bool = ReplyLayout.laysOutTextWithCoreByDefault,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)
