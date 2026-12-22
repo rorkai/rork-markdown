@@ -75,6 +75,7 @@ package final class MarkdownSurfaceView: UIView {
             cancelStripWait()
             removeAllLayers()
             forgetCodeBlocks()
+            spokenUnits = [:]
             if let reply {
                 loadCopySymbols(for: reply)
             }
@@ -507,6 +508,9 @@ package final class MarkdownSurfaceView: UIView {
     private var backgrounds: [UInt64: BackgroundLayer] = [:]
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
+
+    /// What VoiceOver reads for the units with formulas, by the ``PlacedUnit/serial`` of the units.
+    private var spokenUnits: [UInt64: SpokenUnit] = [:]
 
     /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
     /// a layout pass, which updates the tiles and the strips.
@@ -3751,38 +3755,51 @@ package final class MarkdownSurfaceView: UIView {
         }
         var lastCodeBlock: UInt64?
         let units = reply.allUnits()
-        var words: String?
+        var words: SpokenUnit.Words?
+        var spokenUnits: [UInt64: SpokenUnit] = [:]
         for (index, unit) in units.enumerated() {
             appendCustomBlocks(above: unit.top)
             if let id = unit.codeBlock, id != lastCodeBlock, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
             lastCodeBlock = unit.codeBlock
+            guard unit.layout.formulas.isEmpty else {
+                let spoken = self.spokenUnits[unit.serial] ?? SpokenUnit(unit)
+                spokenUnits[unit.serial] = spoken
+                if let text = spoken.ownWords {
+                    words = SpokenUnit.Words(serial: unit.serial, text: text)
+                }
+                let nearest =
+                    words ?? units[index...].lazy.compactMap(Self.words(of:)).first
+                    ?? SpokenUnit.Words(serial: unit.serial, text: "")
+                words = nearest
+                spoken.words = nearest
+                elements += spoken.elements(
+                    in: self,
+                    placedAt: unit.top,
+                    frame: accessibilityFrame(of: unit)
+                ) { [weak self] destination in
+                    self?.onOpenLink?(destination)
+                }
+                continue
+            }
             let text = unit.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
                 continue
             }
             words = Self.words(of: unit) ?? words
-            var spoken: SpokenUnit?
-            if unit.layout.formulas.isEmpty {
-                let element = UIAccessibilityElement(accessibilityContainer: self)
-                element.accessibilityLabel = text
-                element.accessibilityTraits = unit.isHeading ? .header : .staticText
-                element.accessibilityFrameInContainerSpace = accessibilityFrame(of: unit)
-                elements.append(element)
-            } else {
-                words = words ?? units[index...].lazy.compactMap(Self.words(of:)).first ?? ""
-                let text = SpokenUnit(unit, words: words ?? "")
-                elements.append(contentsOf: makeElements(of: text))
-                spoken = text
-            }
+            let element = UIAccessibilityElement(accessibilityContainer: self)
+            element.accessibilityLabel = text
+            element.accessibilityTraits = unit.isHeading ? .header : .staticText
+            element.accessibilityFrameInContainerSpace = accessibilityFrame(of: unit)
+            elements.append(element)
             for link in unit.layout.links {
                 let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
                 guard !frame.isNull else {
                     continue
                 }
                 let element = LinkElement(accessibilityContainer: self)
-                element.accessibilityLabel = spoken?.text(in: link.range) ?? link.text
+                element.accessibilityLabel = link.text
                 element.accessibilityTraits = .link
                 element.accessibilityFrameInContainerSpace = frame.offsetBy(dx: 0, dy: unit.top)
                 element.destination = link.destination
@@ -3792,18 +3809,19 @@ package final class MarkdownSurfaceView: UIView {
                 elements.append(element)
             }
         }
+        self.spokenUnits = spokenUnits
         appendCustomBlocks(above: .infinity)
         return elements
     }
 
-    /// Returns the text of a unit beside its formulas, or `nil` for code and for a unit without
+    /// Returns the words of a unit beside its formulas, or `nil` for code and for a unit without
     /// words.
-    private static func words(of unit: PlacedUnit) -> String? {
+    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
         guard unit.codeBlock == nil else {
             return nil
         }
         let text = unit.layout.textBesideFormulas
-        return SpokenUnit.hasWords(text) ? text : nil
+        return SpokenUnit.hasWords(text) ? SpokenUnit.Words(serial: unit.serial, text: text) : nil
     }
 
     private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
@@ -3814,26 +3832,6 @@ package final class MarkdownSurfaceView: UIView {
             width: bounds.width,
             height: extent.upperBound - extent.lowerBound
         )
-    }
-
-    /// Returns the VoiceOver elements of a unit with formulas, which are one for each formula and
-    /// one for each run of text between two of them.
-    ///
-    /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole.
-    private func makeElements(of text: SpokenUnit) -> [UIAccessibilityElement] {
-        let unit = text.unit
-        let parts = unit.isHeading ? [0..<unit.layout.textLength] : text.parts()
-        let frames =
-            parts.count == 1
-            ? [[accessibilityFrame(of: unit)]]
-            : unit.layout.frames(of: parts).map { frames in
-                frames.map { $0.offsetBy(dx: 0, dy: unit.top) }
-            }
-        return zip(parts, frames).map { range, rects in
-            let element = SpokenUnitElement(in: self, spoken: text, range: range, rects: rects)
-            element.accessibilityTraits = unit.isHeading ? .header : .staticText
-            return element
-        }
     }
 
     /// Returns what VoiceOver reads for a block that a renderer's view shows.

@@ -1,29 +1,45 @@
 import UIKit
 
-/// The text of a unit with formulas as VoiceOver speaks it, with each formula in words.
+/// What VoiceOver reads for a unit with formulas, with each formula in words.
+///
+/// The view keeps it while the layout of the unit stays the same, so that text that streams in
+/// below does not find the frames of the unit's elements again.
 @MainActor
 final class SpokenUnit {
-    /// The unit, whose layout holds at least one formula.
-    let unit: PlacedUnit
+    /// The text of a unit beside its formulas, which tells the language that formulas read in.
+    struct Words {
+        /// The ``PlacedUnit/serial`` of the unit.
+        var serial: UInt64
+        var text: String
+    }
 
-    /// The language of the words that the formulas read in.
-    private(set) lazy var language = FormulaAccessibility.Language(of: words)
+    /// The unit's own words, or `nil` for a unit without words.
+    let ownWords: String?
 
-    /// The text around the formulas, which tells their language.
-    private let words: String
+    /// The unit's own words, or those of a unit near it when it has none.
+    var words: Words {
+        didSet {
+            if words.serial != oldValue.serial {
+                language = nil
+                elements = nil
+            }
+        }
+    }
 
+    private let layout: any UnitLayout
+    private let isHeading: Bool
     private let characters: NSString
+    private var language: FormulaAccessibility.Language?
+    private var elements: [SpokenUnitElement]?
 
-    /// Creates the spoken text of a unit.
-    ///
-    /// - Parameters:
-    ///   - unit: A unit whose layout holds a formula.
-    ///   - words: The text of the unit beside its formulas, or that of a unit near it when it has
-    ///     no words of its own.
-    init(_ unit: PlacedUnit, words: String) {
-        self.unit = unit
-        self.words = words
+    /// Creates what VoiceOver reads for a unit whose layout holds a formula.
+    init(_ unit: PlacedUnit) {
+        layout = unit.layout
+        isHeading = unit.isHeading
         characters = unit.layout.text as NSString
+        let text = unit.layout.textBesideFormulas
+        ownWords = Self.hasWords(text) ? text : nil
+        words = Words(serial: unit.serial, text: ownWords ?? "")
     }
 
     /// Returns whether a text has words, which tell its language.
@@ -31,12 +47,65 @@ final class SpokenUnit {
         text.unicodeScalars.contains { $0.properties.isAlphabetic }
     }
 
+    /// Returns the elements of the unit, placed where the unit lies in the view.
+    ///
+    /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole.
+    ///
+    /// - Parameters:
+    ///   - view: The view that shows the unit.
+    ///   - top: The distance from the top of the view to the top of the unit.
+    ///   - frame: The area of the unit in the view, which an element of the whole unit covers.
+    ///   - openLink: Opens a link's destination.
+    /// - Returns: An element for each formula and for each run of text between two of them, and then
+    ///   one for each link.
+    func elements(
+        in view: UIView,
+        placedAt top: CGFloat,
+        frame: CGRect,
+        openLink: @escaping (String) -> Void
+    ) -> [SpokenUnitElement] {
+        let elements = elements ?? makeElements(in: view, openLink: openLink)
+        self.elements = elements
+        for element in elements {
+            element.place(at: top, unitFrame: frame)
+        }
+        return elements
+    }
+
+    private func makeElements(
+        in view: UIView,
+        openLink: @escaping (String) -> Void
+    ) -> [SpokenUnitElement] {
+        let parts = isHeading ? [0..<layout.textLength] : parts()
+        let frames: [[CGRect]?] = parts.count == 1 ? [nil] : layout.frames(of: parts)
+        let elements = zip(parts, frames).map { range, frames in
+            let element = SpokenUnitElement(in: view, spoken: self, range: range, frames: frames)
+            element.accessibilityTraits = isHeading ? .header : .staticText
+            return element
+        }
+        let links = layout.links.filter { !$0.frames.isEmpty }.map { link in
+            let element = SpokenUnitElement(
+                in: view,
+                spoken: self,
+                range: link.range,
+                frames: link.frames
+            )
+            element.accessibilityTraits = .link
+            element.activate = { openLink(link.destination) }
+            return element
+        }
+        return elements + links
+    }
+
     /// Returns the text of a range with each formula in words.
     func text(in range: Range<Int>) -> String {
         var text = ""
         var end = range.lowerBound
-        for formula in unit.layout.formulas(in: range) {
+        for formula in layout.formulas(in: range) {
             text += characters.substring(with: NSRange(end..<max(end, formula.range.lowerBound)))
+            if !text.isEmpty, end == formula.range.lowerBound {
+                text += " "
+            }
             text += label(of: formula)
             end = formula.range.upperBound
         }
@@ -44,14 +113,26 @@ final class SpokenUnit {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Returns the language of the words of a formula, or `nil` for a range that is not one formula,
+    /// whose language VoiceOver tells.
+    func language(of range: Range<Int>) -> String? {
+        layout.formulas(in: range).first?.range == range ? formulaLanguage().rawValue : nil
+    }
+
+    private func formulaLanguage() -> FormulaAccessibility.Language {
+        let language = language ?? FormulaAccessibility.Language(of: words.text)
+        self.language = language
+        return language
+    }
+
     /// Returns the ranges of the formulas and of the runs of text between them, in order.
     ///
     /// A run of only spaces, bullets and the punctuation of a sentence, such as the period after a
     /// formula, has no range, because it would be a stop where VoiceOver says nothing of use.
-    func parts() -> [Range<Int>] {
+    private func parts() -> [Range<Int>] {
         var parts: [Range<Int>] = []
         var end = 0
-        for formula in unit.layout.formulas {
+        for formula in layout.formulas {
             parts += [run(in: end..<formula.range.lowerBound), formula.range].compactMap(\.self)
             end = formula.range.upperBound
         }
@@ -86,38 +167,60 @@ final class SpokenUnit {
             isClosed: formula.isClosed,
             showsSource: formula.showsSource
         )
-        return accessibility?.label(in: language) ?? content
+        return accessibility?.label(in: formulaLanguage()) ?? content
     }
 }
 
 /// A VoiceOver element for a part of a unit with formulas.
 ///
 /// Its words come from the core when VoiceOver first asks for them, because a reply can hold many
-/// formulas and a stream makes its elements again with every change.
+/// formulas.
 final class SpokenUnitElement: UIAccessibilityElement {
-    private let spoken: SpokenUnit
+    /// Opens the link that the element stands for, or `nil` for text.
+    var activate: (() -> Void)?
+
+    /// What VoiceOver reads for the unit, which holds the element while the view shows the unit.
+    private weak var spoken: SpokenUnit?
+
     private let range: Range<Int>
 
-    /// The rectangles that the part covers, one for each line, in the coordinates of the view that
-    /// holds the element.
-    private let rects: [CGRect]
+    /// The rectangles that the part covers, one for each line, in the coordinates of the unit, or
+    /// `nil` for the whole unit.
+    private let frames: [CGRect]?
 
-    private lazy var label = spoken.text(in: range)
+    private var place: (top: CGFloat, unitFrame: CGRect)?
+    private lazy var label = spoken?.text(in: range)
 
     /// Creates an element.
     ///
     /// - Parameters:
     ///   - view: The view that shows the unit.
-    ///   - spoken: The spoken text of the unit.
+    ///   - spoken: What VoiceOver reads for the unit.
     ///   - range: The UTF-16 offsets of the part in the text of the unit.
-    ///   - rects: The rectangles that the part covers in the coordinates of `view`.
-    init(in view: UIView, spoken: SpokenUnit, range: Range<Int>, rects: [CGRect]) {
+    ///   - frames: The rectangles that the part covers in the coordinates of the unit, or `nil` for
+    ///     the whole unit.
+    init(in view: UIView, spoken: SpokenUnit, range: Range<Int>, frames: [CGRect]?) {
         self.spoken = spoken
         self.range = range
-        self.rects = rects
+        self.frames = frames
         super.init(accessibilityContainer: view)
-        accessibilityFrameInContainerSpace = rects.dropFirst()
-            .reduce(rects.first ?? .zero) { $0.union($1) }
+    }
+
+    /// Moves the element to where the unit lies in the view.
+    ///
+    /// - Parameters:
+    ///   - top: The distance from the top of the view to the top of the unit.
+    ///   - unitFrame: The area of the whole unit in the view.
+    func place(at top: CGFloat, unitFrame: CGRect) {
+        guard place?.top != top || place?.unitFrame != unitFrame else {
+            return
+        }
+        place = (top, unitFrame)
+        accessibilityFrameInContainerSpace =
+            frames.map { frames in
+                frames.dropFirst().reduce(frames.first ?? .zero) { $0.union($1) }
+                    .offsetBy(dx: 0, dy: top)
+            } ?? unitFrame
     }
 
     override var accessibilityLabel: String? {
@@ -125,26 +228,29 @@ final class SpokenUnitElement: UIAccessibilityElement {
         set {}
     }
 
-    /// The language of a formula's words, or `nil` for text, whose language VoiceOver tells.
     override var accessibilityLanguage: String? {
-        get {
-            spoken.unit.layout.formulas(in: range).first?.range == range
-                ? spoken.language.rawValue : nil
-        }
+        get { spoken?.language(of: range) }
         set {}
     }
 
     override var accessibilityPath: UIBezierPath? {
         get {
-            guard rects.count > 1, let view = accessibilityContainer as? UIView else {
+            guard let frames, frames.count > 1, let top = place?.top,
+                let view = accessibilityContainer as? UIView
+            else {
                 return nil
             }
             let path = UIBezierPath()
-            for rect in rects {
-                path.append(UIBezierPath(rect: rect))
+            for frame in frames {
+                path.append(UIBezierPath(rect: frame.offsetBy(dx: 0, dy: top)))
             }
             return UIAccessibility.convertToScreenCoordinates(path, in: view)
         }
         set {}
+    }
+
+    override func accessibilityActivate() -> Bool {
+        activate?()
+        return activate != nil
     }
 }
