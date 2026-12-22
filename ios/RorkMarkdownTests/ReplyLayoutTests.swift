@@ -2329,6 +2329,7 @@ func textStaysInPlaceWhenItsCollectionViewRowGrows(_ growth: CollectionRowGrowth
     let host = try CollectionRows(replies)
     host.collectionView.contentOffset.y = try #require(host.top(of: 1)) + 60
     host.layOut()
+    try await nextTurn()
     let before = try host.top(ofTextWithPrefix: "Note 2", in: 1)
     var changes = PatchChanges()
     let grown: TestDocument
@@ -2382,6 +2383,7 @@ func readerWhoJumpsToTheEndFollowsItOnceTheLastRowIsSized(spaceBelow: CGFloat) a
     let host = try CollectionRows(replies, estimatedHeight: 900, spaceBelow: spaceBelow)
     host.collectionView.contentOffset.y = host.end
     host.layOut()
+    try await nextTurn()
     #expect(host.collectionView.contentOffset.y == host.end)
     let before = host.end
     await replies[2].appendNotes(10, after: 8)
@@ -2406,6 +2408,7 @@ func textStaysInPlaceAfterAJumpToARowThatWasNotLoaded(spaceBelow: CGFloat) async
     let row = try #require(host.frame(ofRow: 2))
     host.collectionView.contentOffset.y = row.minY + 60
     host.layOut()
+    try await nextTurn()
     #expect(host.surface(of: 0) == nil)
     let before = try host.top(ofTextWithPrefix: "Note 4", in: 2)
     var after: [CGFloat] = []
@@ -2446,6 +2449,7 @@ func textStaysInPlaceWhenANeighborRowChanges(_ change: NeighborRowChange) async 
     let row = try #require(host.frame(ofRow: 1))
     host.collectionView.contentOffset.y = row.minY - 20
     host.layOut()
+    try await nextTurn()
     let height = replies[changed].height
     if change == .growsAbove || change == .growsBelow {
         await replies[changed].appendNotes(10, after: 16)
@@ -2471,6 +2475,7 @@ func nextRowStaysInPlaceWhenTheSpaceAboveItGrows() async throws {
     let host = try CollectionRows(replies, spaceBelow: 40)
     host.collectionView.contentOffset.y = try #require(host.top(of: 1)) - 20
     host.layOut()
+    try await nextTurn()
     let before = try #require(host.top(of: 1))
     host.spaceBelow = 100
     host.reconfigure(0)
@@ -2478,6 +2483,37 @@ func nextRowStaysInPlaceWhenTheSpaceAboveItGrows() async throws {
 
     #expect(after == before + 60)
     #expect(after - host.collectionView.contentOffset.y == 20)
+}
+
+@MainActor
+@Test("Rows on screen stay in place when the reader scrolls up to rows that were not loaded")
+func rowsStayInPlaceWhenAScrollReachesRowsThatWereNotLoaded() async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument([.list(plainRows(60))])),
+        await laidOutAtOnce(TestDocument(plainNotes(60))),
+        await laidOutAtOnce(TestDocument([.list(plainRows(60))])),
+    ]
+    let host = try CollectionRows(replies, estimatedHeight: 30, spaceBelow: 40)
+    host.collectionView.contentOffset.y = try #require(host.frame(ofRow: 2)).minY
+    host.layOut()
+    try await nextTurn()
+    let before = try #require(host.top(of: 2)) - host.collectionView.contentOffset.y
+    #expect(host.surface(of: 0) == nil && host.surface(of: 1) == nil)
+    host.collectionView.contentOffset.y -= 50
+    host.layOut()
+    let after = try #require(host.top(of: 2)) - host.collectionView.contentOffset.y
+
+    #expect(try #require(host.surface(of: 1)).bounds.height > 1_000)
+    #expect(after == before + 50)
+}
+
+/// Waits for the next turn of the main run loop, in which the reader has seen the last layout.
+@MainActor
+private func nextTurn() async throws {
+    let turn = SpareTimeQueue.main.currentTurn
+    while SpareTimeQueue.main.currentTurn == turn {
+        try await Task.sleep(for: .milliseconds(1))
+    }
 }
 
 private func plainRows(_ count: Int) -> TestList {
