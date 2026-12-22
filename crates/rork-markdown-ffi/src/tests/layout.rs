@@ -1444,6 +1444,175 @@ fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
     assert_eq!(set_provider(None, None), RMD_INVALID_ARGUMENT);
 }
 
+/// The host side of a break iterator, which breaks its text before each `ค`, keeps the paragraphs
+/// that the core asks about and counts how often the core releases its context. The core gets the
+/// iterator as an `Arc` pointer, so Miri reports a context that the core never releases as a leak.
+#[derive(Default)]
+struct TestBreakIterator {
+    asked: Mutex<Vec<String>>,
+    contexts_released: AtomicUsize,
+}
+
+impl TestBreakIterator {
+    /// Returns an iterator whose context is a new strong count of `self`.
+    fn iterator(self: &Arc<Self>) -> RmdBreakIterator {
+        RmdBreakIterator {
+            context: Arc::into_raw(Arc::clone(self)).cast_mut().cast(),
+            line_breaks: Some(break_before_kho_khwai),
+            release_context: Some(release_iterator),
+        }
+    }
+
+    fn contexts_released(&self) -> usize {
+        self.contexts_released.load(Ordering::SeqCst)
+    }
+}
+
+unsafe extern "C" fn break_before_kho_khwai(
+    context: *mut c_void,
+    text: *const u16,
+    text_len: usize,
+    out_breaks: *mut u8,
+) {
+    // SAFETY: The context is a strong count of a `TestBreakIterator` that the core holds until it
+    // calls `release_context`.
+    let iterator = unsafe { &*context.cast_const().cast::<TestBreakIterator>() };
+    // SAFETY: The core passes as many readable code units and writable bytes as the length says.
+    let (text, breaks) = unsafe {
+        (
+            std::slice::from_raw_parts(text, text_len),
+            std::slice::from_raw_parts_mut(out_breaks, text_len),
+        )
+    };
+    assert!(breaks.iter().all(|&starts| starts == 0));
+    for (&unit, starts) in text.iter().zip(breaks) {
+        *starts = u8::from(unit == 0x0E04);
+    }
+    let paragraph = String::from_utf16(text).unwrap();
+    iterator
+        .asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(paragraph);
+}
+
+unsafe extern "C" fn release_iterator(context: *mut c_void) {
+    // SAFETY: The context is the strong count that `TestBreakIterator::iterator` gave, which the
+    // core releases once.
+    let iterator = unsafe { Arc::from_raw(context.cast_const().cast::<TestBreakIterator>()) };
+    iterator.contexts_released.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Calls `rmd_font_state_set_break_iterator`.
+fn set_break_iterator(
+    state: Option<&RmdFontState>,
+    iterator: Option<&RmdBreakIterator>,
+) -> RmdStatus {
+    // SAFETY: The iterator's callback keeps the promises of `RmdBreakIterator`.
+    unsafe { rmd_font_state_set_break_iterator(state, iterator) }
+}
+
+/// Returns where each line of a text starts, in UTF-16 code units, when the text wraps at `width`.
+fn line_starts(fonts: &Fonts, text: &str, width: f64) -> Vec<u32> {
+    let style = RmdParagraphStyle { width, ..STYLE };
+    let runs = [run(0..u32::try_from(text.len()).unwrap(), 0, 0)];
+    let (status, display_list) = create(fonts.state(), text.as_bytes(), &runs, Some(&style));
+    assert_eq!(status, RMD_OK);
+    let line_groups = take_line_groups(display_list);
+    let lines = field(&line_groups[0], 16) as usize;
+    (0..lines)
+        .map(|line| field(&line_groups[0], HEADER_LENGTH + LINE_LENGTH * line + 28))
+        .collect()
+}
+
+#[test]
+fn a_break_iterator_breaks_the_paragraphs_with_dictionary_scripts() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let line_starts = || line_starts(&fonts, "ab\n\u{1D400} กขคง\ncd", 22.0);
+    let iterator = Arc::new(TestBreakIterator::default());
+    let without = line_starts();
+    assert_eq!(
+        set_break_iterator(fonts.state(), Some(&iterator.iterator())),
+        RMD_OK
+    );
+    assert_eq!(line_starts(), [0, 3, 8, 11]);
+    assert_eq!(*iterator.asked.lock().unwrap(), ["\u{1D400} กขคง\n"]);
+    assert_eq!(set_break_iterator(fonts.state(), None), RMD_OK);
+    assert_eq!(line_starts(), without);
+    assert_ne!(without, [0, 3, 8, 11]);
+}
+
+#[test]
+fn a_break_iterator_without_a_callback_breaks_no_line_otherwise() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    let line_starts = || line_starts(&fonts, "ก “ab”", 25.0);
+    assert_eq!(line_starts(), [0, 2]);
+    let iterator = Arc::new(TestBreakIterator::default());
+    let absent = RmdBreakIterator {
+        line_breaks: None,
+        ..iterator.iterator()
+    };
+    assert_eq!(set_break_iterator(fonts.state(), Some(&absent)), RMD_OK);
+    assert_eq!(line_starts(), [0, 2]);
+}
+
+#[test]
+fn a_break_iterator_is_released_once_when_it_is_replaced_cleared_or_freed() {
+    let _exclusive = exclusive();
+    let source = TestSource::new(tables());
+    let iterators: [Arc<TestBreakIterator>; 3] = Default::default();
+    let released = || {
+        iterators
+            .each_ref()
+            .map(|iterator| iterator.contexts_released())
+    };
+    let set = |fonts: &Fonts, index: usize| {
+        let iterator = iterators[index].iterator();
+        assert_eq!(set_break_iterator(fonts.state(), Some(&iterator)), RMD_OK);
+    };
+    let fonts = Fonts::new();
+    assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
+    set(&fonts, 0);
+    let (status, display_list) = fonts.lay_out("กข", &[run(0..6, 0, 0)]);
+    assert_eq!(status, RMD_OK);
+    take_line_groups(display_list);
+    assert_eq!(released(), [0, 0, 0]);
+    set(&fonts, 1);
+    assert_eq!(released(), [1, 0, 0]);
+    assert_eq!(set_break_iterator(fonts.state(), None), RMD_OK);
+    assert_eq!(released(), [1, 1, 0]);
+    set(&fonts, 2);
+    let without_context = RmdBreakIterator {
+        context: ptr::null_mut(),
+        line_breaks: None,
+        release_context: Some(release_iterator),
+    };
+    assert_eq!(
+        set_break_iterator(fonts.state(), Some(&without_context)),
+        RMD_OK
+    );
+    assert_eq!(released(), [1, 1, 1]);
+    let (status, display_list) = fonts.lay_out("กข", &[run(0..6, 0, 0)]);
+    assert_eq!(status, RMD_OK);
+    take_line_groups(display_list);
+    set(&fonts, 0);
+    drop(fonts);
+    assert_eq!(released(), [2, 1, 1]);
+
+    assert_eq!(
+        set_break_iterator(None, Some(&iterators[1].iterator())),
+        RMD_INVALID_ARGUMENT
+    );
+    assert_eq!(released(), [2, 2, 1]);
+    assert_eq!(set_break_iterator(None, None), RMD_INVALID_ARGUMENT);
+}
+
 /// Returns the font of each glyph run of a display list's only line group, which holds one line.
 fn run_fonts(display_list: *mut RmdDisplayList) -> Vec<u32> {
     let line_groups = take_line_groups(display_list);
@@ -1711,6 +1880,19 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     assert_eq!(replacement.contexts_released(), 1);
     assert_eq!(provider.contexts_released(), 0);
 
+    let iterator = Arc::new(TestBreakIterator::default());
+    let replacement = Arc::new(TestBreakIterator::default());
+    assert_eq!(
+        set_break_iterator(fonts.state(), Some(&iterator.iterator())),
+        RMD_OK
+    );
+    let status = inject(Function::FontStateSetBreakIterator, || {
+        set_break_iterator(fonts.state(), Some(&replacement.iterator()))
+    });
+    assert_eq!(status, RMD_PANIC);
+    assert_eq!(replacement.contexts_released(), 1);
+    assert_eq!(iterator.contexts_released(), 0);
+
     let mut state = mem::replace(&mut fonts.state, ptr::null_mut());
     // SAFETY: The state came from `rmd_font_state_create`, and nothing else frees it.
     let status = inject(Function::FontStateFree, || unsafe {
@@ -1719,4 +1901,5 @@ fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_in
     assert_eq!((status, state), (RMD_PANIC, ptr::null_mut()));
     assert_eq!(source.contexts_released(), 2);
     assert_eq!(provider.contexts_released(), 1);
+    assert_eq!(iterator.contexts_released(), 1);
 }
