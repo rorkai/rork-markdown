@@ -170,6 +170,13 @@ const WORDS: [&str; 79] = [
     "\u{600}",
 ];
 
+/// Runs that open and close emphasis, strikethrough and code spans, with words in several scripts
+/// and the punctuation that decides whether a run can open or close.
+const STYLED: [&str; 31] = [
+    "*", "*", "*", "**", "**", "**", "***", "****", "~~", "~~", "~", "~~~", "_", "__", "`", "`",
+    "word", "a", "b", "7", "重点", "نص", "é", ".", "!", "\"", "。", "「", "\n", "\n", "\n\n",
+];
+
 /// Line ends, weighted toward LF, with a hard break and a missing end among them.
 const ENDINGS: [&str; 12] = [
     "\n", "\n", "\n", "\n", "\n", "\n", "\r\n", "\r\n", "\r", "  \n", "\\\n", "",
@@ -303,6 +310,9 @@ fn split(random: &mut Random, chunks: Chunks, mut bytes: &[u8], steps: &mut Vec<
 
 /// Returns a reply from one of the sources, mutated a few times.
 fn reply(random: &mut Random, corpus: &Corpus) -> Vec<u8> {
+    if random.one_in(6) {
+        return styled(random);
+    }
     let mut reply = match random.below(10) {
         4..=6 if !corpus.examples.is_empty() => examples(random, &corpus.examples),
         7 | 8 if !corpus.documents.is_empty() => window(random, &corpus.documents),
@@ -350,6 +360,18 @@ fn lines(random: &mut Random) -> Vec<u8> {
             }
         }
         reply.extend_from_slice(random.pick(&ENDINGS).as_bytes());
+    }
+    reply
+}
+
+/// Returns words among runs that may open and close styles, which comrak reads as well.
+fn styled(random: &mut Random) -> Vec<u8> {
+    let mut reply = Vec::new();
+    for _ in 0..random.between(2, 24) {
+        reply.extend_from_slice(random.pick(&STYLED).as_bytes());
+        if random.one_in(3) {
+            reply.push(b' ');
+        }
     }
     reply
 }

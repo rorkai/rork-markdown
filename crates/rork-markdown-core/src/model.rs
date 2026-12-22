@@ -611,6 +611,70 @@ impl Model {
         self.touch(changed);
     }
 
+    /// Returns the open record at `depth`.
+    pub fn open_record(&self, depth: usize) -> Option<&Record> {
+        let block = self.document.blocks.last()?;
+        block.records.get(*self.path.get(depth)?)
+    }
+
+    /// Closes the innermost open record, whose range ends at `end`.
+    pub fn close_at(&mut self, end: u32) {
+        let (Some(index), Some(block)) = (self.path.pop(), self.document.blocks.last_mut()) else {
+            return;
+        };
+        let length = block.records.len();
+        block.records[index].end = end;
+        self.touch(length);
+        self.raise(end);
+    }
+
+    /// Takes the open records from `depth` on away and leaves their content in the record above
+    /// them, with their opening delimiters in front of it as text.
+    ///
+    /// Those records are the styles that one run of delimiters opened, so each is the first child
+    /// of the one before it, and the run ends at `content`. `joined` says that the text of the run
+    /// continues the segment before it. The text after the run always continues the run's.
+    pub fn unwrap(&mut self, depth: usize, content: u32, joined: bool) {
+        let levels = self.path.len().saturating_sub(depth);
+        let (Some(&first), Some(&last), Some(block)) = (
+            self.path.get(depth),
+            self.path.last(),
+            self.document.blocks.last_mut(),
+        ) else {
+            return;
+        };
+        self.path.truncate(depth);
+        let records = &mut block.records;
+        let from = records[first].start;
+        let place = first - usize::from(joined);
+        let mut segment = if joined {
+            records[place]
+        } else {
+            Record {
+                depth: self::depth(depth),
+                ..record(RecordKind::Text, from, content)
+            }
+        };
+        segment.end = content;
+        let mut rest = last + 1;
+        if let Some(next) = records.get(rest)
+            && next.kind == RecordKind::Text
+            && next.start == content
+        {
+            segment.end = next.end;
+            rest += 1;
+        }
+        for inner in &mut records[rest..] {
+            inner.depth -= self::depth(levels);
+        }
+        let removed = count(rest - place - 1);
+        records.splice(place..rest, [segment]);
+        for &open in &self.path {
+            records[open].size -= removed;
+        }
+        self.touch(place);
+    }
+
     /// Returns the index of the last record of the last block when it is a text segment right
     /// below the innermost open record that ends at `end`.
     pub fn last_segment(&self, end: u32) -> Option<usize> {
