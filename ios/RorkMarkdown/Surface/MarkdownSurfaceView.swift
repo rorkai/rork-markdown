@@ -468,6 +468,10 @@ package final class MarkdownSurfaceView: UIView {
     /// ids of their blocks.
     private var customHosts: [UInt64: CustomBlockHost] = [:]
 
+    /// The views of the images near the visible area that a renderer of the app draws, by the
+    /// ``PlacedImage/id`` of the images.
+    private var imageHosts: [UInt32: ImageHost] = [:]
+
     /// The environment that the SwiftUI views of renderers read.
     ///
     /// If it is `nil`, the views read only what their hosting controllers get from traits.
@@ -484,6 +488,9 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// Until it is measured, the reply shows the built-in block, or the view keeps its height.
     private var hasWaitingBlocks = false
+
+    /// Whether the view of an image near the visible area waits to be made.
+    private var hasWaitingImages = false
 
     /// How long in seconds measuring live views may take in one layout pass once one of them is
     /// measured.
@@ -979,10 +986,10 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Returns the part of an area around the visible area that holds no off-screen block
-    /// without a view or a placeholder.
+    /// without a view or a placeholder and no off-screen image without a view.
     ///
-    /// If a scroll shows such a block while the view waits for strips, the wait ends, so that
-    /// the next layout pass makes the block's placeholder or view as it does without a wait.
+    /// If a scroll shows such a block or image while the view waits for strips, the wait ends, so
+    /// that the next layout pass makes the placeholder or the view as it does without a wait.
     private func excludingBlocksWithoutViews(
         from area: CGRect,
         visible: CGRect,
@@ -990,12 +997,15 @@ package final class MarkdownSurfaceView: UIView {
     ) -> CGRect {
         var top = area.minY
         var bottom = area.maxY
-        for block in reply.customBlocks(in: area)
-        where block.isShown && customHosts[block.id] == nil && placeholders[block.id] == nil {
-            if block.frame.maxY <= visible.minY {
-                top = max(top, block.frame.maxY)
-            } else if block.frame.minY >= visible.maxY {
-                bottom = min(bottom, block.frame.minY)
+        let blocks = reply.customBlocks(in: area).filter {
+            $0.isShown && customHosts[$0.id] == nil && placeholders[$0.id] == nil
+        }
+        let images = reply.images(in: area).filter { imageHosts[$0.id] == nil }
+        for frame in blocks.map(\.frame) + images.map(\.frame) {
+            if frame.maxY <= visible.minY {
+                top = max(top, frame.maxY)
+            } else if frame.minY >= visible.maxY {
+                bottom = min(bottom, frame.minY)
             }
         }
         return CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
@@ -1675,6 +1685,7 @@ package final class MarkdownSurfaceView: UIView {
                 return
             }
         }
+        updateImages(in: area, visible: visible, of: reply, scale: scale)
         placeCards(in: area, of: reply, scale: scale)
         updateCardScrolls()
         let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
@@ -2874,6 +2885,98 @@ package final class MarkdownSurfaceView: UIView {
         return measured
     }
 
+    /// Shows the views of the images near the visible area over their boxes and drops the others.
+    ///
+    /// The pass makes the views of all images on screen that lack one, so that an image whose
+    /// content is at hand, such as in a cache of the app, never shows an empty box first. The views
+    /// of the other images wait for the ``spareTimeQueue``.
+    private func updateImages(
+        in area: CGRect,
+        visible: CGRect,
+        of reply: ReplyLayout,
+        scale: CGFloat
+    ) {
+        let images = reply.images(in: area)
+        guard !images.isEmpty || !imageHosts.isEmpty else {
+            return
+        }
+        for id in Set(imageHosts.keys).subtracting(images.map(\.id)) {
+            removeImageHost(of: id)
+        }
+        for image in images {
+            guard let host = imageHosts[image.id] ?? makeImageHost(for: image, in: visible) else {
+                hasWaitingImages = true
+                spareTimeQueue.add(self)
+                continue
+            }
+            host.show(image)
+            let frame = Self.frame(of: image, in: reply, scale: scale)
+            UIView.performWithoutAnimation {
+                host.view.isHidden = false
+                if host.view.frame != frame {
+                    host.view.frame = frame
+                }
+                host.view.layoutIfNeeded()
+            }
+        }
+    }
+
+    /// Returns the frame of an image's view, whose size stays the same wherever the image moves.
+    private static func frame(
+        of image: PlacedImage,
+        in reply: ReplyLayout,
+        scale: CGFloat
+    ) -> CGRect {
+        CGRect(
+            x: round(image.frame.minX, scale: scale),
+            y: pixelAligned(image.frame.minY, in: reply, scale: scale),
+            width: round(image.frame.width, scale: scale),
+            height: round(image.frame.height, scale: scale)
+        )
+    }
+
+    /// Makes the view of an image that the reader sees, or returns `nil` for any other image.
+    private func makeImageHost(for image: PlacedImage, in visible: CGRect) -> ImageHost? {
+        Self.isOnScreen(image.frame, in: visible) ? makeImageHost(for: image) : nil
+    }
+
+    private func makeImageHost(for image: PlacedImage) -> ImageHost {
+        let host = ImageHost(image, environment: rendererEnvironment)
+        host.view.isHidden = true
+        cardContainer.addSubview(host.view)
+        imageHosts[image.id] = host
+        cachedElements = nil
+        return host
+    }
+
+    private func removeImageHost(of id: UInt32) {
+        imageHosts.removeValue(forKey: id)?.view.removeFromSuperview()
+        cachedElements = nil
+    }
+
+    /// Makes the view of the nearest image that waits for one and lays it out hidden.
+    ///
+    /// - Returns: `false` if no image waits.
+    private func makeNextImageHost() -> Bool {
+        guard let reply, window != nil else {
+            return false
+        }
+        let visible = visibleRect()
+        let area = nearArea(of: visible, in: reply)
+        guard !area.isNull, !area.isEmpty,
+            let image = reply.images(in: area).filter({ imageHosts[$0.id] == nil }).min(by: {
+                Self.distance(of: $0.frame, from: visible)
+                    < Self.distance(of: $1.frame, from: visible)
+            })
+        else {
+            return false
+        }
+        let scale = max(1, traitCollection.displayScale)
+        makeImageHost(for: image).layout(at: Self.frame(of: image, in: reply, scale: scale).size)
+        setNeedsLayout()
+        return true
+    }
+
     /// Shows the card box of a built-in code block in place of a view that is not made yet.
     private func showPlaceholder(_ card: BlockBackground, of id: UInt64, in frame: CGRect) {
         let box: BackgroundLayer
@@ -3010,6 +3113,9 @@ package final class MarkdownSurfaceView: UIView {
         for host in customHosts.values {
             host.setEnvironment(rendererEnvironment)
         }
+        for host in imageHosts.values {
+            host.setEnvironment(rendererEnvironment)
+        }
     }
 
     /// Returns whether a selection can start at a point.
@@ -3020,8 +3126,9 @@ package final class MarkdownSurfaceView: UIView {
         _ interaction: UITextInteraction,
         at point: CGPoint
     ) -> Bool {
-        !customHosts.values.contains { host in
-            !host.view.isHidden && host.view.convert(host.view.bounds, to: self).contains(point)
+        let views = customHosts.values.map(\.view) + imageHosts.values.map(\.view)
+        return !views.contains { view in
+            !view.isHidden && view.convert(view.bounds, to: self).contains(point)
         }
     }
 
@@ -3692,6 +3799,9 @@ package final class MarkdownSurfaceView: UIView {
         for id in customHosts.keys {
             removeHost(of: id)
         }
+        for id in imageHosts.keys {
+            removeImageHost(of: id)
+        }
     }
 
     private func recycle(_ tile: TileLayer) {
@@ -3740,7 +3850,9 @@ package final class MarkdownSurfaceView: UIView {
     /// The units as VoiceOver elements, each followed by the elements of its links.
     ///
     /// A unit with formulas has an element for each formula and for each run of text between two of
-    /// them.
+    /// them. An image that a renderer draws is part of the text around it, as its alternative text,
+    /// and has an element of its own after the links of the unit, so that VoiceOver reaches a button
+    /// in the renderer's view.
     package override var accessibilityElements: [Any]? {
         get {
             if let cachedElements {
@@ -3785,7 +3897,7 @@ package final class MarkdownSurfaceView: UIView {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
             lastCard = unit.card
-            guard unit.layout.formulas.isEmpty else {
+            guard unit.layout.formulas.isEmpty, unit.layout.images.isEmpty else {
                 let spoken = self.spokenUnits[unit.serial] ?? SpokenUnit(unit)
                 spokenUnits[unit.serial] = spoken
                 if let text = spoken.ownWords {
@@ -3803,6 +3915,9 @@ package final class MarkdownSurfaceView: UIView {
                     frame: accessibilityFrame(of: unit)
                 ) { [weak self] destination in
                     self?.onOpenLink?(destination)
+                }
+                elements += unit.layout.images.compactMap { image in
+                    imageElement(for: PlacedImage(image, unitTop: unit.top))
                 }
                 continue
             }
@@ -3883,6 +3998,25 @@ package final class MarkdownSurfaceView: UIView {
         element.accessibilityLabel = reply.code(ofBlock: block.id)
         element.accessibilityTraits = .staticText
         element.accessibilityFrameInContainerSpace = block.frame
+        return element
+    }
+
+    /// Returns what VoiceOver finds in the box of an image, or `nil` for an image that has neither a
+    /// view nor alternative text.
+    ///
+    /// It is the renderer's view near the visible area, and an element that reads the alternative
+    /// text elsewhere, so that VoiceOver can move to the image before the view exists.
+    private func imageElement(for placed: PlacedImage) -> Any? {
+        if let host = imageHosts[placed.id] {
+            return host.view
+        }
+        guard !placed.image.alternativeText.isEmpty else {
+            return nil
+        }
+        let element = UIAccessibilityElement(accessibilityContainer: self)
+        element.accessibilityLabel = placed.image.alternativeText
+        element.accessibilityTraits = .image
+        element.accessibilityFrameInContainerSpace = placed.frame
         return element
     }
 
@@ -4454,7 +4588,7 @@ package final class TouchDownRecognizer: UIGestureRecognizer {
 
 extension MarkdownSurfaceView: SpareTimeWork {
     var isWaiting: Bool {
-        hasWaitingBlocks && window != nil && reply != nil
+        (hasWaitingBlocks || hasWaitingImages) && window != nil && reply != nil
     }
 
     /// Whether the nearest waiting block is on screen and no view on screen has taken a step in
@@ -4467,7 +4601,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
     }
 
     /// Takes the next step for the view of the first waiting closed block in the order of
-    /// ``order(of:visible:)``.
+    /// ``order(of:visible:)``, or makes the view of the nearest waiting image when no block waits.
     ///
     /// A view takes one step in each turn. The queue makes the view, then measures it. If the
     /// reply does not show the view yet, the queue next lays it out hidden at that height. The
@@ -4484,6 +4618,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
         }
         guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {
             hasWaitingBlocks = false
+            hasWaitingImages = makeNextImageHost()
             return
         }
         if isOnScreen, !showsView(of: block) {

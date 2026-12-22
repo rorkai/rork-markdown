@@ -1,4 +1,5 @@
 import CRorkMarkdown
+import SwiftUI
 package import UIKit
 
 /// A laid-out unit of a reply and where it sits.
@@ -120,6 +121,27 @@ package struct PlacedBackground {
     package let background: BlockBackground
 }
 
+/// An image that a renderer of the app draws and where its box sits.
+package struct PlacedImage {
+    /// The offset of the image's `!` in the reply's source, which no other image of the reply has.
+    package let id: UInt32
+
+    package let image: MarkdownImage
+
+    /// The renderer that gave the box its size.
+    package let renderer: ImageRenderer
+
+    /// The box in points from the top-left corner of the reply.
+    package let frame: CGRect
+
+    init(_ laidOut: LaidOutImage, unitTop: CGFloat) {
+        id = laidOut.identity
+        image = laidOut.image
+        renderer = laidOut.renderer
+        frame = laidOut.frame.offsetBy(dx: 0, dy: unitTop)
+    }
+}
+
 /// A code block or a table at the root of a reply and the card it sits on.
 package struct PlacedCard {
     /// The id of the block.
@@ -238,6 +260,8 @@ package final class ReplyLayout {
         private let bodyLineHeight: CGFloat
         private let paragraphSpacing: CGFloat
         private let rowPadding: CGFloat
+        private let letterHeight: CGFloat
+        private let dynamicTypeSize: DynamicTypeSize
 
         init(_ style: LayoutStyle) {
             codeLineDistance = BlockText.lineDistance(of: style.code)
@@ -245,16 +269,28 @@ package final class ReplyLayout {
             bodyLineHeight = style.body.font.lineHeight
             paragraphSpacing = style.paragraphSpacing
             rowPadding = style.table.cellPadding.top + style.table.cellPadding.bottom
+            let reach = BlockText.reach(of: style.body.font)
+            letterHeight = reach.ascent + reach.descent
+            dynamicTypeSize = style.dynamicTypeSize
         }
 
         /// Estimates the height of some units of a block in the style.
+        ///
+        /// An image that shares its line with no text counts with the height of its box.
         ///
         /// - Parameters:
         ///   - plan: The units of the block.
         ///   - units: The indices of the units in `plan` to estimate.
         ///   - width: The width of the reply in points.
+        ///   - imageRenderer: The renderer that gives the boxes of images their sizes, or `nil` when
+        ///     images show their alternative text.
         /// - Returns: The height in points, rounded up, or 0 for no units.
-        func height(of plan: LayoutUnits, units: Range<Int>, width: CGFloat) -> CGFloat {
+        func height(
+            of plan: LayoutUnits,
+            units: Range<Int>,
+            width: CGFloat,
+            imageRenderer: ImageRenderer?
+        ) -> CGFloat {
             guard !units.isEmpty else {
                 return 0
             }
@@ -269,7 +305,38 @@ package final class ReplyLayout {
                 pointSize: bodyPointSize
             )
             let spacing = plan.rootKind == .table ? rowPadding : paragraphSpacing
-            return (lines * bodyLineHeight + CGFloat(paragraphs) * spacing).rounded(.up)
+            let images = imageRenderer.map {
+                imageHeight(of: plan.unitsWithImages(in: units), width: width, renderer: $0)
+            }
+            return (lines * bodyLineHeight + CGFloat(paragraphs) * spacing + (images ?? 0))
+                .rounded(.up)
+        }
+
+        /// Returns how much higher than a line of text the images are that share their lines with no
+        /// text.
+        private func imageHeight(
+            of units: [LayoutUnit],
+            width: CGFloat,
+            renderer: ImageRenderer
+        ) -> CGFloat {
+            let context = MarkdownImageContext(
+                maximumWidth: max(1, width),
+                lineHeight: letterHeight,
+                dynamicTypeSize: dynamicTypeSize
+            )
+            var height: CGFloat = 0
+            for unit in units {
+                let records = unit.block.records
+                for index in records.indices
+                where records[index].kind == .paragraph || records[index].kind == .heading {
+                    let images = ParagraphImages(under: index, in: records, source: unit.source)
+                    for image in images.withoutText {
+                        let box = renderer.size(of: image, in: context)
+                        height += max(0, (box?.height ?? 0) - bodyLineHeight)
+                    }
+                }
+            }
+            return height
         }
 
         /// Estimates how many lines a text fills when it wraps at a width.
@@ -300,7 +367,7 @@ package final class ReplyLayout {
     ///
     /// The estimated places of units without a layout follow these sums. The sums hold for one
     /// width and one estimator. After a change to the block's units, the entry discards the sums
-    /// from the first changed unit, and ``sum(_:width:estimator:)`` adds them again.
+    /// from the first changed unit, and ``sum(_:width:estimator:imageRenderer:)`` adds them again.
     private struct EstimatedUnitHeights {
         private var width: CGFloat?
         private var estimator: HeightEstimator?
@@ -308,8 +375,8 @@ package final class ReplyLayout {
 
         /// The sum of the estimated heights of the units before a unit.
         ///
-        /// Read it only after ``sum(_:width:estimator:)`` for the block's current units. The
-        /// number of units stands for the sum of all of them.
+        /// Read it only after ``sum(_:width:estimator:imageRenderer:)`` for the block's current
+        /// units. The number of units stands for the sum of all of them.
         subscript(unit: Int) -> CGFloat {
             sums[unit]
         }
@@ -324,7 +391,14 @@ package final class ReplyLayout {
         ///   - plan: The block's current units.
         ///   - width: The width of the reply in points.
         ///   - estimator: The estimator of the block's style.
-        mutating func sum(_ plan: LayoutUnits, width: CGFloat, estimator: HeightEstimator) {
+        ///   - imageRenderer: The renderer of the reply's images. After it changes, the entry
+        ///     discards the sums.
+        mutating func sum(
+            _ plan: LayoutUnits,
+            width: CGFloat,
+            estimator: HeightEstimator,
+            imageRenderer: ImageRenderer?
+        ) {
             if self.width != width || self.estimator != estimator {
                 self.width = width
                 self.estimator = estimator
@@ -334,7 +408,12 @@ package final class ReplyLayout {
                 return
             }
             for unit in (sums.count - 1)..<plan.count {
-                let height = estimator.height(of: plan, units: unit..<(unit + 1), width: width)
+                let height = estimator.height(
+                    of: plan,
+                    units: unit..<(unit + 1),
+                    width: width,
+                    imageRenderer: imageRenderer
+                )
                 sums.append(sums[unit] + height)
             }
         }
@@ -578,6 +657,43 @@ package final class ReplyLayout {
             report(anchorLocation)
             startJob()
         }
+    }
+
+    /// The renderer of the app that draws images, or `nil` to show the alternative text of every
+    /// image.
+    package private(set) var imageRenderer: ImageRenderer?
+
+    /// Draws the images with another renderer.
+    ///
+    /// The blocks with images lay out again in a layout job from their first unit with one. Until
+    /// then they keep the boxes that they show. The parts of blocks that are not laid out get new
+    /// estimated heights at once, and the reply reports how far they moved the text at the anchor.
+    /// A renderer of the same type that is equal to the current one changes nothing.
+    package func setImageRenderer(_ renderer: ImageRenderer?) {
+        guard !ImageRenderer.isSame(renderer, imageRenderer) else {
+            return
+        }
+        let anchorLocation = locateAnchor()
+        imageRenderer = renderer
+        var firstChange = entries.count
+        for index in 0..<blockCount where !entries[index].isCustom {
+            guard let unit = entries[index].plan.firstUnitWithImages else {
+                continue
+            }
+            entries[index].discardEstimatedHeights(from: unit)
+            let laidOutEnd = entries[index].firstUnitIndex + entries[index].units.count
+            if entries[index].estimate > 0 {
+                entries[index].estimate = estimateHeight(
+                    of: entries[index],
+                    units: laidOutEnd..<entries[index].plan.count
+                )
+                firstChange = min(firstChange, index)
+            }
+            invalidateLayout(at: index, fromUnit: unit)
+        }
+        restack(from: firstChange)
+        report(anchorLocation)
+        startJob()
     }
 
     /// Whether the text of the latest changes is final, so that the last line of each code block
@@ -968,8 +1084,22 @@ package final class ReplyLayout {
 
         /// Sums the estimated heights of the units that have no sum yet. ``unitTop(_:)`` reads
         /// these sums.
-        mutating func sumEstimatedHeights(width: CGFloat, estimator: HeightEstimator) {
-            estimatedHeights.sum(plan, width: width, estimator: estimator)
+        mutating func sumEstimatedHeights(
+            width: CGFloat,
+            estimator: HeightEstimator,
+            imageRenderer: ImageRenderer?
+        ) {
+            estimatedHeights.sum(
+                plan,
+                width: width,
+                estimator: estimator,
+                imageRenderer: imageRenderer
+            )
+        }
+
+        /// Discards the estimated heights from a unit on, after the renderer of images changed.
+        mutating func discardEstimatedHeights(from unit: Int) {
+            estimatedHeights.discard(from: unit)
         }
 
         /// Returns the distance in points from the top of the block to the top of one of its
@@ -982,8 +1112,8 @@ package final class ReplyLayout {
         ///
         /// The shares follow the block's height rather than the sum of the units' estimates,
         /// because a block that arrived from a parse off the main actor has an estimate scaled to
-        /// the height that the reply kept meanwhile. Call ``sumEstimatedHeights(width:estimator:)``
-        /// first.
+        /// the height that the reply kept meanwhile. Call
+        /// ``sumEstimatedHeights(width:estimator:imageRenderer:)`` first.
         func unitTop(_ unit: Int) -> CGFloat {
             let count = plan.count
             guard laidOutRevision == revision, let first = units.first, let last = units.last
@@ -1080,6 +1210,10 @@ package final class ReplyLayout {
         /// The formulas that keep their source, as ``ReplyLayout/formulasShownAsSource`` holds
         /// them.
         let sourceFormulas: Set<UInt32>
+
+        /// The renderer that gives the boxes of images their sizes, or `nil` to show the
+        /// alternative text of every image.
+        let imageRenderer: ImageRenderer?
 
         /// What the rows of a table need besides their own units, or `nil` for another block.
         let table: TableWork?
@@ -1243,8 +1377,8 @@ package final class ReplyLayout {
     /// Whether the core lays out the reply's paragraphs, headings, quotes, list items, table cells
     /// and thematic breaks instead of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds an image, a code block or HTML, or a list or a
-    /// quote with a table in it. Each cell of any other table has its own engine. A formula keeps a
+    /// A unit stays with TextKit 2 when it holds a code block or HTML, or a list or a quote with a
+    /// table in it. Each cell of any other table has its own engine. A formula or an image keeps a
     /// cell with TextKit 2, and a `<br>` in it does not count as HTML.
     ///
     /// A unit also stays when the core refuses its text, as
@@ -1697,6 +1831,17 @@ package final class ReplyLayout {
         return units(in: searched).filter { unit in
             let extent = unit.verticalExtent
             return extent.upperBound > rect.minY && extent.lowerBound < rect.maxY
+        }
+    }
+
+    /// Returns the images whose boxes overlap an area of the reply, from top to bottom.
+    ///
+    /// An image that shows its alternative text has no box.
+    package func images(in rect: CGRect) -> [PlacedImage] {
+        units(in: rect).flatMap { unit in
+            unit.layout.images.lazy.map { PlacedImage($0, unitTop: unit.top) }.filter {
+                $0.frame.maxY > rect.minY && $0.frame.minY < rect.maxY
+            }
         }
     }
 
@@ -3443,7 +3588,11 @@ package final class ReplyLayout {
     /// units and the estimates.
     private func unitTop(_ unit: Int, ofEntryAt index: Int) -> CGFloat {
         let estimator = styleReference(of: entries[index]).estimator
-        entries[index].sumEstimatedHeights(width: width, estimator: estimator)
+        entries[index].sumEstimatedHeights(
+            width: width,
+            estimator: estimator,
+            imageRenderer: imageRenderer
+        )
         return entries[index].unitTop(unit)
     }
 
@@ -3468,7 +3617,12 @@ package final class ReplyLayout {
     }
 
     private func estimateHeight(of entry: Entry, units: Range<Int>) -> CGFloat {
-        styleReference(of: entry).estimator.height(of: entry.plan, units: units, width: width)
+        styleReference(of: entry).estimator.height(
+            of: entry.plan,
+            units: units,
+            width: width,
+            imageRenderer: imageRenderer
+        )
     }
 
     /// Returns what laying out the units of a block from one of them needs.
@@ -3513,6 +3667,7 @@ package final class ReplyLayout {
             preparesGlyphRuns: preparesDrawing && MarkdownSurfaceView.drawsTextWithMetalByDefault,
             laysOutWithCore: laysOutTextWithCore,
             sourceFormulas: formulasShownAsSource,
+            imageRenderer: imageRenderer,
             table: isTable
                 ? tableWork(of: entry, sharesUnits: sharesUnits, style: reference ?? styleReference)
                 : nil
@@ -4112,7 +4267,8 @@ package final class ReplyLayout {
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
     }
 
-    /// The kinds of the records that a unit which the core lays out can always hold.
+    /// The kinds of the records that a unit which the core lays out can always hold, apart from an
+    /// image, which a table cell cannot.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
         .strikethrough, .codeSpan, .link, .thematicBreak, .math, .row, .cell,
@@ -4127,6 +4283,7 @@ package final class ReplyLayout {
         style: LayoutStyle,
         children: UnitChildren? = nil,
         sourceFormulas: Set<UInt32> = [],
+        imageRenderer: ImageRenderer? = nil,
         wrapsLines: Bool = true
     ) -> CoreBlockLayout? {
         let isCell = block.records.first?.kind == .row
@@ -4134,6 +4291,7 @@ package final class ReplyLayout {
             switch record.kind {
             case .inlineHTML: isCell && BlockText.isLineBreak(record, in: source)
             case .inlineMath: !isCell || record.isWaitingFormula
+            case .image: !isCell
             default: coreRecordKinds.contains(record.kind)
             }
         }
@@ -4146,7 +4304,8 @@ package final class ReplyLayout {
                 fonts: fonts,
                 children: children,
                 sourceFormulas: sourceFormulas,
-                wrapsLines: wrapsLines
+                wrapsLines: wrapsLines,
+                imageRenderer: imageRenderer
             ),
             !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
             !layout.drawsMissingGlyph
@@ -4180,7 +4339,8 @@ package final class ReplyLayout {
                 width: width,
                 style: style,
                 children: unit.children,
-                sourceFormulas: work.sourceFormulas
+                sourceFormulas: work.sourceFormulas,
+                imageRenderer: work.imageRenderer
             )
         {
             if work.preparesDrawing {

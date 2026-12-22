@@ -97,10 +97,10 @@ package final class CoreBlockLayout: UnitLayout {
     /// there finds the text of the line whose ink lies there.
     package private(set) var links: [LinkArea] = []
 
-    /// The boxes that take the places of pictures, in the order of the text.
+    /// The images that have boxes of their own, in the order of the text.
     ///
-    /// The layout draws nothing in them.
-    package private(set) var attachments: [AttachmentArea] = []
+    /// The layout draws nothing in the boxes.
+    package private(set) var images: [LaidOutImage] = []
 
     /// About how many bytes of memory the layout keeps.
     ///
@@ -347,9 +347,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///     the offsets of their opening delimiters in the reply's source.
     ///   - wrapsLines: Whether lines wrap at `width`. The lines of a code block at the root never
     ///     do.
-    ///   - attachmentSizes: The size in points of the box that takes the place of each picture, by
-    ///     the offset of the picture's `!` in the reply's source. Any other picture shows its
-    ///     alternative text.
+    ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
+    ///     the alternative text of every image.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
     package init?(
         block: PatchBlock,
@@ -362,7 +361,7 @@ package final class CoreBlockLayout: UnitLayout {
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
         wrapsLines: Bool = true,
-        attachmentSizes: [UInt32: CGSize] = [:]
+        imageRenderer: ImageRenderer? = nil
     ) throws(CoreFontState.Failure) {
         self.width = width
         self.style = style
@@ -384,7 +383,7 @@ package final class CoreBlockLayout: UnitLayout {
             firstCodeLine: firstCodeLine,
             fonts: fonts,
             gutterFonts: fonts,
-            attachmentSizes: attachmentSizes
+            imageRenderer: imageRenderer
         )
         let string = blockText.string
         text = string.string
@@ -802,7 +801,8 @@ package final class CoreBlockLayout: UnitLayout {
                 offset: offset,
                 identity: span.identity,
                 width: span.size.width,
-                height: span.size.height
+                height: span.size.height - span.depth,
+                depth: span.depth
             )
         }
     }
@@ -1188,7 +1188,7 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         if !blockText.attachments.isEmpty {
-            attachments = placeAttachments()
+            images = placeImages(blockText.attachments)
         }
         strikesThroughFontWithoutXHeight = lineDecorations.contains {
             $0?.strikesThroughFontWithoutXHeight == true
@@ -1408,25 +1408,38 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Returns the boxes of the attachments in the order of the text, at the places that the core
-    /// gave their pieces.
-    private func placeAttachments() -> [AttachmentArea] {
-        var areas: [AttachmentArea] = []
+    /// Returns the images in the order of the text, at the places that the core gave the pieces of
+    /// their boxes.
+    private func placeImages(_ spans: [AttachmentSpan]) -> [LaidOutImage] {
+        var remaining = spans[...]
+        var images: [LaidOutImage] = []
         for index in lines.indices {
+            let start = paragraphs[placements[index].paragraph].start
             let placed = pieces(onLine: index).map(\.piece).filter(\.isAttachment)
             for piece in placed.sorted(by: { $0.textRange.lowerBound < $1.textRange.lowerBound }) {
+                let offset = start + piece.textRange.lowerBound
+                remaining = remaining.drop { $0.location < offset }
+                guard let span = remaining.first, span.location == offset else {
+                    continue
+                }
                 let frame = CGRect(
                     x: CGFloat(piece.left),
                     y: lines[index].baseline - CGFloat(piece.height),
                     width: CGFloat(piece.right - piece.left),
                     height: CGFloat(piece.height + piece.depth)
                 )
-                areas.append(
-                    AttachmentArea(identity: UInt32(clamping: piece.objectID), frame: frame)
+                images.append(
+                    LaidOutImage(
+                        offset: offset,
+                        identity: span.identity,
+                        image: span.image,
+                        renderer: span.renderer,
+                        frame: frame
+                    )
                 )
             }
         }
-        return areas
+        return images
     }
 
     /// Returns about how many bytes of memory the layout keeps.
@@ -1442,7 +1455,7 @@ package final class CoreBlockLayout: UnitLayout {
         bytes += 64 * taskBoxes.count
         bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
         bytes += formulaRules.values.reduce(0) { $0 + 80 * $1.count }
-        bytes += MemoryLayout<AttachmentArea>.stride * attachments.count
+        bytes += images.reduce(0) { $0 + $1.retainedBytes }
         bytes += paintedExtents.count * MemoryLayout<ClosedRange<CGFloat>?>.stride
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
     }
@@ -1833,7 +1846,8 @@ package final class CoreBlockLayout: UnitLayout {
             guard let destination = value as? String else {
                 return
             }
-            var linkRange = range.location..<NSMaxRange(range)
+            let textRange = range.location..<NSMaxRange(range)
+            var linkRange = textRange
             if let glyph = splitGlyphs[linkRange.upperBound],
                 linkRange.contains(glyph.range.lowerBound)
             {
@@ -1855,8 +1869,8 @@ package final class CoreBlockLayout: UnitLayout {
             links.append(
                 LinkArea(
                     destination: destination,
-                    text: string.attributedSubstring(from: range).string,
-                    range: range.location..<NSMaxRange(range),
+                    text: images.describedText(in: textRange, of: characters),
+                    range: textRange,
                     frames: indices.filter { !heldHeights[$0].isEmpty }.flatMap {
                         frames(of: linkRange, onLine: $0, characters: characters)
                     }

@@ -1,6 +1,7 @@
 import UIKit
 
-/// What VoiceOver reads for a unit with formulas, with each formula in words.
+/// What VoiceOver reads for a unit with formulas or images, with each formula in words and each
+/// image as its alternative text.
 ///
 /// The view keeps it while the layout of the unit stays the same, so that text that streams in
 /// below does not find the frames of the unit's elements again. It does not hold the layout, so a
@@ -31,15 +32,17 @@ final class SpokenUnit {
     private let card: UInt64?
 
     private let formulas: [LaidOutFormula]
+    private let images: [LaidOutImage]
     private let isHeading: Bool
     private let characters: NSString
     private var language: FormulaAccessibility.Language?
     private var elements: [SpokenUnitElement]?
 
-    /// Creates what VoiceOver reads for a unit whose layout holds a formula.
+    /// Creates what VoiceOver reads for a unit whose layout holds a formula or an image.
     init(_ unit: PlacedUnit) {
         card = unit.card
         formulas = unit.layout.formulas
+        images = unit.layout.images
         isHeading = unit.isHeading
         characters = unit.layout.text as NSString
         let text = unit.layout.textBesideFormulas
@@ -107,8 +110,8 @@ final class SpokenUnit {
         return elements + links
     }
 
-    /// Returns the text of a range with each formula in words, with a space where the words of a
-    /// formula would run into a word beside them.
+    /// Returns the text of a range with each formula in words and each image as its alternative
+    /// text, with a space where the words of a formula would run into a word beside them.
     func text(in range: Range<Int>) -> String {
         var text = ""
         func append(_ part: String) {
@@ -121,12 +124,16 @@ final class SpokenUnit {
         }
         var end = range.lowerBound
         for formula in formulas.touching(range) {
-            append(characters.substring(with: NSRange(end..<max(end, formula.range.lowerBound))))
+            append(describedText(in: end..<max(end, formula.range.lowerBound)))
             append(label(of: formula))
             end = formula.range.upperBound
         }
-        append(characters.substring(with: NSRange(end..<max(end, range.upperBound))))
+        append(describedText(in: end..<max(end, range.upperBound)))
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func describedText(in range: Range<Int>) -> String {
+        images.describedText(in: range, of: characters)
     }
 
     /// Returns the language of the words of a formula, or `nil` for a range that is not one formula,
@@ -144,7 +151,8 @@ final class SpokenUnit {
     /// Returns the ranges of the formulas and of the runs of text between them, in order.
     ///
     /// A run of only spaces, bullets and the punctuation of a sentence, such as the period after a
-    /// formula, has no range, because it would be a stop where VoiceOver says nothing of use.
+    /// formula, has no range, because it would be a stop where VoiceOver says nothing of use. A run
+    /// of images has none either, because each image has an element of its own.
     private func parts() -> [Range<Int>] {
         var parts: [Range<Int>] = []
         var end = 0
@@ -173,7 +181,9 @@ final class SpokenUnit {
     }
 
     private static let silentCharacters = CharacterSet.whitespacesAndNewlines
-        .union(CharacterSet(charactersIn: "•◦▪\u{FE0E}.,;:!?…()[]\"'“”‘’«»。、，；：！？（）「」\u{200B}"))
+        .union(
+            CharacterSet(charactersIn: "•◦▪\u{FE0E}.,;:!?…()[]\"'“”‘’«»。、，；：！？（）「」\u{200B}\u{FFFC}")
+        )
 
     private func label(of formula: LaidOutFormula) -> String {
         let content = formula.content(in: characters)
@@ -187,7 +197,7 @@ final class SpokenUnit {
     }
 }
 
-/// A VoiceOver element for a part of a unit with formulas.
+/// A VoiceOver element for a part of a unit with formulas or images.
 ///
 /// Its words come from the core when VoiceOver first asks for them, because a reply can hold many
 /// formulas.
