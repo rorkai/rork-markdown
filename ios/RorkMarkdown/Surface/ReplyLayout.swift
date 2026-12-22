@@ -14,6 +14,9 @@ package struct PlacedUnit {
     package let layout: any UnitLayout
 
     /// Runs of the layout's lines, each at most ``ReplyLayout/maximumTileHeight`` tall.
+    ///
+    /// A table row has a single run whatever its height, because the lines of its cells lie side by
+    /// side.
     package let lineRuns: [Range<Int>]
 
     /// The distance in points from the top of the reply to the top of the unit.
@@ -215,12 +218,14 @@ package final class ReplyLayout {
         private let bodyPointSize: CGFloat
         private let bodyLineHeight: CGFloat
         private let paragraphSpacing: CGFloat
+        private let rowPadding: CGFloat
 
         init(_ style: LayoutStyle) {
             codeLineDistance = BlockText.lineDistance(of: style.code)
             bodyPointSize = style.body.font.pointSize
             bodyLineHeight = style.body.font.lineHeight
             paragraphSpacing = style.paragraphSpacing
+            rowPadding = style.tableCellPadding.top + style.tableCellPadding.bottom
         }
 
         /// Estimates the height of some units of a block in the style.
@@ -244,7 +249,8 @@ package final class ReplyLayout {
                 width: width,
                 pointSize: bodyPointSize
             )
-            return (lines * bodyLineHeight + CGFloat(paragraphs) * paragraphSpacing).rounded(.up)
+            let spacing = plan.rootKind == .table ? rowPadding : paragraphSpacing
+            return (lines * bodyLineHeight + CGFloat(paragraphs) * spacing).rounded(.up)
         }
 
         /// Estimates how many lines a text fills when it wraps at a width.
@@ -716,6 +722,13 @@ package final class ReplyLayout {
         private var estimatedHeights = EstimatedUnitHeights()
         var units: [Unit] = []
 
+        /// The columns that ``units`` lie in and the measures behind them, for a table whose rows
+        /// were laid out in ``tableStyle``.
+        private(set) var table: MeasuredTable?
+
+        /// The style that ``table`` was measured in.
+        private(set) var tableStyle: StyleReference?
+
         /// The width in points of the widest of ``units``.
         ///
         /// A code block reads the width on every frame, so ``measureContentWidth()`` stores it
@@ -893,12 +906,33 @@ package final class ReplyLayout {
         ) -> Int {
             let unit = plan.update(to: block, source: source, fromRecord: record)
             estimatedHeights.discard(from: unit)
+            table?.discardRows(from: unit)
             return unit
         }
 
         mutating func replacePlan(with plan: LayoutUnits) {
             self.plan = plan
             estimatedHeights = EstimatedUnitHeights()
+            table = nil
+        }
+
+        /// Keeps the columns of a table whose rows the block now shows.
+        ///
+        /// - Parameters:
+        ///   - table: The columns with the measures of the rows.
+        ///   - style: The style that the rows are laid out in.
+        ///   - row: The first row that can have changed since they were measured, or `nil` when none
+        ///     has. A row changes while a job lays out its table.
+        mutating func keepTable(
+            _ table: MeasuredTable?,
+            style: StyleReference,
+            changedFrom row: Int? = nil
+        ) {
+            self.table = table
+            if let row {
+                self.table?.discardRows(from: row)
+            }
+            tableStyle = style
         }
 
         /// Sums the estimated heights of the units that have no sum yet. ``unitTop(_:)`` reads
@@ -957,7 +991,7 @@ package final class ReplyLayout {
             guard let ink = layout.verticalInkExtent else {
                 return
             }
-            let shift = layout is CoreBlockLayout ? ReplyLayout.drawingShift : 0
+            let shift = layout.inkCanLeaveItsLine ? ReplyLayout.drawingShift : 0
             above = max(above, -ink.lowerBound)
             below = max(below, ink.upperBound + shift - layout.height)
             belowAdvance = max(belowAdvance, ink.upperBound - layout.advance)
@@ -1016,9 +1050,47 @@ package final class ReplyLayout {
         /// them.
         let sourceFormulas: Set<UInt32>
 
-        /// Returns the unit at a position counted from ``firstUnit``.
-        func unit(at position: Int) -> LayoutUnit {
-            units[units.startIndex + position]
+        /// What the rows of a table need besides their own units, or `nil` for another block.
+        let table: TableWork?
+
+        /// The index in the block after the last of ``units``.
+        var endUnit: Int { firstUnit + units.count }
+
+        /// Returns the unit at an index in the block, which is one of ``units`` or any row of a
+        /// table.
+        func unit(_ index: Int) -> LayoutUnit {
+            if let table {
+                return table.rows[table.rows.startIndex + index]
+            }
+            return units[units.startIndex + index - firstUnit]
+        }
+    }
+
+    /// What laying out some rows of a table needs, because the text of every row sets the widths
+    /// of the columns.
+    private struct TableWork: Sendable {
+        /// Every row of the table.
+        let rows: ArraySlice<LayoutUnit>
+
+        /// The measures from the table's latest layout, or `nil` without one in the same style.
+        let measured: MeasuredTable?
+
+        /// The columns of the rows that stay above the work's first unit, or `nil` when the work
+        /// always starts at its first unit.
+        ///
+        /// When the table gets other columns, the work starts over from the first row.
+        let shownColumns: TableColumns?
+
+        /// The heights of the rows that the table shows from ``firstShownRow`` on.
+        ///
+        /// While a reply streams, a row keeps at least this height, so that the text below it
+        /// never moves up.
+        let shownHeights: [CGFloat]
+        let firstShownRow: Int
+
+        func minimumHeight(ofRow row: Int) -> CGFloat {
+            let position = row - firstShownRow
+            return shownHeights.indices.contains(position) ? shownHeights[position] : 0
         }
     }
 
@@ -1053,6 +1125,25 @@ package final class ReplyLayout {
         let unitCount: Int
         let firstUnit: Int
         let units: [(layout: any UnitLayout, lineRuns: [Range<Int>])]
+
+        /// The columns that the rows of a table lie in.
+        let table: MeasuredTable?
+
+        init(
+            _ work: Work,
+            firstUnit: Int,
+            units: [(layout: any UnitLayout, lineRuns: [Range<Int>])],
+            table: MeasuredTable?
+        ) {
+            key = work.key
+            version = work.version
+            revision = work.revision
+            previousRevision = work.previousRevision
+            unitCount = work.unitCount
+            self.firstUnit = firstUnit
+            self.units = units
+            self.table = table
+        }
 
         var isComplete: Bool {
             firstUnit + units.count == unitCount
@@ -1118,10 +1209,12 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether the core lays out the reply's paragraphs, headings, quotes, list items and thematic
-    /// breaks instead of TextKit 2.
+    /// Whether the core lays out the reply's paragraphs, headings, quotes, list items, table cells
+    /// and thematic breaks instead of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds a table, an image, a code block or HTML.
+    /// A unit stays with TextKit 2 when it holds an image, a code block or HTML, or a list or a
+    /// quote with a table in it. Each cell of any other table has its own engine. A formula keeps a
+    /// cell with TextKit 2, and a `<br>` in it does not count as HTML.
     ///
     /// A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
@@ -1170,9 +1263,8 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
     ///   - style: The fonts, colors and spacing of the reply.
-    ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
-    ///     quotes and list items, which a reply takes from ``laysOutTextWithCoreByDefault``
-    ///     unless a test chooses.
+    ///   - laysOutTextWithCore: Whether the core lays out the text that it can, which a reply
+    ///     takes from ``laysOutTextWithCoreByDefault`` unless a test chooses.
     ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
     ///     for layout when it starts, so blocks that a first layout lays out before then stay out
     ///     of it. Tests pass their own function to choose that moment.
@@ -2274,7 +2366,7 @@ package final class ReplyLayout {
                 guard top + unit.layout.height + inkReach.below > height else {
                     break
                 }
-                if unit.layout is CoreBlockLayout, let ink = unit.layout.verticalInkExtent {
+                if unit.layout.inkCanLeaveItsLine, let ink = unit.layout.verticalInkExtent {
                     lowest = max(lowest ?? ink.upperBound + top, ink.upperBound + top)
                 }
             }
@@ -2377,7 +2469,7 @@ package final class ReplyLayout {
             first.layout.verticalInkExtent.map { ink in
                 InkEdge(
                     y: top + first.offset + ink.lowerBound,
-                    isCore: first.layout is CoreBlockLayout
+                    isCore: first.layout.inkCanLeaveItsLine
                 )
             }
         }
@@ -2395,7 +2487,7 @@ package final class ReplyLayout {
         }
         return InkEdge(
             y: entry.top + last.offset + ink.upperBound,
-            isCore: last.layout is CoreBlockLayout
+            isCore: last.layout.inkCanLeaveItsLine
         )
     }
 
@@ -2437,12 +2529,12 @@ package final class ReplyLayout {
         guard hasBackground(entry, in: reference) else {
             return padding
         }
-        if let first = entry.units.first, first.layout is CoreBlockLayout,
+        if let first = entry.units.first, first.layout.inkCanLeaveItsLine,
             let ink = first.layout.verticalInkExtent
         {
             padding.top += Self.clearance(overlap: -(first.offset + ink.lowerBound))
         }
-        if let last = entry.units.last, last.layout is CoreBlockLayout,
+        if let last = entry.units.last, last.layout.inkCanLeaveItsLine,
             let ink = last.layout.verticalInkExtent
         {
             let overlap = last.offset + ink.upperBound - entry.height
@@ -3032,7 +3124,7 @@ package final class ReplyLayout {
         let startTop = previous?.offset ?? unitTop(startUnit, ofEntryAt: index)
         let top = blockTop + startTop
         let result = Self.layout(
-            work(at: index, fromUnit: startUnit, sharesUnits: true),
+            work(at: index, fromUnit: startUnit, sharesUnits: true, style: unitsStyle),
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit,
@@ -3073,6 +3165,7 @@ package final class ReplyLayout {
             entries[index].firstUnitIndex = result.firstUnit
         }
         entries[index].laidOutRevision = result.revision
+        entries[index].keepTable(result.table, style: unitsStyle)
         entries[index].unitsStyle = unitsStyle
         entries[index].unitsWidth = width
         entries[index].isPartial = true
@@ -3204,7 +3297,7 @@ package final class ReplyLayout {
             && !entries[index].units.isEmpty && entries[index].firstUnitIndex == end
         pending[key] = nil
         let result = Self.layoutBackward(
-            work(at: index, fromUnit: 0, toUnit: end, sharesUnits: true),
+            work(at: index, fromUnit: 0, toUnit: end, sharesUnits: true, style: unitsStyle),
             width: width,
             style: unitsStyle.style,
             maximumUnitLength: Self.largestSynchronousUnit,
@@ -3244,6 +3337,7 @@ package final class ReplyLayout {
         let unitCount = entries[index].units.count
         entries[index].firstUnitIndex = result.firstUnit
         entries[index].laidOutRevision = result.revision
+        entries[index].keepTable(result.table, style: unitsStyle)
         entries[index].unitsStyle = unitsStyle
         entries[index].unitsWidth = width
         entries[index].isPartial = true
@@ -3328,16 +3422,19 @@ package final class ReplyLayout {
     ///     copying them. Pass `true` only for a layout that ends before the block can change,
     ///     such as one on the main actor. Otherwise the next change to the block copies every
     ///     unit while the work lives.
+    ///   - reference: The style that the work lays out in, or `nil` for the latest one.
     /// - Returns: The work for ``layout(_:width:style:maximumUnitLength:while:)``.
     private func work(
         at index: Int,
         fromUnit unit: Int,
         toUnit end: Int = .max,
         preparesDrawing: Bool = false,
-        sharesUnits: Bool = false
+        sharesUnits: Bool = false,
+        style reference: StyleReference? = nil
     ) -> Work {
         let entry = entries[index]
         let first = min(unit, entry.plan.count)
+        let isTable = !entry.key.isPlainText && entry.plan.rootKind == .table
         return Work(
             key: entry.key,
             version: entry.version,
@@ -3352,7 +3449,33 @@ package final class ReplyLayout {
             preparesDrawing: preparesDrawing,
             preparesGlyphRuns: preparesDrawing && MarkdownSurfaceView.drawsTextWithMetalByDefault,
             laysOutWithCore: laysOutTextWithCore,
-            sourceFormulas: formulasShownAsSource
+            sourceFormulas: formulasShownAsSource,
+            table: isTable
+                ? tableWork(of: entry, sharesUnits: sharesUnits, style: reference ?? styleReference)
+                : nil
+        )
+    }
+
+    /// Returns what laying out rows of a table needs besides the rows themselves.
+    ///
+    /// The rows keep their heights only while the table grows. A new width or style, or a text
+    /// that replaces the reply, lays them out as if they had never been shown.
+    private func tableWork(
+        of entry: Entry,
+        sharesUnits: Bool,
+        style: StyleReference
+    ) -> TableWork {
+        let measured = entry.tableStyle === style ? entry.table : nil
+        let keepsHeights =
+            measured != nil && entry.unitsStyle === style && entry.unitsWidth == width
+        return TableWork(
+            rows: sharesUnits
+                ? entry.plan.sharedUnits(from: 0, to: .max)
+                : ArraySlice(entry.plan.units(from: 0, to: .max)),
+            measured: measured,
+            shownColumns: sharesUnits ? nil : entry.table?.columns,
+            shownHeights: keepsHeights ? entry.units.map(\.layout.height) : [],
+            firstShownRow: entry.firstUnitIndex
         )
     }
 
@@ -3660,6 +3783,11 @@ package final class ReplyLayout {
         measureUnits(at: index)
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
+        entries[index].keepTable(
+            result.table,
+            style: styleReference,
+            changedFrom: result.revision == entries[index].revision ? nil : pending[result.key] ?? 0
+        )
         entries[index].unitsStyle = styleReference
         entries[index].unitsWidth = width
         entries[index].isPartial = !result.isComplete
@@ -3741,6 +3869,12 @@ package final class ReplyLayout {
     ///
     /// If `unitAbove` is not `nil`, the units follow it, and the bottom counts from its top, so
     /// the distance to the first unit counts as ``distance(from:to:)`` places it.
+    ///
+    /// A table measures its changed rows first. It gets no units when ``TableLayout`` finds too much
+    /// to measure for `maximumUnitLength`. While it measures, it asks `shouldContinue` about a
+    /// bottom of minus infinity, so that a deadline or a canceled task stops it and the height that
+    /// a view shows does not. With a `maximumUnitLength`, the layout of a table also stops after
+    /// ``TableLayout/largestFrameRowCount`` rows, and the next frame or job goes on from there.
     private nonisolated static func layout(
         _ work: Work,
         width: CGFloat,
@@ -3750,26 +3884,36 @@ package final class ReplyLayout {
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
     ) -> LaidOutBlock {
         var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
+        let table = tableLayout(of: work, width: width, style: style, limit: maximumUnitLength) {
+            shouldContinue(-.infinity)
+        }
+        guard work.table == nil || table != nil else {
+            return LaidOutBlock(work, firstUnit: work.firstUnit, units: [], table: nil)
+        }
+        var first = work.firstUnit
+        if let shown = work.table?.shownColumns, shown != table?.measured.columns {
+            first = 0
+        }
+        let largestCount =
+            maximumUnitLength == .max ? .max : table?.largestFrameRowCount ?? .max
         var offset: CGFloat = 0
-        while units.count < work.units.count,
+        while first + units.count < work.endUnit, units.count < largestCount,
             units.last.map({ shouldContinue(offset + $0.layout.height) }) ?? true,
-            work.unit(at: units.count).sourceLength <= maximumUnitLength
+            work.unit(first + units.count).sourceLength <= maximumUnitLength
         {
-            let unit = layoutUnit(at: units.count, of: work, width: width, style: style)
+            let unit = layoutUnit(
+                first + units.count,
+                of: work,
+                table: table,
+                width: width,
+                style: style
+            )
             if let previous = units.last?.layout ?? unitAbove {
                 offset += Self.distance(from: previous, to: unit.layout)
             }
             units.append(unit)
         }
-        return LaidOutBlock(
-            key: work.key,
-            version: work.version,
-            revision: work.revision,
-            previousRevision: work.previousRevision,
-            unitCount: work.unitCount,
-            firstUnit: work.firstUnit,
-            units: units
-        )
+        return LaidOutBlock(work, firstUnit: first, units: units, table: table?.measured)
     }
 
     /// Lays out the units of a block from the last one toward the first, while `shouldContinue`
@@ -3778,7 +3922,8 @@ package final class ReplyLayout {
     ///
     /// The height reaches from the top of the units so far to the top of `unitBelow`, the unit
     /// below them. If `unitBelow` is `nil`, no unit follows, and the height reaches to the bottom
-    /// of the work's last unit.
+    /// of the work's last unit. The layout of a table also stops after
+    /// ``TableLayout/largestFrameRowCount`` rows.
     private nonisolated static func layoutBackward(
         _ work: Work,
         width: CGFloat,
@@ -3788,28 +3933,67 @@ package final class ReplyLayout {
         while shouldContinue: (_ height: CGFloat) -> Bool
     ) -> LaidOutBlock {
         var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
+        var first = work.endUnit
+        let table = tableLayout(of: work, width: width, style: style, limit: maximumUnitLength)
+        guard work.table == nil || table != nil else {
+            return LaidOutBlock(work, firstUnit: first, units: [], table: nil)
+        }
+        let largestCount = table?.largestFrameRowCount ?? .max
         var height: CGFloat = 0
         var below = unitBelow
-        var position = work.units.count
-        while position > 0, shouldContinue(height),
-            work.unit(at: position - 1).sourceLength <= maximumUnitLength
+        while first > work.firstUnit, units.count < largestCount, shouldContinue(height),
+            work.unit(first - 1).sourceLength <= maximumUnitLength
         {
-            position -= 1
-            let unit = layoutUnit(at: position, of: work, width: width, style: style)
+            first -= 1
+            let unit = layoutUnit(first, of: work, table: table, width: width, style: style)
             height += below.map { distance(from: unit.layout, to: $0) } ?? unit.layout.height
             below = unit.layout
             units.append(unit)
         }
         units.reverse()
-        return LaidOutBlock(
-            key: work.key,
-            version: work.version,
-            revision: work.revision,
-            previousRevision: work.previousRevision,
-            unitCount: work.unitCount,
-            firstUnit: work.firstUnit + position,
-            units: units
-        )
+        return LaidOutBlock(work, firstUnit: first, units: units, table: table?.measured)
+    }
+
+    /// Measures the changed rows of a table and fits its columns.
+    ///
+    /// - Returns: `nil` for a block other than a table, and when a row holds more than `limit`
+    ///   UTF-16 code units of source, ``TableLayout`` finds too much to measure in all of them or
+    ///   `shouldContinue` returns `false` before a row.
+    private nonisolated static func tableLayout(
+        of work: Work,
+        width: CGFloat,
+        style: LayoutStyle,
+        limit: Int,
+        while shouldContinue: () -> Bool = { true }
+    ) -> TableLayout? {
+        work.table.flatMap { table in
+            TableLayout(
+                units: table.rows,
+                earlier: table.measured,
+                width: width,
+                style: style,
+                maximumRowLength: limit,
+                while: shouldContinue
+            ) { [laysOutWithCore = work.laysOutWithCore] block, source, width in
+                let core =
+                    laysOutWithCore
+                    ? coreLayout(
+                        of: block,
+                        source: source,
+                        width: width ?? 0,
+                        style: style,
+                        wrapsLines: width != nil
+                    ) : nil
+                return core
+                    ?? BlockLayout(
+                        block: block,
+                        source: source,
+                        style: style,
+                        width: width ?? 0,
+                        wrapsLines: width != nil
+                    )
+            }
+        }
     }
 
     /// Returns the distance in points from the top of a unit of a block to the top of the unit
@@ -3843,7 +4027,7 @@ package final class ReplyLayout {
         to lower: any UnitLayout,
         distance: CGFloat
     ) -> CGFloat {
-        guard upper is CoreBlockLayout || lower is CoreBlockLayout,
+        guard upper.inkCanLeaveItsLine || lower.inkCanLeaveItsLine,
             let upperInk = upper.verticalInkExtent,
             let lowerInk = lower.verticalInkExtent
         else {
@@ -3865,30 +4049,41 @@ package final class ReplyLayout {
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
     }
 
-    /// The kinds of the records that a unit which the core lays out can hold.
+    /// The kinds of the records that a unit which the core lays out can always hold.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .inlineMath,
+        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .row, .cell,
     ]
 
-    /// Lays out a unit with the core, or returns `nil` when TextKit 2 lays it out, as
-    /// ``laysOutTextWithCore`` describes.
+    /// Lays out a unit or a table cell with the core, or returns `nil` when TextKit 2 lays it out,
+    /// as ``laysOutTextWithCore`` describes.
     private nonisolated static func coreLayout(
-        of unit: LayoutUnit,
+        of block: PatchBlock,
+        source: SourceSpan,
         width: CGFloat,
         style: LayoutStyle,
-        sourceFormulas: Set<UInt32>
+        children: UnitChildren? = nil,
+        sourceFormulas: Set<UInt32> = [],
+        wrapsLines: Bool = true
     ) -> CoreBlockLayout? {
-        let isCoreText = unit.block.records.allSatisfy { coreRecordKinds.contains($0.kind) }
+        let isCell = block.records.first?.kind == .row
+        let isCoreText = block.records.allSatisfy { record in
+            switch record.kind {
+            case .inlineHTML: isCell && BlockText.isLineBreak(record, in: source)
+            case .inlineMath: !isCell || record.isWaitingFormula
+            default: coreRecordKinds.contains(record.kind)
+            }
+        }
         guard isCoreText, let fonts = CoreFontState.shared,
             let layout = try? CoreBlockLayout(
-                block: unit.block,
-                source: unit.source,
+                block: block,
+                source: source,
                 style: style,
                 width: width,
                 fonts: fonts,
-                children: unit.children,
-                sourceFormulas: sourceFormulas
+                children: children,
+                sourceFormulas: sourceFormulas,
+                wrapsLines: wrapsLines
             ),
             !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
             !layout.drawsMissingGlyph
@@ -3898,18 +4093,30 @@ package final class ReplyLayout {
         return layout
     }
 
+    /// Lays out the unit at an index in a block, in the columns of `table` if it is a table row.
     private nonisolated static func layoutUnit(
-        at position: Int,
+        _ index: Int,
         of work: Work,
+        table: TableLayout?,
         width: CGFloat,
         style: LayoutStyle
     ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
-        let unit = work.unit(at: position)
+        if let table {
+            let height = work.table?.minimumHeight(ofRow: index) ?? 0
+            let row = table.row(index, minimumHeight: height)
+            if work.preparesDrawing {
+                row.prepareForDrawing(preparesGlyphRuns: work.preparesGlyphRuns)
+            }
+            return (layout: row, lineRuns: [row.lines.indices])
+        }
+        let unit = work.unit(index)
         if work.laysOutWithCore,
             let layout = coreLayout(
-                of: unit,
+                of: unit.block,
+                source: unit.source,
                 width: width,
                 style: style,
+                children: unit.children,
                 sourceFormulas: work.sourceFormulas
             )
         {
@@ -3925,7 +4132,7 @@ package final class ReplyLayout {
             width: width,
             children: unit.children,
             codeColors: work.codeColors,
-            firstCodeLine: (work.firstUnit + position) * LayoutUnits.linesPerUnit,
+            firstCodeLine: index * LayoutUnits.linesPerUnit,
             gutterFonts: work.laysOutWithCore ? CoreFontState.shared : nil
         )
         if work.preparesGlyphRuns {
