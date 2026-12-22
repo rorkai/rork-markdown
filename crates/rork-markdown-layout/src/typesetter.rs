@@ -1098,7 +1098,7 @@ impl Typesetter {
         );
         self.shape_items(text, fallback.provider.fonts(), length)?;
         self.refits.clear();
-        let refitted = fallback.cache.is_some() && self.refit(text, given, fallback);
+        let refitted = fallback.cache.is_some() && self.refit(text, given, 0, fallback);
         if refitted {
             runs.clear();
             self.fall_back(text, given, &self.refits, runs, fallback);
@@ -1110,7 +1110,7 @@ impl Typesetter {
                 length,
             );
             self.shape_items(text, fallback.provider.fonts(), length)?;
-            if self.refit(text, given, fallback) {
+            if self.refit(text, given, 0, fallback) {
                 give_fixed_fonts(runs, &self.refits);
                 self.itemize(
                     text,
@@ -1497,20 +1497,26 @@ impl Typesetter {
         end
     }
 
-    /// Adds to `self.refits` each grapheme cluster that it does not hold yet and whose glyphs
-    /// hold the missing glyph or do not fit its presentation, with the font for it on its own, and
-    /// returns whether one of them takes a font that it was not shaped in.
+    /// Adds to `self.refits` each grapheme cluster that ends after `from`, that it does not hold
+    /// yet and whose glyphs hold the missing glyph or do not fit its presentation, with the font
+    /// for it on its own, and returns whether one of them takes a font that it was not shaped in.
     ///
     /// Shaping can split a grapheme cluster, as it keeps a zero width non-joiner in a cluster of
     /// its own, so the glyphs of a grapheme cluster count together.
-    fn refit(&mut self, text: &str, given: &[StyleRun], fallback: &mut Fallback<'_>) -> bool {
+    fn refit(
+        &mut self,
+        text: &str,
+        given: &[StyleRun],
+        from: u32,
+        fallback: &mut Fallback<'_>,
+    ) -> bool {
         let found = self.refits.len();
         let fonts = fallback.provider.fonts();
         let starts = GraphemeStarts::new(&self.analysis);
         for item in &self.items {
             let instance = &fonts[usize::from(item.font)];
             let glyphs = &self.glyphs[item.glyphs.clone()];
-            if item.formula.is_some() {
+            if item.formula.is_some() || item.range.end <= from {
                 continue;
             }
             if !instance.font.has_color_tables()
@@ -1541,6 +1547,9 @@ impl Typesetter {
                         .map_or(shaped_end, |glyph| starts.of(glyph.cluster))
                 };
                 after = start;
+                if end <= from {
+                    continue;
+                }
                 let missing = glyphs.iter().any(|glyph| glyph.id == 0);
                 let color = instance.font.has_color_tables()
                     && glyphs.iter().any(|glyph| {

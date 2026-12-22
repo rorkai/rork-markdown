@@ -457,36 +457,29 @@ fn before_two(first: u16, next: u16, nested: u16) -> Vec<u8> {
 /// `glyph` when the glyphs right before it, from the nearest one back, are each one of the glyphs
 /// of `before`, which are sorted.
 fn after(glyph: u16, before: &[&[u16]], nested: u16) -> Vec<u8> {
-    let count = u16::try_from(before.len()).unwrap_or(0);
-    let coverages: Vec<Vec<u8>> = before
-        .iter()
-        .map(|glyphs| {
-            [1, u16::try_from(glyphs.len()).unwrap_or(0)]
-                .into_iter()
-                .chain(glyphs.iter().copied())
-                .flat_map(u16::to_be_bytes)
-                .collect()
-        })
-        .collect();
-    let mut offset = 16 + 2 * count;
-    let mut offsets = Vec::new();
-    for coverage in &coverages {
-        offsets.extend(offset.to_be_bytes());
-        offset += u16::try_from(coverage.len()).unwrap_or(0);
+    between(before, &[glyph], &[], nested)
+}
+
+/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index `nested` to a
+/// glyph of `glyphs` when the glyphs right before it, from the nearest one back, are each one of
+/// the glyphs of `before`, and those right after it one of `following`. Each list is sorted.
+fn between(before: &[&[u16]], glyphs: &[u16], following: &[&[u16]], nested: u16) -> Vec<u8> {
+    let length = |count: usize| u16::try_from(count).unwrap_or(0);
+    let mut offset = length(16 + 2 * (before.len() + following.len()));
+    let mut table = vec![3];
+    let mut coverages = Vec::new();
+    for sets in [before, &[glyphs], following] {
+        table.push(length(sets.len()));
+        for set in sets {
+            table.push(offset);
+            offset += 4 + 2 * length(set.len());
+            coverages.extend([1, length(set.len())]);
+            coverages.extend(*set);
+        }
     }
-    bytes(&[
-        &3_u16.to_be_bytes(),
-        &count.to_be_bytes(),
-        &offsets,
-        &1_u16.to_be_bytes(),
-        &offset.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &nested.to_be_bytes(),
-        &coverages.concat(),
-        &coverage(glyph),
-    ])
+    table.extend([1, 0, nested]);
+    table.extend(coverages);
+    table.into_iter().flat_map(u16::to_be_bytes).collect()
 }
 
 /// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index 1 to `glyph`
@@ -10038,6 +10031,19 @@ fn single(glyph: u16, replacement: u16) -> Vec<u8> {
     ])
 }
 
+/// Returns a subtable of a `GSUB` lookup of type 1 that replaces the first glyph of each pair of
+/// `replacements`, which are sorted by it, with the second.
+fn singles(replacements: &[(u16, u16)]) -> Vec<u8> {
+    let count = u16::try_from(replacements.len()).unwrap_or(0);
+    [2, 6 + 2 * count, count]
+        .into_iter()
+        .chain(replacements.iter().map(|&(_, replacement)| replacement))
+        .chain([1, count])
+        .chain(replacements.iter().map(|&(glyph, _)| glyph))
+        .flat_map(u16::to_be_bytes)
+        .collect()
+}
+
 /// Returns a `GSUB` table whose `calt` feature replaces each glyph of `replacements`, sorted by
 /// the glyph that they replace, with its replacement from the end of the text back when `next` or
 /// a replacement follows it, so that `next` after a row of those glyphs changes the whole row.
@@ -11075,14 +11081,14 @@ fn a_mark_that_shaping_splits_off_a_letter_keeps_its_kerning_beside_other_marks(
 #[test]
 fn a_change_after_glyphs_that_a_chained_lookup_multiplies_lays_out_as_a_fresh_layout()
 -> Result<(), Box<dyn std::error::Error>> {
-    let words =
-        |words: &[u16]| -> Vec<u8> { words.iter().copied().flat_map(u16::to_be_bytes).collect() };
-    let spreading = words(&[3, 1, 18, 1, 26, 0, 1, 0, 3, 1, 2, 1, 5, 1, 2, 2, 3]);
-    let multiplying = words(&[1, 24, 2, 10, 20, 4, 7, 7, 7, 5, 1, 5, 1, 2, 2, 3]);
+    let multiplying = [1, 24, 2, 10, 20, 4, 7, 7, 7, 5, 1, 5, 1, 2, 2, 3]
+        .into_iter()
+        .flat_map(u16::to_be_bytes)
+        .collect::<Vec<_>>();
     let substitution = flagged_layout_table(
         &[(*b"calt", &[0, 1, 2])],
         &[
-            (6, 0, &spreading),
+            (6, 0, &between(&[&[1, 5]], &[2, 3], &[], 3)),
             (6, 0, &after(4, &[&[5]], 4)),
             (1, 0, &single(5, 3)),
             (2, 0, &multiplying),
@@ -11107,4 +11113,121 @@ fn a_change_after_glyphs_that_a_chained_lookup_multiplies_lays_out_as_a_fresh_la
         &[start.clone(), format!("{start}a")],
         &width(1000.0),
     )
+}
+
+#[test]
+fn an_append_after_one_that_marked_earlier_breaks_unsafe_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let before = [&[1, 2][..]; 64];
+    let mut following = [&[2][..]; 8];
+    following[7] = &[3];
+    let substitution = layout_table(
+        &[(*b"calt", &[0, 1, 2, 3])],
+        &[
+            (6, &between(&before, &[2], &following, 4)),
+            (6, &between(&[&[5, 7]], &[2, 3], &[], 4)),
+            (6, &after(4, &[&[5]], 5)),
+            (1, &singles(&[(5, 2), (7, 3)])),
+            (1, &singles(&[(2, 5), (3, 7)])),
+            (1, &single(4, 6)),
+        ],
+    );
+    let fonts = [TestFont::new(&[
+        ("v", 500),
+        ("x", 500),
+        ("y", 500),
+        ("a", 500),
+        ("", 510),
+        ("", 480),
+        ("", 520),
+    ])
+    .table(*b"GSUB", substitution)
+    .table(*b"GPOS", kerning(2, 2, -30))
+    .instance()?];
+    let start = format!("{}{}", "v".repeat(35), "x".repeat(65));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[
+            start.clone(),
+            format!("{start}yxxxx"),
+            format!("{start}yxxxxa"),
+        ],
+        &width(1000.0),
+    )
+}
+
+#[test]
+fn a_change_after_marks_that_mirroring_brings_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let multiplying = sequence(6, &[6; 256]);
+    let joining = ligature_subtable(6, &[(6, 6)]);
+    let absorbing = ligature_subtable(1, &[(6, 1)]);
+    let (first, next) = (after(2, &[&[8], &[1]], 15), after(2, &[&[4]], 15));
+    let (read, restoring) = (after(3, &[&[4]], 16), single(4, 2));
+    let (pairing, keeping) = (after(2, &[&[2]], 17), single(2, 2));
+    let (replacing, reading) = (single(2, 4), single(3, 5));
+    let mut lookups: Vec<(u16, u16, &[u8])> = vec![
+        (2, 0, &multiplying),
+        (6, 8, &first),
+        (6, 0, &next),
+        (6, 0, &read),
+        (1, 0, &restoring),
+    ];
+    lookups.extend([(4, 0, &*joining); 8]);
+    lookups.extend([
+        (4, 0, &*absorbing),
+        (6, 0, &*pairing),
+        (1, 0, &*replacing),
+        (1, 0, &*reading),
+        (1, 0, &*keeping),
+    ]);
+    let fonts = [TestFont::new(&[
+        ("א", 450),
+        ("ג", 500),
+        ("ד", 500),
+        ("", 520),
+        ("", 540),
+        ("(", 300),
+        (")", 300),
+        ("ב", 480),
+    ])
+    .table(
+        *b"GSUB",
+        flagged_layout_table(&[(*b"calt", &(0..15).collect::<Vec<_>>())], &lookups),
+    )
+    .table(*b"GDEF", glyph_classes(1, &[1, 1, 1, 1, 1, 3, 1, 1]))
+    .instance()?];
+    let start = format!("א)ב{}", "ג".repeat(100));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}ד")],
+        &width(1000.0),
+    )
+}
+
+#[test]
+fn an_append_asks_for_no_font_for_the_clusters_before_it() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut provider = Provider::new(fallback_fonts()?, &[], &[]);
+    let cache = FallbackCache::new();
+    let mut paragraph = ParagraphLayout::new();
+    let stacked = format!("a{} ", "\u{301}".repeat(32));
+    let mut text = format!("{}{}", stacked.repeat(3), "ab ".repeat(20));
+    let mut asked = Vec::new();
+    for appended in ["", "a", &stacked] {
+        text.push_str(appended);
+        provider.asked.clear();
+        paragraph.lay_out_with_fallback(
+            &text,
+            &one_run(&text),
+            &[],
+            &mut provider,
+            &cache,
+            &ParagraphStyle::default(),
+        )?;
+        asked.push(provider.asked.len());
+    }
+    assert_eq!(asked[1], 0);
+    assert_eq!(asked[2] * 3, asked[0]);
+    Ok(())
 }

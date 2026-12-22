@@ -2,7 +2,8 @@ use std::ops::Range;
 use std::{fmt, mem};
 
 use icu_properties::props::{
-    DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, HangulSyllableType,
+    BidiMirroringGlyph, DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup,
+    HangulSyllableType,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 use read_fonts::tables::gdef::ClassDef;
@@ -397,7 +398,7 @@ impl Typesetter {
         };
         if fallback.cache.is_some() {
             self.refits.clear();
-            if self.refit(text, given, fallback) {
+            if self.refit(text, given, from, fallback) {
                 return Ok(false);
             }
         }
@@ -497,16 +498,16 @@ impl Typesetter {
     /// The item keeps its old glyphs before a stitch point and takes the rest from shaping the text
     /// from an earlier window start, as [`Self::window`] finds the two, when the new glyphs from a
     /// little after the window start up to the stitch point are the old ones. It does so only when
-    /// [`Font::lookup_reach`] gives its font a backward reach of at most [`MAX_BACKWARD_REACH`] and
-    /// a backtrack of at most [`MAX_BACKTRACK`]. The stitch point first lies that reach and two
-    /// clusters before the change, and the window start [`WINDOW`] clusters before it. The lookups
-    /// of the font carry a change back by no more than that reach, so a change can move no glyph
-    /// before the stitch point, and shaping from the window start reads everything that a lookup
-    /// that the change can make apply reads, so it gives the glyphs that shaping the whole item
-    /// gives from the stitch point on. When the new glyphs before the stitch point still differ
-    /// from the old ones, a stitch point [`WINDOW`] clusters before the change is tried once, with
-    /// a window start [`WIDE_WINDOW`] clusters before it, and after that the items shape again
-    /// whole.
+    /// [`Font::lookup_reach`] gives its font a backward reach of at most [`MAX_BACKWARD_REACH`],
+    /// and that reach and the font's backtrack add up to at most two less than [`WINDOW`]. The
+    /// stitch point first lies that reach and two clusters before the change, and the window start
+    /// [`WINDOW`] clusters before it. The lookups of the font carry a change back by no more than
+    /// that reach, so a change can move no glyph before the stitch point, and shaping from the
+    /// window start reads everything that a lookup that the change can make apply reads, so it
+    /// gives the glyphs that shaping the whole item gives from the stitch point on. When the new
+    /// glyphs before the stitch point still differ from the old ones, a stitch point [`WINDOW`]
+    /// clusters before the change is tried once, with a window start [`WIDE_WINDOW`] clusters
+    /// before it, and after that the items shape again whole.
     ///
     /// Shaping part of an item gives the glyphs of shaping all of it only when no choice that
     /// shaping makes for the whole range changes them. So the item shapes again whole when its
@@ -548,7 +549,7 @@ impl Typesetter {
         let instance = &fonts[usize::from(item.font)];
         let reach = instance.font.lookup_reach().filter(|reach| {
             reach.backward <= MAX_BACKWARD_REACH
-                && usize::from(reach.backtrack) <= MAX_BACKTRACK
+                && usize::from(reach.backward + 2) + usize::from(reach.backtrack) <= WINDOW
                 && item.formula.is_none()
                 && instance.matrix.c == 0.0
                 && !shape::shapes_fractions_apart(instance)
@@ -901,14 +902,12 @@ const WIDE_WINDOW: usize = 4 * WINDOW;
 /// The widest backward reach that [`Font::lookup_reach`] gives a font whose items
 /// [`Typesetter::reshape`] shapes again from a window, which leaves 30 of the [`WINDOW`] clusters
 /// of the first window to compare.
+///
+/// Those clusters also have to be at least as many as the glyphs of the font's backtrack. A lookup
+/// that a change makes apply marks the breaks inside the glyphs that it reads unsafe, from its
+/// backtrack on, so the comparison finds the breaks before the stitch point whose old marks no
+/// longer hold.
 const MAX_BACKWARD_REACH: u16 = 32;
-
-/// The widest backtrack that [`Font::lookup_reach`] gives a font whose items
-/// [`Typesetter::reshape`] shapes again from a window. A change makes a lookup apply or stop
-/// applying only at glyphs up to the backward reach before it, and the window starts at least
-/// that reach and [`WINDOW`] clusters before the change, so shaping from there reads every glyph
-/// that such a lookup reads.
-const MAX_BACKTRACK: usize = WINDOW;
 
 /// The most glyphs that HarfRust marks a break unsafe across, which a lookup that reads across a
 /// window start of [`Typesetter::window`] has to stay within (harfrust 0.16.2, 2026-12-21).
@@ -937,8 +936,10 @@ fn mark_read_end(text: &str, (_, last): (u32, u32)) -> u32 {
 /// reads each glyph of the cluster that holds `text` and that shaping gave `glyphs`. That holds
 /// when no character of the cluster is a mark, default ignorable or a conjoining jamo, each has a
 /// glyph in the font, and neither those glyphs nor the shaped ones are in the class of marks.
-/// Shaping must also read each glyph where it takes back kerning, so none may be a space without
-/// an advance, which it takes for a hidden character there and passes over.
+/// Neither is the glyph of the character that mirrors one of them, such as `)` for `(`, because
+/// HarfRust takes that glyph in right-to-left text (harfrust 0.16.2, 2026-12-22). Shaping must also
+/// read each glyph where it takes back kerning, so none may be a space without an advance, which it
+/// takes for a hidden character there and passes over.
 ///
 /// A lookup can pass over marks, as the font classes them or as their characters are when it
 /// classes no glyphs, and over default-ignorable characters. Shaping takes the glyph of each such
@@ -953,6 +954,7 @@ fn lookups_read_every_glyph(
     let categories = CodePointMapData::<GeneralCategory>::new();
     let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
     let syllables = CodePointMapData::<HangulSyllableType>::new();
+    let mirrors = CodePointMapData::<BidiMirroringGlyph>::new();
     let mark = |glyph: u16| {
         classes.is_some_and(|classes| classes.get(GlyphId::new(u32::from(glyph))) == 3)
     };
@@ -966,6 +968,11 @@ fn lookups_read_every_glyph(
                     | HangulSyllableType::TrailingJamo
             )
             && font.glyph(character).is_some_and(|glyph| !mark(glyph))
+            && !mirrors
+                .get(character)
+                .mirroring_glyph
+                .and_then(|mirrored| font.glyph(mirrored))
+                .is_some_and(mark)
     }) && glyphs.iter().all(|glyph| {
         !mark(glyph.id) && (glyph.x_advance != 0.0 || Some(glyph.id) != font.glyph(' '))
     })

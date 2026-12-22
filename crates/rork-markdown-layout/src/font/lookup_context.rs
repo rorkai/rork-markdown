@@ -1,6 +1,8 @@
 //! Finds how far the lookups of a font's `GSUB` and `GPOS` tables read around a change in the
 //! text, as [`Font::lookup_reach`](super::Font::lookup_reach) describes.
 
+use std::cell::Cell;
+
 use read_fonts::tables::gdef::ClassDef;
 use read_fonts::tables::gpos::{Gpos, PositionLookup, PositionSubtables};
 use read_fonts::tables::gsub::{
@@ -78,8 +80,9 @@ impl Reach {
 /// hide a glyph from a lookup that skips marks as [`changes_what_lookups_skip`] tells, when a
 /// chained contextual lookup can change the number of glyphs as [`Lookups::reach`] tells, when the
 /// `GSUB` table has a `rand` feature, when a table has feature variations or a version after 1.1,
-/// and when a table cannot be read. HarfRust picks the alternates of `rand` from a sequence of
-/// random numbers that starts again with each shaped range (harfrust 0.16.2, 2026-12-21).
+/// when the tables hold more than [`MAX_RECORDS`], and when a table cannot be read. HarfRust picks
+/// the alternates of `rand` from a sequence of random numbers that starts again with each shaped
+/// range (harfrust 0.16.2, 2026-12-21).
 pub(super) fn lookup_reach(
     gsub: Option<Result<Gsub<'_>, ReadError>>,
     gpos: Option<Result<Gpos<'_>, ReadError>>,
@@ -89,6 +92,7 @@ pub(super) fn lookup_reach(
         backward: 0,
         backtrack: 0,
     };
+    let budget = Budget(Cell::new(MAX_RECORDS));
     let mut add = |found: LookupReach| -> Option<()> {
         reach.backward = reach.backward.checked_add(found.backward)?;
         reach.backtrack = reach.backtrack.max(found.backtrack);
@@ -109,11 +113,11 @@ pub(super) fn lookup_reach(
             return None;
         }
         let lookups = gsub.lookup_list().ok()?.lookups();
-        if changes_what_lookups_skip(&lookups, classes)? {
+        if changes_what_lookups_skip(&lookups, classes, &budget)? {
             return None;
         }
-        let applied = applications(&features, lookups.len())?;
-        add(Lookups::new(lookups).lookup_reach(&applied)?)?;
+        let applied = applications(&features, lookups.len(), &budget)?;
+        add(Lookups::new(lookups, &budget).lookup_reach(&applied)?)?;
     }
     if let Some(gpos) = gpos {
         let gpos = gpos.ok()?;
@@ -121,10 +125,44 @@ pub(super) fn lookup_reach(
             return None;
         }
         let lookups = gpos.lookup_list().ok()?.lookups();
-        let applied = applications(&gpos.feature_list().ok()?, lookups.len())?;
-        add(Lookups::new(lookups).lookup_reach(&applied)?)?;
+        let applied = applications(&gpos.feature_list().ok()?, lookups.len(), &budget)?;
+        add(Lookups::new(lookups, &budget).lookup_reach(&applied)?)?;
     }
     Some(reach)
+}
+
+/// How many records of a font's tables [`lookup_reach`] reads before it gives the font no bound.
+/// Offsets in a font can share a table, so a small font can hold more records than bytes. Of the
+/// fonts of the iOS 27.2 simulator's runtime, Hiragino Maru Gothic takes the most, 135,455 records
+/// (2026-12-22).
+const MAX_RECORDS: usize = 1 << 20;
+
+/// How many more records [`lookup_reach`] reads.
+struct Budget(Cell<usize>);
+
+impl Budget {
+    /// Takes `records` out of the budget, or returns `None` when it holds fewer.
+    fn take(&self, records: usize) -> Option<()> {
+        self.0.set(self.0.get().checked_sub(records)?);
+        Some(())
+    }
+
+    /// Returns whether `test` holds for an item of `items`, each of which counts as a record, or
+    /// `None` when an item before the first that it holds for cannot be read or `test` gives `None`
+    /// for it.
+    fn any<T>(
+        &self,
+        items: impl Iterator<Item = Result<T, ReadError>>,
+        mut test: impl FnMut(T) -> Option<bool>,
+    ) -> Option<bool> {
+        for item in items {
+            self.take(1)?;
+            if test(item.ok()?)? {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
 }
 
 /// Returns whether a substitution of `lookups` can delete a glyph that is not in the class of marks
@@ -139,22 +177,27 @@ pub(super) fn lookup_reach(
 fn changes_what_lookups_skip<'a>(
     lookups: &LayoutOffsetArray<'a, SubstitutionLookup<'a>>,
     classes: Option<&ClassDef<'_>>,
+    budget: &Budget,
 ) -> Option<bool> {
     let mark = |glyph: GlyphId| classes.is_some_and(|classes| classes.get(glyph) == 3);
     for lookup in lookups.iter() {
+        budget.take(1)?;
         let found = match lookup.ok()?.subtables().ok()? {
-            SubstitutionSubtables::Single(subtables) => {
-                any(subtables.iter(), |subtable| single_changes(&subtable, mark))
-            }
-            SubstitutionSubtables::Multiple(subtables) => any(subtables.iter(), |subtable| {
-                multiple_changes(&subtable, mark)
+            SubstitutionSubtables::Single(subtables) => budget.any(subtables.iter(), |subtable| {
+                single_changes(&subtable, mark, budget)
             }),
-            SubstitutionSubtables::Alternate(subtables) => any(subtables.iter(), |subtable| {
-                alternate_changes(&subtable, mark)
-            }),
-            SubstitutionSubtables::Ligature(subtables) => any(subtables.iter(), |subtable| {
-                ligature_changes(&subtable, mark)
-            }),
+            SubstitutionSubtables::Multiple(subtables) => budget
+                .any(subtables.iter(), |subtable| {
+                    multiple_changes(&subtable, mark, budget)
+                }),
+            SubstitutionSubtables::Alternate(subtables) => budget
+                .any(subtables.iter(), |subtable| {
+                    alternate_changes(&subtable, mark, budget)
+                }),
+            SubstitutionSubtables::Ligature(subtables) => budget
+                .any(subtables.iter(), |subtable| {
+                    ligature_changes(&subtable, mark, budget)
+                }),
             SubstitutionSubtables::Contextual(_)
             | SubstitutionSubtables::ChainContextual(_)
             | SubstitutionSubtables::EmptyExtension => Some(false),
@@ -167,38 +210,32 @@ fn changes_what_lookups_skip<'a>(
     Some(false)
 }
 
-/// Returns whether `test` holds for an item of `items`, or `None` when an item before the first
-/// that it holds for cannot be read or `test` gives `None` for it.
-fn any<T>(
-    items: impl Iterator<Item = Result<T, ReadError>>,
-    mut test: impl FnMut(T) -> Option<bool>,
-) -> Option<bool> {
-    for item in items {
-        if test(item.ok()?)? {
-            return Some(true);
-        }
-    }
-    Some(false)
-}
-
 /// Returns whether `subtable` replaces a glyph with one that `mark` treats the other way, or
 /// `None` when it has a format that this does not read.
-fn single_changes(subtable: &SingleSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
+fn single_changes(
+    subtable: &SingleSubst<'_>,
+    mark: impl Fn(GlyphId) -> bool,
+    budget: &Budget,
+) -> Option<bool> {
     match subtable {
         SingleSubst::Format1(subtable) => {
             let delta = i64::from(subtable.delta_glyph_id());
-            Some(subtable.coverage().ok()?.iter().any(|glyph| {
+            budget.any(subtable.coverage().ok()?.iter().map(Ok), |glyph| {
                 let moved = (i64::from(glyph.to_u32()) + delta) & 0xFFFF;
-                u32::try_from(moved).is_ok_and(|moved| mark(GlyphId::new(moved)) != mark(glyph))
-            }))
+                Some(
+                    u32::try_from(moved)
+                        .is_ok_and(|moved| mark(GlyphId::new(moved)) != mark(glyph)),
+                )
+            })
         }
-        SingleSubst::Format2(subtable) => Some(
+        SingleSubst::Format2(subtable) => budget.any(
             subtable
                 .coverage()
                 .ok()?
                 .iter()
                 .zip(subtable.substitute_glyph_ids())
-                .any(|(glyph, replacement)| mark(replacement.get().into()) != mark(glyph)),
+                .map(Ok),
+            |(glyph, replacement)| Some(mark(replacement.get().into()) != mark(glyph)),
         ),
         _ => None,
     }
@@ -207,18 +244,23 @@ fn single_changes(subtable: &SingleSubst<'_>, mark: impl Fn(GlyphId) -> bool) ->
 /// Returns whether `subtable` replaces a glyph that `mark` does not accept with no glyphs or with
 /// glyphs of which it accepts one, or one that it accepts with glyphs of which it does not accept
 /// one, or `None` when it has a format that this does not read.
-fn multiple_changes(subtable: &MultipleSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
+fn multiple_changes(
+    subtable: &MultipleSubst<'_>,
+    mark: impl Fn(GlyphId) -> bool,
+    budget: &Budget,
+) -> Option<bool> {
     let MultipleSubst::Format1(subtable) = subtable else {
         return None;
     };
     let glyphs = subtable.coverage().ok()?.iter();
     let sequences = subtable.sequences().iter();
-    any(
+    budget.any(
         glyphs
             .zip(sequences)
             .map(|(glyph, sequence)| Ok((glyph, sequence?))),
         |(glyph, sequence)| {
             let replacements = sequence.substitute_glyph_ids();
+            budget.take(replacements.len())?;
             let marks = replacements
                 .iter()
                 .filter(|replacement| mark(replacement.get().into()));
@@ -237,17 +279,20 @@ fn multiple_changes(subtable: &MultipleSubst<'_>, mark: impl Fn(GlyphId) -> bool
 fn alternate_changes(
     subtable: &AlternateSubst<'_>,
     mark: impl Fn(GlyphId) -> bool,
+    budget: &Budget,
 ) -> Option<bool> {
     let AlternateSubst::Format1(subtable) = subtable else {
         return None;
     };
     let glyphs = subtable.coverage().ok()?.iter();
     let sets = subtable.alternate_sets().iter();
-    any(
+    budget.any(
         glyphs.zip(sets).map(|(glyph, set)| Ok((glyph, set?))),
         |(glyph, set)| {
+            let alternates = set.alternate_glyph_ids();
+            budget.take(alternates.len())?;
             Some(
-                set.alternate_glyph_ids()
+                alternates
                     .iter()
                     .any(|alternate| mark(alternate.get().into()) != mark(glyph)),
             )
@@ -258,17 +303,22 @@ fn alternate_changes(
 /// Returns whether `subtable` joins glyphs into a ligature that `mark` accepts though it does not
 /// accept one of them, or into one that it does not accept though it accepts them all, or `None`
 /// when it has a format that this does not read.
-fn ligature_changes(subtable: &LigatureSubst<'_>, mark: impl Fn(GlyphId) -> bool) -> Option<bool> {
+fn ligature_changes(
+    subtable: &LigatureSubst<'_>,
+    mark: impl Fn(GlyphId) -> bool,
+    budget: &Budget,
+) -> Option<bool> {
     let LigatureSubst::Format1(subtable) = subtable else {
         return None;
     };
     let glyphs = subtable.coverage().ok()?.iter();
     let sets = subtable.ligature_sets().iter();
-    any(
+    budget.any(
         glyphs.zip(sets).map(|(glyph, set)| Ok((glyph, set?))),
         |(first, set)| {
-            any(set.ligatures().iter(), |ligature| {
+            budget.any(set.ligatures().iter(), |ligature| {
                 let components = ligature.component_glyph_ids();
+                budget.take(components.len())?;
                 let all_marks = mark(first)
                     && components
                         .iter()
@@ -282,18 +332,15 @@ fn ligature_changes(subtable: &LigatureSubst<'_>, mark: impl Fn(GlyphId) -> bool
 /// Returns for each of `count` lookups how many features with different tags hold it, which bounds
 /// how often shaping applies it, because HarfRust applies the lookups of each stage of its plan
 /// once and gives every feature one stage. Returns `None` when a feature cannot be read or names a
-/// lookup past `count`.
-fn applications(features: &FeatureList<'_>, count: usize) -> Option<Vec<u16>> {
+/// lookup past `count`, and when `budget` runs out.
+fn applications(features: &FeatureList<'_>, count: usize, budget: &Budget) -> Option<Vec<u16>> {
     let mut held: Vec<(u16, Tag)> = Vec::new();
     for record in features.feature_records() {
         let feature = record.feature(features.offset_data()).ok()?;
         let tag = record.feature_tag();
-        held.extend(
-            feature
-                .lookup_list_indices()
-                .iter()
-                .map(|index| (index.get(), tag)),
-        );
+        let indices = feature.lookup_list_indices();
+        budget.take(1 + indices.len())?;
+        held.extend(indices.iter().map(|index| (index.get(), tag)));
     }
     held.sort_unstable();
     held.dedup();
@@ -313,8 +360,9 @@ trait Lookup {
     fn flag(&self) -> LookupFlag;
 
     /// Returns the reach of the lookup's subtables, given the reach of the lookups that their
-    /// rules apply, or `None` when it has no bound.
-    fn reach(&self, nested: &mut dyn FnMut(u16) -> Option<Reach>) -> Option<Reach>;
+    /// rules apply, or `None` when it has no bound or `budget` runs out.
+    fn reach(&self, nested: &mut dyn FnMut(u16) -> Option<Reach>, budget: &Budget)
+    -> Option<Reach>;
 }
 
 /// What reading a lookup has found so far.
@@ -326,15 +374,20 @@ enum Found {
 }
 
 /// The lookups of a table, with the reach of each one that has been read.
-struct Lookups<'a, T: FontRead<'a, Args = ()>> {
-    lookups: LayoutOffsetArray<'a, T>,
+struct Lookups<'a, 'b, T: FontRead<'a, Args = ()>> {
+    table: LayoutOffsetArray<'a, T>,
     found: Vec<Found>,
+    budget: &'b Budget,
 }
 
-impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
-    fn new(lookups: LayoutOffsetArray<'a, T>) -> Self {
+impl<'a, 'b, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, 'b, T> {
+    fn new(lookups: LayoutOffsetArray<'a, T>, budget: &'b Budget) -> Self {
         let found = vec![Found::Unread; lookups.len()];
-        Self { lookups, found }
+        Self {
+            table: lookups,
+            found,
+            budget,
+        }
     }
 
     /// Returns the sum over the lookups of the glyphs that each reads after the glyph where it
@@ -380,8 +433,9 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
             Found::Unread => {}
         }
         self.found[slot] = Found::Reading;
-        let reach = self.lookups.get(slot).ok().and_then(|lookup| {
-            let reach = lookup.reach(&mut |nested| self.reach(nested, depth + 1))?;
+        let budget = self.budget;
+        let reach = self.table.get(slot).ok().and_then(|lookup| {
+            let reach = lookup.reach(&mut |nested| self.reach(nested, depth + 1), budget)?;
             let skips =
                 LookupFlag::IGNORE_BASE_GLYPHS.to_bits() | LookupFlag::IGNORE_LIGATURES.to_bits();
             let bounded = reach.nesting <= MAX_NESTING
@@ -399,17 +453,21 @@ impl Lookup for SubstitutionLookup<'_> {
         self.lookup_flag()
     }
 
-    fn reach(&self, nested: &mut dyn FnMut(u16) -> Option<Reach>) -> Option<Reach> {
+    fn reach(
+        &self,
+        nested: &mut dyn FnMut(u16) -> Option<Reach>,
+        budget: &Budget,
+    ) -> Option<Reach> {
         match self.subtables().ok()? {
             SubstitutionSubtables::Single(_)
             | SubstitutionSubtables::Alternate(_)
             | SubstitutionSubtables::EmptyExtension => Some(Reach::ONE),
             SubstitutionSubtables::Multiple(subtables) => {
-                let resizes = any(subtables.iter(), |subtable| {
+                let resizes = budget.any(subtables.iter(), |subtable| {
                     let MultipleSubst::Format1(subtable) = subtable else {
                         return None;
                     };
-                    any(subtable.sequences().iter(), |sequence| {
+                    budget.any(subtable.sequences().iter(), |sequence| {
                         Some(sequence.substitute_glyph_ids().len() != 1)
                     })
                 })?;
@@ -420,6 +478,7 @@ impl Lookup for SubstitutionLookup<'_> {
             }
             SubstitutionSubtables::Ligature(subtables) => {
                 subtables.iter().try_fold(Reach::ONE, |reach, subtable| {
+                    budget.take(1)?;
                     let LigatureSubst::Format1(subtable) = subtable.ok()? else {
                         return None;
                     };
@@ -427,10 +486,12 @@ impl Lookup for SubstitutionLookup<'_> {
                         .ligature_sets()
                         .iter()
                         .try_fold(reach, |reach, set| {
+                            budget.take(1)?;
                             set.ok()?
                                 .ligatures()
                                 .iter()
                                 .try_fold(reach, |reach, ligature| {
+                                    budget.take(1)?;
                                     let from = ligature.ok()?.component_count();
                                     Some(reach.widest(Reach {
                                         from,
@@ -443,12 +504,12 @@ impl Lookup for SubstitutionLookup<'_> {
             }
             SubstitutionSubtables::Contextual(subtables) => {
                 subtables.iter().try_fold(Reach::ONE, |reach, subtable| {
-                    Some(reach.widest(context_reach(&subtable.ok()?, nested)?))
+                    Some(reach.widest(context_reach(&subtable.ok()?, nested, budget)?))
                 })
             }
             SubstitutionSubtables::ChainContextual(subtables) => {
                 subtables.iter().try_fold(Reach::ONE, |reach, subtable| {
-                    Some(reach.widest(chained_context_reach(&subtable.ok()?, nested)?))
+                    Some(reach.widest(chained_context_reach(&subtable.ok()?, nested, budget)?))
                 })
             }
             SubstitutionSubtables::Reverse(_) => None,
@@ -461,7 +522,11 @@ impl Lookup for PositionLookup<'_> {
         self.lookup_flag()
     }
 
-    fn reach(&self, nested: &mut dyn FnMut(u16) -> Option<Reach>) -> Option<Reach> {
+    fn reach(
+        &self,
+        nested: &mut dyn FnMut(u16) -> Option<Reach>,
+        budget: &Budget,
+    ) -> Option<Reach> {
         match self.subtables().ok()? {
             PositionSubtables::Single(_) | PositionSubtables::EmptyExtension => Some(Reach::ONE),
             PositionSubtables::Pair(_) => Some(Reach::PAIR),
@@ -471,12 +536,12 @@ impl Lookup for PositionLookup<'_> {
             | PositionSubtables::MarkToMark(_) => Some(Reach::BACK),
             PositionSubtables::Contextual(subtables) => {
                 subtables.iter().try_fold(Reach::ONE, |reach, subtable| {
-                    Some(reach.widest(context_reach(&subtable.ok()?, nested)?))
+                    Some(reach.widest(context_reach(&subtable.ok()?, nested, budget)?))
                 })
             }
             PositionSubtables::ChainContextual(subtables) => {
                 subtables.iter().try_fold(Reach::ONE, |reach, subtable| {
-                    Some(reach.widest(chained_context_reach(&subtable.ok()?, nested)?))
+                    Some(reach.widest(chained_context_reach(&subtable.ok()?, nested, budget)?))
                 })
             }
         }
@@ -484,19 +549,23 @@ impl Lookup for PositionLookup<'_> {
 }
 
 /// Returns the reach of the rules of a contextual subtable, or `None` for a format that this
-/// does not read.
+/// does not read and when `budget` runs out.
 fn context_reach(
     subtable: &SequenceContext<'_>,
     nested: &mut dyn FnMut(u16) -> Option<Reach>,
+    budget: &Budget,
 ) -> Option<Reach> {
+    budget.take(1)?;
     let mut reach = Reach::ONE;
     let mut add = |count: u16, records: &[SequenceLookupRecord]| {
+        budget.take(1 + records.len())?;
         reach = reach.widest(rule_reach((0, count, 0), records, nested)?);
         Some(())
     };
     match subtable {
         SequenceContext::Format1(subtable) => {
             for set in subtable.seq_rule_sets().iter().flatten() {
+                budget.take(1)?;
                 for rule in set.ok()?.seq_rules().iter() {
                     let rule = rule.ok()?;
                     add(rule.glyph_count(), rule.seq_lookup_records())?;
@@ -505,6 +574,7 @@ fn context_reach(
         }
         SequenceContext::Format2(subtable) => {
             for set in subtable.class_seq_rule_sets().iter().flatten() {
+                budget.take(1)?;
                 for rule in set.ok()?.class_seq_rules().iter() {
                     let rule = rule.ok()?;
                     add(rule.glyph_count(), rule.seq_lookup_records())?;
@@ -524,18 +594,22 @@ fn context_reach(
 fn chained_context_reach(
     subtable: &ChainedSequenceContext<'_>,
     nested: &mut dyn FnMut(u16) -> Option<Reach>,
+    budget: &Budget,
 ) -> Option<Reach> {
+    budget.take(1)?;
     let mut reach = Reach {
         chained: true,
         ..Reach::ONE
     };
     let mut add = |counts: (u16, u16, u16), records: &[SequenceLookupRecord]| {
+        budget.take(1 + records.len())?;
         reach = reach.widest(rule_reach(counts, records, nested)?);
         Some(())
     };
     match subtable {
         ChainedSequenceContext::Format1(subtable) => {
             for set in subtable.chained_seq_rule_sets().iter().flatten() {
+                budget.take(1)?;
                 for rule in set.ok()?.chained_seq_rules().iter() {
                     let rule = rule.ok()?;
                     let counts = (
@@ -549,6 +623,7 @@ fn chained_context_reach(
         }
         ChainedSequenceContext::Format2(subtable) => {
             for set in subtable.chained_class_seq_rule_sets().iter().flatten() {
+                budget.take(1)?;
                 for rule in set.ok()?.chained_class_seq_rules().iter() {
                     let rule = rule.ok()?;
                     let counts = (
@@ -606,13 +681,14 @@ mod tests {
 
     use super::{MAX_NESTING, lookup_reach};
 
+    fn words(words: &[u16]) -> Vec<u8> {
+        words.iter().copied().flat_map(u16::to_be_bytes).collect()
+    }
+
     /// Returns a `GSUB` table that applies none of its `count` lookups, of which each but the last
     /// applies the next one to glyph 1, and the last replaces glyph 1 with glyph 2. When `reversed`
     /// holds, each but the first applies the one before it, and the first replaces the glyph.
     fn nested(count: u16, reversed: bool) -> Vec<u8> {
-        let words = |words: &[u16]| -> Vec<u8> {
-            words.iter().copied().flat_map(u16::to_be_bytes).collect()
-        };
         let mut lookups: Vec<Vec<u8>> = (1..count)
             .map(|index| if reversed { index - 1 } else { index })
             .map(|applied| words(&[6, 0, 1, 8, 3, 0, 1, 16, 0, 1, 0, applied, 1, 1, 1]))
@@ -631,6 +707,34 @@ mod tests {
             lookups.concat(),
         ]
         .concat()
+    }
+
+    /// Returns a `GSUB` table with one lookup, which replaces glyph 1 with glyph 2, and `count`
+    /// features that all share one list, which names the lookup 1,024 times.
+    fn sharing(count: u16) -> Vec<u8> {
+        let record = [b"calt".to_vec(), (2 + 6 * count).to_be_bytes().to_vec()].concat();
+        [
+            words(&[1, 0, 10, 38, 12, 0, 1, 4]),
+            words(&[1, 0, 1, 8, 2, 8, 1, 2, 1, 1, 1]),
+            words(&[count]),
+            record.repeat(usize::from(count)),
+            words(&[0, 1_024]),
+            words(&[0; 1_024]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn features_that_share_a_long_list_of_lookups_have_no_bound() {
+        for (count, bounded) in [(1, true), (2_048, false)] {
+            let table = sharing(count);
+            let gsub = Gsub::read(FontData::new(&table));
+            assert_eq!(
+                lookup_reach(Some(gsub), None, None).is_some(),
+                bounded,
+                "{count} features"
+            );
+        }
     }
 
     #[test]
