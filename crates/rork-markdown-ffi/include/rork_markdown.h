@@ -893,7 +893,8 @@ typedef struct {
   /**
    * The width of the widest word in a cell of the header row. In any other cell, the width of
    * the text from its start to the end of its first word, so that white space before the word
-   * counts too. The words are the ranges that `rmd_word_ranges` finds.
+   * counts too. The words are the ranges that `rmd_word_ranges` finds. The width is 0 for a cell
+   * without words.
    */
   float word;
 } RmdCellWidths;

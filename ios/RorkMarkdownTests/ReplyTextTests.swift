@@ -518,8 +518,7 @@ func lineMoveOntoALineInsideACharacterLandsAfterIt(
     surface.reply = document.layout
     let unit = try #require(document.layout.allUnits().first)
     try #require(unit.layout.lines.count >= 2)
-    let second = unit.layout.lines[1].bounds
-    try #require(unit.layout.textRange(onLinesIn: second.minY..<second.maxY).lowerBound == 2)
+    try #require(unit.layout.start(ofLine: 1) == 2)
     let start = surface.beginningOfDocument
     let position = try #require(surface.position(from: start, offset: offset))
     let below = try #require(surface.position(from: position, in: .down, offset: 1))

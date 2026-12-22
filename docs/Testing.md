@@ -68,6 +68,7 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `history` | The latest 20 of 120 messages, with a button above them that shows 20 earlier ones. |
 | `code` | A reply with Swift and Python code that streams in, colored by a small highlighter. |
 | `blocks` | A reply that streams in with a bar chart and a terminal, which the app's own views draw in place of two code blocks. |
+| `tables` | A reply that streams in with a table of wrapped text and a table of aligned numbers. |
 
 The sample replies are invented, and their links point only to example.com.
 

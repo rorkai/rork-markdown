@@ -226,6 +226,29 @@ enum SampleReplies {
         The file has one row for every five minutes.
         """
 
+    static let gaugeChoiceQuestion = "Which rain gauge should I buy?"
+
+    static let gaugeChoiceAnswer = """
+        A tipping bucket suits most gardens. The two common kinds differ in **upkeep**:
+
+        | Gauge | What to know before you buy it |
+        | --- | --- |
+        | Tipping bucket | Counts each tip of a small bucket, so it needs a level base and a clean \
+        funnel. See the [setup guide](https://example.com/setup). |
+        | Optical | Has no moving parts and hardly needs care.<br>It costs *twice* as much and \
+        reads ~~snow~~ hail as rain. |
+
+        Here is how close each one came to a manual gauge last week:
+
+        | Day | Bucket | Optical |
+        | :-- | --: | :-: |
+        | Monday | 4.2 mm | 4.4 mm |
+        | Wednesday | 12.5 mm | 11.9 mm |
+        | Thursday | 21.3 mm | 23.0 mm |
+
+        Set `tip_volume` to 0.2 for the bucket, and compare it with a manual gauge once a month.
+        """
+
     static let arabicQuestion = "ما الذي أحتاجه لنزهة في نهاية الأسبوع؟"
 
     static let arabicAnswer = """
@@ -255,6 +278,11 @@ enum SampleReplies {
         let items = ["bread", "apples", "water"]
         print(items.count)
         ```
+
+        | الغرض | العدد | ملاحظات |
+        | --- | --: | --- |
+        | ماء | 4 | زجاجة لكل شخص، وزجاجة إضافية في الأيام الحارة |
+        | خبز | 2 | طازج من الصباح |
 
         اقرأ المزيد على [الموقع](https://example.com).
         """

@@ -19,7 +19,7 @@ For chat apps that show replies a few characters at a time.</p>
 
 Chat apps show an AI reply a few characters at a time. Rendering that text as native Markdown while it arrives is hard. Syntax arrives half-written, and text the reader has already seen must not jump as more lands. Code blocks can run to thousands of lines, and math has to be typeset.
 
-rork-markdown parses the text in one Rust core that reads each new piece as it arrives. Each platform then updates only the blocks that changed. On iOS, the core also lays out most of the text, and TextKit 2 lays out the rest, such as tables and code. On Android, the platform's own views do.
+rork-markdown parses the text in one Rust core that reads each new piece as it arrives. Each platform then updates only the blocks that changed. On iOS, the core also lays out most of the text, and TextKit 2 lays out the rest, such as code. On Android, the platform's own views do.
 
 ## Status
 

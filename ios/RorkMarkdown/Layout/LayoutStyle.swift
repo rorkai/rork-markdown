@@ -321,6 +321,9 @@ package struct LayoutStyle: Sendable {
     package var codeBlockPadding: BlockPadding
     package var mathBlockPadding: BlockPadding
 
+    /// The space between the edges of a table cell and its text.
+    package var tableCellPadding: BlockPadding
+
     /// The backgrounds of headings of levels 1 to 6, in that order, where `nil` draws none.
     package var headingBackgrounds: [BlockBackground?]
 
@@ -391,6 +394,7 @@ package struct LayoutStyle: Sendable {
         headingPadding: [BlockPadding],
         codeBlockPadding: BlockPadding,
         mathBlockPadding: BlockPadding,
+        tableCellPadding: BlockPadding,
         headingBackgrounds: [BlockBackground?],
         codeBlockBackground: BlockBackground?,
         mathBlockBackground: BlockBackground?,
@@ -421,6 +425,7 @@ package struct LayoutStyle: Sendable {
         self.headingPadding = headingPadding
         self.codeBlockPadding = codeBlockPadding
         self.mathBlockPadding = mathBlockPadding
+        self.tableCellPadding = tableCellPadding
         self.headingBackgrounds = headingBackgrounds
         self.codeBlockBackground = codeBlockBackground
         self.mathBlockBackground = mathBlockBackground
@@ -590,6 +595,7 @@ package struct LayoutStyle: Sendable {
             headingPadding: Array(repeating: .zero, count: headingStyles.count),
             codeBlockPadding: codeBlockPadding,
             mathBlockPadding: Self.mathBlockInsets,
+            tableCellPadding: BlockPadding(top: 8, left: 12, bottom: 8, right: 12),
             headingBackgrounds: Array(repeating: nil, count: headingStyles.count),
             codeBlockBackground: Self.codeBlockCard,
             mathBlockBackground: nil,

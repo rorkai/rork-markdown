@@ -46,8 +46,8 @@ package final class BlockLayout: UnitLayout {
 
     /// Whether lines wrap at ``width``.
     ///
-    /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
-    /// ``maximumUnwrappedWidth``.
+    /// The lines of a code block at the root of the reply do not wrap, and neither do those of a
+    /// table cell while the table measures them. A line wraps only past ``maximumUnwrappedWidth``.
     package let wrapsLines: Bool
 
     /// The width in points of the widest line and the padding after it, which is at least
@@ -84,6 +84,9 @@ package final class BlockLayout: UnitLayout {
 
     private var firstParagraphLineSpacing: CGFloat = 0
 
+    /// The space in points to the right of lines that do not wrap.
+    private let trailingPadding: CGFloat
+
     /// The top of the first line's box and the lowest bottom of a line's glyphs or of a quote's
     /// rule, or `nil` without lines.
     ///
@@ -107,6 +110,8 @@ package final class BlockLayout: UnitLayout {
 
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
+
+    package let inkCanLeaveItsLine = false
 
     /// About how many bytes of memory the layout keeps.
     ///
@@ -373,6 +378,8 @@ package final class BlockLayout: UnitLayout {
     ///     whenever the reply lays out its text with the core, even if the core has turned down
     ///     every unit so far, so that all items of a list are measured alike. Pass `nil` when the
     ///     reply lays out all of its text with TextKit 2.
+    ///   - wrapsLines: Whether lines wrap at `width`. The lines of a code block at the root never
+    ///     do.
     package init(
         block: PatchBlock,
         source: SourceSpan,
@@ -381,11 +388,14 @@ package final class BlockLayout: UnitLayout {
         children: UnitChildren? = nil,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
-        gutterFonts: CoreFontState? = nil
+        gutterFonts: CoreFontState? = nil,
+        wrapsLines: Bool = true
     ) {
         self.width = width
         self.style = style
-        wrapsLines = block.records.first?.kind != .code
+        let kind = block.records.first?.kind
+        self.wrapsLines = wrapsLines && kind != .code
+        trailingPadding = kind == .code ? style.codeBlockPadding.right : 0
         let text = BlockText(
             block: block,
             source: source,
@@ -410,7 +420,7 @@ package final class BlockLayout: UnitLayout {
         string.fixAttributes(in: fullRange)
         let inkChecked = Self.paragraphsToCheckForInk(in: string, styleFonts: styleFonts)
         let container = NSTextContainer(
-            size: CGSize(width: wrapsLines ? width : Self.maximumUnwrappedWidth, height: 0)
+            size: CGSize(width: self.wrapsLines ? width : Self.maximumUnwrappedWidth, height: 0)
         )
         container.lineFragmentPadding = 0
         contentStorage.addTextLayoutManager(layoutManager)
@@ -567,6 +577,19 @@ package final class BlockLayout: UnitLayout {
     package func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int> {
         let band = lineIndices(in: heights)
         return start(ofLine: band.lowerBound)..<start(ofLine: band.upperBound)
+    }
+
+    package func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool {
+        textRange(onLinesIn: heights).contains(offset)
+    }
+
+    package func extents(
+        of ranges: [Range<Int>],
+        onLine line: Int
+    ) -> [[ClosedRange<CGFloat>]] {
+        ranges.map { range in
+            selectionRects(in: range, onLines: line..<line + 1).map { $0.rect.minX...$0.rect.maxX }
+        }
     }
 
     /// Returns the rectangles that a selection of a range of ``text`` covers on the lines that
@@ -1528,11 +1551,8 @@ package final class BlockLayout: UnitLayout {
             verticalInkExtent = first.bounds.minY...max(first.bounds.minY, bottom)
         }
         contentWidth = width
-        if !wrapsLines {
-            let trailing = style.codeBlockPadding.right
-            if widestLine + trailing > width {
-                contentWidth = (widestLine + trailing).rounded(.up)
-            }
+        if !wrapsLines, widestLine + trailingPadding > width {
+            contentWidth = (widestLine + trailingPadding).rounded(.up)
         }
         drawingBounds = CGRect(
             x: min(0, surface.minX),

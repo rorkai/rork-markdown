@@ -32,7 +32,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// Whether lines wrap at ``width``.
     ///
     /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
-    /// ``BlockLayout/maximumUnwrappedWidth``.
+    /// ``BlockLayout/maximumUnwrappedWidth``. The lines of a table cell do not wrap at all while
+    /// the table measures them.
     package let wrapsLines: Bool
 
     /// The height in points, which holds every line.
@@ -76,6 +77,8 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
+
+    package let inkCanLeaveItsLine = true
 
     /// The width in points of the widest line and the padding after it, which is at least
     /// ``width``.
@@ -344,6 +347,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
     ///     the offsets of their opening delimiters in the reply's source.
+    ///   - wrapsLines: Whether lines wrap at `width`. The lines of a code block at the root never
+    ///     do.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
     package init?(
         block: PatchBlock,
@@ -354,12 +359,20 @@ package final class CoreBlockLayout: UnitLayout {
         children: UnitChildren? = nil,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
-        sourceFormulas: Set<UInt32> = []
+        sourceFormulas: Set<UInt32> = [],
+        wrapsLines: Bool = true
     ) throws(CoreFontState.Failure) {
         self.width = width
         self.style = style
         self.fonts = fonts
-        wrapsLines = block.records.first?.kind != .code
+        let kind = block.records.first?.kind
+        self.wrapsLines = wrapsLines && kind != .code
+        if kind == .code {
+            wrappingWidth = BlockLayout.maximumUnwrappedWidth
+        } else {
+            wrappingWidth = wrapsLines && width > 0 ? width : .infinity
+        }
+        trailingPadding = kind == .code ? style.codeBlockPadding.right : 0
         let blockText = BlockText(
             block: block,
             source: source,
@@ -389,6 +402,15 @@ package final class CoreBlockLayout: UnitLayout {
         leadingSpacing = blockText.leadingSpacing + (paragraphs.isEmpty ? 0 : firstLineSpacing)
         prepareDrawing(of: blockText)
     }
+
+    /// The space in points to the right of lines that do not wrap.
+    private let trailingPadding: CGFloat
+
+    /// The width in points that the core wraps lines at.
+    ///
+    /// It has no end when the lines of a table cell do not wrap, because right-to-left text then
+    /// starts at the left edge instead of the right one.
+    private let wrappingWidth: CGFloat
 
     private var firstLineSpacing: CGFloat = 0
     private var lastParagraphSpacing: CGFloat = 0
@@ -496,11 +518,7 @@ package final class CoreBlockLayout: UnitLayout {
             if paragraphText.utf16.count(where: { $0 == 0x09 }) > Self.maximumTabsOnLine {
                 return false
             }
-            var coreStyle = Self.coreStyle(
-                of: paragraphStyle,
-                width: !wrapsLines
-                    ? BlockLayout.maximumUnwrappedWidth : width > 0 ? width : .infinity
-            )
+            var coreStyle = Self.coreStyle(of: paragraphStyle, width: wrappingWidth)
             var shownAsSource = sourceFormulas
             let (runs, coreFormulas, firstLayout) = try layOut(
                 range,
@@ -980,6 +998,36 @@ package final class CoreBlockLayout: UnitLayout {
         return start(ofLineOrEnd: band.lowerBound)..<start(ofLineOrEnd: band.upperBound)
     }
 
+    package func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool {
+        textRange(onLinesIn: heights).contains(offset)
+    }
+
+    /// Returns where some ranges of ``text`` lie on a line.
+    ///
+    /// The call reads the line from the core once, however many ranges there are.
+    package func extents(
+        of ranges: [Range<Int>],
+        onLine line: Int
+    ) -> [[ClosedRange<CGFloat>]] {
+        let start = paragraphs[placements[line].paragraph].start
+        let clusters = clusters(ofLine: line)
+        var next = 0
+        return ranges.map { range in
+            while next < clusters.count,
+                clusters[next].textRange.upperBound + start <= range.lowerBound
+            {
+                next += 1
+            }
+            let first = next
+            while next < clusters.count,
+                clusters[next].textRange.lowerBound + start < range.upperBound
+            {
+                next += 1
+            }
+            return clusters[first..<next].map(\.extent)
+        }
+    }
+
     /// Returns the heights that the carets, the selection rectangles and the link frames of a line
     /// cover.
     ///
@@ -1122,14 +1170,13 @@ package final class CoreBlockLayout: UnitLayout {
         links = findLinks(in: string, characters: characters)
         contentWidth = width
         if !wrapsLines {
-            let trailing = style.codeBlockPadding.right
-            let limit = BlockLayout.maximumUnwrappedWidth - trailing
+            let limit = BlockLayout.maximumUnwrappedWidth - trailingPadding
             let widestLine =
                 lines.indices.map {
                     max(lines[$0].bounds.maxX, min(fullExtent(ofLine: $0), limit))
                 }.max() ?? 0
-            if widestLine + trailing > width {
-                contentWidth = (widestLine + trailing).rounded(.up)
+            if widestLine + trailingPadding > width {
+                contentWidth = (widestLine + trailingPadding).rounded(.up)
             }
         }
         retainedBytes = estimateRetainedBytes()

@@ -311,7 +311,7 @@ package struct BlockText {
 
     /// Returns whether the first letter or directional mark of a paragraph outside directional
     /// isolates belongs to right-to-left text, or `nil` without one.
-    private static func runsRightToLeft(_ paragraph: String) -> Bool? {
+    static func runsRightToLeft(_ paragraph: String) -> Bool? {
         var openIsolates = 0
         for scalar in paragraph.unicodeScalars {
             switch scalar {
@@ -394,6 +394,9 @@ package struct BlockText {
         /// lines of code do.
         var isLeftToRight = false
 
+        /// Where the lines of the paragraphs lie in the width.
+        var alignment = NSTextAlignment.natural
+
         /// The width in points that the list's markers need before the text, which fits its last
         /// marker and the spacing after it and is at least the list indent.
         var gutter: CGFloat = 0
@@ -443,6 +446,10 @@ package struct BlockText {
         var isItalic = false
         var isStruck = false
         var isCode = false
+
+        /// Whether the text is that of a table cell, in which `<br>` is the only way to break a
+        /// line.
+        var isInCell = false
         var destination: String?
     }
 
@@ -515,6 +522,8 @@ package struct BlockText {
             appendLines(at: index, context: context)
         case .table:
             appendTable(at: index, context: context)
+        case .row:
+            appendCell(ofRow: index, context: context)
         case .thematicBreak:
             appendParagraph(context: context) { _ in }
             thematicBreaks.append(
@@ -761,6 +770,28 @@ package struct BlockText {
         }
     }
 
+    /// Appends the text of a table cell, from a row that holds only the cell.
+    ///
+    /// Line breaks at the end of the cell are left out, as in a browser. They would add an empty
+    /// line, on which TextKit finds the start of the cell for a tap.
+    ///
+    /// The lines lie at the left edge also in right-to-left text, and ``TableRowLayout`` moves them
+    /// to where their column aligns them. The core ignores the alignment.
+    private mutating func appendCell(ofRow index: Int, context: Context) {
+        var context = context
+        context.alignment = .left
+        let inline = Inline(isBold: records[index].flags & 1 != 0, isInCell: true)
+        appendParagraph(context: context) { text in
+            for cell in text.children(of: index) {
+                text.appendInlines(of: cell, inline: inline, style: context.text)
+            }
+            let breaks = text.string.string.utf16.reversed().prefix { $0 == 0x2028 }.count
+            text.string.deleteCharacters(
+                in: NSRange(location: text.string.length - breaks, length: breaks)
+            )
+        }
+    }
+
     private mutating func appendTable(at index: Int, context: Context) {
         var row = context
         for (_, rowIndex) in builtChildren(of: index) {
@@ -881,6 +912,7 @@ package struct BlockText {
         paragraph.paragraphSpacingBefore = spacingBefore
         paragraph.baseWritingDirection = context.isLeftToRight ? .leftToRight : .natural
         paragraph.lineBreakStrategy = .standard
+        paragraph.alignment = context.alignment
         Self.applyLineHeight(context.text, to: paragraph)
         let range = NSRange(location: start, length: string.length - start)
         if range.length > 0 {
@@ -946,6 +978,8 @@ package struct BlockText {
             case .link:
                 nested.destination = record.strings.first
                 appendInlines(of: child, inline: nested, style: text)
+            case .inlineHTML where inline.isInCell && Self.isLineBreak(record, in: source):
+                append("\n", attributes: runAttributes(inline, text))
             case .image, .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineMath:
@@ -996,6 +1030,16 @@ package struct BlockText {
                 sourceFont: style.codeSpan.font ?? text.font
             )
         )
+    }
+
+    /// Returns whether inline HTML is a `<br>` tag, in any letter case and with or without a slash
+    /// at its end.
+    static func isLineBreak(_ html: PatchRecord, in source: SourceSpan) -> Bool {
+        let tag = source.text(from: html.start, to: html.end).lowercased()
+        guard tag.hasPrefix("<br"), tag.hasSuffix(">") else {
+            return false
+        }
+        return ["", "/"].contains(tag.dropFirst(3).dropLast().filter { !$0.isWhitespace })
     }
 
     /// Returns the attributes of a run of text inside some inline elements.

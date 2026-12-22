@@ -241,10 +241,14 @@ extension ReplyLayout {
             return position
         }
         let caret = start.unit.layout.caretRect(at: start.offset)
+        let place = caret.midX - offset(of: start.unit, in: offsets)
         var unit = start.unit
         var line = start.unit.layout.line(ofCaretAt: start.offset) ?? -1
         for _ in 0..<lines.magnitude {
-            guard let next = self.line(besideLine: line, of: unit, below: lines > 0) else {
+            let next = self.line(besideLine: line, of: unit, below: lines > 0) {
+                place + offset(of: $0, in: offsets)
+            }
+            guard let next else {
                 return nil
             }
             (unit, line) = next
@@ -252,7 +256,7 @@ extension ReplyLayout {
         guard unit.layout.lines.indices.contains(line) else {
             return nil
         }
-        let x = caret.midX - offset(of: start.unit, in: offsets) + offset(of: unit, in: offsets)
+        let x = place + offset(of: unit, in: offsets)
         let layout = unit.layout
         var found = layout.offset(closestTo: x, onLine: line)
         if lines < 0, found > 0,
@@ -263,22 +267,23 @@ extension ReplyLayout {
         return ReplyTextPosition(unit: unit.id, offset: found)
     }
 
-    /// Returns the unit and the index of the laid-out line above or below a line of a unit, or
-    /// `nil` if no line is there.
+    /// Returns the unit and the index of the laid-out line above or below a line of a unit.
+    ///
+    /// The result is `nil` if no line is there. The closure gives the horizontal place of the caret
+    /// in a unit.
     private func line(
         besideLine line: Int,
         of unit: PlacedUnit,
-        below: Bool
+        below: Bool,
+        x: (PlacedUnit) -> CGFloat
     ) -> (unit: PlacedUnit, line: Int)? {
-        let target = below ? line + 1 : line - 1
-        if unit.layout.lines.indices.contains(target) {
+        if let target = unit.layout.line(besideLine: line, below: below) {
             return (unit, target)
         }
         var neighbor = below ? self.unit(after: unit.id) : self.unit(before: unit.id)
         while let candidate = neighbor {
-            let count = candidate.layout.lines.count
-            if count > 0 {
-                return (candidate, below ? 0 : count - 1)
+            if let line = candidate.layout.line(enteredFromAbove: below, at: x(candidate)) {
+                return (candidate, line)
             }
             neighbor = below ? self.unit(after: candidate.id) : self.unit(before: candidate.id)
         }
@@ -548,11 +553,14 @@ extension ReplyLayout {
             let lower = unit.id == first.unit.id ? first.offset : 0
             let upper = unit.id == last.unit.id ? max(lower, last.offset) : unit.layout.textLength
             let band = (area.minY - unit.top)..<(area.maxY - unit.top)
-            let shown = (lower..<upper).clamped(to: unit.layout.textRange(onLinesIn: band))
             let parts = unit.layout.selectionRects(in: lower..<upper, onLinesIn: band)
-            if !shown.isEmpty, !parts.isEmpty {
-                holdsStart = holdsStart || (unit.id == first.unit.id && shown.lowerBound == lower)
-                holdsEnd = unit.id == last.unit.id && shown.upperBound == upper
+            if !parts.isEmpty {
+                if unit.id == first.unit.id {
+                    holdsStart = unit.layout.holdsCharacter(at: lower, onLinesIn: band)
+                }
+                if unit.id == last.unit.id {
+                    holdsEnd = unit.layout.holdsCharacter(at: upper - 1, onLinesIn: band)
+                }
             }
             append(parts, of: unit, scrolledBy: offsets, to: &rects)
         }
