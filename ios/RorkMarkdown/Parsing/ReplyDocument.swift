@@ -25,9 +25,6 @@ package final class ReplyDocument {
     /// The TeX delimiters that the parser reads as math.
     private let mathDelimiters: MarkdownMathDelimiters
 
-    /// The TeX delimiters that replies created later read as math.
-    package static var mathDelimitersByDefault: MarkdownMathDelimiters = []
-
     private var parser: CoreParser?
     private var consumer = PatchConsumer()
 
@@ -87,7 +84,7 @@ package final class ReplyDocument {
         width: CGFloat,
         style: LayoutStyle,
         laysOutTextWithCore: Bool = ReplyLayout.laysOutTextWithCoreByDefault,
-        mathDelimiters: MarkdownMathDelimiters = ReplyDocument.mathDelimitersByDefault,
+        mathDelimiters: MarkdownMathDelimiters = .all,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)

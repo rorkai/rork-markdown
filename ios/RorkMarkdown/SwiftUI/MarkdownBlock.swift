@@ -4,8 +4,8 @@ public import SwiftUI
 ///
 /// A block style receives the default look of its blocks as `configuration.content` and returns
 /// it with the changes it wants. A property that no style sets keeps the default. Headings take
-/// their default color and line height from the reply's text. Code blocks have a color and a line
-/// height of their own.
+/// their default color and line height from the reply's text, and display formulas take their
+/// color from it. Code blocks have a color and a line height of their own.
 ///
 /// ```swift
 /// struct ChatHeadingStyle: MarkdownHeadingStyle {
@@ -67,8 +67,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// too. Space at the leading or trailing edge moves the text in from that edge of the view.
     /// Text wraps at the narrower width, and the lines of a code block scroll sideways within it.
     /// A background fills the padding as well as the text.
-    /// Only headings and code blocks at the top level of the reply get padding, not those inside a
-    /// list or a quote.
+    /// Only blocks at the top level of the reply get padding, not those inside a list or a quote.
     ///
     /// ```swift
     /// configuration.content
@@ -108,8 +107,8 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// Returns the block with a box of a color behind its text and its padding.
     ///
     /// The box spans the width of the view and has square corners. Its color follows the
-    /// appearance and the contrast setting of the view without a new layout. Only headings and code
-    /// blocks at the top level of the reply get a background, as with padding.
+    /// appearance and the contrast setting of the view without a new layout. Only blocks at the top
+    /// level of the reply get a background, as with padding.
     ///
     /// - Parameter color: The color of the box.
     /// - Returns: A copy of the block with the background.
@@ -122,8 +121,8 @@ public struct MarkdownBlock: Hashable, Sendable {
     ///
     /// The box spans the width of the view and takes the corner radius of `shape`. Its corners are
     /// continuous, whatever the style of `shape`. Its color follows the appearance and the contrast
-    /// setting of the view without a new layout. Only headings and code blocks at the top level of
-    /// the reply get a background, as with padding.
+    /// setting of the view without a new layout. Only blocks at the top level of the reply get a
+    /// background, as with padding.
     ///
     /// ```swift
     /// configuration.content
@@ -145,8 +144,8 @@ public struct MarkdownBlock: Hashable, Sendable {
     ///
     /// The line follows the corners of the background and draws over code that scrolls under
     /// it. Its color follows the appearance and the contrast setting of the view without a new
-    /// layout. A block without a background color draws the line around a clear box. Only headings
-    /// and code blocks at the top level of the reply get a border, as with padding.
+    /// layout. A block without a background color draws the line around a clear box. Only blocks at
+    /// the top level of the reply get a border, as with padding.
     ///
     /// - Parameters:
     ///   - color: The color of the line.
@@ -167,7 +166,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     ///
     /// - Parameter spacing: The distance in points between the block and the next one.
     /// - Returns: A copy of the block with the space below it.
-    @_spi(Math) public func blockSpacing(_ spacing: CGFloat) -> MarkdownBlock {
+    public func blockSpacing(_ spacing: CGFloat) -> MarkdownBlock {
         var block = self
         block.spacingBelow = spacing
         return block
