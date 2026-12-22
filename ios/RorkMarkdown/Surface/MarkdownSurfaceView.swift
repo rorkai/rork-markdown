@@ -1407,7 +1407,7 @@ package final class MarkdownSurfaceView: UIView {
     /// for a card that it does not show.
     ///
     /// Strips show the code behind when they draw it at another offset than the card's scroll
-    /// view, and leave it uncovered where a visible strip does not draw the card. Tiles move with
+    /// view, and leave it uncovered where no visible strip draws the card. Tiles move with
     /// the scroll view, so they are never behind. They leave the code uncovered where no drawn
     /// tile lies, and show it twice over strips that also draw the card if its background is
     /// translucent. While the view still shows an earlier layout, the method does not look for
@@ -1419,6 +1419,8 @@ package final class MarkdownSurfaceView: UIView {
         let seen = card.frame.intersection(visibleRect())
         let pixel = 1 / max(1, traitCollection.displayScale)
         let shown = shownCodeOffsets(of: id, in: seen.insetBy(dx: 0, dy: pixel))
+        let shownHeight = stripLayers.values.lazy.filter { !$0.isHidden }
+            .map { $0.frame.intersection(seen).height }.reduce(0, +)
         guard drawsWithStrips, !card.drawsCard else {
             let isOpaque = card.layer.backgroundColor.map { $0.alpha >= 1 } ?? false
             return CodeCardState(
@@ -1432,7 +1434,7 @@ package final class MarkdownSurfaceView: UIView {
         let offset = card.scrollView.contentOffset.x
         return CodeCardState(
             isBehind: shown.contains { $0 != nil && $0 != offset },
-            isUncovered: shown.contains(nil),
+            isUncovered: shown.contains(nil) || shownHeight < seen.height - pixel,
             isDoubled: !card.contentView.isHidden
                 && tiles.values.contains { $0.superlayer === card.contentView.layer },
             isDrawnByTiles: false
@@ -1763,6 +1765,9 @@ package final class MarkdownSurfaceView: UIView {
                 ? visible.maxY : area.maxY
             drawn = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
                 .intersection(area)
+        }
+        if !viewScrolls, !cardsCoveredByTiles.isEmpty {
+            drawn = drawn.intersection(visible)
         }
         drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
         var shownStrips: [Int: ShownStrip] = [:]
@@ -2333,7 +2338,7 @@ package final class MarkdownSurfaceView: UIView {
             }
     }
 
-    /// Returns whether every unit that a strip draws was laid out at a width.
+    /// Returns whether every unit that a strip draws, on a card or not, was laid out at a width.
     ///
     /// The view asks for no strip of units of another width, because a layout job replaces
     /// them before the view could show the strip.
@@ -2343,6 +2348,9 @@ package final class MarkdownSurfaceView: UIView {
         of reply: ReplyLayout
     ) -> Bool {
         plan.units.allSatisfy { reply.isLaidOut($0.unit, atWidth: width) }
+            && plan.cards.allSatisfy { card in
+                card.units.allSatisfy { reply.isLaidOut($0.unit, atWidth: width) }
+            }
     }
 
     /// The lines that a strip draws and what they look like, as of the reply's current layout.

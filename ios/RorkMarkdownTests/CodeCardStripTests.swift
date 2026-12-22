@@ -149,6 +149,32 @@ extension StripTests {
         try await expectCardMatchesTiles(hosted, text: streamed, offset: 96, isComplete: false)
     }
 
+    @Test("A scroll of the reply while a dragged card waits for strips shows all of its code")
+    func scrollDuringAWaitShowsAllOfADraggedCard() async throws {
+        try await loadStripRenderer()
+        let lines = Array(repeating: "let greeting = \"\(longLine)\"", count: 60)
+        let hosted = try await HostedSurface(
+            text: "```swift\n" + lines.joined(separator: "\n") + "\n```",
+            drawsTextWithMetal: true,
+            preparesGlyphRuns: true,
+            viewportHeight: 300
+        )
+        let card = try #require(codeCard(of: hosted.surface))
+        try expectCodeShownOnce(card, of: hosted, inTiles: false)
+        await drag(card, of: hosted, to: 96)
+        let tile = try #require(card.contentView.layer.sublayers?.first)
+        let edge = card.contentView.convert(tile.frame, to: hosted.surface).maxY
+        hosted.scrollView.contentOffset.y = edge - 320
+        await settle(hosted)
+        hosted.surface.stripWaitLimit = 60
+        hosted.surface.traitOverrides.userInterfaceStyle = .dark
+        hosted.surface.layoutIfNeeded()
+        hosted.scrollView.contentOffset.y += 60
+        hosted.surface.layoutIfNeeded()
+        CATransaction.flush()
+        try expectCodeShownOnce(card, of: hosted, inTiles: true)
+    }
+
     @Test(
         "Turning Metal off while a card is touched leaves the card to its tiles at once",
         arguments: [0, 96] as [CGFloat]
@@ -225,13 +251,16 @@ extension StripTests {
     }
 }
 
+/// Text many times wider than a card.
+private let longLine = String(repeating: "A line of code far wider than the card. ", count: 8)
+
 /// A reply with a code block whose first line is many times wider than the card, between two
 /// paragraphs.
 private let wideCode = """
     A paragraph above the code.
 
     ```swift
-    let greeting = "\(String(repeating: "A line of code far wider than the card. ", count: 8))"
+    let greeting = "\(longLine)"
     let answer = 42
     ```
 
