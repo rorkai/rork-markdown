@@ -82,6 +82,12 @@ package final class TableRowLayout: UnitLayout {
             rect.offsetBy(dx: origin.x + shifts[line], dy: origin.y)
         }
 
+        /// Returns the caret at an offset of the cell's text in the coordinates of the row, which
+        /// can lie past the edges of the column.
+        func caretRect(at offset: Int) -> CGRect {
+            placed(layout.caretRect(at: offset), onLine: layout.line(ofCaretAt: offset) ?? 0)
+        }
+
         /// Returns a horizontal place in the row, moved to the nearer edge of the column's text when
         /// it lies outside.
         ///
@@ -605,7 +611,39 @@ package final class TableRowLayout: UnitLayout {
         guard let cell = cell(nearestTo: point.x) else {
             return 0
         }
-        return cell.start + min(cell.length, cell.layout.offset(closestTo: cell.local(point)))
+        let local = cell.local(point)
+        let offset = min(cell.length, cell.layout.offset(closestTo: local))
+        let line = cell.line(at: local.y)
+        return self.offset(offset, orLastOffsetOnLine: line, of: cell, closestTo: point.x)
+    }
+
+    /// Returns an offset of a cell in the row's text, or the last one on its line when
+    /// ``caretRect(at:)`` moves the caret there to the edge of the column and so closer to a
+    /// horizontal place.
+    ///
+    /// The end of a line that wraps is also the start of the next line, where its caret stands. Such
+    /// an offset stays as it is.
+    private func offset(
+        _ offset: Int,
+        orLastOffsetOnLine line: Int,
+        of cell: Cell,
+        closestTo x: CGFloat
+    ) -> Int {
+        let caret = cell.movedIntoColumn(cell.caretRect(at: offset).midX)
+        let edges = [cell.origin.x, cell.origin.x + cell.width].filter {
+            abs($0 - x) < abs(caret - x)
+        }
+        guard !edges.isEmpty, cell.layout.line(ofCaretAt: offset) == line else {
+            return cell.start + offset
+        }
+        var last = cell.length
+        if line + 1 < cell.layout.lines.count {
+            last = min(last, cell.layout.start(ofLine: line + 1))
+            last = cell.layout.characterRange(containing: max(0, last - 1)).lowerBound
+        }
+        let lastCaret = cell.caretRect(at: last).midX
+        let edge = cell.movedIntoColumn(lastCaret)
+        return cell.start + (edge != lastCaret && edges.contains(edge) ? last : offset)
     }
 
     package func start(ofLine line: Int) -> Int {
@@ -624,7 +662,12 @@ package final class TableRowLayout: UnitLayout {
             closestTo: x - cell.origin.x - cell.shifts[line],
             onLine: line
         )
-        return cell.start + min(cell.length, offset)
+        return self.offset(
+            min(cell.length, offset),
+            orLastOffsetOnLine: line,
+            of: cell,
+            closestTo: x
+        )
     }
 
     /// Returns the line above or below a line in the same cell, so that a caret that leaves the
@@ -654,11 +697,7 @@ package final class TableRowLayout: UnitLayout {
         guard let cell = cell(at: offset) else {
             return CGRect(x: 0, y: 0, width: 2, height: height)
         }
-        let offset = min(max(0, offset - cell.start), cell.length)
-        let caret = cell.placed(
-            cell.layout.caretRect(at: offset),
-            onLine: cell.layout.line(ofCaretAt: offset) ?? 0
-        )
+        let caret = cell.caretRect(at: min(max(0, offset - cell.start), cell.length))
         return caret.offsetBy(dx: cell.movedIntoColumn(caret.midX) - caret.midX, dy: 0)
     }
 

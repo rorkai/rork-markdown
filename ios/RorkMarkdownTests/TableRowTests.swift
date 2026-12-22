@@ -217,7 +217,9 @@ func linksStayInTheirColumn(engine: TextEngine) throws {
         (cell: "`x     `<br>wide word", alignment: "--:", caret: 6),
         (cell: "`x     `<br>wide word", alignment: ":-:", caret: 6),
         (cell: "`hello         Extraordinary`", alignment: "--:", caret: 13),
+        (cell: "`hello          `<br>wide word", alignment: ":-:", caret: 10),
         (cell: "`שלום     `<br>wide word", alignment: "---", caret: 9),
+        (cell: "`שלום hello   `<br>wide word", alignment: ":-:", caret: 13),
     ]
 )
 func spacesStayInTheirColumn(
@@ -236,6 +238,9 @@ func spacesStayInTheirColumn(
     let column = left - 0.01...right + 0.01
     let caret = row.caretRect(at: sample.caret).midX
     #expect(column.contains(caret), "The caret stands at \(caret), not in \(column).")
+    let found = row.offset(closestTo: CGPoint(x: caret, y: row.lines[0].bounds.midY))
+    #expect(abs(row.caretRect(at: found).midX - caret) < 0.01)
+    #expect(row.offset(closestTo: caret, onLine: 0) == found)
     let frames = row.rectangles(lines: 0..<1, scale: 2).filter { $0.kind == .background }
         .map(\.frame)
     #expect(!frames.isEmpty)
@@ -254,6 +259,28 @@ func spacesStayInTheirColumn(
     }
     let bounds = try #require(ink.inkBounds)
     #expect(bounds.minX > left - 1 && bounds.maxX < right + 1, "The row draws at \(bounds).")
+}
+
+@Test(
+    "A touch at the edge of a column finds the end of the line that it is on",
+    arguments: TextEngine.allCases
+)
+func touchesAtAnEdgeStayOnTheirLine(engine: TextEngine) throws {
+    let word = String(repeating: "A", count: 21)
+    let table = try TableSample(
+        "| A | B |\n|--:|---|\n| \(word) | b |",
+        engine: engine,
+        width: 165
+    )
+    let (columns, rows) = try table.layouts()
+    let row = rows[1]
+    let edge = columns.textEdge(ofColumn: 0) + columns.widths[0]
+    let wrappedLines = 0..<row.lines.count - 2
+    #expect(!wrappedLines.isEmpty)
+    for line in wrappedLines {
+        let touch = CGPoint(x: edge, y: row.lines[line].bounds.midY)
+        #expect(row.offset(closestTo: touch) == row.start(ofLine: line + 1))
+    }
 }
 
 @Test(
