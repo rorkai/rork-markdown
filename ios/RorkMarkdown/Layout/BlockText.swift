@@ -72,6 +72,18 @@ struct FormulaSpan {
     var sourceFont: UIFont
 }
 
+/// The box that takes the place of a picture, which the text holds as a U+FFFC.
+struct AttachmentSpan {
+    /// The UTF-16 offset in ``BlockText/string`` of the attachment's U+FFFC.
+    var location: Int
+
+    /// The offset of the picture's `!` in the reply's source, in UTF-16 code units.
+    var identity: UInt32
+
+    /// The size of the box in points.
+    var size: CGSize
+}
+
 /// The text of one block as TextKit lays it out, with what the layout draws around the text.
 ///
 /// Each paragraph, heading, code line and table row of the block becomes one paragraph of
@@ -95,6 +107,10 @@ package struct BlockText {
     /// The formulas that the core typesets, in the order of the text, or no formulas when TextKit
     /// 2 lays out the text, which then shows their source.
     private(set) var formulas: [FormulaSpan] = []
+
+    /// The boxes that take the places of pictures, in the order of the text, or no boxes when
+    /// TextKit 2 lays out the text, which then shows the alternative text of every picture.
+    private(set) var attachments: [AttachmentSpan] = []
 
     /// The space in points that belongs above the first paragraph.
     ///
@@ -125,6 +141,10 @@ package struct BlockText {
     /// with Core Text, or `nil` to measure it with Core Text alone.
     private let gutterFonts: CoreFontState?
 
+    /// The sizes of the boxes that take the places of pictures, by the offsets of the pictures in
+    /// the reply's source.
+    private let attachmentSizes: [UInt32: CGSize]
+
     /// The space around the text of the block's root, which the indents include.
     private var padding = BlockPadding.zero
 
@@ -150,6 +170,9 @@ package struct BlockText {
     ///     items together with Core Text, or `nil` to measure it with Core Text alone. The indent
     ///     fits the wider of the two measures, so that a marker fits whichever engine draws it.
     ///     Every item of a list needs the same choice, so that the items are measured alike.
+    ///   - attachmentSizes: The size in points of the box that takes the place of each picture, by
+    ///     the offset of the picture's `!` in the reply's source. Any other picture shows its
+    ///     alternative text.
     package init(
         block: PatchBlock,
         source: SourceSpan,
@@ -159,7 +182,8 @@ package struct BlockText {
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         fonts: CoreFontState? = nil,
-        gutterFonts: CoreFontState? = nil
+        gutterFonts: CoreFontState? = nil,
+        attachmentSizes: [UInt32: CGSize] = [:]
     ) {
         records = block.records
         self.source = source
@@ -170,6 +194,7 @@ package struct BlockText {
         self.firstCodeLine = firstCodeLine
         self.fonts = fonts
         self.gutterFonts = gutterFonts
+        self.attachmentSizes = attachmentSizes
         if let root = records.first {
             let padding = style.blockPadding.value(
                 kind: root.kind,
@@ -929,7 +954,13 @@ package struct BlockText {
             case .link:
                 nested.destination = record.strings.first
                 appendInlines(of: child, inline: nested, style: text)
-            case .image, .inlineHTML:
+            case .image:
+                if fonts != nil, let size = attachmentSizes[record.start] {
+                    appendAttachment(of: record, size: size, inline: inline, style: text)
+                } else {
+                    appendInlines(of: child, inline: nested, style: text)
+                }
+            case .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineMath:
                 appendInlineFormula(at: child, inline: inline, style: text)
@@ -979,6 +1010,25 @@ package struct BlockText {
                 sourceFont: style.codeSpan.font ?? text.font
             )
         )
+    }
+
+    /// Appends the U+FFFC that stands for a picture with a box of its own.
+    ///
+    /// No line is drawn through or below the box, where it would cross the picture or show in the
+    /// gap below it.
+    private mutating func appendAttachment(
+        of record: PatchRecord,
+        size: CGSize,
+        inline: Inline,
+        style text: TextStyle
+    ) {
+        var attributes = runAttributes(inline, text)
+        attributes[.strikethroughStyle] = nil
+        attributes[.underlineStyle] = nil
+        attachments.append(
+            AttachmentSpan(location: string.length, identity: record.start, size: size)
+        )
+        append("\u{FFFC}", attributes: attributes)
     }
 
     /// Returns the attributes of a run of text inside some inline elements.
