@@ -110,13 +110,16 @@ package final class CoreBlockLayout: UnitLayout {
     package private(set) var strikesThroughFontWithoutXHeight = false
 
     /// Whether the color, the background, a strikethrough, an underline or a link of the block's
-    /// text changes inside a glyph of the core's runs or inside a cluster that the core keeps
-    /// whole.
+    /// text changes inside a cluster that the core keeps whole, or inside a glyph of the core's
+    /// runs whose characters Core Text would draw with a glyph each because of the change.
     ///
     /// The layout draws a glyph in the color of its first character, and places backgrounds,
     /// strikethroughs, underlines and link frames by whole clusters. It would thus draw the
-    /// ligature of `f[i](https://example.com)` in one color, and give a background or a link
-    /// that ends inside a cluster no rectangle.
+    /// ligature of `f[i](https://example.com)` in one color, where Core Text draws two letters,
+    /// and give a background or a link that ends inside a cluster no rectangle. Core Text keeps a
+    /// ligature that Arabic requires, such as the lam and the alef of
+    /// `ل[أحمد](https://example.com)`, and draws it in the color of its first letter as the layout
+    /// does (iOS 26.5 and 27.2 simulators, 2026-12-22).
     package private(set) var changesStyleInsideGlyphs = false
 
     /// Whether a run of the core draws the missing glyph, glyph 0.
@@ -1017,7 +1020,14 @@ package final class CoreBlockLayout: UnitLayout {
         let decorationEdges =
             Self.edges(of: .strikethroughStyle, in: string)
             + Self.edges(of: .underlineStyle, in: string)
-        changesStyleInsideGlyphs = liesInsideGlyphs(changes + decorationEdges)
+        let splitGlyphs = glyphs(splitBy: changes + decorationEdges)
+        changesStyleInsideGlyphs =
+            splitGlyphs?.contains { change, glyph in
+                !Self.joinsInOneGlyph(
+                    string.attributedSubstring(from: NSRange(glyph)),
+                    acrossChangeAt: change - glyph.lowerBound
+                )
+            } ?? true
         let decorated =
             decorationEdges.isEmpty
             ? nil : TextDecorations.Spans(in: string, range: 0..<string.length)
@@ -1100,7 +1110,7 @@ package final class CoreBlockLayout: UnitLayout {
             tops: lines.indices.map { top(ofLines: $0..<$0 + 1) },
             bottoms: lines.indices.map { bottom(ofLines: $0..<$0 + 1) }
         )
-        links = findLinks(in: string, characters: characters)
+        links = findLinks(in: string, characters: characters, splitGlyphs: splitGlyphs ?? [:])
         contentWidth = width
         if !wrapsLines {
             let trailing = style.codeBlockPadding.right
@@ -1662,15 +1672,33 @@ package final class CoreBlockLayout: UnitLayout {
     /// A link's frame on a line covers the heights that the line holds. A line that the ink of
     /// other lines covers holds none and gives no frame, because a point there finds the line
     /// whose ink lies there.
-    private func findLinks(in string: NSAttributedString, characters: NSString) -> [LinkArea] {
+    ///
+    /// The frame of a link that ends inside a glyph covers all of the glyph, unless another link
+    /// starts there, because the whole glyph has the link's color.
+    private func findLinks(
+        in string: NSAttributedString,
+        characters: NSString,
+        splitGlyphs: [Int: Range<Int>]
+    ) -> [LinkArea] {
         var links: [LinkArea] = []
         string.enumerateAttribute(
             .markdownLinkDestination,
             in: NSRange(location: 0, length: string.length)
         ) { value, range, _ in
-            let linkRange = range.location..<NSMaxRange(range)
-            guard let destination = value as? String, let indices = lineIndices(holding: linkRange)
-            else {
+            guard let destination = value as? String else {
+                return
+            }
+            var linkRange = range.location..<NSMaxRange(range)
+            if let glyph = splitGlyphs[linkRange.upperBound],
+                string.attribute(
+                    .markdownLinkDestination,
+                    at: linkRange.upperBound,
+                    effectiveRange: nil
+                ) == nil
+            {
+                linkRange = linkRange.lowerBound..<glyph.upperBound
+            }
+            guard let indices = lineIndices(holding: linkRange) else {
                 return
             }
             var frames: [CGRect] = []
@@ -1743,15 +1771,19 @@ package final class CoreBlockLayout: UnitLayout {
         return lines.indices.map { tops[$0]..<max(tops[$0], bottoms[$0]) }
     }
 
-    /// Returns whether any of some UTF-16 offsets of ``text`` lies inside a glyph of the core's
-    /// runs or inside a cluster that the core keeps whole.
-    private func liesInsideGlyphs(_ offsets: [Int]) -> Bool {
+    /// Finds the glyphs of the core's runs that some UTF-16 offsets of ``text`` lie inside.
+    ///
+    /// - Parameter offsets: The offsets, in any order.
+    /// - Returns: The range of the characters of each such glyph, by the offset inside it, or `nil`
+    ///   when an offset lies inside a cluster that the core keeps whole.
+    private func glyphs(splitBy offsets: [Int]) -> [Int: Range<Int>]? {
+        var glyphs: [Int: Range<Int>] = [:]
         let inner = offsets.filter { $0 > 0 && $0 < textLength }.sorted()
         guard !inner.isEmpty else {
-            return false
+            return glyphs
         }
         if inner.contains(where: { characterRange(containing: $0).lowerBound != $0 }) {
-            return true
+            return nil
         }
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
             for group in paragraph.displayList.lineGroups {
@@ -1763,19 +1795,38 @@ package final class CoreBlockLayout: UnitLayout {
                     guard next < inner.count, inner[next] < end else {
                         continue
                     }
-                    let glyphStarts = Set(
-                        run.glyphIndices.map { start + Int(group.glyph(at: $0).cluster) }
-                    )
+                    let glyphStarts = run.glyphIndices.map {
+                        start + Int(group.glyph(at: $0).cluster)
+                    }.sorted()
                     while next < inner.count, inner[next] < end {
-                        if !glyphStarts.contains(inner[next]) {
-                            return true
+                        let following = glyphStarts.partitioningIndex { $0 > inner[next] }
+                        let glyphStart = following > 0 ? glyphStarts[following - 1] : start
+                        if glyphStart < inner[next] {
+                            glyphs[inner[next]] =
+                                glyphStart..<(following < glyphStarts.count
+                                ? glyphStarts[following] : end)
                         }
                         next += 1
                     }
                 }
             }
         }
-        return false
+        return glyphs
+    }
+
+    /// Returns whether Core Text draws some characters with one glyph though their attributes
+    /// change at a UTF-16 offset inside them.
+    private static func joinsInOneGlyph(
+        _ characters: NSAttributedString,
+        acrossChangeAt offset: Int
+    ) -> Bool {
+        let line = CTLineCreateWithAttributedString(characters)
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        return !runs.contains { run in
+            var indices = [CFIndex](repeating: 0, count: CTRunGetGlyphCount(run))
+            CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
+            return indices.contains(offset)
+        }
     }
 
     /// Returns the parts of formulas on a line, each with the line group that holds it and the

@@ -962,6 +962,44 @@ func linkInsideALigatureStaysOnTextKit() async throws {
 }
 
 @MainActor
+@Test(
+    "A link that starts or ends inside the ligature of lam and alef lays out with the core and opens from each pixel in its color",
+    arguments: [
+        "اكتب ل[أحمد](https://example.com) اليوم.",
+        "[الأعمال ل](https://example.com)إنجاز العمل.",
+        "ل[أ](https://example.com)نا و[ل](https://example.com)أن",
+    ]
+)
+func linkInsideLamAlefOpensFromItsColor(text: String) async throws {
+    let reply = await laidOutReply(text, engine: .core)
+    let unit = try #require(allUnits(of: reply).first)
+    let layout = try #require(unit.layout as? CoreBlockLayout)
+    let canvas = InkCanvas(width: layout.width, height: layout.height) { context in
+        layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+    }
+    var painted = 0
+    var closed: [CGPoint] = []
+    for row in 0..<canvas.pixelHeight {
+        for column in 0..<canvas.pixelWidth {
+            let offset = (row * canvas.pixelWidth + column) * 4
+            guard canvas.pixels[offset + 2] > canvas.pixels[offset] + 60 else {
+                continue
+            }
+            let point = CGPoint(
+                x: (CGFloat(column) + 0.5) / canvas.scale - InkCanvas.margin,
+                y: (CGFloat(row) + 0.5) / canvas.scale - InkCanvas.margin + unit.top
+            )
+            painted += 1
+            if reply.link(at: point) == nil {
+                closed.append(point)
+            }
+        }
+    }
+    #expect(closed.isEmpty, "\(closed.count) of \(painted) pixels at \(closed.prefix(20))")
+    #expect(painted > 0)
+}
+
+@MainActor
 @Test("A link that ends inside a cluster that the core keeps whole has a frame")
 func linkInsideACoreClusterHasAFrame() async throws {
     let reply = await laidOutReply(
