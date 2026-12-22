@@ -682,6 +682,7 @@ fn typeset_display(
     let fonts = half_em_fonts()?;
     let glyph_fonts = glyph_fonts(layout);
     let formula = DisplayFormula {
+        range: 0..u32::try_from(text.len())?,
         closed,
         identity: 120,
         layout,

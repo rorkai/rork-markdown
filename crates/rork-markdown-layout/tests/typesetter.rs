@@ -9480,12 +9480,18 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
     Ok(())
 }
 
+fn whole(text: &str) -> Range<u32> {
+    0..u32::try_from(text.len()).unwrap_or(u32::MAX)
+}
+
 fn display_formula<'a>(
+    range: Range<u32>,
     closed: bool,
     layout: &'a FormulaLayout,
     fonts: &'a [u16],
 ) -> DisplayFormula<'a> {
     DisplayFormula {
+        range,
         closed,
         identity: 7,
         layout,
@@ -9517,7 +9523,7 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, &layout, &glyph_fonts),
+            &display_formula(whole(text), closed, &layout, &glyph_fonts),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9561,7 +9567,7 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
         Typesetter::new().lay_out_display(
             &text,
             &one_run(&text),
-            &display_formula(true, &layout, &glyph_fonts),
+            &display_formula(0..4, true, &layout, &glyph_fonts),
             &fonts,
             &style,
             &mut groups,
@@ -9571,14 +9577,23 @@ fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
         assert_eq!((line.left, line.right), (40.0, 60.0));
         assert_eq!(groups[0].formula_pieces[0].text_length, 4);
 
-        let text = format!("a\u{2066}x{separator}");
-        let open = InlineFormula {
-            closed: false,
-            ..inline_formula(1..u32::try_from(text.len())?, &layout, &glyph_fonts)
-        };
-        Typesetter::new().lay_out(&text, &one_run(&text), &[open], &fonts, &style, &mut groups)?;
-        assert_eq!(groups[0].formula_pieces[0].text_length, 2);
-        assert_eq!(groups[0].formula_pieces[0].formula_text_length, 2);
+        for content in ["x", "x\n"] {
+            let formula = format!("a\u{2066}{content}");
+            let open = InlineFormula {
+                closed: false,
+                ..inline_formula(1..u32::try_from(formula.len())?, &layout, &glyph_fonts)
+            };
+            let text = format!("{formula}{separator}");
+            let runs = one_run(&text);
+            Typesetter::new().lay_out(&text, &runs, &[open], &fonts, &style, &mut groups)?;
+            assert_eq!(
+                groups.iter().map(|group| group.lines.len()).sum::<usize>(),
+                2
+            );
+            let piece = &groups[0].formula_pieces[0];
+            assert_eq!(piece.text_length as usize, 1 + content.len());
+            assert_eq!(piece.formula_text_length, piece.text_length);
+        }
     }
     Ok(())
 }
@@ -9655,7 +9670,7 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, layout, &glyph_fonts),
+            &display_formula(whole(text), closed, layout, &glyph_fonts),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9785,7 +9800,7 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, &tagged_rows(centers, widths), &[0; 6]),
+            &display_formula(whole(text), closed, &tagged_rows(centers, widths), &[0; 6]),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9913,7 +9928,7 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
             .lay_out_display(
                 text,
                 &runs,
-                &display_formula(true, layout, glyph_fonts),
+                &display_formula(whole(text), true, layout, glyph_fonts),
                 &fonts,
                 &ParagraphStyle::default(),
                 &mut groups,

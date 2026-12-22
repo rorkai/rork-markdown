@@ -129,6 +129,16 @@ func formulaIsOneWord() async throws {
 }
 
 @MainActor
+@Test("An open formula that ends with a line break takes no line after it")
+func openFormulaEndsOnItsLine() async throws {
+    let layouts = [
+        await mathReply("Let \\(x + y\n\\fra", isComplete: false),
+        await mathReply("Let \\(x + y", isComplete: false),
+    ].map(\.layout)
+    #expect(layouts.map { $0.allUnits().first?.layout.lines.count } == [1, 1])
+}
+
+@MainActor
 @Test("A tap finds the nearer end of a formula, also of one that shows its source")
 func tapFindsTheNearerEndOfAFormula() async throws {
     for text in ["> $$x + y + z$$\n> next", "> \\(a \\notacommand b\\)\n> next"] {
