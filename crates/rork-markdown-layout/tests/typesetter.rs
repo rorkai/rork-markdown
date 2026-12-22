@@ -10831,36 +10831,39 @@ fn a_change_after_joiners_that_shaping_turns_into_visible_glyphs_lays_out_as_a_f
 #[test]
 fn a_change_after_more_ignored_glyphs_than_shaping_marks_lays_out_as_a_fresh_layout()
 -> Result<(), Box<dyn std::error::Error>> {
-    let substitution = flagged_layout_table(
-        &[(*b"calt", &[0, 1, 2, 3])],
-        &[
-            (6, 8, &after(2, &[&[7], &[1]], 4)),
-            (6, 0, &after(2, &[&[4]], 4)),
-            (6, 0, &after(3, &[&[4]], 5)),
-            (1, 0, &single(4, 2)),
-            (1, 0, &single(2, 4)),
-            (1, 0, &single(3, 5)),
-        ],
-    );
-    let fonts = [TestFont::new(&[
-        ("y", 450),
-        ("x", 500),
-        ("a", 500),
-        ("", 520),
-        ("", 540),
-        ("\u{200B}\u{301}", 0),
-        ("w", 480),
-    ])
-    .table(*b"GSUB", substitution)
-    .table(*b"GPOS", kerning(2, 2, -30))
-    .instance()?];
-    for ignored in ["\u{200B}", "\u{301}"] {
-        let start = format!("y{}w{}", ignored.repeat(255), "x".repeat(100));
-        check_each_layout_is_fresh(
-            &fonts,
-            &[start.clone(), format!("{start}a")],
-            &width(1000.0),
-        )?;
+    for applied in [&[0, 1, 2, 3][..], &[0, 1, 2, 3, 6]] {
+        let substitution = flagged_layout_table(
+            &[(*b"calt", applied)],
+            &[
+                (6, 8, &after(2, &[&[7], &[1]], 4)),
+                (6, 0, &after(2, &[&[4]], 4)),
+                (6, 0, &after(3, &[&[4]], 5)),
+                (1, 0, &single(4, 2)),
+                (1, 0, &single(2, 4)),
+                (1, 0, &single(3, 5)),
+                (2, 0, &sequence(7, &[7; 255])),
+            ],
+        );
+        let fonts = [TestFont::new(&[
+            ("y", 450),
+            ("x", 500),
+            ("a", 500),
+            ("", 520),
+            ("", 540),
+            ("\u{200B}\u{301}", 0),
+            ("w", 480),
+        ])
+        .table(*b"GSUB", substitution)
+        .table(*b"GPOS", kerning(2, 2, -30))
+        .instance()?];
+        for ignored in ["\u{200B}", "\u{301}"] {
+            let start = format!("y{}w{}", ignored.repeat(255), "x".repeat(100));
+            check_each_layout_is_fresh(
+                &fonts,
+                &[start.clone(), format!("{start}a")],
+                &width(1000.0),
+            )?;
+        }
     }
     Ok(())
 }
@@ -11067,4 +11070,41 @@ fn a_mark_that_shaping_splits_off_a_letter_keeps_its_kerning_beside_other_marks(
         assert_eq!(origins, [0.0, 3.0, 3.0, 8.0], "{text:?}");
     }
     check_each_layout_is_fresh(&fonts, &texts, &width(100.0))
+}
+
+#[test]
+fn a_change_after_glyphs_that_a_chained_lookup_multiplies_lays_out_as_a_fresh_layout()
+-> Result<(), Box<dyn std::error::Error>> {
+    let words =
+        |words: &[u16]| -> Vec<u8> { words.iter().copied().flat_map(u16::to_be_bytes).collect() };
+    let spreading = words(&[3, 1, 18, 1, 26, 0, 1, 0, 3, 1, 2, 1, 5, 1, 2, 2, 3]);
+    let multiplying = words(&[1, 24, 2, 10, 20, 4, 7, 7, 7, 5, 1, 5, 1, 2, 2, 3]);
+    let substitution = flagged_layout_table(
+        &[(*b"calt", &[0, 1, 2])],
+        &[
+            (6, 0, &spreading),
+            (6, 0, &after(4, &[&[5]], 4)),
+            (1, 0, &single(5, 3)),
+            (2, 0, &multiplying),
+            (1, 0, &single(4, 6)),
+        ],
+    );
+    let fonts = [TestFont::new(&[
+        ("y", 500),
+        ("v", 500),
+        ("x", 500),
+        ("a", 500),
+        ("", 520),
+        ("", 480),
+        ("", 100),
+    ])
+    .table(*b"GSUB", substitution)
+    .table(*b"GPOS", kerning(3, 1, -30))
+    .instance()?];
+    let start = format!("yv{}", "x".repeat(130));
+    check_each_layout_is_fresh(
+        &fonts,
+        &[start.clone(), format!("{start}a")],
+        &width(1000.0),
+    )
 }

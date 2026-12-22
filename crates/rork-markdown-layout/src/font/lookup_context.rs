@@ -24,22 +24,45 @@ pub(crate) struct LookupReach {
     pub(crate) backtrack: u16,
 }
 
-/// The glyphs that a lookup reads before the glyph that it applies at, and from that glyph on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What a lookup reads and does, with the lookups that its rules apply in turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reach {
+    /// The glyphs that it reads before the glyph that it applies at.
     before: u16,
+    /// The glyphs that it reads from that glyph on.
     from: u16,
+    /// How many lookups apply each other in the longest chain below it.
+    nesting: usize,
+    /// Whether it or a lookup below it is chained contextual.
+    chained: bool,
+    /// Whether it or a lookup below it can replace glyphs with another number of glyphs.
+    resizes: bool,
 }
 
 impl Reach {
-    const ONE: Self = Self { before: 0, from: 1 };
-    const PAIR: Self = Self { before: 0, from: 2 };
-    const BACK: Self = Self { before: 1, from: 1 };
+    const ONE: Self = Self {
+        before: 0,
+        from: 1,
+        nesting: 0,
+        chained: false,
+        resizes: false,
+    };
+    const PAIR: Self = Self {
+        from: 2,
+        ..Self::ONE
+    };
+    const BACK: Self = Self {
+        before: 1,
+        ..Self::ONE
+    };
 
     fn widest(self, other: Self) -> Self {
         Self {
             before: self.before.max(other.before),
             from: self.from.max(other.from),
+            nesting: self.nesting.max(other.nesting),
+            chained: self.chained || other.chained,
+            resizes: self.resizes || other.resizes,
         }
     }
 
@@ -52,10 +75,11 @@ impl Reach {
 /// holds it. The backward reach is the sum over the lookups of the glyphs that each reads after
 /// the glyph where it applies, counted once for each feature tag that holds the lookup. Returns
 /// `None` when a lookup can carry a change back by any number of glyphs, when a substitution can
-/// hide a glyph from a lookup that skips marks as [`changes_what_lookups_skip`] tells, when the
+/// hide a glyph from a lookup that skips marks as [`changes_what_lookups_skip`] tells, when a
+/// chained contextual lookup can change the number of glyphs as [`Lookups::reach`] tells, when the
 /// `GSUB` table has a `rand` feature, when a table has feature variations or a version after 1.1,
 /// and when a table cannot be read. HarfRust picks the alternates of `rand` from a sequence of
-/// random numbers that starts again with each shaped range (harfrust 0.16.2).
+/// random numbers that starts again with each shaped range (harfrust 0.16.2, 2026-12-21).
 pub(super) fn lookup_reach(
     gsub: Option<Result<Gsub<'_>, ReadError>>,
     gpos: Option<Result<Gpos<'_>, ReadError>>,
@@ -280,7 +304,8 @@ fn applications(features: &FeatureList<'_>, count: usize) -> Option<Vec<u16>> {
     Some(applied)
 }
 
-/// How deep HarfRust applies the lookups that the rules of other lookups apply (harfrust 0.16.2).
+/// How deep HarfRust applies the lookups that the rules of other lookups apply (harfrust 0.16.2,
+/// 2026-12-21).
 const MAX_NESTING: usize = 64;
 
 /// A lookup of a `GSUB` or `GPOS` table.
@@ -338,7 +363,12 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
 
     /// Returns the reach of the lookup at `index`, which the rules of `depth` other lookups apply
     /// in turn, or `None` when it has no bound, as for a lookup that applies itself through its
-    /// rules and for one deeper than [`MAX_NESTING`].
+    /// rules and for one with more than [`MAX_NESTING`] lookups above or below it.
+    ///
+    /// A chained contextual lookup that can change the number of glyphs has none either. HarfRust
+    /// marks the breaks inside a match of such a lookup by comparing an index into the new glyphs
+    /// with one into the old glyphs. Once the lookup has changed their number earlier in the text,
+    /// it can leave a break unmarked that shaping cannot start at (harfrust 0.16.2, 2026-12-22).
     fn reach(&mut self, index: u16, depth: usize) -> Option<Reach> {
         if depth > MAX_NESTING {
             return None;
@@ -354,7 +384,10 @@ impl<'a, T: FontRead<'a, Args = ()> + Lookup + 'a> Lookups<'a, T> {
             let reach = lookup.reach(&mut |nested| self.reach(nested, depth + 1))?;
             let skips =
                 LookupFlag::IGNORE_BASE_GLYPHS.to_bits() | LookupFlag::IGNORE_LIGATURES.to_bits();
-            (reach.total()? <= 1 || lookup.flag().to_bits() & skips == 0).then_some(reach)
+            let bounded = reach.nesting <= MAX_NESTING
+                && !(reach.chained && reach.resizes)
+                && (reach.total()? <= 1 || lookup.flag().to_bits() & skips == 0);
+            bounded.then_some(reach)
         });
         self.found[slot] = Found::Read(reach);
         reach
@@ -369,9 +402,22 @@ impl Lookup for SubstitutionLookup<'_> {
     fn reach(&self, nested: &mut dyn FnMut(u16) -> Option<Reach>) -> Option<Reach> {
         match self.subtables().ok()? {
             SubstitutionSubtables::Single(_)
-            | SubstitutionSubtables::Multiple(_)
             | SubstitutionSubtables::Alternate(_)
             | SubstitutionSubtables::EmptyExtension => Some(Reach::ONE),
+            SubstitutionSubtables::Multiple(subtables) => {
+                let resizes = any(subtables.iter(), |subtable| {
+                    let MultipleSubst::Format1(subtable) = subtable else {
+                        return None;
+                    };
+                    any(subtable.sequences().iter(), |sequence| {
+                        Some(sequence.substitute_glyph_ids().len() != 1)
+                    })
+                })?;
+                Some(Reach {
+                    resizes,
+                    ..Reach::ONE
+                })
+            }
             SubstitutionSubtables::Ligature(subtables) => {
                 subtables.iter().try_fold(Reach::ONE, |reach, subtable| {
                     let LigatureSubst::Format1(subtable) = subtable.ok()? else {
@@ -386,7 +432,11 @@ impl Lookup for SubstitutionLookup<'_> {
                                 .iter()
                                 .try_fold(reach, |reach, ligature| {
                                     let from = ligature.ok()?.component_count();
-                                    Some(reach.widest(Reach { before: 0, from }))
+                                    Some(reach.widest(Reach {
+                                        from,
+                                        resizes: from != 1,
+                                        ..Reach::ONE
+                                    }))
                                 })
                         })
                 })
@@ -475,7 +525,10 @@ fn chained_context_reach(
     subtable: &ChainedSequenceContext<'_>,
     nested: &mut dyn FnMut(u16) -> Option<Reach>,
 ) -> Option<Reach> {
-    let mut reach = Reach::ONE;
+    let mut reach = Reach {
+        chained: true,
+        ..Reach::ONE
+    };
     let mut add = |counts: (u16, u16, u16), records: &[SequenceLookupRecord]| {
         reach = reach.widest(rule_reach(counts, records, nested)?);
         Some(())
@@ -531,6 +584,7 @@ fn rule_reach(
     let mut reach = Reach {
         before,
         from: input.checked_add(after)?,
+        ..Reach::ONE
     };
     for record in records {
         let applied = nested(record.lookup_list_index())?;
@@ -538,6 +592,8 @@ fn rule_reach(
         reach = reach.widest(Reach {
             before: applied.before.saturating_sub(index),
             from: index.checked_add(applied.from)?,
+            nesting: applied.nesting + 1,
+            ..applied
         });
     }
     Some(reach)
@@ -551,16 +607,18 @@ mod tests {
     use super::{MAX_NESTING, lookup_reach};
 
     /// Returns a `GSUB` table that applies none of its `count` lookups, of which each but the last
-    /// applies the next one to glyph 1, and the last replaces glyph 1 with glyph 2.
-    fn nested(count: u16) -> Vec<u8> {
+    /// applies the next one to glyph 1, and the last replaces glyph 1 with glyph 2. When `reversed`
+    /// holds, each but the first applies the one before it, and the first replaces the glyph.
+    fn nested(count: u16, reversed: bool) -> Vec<u8> {
         let words = |words: &[u16]| -> Vec<u8> {
             words.iter().copied().flat_map(u16::to_be_bytes).collect()
         };
-        let mut lookups = Vec::new();
-        for index in 1..count {
-            lookups.push(words(&[6, 0, 1, 8, 3, 0, 1, 16, 0, 1, 0, index, 1, 1, 1]));
-        }
-        lookups.push(words(&[1, 0, 1, 8, 2, 8, 1, 2, 1, 1, 1]));
+        let mut lookups: Vec<Vec<u8>> = (1..count)
+            .map(|index| if reversed { index - 1 } else { index })
+            .map(|applied| words(&[6, 0, 1, 8, 3, 0, 1, 16, 0, 1, 0, applied, 1, 1, 1]))
+            .collect();
+        let replacing = words(&[1, 0, 1, 8, 2, 8, 1, 2, 1, 1, 1]);
+        lookups.insert(if reversed { 0 } else { lookups.len() }, replacing);
         let mut offset = 2 + 2 * count;
         let mut offsets = Vec::new();
         for lookup in &lookups {
@@ -578,13 +636,15 @@ mod tests {
     #[test]
     fn lookups_nested_deeper_than_harfrust_applies_them_have_no_bound() {
         for (count, bounded) in [(MAX_NESTING + 1, true), (MAX_NESTING + 2, false)] {
-            let table = nested(u16::try_from(count).unwrap_or(u16::MAX));
-            let gsub = Gsub::read(FontData::new(&table));
-            assert_eq!(
-                lookup_reach(Some(gsub), None, None).is_some(),
-                bounded,
-                "{count} lookups"
-            );
+            for reversed in [false, true] {
+                let table = nested(u16::try_from(count).unwrap_or(u16::MAX), reversed);
+                let gsub = Gsub::read(FontData::new(&table));
+                assert_eq!(
+                    lookup_reach(Some(gsub), None, None).is_some(),
+                    bounded,
+                    "{count} lookups, reversed {reversed}"
+                );
+            }
         }
     }
 }

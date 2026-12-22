@@ -28,15 +28,16 @@ use crate::shrink_to_length;
 /// Each call gives the same display list that [`Typesetter::lay_out`] or
 /// [`Typesetter::lay_out_with_fallback`] gives for the same input. A call can also succeed where
 /// those fail, with a font that replaces one character with hundreds of glyphs, because HarfRust
-/// limits how many glyphs it makes by how much text it shapes at once (harfrust 0.16.2). The layout
-/// keeps the previous version's text, style runs, analysis, items and shaped glyphs, and for each
-/// line the state that the line search and the line groups had where the line started, the furthest
-/// offset that laying out the line read and the shaped cluster boundary at or before its start. A
-/// call analyzes the whole new text and finds the first offset where its text, style runs,
-/// analysis, fallback fonts or items differ from the previous version. It shapes the item that
-/// reads that offset again, from a window before the offset when the lookups and the matrix of the
-/// item's font and the item's direction allow that, and otherwise whole with the items after it. It
-/// then keeps every line that read only text whose glyphs it kept, and lays out the rest.
+/// limits how many glyphs it makes by how much text it shapes at once (harfrust 0.16.2,
+/// 2026-12-21). The layout keeps the previous version's text, style runs, analysis, items and
+/// shaped glyphs, and for each line the state that the line search and the line groups had where
+/// the line started, the furthest offset that laying out the line read and the shaped cluster
+/// boundary at or before its start. A call analyzes the whole new text and finds the first offset
+/// where its text, style runs, analysis, fallback fonts or items differ from the previous version.
+/// It shapes the item that reads that offset again, from a window before the offset when the
+/// lookups and the matrix of the item's font and the item's direction allow that, and otherwise
+/// whole with the items after it. It then keeps every line that read only text whose glyphs it
+/// kept, and lays out the rest.
 ///
 /// A call lays out the whole paragraph again when the paragraph's style changes, when its old or
 /// new text holds a tab or an inline formula, and when fallback had to give a grapheme cluster its
@@ -44,7 +45,7 @@ use crate::shrink_to_length;
 /// call, because the kept glyphs and fonts were taken from them.
 ///
 /// The layout keeps about 2.1 MB for a paragraph of 65 KB of Latin text in 1,462 lines, 1.6 MB of
-/// it in glyphs, besides 0.9 MB for its line groups, so a platform drops it once the paragraph
+/// it in glyphs, besides 0.7 MB for its line groups, so a platform drops it once the paragraph
 /// stops changing and keeps only the display list.
 ///
 /// # Examples
@@ -172,6 +173,9 @@ impl ParagraphLayout {
             previous.shrink_to_length();
         }
         shrink_to_length(&mut self.line_groups);
+        for group in &mut self.line_groups {
+            group.shrink_to_length();
+        }
         laid_out
     }
 
@@ -222,7 +226,11 @@ impl ParagraphLayout {
             style,
             &mut self.line_groups,
         )?;
-        if formulas.is_empty() && !text.contains('\t') && self.typesetter.refits.is_empty() {
+        if !text.is_empty()
+            && formulas.is_empty()
+            && !text.contains('\t')
+            && self.typesetter.refits.is_empty()
+        {
             let mut previous = spare.unwrap_or_default();
             let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
             previous.analysis = Analysis::default();
@@ -363,6 +371,12 @@ impl Typesetter {
         .min();
         previous.analysis = Analysis::default();
         let Some(mut changed) = changed else {
+            previous.runs.clear();
+            previous.runs.extend_from_slice(given);
+            if fallback.cache.is_none() {
+                self.runs.clear();
+                self.runs.extend_from_slice(given);
+            }
             return Ok(true);
         };
         self.set_tabs_and_indents(text, style);
@@ -568,8 +582,10 @@ impl Typesetter {
     /// before `end`, and its start `clusters` clusters before the stitch point, or at the first
     /// boundary before that where shaping the text on each side on its own gives the whole text's
     /// glyphs. Returns `None` when the window reaches the item's start, and when a cluster from
-    /// [`MARKED_SPAN`] old glyphs before the window start up to `end` is one that
-    /// [`lookups_read_every_glyph`] does not accept.
+    /// [`MARKED_SPAN`] clusters before the window start up to `end` is one that
+    /// [`lookups_read_every_glyph`] does not accept. Each cluster holds a glyph at every step of
+    /// shaping, though a later lookup can give it hundreds, so the clusters count and not the
+    /// glyphs.
     ///
     /// Every lookup reads each glyph of that text, so each cluster holds glyphs that every lookup
     /// reads, and a lookup that reads across the window start reads no more glyphs than its rules
@@ -598,7 +614,7 @@ impl Typesetter {
         let mut stitch = None;
         let mut compared_from = None;
         let mut window = None;
-        let mut glyphs_before = 0;
+        let mut clusters_before = 0;
         for index in (0..last).rev() {
             let boundary = &self.boundaries[index];
             let first = boundary.offset == start;
@@ -621,8 +637,8 @@ impl Typesetter {
                 return window;
             }
             if window.is_some() {
-                glyphs_before += glyphs.len();
-                if glyphs_before >= MARKED_SPAN {
+                clusters_before += 1;
+                if clusters_before == MARKED_SPAN {
                     return window;
                 }
                 continue;
@@ -895,7 +911,7 @@ const MAX_BACKWARD_REACH: u16 = 32;
 const MAX_BACKTRACK: usize = WINDOW;
 
 /// The most glyphs that HarfRust marks a break unsafe across, which a lookup that reads across a
-/// window start of [`Typesetter::window`] has to stay within (harfrust 0.16.2).
+/// window start of [`Typesetter::window`] has to stay within (harfrust 0.16.2, 2026-12-21).
 const MARKED_SPAN: usize = 255;
 
 /// Where [`Typesetter::reshape`] shapes the text of an item again from, where it compares the
@@ -1225,6 +1241,55 @@ mod tests {
         let once = kept_bytes()?;
         let twice = kept_bytes()?;
         assert!(twice <= once, "{twice} bytes after {once}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_layout_keeps_no_more_runs_than_the_last_version_has()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fonts = [font()?];
+        let style = ParagraphStyle::default();
+        let text = "a".repeat(65_536);
+        let runs: Vec<StyleRun> = (0..65_536)
+            .map(|at| StyleRun {
+                range: at..at + 1,
+                font: 0,
+                style: 0,
+            })
+            .collect();
+        let mut fresh = ParagraphLayout::new();
+        fresh.lay_out(&text, &one_run(&text), &[], &fonts, &style)?;
+        let mut layout = ParagraphLayout::new();
+        layout.lay_out(&text, &runs, &[], &fonts, &style)?;
+        layout.lay_out(&text, &one_run(&text), &[], &fonts, &style)?;
+        let (kept, fresh) = (kept(&layout), kept(&fresh));
+        assert!(kept < fresh + fresh / 8, "{kept} bytes against {fresh}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_layout_keeps_no_room_for_the_rest_of_a_line_that_grew_shorter()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fonts = [font()?];
+        let style = ParagraphStyle::default();
+        let version = |length: u32| {
+            let runs: Vec<StyleRun> = (0..length)
+                .map(|at| StyleRun {
+                    range: at..at + 1,
+                    font: 0,
+                    style: u16::from(at % 2 == 0),
+                })
+                .collect();
+            (format!("a\n{}", "a".repeat(length as usize - 2)), runs)
+        };
+        let ((long, long_runs), (short, short_runs)) = (version(4_097), version(12));
+        let mut fresh = ParagraphLayout::new();
+        fresh.lay_out(&short, &short_runs, &[], &fonts, &style)?;
+        let mut layout = ParagraphLayout::new();
+        layout.lay_out(&long, &long_runs, &[], &fonts, &style)?;
+        layout.lay_out(&short, &short_runs, &[], &fonts, &style)?;
+        let (kept, fresh) = (kept(&layout), kept(&fresh));
+        assert!(kept < 2 * fresh, "{kept} bytes against {fresh}");
         Ok(())
     }
 }

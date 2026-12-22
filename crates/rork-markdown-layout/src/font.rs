@@ -813,7 +813,9 @@ impl Font {
     /// that is not one was, or deletes a glyph that is not a mark, because the shaped glyphs then
     /// need not show what a lookup passed over. A `rand` feature, whose alternates HarfRust picks
     /// from a random sequence that starts again with each shaped range, gives no bound either, and
-    /// nor do lookups that apply each other more than 64 deep. The `usMaxContext` field of the
+    /// nor do lookups that apply each other more than 64 deep. A chained contextual lookup that can
+    /// change the number of glyphs gives none, because HarfRust can then leave a break unmarked
+    /// that shaping cannot start at (harfrust 0.16.2, 2026-12-22). The `usMaxContext` field of the
     /// `OS/2` table is not read, because it gives only the widest single lookup and a font tool
     /// writes it. SF Pro and SF Hebrew give backward reaches of 18 and 9 and backtracks of 4 and 1,
     /// and SF Arabic, whose `medi` feature replaces marks with other glyphs, gives none (iOS 27.2

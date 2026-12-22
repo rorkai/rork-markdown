@@ -4243,7 +4243,7 @@ pub(crate) fn keeps_direction(font: &Font, script: [u8; 4], direction: WritingDi
 /// Returns whether HarfRust shapes the script that the ISO 15924 tag `script` names in `font` with
 /// its default, Hebrew or Hangul shaper, which change glyphs only through the font's lookups and,
 /// for marks and conjoining jamo, through rules of their own. The shapers of other scripts also
-/// reorder, split, insert and stretch glyphs (harfrust 0.16.2).
+/// reorder, split, insert and stretch glyphs (harfrust 0.16.2, 2026-12-21).
 pub(crate) fn shapes_by_lookups(font: &Font, script: [u8; 4]) -> bool {
     matches!(
         shaping_script(font, script),
@@ -4267,7 +4267,7 @@ pub(crate) fn shapes_by_lookups(font: &Font, script: [u8; 4]) -> bool {
 /// Returns whether HarfRust can give the digits around a fraction slash another value of the
 /// `frac`, `numr` or `dnom` feature than `instance` sets for the text around them, which it can
 /// when that value is above 1. A fraction slash after a run of digits then changes the glyphs of
-/// all of them, however many there are (harfrust 0.16.2).
+/// all of them, however many there are (harfrust 0.16.2, 2026-12-21).
 pub(crate) fn shapes_fractions_apart(instance: &FontInstance) -> bool {
     instance
         .features
