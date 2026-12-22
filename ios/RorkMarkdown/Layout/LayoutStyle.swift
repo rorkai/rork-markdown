@@ -205,6 +205,25 @@ struct BlockValues<Value: Sendable>: Sendable {
     }
 }
 
+/// The look of a table at the root of a reply.
+package struct TableStyle: Equatable, Sendable {
+    /// The space between the edges of a cell and its text.
+    package var cellPadding: BlockPadding
+
+    /// The box around the table, whose border also draws the lines between rows and columns.
+    package var card: BlockBackground
+
+    /// The color behind the header row, which may be dynamic.
+    package var headerBackground: UIColor
+
+    /// Creates the look of a table.
+    package init(cellPadding: BlockPadding, card: BlockBackground, headerBackground: UIColor) {
+        self.cellPadding = cellPadding
+        self.card = card
+        self.headerBackground = headerBackground
+    }
+}
+
 /// The look of the row at the top of a code block that shows the block's language and a button
 /// that copies its code.
 ///
@@ -321,6 +340,9 @@ package struct LayoutStyle: Sendable {
     package var codeBlockPadding: BlockPadding
     package var mathBlockPadding: BlockPadding
 
+    /// The look of tables.
+    package var table: TableStyle
+
     /// The backgrounds of headings of levels 1 to 6, in that order, where `nil` draws none.
     package var headingBackgrounds: [BlockBackground?]
 
@@ -391,6 +413,7 @@ package struct LayoutStyle: Sendable {
         headingPadding: [BlockPadding],
         codeBlockPadding: BlockPadding,
         mathBlockPadding: BlockPadding,
+        table: TableStyle,
         headingBackgrounds: [BlockBackground?],
         codeBlockBackground: BlockBackground?,
         mathBlockBackground: BlockBackground?,
@@ -421,6 +444,7 @@ package struct LayoutStyle: Sendable {
         self.headingPadding = headingPadding
         self.codeBlockPadding = codeBlockPadding
         self.mathBlockPadding = mathBlockPadding
+        self.table = table
         self.headingBackgrounds = headingBackgrounds
         self.codeBlockBackground = codeBlockBackground
         self.mathBlockBackground = mathBlockBackground
@@ -590,6 +614,16 @@ package struct LayoutStyle: Sendable {
             headingPadding: Array(repeating: .zero, count: headingStyles.count),
             codeBlockPadding: codeBlockPadding,
             mathBlockPadding: Self.mathBlockInsets,
+            table: TableStyle(
+                cellPadding: BlockPadding(top: 8, left: 12, bottom: 8, right: 12),
+                card: BlockBackground(
+                    color: .clear,
+                    cornerRadius: 12,
+                    borderColor: Self.codeBlockCard.borderColor,
+                    borderWidth: Self.codeBlockCard.borderWidth
+                ),
+                headerBackground: .quaternarySystemFill
+            ),
             headingBackgrounds: Array(repeating: nil, count: headingStyles.count),
             codeBlockBackground: Self.codeBlockCard,
             mathBlockBackground: nil,

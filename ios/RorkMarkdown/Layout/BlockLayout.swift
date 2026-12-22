@@ -46,8 +46,8 @@ package final class BlockLayout: UnitLayout {
 
     /// Whether lines wrap at ``width``.
     ///
-    /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
-    /// ``maximumUnwrappedWidth``.
+    /// The lines of a code block at the root of the reply do not wrap, and neither do those of a
+    /// table cell while the table measures them. A line wraps only past ``maximumUnwrappedWidth``.
     package let wrapsLines: Bool
 
     /// The width in points of the widest line and the padding after it, which is at least
@@ -84,6 +84,9 @@ package final class BlockLayout: UnitLayout {
 
     private var firstParagraphLineSpacing: CGFloat = 0
 
+    /// The space in points to the right of lines that do not wrap.
+    private let trailingPadding: CGFloat
+
     /// The top of the first line's box and the lowest bottom of a line's glyphs or of a quote's
     /// rule, or `nil` without lines.
     ///
@@ -107,6 +110,8 @@ package final class BlockLayout: UnitLayout {
 
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
+
+    package let inkCanLeaveItsLine = false
 
     /// About how many bytes of memory the layout keeps.
     ///
@@ -373,6 +378,8 @@ package final class BlockLayout: UnitLayout {
     ///     whenever the reply lays out its text with the core, even if the core has turned down
     ///     every unit so far, so that all items of a list are measured alike. Pass `nil` when the
     ///     reply lays out all of its text with TextKit 2.
+    ///   - wrapsLines: Whether lines wrap at `width`. The lines of a code block at the root never
+    ///     do.
     package init(
         block: PatchBlock,
         source: SourceSpan,
@@ -381,11 +388,14 @@ package final class BlockLayout: UnitLayout {
         children: UnitChildren? = nil,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
-        gutterFonts: CoreFontState? = nil
+        gutterFonts: CoreFontState? = nil,
+        wrapsLines: Bool = true
     ) {
         self.width = width
         self.style = style
-        wrapsLines = block.records.first?.kind != .code
+        let kind = block.records.first?.kind
+        self.wrapsLines = wrapsLines && kind != .code
+        trailingPadding = kind == .code ? style.codeBlockPadding.right : 0
         let text = BlockText(
             block: block,
             source: source,
@@ -410,7 +420,7 @@ package final class BlockLayout: UnitLayout {
         string.fixAttributes(in: fullRange)
         let inkChecked = Self.paragraphsToCheckForInk(in: string, styleFonts: styleFonts)
         let container = NSTextContainer(
-            size: CGSize(width: wrapsLines ? width : Self.maximumUnwrappedWidth, height: 0)
+            size: CGSize(width: self.wrapsLines ? width : Self.maximumUnwrappedWidth, height: 0)
         )
         container.lineFragmentPadding = 0
         contentStorage.addTextLayoutManager(layoutManager)
@@ -567,6 +577,37 @@ package final class BlockLayout: UnitLayout {
     package func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int> {
         let band = lineIndices(in: heights)
         return start(ofLine: band.lowerBound)..<start(ofLine: band.upperBound)
+    }
+
+    package func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool {
+        textRange(onLinesIn: heights).contains(offset)
+    }
+
+    /// Returns where some ranges of ``text`` lie on a line.
+    ///
+    /// In text that runs only left to right, the line itself knows where a range starts and ends.
+    /// Other text needs a query of the text layout manager for each range, which takes longer the
+    /// further the line is from the start of its paragraph.
+    package func extents(
+        of ranges: [Range<Int>],
+        onLine line: Int
+    ) -> [[ClosedRange<CGFloat>]] {
+        let paragraph = lineParagraphs[line]
+        guard !hasRightToLeftText, !paragraph.isRightToLeft else {
+            return ranges.map { range in
+                selectionRects(in: range, onLines: line..<line + 1).map {
+                    $0.rect.minX...$0.rect.maxX
+                }
+            }
+        }
+        let (fragment, index) = lineFragments[line]
+        let textLine = fragment.textLineFragments[index]
+        let left = fragment.layoutFragmentFrame.minX + textLine.typographicBounds.minX
+        return ranges.map { range in
+            let start = textLine.locationForCharacter(at: range.lowerBound - paragraph.start).x
+            let end = textLine.locationForCharacter(at: range.upperBound - paragraph.start).x
+            return [left + start...max(left + start, min(left + end, contentWidth))]
+        }
     }
 
     /// Returns the rectangles that a selection of a range of ``text`` covers on the lines that
@@ -1200,10 +1241,10 @@ package final class BlockLayout: UnitLayout {
         return false
     }
 
-    /// Whether the text holds a letter of a right-to-left script or a right-to-left mark.
-    private var hasRightToLeftText: Bool {
+    /// Whether the text holds a letter of a right-to-left script or a character that makes text
+    /// run right to left.
+    private lazy var hasRightToLeftText =
         contentStorage.attributedString.map { Self.hasRightToLeftCharacters($0.string) } ?? true
-    }
 
     /// Whether the text holds a character outside ASCII that Unicode marks as emoji, the emoji
     /// presentation selector U+FE0F, the keycap mark U+20E3 or a tag character.
@@ -1308,11 +1349,13 @@ package final class BlockLayout: UnitLayout {
         return false
     }
 
-    /// Returns whether a string holds a letter of a right-to-left script or a right-to-left mark.
+    /// Returns whether a string holds a letter of a right-to-left script, a right-to-left mark or
+    /// the start of a right-to-left embedding, override or isolate.
     private static func hasRightToLeftCharacters(_ string: String) -> Bool {
         string.unicodeScalars.contains { scalar in
             switch scalar.value {
-            case 0x0590...0x08FF, 0x200F, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF,
+            case 0x0590...0x08FF, 0x200F, 0x202B, 0x202E, 0x2067, 0xFB1D...0xFDFF, 0xFE70...0xFEFF,
+                0x10800...0x10FFF,
                 0x1E800...0x1EFFF:
                 true
             default:
@@ -1528,11 +1571,8 @@ package final class BlockLayout: UnitLayout {
             verticalInkExtent = first.bounds.minY...max(first.bounds.minY, bottom)
         }
         contentWidth = width
-        if !wrapsLines {
-            let trailing = style.codeBlockPadding.right
-            if widestLine + trailing > width {
-                contentWidth = (widestLine + trailing).rounded(.up)
-            }
+        if !wrapsLines, widestLine + trailingPadding > width {
+            contentWidth = (widestLine + trailingPadding).rounded(.up)
         }
         drawingBounds = CGRect(
             x: min(0, surface.minX),

@@ -95,7 +95,7 @@ package struct StripSignature: Hashable, Sendable {
     /// The strip's height in points.
     package var height: CGFloat
 
-    /// Each card of a code block that the strip draws over its units, from the top.
+    /// Each card that the strip draws over its units, from the top.
     package var cards: [StripCard]
 
     /// Describes what a strip draws.
@@ -103,7 +103,7 @@ package struct StripSignature: Hashable, Sendable {
     /// - Parameters:
     ///   - units: Each unit that the strip draws, from the top.
     ///   - height: The strip's height in points.
-    ///   - cards: Each card of a code block that the strip draws over its units, from the top.
+    ///   - cards: Each card that the strip draws over its units, from the top.
     package init(units: [StripUnit], height: CGFloat, cards: [StripCard] = []) {
         self.units = units
         self.height = height
@@ -111,7 +111,7 @@ package struct StripSignature: Hashable, Sendable {
     }
 
     /// Returns whether the signature draws what another one draws, apart from the offsets at
-    /// which some cards draw their code.
+    /// which some cards draw their content.
     ///
     /// - Parameters:
     ///   - other: The other signature.
@@ -126,13 +126,13 @@ package struct StripSignature: Hashable, Sendable {
         }
         var moved = other
         for index in cards.indices where ids.contains(cards[index].id) {
-            moved.cards[index].codeOffset = cards[index].codeOffset
+            moved.cards[index].contentOffset = cards[index].contentOffset
         }
         return self == moved
     }
 }
 
-/// A card of a code block that a strip draws, as of one of its layouts and one offset of its code.
+/// A card that a strip draws, as of one layout of its block and one offset of its content.
 package struct StripCard: Hashable, Sendable {
     /// The id of the block.
     package var id: UInt64
@@ -152,10 +152,10 @@ package struct StripCard: Hashable, Sendable {
     /// The color of the card's border, which may be dynamic.
     package var border: UIColor
 
-    /// The horizontal offset in points at which the strip draws the card's code.
-    package var codeOffset: CGFloat
+    /// The horizontal offset in points at which the strip draws the card's content.
+    package var contentOffset: CGFloat
 
-    /// Each unit of the card's code that the strip draws, from the top.
+    /// Each unit of the card's content that the strip draws, from the top.
     package var units: [StripUnit]
 
     /// Describes a card that a strip draws.
@@ -167,8 +167,9 @@ package struct StripCard: Hashable, Sendable {
     ///   - borderWidth: The width of the card's border in points.
     ///   - background: The color of the card's background.
     ///   - border: The color of the card's border.
-    ///   - codeOffset: The horizontal offset in points at which the strip draws the card's code.
-    ///   - units: Each unit of the card's code that the strip draws, from the top.
+    ///   - contentOffset: The horizontal offset in points at which the strip draws the card's
+    ///     content.
+    ///   - units: Each unit of the card's content that the strip draws, from the top.
     package init(
         id: UInt64,
         frame: CGRect,
@@ -176,7 +177,7 @@ package struct StripCard: Hashable, Sendable {
         borderWidth: CGFloat,
         background: UIColor,
         border: UIColor,
-        codeOffset: CGFloat,
+        contentOffset: CGFloat,
         units: [StripUnit]
     ) {
         self.id = id
@@ -185,7 +186,7 @@ package struct StripCard: Hashable, Sendable {
         self.borderWidth = borderWidth
         self.background = background
         self.border = border
-        self.codeOffset = codeOffset
+        self.contentOffset = contentOffset
         self.units = units
     }
 }

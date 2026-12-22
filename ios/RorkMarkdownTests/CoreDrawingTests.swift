@@ -415,35 +415,40 @@ func coreSelectionEndsHoldItsEnds() throws {
 }
 
 @Test(
-    "The core strikes through and underlines every character of a ligature, as the rules do over Core Text's runs"
+    "The core strikes through and underlines every character of a ligature, and the part of one where the line starts or ends inside it, as the rules do over Core Text's runs"
 )
 func coreDecoratesWholeLigatures() throws {
     var style = TextSize.standard.style
     style.link.isUnderlined = true
-    let document = TestDocument([
-        .paragraph([
-            .strikethrough([.text("لا")]), .text(" و"), .link("https://example.com", [.text("لا")]),
-            .text("."),
-        ])
-    ])
-    let block = try #require(document.blocks.first)
-    let source = SourceSpan(document.source)
-    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
-    let core = try #require(
-        try CoreBlockLayout(
-            block: block,
-            source: source,
-            style: style,
-            width: LayoutSample.width,
-            fonts: CoreFontState()
-        )
-    )
+    let link = "https://example.com"
+    let fonts = try CoreFontState()
+    let paragraphs: [[TestInline]] = [
+        [.strikethrough([.text("لا")]), .text(" و"), .link(link, [.text("لا")]), .text(".")],
+        [.text("ل"), .strikethrough([.text("أحمد")]), .text(" ل"), .link(link, [.text("أن")])],
+        [
+            .strikethrough([.text("أن ل")]), .text("إذا "), .link(link, [.text("أن ل")]),
+            .text("أن"),
+        ],
+    ]
     func decorations(_ rectangles: [TextRectangle]) -> [CGRect] {
         rectangles.filter { $0.kind == .strikethrough || $0.kind == .underline }.map(\.frame)
     }
-    let expected = decorations(textKit.rectangles(lines: 0..<textKit.lines.count, scale: 2))
-    try #require(expected.count == 2)
-    #expect(decorations(core.rectangles(lines: core.lines.indices, scale: 2)) == expected)
+    for paragraph in paragraphs {
+        let document = TestDocument([.paragraph(paragraph)])
+        let block = try #require(document.blocks.first)
+        let source = SourceSpan(document.source)
+        let textKit = BlockLayout(
+            block: block,
+            source: source,
+            style: style,
+            width: LayoutSample.width
+        )
+        let core = try coreLayout(of: document, style: style, fonts: fonts)
+        let expected = decorations(textKit.rectangles(lines: 0..<textKit.lines.count, scale: 2))
+        try #require(expected.count >= 2)
+        #expect(decorations(core.rectangles(lines: core.lines.indices, scale: 2)) == expected)
+        #expect(!core.changesStyleInsideGlyphs)
+    }
 }
 
 @Test(
@@ -528,6 +533,10 @@ private enum KnownGeometryDifference: String, CaseIterable {
     /// core gives each grapheme cluster its own. A Burmese sequence can hold several clusters,
     /// such as a letter and the vowel sign U+102C, so the core also has carets inside it.
     case composedSequence
+
+    /// TextKit 2 ends the frame of a link that ends inside a ligature at the link's last
+    /// character, and the core ends it after the ligature, which draws in the link's color.
+    case ligature
 
     /// The farthest in points that kerning moves an edge.
     static let kerningReach: CGFloat = 1.25
@@ -749,6 +758,19 @@ func coreGeometryMatchesTextKit() throws {
                 compareCoverage(link.frames, withinWidth) != .unexplained
             {
                 result = .known(.hangingSpace)
+            }
+            let end = NSMaxRange((text as NSString).range(of: link.text))
+            if result == .unexplained, link.destination == other.destination,
+                end < core.textLength,
+                ["لا", "لأ", "لإ", "لآ"].contains(
+                    (text as NSString).substring(with: NSRange(location: end - 1, length: 2))
+                ),
+                compareCoverage(
+                    link.frames,
+                    other.frames + textKit.selectionRects(in: end..<(end + 1)).map(\.rect)
+                ) == .match
+            {
+                result = .known(.ligature)
             }
             record("link", result, "\(block.name) link \(link.frames), TextKit \(other.frames)")
         }

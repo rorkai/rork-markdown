@@ -1,0 +1,124 @@
+package import UIKit
+
+/// The cells of a table row before they lie in the columns of the table.
+///
+/// The widths of the columns come from cells on lines that do not wrap. A cell whose text fits its
+/// column keeps that layout, so measuring a table lays out twice only the cells that wrap.
+package struct TableRow {
+    /// Lays out the text of one cell with the engine that the reply uses.
+    ///
+    /// The block is a row that holds only the cell. The lines wrap at the width, or not at all
+    /// when it is `nil`. Lines that do not wrap start at the left edge.
+    package typealias CellLayout = (
+        _ block: PatchBlock,
+        _ source: SourceSpan,
+        _ width: CGFloat?
+    ) -> any UnitLayout
+
+    private struct Cell {
+        let block: PatchBlock
+
+        /// The alignment that the table's delimiter row gives the column, or `nil` for the side
+        /// where the table starts.
+        let alignment: NSTextAlignment?
+
+        /// The text on lines that do not wrap, once it is measured.
+        var layout: (any UnitLayout)?
+    }
+
+    private var cells: [Cell] = []
+    private let source: SourceSpan
+    private let isHeader: Bool
+    private let layOut: CellLayout
+
+    /// Splits a row into its cells.
+    ///
+    /// - Parameters:
+    ///   - unit: A unit of a table, which holds the table's record and one row.
+    ///   - layOut: Lays out the text of a cell.
+    package init(unit: LayoutUnit, layOut: @escaping CellLayout) {
+        source = unit.source
+        self.layOut = layOut
+        let records = unit.block.records
+        guard let row = records.firstIndex(where: { $0.kind == .row }) else {
+            isHeader = false
+            return
+        }
+        isHeader = records[row].flags & 1 != 0
+        let end = min(records.count, row + max(1, Int(records[row].size)))
+        var position = row + 1
+        while position < end {
+            let next = min(end, position + max(1, Int(records[position].size)))
+            var root = records[row]
+            root.size = UInt32(1 + next - position)
+            root.start = records[position].start
+            root.end = records[position].end
+            let alignment: NSTextAlignment? =
+                switch records[position].values.first {
+                case 1: .left
+                case 2: .center
+                case 3: .right
+                default: nil
+                }
+            cells.append(
+                Cell(
+                    block: PatchBlock(
+                        id: unit.block.id,
+                        records: [root] + records[position..<next]
+                    ),
+                    alignment: alignment
+                )
+            )
+            position = next
+        }
+    }
+
+    /// Lays out each cell on lines that do not wrap and returns the widths of its text.
+    package mutating func measure() -> TableRowMeasures {
+        var measures = TableRowMeasures(cells: [])
+        for index in cells.indices {
+            let layout = layOut(cells[index].block, source, nil)
+            cells[index].layout = layout
+            measures.cells.append(TableCellMeasures(of: layout, isHeader: isHeader))
+            if measures.isRightToLeft == nil {
+                measures.isRightToLeft = BlockText.runsRightToLeft(layout.text)
+            }
+        }
+        return measures
+    }
+
+    /// Lays out the row in the columns of its table.
+    ///
+    /// - Parameters:
+    ///   - columns: The table's columns, at least one for each cell.
+    ///   - measures: The widths of the row's cells, which tell whether a cell that this value has
+    ///     not measured wraps.
+    ///   - style: The look of the table.
+    ///   - minimumHeight: The least height of the row in points. While a reply streams, its table
+    ///     passes the height that the row had, so that the row does not get shorter.
+    /// - Returns: The cells side by side, with their first lines on one baseline.
+    package func layout(
+        in columns: TableColumns,
+        measures: TableRowMeasures,
+        style: TableStyle,
+        minimumHeight: CGFloat = 0
+    ) -> TableRowLayout {
+        let placed = cells.enumerated().map { column, cell in
+            let width = columns.widths[column]
+            let alignment = cell.alignment ?? (columns.isRightToLeft ? .right : .left)
+            let mayFit = column < measures.cells.count && measures.cells[column].text <= width
+            let unwrapped = cell.layout ?? (mayFit ? layOut(cell.block, source, nil) : nil)
+            let layout =
+                unwrapped.flatMap { $0.contentWidth <= width ? $0 : nil }
+                ?? layOut(cell.block, source, width)
+            return (layout: layout, alignment: alignment)
+        }
+        return TableRowLayout(
+            cells: placed,
+            columns: columns,
+            style: style,
+            isHeader: isHeader,
+            minimumHeight: minimumHeight
+        )
+    }
+}

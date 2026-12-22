@@ -145,10 +145,11 @@ public import CoreGraphics
     /// nothing, and the row keeps the estimated height until the parse ends.
     ///
     /// A unit is a whole block, except that a list lays out by item, a table by row, and code and
-    /// HTML by runs of 32 lines. A quote of several paragraphs is one unit. If the Markdown of a
-    /// unit is longer than 2,048 UTF-16 code units, the call stops at that unit. The unit and the
-    /// rest of its block keep their estimated heights and show nothing until the layout off the
-    /// main thread reaches them.
+    /// HTML by runs of 32 lines. A quote of several paragraphs is one unit. If the
+    /// Markdown of a unit is longer than 2,048 UTF-16 code units, the call stops at that unit.
+    /// The unit and the rest of its block keep their estimated heights and show nothing until the
+    /// layout off the main thread reaches them. The same holds for a whole table if one of its rows
+    /// is that long, or if the table is longer than 4,096 code units or has more than 256 cells.
     ///
     /// Text that you append and a theme that you set after the row shows lay out off the main
     /// thread. The call does not wait for them, and ``layoutChangeHandler`` reports the heights
