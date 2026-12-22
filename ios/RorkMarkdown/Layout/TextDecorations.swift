@@ -63,6 +63,62 @@ struct TextDecorations {
         var glyphs: [Glyph]
     }
 
+    /// The struck and underlined text of an attributed string, which gives a glyph's decorations
+    /// without reading the attributes at each glyph.
+    struct Spans {
+        /// A stretch of text whose decorations and color are the same.
+        struct Span {
+            /// The UTF-16 offsets of the text in the string.
+            var range: Range<Int>
+            var isStruck: Bool
+            var isUnderlined: Bool
+            var color: UIColor
+        }
+
+        /// The spans with a strikethrough or an underline, in the order of the text.
+        private var spans: [Span] = []
+
+        /// Whether the text has neither a strikethrough nor an underline.
+        var isEmpty: Bool { spans.isEmpty }
+
+        /// Finds the struck and underlined text in a range of UTF-16 offsets of a string.
+        init(in string: NSAttributedString, range: Range<Int>) {
+            string.enumerateAttributes(in: NSRange(range)) { attributes, range, _ in
+                let isStruck = (attributes[.strikethroughStyle] as? Int ?? 0) != 0
+                let isUnderlined = (attributes[.underlineStyle] as? Int ?? 0) != 0
+                guard isStruck || isUnderlined else {
+                    return
+                }
+                spans.append(
+                    Span(
+                        range: range.location..<NSMaxRange(range),
+                        isStruck: isStruck,
+                        isUnderlined: isUnderlined,
+                        color: attributes[.foregroundColor] as? UIColor ?? .black
+                    )
+                )
+            }
+        }
+
+        /// Returns whether a range of UTF-16 offsets holds struck or underlined text.
+        func overlaps(_ range: Range<Int>) -> Bool {
+            let next = spans.partitioningIndex { $0.range.upperBound > range.lowerBound }
+            return next < spans.count && spans[next].range.lowerBound < range.upperBound
+        }
+
+        /// Returns the span that holds a UTF-16 offset, or `nil` with the offsets around it that
+        /// no span holds.
+        func span(at index: Int) -> (range: Range<Int>, span: Span?) {
+            let next = spans.partitioningIndex { $0.range.upperBound > index }
+            if next < spans.count, spans[next].range.contains(index) {
+                return (spans[next].range, spans[next])
+            }
+            let start = next > 0 ? spans[next - 1].range.upperBound : .min
+            let end = next < spans.count ? spans[next].range.lowerBound : .max
+            return (start..<end, nil)
+        }
+    }
+
     /// The baseline in the block's coordinates.
     private let baseline: CGFloat
 
@@ -139,6 +195,12 @@ struct TextDecorations {
     ///   - string: The attributed string of the line's paragraph, which the line's string range
     ///     indexes.
     init?(line: CTLine, origin: CGPoint, string: NSAttributedString) {
+        let lineRange = CTLineGetStringRange(line)
+        let characters = lineRange.location..<(lineRange.location + lineRange.length)
+        let spans = Spans(in: string, range: characters)
+        guard !spans.isEmpty else {
+            return nil
+        }
         var runs: [Run] = []
         for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
             let count = CTRunGetGlyphCount(run)
@@ -171,12 +233,12 @@ struct TextDecorations {
                 )
             )
         }
-        let lineRange = CTLineGetStringRange(line)
         self.init(
             runs: runs,
             baseline: origin.y,
-            characters: lineRange.location..<(lineRange.location + lineRange.length),
-            string: string
+            characters: characters,
+            text: string.string as NSString,
+            spans: spans
         )
     }
 
@@ -188,24 +250,27 @@ struct TextDecorations {
     /// lies.
     ///
     /// - Parameters:
-    ///   - runs: The line's runs.
+    ///   - runs: The line's runs, without those that hold neither struck nor underlined text if
+    ///     the caller leaves them out.
     ///   - baseline: The line's baseline, in the block's coordinates.
-    ///   - characters: The UTF-16 offsets of the line's characters in `string`, with the line
+    ///   - characters: The UTF-16 offsets of the line's characters in `text`, with the line
     ///     break that ends it.
-    ///   - string: The attributed string that the glyphs' offsets index.
+    ///   - text: The text that the glyphs' offsets index.
+    ///   - spans: The struck and underlined text among the line's characters, which may hold that
+    ///     of other lines too.
     ///   - extent: Returns the left edge and the width in points of a segment's glyphs, which it
     ///     finds from the smallest and the largest `index` among them, or `nil` to use the glyphs'
-    ///     pen positions and advances. Its second argument holds the offsets that earlier segments of the same
-    ///     kind claimed, and `extent` adds the ones that it claims, so that two runs over one
-    ///     character can draw it once.
+    ///     pen positions and advances. Its second argument holds the offsets that earlier segments
+    ///     of the same kind claimed, and `extent` adds the ones that it claims, so that two runs
+    ///     over one character can draw it once.
     init?(
         runs: [Run],
         baseline: CGFloat,
         characters: Range<Int>,
-        string: NSAttributedString,
+        text: NSString,
+        spans: Spans,
         extent: ((ClosedRange<Int>, inout Set<Int>) -> (minX: CGFloat, width: CGFloat)?)? = nil
     ) {
-        let text = string.string as NSString
         var end = characters.upperBound
         while end > characters.lowerBound,
             let scalar = Unicode.Scalar(text.character(at: end - 1)),
@@ -213,33 +278,24 @@ struct TextDecorations {
         {
             end -= 1
         }
-        var attributes: [NSAttributedString.Key: Any] = [:]
-        var attributesRange = NSRange(location: NSNotFound, length: 0)
+        var found: (range: Range<Int>, span: Spans.Span?) = (0..<0, nil)
         var segments: [Segment] = []
         for run in runs where !run.glyphs.isEmpty {
-            var bounds = [CGRect](repeating: .zero, count: run.glyphs.count)
-            CTFontGetBoundingRectsForGlyphs(
-                run.font as CTFont,
-                .horizontal,
-                run.glyphs.map(\.id),
-                &bounds,
-                run.glyphs.count
-            )
+            var bounds: [CGRect] = []
             for isUnderline in [false, true] {
-                let key: NSAttributedString.Key =
-                    isUnderline ? .underlineStyle : .strikethroughStyle
                 var segment: Segment?
                 for (glyph, place) in run.glyphs.enumerated() {
                     let index = place.index
-                    if !NSLocationInRange(index, attributesRange) {
-                        attributes = string.attributes(at: index, effectiveRange: &attributesRange)
+                    if !found.range.contains(index) {
+                        found = spans.span(at: index)
                     }
-                    guard (attributes[key] as? Int ?? 0) != 0 else {
+                    guard let span = found.span, isUnderline ? span.isUnderlined : span.isStruck
+                    else {
                         segment.map { segments.append($0) }
                         segment = nil
                         continue
                     }
-                    let color = attributes[.foregroundColor] as? UIColor ?? .black
+                    let color = span.color
                     let isTrailingWhiteSpace = index >= end
                     if let current = segment,
                         !current.color.isEqual(color)
@@ -263,6 +319,9 @@ struct TextDecorations {
                     let first = min(current.characters.lowerBound, index)
                     let last = max(current.characters.upperBound, index)
                     current.characters = first...last
+                    if isUnderline, bounds.isEmpty {
+                        bounds = Self.bounds(of: run)
+                    }
                     if isUnderline, bounds[glyph].minY < 0, !bounds[glyph].isEmpty,
                         !Self.underlineCrossesInk(at: index, in: text)
                     {
@@ -292,6 +351,20 @@ struct TextDecorations {
         }
         self.baseline = baseline
         self.segments = segments.sorted { $0.minX < $1.minX }
+    }
+
+    /// Returns the bounds of each glyph of a run, in points from where the glyph sits, with y
+    /// growing upward.
+    private static func bounds(of run: Run) -> [CGRect] {
+        var bounds = [CGRect](repeating: .zero, count: run.glyphs.count)
+        CTFontGetBoundingRectsForGlyphs(
+            run.font as CTFont,
+            .horizontal,
+            run.glyphs.map(\.id),
+            &bounds,
+            run.glyphs.count
+        )
+        return bounds
     }
 
     /// Places the underlines at each scale in ``preparedScales`` and keeps their rectangles for

@@ -134,8 +134,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// The value of ``drawsTextWithMetal`` for views created later, and of
-    /// ``ReplyLayout/laysOutTextWithCore`` for replies created later.
+    /// The value of ``drawsTextWithMetal`` for views created later.
     package static var drawsTextWithMetalByDefault = false
 
     /// The layers that show the strips near the visible area, by the strips' indices.

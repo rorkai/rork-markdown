@@ -314,7 +314,7 @@ impl Writer<'_> {
             writer.push("</mn>");
         };
         match scripted {
-            Some(atom) => self.scripts(atom, style, false, None, base),
+            Some(atom) => self.scripts(atom, style, false, [None; 2], base),
             None => base(self),
         }
     }
@@ -327,17 +327,17 @@ impl Writer<'_> {
                 Limits::NoLimits => false,
                 Limits::Display => atom.class == Class::Op && style == Style::Display,
             };
-            let padding = match &atom.nucleus {
+            let paddings = match &atom.nucleus {
                 Nucleus::Accent(accent) if atom.is_extensible_arrow() => {
-                    Some(arrow_padding(accent.character))
+                    arrow_paddings(accent.character).map(Some)
                 }
-                _ => None,
+                _ => [None; 2],
             };
             let left = Spacing {
                 lspace: around.lspace,
                 ..Spacing::default()
             };
-            self.scripts(atom, style, above, padding, |writer| {
+            self.scripts(atom, style, above, paddings, |writer| {
                 writer.nucleus(atom, style, left);
             });
         } else {
@@ -355,7 +355,7 @@ impl Writer<'_> {
     }
 
     /// Writes the scripts of an atom around the base that `base` writes, above and below it when
-    /// `above` is set.
+    /// `above` is set, with the CSS `paddings` of the subscript and the superscript.
     ///
     /// Primes at the start of a superscript beside the base stay on the baseline after it,
     /// because Unicode's prime characters already sit high, as the superscript primes of TeX do.
@@ -364,12 +364,12 @@ impl Writer<'_> {
         atom: &Atom,
         style: Style,
         above: bool,
-        padding: Option<&str>,
+        paddings: [Option<&str>; 2],
         base: impl FnOnce(&mut Self),
     ) {
         let subscript = atom.subscript.as_ref();
         let Some(superscript) = &atom.superscript else {
-            self.attach(subscript, None, style, above, padding, base);
+            self.attach(subscript, None, style, above, paddings, base);
             return;
         };
         let primes = if above {
@@ -382,7 +382,7 @@ impl Writer<'_> {
                 .count()
         };
         if primes == 0 {
-            self.attach(subscript, Some(superscript), style, above, padding, base);
+            self.attach(subscript, Some(superscript), style, above, paddings, base);
             return;
         }
         let rest = MathList {
@@ -402,19 +402,19 @@ impl Writer<'_> {
             base_and_primes(self);
         } else {
             let rest = (!rest.items.is_empty()).then_some(&rest);
-            self.attach(subscript, rest, style, false, padding, base_and_primes);
+            self.attach(subscript, rest, style, false, paddings, base_and_primes);
         }
     }
 
     /// Writes a subscript and a superscript around the base that `base` writes, above and below
-    /// it when `above` is set.
+    /// it when `above` is set, with the CSS `paddings` of the two.
     fn attach(
         &mut self,
         subscript: Option<&MathList>,
         superscript: Option<&MathList>,
         style: Style,
         above: bool,
-        padding: Option<&str>,
+        paddings: [Option<&str>; 2],
         base: impl FnOnce(&mut Self),
     ) {
         let name = match (subscript, superscript, above) {
@@ -431,10 +431,10 @@ impl Writer<'_> {
         base(self);
         let script = script_style(style);
         if let Some(subscript) = subscript {
-            self.deeper(subscript, script, 1, padding);
+            self.deeper(subscript, script, 1, paddings[0]);
         }
         if let Some(superscript) = superscript {
-            self.deeper(superscript, script, 1, padding);
+            self.deeper(superscript, script, 1, paddings[1]);
         }
         self.push("</");
         self.push(name);
@@ -1220,17 +1220,23 @@ fn level(style: Style) -> u8 {
     }
 }
 
-/// Returns the padding of the scripts of an extensible arrow.
+/// Returns the paddings of the subscript and the superscript of an extensible arrow.
 ///
 /// amsmath's `\ext@arrow` makes the arrow 14 mu wider than its wider script and centers each
 /// script over it with a kern of 3 mu on the side of the arrow's head, which puts the script
 /// 5.5 mu from the tail of an arrow that fits it. The padding is therefore 5.5 mu at the tail and
-/// 8.5 mu at the head.
-fn arrow_padding(arrow: char) -> &'static str {
-    if matches!(arrow, '←' | '⇐' | '↩' | '↞' | '↼' | '↽') {
-        "padding-left:0.4722em;padding-right:0.3056em"
-    } else {
-        "padding-left:0.3056em;padding-right:0.4722em"
+/// 8.5 mu at the head. mathtools gives each script of a pair of harpoons the padding of the harpoon
+/// next to it. The equals sign of `\xlongequal` has no head, and extarrows 1.2.0 gives it 9 mu on
+/// each side.
+fn arrow_paddings(arrow: char) -> [&'static str; 2] {
+    let head_left = "padding-left:0.4722em;padding-right:0.3056em";
+    let head_right = "padding-left:0.3056em;padding-right:0.4722em";
+    match arrow {
+        '=' => ["padding-left:0.5em;padding-right:0.5em"; 2],
+        '←' | '⇐' | '↩' | '↞' | '↼' | '↽' => [head_left; 2],
+        '⇌' => [head_left, head_right],
+        '⇋' => [head_right, head_left],
+        _ => [head_right; 2],
     }
 }
 

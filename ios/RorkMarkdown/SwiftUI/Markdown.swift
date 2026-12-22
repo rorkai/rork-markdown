@@ -89,15 +89,15 @@ public struct Markdown: View {
         MarkdownSurface(content: content)
     }
 
-    /// Whether Markdown views created from now on draw their text with Metal.
+    /// Whether the library's core, instead of TextKit, lays out the text of the Markdown views and
+    /// documents created from now on.
     ///
-    /// With Metal, a view draws its text from a glyph atlas once the shaders compile, a moment
-    /// after the first view needs them. Views that exist keep the renderer they started with. The
-    /// default is `false`.
+    /// The core lays out paragraphs, headings, quotes, list items and thematic breaks. A view's
+    /// lines, selection, links and VoiceOver elements then come from it. Views and documents that
+    /// exist keep the engine they started with, and a view that shows a ``MarkdownDocument`` uses
+    /// the document's. The default is `true`, and with `false` TextKit lays out everything.
     ///
-    /// The switch also lets the core lay out the paragraphs, headings, quotes and list items of
-    /// the replies created from then on, instead of TextKit. TextKit still lays out table rows,
-    /// and each of the others that holds any of the following:
+    /// TextKit still lays out table rows, and each of the others that holds any of the following:
     ///
     /// - A formula, an image, a code block or HTML.
     /// - Text of a script that breaks into words by a dictionary, such as Thai.
@@ -110,8 +110,18 @@ public struct Markdown: View {
     /// - A mark that no font holds together with the letter before it, such as U+0332 after the
     ///   Devanagari letter ka, which TextKit draws from a second font.
     ///
-    /// TextKit also lays out a heading with a background, so that its text stays inside the
-    /// background.
+    /// The switch lets you compare the two engines. Set it before you create the first Markdown view
+    /// or document, for example in your app's initializer.
+    @_spi(TextEngine) @MainActor public static var laysOutTextWithCore: Bool {
+        get { ReplyLayout.laysOutTextWithCoreByDefault }
+        set { ReplyLayout.laysOutTextWithCoreByDefault = newValue }
+    }
+
+    /// Whether Markdown views created from now on draw their text with Metal.
+    ///
+    /// With Metal, a view draws its text from a glyph atlas once the shaders compile, a moment
+    /// after the first view needs them. Views that exist keep the renderer they started with. The
+    /// default is `false`.
     ///
     /// The view makes the choice for each paragraph, heading, quote, list item and table row. One
     /// that the core lays out draws in tiles when it draws an outline glyph of an emoji font, such

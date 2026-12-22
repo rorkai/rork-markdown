@@ -76,9 +76,9 @@ enum KnownDifference: String, CaseIterable, Sendable {
     /// plain TextKit 2 does neither.
     case inkRule = "ink rule"
 
-    /// The layouts end lines at other places in some scripts, such as Hebrew, Persian and
-    /// Japanese. Issue #94 records it.
-    case scriptLineBreaks = "script line breaks"
+    /// The layouts can end a line of Japanese text in Times at another character. Issue #94
+    /// records it.
+    case japaneseLineBreaks = "Japanese line breaks"
 
     /// TextKit 2 also ends lines right before or after some quotation marks that UAX #14 keeps with
     /// the text around them, because that text is not all East Asian. The preferred languages
@@ -88,11 +88,6 @@ enum KnownDifference: String, CaseIterable, Sendable {
     /// TextKit 2 sums line heights with a rounding error, so a block whose lines end on a whole
     /// point, such as 253, can end at 253.00000000000006 and round up to a height of 254.
     case roundedHeight = "rounded height"
-
-    /// Scripts whose text the layouts break at other places.
-    private static let scriptsWithOtherBreaks: Set<Substring> = [
-        "hebrew", "persian", "japanese",
-    ]
 
     /// Scripts whose samples hold combining marks or characters that a font picked by fallback
     /// draws.
@@ -112,8 +107,8 @@ enum KnownDifference: String, CaseIterable, Sendable {
                 self = .overlongWord
             } else if differences.breaksAtLatinQuotationMark {
                 self = .quotationMarks
-            } else if Self.scriptsWithOtherBreaks.contains(script) {
-                self = .scriptLineBreaks
+            } else if script == "japanese" {
+                self = .japaneseLineBreaks
             } else {
                 return nil
             }
