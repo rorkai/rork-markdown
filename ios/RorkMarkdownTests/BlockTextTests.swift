@@ -101,6 +101,103 @@ func itemMarkerBeforeQuote(isNested: Bool) throws {
     #expect(markers.last == (isNested ? style.listIndent : 0), "\(markers)")
 }
 
+@Test("Every three-digit last number indents an ordered list as far, so streamed items line up")
+func orderedListIndentKeepsToTheDigitCount() throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "AmericanTypewriter", size: 17))
+    func indent(number: Int) throws -> CGFloat {
+        let item = (task: Bool?.none, blocks: [TestBlock.paragraph([.text("a")])])
+        let document = TestDocument([.list(TestList(isOrdered: true, start: number, items: [item]))]
+        )
+        let text = BlockText(
+            block: document.blocks[0],
+            source: SourceSpan(document.source),
+            style: style,
+            width: LayoutSample.width
+        )
+        let paragraph = try #require(
+            text.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        )
+        return paragraph.headIndent
+    }
+    let indents = try Set((100...999).map(indent(number:)))
+    #expect(indents.count == 1, "\(indents.sorted())")
+}
+
+@Test(
+    "An ordered list's indent fits its last marker in a font that shapes digits by their neighbors"
+)
+func orderedListIndentFitsTheLastMarker() throws {
+    var style = TextSize.standard.style
+    func blockText(of list: TestList, width: CGFloat) -> BlockText {
+        let document = TestDocument([.list(list)])
+        return BlockText(
+            block: document.blocks[0],
+            source: SourceSpan(document.source),
+            style: style,
+            width: width
+        )
+    }
+    style.body.font = try #require(UIFont(name: "Zapfino", size: 17))
+    let child = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("child")])])]))
+    let nested = blockText(
+        of: TestList(isOrdered: true, start: 20, items: [(nil, [child])]),
+        width: LayoutSample.width
+    )
+    #expect(nested.string.string == "20.\t◦\tchild")
+    style.body.font = try #require(UIFont(name: "Zapfino", size: 32))
+    let items = ["a", "b"].map { (task: Bool?.none, blocks: [TestBlock.paragraph([.text($0)])]) }
+    let long = blockText(of: TestList(isOrdered: true, start: 399_999, items: items), width: 1000)
+    let text = long.string.string as NSString
+    var start = 0
+    while start < text.length {
+        let line = text.lineRange(for: NSRange(location: start, length: 0))
+        let marker = text.range(of: "\t", range: line)
+        let paragraph = try #require(
+            long.string.attribute(.paragraphStyle, at: start, effectiveRange: nil)
+                as? NSParagraphStyle
+        )
+        let markerLine = CTLineCreateWithAttributedString(
+            long.string.attributedSubstring(
+                from: NSRange(location: start, length: marker.location - start)
+            ) as CFAttributedString
+        )
+        let width = CGFloat(CTLineGetTypographicBounds(markerLine, nil, nil, nil))
+        #expect(
+            width + style.markerSpacing <= paragraph.headIndent,
+            "\(text.substring(with: line))"
+        )
+        start = NSMaxRange(line)
+    }
+}
+
+@Test("Markers before a nested list keep the room of the last number where indents stop growing")
+func outerMarkersKeepTheirRoomUnderTheIndentLimit() throws {
+    var style = TextSize.standard.style
+    func blockText(of block: TestBlock, width: CGFloat) -> BlockText {
+        let document = TestDocument([block])
+        return BlockText(
+            block: document.blocks[0],
+            source: SourceSpan(document.source),
+            style: style,
+            width: width
+        )
+    }
+    style.body.font = try #require(UIFont(name: "AmericanTypewriter", size: 17))
+    let bullet = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("x")])])]))
+    let ordered = blockText(
+        of: .list(TestList(isOrdered: true, start: 111, items: [(nil, [bullet])])),
+        width: 128
+    )
+    #expect(ordered.string.string == "111.\t◦\tx")
+    style.body.font = try #require(UIFont(name: "Georgia", size: 32))
+    let numbered = TestBlock.list(
+        TestList(isOrdered: true, items: [(nil, [.paragraph([.text("a")])])])
+    )
+    let task = blockText(of: .list(TestList(items: [(task: true, blocks: [numbered])])), width: 110)
+    #expect(task.string.string == "\t1.\ta", "The task's box keeps its column.")
+}
+
 @Test("Markers before a nested list's own keep the font that sized them and never overlap")
 func outerMarkersKeepTheirGutterAndFont() throws {
     let style = TextSize.standard.style

@@ -1123,6 +1123,10 @@ package final class ReplyLayout {
     /// the core would draw a missing glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes,
     /// and when it strikes through a font without an x-height, as
     /// ``CoreBlockLayout/strikesThroughFontWithoutXHeight`` describes.
+    ///
+    /// While this is true, the core and Core Text both measure how far the reply's ordered lists
+    /// indent their items, those that TextKit 2 lays out included. The items of a list are then
+    /// measured alike, and each marker fits the engine that draws it.
     package let laysOutTextWithCore: Bool
 
     /// Starts each layout job on the main actor some time after the reply asks for it.
@@ -3866,7 +3870,8 @@ package final class ReplyLayout {
             width: width,
             children: unit.children,
             codeColors: work.codeColors,
-            firstCodeLine: (work.firstUnit + position) * LayoutUnits.linesPerUnit
+            firstCodeLine: (work.firstUnit + position) * LayoutUnits.linesPerUnit,
+            gutterFonts: work.laysOutWithCore ? CoreFontState.shared : nil
         )
         if work.preparesGlyphRuns {
             layout.prepareGlyphRuns()
