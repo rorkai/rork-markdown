@@ -2242,7 +2242,9 @@ package final class CoreBlockLayout: UnitLayout {
         let characters = text as NSString
         let textStart = paragraphs[placements[index].paragraph].start
         let clusters = clusters(ofLine: index).filter {
-            !Self.endsLine(characters.character(at: textStart + $0.textRange.upperBound - 1))
+            let last = textStart + $0.textRange.upperBound - 1
+            return !Self.endsLine(characters.character(at: last))
+                || !formulas(in: last..<(last + 1)).isEmpty
         }
         if let spanning = clusters.first(where: { $0.extent.contains(point.x) }) {
             return characterRange(containing: textStart + spanning.textRange.lowerBound)
@@ -2295,18 +2297,20 @@ package final class CoreBlockLayout: UnitLayout {
         else {
             return offset
         }
-        let distances =
-            if self.line(containing: formula.lowerBound) == index,
-                self.line(containing: formula.upperBound) == index
-            {
-                (
-                    abs(caretRect(at: formula.lowerBound).minX - x),
-                    abs(caretRect(at: formula.upperBound).minX - x)
-                )
-            } else {
-                (CGFloat(offset - formula.lowerBound), CGFloat(formula.upperBound - offset))
-            }
-        return distances.0 < distances.1 ? formula.lowerBound : formula.upperBound
+        let isNearStart: Bool
+        if lineIndices(holding: formula) == index...index,
+            case let extents = horizontalExtents(
+                of: formula,
+                onLine: index,
+                characters: text as NSString
+            ),
+            let left = extents.first?.lowerBound, let right = extents.last?.upperBound
+        {
+            isNearStart = x - left < right - x
+        } else {
+            isNearStart = offset - formula.lowerBound < formula.upperBound - offset
+        }
+        return isNearStart ? formula.lowerBound : formula.upperBound
     }
 
     /// Returns the caret at a UTF-16 offset of ``text``, as tall as the heights that

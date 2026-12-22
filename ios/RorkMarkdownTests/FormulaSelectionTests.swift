@@ -167,12 +167,41 @@ func openFormulaEndsOnItsLine() async throws {
         await mathReply("Let \\(x + y", isComplete: false),
     ].map(\.layout)
     #expect(layouts.map { $0.allUnits().first?.layout.lines.count } == [1, 1])
+    let layout = try #require(layouts[0].allUnits().first?.layout)
+    let formula = try #require(layout.formulas.first?.range)
+    let frame = try #require(layout.selectionRects(in: formula).first?.rect)
+    for place in [0.2, 0.8] {
+        let point = CGPoint(x: frame.minX + place * frame.width, y: frame.midY)
+        #expect(layout.characterRange(at: point) == formula)
+    }
+}
+
+@MainActor
+@Test("A move by words does not enter a formula of the next or the previous paragraph")
+func wordMovesStopAtFormulasOfOtherParagraphs() async throws {
+    let document = await mathReply("Let\n\n$x$\n\nbe")
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.reply = document.layout
+    let start = surface.beginningOfDocument
+    let samples = [(3, UITextDirection.storage(.forward), 4), (8, .storage(.backward), 7)]
+    for (offset, direction, stop) in samples {
+        let position = try #require(surface.position(from: start, offset: offset))
+        let boundary = try #require(
+            surface.tokenizer.position(from: position, toBoundary: .word, inDirection: direction)
+        )
+        #expect(surface.offset(from: start, to: boundary) == stop)
+    }
 }
 
 @MainActor
 @Test("A tap finds the nearer end of a formula, also of one that shows its source")
 func tapFindsTheNearerEndOfAFormula() async throws {
-    let samples = [("> $$x + y + z$$\n> next", false), ("> \\(x+👍🏽\\)\n> next", true)]
+    let samples = [
+        ("> $$x + y + z$$\n> next", false), ("> \\(x+👍🏽\\)\n> next", true),
+        ("Let \\(x+👍🏽\\)שלום", true),
+    ]
     for (text, showsSource) in samples {
         let layout = try #require(await mathReply(text).layout.allUnits().first?.layout)
         #expect(layout.formulas.first?.showsSource == showsSource)

@@ -99,13 +99,17 @@ final class FormulaTokenizer: UITextInputStringTokenizer {
             toBoundary: .word,
             inDirection: .storage(isForward ? .forward : .backward)
         )
-        guard let target = (boundary as? SurfaceTextPosition)?.position else {
+        guard let boundary, let target = (boundary as? SurfaceTextPosition)?.position else {
             return boundary
         }
         let edges = formulaEdges(around: position, isForward: isForward)
-        return SurfaceTextPosition(
-            nearer(isForward ? edges.after : edges.before, than: target, isForward: isForward)
-        )
+        if let edge = isForward ? edges.after : edges.before {
+            return SurfaceTextPosition(nearer(edge, than: target, isForward: isForward))
+        }
+        guard let formula = formula(at: boundary, isForward: !isForward) else {
+            return boundary
+        }
+        return SurfaceTextPosition(isForward ? formula.start : formula.end)
     }
 
     /// Returns the edge of a formula if a move in a direction reaches it before a position, and
