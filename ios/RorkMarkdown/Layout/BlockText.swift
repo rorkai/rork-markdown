@@ -19,6 +19,24 @@ struct QuoteSpan {
     var inset: CGFloat
 }
 
+/// A thematic break, which the layout draws as a rule on a line without other text than the markers
+/// of list items that start with the break.
+struct ThematicBreakSpan {
+    /// The UTF-16 offset in ``BlockText/string`` of the last character on the break's line, a
+    /// zero-width space or the tab after a marker.
+    var location: Int
+
+    /// The distance in points from the block's leading edge to the rule.
+    var inset: CGFloat
+
+    /// The distance in points from the rule to the block's trailing edge.
+    var trailingInset: CGFloat
+
+    /// The font of text in the break's place, which tells how far above the baseline to draw the
+    /// rule.
+    var font: UIFont
+}
+
 /// The box of a task in a list, which the layout draws in place of a bullet.
 struct TaskBoxSpan {
     /// The UTF-16 offset in ``BlockText/string`` of the tab that holds the box's place.
@@ -36,6 +54,15 @@ package struct BlockText {
     /// The text with its fonts, colors, paragraph styles and link destinations.
     package private(set) var string = NSMutableAttributedString()
     private(set) var quotes: [QuoteSpan] = []
+    private(set) var thematicBreaks: [ThematicBreakSpan] = []
+
+    /// The UTF-16 offsets in ``string`` of the paragraphs that hold only a thematic break.
+    var thematicBreakParagraphs: Set<Int> {
+        let characters = string.string as NSString
+        return Set(
+            thematicBreaks.map(\.location).filter { characters.character(at: $0) == 0x200B }
+        )
+    }
     private(set) var taskBoxes: [TaskBoxSpan] = []
 
     /// The space in points that belongs above the first paragraph.
@@ -144,6 +171,7 @@ package struct BlockText {
             appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
+        directThematicBreaks()
     }
 
     /// Returns the style of a paragraph of ``string`` that runs right to left, with its indents and
@@ -177,6 +205,80 @@ package struct BlockText {
             )
         }
         return mirrored
+    }
+
+    /// Runs thematic breaks right to left where the text around them does, so that their rules
+    /// start on the side where the text of the same quote or list item starts.
+    ///
+    /// The paragraph of a break has no letter that would give it a direction. It takes the
+    /// direction of the nearest paragraph with a letter before it, or after it when none comes
+    /// before.
+    private mutating func directThematicBreaks() {
+        guard !thematicBreaks.isEmpty,
+            string.string.rangeOfCharacter(from: BlockLayout.rightToLeftCharacters) != nil
+        else {
+            return
+        }
+        var breaks = thematicBreaks.map(\.location)[...]
+        var isRightToLeft: Bool?
+        var undirected: [NSRange] = []
+        var mirrored: [NSRange] = []
+        string.mutableString.enumerateSubstrings(
+            in: NSRange(location: 0, length: string.length),
+            options: .byParagraphs
+        ) { [string] paragraph, _, range, _ in
+            if let location = breaks.first, NSLocationInRange(location, range) {
+                breaks.removeFirst()
+                switch isRightToLeft {
+                case true?: mirrored.append(range)
+                case false?: break
+                case nil: undirected.append(range)
+                }
+                return
+            }
+            let style = string.attribute(.paragraphStyle, at: range.location, effectiveRange: nil)
+            guard (style as? NSParagraphStyle)?.baseWritingDirection == .natural,
+                let paragraph,
+                let direction = Self.runsRightToLeft(paragraph)
+            else {
+                return
+            }
+            if direction {
+                mirrored += undirected
+            }
+            undirected = []
+            isRightToLeft = direction
+        }
+        for range in mirrored {
+            let style = string.attribute(.paragraphStyle, at: range.location, effectiveRange: nil)
+            if let style = style as? NSParagraphStyle, style.baseWritingDirection == .natural {
+                string.addAttribute(
+                    .paragraphStyle,
+                    value: rightToLeftStyle(of: style),
+                    range: range
+                )
+            }
+        }
+    }
+
+    /// Returns whether the first letter or directional mark of a paragraph outside directional
+    /// isolates belongs to right-to-left text, or `nil` without one.
+    private static func runsRightToLeft(_ paragraph: String) -> Bool? {
+        var openIsolates = 0
+        for scalar in paragraph.unicodeScalars {
+            switch scalar {
+            case "\u{2066}"..."\u{2068}": openIsolates += 1
+            case "\u{2069}": openIsolates = max(0, openIsolates - 1)
+            case _ where openIsolates > 0: continue
+            case "\u{200E}": return false
+            case "\u{200F}", "\u{061C}": return true
+            default:
+                if scalar.properties.isAlphabetic {
+                    return BlockLayout.rightToLeftCharacters.contains(scalar)
+                }
+            }
+        }
+        return nil
     }
 
     /// Gives each grapheme cluster that two style runs share the attributes of its first character.
@@ -360,6 +462,16 @@ package struct BlockText {
             appendLines(at: index, context: context)
         case .table:
             appendTable(at: index, context: context)
+        case .thematicBreak:
+            appendParagraph(context: context) { _ in }
+            thematicBreaks.append(
+                ThematicBreakSpan(
+                    location: string.length - 1,
+                    inset: context.indent,
+                    trailingInset: context.trailingIndent,
+                    font: context.text.font
+                )
+            )
         default:
             appendParagraph(context: context) { text in
                 text.appendSource(

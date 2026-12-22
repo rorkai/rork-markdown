@@ -300,6 +300,7 @@ extension ReplyLayout {
         var total = 0
         forEachUnit(from: start, to: end) { unit, range, isLast in
             total += range.count + (isLast ? 0 : 1)
+            return true
         }
         return total
     }
@@ -311,21 +312,38 @@ extension ReplyLayout {
         var parts: [String] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             parts.append((unit.layout.text as NSString).substring(with: NSRange(range)))
+            return true
         }
         return parts.joined(separator: "\n")
+    }
+
+    /// Returns whether ``copiedText(from:to:)`` finds text between two positions, which a selection
+    /// of thematic breaks alone does not hold.
+    ///
+    /// The search stops at the first text it finds, so the text after it adds no cost.
+    package func hasTextToCopy(from start: ReplyTextPosition, to end: ReplyTextPosition) -> Bool {
+        var hasText = false
+        forEachUnit(from: start, to: end) { unit, range, _ in
+            hasText = unit.layout.hasTextBesideThematicBreaks(in: range)
+            return !hasText
+        }
+        return hasText
     }
 
     /// Returns the text between two positions in the form that a reader copies.
     ///
     /// Units of one block are joined by a line break and blocks by an empty line. A line break
     /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A unit that
-    /// the range only touches at its edge adds nothing.
+    /// the range only touches at its edge adds nothing, and neither does a thematic break.
     ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
     package func copiedText(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
         var parts: [(unit: ReplyUnitID, text: String)] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
-            parts.append((unit.id, (unit.layout.text as NSString).substring(with: NSRange(range))))
+            if let text = unit.layout.textWithoutThematicBreaks(in: range) {
+                parts.append((unit.id, text))
+            }
+            return true
         }
         while parts.first?.text.isEmpty == true {
             parts.removeFirst()
@@ -479,6 +497,7 @@ extension ReplyLayout {
         var rects: [ReplySelectionRect] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             append(unit.layout.selectionRects(in: range), of: unit, scrolledBy: offsets, to: &rects)
+            return true
         }
         return rects
     }
@@ -607,11 +626,12 @@ extension ReplyLayout {
     /// Calls a closure for each laid-out unit from the unit of one position to the unit of
     /// another, with the UTF-16 range of the unit's text between the positions.
     ///
-    /// The closure does not run if `end` does not come after `start`.
+    /// The closure returns whether to go on to the next unit. It does not run if `end` does not
+    /// come after `start`.
     private func forEachUnit(
         from start: ReplyTextPosition,
         to end: ReplyTextPosition,
-        _ body: (_ unit: PlacedUnit, _ range: Range<Int>, _ isLast: Bool) -> Void
+        _ body: (_ unit: PlacedUnit, _ range: Range<Int>, _ isLast: Bool) -> Bool
     ) {
         guard compare(start, end) == .orderedAscending, let first = resolve(start),
             let last = resolve(end)
@@ -621,14 +641,15 @@ extension ReplyLayout {
         var unit = first.unit
         var lower = first.offset
         while unit.id != last.unit.id {
-            body(unit, lower..<unit.layout.textLength, false)
-            guard let next = self.unit(after: unit.id) else {
+            guard body(unit, lower..<unit.layout.textLength, false),
+                let next = self.unit(after: unit.id)
+            else {
                 return
             }
             unit = next
             lower = 0
         }
-        body(unit, lower..<max(lower, last.offset), true)
+        _ = body(unit, lower..<max(lower, last.offset), true)
     }
 
     /// Returns the laid-out unit nearest to a height in the reply.
