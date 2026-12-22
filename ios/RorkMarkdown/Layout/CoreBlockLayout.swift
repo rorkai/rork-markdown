@@ -78,6 +78,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
 
+    package let headings: [Range<Int>]
+
     package let inkCanLeaveItsLine = true
 
     /// The width in points of the widest line and the padding after it, which is at least
@@ -402,6 +404,7 @@ package final class CoreBlockLayout: UnitLayout {
         let string = blockText.string
         text = string.string
         thematicBreakParagraphs = blockText.thematicBreakParagraphs
+        headings = blockText.headings.map { $0.location..<NSMaxRange($0) }
         textLength = string.length
         guard !text.utf16.contains(0x0B) else {
             return nil

@@ -43,6 +43,9 @@ package protocol UnitLayout: AnyObject {
     /// Such a paragraph is a zero-width space, which stands for text that the reader does not see.
     var thematicBreakParagraphs: Set<Int> { get }
 
+    /// The offsets in ``text`` of the headings that the core laid out, in the order of the text.
+    var headings: [Range<Int>] { get }
+
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
     var lines: [LaidOutLine] { get }
@@ -329,6 +332,10 @@ extension UnitLayout {
         let end = text.index(after: index)
         let start = text.index(before: end)
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
+    }
+
+    package var headings: [Range<Int>] {
+        []
     }
 
     /// The formulas of a layout that has none.
