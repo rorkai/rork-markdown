@@ -132,7 +132,7 @@ public import CoreGraphics
     /// is that of the layout the view shows, and it changes once the view shows the new layout.
     /// Each change of the height reports through ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
-        reply.layout.isHeightEstimated || reply.layout.shownHeight != reply.layout.height
+        reply.isHeightEstimated
     }
 
     /// Lays out on the main actor the units in a rectangle of the document that still need it.

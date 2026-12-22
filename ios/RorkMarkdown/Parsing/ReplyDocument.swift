@@ -165,6 +165,13 @@ package final class ReplyDocument {
         textAfterParse?.text ?? text
     }
 
+    /// Whether the height that the layout shows can still change without a change to the text, the
+    /// style or the width, as it does when the text after a single `$` shows.
+    package var isHeightEstimated: Bool {
+        layout.isHeightEstimated || layout.shownHeight != layout.height
+            || currentWait.map { $0.wait != endedWait } ?? false
+    }
+
     /// Adds text to the end of an open reply, and reads only the added text.
     ///
     /// The reply keeps the only copy of its text, so an append costs time that grows with the
@@ -382,9 +389,10 @@ package final class ReplyDocument {
             changes.isFullReplacement = true
             showsOnlyPlainText = false
         }
+        limitWait()
         layout.apply(
             changes,
-            blocks: blocksWithEndedWait(),
+            blocks: consumer.blocks,
             source: consumer.source,
             plainTextFrom: consumer.plainTextFrom,
             isComplete: isComplete,
@@ -408,25 +416,20 @@ package final class ReplyDocument {
         return (wait, block, record)
     }
 
-    /// Returns the consumer's blocks, where the text of a wait that took too long shows, and
-    /// starts the pause that limits a new wait.
-    private func blocksWithEndedWait() -> [PatchBlock] {
+    /// Shows the text of a wait that took too long, or starts the pause that limits a new wait.
+    private func limitWait() {
         guard let (wait, block, record) = currentWait else {
-            return consumer.blocks
+            return
         }
         if endedWait == wait {
-            var blocks = consumer.blocks
-            blocks[block].records[record].showsWaitingText = true
-            return blocks
-        }
-        if limitedWait != wait {
+            consumer.showWaitingText(ofRecord: record, inBlock: block)
+        } else if limitedWait != wait {
             limitedWait = wait
             Task { [weak self, pause] in
                 await pause(Self.longestWait)
                 self?.end(wait)
             }
         }
-        return consumer.blocks
     }
 
     /// Shows the text of a wait, unless something ended the wait before.

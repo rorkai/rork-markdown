@@ -184,6 +184,16 @@ package struct PatchConsumer: Sendable {
         source = Array(text.utf16)
     }
 
+    /// Shows the text of a record that waits for the rest of a formula, until a patch sends the
+    /// record again.
+    ///
+    /// - Parameters:
+    ///   - record: The index of the record in its block.
+    ///   - block: The index of the block in ``blocks``.
+    mutating func showWaitingText(ofRecord record: Int, inBlock block: Int) {
+        model.showWaitingText(ofRecord: record, inBlock: block)
+    }
+
     /// Records that the core answered a snapshot request without a snapshot.
     ///
     /// The core serves at most one snapshot per revision. An answer without one changes nothing
@@ -390,6 +400,10 @@ private struct ReplyModel: Sendable {
             plainTextFrom = offset
             return .startedPlainText
         }
+    }
+
+    mutating func showWaitingText(ofRecord record: Int, inBlock block: Int) {
+        blocks[block].records[record].showsWaitingText = true
     }
 
     private mutating func undo(_ change: Change) {
