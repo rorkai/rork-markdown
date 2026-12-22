@@ -839,6 +839,9 @@ package final class CoreBlockLayout: UnitLayout {
             Self.edges(of: .strikethroughStyle, in: string)
             + Self.edges(of: .underlineStyle, in: string)
         changesStyleInsideGlyphs = liesInsideGlyphs(changes + decorationEdges)
+        let decorated =
+            decorationEdges.isEmpty
+            ? nil : TextDecorations.Spans(in: string, range: 0..<string.length)
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
             for group in paragraph.displayList.lineGroups {
                 drawsMissingGlyph =
@@ -854,9 +857,9 @@ package final class CoreBlockLayout: UnitLayout {
         }
         func placeRectangles() {
             lineBackgrounds = placeBackgrounds(backgrounds, characters: characters)
-            if !decorationEdges.isEmpty {
+            if let decorated, !decorated.isEmpty {
                 lineDecorations = lines.indices.map {
-                    decorations(ofLine: $0, in: string, characters: characters)
+                    decorations(ofLine: $0, from: decorated, characters: characters)
                 }
             }
             taskBoxes = placeTaskBoxes(blockText.taskBoxes, in: string, characters: characters)
@@ -973,11 +976,14 @@ package final class CoreBlockLayout: UnitLayout {
     /// first to the last, and keeps no width when none do.
     private func decorations(
         ofLine index: Int,
-        in string: NSAttributedString,
+        from decorated: TextDecorations.Spans,
         characters: NSString
     ) -> TextDecorations? {
         let placement = placements[index]
         let lineCharacters = placement.start..<start(ofLineOrEnd: index + 1)
+        guard decorated.overlaps(lineCharacters) else {
+            return nil
+        }
         var runs: [TextDecorations.Run] = []
         var clusterEnds: [Int: Int] = [:]
         var baseline: CGFloat?
@@ -989,10 +995,13 @@ package final class CoreBlockLayout: UnitLayout {
             baseline = baseline ?? lineBaseline
             for runIndex in line.runIndices {
                 let run = group.run(at: runIndex)
-                guard let font = instanceFonts[run.fontInstance] else {
+                let textStart = paragraph.start + run.textRange.lowerBound
+                let runEnd = paragraph.start + run.textRange.upperBound
+                guard decorated.overlaps(textStart..<runEnd),
+                    let font = instanceFonts[run.fontInstance]
+                else {
                     continue
                 }
-                let textStart = paragraph.start + run.textRange.lowerBound
                 let glyphs = run.glyphIndices.enumerated().map { order, glyphIndex in
                     let glyph = group.glyph(at: glyphIndex)
                     let down =
@@ -1012,7 +1021,6 @@ package final class CoreBlockLayout: UnitLayout {
                 }
                 runs.append(TextDecorations.Run(font: font, glyphs: glyphs))
                 let starts = Set(glyphs.map(\.index)).sorted()
-                let runEnd = paragraph.start + run.textRange.upperBound
                 for (position, start) in starts.enumerated() {
                     clusterEnds[start] = position + 1 < starts.count ? starts[position + 1] : runEnd
                 }
@@ -1025,7 +1033,8 @@ package final class CoreBlockLayout: UnitLayout {
             runs: runs,
             baseline: baseline,
             characters: lineCharacters,
-            string: string
+            text: characters,
+            spans: decorated
         ) { [self] covered, claimed in
             let end = max(covered.upperBound + 1, clusterEnds[covered.upperBound] ?? 0)
             let held = (covered.lowerBound..<end).clamped(to: lineCharacters)
