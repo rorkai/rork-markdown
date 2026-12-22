@@ -95,7 +95,7 @@ fn a_line_breaks_by_the_rules_of_unicode_18_apart_from_a_middle_dot() {
     for expected in [
         "100 |km/|24h",
         "costs |.50",
-        "תל-|אביב",
+        "בית-|ספר",
         "the |-v |flag",
         "24/7",
         "多|·|达",
