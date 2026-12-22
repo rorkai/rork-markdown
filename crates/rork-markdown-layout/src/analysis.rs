@@ -156,6 +156,31 @@ impl Analysis {
         Self::default()
     }
 
+    /// Gives back the room that the lists of the analysis have past their lengths, as
+    /// [`shrink_to_length`](crate::shrink_to_length) does, so that an analysis that a layout keeps
+    /// for a paragraph that grew shorter holds no more than its text needs.
+    pub(crate) fn shrink_to_length(&mut self) {
+        crate::shrink_to_length(&mut self.paragraph_directions);
+        crate::shrink_to_length(&mut self.break_opportunities);
+        crate::shrink_to_length(&mut self.level_runs);
+        crate::shrink_to_length(&mut self.script_runs);
+        crate::shrink_to_length(&mut self.grapheme_boundaries);
+        crate::shrink_to_length(&mut self.tab_marks);
+        crate::shrink_to_length(&mut self.word_boundaries);
+    }
+
+    /// Returns the bytes that the lists of the analysis take, room past their lengths included.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        crate::held(&self.paragraph_directions)
+            + crate::held(&self.break_opportunities)
+            + crate::held(&self.level_runs)
+            + crate::held(&self.script_runs)
+            + crate::held(&self.grapheme_boundaries)
+            + crate::held(&self.tab_marks)
+            + crate::held(&self.word_boundaries)
+    }
+
     /// The paragraphs of the text in order, each with its direction, which together cover all of
     /// it. Empty text has none.
     ///
@@ -282,6 +307,53 @@ impl Analysis {
         }
     }
 
+    /// Returns the first offset where this analysis and `other`, the analysis of another text,
+    /// differ in anything that line layout reads, or `None` when they are the same. Two runs or
+    /// paragraphs that differ only in where they end differ from the earlier of their ends.
+    pub(crate) fn first_difference(&self, other: &Self) -> Option<u32> {
+        let Self {
+            paragraph_directions,
+            break_opportunities,
+            level_runs,
+            script_runs,
+            grapheme_boundaries,
+            tab_marks,
+            word_boundaries,
+        } = self;
+        let opportunity = break_opportunities
+            .iter()
+            .zip(&other.break_opportunities)
+            .find(|(old, new)| old != new)
+            .map(|(old, new)| old.offset.min(new.offset))
+            .or_else(|| {
+                let shorter = break_opportunities
+                    .len()
+                    .min(other.break_opportunities.len());
+                [break_opportunities, &other.break_opportunities]
+                    .iter()
+                    .find_map(|opportunities| opportunities.get(shorter))
+                    .map(|opportunity| opportunity.offset)
+            });
+        [
+            first_run_difference(paragraph_directions, &other.paragraph_directions, |run| {
+                (run.range.clone(), run.direction)
+            }),
+            opportunity,
+            first_run_difference(level_runs, &other.level_runs, |run| {
+                (run.range.clone(), run.level)
+            }),
+            first_run_difference(script_runs, &other.script_runs, |run| {
+                (run.range.clone(), run.script)
+            }),
+            first_bit_difference(grapheme_boundaries, &other.grapheme_boundaries),
+            first_bit_difference(tab_marks, &other.tab_marks),
+            first_bit_difference(word_boundaries, &other.word_boundaries),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
     fn mark_grapheme_boundary(&mut self, offset: u32) {
         set_bit(&mut self.grapheme_boundaries, offset);
     }
@@ -383,6 +455,43 @@ fn has_bit(bits: &[u64], offset: u32) -> bool {
     let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
     bits.get(word)
         .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
+}
+
+/// Returns the first offset where the runs `old` and `new` differ, given each run's range and
+/// value, or `None` when they are the same. A run that only ends at another offset differs from
+/// the earlier of the two ends, and a run that only one of them holds differs from its start.
+fn first_run_difference<T, V: PartialEq>(
+    old: &[T],
+    new: &[T],
+    parts: impl Fn(&T) -> (Range<u32>, V),
+) -> Option<u32> {
+    for (old, new) in old.iter().zip(new) {
+        let ((old_range, old_value), (new_range, new_value)) = (parts(old), parts(new));
+        if old_range.start != new_range.start || old_value != new_value {
+            return Some(old_range.start.min(new_range.start));
+        }
+        if old_range.end != new_range.end {
+            return Some(old_range.end.min(new_range.end));
+        }
+    }
+    let shorter = old.len().min(new.len());
+    [old, new]
+        .iter()
+        .find_map(|runs| runs.get(shorter))
+        .map(|run| parts(run).0.start)
+}
+
+/// Returns the first offset whose bit differs between `old` and `new`, two sets with a bit for
+/// each byte offset of a text, or `None` when they hold the same bits.
+fn first_bit_difference(old: &[u64], new: &[u64]) -> Option<u32> {
+    (0..old.len().max(new.len())).find_map(|word| {
+        let differ = old.get(word).copied().unwrap_or(0) ^ new.get(word).copied().unwrap_or(0);
+        (differ != 0).then(|| {
+            u32::try_from(word * 64)
+                .unwrap_or(u32::MAX)
+                .saturating_add(differ.trailing_zeros())
+        })
+    })
 }
 
 /// Sets the bit of `offset` in `bits`, a bit for each byte offset of the text.
