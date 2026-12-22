@@ -31,6 +31,34 @@ package struct PatchHeader: Equatable, Sendable {
     }
 }
 
+extension PatchRecord {
+    /// The flag of a waiting record whose text shows, which no patch sets.
+    private static let showsWaitingTextFlag: UInt16 = 1 << 15
+
+    /// Whether the closing delimiter of a formula has not arrived.
+    var isOpenFormula: Bool {
+        flags & 1 != 0
+    }
+
+    /// Whether the record is the text from a single `$` on that may still turn out to be a formula
+    /// or a price.
+    var isWaitingFormula: Bool {
+        kind == .inlineMath && flags & 2 != 0
+    }
+
+    /// Whether the text of a waiting record shows, because the wait took too long.
+    var showsWaitingText: Bool {
+        get { flags & Self.showsWaitingTextFlag != 0 }
+        set {
+            if newValue {
+                flags |= Self.showsWaitingTextFlag
+            } else {
+                flags &= ~Self.showsWaitingTextFlag
+            }
+        }
+    }
+}
+
 /// One record of a block, as a patch writes it.
 ///
 /// A range counts UTF-16 code units of the reply's source, from `start` up to but not including

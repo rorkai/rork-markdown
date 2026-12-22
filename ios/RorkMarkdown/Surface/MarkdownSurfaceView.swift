@@ -3700,6 +3700,16 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
+    /// Always `false`, so that VoiceOver finds the elements inside the view.
+    ///
+    /// UIKit otherwise takes a view that adopts `UITextInput` as one element once an assistive
+    /// technology runs (iOS 27.2, 2026-12-22). VoiceOver then reads the whole reply at once and
+    /// reaches none of its headings, links or buttons.
+    package override var isAccessibilityElement: Bool {
+        get { false }
+        set {}
+    }
+
     /// The units as VoiceOver elements, each followed by the elements of its links.
     package override var accessibilityElements: [Any]? {
         get {

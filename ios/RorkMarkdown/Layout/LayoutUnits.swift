@@ -1,16 +1,20 @@
 /// The parts of a block that lay out on their own, so that a block that grows at its end is laid
 /// out again only from the part that changed.
 ///
-/// A list splits into its items, a table into its rows, and code, math and HTML into runs of whole
-/// lines. Every other block is one unit. Each unit holds its own copy of the records and the
-/// source that it reads. A layout job can then read units while the reply goes on changing, and
-/// the units hold no reference to the reply's records or source.
+/// A list splits into its items, a table into its rows, and code and HTML into runs of whole lines,
+/// as does a display formula that is too long to typeset. Every other block is one unit. Each unit
+/// holds its own copy of the records and the source that it reads. A layout job can then read units
+/// while the reply goes on changing, and the units hold no reference to the reply's records or
+/// source.
 package struct LayoutUnits: Sendable {
     /// The number of code, math or HTML lines in one unit.
     ///
     /// Laying out a run of this many lines takes a few milliseconds off the main thread, and a
     /// long block still splits into units that each fit on a screen.
     static let linesPerUnit = 32
+
+    /// The most UTF-16 code units in the source of a formula that the core typesets.
+    private static let maximumFormulaLength = 8_192
 
     /// The units in document order.
     ///
@@ -212,6 +216,8 @@ package struct LayoutUnits: Sendable {
         switch root.kind {
         case .list, .table:
             starts = Array(childIndexes.indices)
+        case .math where root.end - root.start <= Self.maximumFormulaLength:
+            starts = []
         case .code, .math, .html:
             starts = Self.lineRunStarts(of: childIndexes, in: block, source: source)
         default:

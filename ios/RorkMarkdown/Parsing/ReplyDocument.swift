@@ -22,8 +22,37 @@ package final class ReplyDocument {
     /// Whether the parser has ended the reply.
     package private(set) var isComplete = false
 
+    /// The TeX delimiters that the parser reads as math.
+    private let mathDelimiters: MarkdownMathDelimiters
+
+    /// The TeX delimiters that replies created later read as math.
+    package static var mathDelimitersByDefault: MarkdownMathDelimiters = []
+
     private var parser: CoreParser?
     private var consumer = PatchConsumer()
+
+    /// The text from a single `$` on that may still turn out to be a formula.
+    private struct Wait: Equatable {
+        let generation: UInt64
+
+        /// The offset of the `$` in the reply's source.
+        let start: UInt32
+    }
+
+    /// The longest time that such text stays hidden.
+    private static let longestWait = Duration.milliseconds(400)
+
+    /// The most records that follow the record of such text, which ends the reply and has at most
+    /// 64 UTF-16 code units after its `$`.
+    private static let maximumRecordsInWait = 65
+
+    /// The last wait that a pause limits.
+    private var limitedWait: Wait?
+
+    /// The last wait that took too long, so that its text shows.
+    private var endedWait: Wait?
+
+    private let pause: ReplyLayout.HighlightPause
 
     /// Whether the layout shows the whole source as plain text, after the core failed or could
     /// not send a snapshot.
@@ -44,8 +73,11 @@ package final class ReplyDocument {
     ///   - style: The fonts, colors and spacing of the reply.
     ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
     ///     quotes and list items, as ``ReplyLayout/laysOutTextWithCore`` describes.
+    ///   - mathDelimiters: The TeX delimiters that the parser reads as math, where the empty set
+    ///     keeps math off. Math also stays off when TextKit lays out the text.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
-    ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes.
+    ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes, and for the
+    ///     longest time that text after a single `$` stays hidden.
     ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
     ///   - largeTextLength: The length in UTF-8 bytes from which a text that the parser reads
     ///     whole parses off the main actor. Such an update took up to 0.1 ms per KB on an iPhone
@@ -55,6 +87,7 @@ package final class ReplyDocument {
         width: CGFloat,
         style: LayoutStyle,
         laysOutTextWithCore: Bool = ReplyLayout.laysOutTextWithCoreByDefault,
+        mathDelimiters: MarkdownMathDelimiters = ReplyDocument.mathDelimitersByDefault,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)
@@ -62,7 +95,10 @@ package final class ReplyDocument {
         nextFrame: @escaping ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) },
         largeTextLength: Int = 16_384
     ) {
+        let mathDelimiters = laysOutTextWithCore ? mathDelimiters : []
         self.largeTextLength = largeTextLength
+        self.mathDelimiters = mathDelimiters
+        self.pause = pause
         layout = ReplyLayout(
             width: width,
             style: style,
@@ -71,7 +107,7 @@ package final class ReplyDocument {
             pause: pause,
             nextFrame: nextFrame
         )
-        parser = try? CoreParser()
+        parser = try? CoreParser(mathDelimiters: mathDelimiters)
         if parser == nil {
             consumer.receiveNoSnapshot()
         }
@@ -130,6 +166,13 @@ package final class ReplyDocument {
         textAfterParse?.text ?? text
     }
 
+    /// Whether the height that the layout shows can still change without a change to the text, the
+    /// style or the width, as it does when the text after a single `$` shows.
+    package var isHeightEstimated: Bool {
+        layout.isHeightEstimated || layout.shownHeight != layout.height
+            || currentWait.map { $0.wait != endedWait } ?? false
+    }
+
     /// Adds text to the end of an open reply, and reads only the added text.
     ///
     /// The reply keeps the only copy of its text, so an append costs time that grows with the
@@ -164,9 +207,14 @@ package final class ReplyDocument {
         textAfterParse = (text, isComplete)
         layout.waitForBlocks(of: text)
         let generation = consumer.generation + 1
-        Task { [weak self] in
+        Task { [weak self, mathDelimiters] in
             let parsed = await BackgroundRelease.shared.pausing {
-                await Self.parse(text, generation: generation, isComplete: isComplete)
+                await Self.parse(
+                    text,
+                    generation: generation,
+                    isComplete: isComplete,
+                    mathDelimiters: mathDelimiters
+                )
             }
             self?.show(parsed)
         }
@@ -190,11 +238,12 @@ package final class ReplyDocument {
     private nonisolated static func parse(
         _ text: String,
         generation: UInt64,
-        isComplete: Bool
+        isComplete: Bool,
+        mathDelimiters: MarkdownMathDelimiters
     ) async -> sending ParsedText {
         var consumer = PatchConsumer()
         consumer.reset(generation: generation, source: text)
-        var parser = try? CoreParser()
+        var parser = try? CoreParser(mathDelimiters: mathDelimiters)
         var changes = PatchChanges()
         if parser != nil {
             changes = deliver(to: &consumer, from: &parser) { parser throws(CoreParser.Failure) in
@@ -341,6 +390,7 @@ package final class ReplyDocument {
             changes.isFullReplacement = true
             showsOnlyPlainText = false
         }
+        limitWait()
         layout.apply(
             changes,
             blocks: consumer.blocks,
@@ -349,6 +399,49 @@ package final class ReplyDocument {
             isComplete: isComplete,
             plans: plans
         )
+    }
+
+    /// The wait that the text ends with, and the place of its record in the consumer's blocks.
+    private var currentWait: (wait: Wait, block: Int, record: Int)? {
+        guard !mathDelimiters.isEmpty, let block = consumer.blocks.indices.last else {
+            return nil
+        }
+        let records = consumer.blocks[block].records
+        guard
+            let record = records.suffix(Self.maximumRecordsInWait + 1)
+                .lastIndex(where: \.isWaitingFormula)
+        else {
+            return nil
+        }
+        let wait = Wait(generation: consumer.generation, start: records[record].start)
+        return (wait, block, record)
+    }
+
+    /// Shows the text of a wait that took too long, or starts the pause that limits a new wait.
+    private func limitWait() {
+        guard let (wait, block, record) = currentWait else {
+            return
+        }
+        if endedWait == wait {
+            consumer.showWaitingText(ofRecord: record, inBlock: block)
+        } else if limitedWait != wait {
+            limitedWait = wait
+            Task { [weak self, pause] in
+                await pause(Self.longestWait)
+                self?.end(wait)
+            }
+        }
+    }
+
+    /// Shows the text of a wait, unless something ended the wait before.
+    private func end(_ wait: Wait) {
+        guard textAfterParse == nil, let current = currentWait, current.wait == wait else {
+            return
+        }
+        endedWait = wait
+        var changes = PatchChanges()
+        changes.changedBlocks[consumer.blocks[current.block].id] = current.record
+        showModel(changes)
     }
 }
 

@@ -100,7 +100,7 @@ public struct Markdown: View {
     ///
     /// TextKit still lays out table rows, and each of the others that holds any of the following:
     ///
-    /// - A formula, an image, a code block or HTML.
+    /// - An image, a code block or HTML.
     /// - Text of a script that breaks into words by a dictionary, such as Thai.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
     /// - A change of color, background, strikethrough, underline or link inside a glyph, such as
@@ -116,6 +116,21 @@ public struct Markdown: View {
     @_spi(TextEngine) @MainActor public static var laysOutTextWithCore: Bool {
         get { ReplyLayout.laysOutTextWithCoreByDefault }
         set { ReplyLayout.laysOutTextWithCoreByDefault = newValue }
+    }
+
+    /// The TeX delimiters that Markdown views and documents created from now on read as math.
+    ///
+    /// The default is the empty set, which keeps math off, so that a formula reads as ordinary
+    /// Markdown. The core typesets formulas in paragraphs, headings, quotes and list items. A
+    /// formula shows its source in text that TextKit lays out, as ``laysOutTextWithCore``
+    /// describes, and where it starts a list item as a display formula. Math stays off while that
+    /// switch is `false`.
+    ///
+    /// Set it before you create the first Markdown view or document, for example in your app's
+    /// initializer.
+    @_spi(Math) @MainActor public static var mathDelimiters: MarkdownMathDelimiters {
+        get { ReplyDocument.mathDelimitersByDefault }
+        set { ReplyDocument.mathDelimitersByDefault = newValue }
     }
 
     /// Whether Markdown views created from now on draw their text with Metal.
