@@ -39,6 +39,9 @@ use crate::shape::ShapePlans;
 
 mod encodings;
 mod images;
+mod lookup_context;
+
+pub(crate) use lookup_context::LookupReach;
 
 /// The bytes of one font table, which the platform can share without copying them.
 ///
@@ -146,6 +149,8 @@ pub struct Font {
     kern_table_offsets: Arc<OnceLock<bool>>,
     /// Whether [`Self::shapes_hebrew_as_old_italic`] holds, which its variations share.
     hebrew_as_old_italic: Arc<OnceLock<bool>>,
+    /// What [`Self::lookup_reach`] returns, which its variations share.
+    lookup_reach: Arc<OnceLock<Option<LookupReach>>>,
     /// Whether the `head` table marks the font as a last-resort font.
     last_resort: bool,
     /// The shape plans that HarfRust compiled for the font's face, which its clones and
@@ -311,6 +316,7 @@ impl Font {
             color_tables: Arc::default(),
             kern_table_offsets: Arc::default(),
             hebrew_as_old_italic: Arc::default(),
+            lookup_reach: Arc::default(),
             last_resort,
             plans: Arc::default(),
             unpositioned_plans: Arc::default(),
@@ -627,6 +633,7 @@ impl Font {
             color_tables: Arc::clone(&self.color_tables),
             kern_table_offsets: Arc::clone(&self.kern_table_offsets),
             hebrew_as_old_italic: Arc::clone(&self.hebrew_as_old_italic),
+            lookup_reach: Arc::clone(&self.lookup_reach),
             last_resort: self.last_resort,
             plans: Arc::clone(&self.plans),
             unpositioned_plans: Arc::clone(&self.unpositioned_plans),
@@ -782,6 +789,53 @@ impl Font {
                             .and_then(|gsub| gsub.script_list()),
                     )
                 })
+        })
+    }
+
+    /// Returns how far shaping reads around a change in the text, from the font's `GSUB` and
+    /// `GPOS` lookups, or `None` when the font gives no bound.
+    ///
+    /// The backward reach is how many glyphs before a changed glyph can change with it. Each
+    /// lookup applies to the glyphs that the lookups before it gave, so a glyph that one lookup
+    /// changes can make an earlier glyph match the next one, and the reach adds up, over the
+    /// lookups, the glyphs that each reads after the glyph where it applies, once for each feature
+    /// tag that holds the lookup. The backtrack is the most glyphs that one lookup reads before the
+    /// glyph where it applies, which shaping a range of the text needs before a glyph that it
+    /// changes.
+    ///
+    /// There is no bound when the font has a `morx`, `mort`, `kerx` or `kern` table, whose state
+    /// machines read any number of glyphs, or a lookup that can carry a change back by any number
+    /// of glyphs. A reverse chaining substitution does, because it applies from the end of the text
+    /// to glyphs that it has already changed, and so does a cursive attachment, which moves every
+    /// glyph of a chain with its last. So does a lookup that reads more than one glyph and skips
+    /// base glyphs or ligatures. Nor is there one when a substitution replaces marks, as the `GDEF`
+    /// table classes them, with a glyph that is not one or the other way, adds a mark where a glyph
+    /// that is not one was, or deletes a glyph that is not a mark, because the shaped glyphs then
+    /// need not show what a lookup passed over. A `rand` feature, whose alternates HarfRust picks
+    /// from a random sequence that starts again with each shaped range, gives no bound either, and
+    /// nor do lookups that apply each other more than 64 deep. A chained contextual lookup that can
+    /// change the number of glyphs gives none, because HarfRust can then leave a break unmarked
+    /// that shaping cannot start at (harfrust 0.16.2, 2026-12-22). The `usMaxContext` field of the
+    /// `OS/2` table is not read, because it gives only the widest single lookup and a font tool
+    /// writes it. SF Pro and SF Hebrew give backward reaches of 18 and 9 and backtracks of 4 and 1,
+    /// and SF Arabic, whose `medi` feature replaces marks with other glyphs, gives none (iOS 27.2
+    /// simulator, 2026-12-21).
+    pub(crate) fn lookup_reach(&self) -> Option<LookupReach> {
+        *self.lookup_reach.get_or_init(|| {
+            if [*b"morx", *b"mort", *b"kerx", *b"kern"]
+                .into_iter()
+                .any(|tag| self.tables.get(tag).is_some())
+            {
+                return None;
+            }
+            let (gsub, gpos) = (self.tables.get(*b"GSUB"), self.tables.get(*b"GPOS"));
+            lookup_context::lookup_reach(
+                gsub.as_ref()
+                    .map(|gsub| Gsub::read(FontData::new(gsub.as_ref()))),
+                gpos.as_ref()
+                    .map(|gpos| Gpos::read(FontData::new(gpos.as_ref()))),
+                self.glyph_classes().as_ref(),
+            )
         })
     }
 
