@@ -256,6 +256,38 @@ enum SampleReplies {
         Set `tip_volume` to 0.2 for the bucket, and compare it with a manual gauge once a month.
         """
 
+    static let trailQuestion = "What will I see on the way to the lake?"
+
+    static let trailAnswer = """
+        The path starts in a **pine forest** ![pine tree](demo:tree.fill?1x1) and climbs for an \
+        hour. Look for the yellow signs ![arrow sign](demo:signpost.right.fill?1x1) at each fork.
+
+        ![The ridge above the forest](demo:mountain.2.fill?300x200)
+
+        You pass two places worth a stop:
+
+        - The old bridge, where the water is loudest in spring:
+
+          ![A stone bridge over a stream](demo:water.waves?400x200)
+
+        - A hut that sells tea ![cup of tea](demo:cup.and.saucer.fill?1x1) on weekends.
+
+        The hut keeps a map of the valley, which opens from its picture:
+
+        [![Map of the valley](demo:map.fill?300x150)](https://example.com/map)
+
+        This one was taken last winter:
+
+        ![The lake under ice](lake.jpg)
+
+        | Stop | Walking time |
+        | --- | --- |
+        | ![Bridge](demo:water.waves?1x1) | 40 min |
+        | Hut | 1 h 10 min |
+
+        Take a jacket ![jacket](demo:wind?1x1) even in July.
+        """
+
     static let arabicQuestion = "ما الذي أحتاجه لنزهة في نهاية الأسبوع؟"
 
     static let arabicAnswer = """

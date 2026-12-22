@@ -31,6 +31,7 @@ package struct LayoutUnits: Sendable {
         var halfEms = 0
         var paragraphs = 0
         var lineBreaks = 0
+        var unitsWithImages = 0
     }
 
     /// What the units of the block share, such as a list's numbering and spacing.
@@ -181,8 +182,27 @@ package struct LayoutUnits: Sendable {
             sum.halfEms += unit.halfEms
             sum.paragraphs += unit.paragraphs
             sum.lineBreaks += unit.lineBreaks
+            sum.unitsWithImages += unit.hasImages ? 1 : 0
             countSums.append(sum)
         }
+    }
+
+    /// The index of the first unit that can give an image a box of its own, or `nil` without one.
+    package var firstUnitWithImages: Int? {
+        let first = countSums.partitioningIndex { $0.unitsWithImages > 0 }
+        return first < countSums.count ? first - 1 : nil
+    }
+
+    /// Returns the units of a run that can give an image a box of their own.
+    func unitsWithImages(in range: Range<Int>) -> [LayoutUnit] {
+        let range = range.clamped(to: units.indices)
+        guard
+            countSums[range.upperBound].unitsWithImages
+                > countSums[range.lowerBound].unitsWithImages
+        else {
+            return []
+        }
+        return units[range].filter(\.hasImages)
     }
 
     /// Builds the units from an index to the end and returns the index of the first unit it
@@ -336,6 +356,9 @@ package struct LayoutUnit: Sendable {
     /// The number of line breaks in the unit's text, hard or soft, with a CRLF as one.
     let lineBreaks: Int
 
+    /// Whether the unit holds an image outside the cells of a table at the root.
+    let hasImages: Bool
+
     init(wholeBlock block: PatchBlock, source: [UInt16]) {
         let root = block.records.first
         let range = Int(root?.start ?? 0)..<Int(root?.end ?? 0)
@@ -350,6 +373,7 @@ package struct LayoutUnit: Sendable {
             of: block.records[...],
             rootKind: root?.kind
         )
+        hasImages = Self.hasImages(records)
     }
 
     init(
@@ -377,6 +401,11 @@ package struct LayoutUnit: Sendable {
             of: block.records[records],
             rootKind: root.kind
         )
+        hasImages = Self.hasImages(unitRecords)
+    }
+
+    private static func hasImages(_ records: [PatchRecord]) -> Bool {
+        records.first?.kind != .table && records.contains { $0.kind == .image }
     }
 
     /// Copies records into a new array that shares no storage with the block they come from.

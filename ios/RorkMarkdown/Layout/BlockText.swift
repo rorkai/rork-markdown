@@ -84,16 +84,25 @@ private final class StyleReference: Sendable {
     }
 }
 
-/// The box that takes the place of a picture, which the text holds as a U+FFFC.
+/// The box that takes the place of an image, which the text holds as a U+FFFC.
 struct AttachmentSpan {
     /// The UTF-16 offset in ``BlockText/string`` of the attachment's U+FFFC.
     var location: Int
 
-    /// The offset of the picture's `!` in the reply's source, in UTF-16 code units.
+    /// The offset of the image's `!` in the reply's source, in UTF-16 code units.
     var identity: UInt32
+
+    var image: MarkdownImage
+
+    /// The renderer that gave the box its size.
+    var renderer: ImageRenderer
 
     /// The size of the box in points.
     var size: CGSize
+
+    /// How far the box reaches below the baseline in points, or a negative distance to a box that
+    /// lies above it.
+    var depth: CGFloat
 }
 
 /// The text of one block as TextKit lays it out, with what the layout draws around the text.
@@ -123,8 +132,8 @@ package struct BlockText {
     /// 2 lays out the text, which then shows their source.
     private(set) var formulas: [FormulaSpan] = []
 
-    /// The boxes that take the places of pictures, in the order of the text, or no boxes when
-    /// TextKit 2 lays out the text, which then shows the alternative text of every picture.
+    /// The boxes that take the places of images, in the order of the text, or no boxes when
+    /// TextKit 2 lays out the text, which then shows the alternative text of every image.
     private(set) var attachments: [AttachmentSpan] = []
 
     /// The space in points that belongs above the first paragraph.
@@ -165,9 +174,18 @@ package struct BlockText {
     /// with Core Text, or `nil` to measure it with Core Text alone.
     private let gutterFonts: CoreFontState?
 
-    /// The sizes of the boxes that take the places of pictures, by the offsets of the pictures in
-    /// the reply's source.
-    private let attachmentSizes: [UInt32: CGSize]
+    /// The renderer that gives the boxes of images their sizes, or `nil` to show the alternative
+    /// text of every image.
+    private let imageRenderer: ImageRenderer?
+
+    /// The width in points that the text wraps at.
+    private let width: CGFloat
+
+    /// The width in points of the lines of the paragraph that the text appends to.
+    private var lineWidth: CGFloat = 0
+
+    /// The images of that paragraph.
+    private var paragraphImages = ParagraphImages()
 
     /// The space around the text of the block's root, which the indents include.
     private var padding = BlockPadding.zero
@@ -194,8 +212,8 @@ package struct BlockText {
     ///     items together with Core Text, or `nil` to measure it with Core Text alone. The indent
     ///     fits the wider of the two measures, so that a marker fits whichever engine draws it.
     ///     Every item of a list needs the same choice, so that the items are measured alike.
-    ///   - attachmentSizes: The size in points of the box that takes the place of each picture, by
-    ///     the offset of the picture's `!` in the reply's source. Any other picture shows its
+    ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
+    ///     the alternative text of every image. An image in a table cell always shows its
     ///     alternative text.
     package init(
         block: PatchBlock,
@@ -207,7 +225,7 @@ package struct BlockText {
         firstCodeLine: Int = 0,
         fonts: CoreFontState? = nil,
         gutterFonts: CoreFontState? = nil,
-        attachmentSizes: [UInt32: CGSize] = [:]
+        imageRenderer: ImageRenderer? = nil
     ) {
         records = block.records
         self.source = source
@@ -218,7 +236,8 @@ package struct BlockText {
         self.firstCodeLine = firstCodeLine
         self.fonts = fonts
         self.gutterFonts = gutterFonts
-        self.attachmentSizes = attachmentSizes
+        self.imageRenderer = fonts == nil ? nil : imageRenderer
+        self.width = width
         if let root = records.first {
             let padding = style.blockPadding.value(
                 kind: root.kind,
@@ -524,9 +543,7 @@ package struct BlockText {
         }
         switch record.kind {
         case .paragraph:
-            appendParagraph(context: context) { text in
-                text.appendInlines(of: index, inline: Inline(), style: context.text)
-            }
+            appendText(of: index, context: context)
         case .heading:
             var heading = context
             heading.text = style.heading(level: Int(record.values.first ?? 1))
@@ -534,9 +551,7 @@ package struct BlockText {
                 heading.text.color = context.text.color
             }
             let start = string.length == 0 ? 0 : string.length + 1
-            appendParagraph(context: heading) { text in
-                text.appendInlines(of: index, inline: Inline(), style: heading.text)
-            }
+            appendText(of: index, context: heading)
             headings.append(NSRange(location: start, length: string.length - start))
         case .quote:
             appendQuote(at: index, context: context)
@@ -982,6 +997,20 @@ package struct BlockText {
         return fitting.reversed()
     }
 
+    /// Appends the text of a paragraph or a heading.
+    private mutating func appendText(of index: Int, context: Context) {
+        appendParagraph(context: context) { text in
+            if text.imageRenderer != nil {
+                text.paragraphImages = ParagraphImages(
+                    under: index,
+                    in: text.records,
+                    source: text.source
+                )
+            }
+            text.appendInlines(of: index, inline: Inline(), style: context.text)
+        }
+    }
+
     /// Appends one paragraph, ending the paragraph before it, and gives it its paragraph style.
     private mutating func appendParagraph(
         context: Context,
@@ -1005,6 +1034,7 @@ package struct BlockText {
         if let marker = context.marker {
             appendMarker(marker, style: context.text)
         }
+        lineWidth = max(1, width - indent - context.trailingIndent)
         content(&self)
         let paragraph = NSMutableParagraphStyle()
         paragraph.headIndent = indent
@@ -1030,6 +1060,15 @@ package struct BlockText {
             attributes[.paragraphStyle] = paragraph
             string.append(NSAttributedString(string: "\u{200B}", attributes: attributes))
         }
+    }
+
+    /// Returns the ascent and the descent in points that a box can reach to without making a line of
+    /// letters higher.
+    ///
+    /// Both are rounded down, because the core measures a line with either the exact numbers of its
+    /// font or the numbers rounded to whole points, and rounds those of a box up.
+    static func reach(of font: UIFont) -> (ascent: CGFloat, descent: CGFloat) {
+        (font.ascender.rounded(.down), (-font.descender).rounded(.down))
     }
 
     /// Returns the distance in points between consecutive baselines of a text style.
@@ -1088,13 +1127,9 @@ package struct BlockText {
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineHTML where inline.isInCell && Self.isLineBreak(record, in: source):
                 append("\n", attributes: runAttributes(inline, text))
-            case .image:
-                if fonts != nil, let size = attachmentSizes[record.start] {
-                    appendAttachment(of: record, size: size, inline: inline, style: text)
-                } else {
-                    appendInlines(of: child, inline: nested, style: text)
-                }
-            case .inlineHTML:
+            case .image where imageRenderer != nil && !inline.isInCell:
+                appendImage(at: child, inline: inline, style: text)
+            case .image, .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineMath:
                 appendInlineFormula(at: child, inline: inline, style: text)
@@ -1158,21 +1193,45 @@ package struct BlockText {
         return ["", "/"].contains(tag.dropFirst(3).dropLast().filter { !$0.isWhitespace })
     }
 
-    /// Appends the U+FFFC that stands for a picture with a box of its own.
+    /// Appends the U+FFFC that stands for the box of an image, or the alternative text if the
+    /// renderer gives the image no size.
     ///
-    /// No line is drawn through or below the box, where it would cross the picture or show in the
+    /// An image whose address has not arrived shows nothing, because the size of its box can depend
+    /// on the address.
+    ///
+    /// A box that is at least as high as a line of letters reaches as far below the baseline as the
+    /// font does, so that a line of only an image has no gap below it. A lower box lies in the
+    /// middle of the letters.
+    ///
+    /// No line is drawn through or below the box, where it would cross the image or show in the
     /// gap below it.
-    private mutating func appendAttachment(
-        of record: PatchRecord,
-        size: CGSize,
-        inline: Inline,
-        style text: TextStyle
-    ) {
+    private mutating func appendImage(at index: Int, inline: Inline, style text: TextStyle) {
+        guard let imageRenderer, let image = paragraphImages[index] else {
+            return
+        }
+        let (ascent, descent) = Self.reach(of: text.font)
+        let lineHeight = ascent + descent
+        let context = MarkdownImageContext(
+            maximumWidth: lineWidth,
+            lineHeight: lineHeight,
+            dynamicTypeSize: style.dynamicTypeSize
+        )
+        guard let size = imageRenderer.size(of: image, in: context) else {
+            appendInlines(of: index, inline: inline, style: text)
+            return
+        }
         var attributes = runAttributes(inline, text)
         attributes[.strikethroughStyle] = nil
         attributes[.underlineStyle] = nil
         attachments.append(
-            AttachmentSpan(location: string.length, identity: record.start, size: size)
+            AttachmentSpan(
+                location: string.length,
+                identity: records[index].start,
+                image: image,
+                renderer: imageRenderer,
+                size: size,
+                depth: descent - max(0, lineHeight - size.height) / 2
+            )
         )
         append("\u{FFFC}", attributes: attributes)
     }
@@ -1259,7 +1318,7 @@ package struct BlockText {
         return lines
     }
 
-    private static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
+    static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar {
         case "\n", "\r", "\u{85}", "\u{2029}":
             true
@@ -1274,19 +1333,7 @@ package struct BlockText {
     }
 
     private func segmentText(in range: Range<Int>) -> String {
-        var text = ""
-        for position in range.clamped(to: records.indices) {
-            let record = records[position]
-            switch record.kind {
-            case .text:
-                text += sourceText(record.start, record.end)
-            case .replaced:
-                text += record.strings.first ?? ""
-            default:
-                break
-            }
-        }
-        return text
+        source.text(of: records[range.clamped(to: records.indices)])
     }
 
     private func sourceText(_ start: UInt32, _ end: UInt32) -> String {
