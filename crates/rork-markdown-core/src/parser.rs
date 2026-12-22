@@ -26,11 +26,11 @@ use crate::writer::{RecordPosition, Writer};
 ///
 /// An inline construct shows once the bytes that decide it arrive, and until then its text shows as
 /// it is. Emphasis, strikethrough and code spans can show earlier. A `*`, `**`, `***` or `~~` that
-/// starts a word and a single backtick before any character but a space hide and open their style
-/// at once. A run of `*` or `~` stays text inside an open style of its own kind, and while a `[`
-/// before it can still start a link. If the content ends before the style closes, its opening mark
-/// shows as text and the style goes away. A run of delimiters or a backslash at the end of the text
-/// so far shows nothing until the next byte arrives. A code span closes at the byte after its
+/// starts a word and a single backtick right before the text of a code span hide and open their
+/// style at once. A run of `*` or `~` stays text inside an open style of its own kind, and while a
+/// `[` before it can still start a link. If the content ends before the style closes, its opening
+/// mark shows as text and the style goes away. A run of delimiters or a backslash at the end of the
+/// text so far shows nothing until the next byte arrives. A code span closes at the byte after its
 /// closing backticks, and emphasis and strikethrough at the byte after their closing delimiters.
 /// Emphasis inside brackets waits until the brackets make a link or cannot make one, and a hard
 /// break waits for the next line of its paragraph. A URL or an email address without angle brackets

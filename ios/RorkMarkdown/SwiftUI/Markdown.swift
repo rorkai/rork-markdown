@@ -30,7 +30,7 @@ import UIKit
 ///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
-/// word, and a single backtick before any character but a space. If the paragraph ends without a
+/// word, and a single backtick right before the text of a code span. If the paragraph ends without a
 /// closing mark, the opening one shows as text, as it does in the complete text, and the text after
 /// it moves. Inside a style of its own kind, or after a `[` that can still start a link, a `*` or
 /// `~~` shows as text until it closes. So does any other mark, such as `_`. A mark at the very end

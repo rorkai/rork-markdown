@@ -50,6 +50,9 @@ enum Prefix {
 /// The schemes that a URL may start with, followed by `://`.
 const SCHEMES: [&[u8]; 3] = [b"http://", b"https://", b"ftp://"];
 
+/// The most bytes at the end of an unfinished address that are searched for delimiters.
+const SUFFIX_LIMIT: usize = 8;
+
 /// A URL that starts at the cursor, read up to `at`.
 #[derive(Clone, Copy, Debug)]
 pub struct Url {
@@ -757,6 +760,24 @@ fn trim(bytes: &[u8], start: usize, mut end: usize, mut excess: isize) -> usize 
         }
     }
     end
+}
+
+/// Returns the end of the part of `address` that shows while more bytes may follow it.
+///
+/// Delimiters at its end may close a style around it, so they wait for the next character together
+/// with the punctuation after them. Only the last [`SUFFIX_LIMIT`] bytes are searched, and a longer
+/// run of delimiters and punctuation shows, so the work does not grow with the address.
+pub fn shown_end(address: &[u8]) -> usize {
+    let first = address.len().saturating_sub(SUFFIX_LIMIT);
+    let suffix = &address[first..];
+    let punctuation = |&byte: &u8| trailing(byte) || byte == b')';
+    let Some(last) = suffix.iter().rposition(|byte| !punctuation(byte)) else {
+        return address.len();
+    };
+    suffix[last..]
+        .iter()
+        .position(|byte| b"*_~".contains(byte))
+        .map_or(address.len(), |mark| first + last + mark)
 }
 
 /// Returns whether the domain of a URL is valid.

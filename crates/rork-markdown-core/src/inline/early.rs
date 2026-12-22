@@ -266,7 +266,8 @@ fn delimiters_of(kind: RecordKind) -> usize {
 ///
 /// Wide characters come before a word too, because Chinese and Japanese put no space between
 /// words. No word starts with punctuation that ends or separates words, as in `(*)`, or with a
-/// mark that combines with the delimiter before it, as in the emoji `*️⃣`.
+/// mark that combines with the delimiter before it, as in the emoji `*️⃣`. A run alone in quotation
+/// marks, as in `“*”`, stands for itself too.
 fn starts_word(before: Option<char>, after: Option<char>) -> bool {
     let opens = |before| {
         characters::is_whitespace(before)
@@ -274,14 +275,24 @@ fn starts_word(before: Option<char>, after: Option<char>) -> bool {
             || "([{<>\"'“‘’„‚«‹¿¡–—*_~".contains(before)
     };
     let separates = |after| ")]},;:）］｝，；：〕〉》」』】、。".contains(after);
-    before.is_none_or(opens) && !after.is_some_and(|after| separates(after) || combines(after))
+    let quoted = |after| {
+        let quotes = ["\"\"", "''", "“”", "‘’", "„“", "‚‘", "«»", "‹›"];
+        before.is_some_and(|before| quotes.iter().any(|pair| pair.chars().eq([before, after])))
+    };
+    before.is_none_or(opens)
+        && !after.is_some_and(|after| separates(after) || combines(after) || quoted(after))
 }
 
 /// Returns whether a character can combine with the one before it, so that a delimiter between
 /// them keeps it from the text before the delimiter.
 ///
-/// Format characters count too, and so do the few titlecase letters, whose words then show their
-/// opening delimiter until the closing one arrives.
+/// The emoji modifiers and the halfwidth voiced sound marks extend a grapheme cluster without
+/// being marks. Format characters count too, and so do the few titlecase letters, whose words
+/// then show their opening delimiter until the closing one arrives.
 fn combines(character: char) -> bool {
     characters::is_word_part(character) && !character.is_numeric()
+        || matches!(
+            character,
+            '\u{1F3FB}'..='\u{1F3FF}' | '\u{FF9E}' | '\u{FF9F}'
+        )
 }
