@@ -2273,7 +2273,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// `nil` if the core finds none.
     ///
     /// The core finds the edges of a formula that it typesets. An offset that it finds inside the
-    /// source of another formula moves to the formula's nearer end.
+    /// source of another formula moves to the formula's nearer end, which the offsets tell for a
+    /// formula that wraps.
     private func coreOffset(closestTo x: CGFloat, onLine index: Int) -> Int? {
         let placement = placements[index]
         let paragraph = paragraphs[placement.paragraph]
@@ -2294,8 +2295,18 @@ package final class CoreBlockLayout: UnitLayout {
         else {
             return offset
         }
-        return offset - formula.lowerBound < formula.upperBound - offset
-            ? formula.lowerBound : formula.upperBound
+        let distances =
+            if self.line(containing: formula.lowerBound) == index,
+                self.line(containing: formula.upperBound) == index
+            {
+                (
+                    abs(caretRect(at: formula.lowerBound).minX - x),
+                    abs(caretRect(at: formula.upperBound).minX - x)
+                )
+            } else {
+                (CGFloat(offset - formula.lowerBound), CGFloat(formula.upperBound - offset))
+            }
+        return distances.0 < distances.1 ? formula.lowerBound : formula.upperBound
     }
 
     /// Returns the caret at a UTF-16 offset of ``text``, as tall as the heights that

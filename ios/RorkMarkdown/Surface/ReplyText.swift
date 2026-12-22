@@ -440,6 +440,34 @@ extension ReplyLayout {
         )
     }
 
+    /// Returns the ends of the formulas around the text that a position lies in.
+    ///
+    /// - Parameters:
+    ///   - position: A position outside the formulas.
+    ///   - isForward: Whether the text after the position counts, and not the text before it, where
+    ///     a formula starts or ends at the position.
+    /// - Returns: The end of the formula before the text and the start of the one after it, each
+    ///   `nil` if the unit has no formula there.
+    package func formulaEdges(
+        around position: ReplyTextPosition,
+        isForward: Bool
+    ) -> (before: ReplyTextPosition?, after: ReplyTextPosition?) {
+        guard let (unit, offset) = resolve(position) else {
+            return (nil, nil)
+        }
+        let start = isForward ? offset : offset - 1
+        let formulas = unit.layout.formulas
+        let next = formulas.partitioningIndex { $0.range.lowerBound > start }
+        return (
+            next > 0
+                ? ReplyTextPosition(unit: unit.id, offset: formulas[next - 1].range.upperBound)
+                : nil,
+            next < formulas.count
+                ? ReplyTextPosition(unit: unit.id, offset: formulas[next].range.lowerBound)
+                : nil
+        )
+    }
+
     /// Returns a range whose ends lie between characters.
     ///
     /// A start inside a character moves to the character's start, and an end inside one moves

@@ -97,19 +97,25 @@ final class SpokenUnit {
         return elements + links
     }
 
-    /// Returns the text of a range with each formula in words.
+    /// Returns the text of a range with each formula in words, with a space where the words of a
+    /// formula would run into a word beside them.
     func text(in range: Range<Int>) -> String {
         var text = ""
-        var end = range.lowerBound
-        for formula in layout.formulas(in: range) {
-            text += characters.substring(with: NSRange(end..<max(end, formula.range.lowerBound)))
-            if !text.isEmpty, end == formula.range.lowerBound {
+        func append(_ part: String) {
+            if let last = text.last, let first = part.first,
+                last.isLetter || last.isNumber, first.isLetter || first.isNumber
+            {
                 text += " "
             }
-            text += label(of: formula)
+            text += part
+        }
+        var end = range.lowerBound
+        for formula in layout.formulas(in: range) {
+            append(characters.substring(with: NSRange(end..<max(end, formula.range.lowerBound))))
+            append(label(of: formula))
             end = formula.range.upperBound
         }
-        text += characters.substring(with: NSRange(end..<max(end, range.upperBound)))
+        append(characters.substring(with: NSRange(end..<max(end, range.upperBound))))
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

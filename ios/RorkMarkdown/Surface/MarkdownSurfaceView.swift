@@ -758,6 +758,9 @@ package final class MarkdownSurfaceView: UIView {
             startsOver
             || (resets != shownResets && reply?.anchorOwner === self
                 && reply?.lastResetRemovedTextAtAnchor == true)
+        if resets != shownResets {
+            spokenUnits = [:]
+        }
         shownResets = resets
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
             readerPlace.changeDidArrive(

@@ -27,10 +27,20 @@ final class FormulaTokenizer: UITextInputStringTokenizer {
         if let formula = formula(at: position, isForward: isForward) {
             return SurfaceTextRange(start: formula.start, end: formula.end)
         }
-        return super.rangeEnclosingPosition(
+        let word = super.rangeEnclosingPosition(
             position,
             with: .word,
             inDirection: .storage(isForward ? .forward : .backward)
+        )
+        guard let word = word as? SurfaceTextRange, let start = word.startPosition.position,
+            let end = word.endPosition.position
+        else {
+            return word
+        }
+        let edges = formulaEdges(around: position, isForward: isForward)
+        return SurfaceTextRange(
+            start: nearer(edges.before, than: start, isForward: false),
+            end: nearer(edges.after, than: end, isForward: true)
         )
     }
 
@@ -89,10 +99,41 @@ final class FormulaTokenizer: UITextInputStringTokenizer {
             toBoundary: .word,
             inDirection: .storage(isForward ? .forward : .backward)
         )
-        if let boundary, let formula = formula(at: boundary, isForward: !isForward) {
-            return SurfaceTextPosition(isForward ? formula.start : formula.end)
+        guard let target = (boundary as? SurfaceTextPosition)?.position else {
+            return boundary
         }
-        return boundary
+        let edges = formulaEdges(around: position, isForward: isForward)
+        return SurfaceTextPosition(
+            nearer(isForward ? edges.after : edges.before, than: target, isForward: isForward)
+        )
+    }
+
+    /// Returns the edge of a formula if a move in a direction reaches it before a position, and
+    /// otherwise the position.
+    ///
+    /// UIKit finds one word in a formula and the punctuation around it, as in `($+$)`.
+    private func nearer(
+        _ edge: ReplyTextPosition?,
+        than position: ReplyTextPosition,
+        isForward: Bool
+    ) -> ReplyTextPosition {
+        guard let edge, let order = surface?.reply?.compare(edge, position) else {
+            return position
+        }
+        return order == (isForward ? .orderedAscending : .orderedDescending) ? edge : position
+    }
+
+    /// Returns the ends of the formulas around the text that a position lies in.
+    private func formulaEdges(
+        around position: UITextPosition,
+        isForward: Bool
+    ) -> (before: ReplyTextPosition?, after: ReplyTextPosition?) {
+        guard let position = (position as? SurfaceTextPosition)?.position,
+            let reply = surface?.reply
+        else {
+            return (nil, nil)
+        }
+        return reply.formulaEdges(around: position, isForward: isForward)
     }
 
     /// Returns the formula that a position lies in, or that starts or ends there in a direction.

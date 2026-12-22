@@ -129,6 +129,37 @@ func formulaIsOneWord() async throws {
 }
 
 @MainActor
+@Test("Punctuation around a formula is not part of the formula's word")
+func punctuationIsNotPartOfAFormulasWord() async throws {
+    let document = await mathReply("Use ($+$) here")
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.reply = document.layout
+    let words = surface.tokenizer
+    func position(_ offset: Int) throws -> UITextPosition {
+        try #require(surface.position(from: surface.beginningOfDocument, offset: offset))
+    }
+    func offset(_ position: UITextPosition?) throws -> Int {
+        surface.offset(from: surface.beginningOfDocument, to: try #require(position))
+    }
+    for isForward in [true, false] {
+        let direction = UITextDirection.storage(isForward ? .forward : .backward)
+        let stops = isForward ? [4, 5, 8, 9] : [9, 8, 5, 4]
+        for (start, end) in zip(stops, stops.dropFirst()) {
+            let place = try position(start)
+            let move = words.position(from: place, toBoundary: .word, inDirection: direction)
+            #expect(try offset(move) == end)
+            let word = try #require(
+                words.rangeEnclosingPosition(place, with: .word, inDirection: direction)
+            )
+            #expect(try offset(word.start) == min(start, end))
+            #expect(try offset(word.end) == max(start, end))
+        }
+    }
+}
+
+@MainActor
 @Test("An open formula that ends with a line break takes no line after it")
 func openFormulaEndsOnItsLine() async throws {
     let layouts = [
@@ -141,8 +172,10 @@ func openFormulaEndsOnItsLine() async throws {
 @MainActor
 @Test("A tap finds the nearer end of a formula, also of one that shows its source")
 func tapFindsTheNearerEndOfAFormula() async throws {
-    for text in ["> $$x + y + z$$\n> next", "> \\(a \\notacommand b\\)\n> next"] {
+    let samples = [("> $$x + y + z$$\n> next", false), ("> \\(x+👍🏽\\)\n> next", true)]
+    for (text, showsSource) in samples {
         let layout = try #require(await mathReply(text).layout.allUnits().first?.layout)
+        #expect(layout.formulas.first?.showsSource == showsSource)
         let formula = try #require(layout.formulas.first?.range)
         let frame = try #require(layout.selectionRects(in: formula).first?.rect)
         for (place, end) in [(0.3, formula.lowerBound), (0.7, formula.upperBound)] {
@@ -179,7 +212,7 @@ func linesPassThroughAWrappedFormula() async throws {
 func voiceOverReadsFormulasInWords() async {
     let document = await mathReply(
         """
-        ## Roots of $x$
+        ## Roots of a\\(x\\)b
 
         If $a = 1$, then [see $b$](https://example.com).
 
@@ -202,7 +235,7 @@ func voiceOverReadsFormulasInWords() async {
     }
     #expect(
         elements.map(\.accessibilityLabel) == [
-            "Roots of x",
+            "Roots of a x b",
             "If", "a equals 1", ", then see", "b",
             "see b",
             "c", "holds here.",
