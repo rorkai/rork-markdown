@@ -40,7 +40,8 @@ impl Inlines {
     /// `run` is its index in the list of delimiters, and `joined` says whether it continues the
     /// text segment before it. The run stays text after a bracket that waits, because no run can
     /// close it until the bracket is decided, and inside a style of its own kind that is open
-    /// already, where its style would change nothing that shows.
+    /// already, where its style would change nothing that shows. So does a `*` before a period, as
+    /// in `*.txt`.
     pub(super) fn open_early(
         &mut self,
         model: &mut Model,
@@ -64,6 +65,7 @@ impl Inlines {
         if self.delimiters.bracket().is_some()
             || self.delimiters.remaining(run) < self.cursor - start
             || !starts_word(before, after)
+            || self.cursor - start == 1 && after == Some('.')
             || (outside..depth).any(|open| {
                 model
                     .open_record(open)

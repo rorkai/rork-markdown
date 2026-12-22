@@ -770,7 +770,7 @@ fn trim(bytes: &[u8], start: usize, mut end: usize, mut excess: isize) -> usize 
 pub fn shown_end(address: &[u8]) -> usize {
     let first = address.len().saturating_sub(SUFFIX_LIMIT);
     let suffix = &address[first..];
-    let punctuation = |&byte: &u8| trailing(byte) || byte == b')';
+    let punctuation = |&byte: &u8| trailing(byte) || matches!(byte, b')' | b';');
     let Some(last) = suffix.iter().rposition(|byte| !punctuation(byte)) else {
         return address.len();
     };
