@@ -76,6 +76,7 @@ package final class MarkdownSurfaceView: UIView {
             cancelStripWait()
             removeAllLayers()
             forgetCards()
+            spokenUnits = [:]
             if let reply {
                 loadCopySymbols(for: reply)
             }
@@ -395,9 +396,10 @@ package final class MarkdownSurfaceView: UIView {
     /// The object that UIKit tells when the selection changes.
     package weak var inputDelegate: (any UITextInputDelegate)?
 
-    /// Finds words, sentences and paragraphs in the text for the selection gestures.
+    /// Finds words, sentences and paragraphs in the text for the selection gestures, which take a
+    /// formula as one word.
     package private(set) lazy var tokenizer: any UITextInputTokenizer =
-        UITextInputStringTokenizer(textInput: self)
+        FormulaTokenizer(surface: self)
 
     private var textInteraction: UITextInteraction?
     private var waitsToAddTextInteraction = false
@@ -523,6 +525,9 @@ package final class MarkdownSurfaceView: UIView {
     private var backgrounds: [UInt64: BackgroundLayer] = [:]
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
+
+    /// What VoiceOver reads for the units with formulas, by the ``PlacedUnit/serial`` of the units.
+    private var spokenUnits: [UInt64: SpokenUnit] = [:]
 
     /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
     /// a layout pass, which updates the tiles and the strips.
@@ -795,6 +800,9 @@ package final class MarkdownSurfaceView: UIView {
                 && reply?.lastResetRemovedTextAtAnchor == true
                 && holdsReaderPlace)
         let replacesReply = replacesReply || resets != shownResets
+        if resets != shownResets {
+            spokenUnits = [:]
+        }
         shownResets = resets
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
             readerPlace.changeDidArrive(
@@ -3777,6 +3785,9 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// The units as VoiceOver elements, each followed by the elements of its links.
+    ///
+    /// A unit with formulas has an element for each formula and for each run of text between two of
+    /// them.
     package override var accessibilityElements: [Any]? {
         get {
             if let cachedElements {
@@ -3812,26 +3823,45 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         var lastCard: UInt64?
-        for unit in reply.allUnits() {
+        let units = reply.allUnits()
+        var words: SpokenUnit.Words?
+        var spokenUnits: [UInt64: SpokenUnit] = [:]
+        for (index, unit) in units.enumerated() {
             appendCustomBlocks(above: unit.top)
             if let id = unit.card, id != lastCard, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
             lastCard = unit.card
+            guard unit.layout.formulas.isEmpty else {
+                let spoken = self.spokenUnits[unit.serial] ?? SpokenUnit(unit)
+                spokenUnits[unit.serial] = spoken
+                if let text = spoken.ownWords {
+                    words = SpokenUnit.Words(serial: unit.serial, text: text)
+                }
+                let nearest =
+                    words ?? units[index...].lazy.compactMap(Self.words(of:)).first
+                    ?? SpokenUnit.Words(serial: unit.serial, text: "")
+                words = nearest
+                spoken.words = nearest
+                elements += spoken.elements(
+                    of: unit.layout,
+                    in: self,
+                    placedAt: unit.top,
+                    frame: accessibilityFrame(of: unit)
+                ) { [weak self] destination in
+                    self?.onOpenLink?(destination)
+                }
+                continue
+            }
             let text = unit.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
                 continue
             }
+            words = Self.words(of: unit) ?? words
             let element = UIAccessibilityElement(accessibilityContainer: self)
             element.accessibilityLabel = text
             element.accessibilityTraits = unit.isHeading ? .header : .staticText
-            let extent = unit.verticalExtent
-            element.accessibilityFrameInContainerSpace = CGRect(
-                x: 0,
-                y: extent.lowerBound,
-                width: bounds.width,
-                height: extent.upperBound - extent.lowerBound
-            )
+            element.accessibilityFrameInContainerSpace = accessibilityFrame(of: unit)
             elements.append(element)
             for link in unit.layout.links {
                 let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
@@ -3850,8 +3880,29 @@ package final class MarkdownSurfaceView: UIView {
                 elements.append(element)
             }
         }
+        self.spokenUnits = spokenUnits
         appendCustomBlocks(above: .infinity)
         return elements
+    }
+
+    /// Returns the words of a unit beside its formulas, or `nil` for code and for a unit without
+    /// words.
+    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
+        guard unit.card == nil || unit.layout is TableRowLayout else {
+            return nil
+        }
+        let text = unit.layout.textBesideFormulas
+        return SpokenUnit.hasWords(text) ? SpokenUnit.Words(serial: unit.serial, text: text) : nil
+    }
+
+    private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
+        let extent = unit.verticalExtent
+        return CGRect(
+            x: 0,
+            y: extent.lowerBound,
+            width: bounds.width,
+            height: extent.upperBound - extent.lowerBound
+        )
     }
 
     /// Returns where a rectangle on a card shows in the view.
@@ -3941,17 +3992,14 @@ private final class CopyCodeElement: UIAccessibilityElement {
     }
 }
 
-/// A VoiceOver element for a link that opens the link when activated.
-private final class LinkElement: UIAccessibilityElement {
-    /// The id of the block on whose card the link lies, or `nil` for a link outside cards.
+/// A VoiceOver element for a part of the text, which can lie on a card that scrolls sideways.
+class CardContentElement: UIAccessibilityElement {
+    /// The id of the block on whose card the part lies, or `nil` for a part outside cards.
     var card: UInt64?
 
-    var destination = ""
-    var open: ((String) -> Void)?
-
-    /// Where the link shows on the screen.
+    /// Where the part shows on the screen.
     ///
-    /// The frame in the container's space stays where the link lies while its card is not scrolled.
+    /// The frame in the container's space stays where the part lies while its card is not scrolled.
     override var accessibilityFrame: CGRect {
         get {
             guard let card, let surface = accessibilityContainer as? MarkdownSurfaceView else {
@@ -3964,6 +4012,12 @@ private final class LinkElement: UIAccessibilityElement {
             super.accessibilityFrame = newValue
         }
     }
+}
+
+/// A VoiceOver element for a link that opens the link when activated.
+private final class LinkElement: CardContentElement {
+    var destination = ""
+    var open: ((String) -> Void)?
 
     override func accessibilityActivate() -> Bool {
         open?(destination)
