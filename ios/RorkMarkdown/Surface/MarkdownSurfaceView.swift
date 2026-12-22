@@ -390,9 +390,10 @@ package final class MarkdownSurfaceView: UIView {
     /// The object that UIKit tells when the selection changes.
     package weak var inputDelegate: (any UITextInputDelegate)?
 
-    /// Finds words, sentences and paragraphs in the text for the selection gestures.
+    /// Finds words, sentences and paragraphs in the text for the selection gestures, which take a
+    /// formula as one word.
     package private(set) lazy var tokenizer: any UITextInputTokenizer =
-        UITextInputStringTokenizer(textInput: self)
+        FormulaTokenizer(surface: self)
 
     private var textInteraction: UITextInteraction?
     private var waitsToAddTextInteraction = false

@@ -126,6 +126,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// it does for U+0332 after the Devanagari letter ka.
     package private(set) var drawsMissingGlyph = false
 
+    package private(set) var formulas: [LaidOutFormula] = []
+
     /// The formulas that show their source and have not closed, by the offsets of their opening
     /// delimiters in the reply's source.
     ///
@@ -527,8 +529,22 @@ package final class CoreBlockLayout: UnitLayout {
                     formulas: coreFormulas
                 )
             }
-            openFormulasShownAsSource += paragraphFormulas.filter { !$0.isClosed }
-                .map(\.identity).filter(shownAsSource.contains)
+            for formula in paragraphFormulas {
+                let showsSource = coreFormulas == nil || shownAsSource.contains(formula.identity)
+                if showsSource, !formula.isClosed {
+                    openFormulasShownAsSource.append(formula.identity)
+                }
+                self.formulas.append(
+                    LaidOutFormula(
+                        range: formula.range.lowerBound..<formula.range.upperBound,
+                        opening: formula.delimiters.opening,
+                        closing: formula.delimiters.closing,
+                        isDisplay: formula.isDisplay,
+                        isClosed: formula.isClosed,
+                        showsSource: showsSource
+                    )
+                )
+            }
             let isFirst = paragraphs.isEmpty
             let isEmpty =
                 !isFirst && range.length == 1 && Self.endsLine(characters.character(at: start))
@@ -1311,6 +1327,7 @@ package final class CoreBlockLayout: UnitLayout {
             bytes += 320 * decorations.segmentCount + 18 * decorations.glyphCount
         }
         bytes += 64 * taskBoxes.count
+        bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
         bytes += formulaRules.values.reduce(0) { $0 + 80 * $1.count }
         bytes += paintedExtents.count * MemoryLayout<ClosedRange<CGFloat>?>.stride
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
@@ -2505,16 +2522,17 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Returns the grapheme cluster of ``text`` that holds a UTF-16 offset, as the core keeps it
-    /// whole.
+    /// Returns the formula of ``text`` that holds a UTF-16 offset, or the grapheme cluster as the
+    /// core keeps it whole.
     ///
     /// The first call asks the core for the boundaries of every cluster of ``text``, as
     /// ``GraphemeClusterBoundaries`` describes.
     ///
     /// - Parameter offset: A UTF-16 offset smaller than ``textLength``.
-    /// - Returns: The cluster's range in UTF-16 code units.
+    /// - Returns: The range of the formula or the cluster in UTF-16 code units.
     package func characterRange(containing offset: Int) -> Range<Int> {
-        clusterBoundaries.cluster(containing: offset)
+        formulas(in: offset..<(offset + 1)).first?.range
+            ?? clusterBoundaries.cluster(containing: offset)
     }
 
     /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.

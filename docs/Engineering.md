@@ -146,7 +146,7 @@ Every feature works with these settings, and a pull request that changes renderi
 - VoiceOver. Headings are headings, links can be activated, lists and tables can be navigated, images read their alternative text, and code reads as text.
 - Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Animations such as fading in streamed text stop when Reduce Motion is on, and images keep their colors under Smart Invert.
 - Light and dark appearance, switched while the view is on screen.
-- Selection and copy, which return the text the reader sees.
+- Selection and copy, which return the text the reader sees. A formula is the exception, because it copies as its TeX source with the delimiters of the reply.
 
 ## Text correctness
 

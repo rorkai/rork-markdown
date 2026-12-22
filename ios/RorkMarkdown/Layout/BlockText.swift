@@ -56,6 +56,10 @@ struct FormulaSpan {
     /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code units.
     var identity: UInt32
 
+    /// The source around the formula's text, as ``LaidOutFormula/opening`` and
+    /// ``LaidOutFormula/closing`` hold it.
+    var delimiters: (opening: String, closing: String)
+
     /// Whether the formula's closing delimiter has arrived.
     var isClosed: Bool
 
@@ -658,8 +662,8 @@ package struct BlockText {
             lineHeight: .natural
         )
         formula.isLeftToRight = true
-        let source = Self.lines(of: segmentText(of: index))
-            .drop { $0.allSatisfy(\.isWhitespace) }
+        let content = segmentText(of: index)
+        let source = Self.lines(of: content).drop { $0.allSatisfy(\.isWhitespace) }
             .joined(separator: "\n")
         appendParagraph(context: formula) { text in
             let start = text.string.length
@@ -677,6 +681,7 @@ package struct BlockText {
                 FormulaSpan(
                     range: range,
                     identity: record.start,
+                    delimiters: text.delimiters(ofFormulaAt: index, content: content),
                     isClosed: !record.isOpenFormula,
                     isDisplay: true,
                     font: formula.text.font,
@@ -684,6 +689,57 @@ package struct BlockText {
                 )
             )
         }
+    }
+
+    /// Returns the source before and after a formula's text, as ``LaidOutFormula/opening`` and
+    /// ``LaidOutFormula/closing`` hold it.
+    ///
+    /// - Parameters:
+    ///   - index: The index of the formula's record.
+    ///   - content: The text of the record's segments.
+    /// - Returns: The two texts, where that after an open formula is what the core holds back.
+    private func delimiters(
+        ofFormulaAt index: Int,
+        content: String
+    ) -> (opening: String, closing: String) {
+        let record = records[index]
+        let segments = records[(index + 1)..<max(index + 1, index + Int(record.size))]
+        var opening: String
+        var closing: String
+        switch record.values.first ?? 0 {
+        case 1: (opening, closing) = ("$", "$")
+        case 2: (opening, closing) = ("$$", "$$")
+        case 3: (opening, closing) = ("\\(", "\\)")
+        case 4: (opening, closing) = ("\\[", "\\]")
+        default:
+            let fence = Self.fence(around: content)
+            (opening, closing) = (fence + "math", fence)
+        }
+        if record.isOpenFormula {
+            closing = sourceText(segments.last?.end ?? record.end, record.end)
+        }
+        if record.kind == .math {
+            let gap = segments.first.map { sourceText(record.start, $0.start) } ?? ""
+            if (gap + content.prefix(while: \.isWhitespace)).contains(where: \.isNewline) {
+                opening += "\n"
+            }
+            if content.last?.isNewline == true, !closing.isEmpty {
+                closing = "\n" + closing
+            }
+        }
+        return (opening, closing)
+    }
+
+    /// Returns a run of backticks that no line of a text can end, because it is longer than every
+    /// run in the text.
+    private static func fence(around text: String) -> String {
+        var longest = 2
+        var run = 0
+        for unit in text.utf8 {
+            run = unit == UInt8(ascii: "`") ? run + 1 : 0
+            longest = max(longest, run)
+        }
+        return String(repeating: "`", count: longest + 1)
     }
 
     /// Appends each line of a block's segments as its own paragraph.
@@ -965,11 +1021,13 @@ package struct BlockText {
         attributes[.font] = text.font
         attributes[.foregroundColor] = color
         let start = string.length
-        append(segmentText(of: index), attributes: attributes)
+        let content = segmentText(of: index)
+        append(content, attributes: attributes)
         formulas.append(
             FormulaSpan(
                 range: NSRange(location: start, length: string.length - start),
                 identity: record.start,
+                delimiters: delimiters(ofFormulaAt: index, content: content),
                 isClosed: !record.isOpenFormula,
                 isDisplay: false,
                 font: text.font,

@@ -333,14 +333,15 @@ extension ReplyLayout {
     /// Returns the text between two positions in the form that a reader copies.
     ///
     /// Units of one block are joined by a line break and blocks by an empty line. A line break
-    /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A unit that
-    /// the range only touches at its edge adds nothing, and neither does a thematic break.
+    /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A formula gives
+    /// its TeX with the delimiters of the source. A unit that the range only touches at its edge
+    /// adds nothing, and neither does a thematic break.
     ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
     package func copiedText(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
         var parts: [(unit: ReplyUnitID, text: String)] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
-            if let text = unit.layout.textWithoutThematicBreaks(in: range) {
+            if let text = unit.layout.copiedText(in: range) {
                 parts.append((unit.id, text))
             }
             return true
@@ -406,6 +407,31 @@ extension ReplyLayout {
         }
         let local = CGPoint(x: point.x + offset(of: unit, in: offsets), y: point.y - unit.top)
         guard let range = unit.layout.characterRange(at: local) else {
+            return nil
+        }
+        return (
+            ReplyTextPosition(unit: unit.id, offset: range.lowerBound),
+            ReplyTextPosition(unit: unit.id, offset: range.upperBound)
+        )
+    }
+
+    /// Returns the formula that a position lies in, or that starts or ends there.
+    ///
+    /// - Parameters:
+    ///   - position: A position.
+    ///   - isForward: Whether a formula that starts at the position counts, and not one that ends
+    ///     there.
+    /// - Returns: The start and the end of the formula, or `nil` without one and once the reply
+    ///   removed or replaced the unit's block.
+    package func formula(
+        at position: ReplyTextPosition,
+        isForward: Bool
+    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+        guard let (unit, offset) = resolve(position) else {
+            return nil
+        }
+        let start = isForward ? offset : offset - 1
+        guard let range = unit.layout.formulas(in: start..<(start + 1)).first?.range else {
             return nil
         }
         return (
