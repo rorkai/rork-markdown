@@ -2520,7 +2520,7 @@ func textStaysInPlaceForAReaderBetweenRowsWhenTheHostKeepsTheEnd(changed: Int) a
     ]
     let host = try CollectionRows(
         replies,
-        layout: RowKeepingLayout(estimatedHeight: 900, spaceBetween: 40, keepsEnd: true)
+        layout: RowKeepingLayout(estimatedHeight: 900, spaceBetween: 40, keeps: .end)
     )
     for _ in 0..<3 {
         host.collectionView.contentOffset.y = try #require(host.frame(ofRow: 1)).minY - 20
@@ -2536,6 +2536,80 @@ func textStaysInPlaceForAReaderBetweenRowsWhenTheHostKeepsTheEnd(changed: Int) a
     #expect(replies[changed].height > height + 100)
     #expect(host.surface(of: changed)?.bounds.height == replies[changed].height)
     #expect(try #require(host.top(of: 1)) - host.collectionView.contentOffset.y == 20)
+}
+
+@MainActor
+@Test("UIKit still scrolls back from past the end if the reader has seen no row there")
+func uikitScrollsBackFromPastTheEndWithoutASeenRow() async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument(plainNotes(60))),
+        await laidOutAtOnce(TestDocument(plainNotes(60))),
+        await laidOutAtOnce(TestDocument(plainNotes(15))),
+    ]
+    let host = try CollectionRows(
+        replies,
+        layout: RowKeepingLayout(estimatedHeight: 1_900, keeps: .offset)
+    )
+    try await nextTurn()
+    host.collectionView.contentOffset.y = try #require(host.frame(ofRow: 2)).minY + 500
+    host.layOut()
+
+    #expect(host.collectionView.contentOffset.y > host.end)
+    #expect(host.collectionView.isScrollAnimating)
+}
+
+@MainActor
+@Test("A scroll that sets the bounds of the scroll view lays out the text that it shows")
+func boundsScrollLaysOutTheTextItShows() throws {
+    let reply = unlaidOut(TestDocument([.list(plainRows(400))]), jobs: HeldJobs())
+    reply.synchronousBudget = .zero
+    reply.ensureLayout(in: 0..<1_400)
+    let host = try ScrolledReply(reply)
+    host.attach()
+    host.resize()
+    host.scroll(to: 100)
+    let area = CGRect(x: 0, y: 6_000, width: LayoutSample.width, height: 800)
+    #expect(reply.units(in: area).isEmpty)
+    host.scrollView.bounds.origin.y = area.minY
+    host.surface.setNeedsLayout()
+    host.surface.layoutIfNeeded()
+
+    #expect(!reply.units(in: area).isEmpty)
+}
+
+@MainActor
+@Test("A shorter reply in place of the one that the reader reads leaves the offset where it is")
+func shorterReplyKeepsTheOffset() throws {
+    let (host, _, _) = try notesAboveRows(notes: 30)
+    host.scroll(to: 300)
+    host.surface.reply = notes(3)
+    host.resize()
+
+    #expect(host.surface.bounds.height < 300)
+    #expect(host.end > 300)
+    #expect(host.scrollView.contentOffset.y == 300)
+}
+
+@MainActor
+@Test("Text that gets its height under the reader's finger ends following the end")
+func growthUnderAFingerEndsFollowing() async throws {
+    let reply = await laidOutAtOnce(TestDocument(plainNotes(60)))
+    let scrollView = DraggedScrollView()
+    scrollView.isDragged = false
+    let host = try ScrolledReply(reply, in: scrollView)
+    host.attach()
+    host.resize()
+    host.scroll(to: host.end)
+    let end = host.end
+    await reply.appendNotes(10, after: 60)
+    try scrollView.touchDown()
+    host.resize()
+    scrollView.isDragged = false
+    await reply.appendNotes(10, after: 70)
+    host.resize()
+
+    #expect(host.end > end)
+    #expect(scrollView.contentOffset.y == end)
 }
 
 /// Waits for the next turn of the main run loop, in which the reader has seen the last layout.
@@ -2670,20 +2744,31 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
     }
 }
 
-/// A layout of rows that keeps the rows on screen in place when a row that starts above the
-/// visible area changes height, or the end of the content when any row does, through the context
-/// that invalidates the row's size.
+/// A layout of rows that keeps part of the content in place on screen when a row changes height,
+/// through the context that invalidates the row's size.
 private final class RowKeepingLayout: UICollectionViewLayout {
+    /// What stays in place when a row changes height.
+    enum KeptContent {
+        /// The rows on screen, if the row starts above the visible area.
+        case rows
+
+        /// The end of the content.
+        case end
+
+        /// Nothing, so the content offset stays the same.
+        case offset
+    }
+
     private let estimatedHeight: CGFloat
     private let spaceBetween: CGFloat
-    private let keepsEnd: Bool
+    private let keeps: KeptContent
     private var heights: [CGFloat] = []
     private var frames: [CGRect] = []
 
-    init(estimatedHeight: CGFloat, spaceBetween: CGFloat = 0, keepsEnd: Bool = false) {
+    init(estimatedHeight: CGFloat, spaceBetween: CGFloat = 0, keeps: KeptContent = .rows) {
         self.estimatedHeight = estimatedHeight
         self.spaceBetween = spaceBetween
-        self.keepsEnd = keepsEnd
+        self.keeps = keeps
         super.init()
     }
 
@@ -2738,7 +2823,8 @@ private final class RowKeepingLayout: UICollectionViewLayout {
         let index = originalAttributes.indexPath.item
         let growth = preferredAttributes.frame.height - heights[index]
         heights[index] = preferredAttributes.frame.height
-        if keepsEnd || frames[index].minY < collectionView?.contentOffset.y ?? 0 {
+        let startsAbove = frames[index].minY < collectionView?.contentOffset.y ?? 0
+        if keeps == .end || keeps == .rows && startsAbove {
             context.contentOffsetAdjustment = CGPoint(x: 0, y: growth)
         }
         return context
