@@ -7,7 +7,9 @@ use std::fmt;
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rork_markdown_layout::math::{FormulaLayout, FormulaPiece, MathFont, MathGlyph, MathRule};
+use rork_markdown_layout::math::{
+    FormulaLayout, FormulaPiece, FormulaRow, MathFont, MathGlyph, MathRule,
+};
 use rork_markdown_layout::math::{GlyphFont, TextFonts};
 use rork_markdown_layout::shape::FontInstance;
 use rork_markdown_layout::typesetter::StyleRun;
@@ -376,6 +378,7 @@ impl BoxCache {
                     + layout.glyphs.capacity() * mem::size_of::<MathGlyph>()
                     + layout.rules.capacity() * mem::size_of::<MathRule>()
                     + layout.pieces.capacity() * mem::size_of::<FormulaPiece>()
+                    + layout.rows.capacity() * mem::size_of::<FormulaRow>()
                     + typeset.glyph_fonts.capacity() * mem::size_of::<u16>()
             }
             Shown::Source => 0,

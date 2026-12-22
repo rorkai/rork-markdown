@@ -335,27 +335,26 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     miri,
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
-fn a_formula_tag_typesets_and_a_row_tag_shows_its_source() {
+fn a_tag_typesets_except_on_a_row_of_a_matrix() {
     let _exclusive = exclusive();
     let host = MathHost::new();
-    let tagged = "x=1 \\tag{1}";
-    let list = [display(tagged, 7)];
     let wide = RmdParagraphStyle {
         width: 300.0,
         ..STYLE
     };
-    let typeset = host.lay_out_with_style(tagged, Some(&host.formulas(&list, true)), &wide);
-    let typeset = typeset.unwrap_or_default();
-    let [piece] = typeset[0].formula_pieces.as_slice() else {
-        panic!("{} pieces", typeset[0].formula_pieces.len());
-    };
-    assert_eq!(piece.right, 300.0);
-    assert_eq!(
-        host.shown_as_source(tagged, &host.formulas(&list, true)),
-        []
-    );
-    assert!(typeset[0].runs.iter().all(|run| run.style == MATH_STYLE));
-    let row_tagged = "\\begin{gather} x=1 \\tag{1} \\end{gather}";
+    for tagged in ["x=1 \\tag{1}", "\\begin{gather} x=1 \\tag{1} \\end{gather}"] {
+        let list = [display(tagged, 7)];
+        let formulas = host.formulas(&list, true);
+        let typeset = host.lay_out_with_style(tagged, Some(&formulas), &wide);
+        let typeset = typeset.unwrap_or_default();
+        let [piece] = typeset[0].formula_pieces.as_slice() else {
+            panic!("{} pieces", typeset[0].formula_pieces.len());
+        };
+        assert_eq!(piece.right, 300.0);
+        assert_eq!(host.shown_as_source(tagged, &formulas), []);
+        assert!(typeset[0].runs.iter().all(|run| run.style == MATH_STYLE));
+    }
+    let row_tagged = "\\begin{matrix} x=1 \\tag{1} \\end{matrix}";
     let list = [display(row_tagged, 7)];
     let narrow = RmdParagraphStyle {
         width: 20.0,

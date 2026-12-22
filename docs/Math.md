@@ -22,12 +22,6 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Accessibility](#accessibility) | VoiceOver and TalkBack read each formula's spoken form, and the web exposes MathML. |
 | [Selection and copy](#selection-and-copy) | A formula selects as one unit and copies as its TeX source with its delimiters. |
 
-### Open decisions
-
-| Decision | What settles it | Blocks |
-| --- | --- | --- |
-| Whether a `\tag` on a row of an alignment typesets, as [Formulas in a paragraph](#formulas-in-a-paragraph) designs it | Replies that hold one, until which such a formula shows its source | No step |
-
 ## What readers see today
 
 The parser recognizes every delimiter as this design describes once a caller turns it on, through `Parser::with_math` in Rust, the flags of `rmd_parser_create` in C, and the `MarkdownMathDelimiters` SPI in Swift. The platform views keep math off until Step 4, so they read every formula as ordinary Markdown. `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
@@ -446,7 +440,7 @@ A display formula is a block of its own, centered once it closes, with the block
 
 A display formula's `\tag` sets in the paragraph's regular font at its size, in parentheses unless it comes from `\tag*`, as amsmath sets it in `\normalfont`. It sits at the right edge of the text width on the formula's baseline. A closed formula with a tag beside it stays centered, unless the room beside it is less than four times the tag's width, and then it moves left by half the tag. When the text width cannot hold the formula, the tag and a quad, the tag moves below the formula, one `\baselineskip` of 1.2 em under its baseline, or under the formula's depth, the tag's height and a `\lineskip` of 0.1 em when those pass the `\baselineskip`. amsmath 2.18f makes an equation's tag a TeX `\eqno`, which TeX places this way (read 2026-12-19). The tag belongs to the formula's piece, so it scrolls with a formula wider than the text width.
 
-A `\tag` on a row of an alignment still shows the formula as its source, which [Open decisions](#open-decisions) lists. Typesetting it waits for replies that hold one. Then a row's tag typesets only when the alignment is the whole formula, which is where LaTeX allows `\tag`. Each row's tag sits at the right edge on its row's baseline, and a tag without room moves below its row and pushes the later rows down, as amsmath does. A row's tag anywhere else keeps showing the source.
+A `\tag` on a row of `align`, `gather` or another alignment of lines typesets when the alignment is the whole formula, which is where LaTeX allows it. Each tag sits at the right edge on its row's baseline. A tag without room moves below its row, by the same rule as a formula's, and pushes the later rows down. Each row of a `gather` is centered by itself and moves left for its own tag, as a formula does. The rows of an `align` move together, so its columns stay aligned. When a row would end within its tag's width of the tag, they move left until that row is in the middle between the left edge and its tag. amsmath 2.18f places them this way, but it also spreads several pairs of columns over the width of the text, which this library sets a `\minalignsep` apart (read 2026-12-22). A formula with a row's tag anywhere else, or in an alignment with an `\hline`, shows its source.
 
 Line breaking inside a display formula, as Microsoft Office and MathJax 4 can do (2026-12-15), was rejected for now. Its breaks move the alignment of `aligned` and `cases`, and no TeX-family engine does it by default.
 
@@ -688,7 +682,7 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 
 1. Parser and patch format, after #82 merges. The core recognizes math as this design describes, with the delimiter set in Rust and the C ABI and as SPI in Swift, while the platform views keep math off.
 2. Math lists. The new crate turns TeX into math lists, MathML, the accessibility tree and the spoken form, within its limits.
-3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 6 and 9 to 11. Its last pull requests lay out display formulas, then bring formulas through the C ABI with the shared font state and the box cache, and then place the tag of a display formula. A `\tag` on a row of an alignment shows the formula as its source until [Open decisions](#open-decisions) settles it.
+3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 6 and 9 to 11. Its last pull requests lay out display formulas, then bring formulas through the C ABI with the shared font state and the box cache, and then place the tags of a display formula.
 4. iOS with Metal, together with the engine's interaction step, its step 5, because formulas need the selection, hit testing and accessibility that step brings. Formulas typeset, select, copy and read aloud in the Metal renderer, and math is on by default wherever that renderer draws. The core's appends with math on kept the parser budgets on an iPhone 17 Pro, as [Budgets](#budgets) records. While the engine keeps the Metal renderer behind its runtime switch, the parser's options follow the renderer that draws, so math stays off under TextKit. The Swift options become public when the engine's step 6 makes Metal the only renderer.
 5. The web, once the web build exists.
 6. Android, once its renderer exists.

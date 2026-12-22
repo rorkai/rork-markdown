@@ -343,7 +343,7 @@ use crate::fallback::{
     covers_with_selectors, fits, is_variation_selector, maps,
 };
 use crate::font::Font;
-use crate::math::{FormulaLayout, FormulaTag};
+use crate::math::{FormulaLayout, FormulaRow, FormulaTag};
 use crate::shape::{
     self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph,
     TextBeforeFontRun, decimal, narrow,
@@ -529,12 +529,13 @@ pub struct InlineFormula<'a> {
 /// formula wider than the line's box starts at the box's left edge in either direction and
 /// scrolls sideways there, as a piece wider than its line does in [`InlineFormula`].
 ///
-/// The formula's tag lies in its piece at the right edge of the line's box, beside the formula or
-/// below it, as [`FormulaTag`] describes. A closed formula with a tag beside it moves left by half
-/// the tag when the room beside it is less than four times the tag's width, as TeX's `\eqno`
-/// moves it. An open formula in a right-to-left paragraph ends before a tag beside it and the
-/// tag's separation. On a line of infinite width, the tag follows the formula at twice its
-/// separation.
+/// The formula's tags lie in its piece at the right edge of the line's box, each beside its row or
+/// below it, as [`FormulaRow`] describes. In a closed formula, a row that centers by itself moves
+/// left by half its tag when the room beside the row is less than four times the tag's width, and
+/// the rows of an `align` move left together when one of them ends within its tag's width of the
+/// tag, as amsmath moves them. An open formula in a right-to-left paragraph ends before a tag
+/// beside it and the tag's separation. On a line of infinite width, the tags follow the formula at
+/// twice their separation.
 #[derive(Clone, Debug)]
 pub struct DisplayFormula<'a> {
     /// Whether the formula's closing delimiter has arrived.
@@ -708,7 +709,7 @@ pub struct Typesetter {
     staged_pieces: Vec<StagedPiece>,
     staged_rules: Vec<StagedRule>,
     /// The x from the left edge of the line's box where the staged line of a display formula with
-    /// a tag starts, which [`place_tag`] gives, or `None` when the line's alignment places the
+    /// a tag starts, which [`place_rows`] gives, or `None` when the line's alignment places the
     /// line.
     staged_origin: Option<f64>,
     /// Whether lines take the metrics of every font from its tables and leave out
@@ -5089,9 +5090,9 @@ impl Typesetter {
     /// The glyphs of a piece form a glyph run for each font instance, text style and kind of
     /// glyph, color or outline, and each glyph's cluster is the piece's text, so a glyph run can
     /// hold all of the piece's glyphs of its font whatever their order in the formula. The piece
-    /// of a display formula with a tag holds the tag too, where [`place_tag`] puts it on a line
-    /// of the width and direction that `line` gives, and the line starts where that places the
-    /// formula.
+    /// of a display formula with a tag holds its rows and their tags where [`place_rows`] puts
+    /// them on a line of the width and direction that `line` gives, and the line starts where that
+    /// places the formula.
     fn stage_formula(
         &mut self,
         fonts: &[FontInstance],
@@ -5126,55 +5127,57 @@ impl Typesetter {
             let (range, width) = (piece.range.clone(), piece.width);
             let mut extent = (piece.height, piece.depth);
             let laid_out = &input.layout.pieces[piece.place];
-            let tag = input.layout.tag.as_ref().map(|tag| {
-                let placement = place_tag(tag, width, line, self.formulas.centered);
-                self.staged_origin = Some(placement.formula - left);
-                (tag, placement.tag - placement.formula, placement.baseline)
-            });
+            let rows = (!input.layout.rows.is_empty())
+                .then(|| place_rows(&input.layout.rows, width, line, self.formulas.centered));
+            if let Some(rows) = &rows {
+                self.staged_origin = Some(rows.formula - left);
+            }
             let first_run = self.staged_runs.len();
             let first_rule = self.staged_rules.len();
             let run_end = self.clipped_end(range.start, range.end);
             self.formula_glyphs.clear();
             self.formula_glyphs.extend(laid_out.glyphs.clone());
-            if let Some((tag, ..)) = tag {
-                self.formula_glyphs.extend(tag.glyphs.clone());
+            if rows.is_some() {
+                self.formula_glyphs
+                    .extend(laid_out.glyphs.end..input.layout.glyphs.len());
             }
+            let origin = f64::from(laid_out.left);
+            let offset = |part: Option<&PlacedPart>| {
+                part.map_or((left - origin, 0.0), |part| {
+                    (left - origin + part.x, part.y)
+                })
+            };
             let place = |glyph: usize| {
+                let (x, y) = offset(rows.as_ref().and_then(|rows| rows.part_of_glyph(glyph)));
                 let math = &input.layout.glyphs[glyph];
-                match tag {
-                    Some((tag, tag_left, baseline)) if tag.glyphs.contains(&glyph) => {
-                        (left + tag_left + f64::from(math.x), baseline + math.y)
-                    }
-                    _ => (left + f64::from(math.x - laid_out.left), math.y),
-                }
+                (x + f64::from(math.x), y + math.y)
             };
             let clusters = (range.start..run_end, range.end);
             self.stage_formula_glyphs(fonts, input, (level, trailing), clusters, place);
-            for rule in &input.layout.rules[laid_out.rules.clone()] {
+            let rules = if rows.is_some() {
+                laid_out.rules.start..input.layout.rules.len()
+            } else {
+                laid_out.rules.clone()
+            };
+            for index in rules {
+                let (x, y) = offset(rows.as_ref().and_then(|rows| rows.part_of_rule(index)));
+                let rule = &input.layout.rules[index];
                 self.staged_rules.push(StagedRule {
-                    x: left + f64::from(rule.x - laid_out.left),
-                    y: rule.y,
+                    x: x + f64::from(rule.x),
+                    y: y + rule.y,
                     width: rule.width,
                     height: rule.height,
                 });
             }
             let mut edges = (pen, left + width);
-            if let Some((tag, tag_left, baseline)) = tag {
-                for rule in &input.layout.rules[tag.rules.clone()] {
-                    self.staged_rules.push(StagedRule {
-                        x: left + tag_left + f64::from(rule.x),
-                        y: baseline + rule.y,
-                        width: rule.width,
-                        height: rule.height,
-                    });
-                }
+            if let Some(rows) = &rows {
                 edges = (
-                    edges.0.min(left + tag_left),
-                    edges.1.max(left + tag_left + f64::from(tag.width.max(0.0))),
+                    edges.0.min(left + rows.tags.0),
+                    edges.1.max(left + rows.tags.1),
                 );
                 extent = (
-                    extent.0.max(tag.height - baseline),
-                    extent.1.max(tag.depth + baseline),
+                    extent.0.max(rows.extent.0),
+                    (extent.1 + rows.shift).max(rows.extent.1),
                 );
             }
             self.staged_pieces.push(StagedPiece {
@@ -6327,7 +6330,7 @@ impl Formulas {
                     .iter()
                     .all(|&font| usize::from(font) < fonts)
                 && (!display || formula.layout.pieces.len() == 1)
-                && (display || formula.layout.tag.is_none())
+                && (display || formula.layout.rows.is_empty())
                 && layout_is_valid(formula.layout);
             if !valid {
                 return Err(Error::InvalidFormulas);
@@ -6404,7 +6407,7 @@ impl Formulas {
     ///
     /// Returns [`Error::InvalidFormulas`] when a piece does not fit the content or the layout, or
     /// starts left of where the piece before it ends, and when the pieces do not hold each of the
-    /// layout's glyphs and rules once, in order.
+    /// layout's glyphs and rules but those of its tags once, in order.
     fn hold_pieces(
         &mut self,
         text: &str,
@@ -6464,10 +6467,10 @@ impl Formulas {
             previous = Some(piece);
         }
         let end = layout
-            .tag
-            .as_ref()
-            .map_or((layout.glyphs.len(), layout.rules.len()), |tag| {
-                (tag.glyphs.start, tag.rules.start)
+            .rows
+            .last()
+            .map_or((layout.glyphs.len(), layout.rules.len()), |row| {
+                (row.glyphs.end, row.rules.end)
             });
         let covers = previous.is_some_and(|last| (last.glyphs.end, last.rules.end) == end);
         if !covers {
@@ -8185,94 +8188,240 @@ fn fits_width(advance: f64, width: f64) -> bool {
     advance.abs() - FIT_TOLERANCE <= width
 }
 
-/// Where the line of a display formula puts the formula and its tag, as [`place_tag`] gives it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TagPlacement {
+/// Where the line of a display formula puts the formula's rows and their tags, as [`place_rows`]
+/// gives it.
+#[derive(Debug, PartialEq)]
+struct PlacedRows {
     /// The x of the formula's left edge from the left edge of the line's box.
     formula: f64,
-    /// The x of the tag's left edge from the left edge of the line's box.
-    tag: f64,
-    /// The y of the tag's baseline below the formula's.
-    baseline: f32,
+    /// The rows and then the tags of the rows that have one, in the order of their glyphs.
+    parts: Vec<PlacedPart>,
+    /// How far down the tags below their rows move the last row.
+    shift: f32,
+    /// The left and right edges of the tags together from the formula's left edge.
+    tags: (f64, f64),
+    /// The height above the formula's baseline and the depth below it that the tags reach.
+    extent: (f32, f32),
 }
 
-/// Places a display formula of `width` and its `tag` on a line whose box has the width and
-/// aligns in the direction that `line` gives, centering the formula when it is `closed`, as TeX
-/// places the `\eqno` that amsmath 2.18f makes of an equation's tag, in sections 1199 to 1205 of
-/// TeX: The Program.
+/// A row of a display formula or its tag on the formula's line.
+#[derive(Debug, PartialEq)]
+struct PlacedPart {
+    glyphs: Range<usize>,
+    rules: Range<usize>,
+    /// The x that the part's glyphs and rules count from, from the formula's left edge.
+    x: f64,
+    /// The y that the part's glyphs and rules count from, below the formula's baseline.
+    y: f32,
+}
+
+impl PlacedRows {
+    /// Returns the part that holds the formula's glyph at `glyph`.
+    fn part_of_glyph(&self, glyph: usize) -> Option<&PlacedPart> {
+        let parts = &self.parts;
+        parts.get(parts.partition_point(|part| part.glyphs.end <= glyph))
+    }
+
+    /// Returns the part that holds the formula's rule at `rule`.
+    fn part_of_rule(&self, rule: usize) -> Option<&PlacedPart> {
+        let parts = &self.parts;
+        parts.get(parts.partition_point(|part| part.rules.end <= rule))
+    }
+}
+
+/// Returns the room that a tag takes, which is none when its advance is negative.
+fn tag_advance(tag: &FormulaTag) -> f64 {
+    f64::from(tag.width).max(0.0)
+}
+
+/// Returns how much of the line a row takes to the left of its tag, which for a row of an `align`
+/// starts at the left edge of the formula.
+fn reach(row: &FormulaRow) -> f64 {
+    let left = if row.centers { row.left } else { 0.0 };
+    f64::from(row.right) - f64::from(left)
+}
+
+/// Returns the tag of `row` when it stays on the row's baseline on a line of `line_width`, which
+/// holds the row, the tag and twice the tag's separation or a tag that takes no room.
+fn tag_beside(row: &FormulaRow, line_width: f64) -> Option<&FormulaTag> {
+    row.tag.as_ref().filter(|tag| {
+        let width = tag_advance(tag);
+        width <= 0.0
+            || fits_width(
+                reach(row) + width + 2.0 * f64::from(tag.separation),
+                line_width,
+            )
+    })
+}
+
+/// Places the `rows` of a display formula of `width` and their tags on a line whose box has the
+/// width and aligns in the direction that `line` gives, centering the formula when it is `closed`,
+/// as amsmath 2.18f places the rows of `gather` and `align` in `\calc@shift@gather` and
+/// `\calc@shift@align`. The first of them also places the `\eqno` of an `equation`, which is TeX's
+/// own rule in sections 1199 to 1205 of TeX: The Program.
 ///
-/// The tag sits at the right edge of the line's box. It stays on the formula's baseline when the
-/// line holds the formula, the tag and twice the tag's separation, and moves below otherwise. A
-/// tag whose advance is negative takes no room. A closed formula is centered in the line's box,
-/// or in the room left of a tag beside it when that room is less than four times the tag's width.
-/// An open formula starts at the start edge, which in a right-to-left line lies before a tag
-/// beside it. A formula wider than the line starts at its left edge. On a line of infinite width,
-/// the formula starts at the left edge and the tag follows at twice the separation, so a line as
-/// wide as their extent holds both.
-fn place_tag(
-    tag: &FormulaTag,
+/// Each tag sits at the right edge of the line's box, beside its row when [`tag_beside`] finds room
+/// there. Otherwise it moves below the row and moves the rows after it down.
+///
+/// A closed formula is centered in the line's box. A row that centers by itself is centered in the
+/// room left of a tag beside it when the room beside the row is less than four times the tag's
+/// width. When a row of an `align` would end within its tag's width of a tag beside it, all rows
+/// move left so far that this row is in the middle between the left edge and its tag. An open
+/// formula starts at the start edge, which in a right-to-left line lies before the tags beside it.
+/// A formula wider than the line starts at its left edge. On a line of infinite width, the formula
+/// starts at the left edge and the widest tag follows at twice the separation, so a line as wide
+/// as their extent holds both.
+fn place_rows(
+    rows: &[FormulaRow],
     width: f64,
     (line_width, direction): (f64, WritingDirection),
     closed: bool,
-) -> TagPlacement {
-    let tag_width = f64::from(tag.width).max(0.0);
-    let separation = f64::from(tag.separation);
-    if !line_width.is_finite() {
-        return TagPlacement {
-            formula: 0.0,
-            tag: width + 2.0 * separation,
-            baseline: 0.0,
-        };
-    }
-    let beside = tag_width <= 0.0 || fits_width(width + tag_width + 2.0 * separation, line_width);
+) -> PlacedRows {
+    let follows = !line_width.is_finite();
+    let line_width = if follows {
+        let tags = rows.iter().filter_map(|row| row.tag.as_ref());
+        width
+            + tags
+                .map(|tag| tag_advance(tag) + 2.0 * f64::from(tag.separation))
+                .fold(0.0, f64::max)
+    } else {
+        line_width
+    };
+    let closed = closed && !follows;
     let room = line_width - width;
-    let formula = if !fits_width(width, line_width) {
-        0.0
-    } else if closed {
-        let shift = if beside && room < 4.0 * tag_width {
+    let centered = |row: &FormulaRow| {
+        let room = line_width - reach(row);
+        let tag_width = tag_beside(row, line_width).map_or(0.0, tag_advance);
+        let room = if room < 4.0 * tag_width {
             room - tag_width
         } else {
             room
         };
-        (shift / 2.0).max(0.0)
-    } else if direction == WritingDirection::RightToLeft {
-        let beside_tag = if beside { tag_width + separation } else { 0.0 };
-        (room - beside_tag).max(0.0)
+        (room / 2.0).max(0.0)
+    };
+    let together = rows.iter().any(|row| !row.centers);
+    let last_left = |row: &FormulaRow, tag: &FormulaTag| {
+        line_width - tag_advance(tag) - f64::from(tag.separation) - f64::from(row.right)
+    };
+    let formula = if !fits_width(width, line_width) {
+        0.0
+    } else if closed && together {
+        rows.iter().rev().fold(room / 2.0, |left, row| {
+            let tag_width = tag_beside(row, line_width).map_or(0.0, tag_advance);
+            let end = f64::from(row.right) + tag_width;
+            if left + end + tag_width > line_width {
+                left.min((line_width - end) / 2.0)
+            } else {
+                left
+            }
+        })
+    } else if closed {
+        rows.iter().map(centered).fold(f64::INFINITY, f64::min)
+    } else if direction == WritingDirection::RightToLeft && !follows {
+        rows.iter()
+            .filter_map(|row| tag_beside(row, line_width).map(|tag| last_left(row, tag)))
+            .fold(room, f64::min)
     } else {
         0.0
-    };
-    TagPlacement {
+    }
+    .max(0.0);
+    let mut parts = Vec::with_capacity(2 * rows.len());
+    let mut tags = Vec::with_capacity(rows.len());
+    let mut shift = 0.0;
+    let mut edges = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut extent = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for row in rows {
+        let x = if !row.centers {
+            0.0
+        } else if closed {
+            centered(row) - formula - f64::from(row.left)
+        } else {
+            tag_beside(row, line_width).map_or(0.0, |tag| (last_left(row, tag) - formula).min(0.0))
+        };
+        parts.push(PlacedPart {
+            glyphs: row.glyphs.clone(),
+            rules: row.rules.clone(),
+            x,
+            y: shift,
+        });
+        let Some(tag) = &row.tag else {
+            continue;
+        };
+        let mut baseline = row.baseline + shift;
+        if tag_beside(row, line_width).is_none() {
+            baseline += tag.shifted_baseline;
+            shift += tag.shift;
+        }
+        let x = (line_width - tag_advance(tag)).max(0.0) - formula;
+        edges = (edges.0.min(x), edges.1.max(x + tag_advance(tag)));
+        extent = (
+            extent.0.max(tag.height - baseline),
+            extent.1.max(tag.depth + baseline),
+        );
+        tags.push(PlacedPart {
+            glyphs: tag.glyphs.clone(),
+            rules: tag.rules.clone(),
+            x,
+            y: baseline,
+        });
+    }
+    parts.append(&mut tags);
+    PlacedRows {
         formula,
-        tag: (line_width - tag_width).max(0.0),
-        baseline: if beside { 0.0 } else { tag.shifted_baseline },
+        parts,
+        shift,
+        tags: edges,
+        extent,
     }
 }
 
-/// Returns whether the box, the glyphs, the rules and the tag of `layout` hold only finite
-/// positions, advances and sizes, no rule has a negative width or height, and the tag's glyphs
-/// and rules end those of the layout. The tag's depth cannot lie above its height, and its
-/// separation and shifted baseline cannot be negative.
+/// Returns whether the box, the glyphs, the rules and the rows of `layout` hold only finite
+/// positions, advances and sizes, no rule has a negative width or height, and the rows and then
+/// their tags hold the glyphs and rules of the layout in order, when it has rows. A tag's depth
+/// cannot lie above its height, and its separation, its shifted baseline and its shift cannot be
+/// negative.
 fn layout_is_valid(layout: &FormulaLayout) -> bool {
+    let mut end = (0, 0);
+    let mut follows = |glyphs: &Range<usize>, rules: &Range<usize>| {
+        let valid = (glyphs.start, rules.start) == end
+            && glyphs.start <= glyphs.end
+            && rules.start <= rules.end;
+        end = (glyphs.end, rules.end);
+        valid
+    };
+    let tags = || layout.rows.iter().filter_map(|row| row.tag.as_ref());
+    let ordered = layout
+        .rows
+        .iter()
+        .all(|row| follows(&row.glyphs, &row.rules))
+        && tags().all(|tag| follows(&tag.glyphs, &tag.rules));
+    let holds_all = layout.rows.is_empty() || end == (layout.glyphs.len(), layout.rules.len());
     [layout.width, layout.height, layout.depth]
         .iter()
         .all(|value| value.is_finite())
-        && layout.tag.as_ref().is_none_or(|tag| {
-            tag.glyphs.start <= tag.glyphs.end
-                && tag.glyphs.end == layout.glyphs.len()
-                && tag.rules.start <= tag.rules.end
-                && tag.rules.end == layout.rules.len()
-                && [
-                    tag.width,
-                    tag.height,
-                    tag.depth,
-                    tag.separation,
-                    tag.shifted_baseline,
-                ]
+        && ordered
+        && holds_all
+        && layout.rows.iter().all(|row| {
+            [row.left, row.right, row.baseline]
                 .iter()
                 .all(|value| value.is_finite())
+                && row.left <= row.right
+        })
+        && tags().all(|tag| {
+            [
+                tag.width,
+                tag.height,
+                tag.depth,
+                tag.separation,
+                tag.shifted_baseline,
+                tag.shift,
+            ]
+            .iter()
+            .all(|value| value.is_finite())
                 && tag.depth >= -tag.height
                 && tag.separation >= 0.0
                 && tag.shifted_baseline >= 0.0
+                && tag.shift >= 0.0
         })
         && layout.glyphs.iter().all(|glyph| {
             [glyph.x, glyph.y, glyph.advance]

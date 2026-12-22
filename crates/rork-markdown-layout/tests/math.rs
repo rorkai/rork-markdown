@@ -1050,7 +1050,10 @@ fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String>
         let layout = fonts
             .lay_out(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())?;
-        let tag = layout.tag.clone().ok_or(format!("{tex} has no tag"))?;
+        let [row] = layout.rows.as_slice() else {
+            return Err(format!("{tex} has {} rows", layout.rows.len()));
+        };
+        let tag = row.tag.clone().ok_or(format!("{tex} has no tag"))?;
         let set = &layout.glyphs[tag.glyphs.clone()];
         let regular = set
             .iter()
@@ -1067,9 +1070,93 @@ fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String>
             || follows != Some(tag.glyphs.start)
             || (tag.separation - 500.0).abs() > 0.01
             || (tag.shifted_baseline - shifted).abs() > 0.01
+            || (row.left, row.right, row.baseline, row.centers) != (0.0, layout.width, 0.0, true)
+            || (row.glyphs.clone(), tag.shift) != (0..tag.glyphs.start, 0.0)
         {
             return Err(format!("{tex} gives {layout:?}"));
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_whole_alignment_of_lines_gives_each_row_with_its_tag() -> Result<(), String> {
+    let fonts = fonts()?;
+    let lay_out = |tex: &str| {
+        let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
+        fonts
+            .lay_out(&formula, POINT_SIZE)
+            .map_err(|error| error.to_string())
+    };
+    let close = |ours: f32, theirs: f32| (ours - theirs).abs() < 0.5;
+    let cases = [
+        (
+            "\\begin{align} a &= b \\tag{1} \\\\ cc &= dd \\\\ ee &= f \\tag*{2} \\end{align}",
+            false,
+        ),
+        (
+            "\\begin{gather} a = b \\tag{1} \\\\ cc = dd \\\\ ee = f \\tag*{2} \\end{gather}",
+            true,
+        ),
+        ("a = b \\tag{1} \\\\ cc = dd \\\\ ee = f \\tag*{2}", true),
+    ];
+    for (tex, centers) in cases {
+        let tagged = lay_out(tex)?;
+        let plain = lay_out(&tex.replace("\\tag{1}", "").replace("\\tag*{2}", ""))?;
+        let [first, second, third] = tagged.rows.as_slice() else {
+            return Err(format!("{tex} has {} rows", tagged.rows.len()));
+        };
+        assert_eq!(plain.rows, []);
+        assert_eq!(tagged.pieces[0].glyphs, 0..plain.glyphs.len());
+        assert_eq!(
+            (tagged.width, tagged.height, tagged.depth),
+            (plain.width, plain.height, plain.depth)
+        );
+        assert_eq!(
+            (first.glyphs.start, first.glyphs.end),
+            (0, second.glyphs.start)
+        );
+        assert_eq!(
+            (second.glyphs.end, third.glyphs.end),
+            (third.glyphs.start, plain.glyphs.len())
+        );
+        assert!(tagged.rows.iter().all(|row| row.centers == centers));
+        assert!(close(second.baseline - first.baseline, 1500.0));
+        assert!(close(third.baseline - second.baseline, 1500.0));
+        assert_eq!(first.left > 0.0, centers);
+        assert!(first.right < second.right && close(second.right, tagged.width));
+        let (Some(one), None, Some(two)) = (&first.tag, &second.tag, &third.tag) else {
+            return Err(format!("{tex} gives {tagged:?}"));
+        };
+        assert_eq!((one.glyphs.len(), two.glyphs.len()), (3, 1));
+        assert_eq!(
+            (one.glyphs.end, two.glyphs.end),
+            (two.glyphs.start, tagged.glyphs.len())
+        );
+        assert!(close(one.shifted_baseline, 1200.0) && close(two.shifted_baseline, 1200.0));
+        assert!(close(one.shift, 1560.0 + 400.0 - 660.0) && two.shift == 0.0);
+    }
+    let backward = lay_out("\\begin{align} \\hspace{-9em} & a \\tag{1} \\end{align}")?;
+    assert_eq!((backward.rows[0].left, backward.rows[0].right), (0.0, 0.0));
+    Ok(())
+}
+
+#[test]
+fn a_tag_on_a_row_that_amsmath_gives_none_is_unsupported() -> Result<(), String> {
+    let fonts = fonts()?;
+    for tex in [
+        "x + \\begin{aligned} a \\tag{1} \\end{aligned}",
+        "\\begin{aligned} a \\tag{1} \\end{aligned}^2",
+        "\\begin{matrix} a \\tag{1} \\end{matrix}",
+        "\\begin{array}{c} a \\tag{1} \\end{array}",
+        "\\begin{align} a \\tag{1} \\\\ \\hline b \\end{align}",
+        "\\begin{align} a \\tag{1} \\end{align} \\tag{2}",
+    ] {
+        let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
+        let tag = "\\tag{1}";
+        let start = tex.find(tag).ok_or("The formula has no tag.")?;
+        let expected = Err(Error::Unsupported(start..start + tag.len()));
+        assert_eq!(fonts.lay_out(&formula, 16.0), expected, "{tex}");
     }
     Ok(())
 }

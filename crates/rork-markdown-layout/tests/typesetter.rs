@@ -9096,7 +9096,7 @@ fn formula_of_glyphs(count: u16) -> FormulaLayout {
             depth: 2.0,
             ..math::FormulaPiece::default()
         }],
-        tag: None,
+        rows: Vec::new(),
     }
 }
 
@@ -9294,7 +9294,7 @@ fn sum_of_two_pieces() -> FormulaLayout {
         glyphs: vec![glyph(0.0), glyph(5.0), glyph(12.0)],
         rules: Vec::new(),
         pieces: vec![piece(0, 0..2, (0.0, 10.0)), piece(2, 2..3, (12.0, 17.0))],
-        tag: None,
+        rows: Vec::new(),
     }
 }
 
@@ -9488,16 +9488,31 @@ fn tagged_formula() -> FormulaLayout {
         advance: 6.0,
         ..MathGlyph::default()
     });
-    layout.tag = Some(math::FormulaTag {
-        glyphs: 4..5,
+    layout.rows = vec![math::FormulaRow {
+        glyphs: 0..4,
+        rules: 0..1,
+        right: 20.0,
+        centers: true,
+        tag: Some(tag_of_glyph(4, 0.0)),
+        ..math::FormulaRow::default()
+    }];
+    layout
+}
+
+/// Returns a tag of one glyph 6 points wide, the glyph at `index` among those of the formula,
+/// whose separation is 5 points. It moves 12 points down when it moves below its row and then
+/// moves the rows below it down by `shift`.
+fn tag_of_glyph(index: usize, shift: f32) -> math::FormulaTag {
+    math::FormulaTag {
+        glyphs: index..index + 1,
         rules: 1..1,
         width: 6.0,
         height: 7.0,
         depth: 2.0,
         separation: 5.0,
         shifted_baseline: 12.0,
-    });
-    layout
+        shift,
+    }
 }
 
 #[test]
@@ -9552,6 +9567,147 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
     Ok(())
 }
 
+/// Returns `formula_of_glyphs(4)`, 20 points wide, as a formula of three rows whose baselines lie
+/// 10 points apart and whose widths are `widths`. The first row holds one glyph and a tag, the
+/// second two glyphs and the third one glyph, a rule under it and a tag. The rows center by
+/// themselves when `centers` is set and start at the formula's left edge otherwise.
+fn tagged_rows(centers: bool, widths: [f32; 3]) -> FormulaLayout {
+    let mut layout = formula_of_glyphs(4);
+    let mut end = 0;
+    for (index, (count, width)) in [1, 2, 1].into_iter().zip(widths).enumerate() {
+        let left = if centers { (20.0 - width) / 2.0 } else { 0.0 };
+        let baseline = [-10.0, 0.0, 10.0][index];
+        for (offset, glyph) in layout.glyphs[end..end + count].iter_mut().enumerate() {
+            glyph.x = left + if offset == 0 { 0.0 } else { 15.0 };
+            glyph.y = baseline;
+        }
+        layout.rows.push(math::FormulaRow {
+            glyphs: end..end + count,
+            rules: 0..usize::from(index == 2),
+            left,
+            right: left + width,
+            baseline,
+            centers,
+            tag: match index {
+                0 => Some(tag_of_glyph(4, 13.0)),
+                2 => Some(tag_of_glyph(5, 0.0)),
+                _ => None,
+            },
+        });
+        end += count;
+    }
+    layout.rules[0].x = layout.glyphs[3].x;
+    layout.rules[0].y = 11.0;
+    for _ in 0..2 {
+        layout.glyphs.push(MathGlyph {
+            id: 1,
+            point_size: 10.0,
+            advance: 6.0,
+            ..MathGlyph::default()
+        });
+    }
+    layout
+}
+
+#[test]
+fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let text = "x\n+y";
+    let (open, closed) = (false, true);
+    let ltr = WritingDirection::LeftToRight;
+    let rtl = WritingDirection::RightToLeft;
+    let narrow = [5.0, 20.0, 5.0];
+    let wide = [5.0, 20.0, 20.0];
+    let beside = [false, false];
+    let below = [true, true];
+    let align = [
+        (
+            narrow,
+            closed,
+            ltr,
+            100.0,
+            ([40.0, 40.0, 40.0], 94.0, beside),
+        ),
+        (narrow, closed, ltr, 20.0, ([0.0, 0.0, 0.0], 14.0, below)),
+        (wide, closed, ltr, 40.0, ([7.0, 7.0, 7.0], 34.0, beside)),
+        (
+            wide,
+            closed,
+            ltr,
+            30.0,
+            ([5.0, 5.0, 5.0], 24.0, [false, true]),
+        ),
+        (narrow, open, rtl, 30.0, ([10.0, 10.0, 10.0], 24.0, beside)),
+        (wide, open, rtl, 40.0, ([9.0, 9.0, 9.0], 34.0, beside)),
+        (
+            narrow,
+            closed,
+            ltr,
+            f64::INFINITY,
+            ([0.0, 0.0, 0.0], 30.0, beside),
+        ),
+    ];
+    let gather = [
+        (
+            narrow,
+            closed,
+            ltr,
+            100.0,
+            ([47.5, 40.0, 47.5], 94.0, beside),
+        ),
+        (narrow, closed, ltr, 26.0, ([7.5, 3.0, 7.5], 20.0, beside)),
+        (narrow, closed, ltr, 20.0, ([7.5, 0.0, 7.5], 14.0, below)),
+        (narrow, open, ltr, 21.0, ([5.0, 0.0, 5.0], 15.0, beside)),
+    ];
+    let align = align.into_iter().map(|case| (false, case));
+    for (centers, case) in align.chain(gather.into_iter().map(|case| (true, case))) {
+        let (widths, closed, direction, width, (lefts, tag, moved)) = case;
+        let mut groups = Vec::new();
+        Typesetter::new().lay_out_display(
+            text,
+            &one_run(text),
+            &display_formula(closed, &tagged_rows(centers, widths), &[0; 6]),
+            &fonts,
+            &ParagraphStyle {
+                width,
+                direction: Some(direction),
+                ..ParagraphStyle::default()
+            },
+            &mut groups,
+        )?;
+        let ([group], [run]) = (groups.as_slice(), groups[0].runs.as_slice()) else {
+            panic!("{} line groups", groups.len());
+        };
+        let placed: Vec<_> = group
+            .glyphs
+            .iter()
+            .zip(&group.vertical_offsets)
+            .map(|(glyph, &y)| (run.x + glyph.x, y))
+            .collect();
+        let shift = if moved[0] { 13.0 } else { 0.0 };
+        let [first_tag, last_tag] = [(-10.0, moved[0]), (10.0 + shift, moved[1])]
+            .map(|(y, moved)| if moved { y + 12.0 } else { y });
+        let expected = [
+            (lefts[0], -10.0),
+            (lefts[1], shift),
+            (lefts[1] + 15.0, shift),
+            (lefts[2], 10.0 + shift),
+            (tag, first_tag),
+            (tag, last_tag),
+        ];
+        assert_eq!(placed, expected, "{case:?} {centers}");
+        let ([rule], [piece]) = (group.rectangles.as_slice(), group.formula_pieces.as_slice())
+        else {
+            panic!("{} pieces", group.formula_pieces.len());
+        };
+        let rule = (rule.x, rule.y - group.lines[0].baseline);
+        assert_eq!(rule, (lefts[2], 11.0 + shift));
+        assert_eq!(piece.depth, last_tag + 2.0);
+    }
+    Ok(())
+}
+
 #[test]
 fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -9564,14 +9720,16 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
     let mut tag_rule_in_piece = tagged.clone();
     let mut inverted_tag = tagged.clone();
     if let (Some(glyphs), Some(rules), Some(inverted)) = (
-        &mut tag_in_piece.tag,
-        &mut tag_rule_in_piece.tag,
-        &mut inverted_tag.tag,
+        &mut tag_in_piece.rows[0].tag,
+        &mut tag_rule_in_piece.rows[0].tag,
+        &mut inverted_tag.rows[0].tag,
     ) {
         glyphs.glyphs = 3..5;
         rules.rules = 0..1;
         inverted.depth = -8.0;
     }
+    let mut row_without_glyph = tagged_rows(true, [5.0, 20.0, 5.0]);
+    row_without_glyph.rows[1].glyphs = 2..3;
     let run = |range: Range<u32>| StyleRun {
         range,
         font: 0,
@@ -9600,6 +9758,13 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
             one_run("x+y"),
             &inverted_tag,
             &[0; 5][..],
+            Err(Error::InvalidFormulas),
+        ),
+        (
+            "x+y",
+            one_run("x+y"),
+            &row_without_glyph,
+            &[0; 6][..],
             Err(Error::InvalidFormulas),
         ),
         (

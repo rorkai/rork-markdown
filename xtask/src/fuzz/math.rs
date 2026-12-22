@@ -3,12 +3,13 @@
 //!
 //! A case is one formula, inline or display, built from TeX's tokens, the crate's commands and
 //! environments, malformed commands and other scripts' text. Some cases repeat a group, a row or a
-//! column up to each limit and one past it. The crate reads the whole formula closed and open, and
-//! reads open a growing series of its prefixes, every prefix of a short formula. Each formula it
-//! reads is written as MathML, as the accessibility tree and as the spoken form, and laid out by
-//! the layout crate's math module. A case fails when any of that panics, when the formula read
-//! open and closed disagree on whether it is within the limits, or when a layout holds a length
-//! that is not finite or a source range outside the formula.
+//! column up to each limit and one past it. Some display cases are the rows of an `align` or a
+//! `gather` with tags. The crate reads the whole formula closed and open, and reads open a growing
+//! series of its prefixes, every prefix of a short formula. Each formula it reads is written as
+//! MathML, as the accessibility tree and as the spoken form, and laid out by the layout crate's
+//! math module. A case fails when any of that panics, when the formula read open and closed
+//! disagree on whether it is within the limits, or when a layout holds a length that is not finite,
+//! a source range outside the formula or rows that the layout of a paragraph would reject.
 //!
 //! A prefix may go past a limit that a longer prefix stays within, because a later character can
 //! change what an earlier one means, as `\e` in a subscript reads as a command that `\end` is not.
@@ -232,6 +233,11 @@ pub fn case(random: &mut Random) -> MathCase {
             .unwrap_or(0);
         tex.insert_str(at, random.pick(TOKENS));
     }
+    if mode == Mode::Display && random.one_in(4) {
+        let environment = random.pick(&["align", "gather"]);
+        tex =
+            format!("\\begin{{{environment}}}{tex}\\tag{{1}}\\\\x\\tag{{2}}\\end{{{environment}}}");
+    }
     MathCase { mode, tex }
 }
 
@@ -320,6 +326,46 @@ fn check_layout(formula: &Formula, font: &MathFontFile) -> Result<(), String> {
         {
             return Err(format!("the layout holds the glyph {glyph:?}"));
         }
+    }
+    check_rows(&layout)
+}
+
+/// Checks that the rows of a formula with a tag and then their tags hold its glyphs and rules in
+/// order and that their lengths are as the layout of a paragraph takes them.
+fn check_rows(layout: &math::FormulaLayout) -> Result<(), String> {
+    let mut end = (0, 0);
+    let tags = || layout.rows.iter().filter_map(|row| row.tag.as_ref());
+    let parts = layout
+        .rows
+        .iter()
+        .map(|row| (&row.glyphs, &row.rules))
+        .chain(tags().map(|tag| (&tag.glyphs, &tag.rules)));
+    for (glyphs, rules) in parts {
+        if (glyphs.start, rules.start) != end {
+            return Err(format!(
+                "the rows do not follow each other: {:?}",
+                layout.rows
+            ));
+        }
+        end = (glyphs.end, rules.end);
+    }
+    let holds_all = layout.rows.is_empty() || end == (layout.glyphs.len(), layout.rules.len());
+    let lengths_are_valid = layout.rows.iter().all(|row| {
+        row.left.is_finite()
+            && row.right.is_finite()
+            && row.baseline.is_finite()
+            && row.left <= row.right
+    }) && tags().all(|tag| {
+        tag.width.is_finite()
+            && tag.height.is_finite()
+            && tag.depth.is_finite()
+            && tag.depth >= -tag.height
+            && tag.separation >= 0.0
+            && (0.0..f32::INFINITY).contains(&tag.shifted_baseline)
+            && (0.0..f32::INFINITY).contains(&tag.shift)
+    });
+    if !holds_all || !lengths_are_valid {
+        return Err(format!("the layout holds the rows {:?}", layout.rows));
     }
     Ok(())
 }
