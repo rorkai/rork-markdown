@@ -1461,14 +1461,18 @@ package final class MarkdownSurfaceView: UIView {
         let drawn = tiles.values.filter {
             $0.superlayer === card.contentView.layer && $0.contents != nil && !$0.waitsToDraw
         }
+        let scale = max(1, traitCollection.displayScale)
         return reply.units(drawingIn: rect).filter { $0.codeBlock == id }.allSatisfy { unit in
-            unit.lineRuns.allSatisfy { run in
+            let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
+            return unit.lineRuns.allSatisfy { run in
                 let bounds = unit.layout.drawingBounds
+                let runTop = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
+                let runBottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
                 let lines = CGRect(
                     x: bounds.minX,
-                    y: unit.top - top + unit.layout.top(ofLines: run),
+                    y: runTop - top,
                     width: bounds.width,
-                    height: unit.layout.bottom(ofLines: run) - unit.layout.top(ofLines: run)
+                    height: runBottom - runTop
                 )
                 .intersection(seen)
                 guard !lines.isNull, !lines.isEmpty else {
