@@ -389,10 +389,10 @@ func scrolledCodeKeepsSelectionInsideItsCard(engine: TextEngine) async throws {
     let reply = await laidOutReply("Intro.\n\n```swift\n\(line)\nlet b = 2\n```", engine: engine)
         .layout
     let bounds = CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
-    let block = try #require(reply.codeBlocks(in: bounds).first)
+    let block = try #require(reply.cards(in: bounds).first)
     let border = try #require(TextSize.standard.style.codeBlockBackground).borderWidth
     let card = block.frame.insetBy(dx: border, dy: 0)
-    let scrollRange = block.contentWidth - block.frame.width
+    let scrollRange = block.content.upperBound - block.frame.width
     #expect(scrollRange > 0)
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)

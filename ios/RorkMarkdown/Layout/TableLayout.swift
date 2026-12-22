@@ -65,6 +65,7 @@ package struct TableLayout {
     private static let largestCellCount = 256
 
     private let units: ArraySlice<LayoutUnit>
+    private let style: TableStyle
     private let layOut: TableRow.CellLayout
 
     /// The rows that this layout measured, which follow the rows with earlier measures.
@@ -98,6 +99,7 @@ package struct TableLayout {
         layOut: @escaping TableRow.CellLayout
     ) {
         self.units = units
+        self.style = style.table
         self.layOut = layOut
         let known = min(earlier?.currentRowCount ?? 0, units.count)
         if let earlier, known == units.count, known == earlier.rows.count, width == earlier.width {
@@ -149,7 +151,7 @@ package struct TableLayout {
             fitting: rows,
             width: width,
             pointSize: style.body.font.pointSize,
-            padding: style.tableCellPadding
+            padding: style.table.cellPadding
         )
         measured = MeasuredTable(
             rows: rows,
@@ -174,6 +176,7 @@ package struct TableLayout {
         return row.layout(
             in: measured.columns,
             measures: measured.rows[index],
+            style: style,
             minimumHeight: minimumHeight
         )
     }

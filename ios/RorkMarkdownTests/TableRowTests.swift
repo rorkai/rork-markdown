@@ -27,7 +27,7 @@ private struct TableSample {
         }
         units = LayoutUnits(of: try #require(consumer.blocks.first), source: consumer.source)
         var style = size.style
-        style.tableCellPadding = Self.padding
+        style.table.cellPadding = Self.padding
         self.style = style
         self.engine = engine
         self.width = width
@@ -113,7 +113,7 @@ func rowPlacesOffsetsInColumns(engine: TextEngine) throws {
             }
         }
         for (rect, _) in row.selectionRects(in: 0..<row.textLength) {
-            #expect(rect.minX >= 0 && rect.maxX <= columns.contentWidth)
+            #expect(rect.minX >= 0 && rect.maxX <= columns.extent.upperBound)
         }
         let cells = row.selectionRects(in: 0..<row.textLength).map(\.rect)
         for (index, end) in ends.enumerated() {
@@ -341,7 +341,11 @@ func measuresTellWhenACellWraps(engine: TextEngine) throws {
                         isRightToLeft: false,
                         width: 370
                     )
-                    let lines = row.layout(in: columns, measures: rowMeasures).lines.count
+                    let lines = row.layout(
+                        in: columns,
+                        measures: rowMeasures,
+                        style: sample.style.table
+                    ).lines.count
                     #expect(
                         (lines > rowMeasures.cells.count) == wraps,
                         "\(size) \(index) \(column)"
@@ -427,13 +431,4 @@ func manyColumnsKeepTheirText(engine: TextEngine) throws {
         let left = columns.textEdge(ofColumn: column)
         #expect(line.bounds.maxX <= left + columns.widths[column] + 1)
     }
-}
-
-@Test("One long word leaves the narrow columns of a table inside the reply")
-func longWordKeepsOtherColumnsInView() throws {
-    let word = String(repeating: "measurement", count: 5)
-    let sample = try TableSample("| \(word) | 1 | 2 | 3 | 4 | 5 |\n|-|-|-|-|-|-|", engine: .core)
-    let columns = try sample.layouts().columns
-    #expect(columns.contentWidth == 370)
-    #expect(columns.widths[0] > columns.widths[1])
 }

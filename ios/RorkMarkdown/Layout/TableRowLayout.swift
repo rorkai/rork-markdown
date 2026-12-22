@@ -6,6 +6,9 @@ package import UIKit
 /// two cells. Each cell lays out on its own, and the row passes a question about a place or an
 /// offset on to the cell that holds it. The first lines of all cells share a baseline.
 ///
+/// The row also draws the background of the header row, the line above any other row and the lines
+/// between the columns. Whichever of its lines are drawn, it draws them over its whole height.
+///
 /// Lines count in the order of the text, so the lines of the second cell follow those of the first
 /// one although they lie beside them. An empty cell has one line without text.
 ///
@@ -36,6 +39,9 @@ package final class TableRowLayout: UnitLayout {
         /// How far the row moves each line to the right, or to the left when the distance is
         /// negative.
         let shifts: [CGFloat]
+
+        /// The rectangle in the row that drawing the cell may paint.
+        let drawingBounds: CGRect
 
         var end: Int { start + length }
 
@@ -142,16 +148,18 @@ package final class TableRowLayout: UnitLayout {
                 }
             )
         }
-
-        /// The rectangle in the row that drawing the cell may paint.
-        var drawingBounds: CGRect {
-            let bounds = layout.drawingBounds.offsetBy(dx: origin.x, dy: origin.y)
-            return bounds.offsetBy(dx: shifts.min() ?? 0, dy: 0)
-                .union(bounds.offsetBy(dx: shifts.max() ?? 0, dy: 0))
-        }
     }
 
     private let cells: [Cell]
+
+    /// The color behind the cells, or `nil` for none.
+    private let background: UIColor?
+
+    private let borderColor: UIColor
+    private let borderWidth: CGFloat
+
+    /// Whether the row draws a line above itself.
+    private let hasLineAbove: Bool
 
     /// The columns of the table that the cells lie in.
     package let columns: TableColumns
@@ -166,6 +174,8 @@ package final class TableRowLayout: UnitLayout {
 
     /// The height in points of the tallest cell with its padding, or the least height that the row
     /// was laid out with.
+    ///
+    /// It holds the ink of all cells, so the backgrounds and the lines of two rows meet.
     package let height: CGFloat
 
     /// Always 0, because the padding of the cells sets the rows apart.
@@ -173,7 +183,10 @@ package final class TableRowLayout: UnitLayout {
 
     package var advance: CGFloat { height }
 
-    package var contentWidth: CGFloat { columns.contentWidth }
+    package var contentWidth: CGFloat { columns.extent.upperBound }
+
+    /// Always `false`, because the height of the row holds the ink of its cells.
+    package let inkCanLeaveItsLine = false
 
     package var retainedBytes: Int { cells.reduce(0) { $0 + $1.layout.retainedBytes } }
 
@@ -183,16 +196,29 @@ package final class TableRowLayout: UnitLayout {
     ///   - cells: The laid-out text of each cell from the first column on, and whether its column
     ///     aligns lines `.left`, `.center` or `.right`.
     ///   - columns: The table's columns, at least one for each cell.
+    ///   - style: The look of the table.
+    ///   - isHeader: Whether the row is the header row.
     ///   - minimumHeight: The least height of the row in points.
     package init(
         cells: [(layout: any UnitLayout, alignment: NSTextAlignment)],
         columns: TableColumns,
+        style: TableStyle,
+        isHeader: Bool,
         minimumHeight: CGFloat = 0
     ) {
         self.columns = columns
+        background = isHeader ? style.headerBackground : nil
+        borderColor = style.card.borderColor
+        borderWidth = style.card.borderWidth
+        hasLineAbove = !isHeader
         let padding = columns.padding
         let baselines = cells.map { $0.layout.lines.first?.baseline ?? 0 }
         let baseline = baselines.max() ?? 0
+        let tops = baselines.map { padding.top + baseline - $0 }
+        let highestInk = zip(cells, tops).map { cell, top in
+            top + (cell.layout.verticalInkExtent?.lowerBound ?? 0)
+        }
+        let room = max(0, borderWidth - (highestInk.min() ?? borderWidth)).rounded(.up)
         var placed: [Cell] = []
         var texts: [String] = []
         var start = 0
@@ -200,19 +226,24 @@ package final class TableRowLayout: UnitLayout {
         for (column, cell) in cells.enumerated() {
             let isEmpty = cells.count > 1 && cell.layout.text == "\u{200B}"
             let width = columns.widths[column]
+            let origin = CGPoint(
+                x: columns.textEdge(ofColumn: column),
+                y: tops[column] + room
+            )
+            let shifts = cell.layout.lines.indices.map {
+                Self.shift(ofLine: $0, in: cell.layout, width: width, cell.alignment)
+            }
+            let bounds = cell.layout.drawingBounds.offsetBy(dx: origin.x, dy: origin.y)
             let next = Cell(
                 layout: cell.layout,
                 start: start,
                 length: isEmpty ? 0 : cell.layout.textLength,
                 firstLine: firstLine,
-                origin: CGPoint(
-                    x: columns.textEdge(ofColumn: column),
-                    y: padding.top + baseline - baselines[column]
-                ),
+                origin: origin,
                 width: width,
-                shifts: cell.layout.lines.indices.map {
-                    Self.shift(ofLine: $0, in: cell.layout, width: width, cell.alignment)
-                }
+                shifts: shifts,
+                drawingBounds: bounds.offsetBy(dx: shifts.min() ?? 0, dy: 0)
+                    .union(bounds.offsetBy(dx: shifts.max() ?? 0, dy: 0))
             )
             placed.append(next)
             texts.append(isEmpty ? "" : cell.layout.text)
@@ -239,18 +270,63 @@ package final class TableRowLayout: UnitLayout {
                 return link
             }
         }
-        let bottom = placed.map { $0.origin.y + $0.layout.height + padding.bottom }.max() ?? 0
-        height = max(minimumHeight, bottom.rounded(.up))
-        drawingBounds = placed.reduce(
-            CGRect(x: 0, y: 0, width: columns.contentWidth, height: height)
-        ) { $0.union($1.drawingBounds) }
-        verticalInkExtent = Self.hull(
-            placed.map { cell in
-                cell.layout.verticalInkExtent.map {
-                    ($0.lowerBound + cell.origin.y)...($0.upperBound + cell.origin.y)
-                }
-            }
+        let bottoms = placed.map { [borderWidth] cell in
+            let ink = (cell.layout.verticalInkExtent?.upperBound ?? 0) + ReplyLayout.drawingShift
+            return cell.origin.y + max(cell.layout.height + padding.bottom, ink + borderWidth)
+        }
+        height = max(minimumHeight, (bottoms.max() ?? 0).rounded(.up))
+        drawingBounds = placed.reduce(Self.box(columns: columns, height: height)) {
+            $0.union($1.drawingBounds)
+        }
+        verticalInkExtent = 0...height
+    }
+
+    /// Returns the rectangle that the columns cover in the row.
+    private static func box(columns: TableColumns, height: CGFloat) -> CGRect {
+        CGRect(
+            x: columns.extent.lowerBound,
+            y: 0,
+            width: columns.extent.upperBound - columns.extent.lowerBound,
+            height: height
         )
+    }
+
+    /// Returns what the row draws besides its cells in a part of its width, in the width and the
+    /// color of the table's border.
+    ///
+    /// A line lies at the top of its row and at the left of its column, so the last row to arrive
+    /// has no line below it. The row makes the lines whenever it draws, because a row can have far
+    /// more columns than cells, and lines that every row kept would take more memory than the text.
+    private func shapes(from left: CGFloat, to right: CGFloat) -> [TextRectangle] {
+        let box = Self.box(columns: columns, height: height)
+        var shapes: [TextRectangle] = []
+        if let background {
+            shapes.append(TextRectangle(kind: .background, frame: box, color: background))
+        }
+        if hasLineAbove {
+            shapes.append(
+                TextRectangle(
+                    kind: .rule,
+                    frame: CGRect(x: box.minX, y: 0, width: box.width, height: borderWidth),
+                    color: borderColor
+                )
+            )
+        }
+        let start = columns.isRightToLeft ? columns.widths.count - 1 : 0
+        for column in columns.widths.indices where column != start {
+            let x = columns.textEdge(ofColumn: column) - columns.padding.left
+            guard x < right, x + borderWidth > left else {
+                continue
+            }
+            shapes.append(
+                TextRectangle(
+                    kind: .rule,
+                    frame: CGRect(x: x, y: 0, width: borderWidth, height: height),
+                    color: borderColor
+                )
+            )
+        }
+        return shapes
     }
 
     /// Returns how far a line has to move to the right to lie where an alignment puts it in a
@@ -327,16 +403,13 @@ package final class TableRowLayout: UnitLayout {
         }
     }
 
-    package var inkCanLeaveItsLine: Bool {
-        cells.contains(where: \.layout.inkCanLeaveItsLine)
-    }
-
     package var isDrawableFromRuns: Bool {
         cells.allSatisfy(\.layout.isDrawableFromRuns)
     }
 
     package var horizontalInkExtent: ClosedRange<CGFloat>? {
-        Self.hull(cells.map(\.horizontalInkExtent))
+        let box = columns.extent.lowerBound...columns.extent.upperBound
+        return Self.hull([box] + cells.map(\.horizontalInkExtent))
     }
 
     package var largestGlyphInk: LargestGlyphInk? {
@@ -393,12 +466,19 @@ package final class TableRowLayout: UnitLayout {
     /// move by different distances.
     ///
     /// The closure gets the indices of the lines in the cell and the place in the row of the
-    /// layout's top-left corner for those lines.
+    /// layout's top-left corner for those lines. It gets no lines of a cell that draws nothing
+    /// between the two edges.
     private func forEachPart(
         lines range: Range<Int>,
+        from left: CGFloat = -.infinity,
+        to right: CGFloat = .infinity,
         _ body: (_ layout: any UnitLayout, _ lines: Range<Int>, _ origin: CGPoint) -> Void
     ) {
         forEachCell(lines: range) { cell, lines in
+            let bounds = cell.drawingBounds
+            guard bounds.minX < right, bounds.maxX > left else {
+                return
+            }
             var start = lines.lowerBound
             while start < lines.upperBound {
                 let shift = cell.shifts[start]
@@ -413,27 +493,16 @@ package final class TableRowLayout: UnitLayout {
         }
     }
 
-    package func top(ofLines range: Range<Int>) -> CGFloat {
-        var top = height
-        forEachCell(lines: range) { cell, lines in
-            top = min(top, cell.origin.y + cell.layout.top(ofLines: lines))
-        }
-        return top
-    }
+    package func top(ofLines range: Range<Int>) -> CGFloat { 0 }
 
-    package func bottom(ofLines range: Range<Int>) -> CGFloat {
-        var bottom: CGFloat = 0
-        forEachCell(lines: range) { cell, lines in
-            bottom = max(bottom, cell.origin.y + cell.layout.bottom(ofLines: lines))
-        }
-        return bottom
-    }
+    package func bottom(ofLines range: Range<Int>) -> CGFloat { height }
 
-    /// Returns the run of lines from the first to the last that draws into a band of heights, with
-    /// the row's top at a height.
+    /// Returns the run of lines from the first to the last whose text draws into a band of heights,
+    /// with the row's top at a height.
     ///
     /// The run can hold lines that lie outside the band, because the lines of one cell follow those
-    /// of the cell before it.
+    /// of the cell before it. A band that meets the row but none of its text gets the first line,
+    /// so that the row draws its background and its lines there.
     package func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
     {
         var found: Range<Int>?
@@ -443,6 +512,9 @@ package final class TableRowLayout: UnitLayout {
                 let start = found?.lowerBound ?? cell.firstLine + lines.lowerBound
                 found = start..<(cell.firstLine + lines.upperBound)
             }
+        }
+        if found == nil, top < heights.upperBound, top + height > heights.lowerBound {
+            return 0..<min(1, lines.count)
         }
         return found ?? 0..<0
     }
@@ -606,12 +678,28 @@ package final class TableRowLayout: UnitLayout {
 
     package func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
     {
-        forEachPart(lines: range) { layout, lines, origin in
+        guard range.overlaps(lines.indices) else {
+            return
+        }
+        let area = context.boundingBoxOfClipPath
+        let shapes = shapes(from: area.minX, to: area.maxX)
+        func drawShapes(_ kind: TextRectangle.Kind) {
+            traits.performAsCurrent {
+                GlyphRenderer.draw(
+                    [],
+                    rectangles: shapes.filter { $0.kind == kind },
+                    in: context
+                )
+            }
+        }
+        drawShapes(.background)
+        forEachPart(lines: range, from: area.minX, to: area.maxX) { layout, lines, origin in
             context.saveGState()
             context.translateBy(x: origin.x, y: origin.y)
             layout.draw(lines: lines, in: context, for: traits)
             context.restoreGState()
         }
+        drawShapes(.rule)
     }
 
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
@@ -623,7 +711,8 @@ package final class TableRowLayout: UnitLayout {
     }
 
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        var rectangles: [TextRectangle] = []
+        var rectangles =
+            range.overlaps(lines.indices) ? shapes(from: -.infinity, to: .infinity) : []
         forEachPart(lines: range) { layout, lines, origin in
             rectangles += layout.rectangles(lines: lines, scale: scale).map { rectangle in
                 var rectangle = rectangle

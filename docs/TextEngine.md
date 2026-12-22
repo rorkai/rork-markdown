@@ -42,7 +42,7 @@ The core in `crates/` parses a streamed reply into blocks and describes each cha
 
 On iOS, the Swift package applies each patch to its own model of the reply and splits long blocks into layout units. For each unit it builds an attributed string from the block's records and the theme. A table row gets such a string for each of its cells. The core lays out the paragraphs, headings, quotes, list items, table cells and thematic breaks. TextKit 2 lays out everything else, such as part of a code block, with an `NSTextContentStorage`, an `NSTextLayoutManager` and an `NSTextContainer` of its own. It also lays out text that the core refuses, such as a paragraph with more than 256 tabs or a table cell with a formula. Layout runs off the main thread, and a unit lays out whole again on every change. Before a reply first appears, the units in the visible area lay out on the main thread, so the first frame already shows text, and more units follow from the top while a budget of 4 ms lasts. The columns of a table need the text of every row. A table with a row of more than 2,048 UTF-16 code units of source, or with more than 4,096 code units or 256 cells to measure, therefore waits for the layout off the main thread, and it shows nothing until then.
 
-A surface view draws the laid-out lines with Core Graphics into tiles. The tiles sit in the scroll view's content with a margin around the visible area, so they move with the content without a redraw. A code block is a card with a horizontal scroll view of its own, which clips the code to the card's rounded corners. The surface implements `UITextInput` and the VoiceOver elements on the geometry that each unit's engine reports.
+A surface view draws the laid-out lines with Core Graphics into tiles. The tiles sit in the scroll view's content with a margin around the visible area, so they move with the content without a redraw. A code block or a table is a card with a horizontal scroll view of its own, which clips the content to the card's rounded corners. The surface implements `UITextInput` and the VoiceOver elements on the geometry that each unit's engine reports.
 
 ## Why the renderer leaves TextKit 2
 
@@ -429,7 +429,7 @@ Strips draw a block only when the runs and rectangles that the block's layout gi
 - A block with a directional embedding, override or isolate. In a quote, TextKit put the text of an isolate on the other side of the right-to-left text before it than Core Text did (iOS 27.2 simulator, 2026-12-16). An override can also reorder text that has no right-to-left letters.
 - A block with a background, such as a code span's, and a default-ignorable character, such as a zero-width space or a right-to-left mark. TextKit counted the font of a right-to-left mark after a code span in the background's height in a heading, and left it out in a heading inside a quote (iOS 27.2 simulator, 2026-12-16).
 - A block where TextKit ends a line with a hyphen that the text does not hold, as at a break after a soft hyphen. Its line is then wider than Core Text's line of the same characters, which is how the layout finds it.
-- A code card whose code is wider than the card and whose background is not opaque, as [Code blocks](#code-blocks) explains.
+- A card whose content is wider than the card and whose background is not opaque, as [Code blocks](#code-blocks) explains. The card of a table has no background color by default, so every table that scrolls sideways is one of them.
 - A block longer than 2,048 UTF-16 code units that lays out on the main thread, because the check and its runs lay out its lines again with Core Text, and on the main thread that happens when a strip first draws the unit. While strips draw text, the layout job does that work once for each unit that it lays out off the main thread, so a unit of any length from the job draws in strips.
 
 The decision is made for each unit that the layout lays out on its own. A list has a unit for each item and a table for each row, so an item next to an item with a directional isolate can still draw with Metal. A paragraph, a heading and a quote are one unit each, so an isolate inside a quote keeps the whole quote in tiles.
@@ -462,7 +462,7 @@ Drawing strips takes about 29 MB of GPU driver memory, which the driver frees on
 
 Making the tiles for a scroll takes time when the reader touches the code. In drags of a card with 60 lines, the main thread's turn at the touch took at most 7.4 ms. The turn that first moved the code took at most 6.9 ms if it came right after the touch, and 1.3 ms if it came 0.1 seconds later. A card that always draws in tiles took at most 0.2 ms for the touch and 1.1 ms for the move (iPhone 17 Pro with iOS 27.0.1, 2026-12-22). The columns of code that [Open decisions](#open-decisions) names would need no tiles at the touch.
 
-A card with a background that is not opaque keeps its tiles at all times if its code is wider than the card, because the code in the strips would show through the background while the tiles draw. The built-in card's background is opaque in light and dark and with Increase Contrast, so only a custom style has such a card.
+A card with a background that is not opaque keeps its tiles at all times if its code is wider than the card, because the code in the strips would show through the background while the tiles draw. The built-in card of a code block has an opaque background in light and dark and with Increase Contrast, so only a custom style gives code such a card. A [table](#tables) has one by default.
 
 Three other ways to follow a sideways scroll lost.
 
@@ -471,6 +471,16 @@ Three other ways to follow a sideways scroll lost.
 - The strip renderer can draw images of the code that reach past both sides of the card, ahead of the scroll. With images that reached 64 points past each side, no frame showed blank code in 67 reversals at 600 and 1,200 points per second. At 2,400 and 3,600 points per second, 22 and 31 frames did in 32 reversals each, because the image for the other direction was not ready (iPhone 17 Pro, iOS 27.0.1, 2026-12-21).
 
 `card-sideways` in the benchmark drags a card's code sideways, flicks it, and pulls it past its start.
+
+### Tables
+
+A table sits on the same kind of card as a code block, with the same scroll view, tiles and strips. The card is only as wide as the table's columns, and at most as wide as the reply. It has no row with a language and a copy button.
+
+The card draws the border and the rounded corners. Each row draws the background of the header, the line above itself and the lines between the columns, together with the text of its cells. The rows lie right below each other, so these parts meet. A line lies at the top of its row, so a row that arrives brings its own line and the row above it stays as it is.
+
+The content of a card lies in the coordinates of the reply. The columns of a table that is wider than the reply go on past its right edge, and those of a right-to-left table past its left edge. A card that is not scrolled therefore shows the first column in both directions, and it keeps showing it while the table gets wider.
+
+A table has no background color by default, because the color behind the reply belongs to the app. Tiles therefore draw a table that is wider than the reply, for the reason that [Code blocks](#code-blocks) gives. Strips draw every other table, unless a cell near the visible area cannot draw from glyph runs. Tiles then draw the whole table.
 
 ### Shaders
 
@@ -509,7 +519,7 @@ A code block lays out without wrapping, as paragraphs that each hold a stretch o
 
 The platform lays out each cell on lines that do not wrap and gives the core the width of its text and of one of its words, which `rmd_word_ranges` finds. `rmd_table_column_widths` turns them into the widths of the columns.
 
-A table that fits the reply takes just the width of its text, in steps of 8 points for each column as far as they fit. In a wider table, columns with little text keep the width of their text, and the others share the rest equally and wrap. A column that wraps keeps at least 8 em. On a phone at the standard text size, that leaves about 50 points of a third column visible, which shows that the table scrolls. Two columns of 8 em miss the width of a phone by a few points in larger text, so half the width is enough for a column when it holds 6 em. When even these widths do not fit, the table is wider than the reply and scrolls. The iOS renderer does not scroll tables yet, so it narrows the columns of such a table in proportion until they fit.
+A table that fits the reply takes just the width of its text, in steps of 8 points for each column as far as they fit. In a wider table, columns with little text keep the width of their text, and the others share the rest equally and wrap. A column that wraps keeps at least 8 em. On a phone at the standard text size, that leaves about 50 points of a third column visible, which shows that the table scrolls. Two columns of 8 em miss the width of a phone by a few points in larger text, so half the width is enough for a column when it holds 6 em. When even these widths do not fit, the table is wider than the reply and scrolls sideways, as [Tables](#tables) describes.
 
 A long word widens its column only when it is in the header row or starts a cell, and only before a cell of the column has wrapped. A column that grew later would put earlier cells back on fewer lines, and the table would get shorter while its reply streams. The price is that a word wider than its column can end up on several lines. The [measurement](TextEngineMeasurements.md#table-columns) compares this rule with others on tables of real replies.
 

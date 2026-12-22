@@ -25,12 +25,12 @@ package struct PlacedUnit {
     /// Whether the unit belongs to a heading.
     package let isHeading: Bool
 
-    /// The id of the code block at the root of the reply that holds the unit, or `nil` for a unit
-    /// of another block.
+    /// The id of the code block or the table at the root of the reply that holds the unit, or
+    /// `nil` for a unit of another block.
     ///
-    /// The lines of such a unit do not wrap, and the view scrolls them sideways with the rest of
+    /// Such a unit can be wider than the reply, and the view scrolls it sideways with the rest of
     /// the block.
-    package let codeBlock: UInt64?
+    package let card: UInt64?
 
     /// The heights in points from the top of the reply that the unit's box and its ink span
     /// together.
@@ -120,24 +120,43 @@ package struct PlacedBackground {
     package let background: BlockBackground
 }
 
-/// A code block at the root of a reply and the card it sits on.
-package struct PlacedCodeBlock {
+/// A code block or a table at the root of a reply and the card it sits on.
+package struct PlacedCard {
     /// The id of the block.
     package let id: UInt64
 
-    /// The block's code and padding across the reply's width, in points from the top-left corner
-    /// of the reply.
+    /// The part of the reply that the card covers, in points from the top-left corner of the
+    /// reply.
+    ///
+    /// The card of a code block is as wide as the reply. The card of a table is as wide as its
+    /// columns, and at most as wide as the reply.
     package let frame: CGRect
 
-    /// The width in points of the block's widest laid-out line and the padding on both sides of
-    /// it, which is at least the reply's width.
-    package let contentWidth: CGFloat
+    /// Where the block's content lies before the reader scrolls it sideways, in points from the
+    /// left edge of the reply.
+    ///
+    /// It covers at least the card. Content that is wider than the reply goes on past its right
+    /// edge, or past its left edge in a right-to-left table.
+    package let content: Range<CGFloat>
 
-    /// The language that the block's info string names, or `nil` if it names none.
+    /// The language that the info string of a code block names, or `nil` if it names none.
     package let language: String?
+
+    /// Whether the block is a table instead of a code block.
+    package let isTable: Bool
 
     /// The style of the block's layout, which the card's header and colors take.
     package let style: LayoutStyle
+
+    /// The color, the corners and the border of the card, or `nil` for a card without them.
+    package var background: BlockBackground? {
+        isTable ? style.table.card : style.codeBlockBackground
+    }
+
+    /// The look of the row with the language and the copy button, which only code blocks have.
+    package var header: CodeHeaderStyle? {
+        isTable ? nil : style.codeHeader
+    }
 }
 
 /// The layout of one reply, kept up to date as patches change its blocks.
@@ -225,7 +244,7 @@ package final class ReplyLayout {
             bodyPointSize = style.body.font.pointSize
             bodyLineHeight = style.body.font.lineHeight
             paragraphSpacing = style.paragraphSpacing
-            rowPadding = style.tableCellPadding.top + style.tableCellPadding.bottom
+            rowPadding = style.table.cellPadding.top + style.table.cellPadding.bottom
         }
 
         /// Estimates the height of some units of a block in the style.
@@ -784,9 +803,21 @@ package final class ReplyLayout {
             self.plan = plan
         }
 
-        /// The block's id if it is a code block, whose units draw on the code block's card.
-        var codeBlock: UInt64? {
-            !key.isPlainText && plan.rootKind == .code ? key.id : nil
+        /// The columns of the table that the block shows, or `nil` for another block and for a
+        /// table that waits for its first layout.
+        var columns: TableColumns? {
+            (units.first?.layout as? TableRowLayout)?.columns
+        }
+
+        /// Whether the units of the block draw on a card, as those of a code block and of a table
+        /// do.
+        var hasCard: Bool {
+            !key.isPlainText && !isCustom && (plan.rootKind == .code || columns != nil)
+        }
+
+        /// The block's id if its units draw on a card.
+        var card: UInt64? {
+            hasCard ? key.id : nil
         }
 
         /// Whether the block is placed in the style of its laid-out units, which a new style of
@@ -1261,7 +1292,7 @@ package final class ReplyLayout {
     /// Creates an empty reply.
     ///
     /// - Parameters:
-    ///   - width: The width in points that the text wraps at.
+    ///   - width: The width in points that the text wraps at. A negative width counts as 0.
     ///   - style: The fonts, colors and spacing of the reply.
     ///   - laysOutTextWithCore: Whether the core lays out the text that it can, which a reply
     ///     takes from ``laysOutTextWithCoreByDefault`` unless a test chooses.
@@ -1281,7 +1312,7 @@ package final class ReplyLayout {
         pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) },
         nextFrame: @escaping FrameScheduler = { NextFrame.main.schedule($0) }
     ) {
-        self.width = width
+        self.width = max(0, width)
         self.style = style
         self.laysOutTextWithCore = laysOutTextWithCore
         styleReference = StyleReference(style)
@@ -1511,8 +1542,10 @@ package final class ReplyLayout {
     /// Until a view has drawn the reply, the call also drops the layouts at the old width and
     /// estimates each block's height at the new one. A view that measures the reply at several
     /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the
-    /// width it shows. The call reports how far those heights moved the text at the anchor.
+    /// width it shows. The call reports how far those heights moved the text at the anchor. A
+    /// negative width counts as 0.
     package func setWidth(_ width: CGFloat) {
+        let width = max(0, width)
         guard width != self.width else {
             return
         }
@@ -1670,8 +1703,8 @@ package final class ReplyLayout {
     /// Finds the block backgrounds that overlap an area of the reply.
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
-    /// waits for its first layout fills its estimated height. Code blocks at the root draw their
-    /// own card, so ``codeBlocks(in:limit:)`` finds them instead.
+    /// waits for its first layout fills its estimated height. Code blocks and tables at the root
+    /// draw their own card, so ``cards(in:limit:)`` finds them instead.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The backgrounds from top to bottom.
@@ -1708,17 +1741,19 @@ package final class ReplyLayout {
         return placed
     }
 
-    /// Finds the code blocks at the root of the reply that overlap an area of the reply.
+    /// Finds the code blocks and the tables at the root of the reply that overlap an area of the
+    /// reply.
     ///
-    /// A block that waits for its first layout fills its estimated height. A block whose view a
-    /// renderer of the app shows in place of the built-in block is not one of them.
+    /// A code block that waits for its first layout fills its estimated height, and a table has no
+    /// card until then. A block whose view a renderer of the app shows in place of the built-in
+    /// block is not one of them.
     ///
     /// - Parameters:
     ///   - rect: The area to look in, in points from the top of the reply.
-    ///   - limit: The largest number of code blocks to return.
-    /// - Returns: The code blocks from top to bottom, the topmost `limit` of them.
-    package func codeBlocks(in rect: CGRect, limit: Int = .max) -> [PlacedCodeBlock] {
-        var placed: [PlacedCodeBlock] = []
+    ///   - limit: The largest number of cards to return.
+    /// - Returns: The cards from top to bottom, the topmost `limit` of them.
+    package func cards(in rect: CGRect, limit: Int = .max) -> [PlacedCard] {
+        var placed: [PlacedCard] = []
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
         while index < entries.count, placed.count < limit {
             let entry = entries[index]
@@ -1727,20 +1762,20 @@ package final class ReplyLayout {
             guard top < rect.maxY else {
                 break
             }
-            if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind == .code,
-                !entry.isCustom
-            {
+            if entry.height > 0, entry.hasCard {
+                let columns = cardExtent(of: entry)
                 placed.append(
-                    PlacedCodeBlock(
+                    PlacedCard(
                         id: entry.key.id,
                         frame: CGRect(
-                            x: 0,
+                            x: columns.lowerBound,
                             y: top,
-                            width: width,
+                            width: columns.upperBound - columns.lowerBound,
                             height: padding.top + entry.height + padding.bottom
                         ),
-                        contentWidth: max(width, entry.contentWidth),
+                        content: content(of: entry),
                         language: entry.plan.codeLanguage,
+                        isTable: entry.columns != nil,
                         style: styleReference(of: entry).style
                     )
                 )
@@ -1748,6 +1783,22 @@ package final class ReplyLayout {
             index += 1
         }
         return placed
+    }
+
+    /// Returns where the content of a block with a card lies before the reader scrolls it, in
+    /// points from the left edge of the reply.
+    private func content(of entry: Entry) -> Range<CGFloat> {
+        entry.columns?.extent ?? 0..<max(width, entry.contentWidth)
+    }
+
+    /// Returns where the card of a block lies, in points from the left edge of the reply.
+    ///
+    /// After the reply gets another width, the card of a table keeps the place that fits its rows
+    /// until a job lays them out again. A card of the new width around the earlier rows could lose
+    /// how far the reader scrolled it, or leave them out.
+    private func cardExtent(of entry: Entry) -> Range<CGFloat> {
+        let shownWidth = entry.columns == nil ? width : entry.unitsWidth ?? width
+        return content(of: entry).clamped(to: 0..<shownWidth)
     }
 
     /// Finds the code blocks at the root of the reply that a renderer of the app draws and that
@@ -2004,15 +2055,18 @@ package final class ReplyLayout {
     /// belongs to the one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to, and
     /// only that unit's links count. Where the ink of the two units overlaps, as
     /// ``PlacedUnit/inksOverlap(upper:lower:)`` finds it, the links of both count, the upper
-    /// unit's first.
+    /// unit's first. A link that a card hides outside its border does not count.
     ///
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the reply.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by the id of its block. A missing block has an offset of 0.
     ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
     ///     The method skips the links of a unit for which it returns `false`.
     /// - Returns: The link whose text covers the point, or `nil` when no link does.
     package func link(
         at point: CGPoint,
+        scrolledBy offsets: [UInt64: CGFloat] = [:],
         where isShown: (PlacedUnit) -> Bool = { _ in true }
     ) -> LinkArea? {
         var owners: [PlacedUnit] = []
@@ -2030,7 +2084,13 @@ package final class ReplyLayout {
             owners = [unit]
         }
         for owner in owners {
-            let local = CGPoint(x: point.x, y: point.y - owner.top)
+            if let card = owner.card, !interior(ofCard: card).contains(point.x) {
+                continue
+            }
+            let local = CGPoint(
+                x: point.x + offset(of: owner, in: offsets),
+                y: point.y - owner.top
+            )
             if let link = owner.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
             }) {
@@ -2060,7 +2120,7 @@ package final class ReplyLayout {
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
             isHeading: entry.plan.rootKind == .heading,
-            codeBlock: entry.codeBlock
+            card: entry.card
         )
     }
 
@@ -2433,7 +2493,7 @@ package final class ReplyLayout {
     /// it, if the block were placed at a height.
     ///
     /// The ink of a block of text is the ink of its first or its last unit, once that unit is laid
-    /// out. A code card, a renderer's view and a block with a background count as ink across their
+    /// out. A card, a renderer's view and a block with a background count as ink across their
     /// frames, and so does a block above whose last unit is not laid out yet. The ink of a unit
     /// that the core lays out in an earlier block counts too where it reaches past the blocks in
     /// between, as it can while they wait for their layout. The top of the reply counts as ink
@@ -2491,18 +2551,13 @@ package final class ReplyLayout {
         )
     }
 
-    /// Returns whether a block draws its text on a code card.
-    private func isCodeCard(_ entry: Entry) -> Bool {
-        !entry.key.isPlainText && entry.plan.rootKind == .code
-    }
-
-    /// Returns whether a block counts as ink across its frame, as a code card, a renderer's view
+    /// Returns whether a block counts as ink across its frame, as a card, a renderer's view
     /// and a block with a background do.
     ///
     /// A block that a patch turns into one or out of one moves, so that its frame stays clear of
     /// the ink above it.
     private func framesInk(_ entry: Entry) -> Bool {
-        entry.isCustom || isCodeCard(entry) || hasBackground(entry, in: styleReference(of: entry))
+        entry.isCustom || entry.hasCard || hasBackground(entry, in: styleReference(of: entry))
     }
 
     /// Returns whether a block draws a background behind its text and its padding in a style, as
@@ -2546,14 +2601,22 @@ package final class ReplyLayout {
         return padding
     }
 
-    /// Returns the width in points of the border of a code block's card.
+    /// Returns the part of a card inside its border, in points from the left edge of the reply.
     ///
-    /// - Parameter id: The id of the code block.
-    /// - Returns: The width, or 0 if the card has no border or the reply has no such block.
-    func codeBlockBorderWidth(ofBlock id: UInt64) -> CGFloat {
-        positions[Key(id: id)].flatMap {
-            styleReference(of: entries[$0]).style.codeBlockBackground?.borderWidth
-        } ?? 0
+    /// - Parameter id: The id of the code block or the table on the card.
+    /// - Returns: The distances to the left and the right edge, or the whole width of the reply if
+    ///   the reply has no such block.
+    func interior(ofCard id: UInt64) -> Range<CGFloat> {
+        guard let position = positions[Key(id: id)] else {
+            return 0..<width
+        }
+        let entry = entries[position]
+        let style = styleReference(of: entry).style
+        let background = entry.columns == nil ? style.codeBlockBackground : style.table.card
+        let border = background?.borderWidth ?? 0
+        let card = cardExtent(of: entry)
+        let left = card.lowerBound + border
+        return left..<max(left, card.upperBound - border)
     }
 
     /// Returns the style of a block's layout.
@@ -4040,7 +4103,7 @@ package final class ReplyLayout {
     ///
     /// Drawing puts a line on the next whole pixel, which lies up to half a point lower at 2 pixels
     /// per point.
-    private nonisolated static let drawingShift: CGFloat = 0.5
+    nonisolated static let drawingShift: CGFloat = 0.5
 
     /// Returns the whole points that end an overlap of ink, which may be up to
     /// ``CoreBlockLayout/inkTolerance`` deep, or 0 when the ink does not overlap.

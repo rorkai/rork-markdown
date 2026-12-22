@@ -39,7 +39,8 @@ package protocol UnitLayout: AnyObject {
     var advance: CGFloat { get }
 
     /// The width in points of the widest line and the padding after it, which is at least the
-    /// width of the area that the unit fills.
+    /// width of the area that the unit fills. In a table row, it is the distance to the right edge
+    /// of the table.
     var contentWidth: CGFloat { get }
 
     /// The links in the order of the text.
