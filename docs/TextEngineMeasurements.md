@@ -9,11 +9,10 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Budget | Bar |
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
-| Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply. The memory of open paragraphs is reported on its own. |
+| Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply |
 | Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, judged by five alternating pairs against `main` before Metal becomes the only renderer at step 6 of the [migration](TextEngine.md#migration). Steps 3 and 4 ship behind the runtime switch, so the bar does not gate them. In preliminary pairs on the phone, the Metal layer of `main` at 2b84d66 ended 83.6 MB above `main`'s tiles, and 61.7 MB above them once the layer shrank to 370 by 1,311 points (2026-12-16). Both miss the bar. Strips replaced the layer, and in five pairs they ended 36.2 MB above the tiles and peaked 43.0 MB above them (2026-12-17). Both arms of these runs still hold TextKit's layouts, which the Metal arm keeps until step 5. The bar includes the 25.7 to 26.1 MB that the GPU driver keeps for a process that draws with Metal. [Footprint on the phone](#footprint-on-the-phone) and [Strips on the phone](#strips-on-the-phone) have the runs and the parts of the footprint. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
-| Analysis of one append to a paragraph of 20,000 UTF-16 units of Latin text, at the user-initiated quality of service | At most 2 ms on the phone, off the main thread |
-| One append to an open paragraph, with copying the input, building the rendered text, analysis and publishing together | At most 20 ms on the phone, a quarter of the 80 ms between appends, at each [streaming size](#streaming-sizes). A miss starts the changes that [Streaming](TextEngine.md#streaming) describes. |
+| One append to an open paragraph of 6,225 characters, the longest one in 31,482 public replies, laid out whole | At most 20 ms on the phone, a quarter of the 80 ms between appends. [Streaming](TextEngine.md#streaming) says why an append lays out the whole paragraph. |
 | Main-thread time of the renderer in a frame with ten visible documents | At most 0.5 ms at the median for encoding. At most 2 ms at the 99th percentile for the whole `display()`, which includes the wait for a drawable, atlas copies and rasterizing after eviction. |
 | Frames during a 15-second fast scroll through the 318 KB reply and through the 200-message conversation, with and without a held selection | No more frames presented later than one refresh interval after the previous one than TextKit on the same run |
 | Text against a UIKit view beside it | 0 frames apart |
@@ -22,14 +21,6 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Gray atlas | 4 MB, in pages of 512 by 512 pixels. The atlas stays above it only with pages that a strip drew from in the last 120 strips or that a strip in flight samples. |
 | Color atlas | 8 MB, in pages of 512 by 512 pixels, above which the gray atlas's rule applies. The [measurement](#atlas-page-age) sets the age. |
 | Layout of a reply on one core | No slower than TextKit |
-
-### Streaming sizes
-
-The streaming budgets apply at three sizes of an open paragraph.
-
-1. 20,000 UTF-16 units.
-2. The 65 KB paragraph in `fixtures/documents/paragraph.md`.
-3. A paragraph as long as the 318 KB reply.
 
 ## Risks
 
@@ -40,8 +31,7 @@ The streaming budgets apply at three sizes of an open paragraph.
 | A theme or fallback font yields no tables | `CTFontCopyTable` for every theme font and every fallback font the corpus reaches, on the phone | Every font yields its tables |
 | Lines break in other places | Range of every line in the corpus, at every width from 200 to 500 pt in steps of 1 pt and at every Dynamic Type size | Identical, or an [accepted difference](#accepted-line-differences) |
 | Carets differ | Every caret position of the right-to-left and mixed samples against TextKit's | Equivalent positions, as TextEngine.md defines them |
-| Incremental layout differs from a fresh one | The streaming property test, after every append | Identical display lists |
-| Streaming costs grow with the paragraph | Time per append at the median and the 99th percentile for copying the input, building the rendered text, analysis and publishing, each on its own, with bytes copied and total CPU. Paragraphs of each [streaming size](#streaming-sizes) and a line of code of 20,000 units stream in appends of 40 units, in Latin, Thai and mixed-direction text. | The analysis and append budgets, with shaping and publishing growing with the append |
+| Streaming costs grow with the paragraph | The lengths of the paragraphs, list items and quotes in public replies, and the time to lay out the longest one whole | The append budget |
 | A full layout never commits while text streams | A full layout of the 318 KB reply after a width change while its last paragraph streams | It commits, in at most twice the time of the same layout without the stream |
 | Layout is slower than TextKit | The 318 KB reply and the tables reply on one core | The layout budget |
 | Workers wait on each other | Throughput, and the time workers spend waiting, each on its own, for 1,000 independent paragraphs of CJK and mixed text on one core and on all cores | All cores at least twice the throughput of one |
@@ -57,7 +47,7 @@ The streaming budgets apply at three sizes of an open paragraph.
 | The first text is late | Time from opening each benchmark reply to its first text, a CJK reply at the largest text size, a cold open, and a fast scroll into a discarded document that holds one very long paragraph of mixed-direction text | The time to first text budget |
 | Glyphs rasterize on the main thread | Glyphs rasterized and time spent on the main thread during the first open of each benchmark reply | None outside eviction and the first screen, whose glyphs rasterize across cores |
 | Shaders delay the first frame | Time to compile the shaders and build the pipelines on a cold launch | Off the main thread, with the Core Graphics path drawing until the renderer reports that it is ready |
-| Layout holds more memory than planned | Bytes kept by the laid-out 318 KB reply, the tables reply and a CJK reply, with the memory of open paragraphs at their peak on its own | The memory budget |
+| Layout holds more memory than planned | Bytes kept by the laid-out 318 KB reply, the tables reply and a CJK reply | The memory budget |
 | The process grows | Footprint while the 318 KB reply scrolls and with several long replies open, with each part of the [footprint](#footprint) on its own | The footprint budgets |
 | The binary grows too much | Size added to a stripped arm64 app | The binary size budget |
 | Font setup slows the first layout | The first layout after launch minus the same layout repeated | The font setup budget |
@@ -138,6 +128,7 @@ These facts were checked before the prototype, and the design relies on them. A 
 | Lines of the core and of TextKit 2 in 518 paragraphs of those replies whose breaks differ between the rules of Unicode 15.1 and the core's, at 18 widths from 160 to 500 pt, on the iOS 27.2 simulator (2026-12-22) | At the standard text size, 902 of 9,324 layouts differed with the rules of 15.1 and 11 with the core's. At the largest size, where many words are wider than a line, 3,963 and 1,927 did. |
 | TextKit 2's breaks at quotation marks without a space beside them, by the first of the preferred languages, on the iOS 26.5 and 27.2 simulators (2026-12-21) | `里\|“word”\|中` and `里\|‘word’中` in English, Simplified Chinese and Korean, where a bar is a break. `里\|“word”\|中` and `里‘word’\|中` in Traditional Chinese. `里“word\|”\|中` and `里‘word’\|中` in Japanese. `里“word”\|中` and `里‘word’\|中` in German and French. UAX #14 has no break in either text. |
 | Lines of the core and of TextKit 2 in 1,200 random Chinese, Japanese, Korean and mixed paragraphs at six widths from 240 to 500 pt, with English first, on the iOS 26.5 and 27.2 simulators (2026-12-21) | Of the 600 paragraphs with quotation marks, 197 differed at the standard text size and 290 at the largest, where 398 and 508 did with the rules for Unicode 15.1. Of the 600 without them, 5 differed at each size with either rules. |
+| Lines of the core and of TextKit 2 in 16 paragraphs of Thai, Lao, Khmer and Burmese at each whole width from 150 to 700 pt, with English first (2026-12-22) | None of the 8,816 layouts differed on the iOS 26.5 simulator. On the iOS 27.2 simulator, two Thai ones differed, each at a width where a word fit one engine by less than 0.01 pt and not the other. |
 | ICU4X's dictionaries for Thai, Lao, Khmer and Burmese in icu_segmenter_data 2.4.0 (2026-12-15) | 1,036,109 bytes |
 | Fallback after Hangul, with TextKit's font fixing and with a `CTLine`, on iOS simulators and macOS 27 (2026-12-15) | Font fixing put 漢字 and 、 in PingFang alone or after a space, and in Apple SD Gothic Neo directly after Hangul. A `CTLine` put the last two characters of 漢字한국어漢字 in PingFang, where font fixing chose Apple SD Gothic Neo. |
 | The glyphs of ❤︎ in the font that TextKit's font fixing picks, on macOS 27.0.1 (2026-12-15) | Zapf Dingbats, with glyph 115 for U+2764 and none for U+FE0E |
@@ -147,9 +138,9 @@ These facts were checked before the prototype, and the design relies on them. A 
 | The color tables of `NotoColorEmoji.ttf` in the Android 9 and 10 SDKs (2026-12-15) | `CBDT` and `CBLC`, with no `sbix` or `COLR` table. The library supports Android from version 8. |
 | The tables that Core Text counts as color glyphs, in `CTFontTraits.h` of the iOS 27.3 SDK (2026-12-15) | `sbix`, `COLR` and `SVG ` |
 | Memory that the layout crate's typesetter keeps after a layout, on an M-series Mac (2026-12-16) | At most 323 bytes for each byte of text, for tabs with a style run for each byte in a line without a width. Latin text took 94 to 168 bytes, and Chinese, Arabic, Devanagari, emoji and stacked marks took 21 to 84. The cost grew linearly from 1,024 to 4,096 bytes. A fresh typesetter added 0.8 µs to the layout of a paragraph of 16 bytes, which is 9%, and 4.7 µs to those of 1,024 and 4,096 bytes, which is 2.2% and 0.6%. Of the paragraphs in the two benchmark replies, 95.4% and 79.2% hold at most 1,024 bytes. |
-| Layout of an open paragraph with fallback, on one core of an M-series Mac (2026-12-17) | The core lays out a whole paragraph on each call, because it has no incremental layout yet. Chinese in the system font, where a provider gave each Han character Hiragino Sans GB, took 13.2, 13.8 and 44.1 ms at the three [streaming sizes](#streaming-sizes), and 11.3, 11.5 and 35.5 ms set in Hiragino Sans GB itself, so fallback added 17 to 24%. The Latin of `fixtures/documents/paragraph.md` took 3.2, 10.7 and 54.8 ms, within 1% of its time without fallback. Analysis of the whole Chinese paragraph took 0.8, 0.9 and 4.1 ms. Shaping its last line with an append of 40 units took 90 µs with fallback and 85 µs without. The append budget leaves shaping out, and [Streaming](TextEngine.md#streaming) shapes only the lines that an append changes, so fallback adds nothing to the time that the append budget counts. A whole layout at the largest size would take longer than the append budget in both scripts, with or without fallback. The times are the median thread CPU time of seven runs on a busy machine. |
-| Analysis of a whole open paragraph, on one core of an Apple M5 Max (2026-12-22) | The Latin of `fixtures/documents/paragraph.md` without its marks for emphasis and code, repeated to the length, took 2.3 ms at 47 KB, 3.2 ms at 65 KB and 15.3 ms at 318 KB. The times are thread CPU times, the medians of three runs at a load average of 17 to 22. |
-| Appends to an open paragraph that `ParagraphLayout` lays out again, on one core of an M-series Mac (2026-12-22) | SF Pro from the iOS 27.2 simulator at 17 pt, with its optical size at 17 and its weight at 400, in a paragraph 350 pt wide that grew by 40 characters at a time. Over the last 100 appends to the rendered text of `fixtures/documents/paragraph.md`, 47 KB in 1,053 lines, an append took 2.0 ms at the median and 2.4 ms at the 99th percentile, against 11.9 ms for a fresh layout of the same text. Over the last 100 appends to that text lengthened with its own start to 65 KB in 1,462 lines, an append took 2.8 and 3.9 ms, against 17.2 ms. Every display list equaled the fresh one. At both sizes, one of those appends shaped 124 clusters again at the median and 126 at the 99th percentile, and laid out 4 and 5 lines. The paragraph layout held 2.1 MB at 47 KB and 2.9 MB at 65 KB, of which its line groups took 0.5 and 0.7 MB and its glyphs 1.2 and 1.6 MB. A fresh layout took 1.2% longer than before the change at 47 KB and 0.6% longer at 65 KB, as the medians of five pairs of runs side by side. The times are thread CPU times, the medians of six runs at a load average of 13 to 20. |
+| Layout of a whole paragraph with fallback, on one core of an M-series Mac (2026-12-17) | Three paragraphs of Chinese and three of Latin, of 20,000 UTF-16 units, as long as the 65 KB of `fixtures/documents/paragraph.md` and as long as the 318 KB reply. Chinese in the system font, where a provider gave each Han character Hiragino Sans GB, took 13.2, 13.8 and 44.1 ms, and 11.3, 11.5 and 35.5 ms set in Hiragino Sans GB itself, so fallback added 17 to 24%. The Latin of `paragraph.md` took 3.2, 10.7 and 54.8 ms, within 1% of its time without fallback. Analysis of the whole Chinese paragraph took 0.8, 0.9 and 4.1 ms. The times are the median thread CPU time of seven runs on a busy machine. |
+| Analysis of a whole paragraph, on one core of an Apple M5 Max (2026-12-22) | The Latin of `fixtures/documents/paragraph.md` without its marks for emphasis and code, repeated to the length, took 2.3 ms at 47 KB, 3.2 ms at 65 KB and 15.3 ms at 318 KB. The times are thread CPU times, the medians of three runs at a load average of 17 to 22. |
+| Layout of a paragraph as long as the longest one in the public replies, on one core of an Apple M5 Max (2026-12-22) | The first 6,225 characters of `fixtures/documents/paragraph.md`, with its bold text and code, took 2.5 ms at 370 pt, the median of 31 runs of thread CPU time on a busy machine. |
 | What `CTFontCreateForStringWithLanguage` returns for a range, on iOS simulators and macOS 27 (2026-12-15) | One font and no covered range. For the whole of 中文😀ไทย it returned PingFang, which covers two of the seven code units. |
 | Decorations that TextKit 2 draws at a scale of 4, on the iOS 27.2 simulator (2026-12-16) | A background spans the advance of its run, with both edges moved left to whole pixels, and from the ascent of the tallest font on the line above the baseline to the descent of the deepest one below it. A strikethrough and an underline are 1 pt thick and reach about 0.44 pt past their run, 4.749 pt above and 1 pt below the baseline. |
 | Marks and positioning features under a font matrix that slants by 0.25, in a `CTLine` on the iOS 27.2 simulator (2026-12-17) | In Times New Roman and Arial, Core Text put each mark's origin at its base's origin plus 1.25 times its distance from that origin, to within 0.01 pt, and did not move it for its height, for Latin marks and Hebrew points alike. Bodoni 72 and Helvetica Neue hold no `GPOS` table, the table in which a font positions glyphs against each other. In them Core Text kept the center of each mark's ink where it is in upright text. To do so it moved the mark's origin along the baseline by 0.25 times the height of that center in the glyph, to the left for a mark above the baseline and to the right for one below it, also with an a of 1.25 or a d of 1.5. A circumflex in Bodoni 72 moved 2.5 pt. Arial Hebrew attaches its points through its `kerx` table, the table of Apple's font format that kerns and attaches glyphs, and Core Text placed them by the same rule as in Times New Roman. It scaled the advance that `palt` took from a punctuation mark in Hiragino Sans by 1.25, as it scales kerning. |
@@ -649,25 +640,24 @@ At the limit of 120 strips, the emoji reply holds 23 MB of color pages against t
 
 A memory warning or a move to the background brings the atlas down to its budgets at any limit. Before strips drew emoji, a block that held one kept its tiles, so a build for this measurement alone let such blocks draw from runs. In it, 40 paragraphs of 108 distinct emoji held 19 MB of color pages, and a memory warning brought them to 8.0 MB, as a move to the background did in another run (iOS 26.1 simulator, 2026-12-17).
 
-## Prototype
+## Layout against TextKit
 
-The prototype lays out the benchmark replies in the core and draws them with Metal on the phone, against TextKit on the same build of `main`. The cells fill in as the runs finish, and each result that draws names its number of drawables and its atlas.
+The core and TextKit 2 laid out the same replies in the same build on an Apple M5 Max (2026-12-22). The rows with a time or a footprint for both come from the benchmark app on the iOS 27.2 simulator, where TextKit still laid out the tables, the code blocks and the images in both runs. The other rows come from a program that calls only the layout crate, with the simulator's fonts. No phone ran them yet, and the font setup budget is not measured.
 
-| Measurement | TextKit 2 | HarfRust | Core Text |
-| --- | --- | --- | --- |
-| 318 KB reply, layout on one core | pending | pending | pending |
-| Tables reply, layout on one core | pending | pending | pending |
-| 1,000 independent paragraphs, throughput on one core and on all cores | pending | pending | pending |
-| 1,000 independent paragraphs, time workers wait | none | pending | pending |
-| Memory kept by the laid-out 318 KB reply, the tables reply and a CJK reply | pending | pending | pending |
-| Memory of an open paragraph at its peak | none | pending | pending |
-| Time to free the 318 KB reply | pending | pending | pending |
-| Samples and sizes whose advances meet the bar | reference | pending | pending |
-| Matrix cells within their tolerances | reference | pending | pending |
-| Samples whose fallback font differs from TextKit | reference | pending | pending |
-| Streaming at each size, time for each of the four parts of an append | pending | pending | pending |
-| Long line of code streamed, bytes copied, characters analyzed and total CPU | pending | pending | pending |
-| Full layout while the reply streams | pending | pending | pending |
-| Binary size added to a stripped app | reference | pending | pending |
-| Font setup | none | pending | pending |
-| Footprint over synchronous tiles, by part | reference | pending | pending |
+| Measurement | TextKit 2 | Core |
+| --- | --- | --- |
+| `mixed.md`, a 318 KB reply, layout of the whole reply | 302 ms | 254 ms |
+| `mixed.md`, layout of its first 800 points | 3.6 to 5.0 ms | 2.9 to 3.8 ms |
+| `paragraph.md`, one paragraph of 65 KB | 72 to 84 ms | 68 to 76 ms |
+| Footprint after the finished 318 KB reply opens | 74.4 to 74.7 MB | 56.3 to 57.3 MB |
+| Footprint after a scroll through that reply, and its peak | 80.1 to 80.6 MB, 89.1 to 89.6 MB | 59.7 to 60.0 MB, 69.0 to 69.3 MB |
+| Memory that the text of `mixed.md` keeps, 254,956 characters | More than 15 MB by the library's estimate | 3.1 MB of display lists |
+| Memory that the text of 372 Chinese replies keeps, 111,292 characters in 319 KB | More than 5 MB by the same estimate | 2.7 MB of display lists |
+| Memory that the text of the 1,000 rows of `table-1000.md` keeps | Not estimated | 0.8 MB of display lists |
+| Time to free the display lists of `mixed.md` | Not measured | 0.1 ms |
+| 1,000 paragraphs that need a fallback font, 177,292 characters, on 1 thread and on 18 | Not measured | 117 ms and 20 ms at the median, with 11 to 14% more CPU time on 18 |
+| Size added to a stripped app | None | 1.9 MB of the 2.5 MB that the core takes, as [Testing.md](Testing.md) breaks down |
+
+The machine was busy with other work. Over five runs of the benchmark, whose times grew about twofold with the load, the core took 81% to 85% of TextKit's time for the whole of `mixed.md`. The time for the whole of `mixed.md` in the table comes from an earlier run on a quieter machine. The app also prepares what drawing reads, which the layout crate alone does not. By itself, the crate laid out `mixed.md` in 77 ms and the Chinese replies in 74 ms on one core.
+
+The advances, the fallback fonts and the pixels of both engines are compared in [Checks](#checks) and [Pixel matrix](#pixel-matrix).

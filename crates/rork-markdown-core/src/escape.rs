@@ -107,7 +107,7 @@ pub fn reference(text: &str, start: usize, shown: &mut String) -> Option<usize> 
 }
 
 /// Returns text with its backslash escapes and character references replaced by what they stand
-/// for, as a link destination or title shows it.
+/// for and each NUL by U+FFFD, as a link destination or title shows it.
 pub fn unescape(text: &str) -> String {
     resolve(text, true)
 }
@@ -150,6 +150,12 @@ fn resolve_into(text: &str, backslashes: bool, shown: &mut String) {
                 } else {
                     index += 1;
                 }
+            }
+            0 => {
+                shown.push_str(&text[copied..index]);
+                shown.push('\u{FFFD}');
+                index += 1;
+                copied = index;
             }
             _ => index += 1,
         }
