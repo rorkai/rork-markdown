@@ -467,6 +467,10 @@ Tiles draw a card for the whole of a sideways scroll. When the reader touches a 
 
 When the scroll ends, the strips draw the code where it rests, and the tiles go in the layout pass in which every visible strip shows that offset. A sideways scroll therefore draws each strip of the card once, whatever its length, and a touch that moves no code draws none. A scroll that code makes takes the same course. While a card scrolls sideways, it has tiles only for its visible rows, unless the enclosing scroll view scrolls at the same time.
 
+Drawing strips takes about 29 MB of GPU driver memory, which the driver frees one to two seconds after the last one (iPhone 17 Pro with iOS 27.0.1, 2026-12-22).
+
+Making the tiles for a scroll takes time when the reader touches the code. In drags of a card with 60 lines, the main thread's turn at the touch took at most 7.4 ms. The turn that first moved the code took at most 6.9 ms if it came right after the touch, and 1.3 ms if it came 0.1 seconds later. A card that always draws in tiles took at most 0.2 ms for the touch and 1.1 ms for the move (iPhone 17 Pro with iOS 27.0.1, 2026-12-22). The columns of code that [Open decisions](#open-decisions) names would need no tiles at the touch.
+
 A card with a background that is not opaque keeps its tiles at all times if its code is wider than the card, because the code in the strips would show through the background while the tiles draw. The built-in card's background is opaque in light and dark and with Increase Contrast, so only a custom style has such a card.
 
 Three other ways to follow a sideways scroll lost.
