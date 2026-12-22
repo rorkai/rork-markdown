@@ -80,6 +80,39 @@ func estimatesCountImages() async {
 }
 
 @MainActor
+@Test("A new renderer draws a list that a replacement made shorter than its laid-out part")
+func newRendererDrawsShortenedList() {
+    func show(itemCount: Int, in reply: ReplyLayout) {
+        let list = TestDocument([
+            .list(
+                TestList(
+                    items: (1...itemCount).map { _ in (nil, [.paragraph([.image("a.png", "a")])]) }
+                )
+            )
+        ])
+        var replacement = PatchChanges()
+        replacement.isFullReplacement = true
+        reply.apply(replacement, blocks: list.blocks, source: list.source, plainTextFrom: nil)
+    }
+    let reply = ReplyLayout(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: { _ in }
+    )
+    reply.synchronousBudget = .zero
+    show(itemCount: 400, in: reply)
+    reply.ensureLayout(in: 0..<300)
+    reply.anchor = 6_000
+    reply.ensureLayout(in: 6_000..<6_300)
+    show(itemCount: 10, in: reply)
+    reply.setImageRenderer(ImageRenderer(BoxRenderer()))
+    reply.anchor = 0
+    reply.ensureLayout(in: 0..<300)
+    #expect(!reply.allImages.isEmpty)
+}
+
+@MainActor
 @Test("A copied image is its alternative text")
 func copiedImageIsItsAlternativeText() async throws {
     let source = "A ![red cat](a.png) sleeps.\n\n![](b.png)\n\n| ![x](c.png) |\n| --- |"
@@ -216,6 +249,10 @@ func voiceOverReachesImages() async throws {
         ![A cat](c.png)
 
         ![](d.png)
+
+        [![](e.png)](https://example.com/e)
+
+        # ![Logo](f.png)
         """,
         renderer: BoxRenderer()
     )
@@ -227,12 +264,21 @@ func voiceOverReachesImages() async throws {
             ($0 as? UIAccessibilityElement)?.accessibilityLabel ?? "view"
         }
     }
-    #expect(labels() == ["Tap Share or Save.", "Save", "Share", "Save", "A cat"])
+    let link = "https://example.com/e"
+    let sentence = ["Tap Share or Save.", "Save"]
+    #expect(labels() == sentence + ["Share", "Save", "A cat", link, "Logo", "Logo"])
+    let headings = (surface.accessibilityElements ?? []).compactMap {
+        $0 as? UIAccessibilityElement
+    }
+    .filter { $0.accessibilityTraits.contains(.header) }
+    #expect(headings.map(\.accessibilityLabel) == ["Logo"])
 
     window.addSubview(surface)
     window.isHidden = false
     surface.layoutIfNeeded()
-    #expect(labels() == ["Tap Share or Save.", "Save", "view", "view", "view", "view"])
+    #expect(
+        labels() == sentence + ["view", "view", "view", "view", link, "view", "Logo", "view"]
+    )
     let views = (surface.accessibilityElements ?? []).compactMap { $0 as? UIView }
     let boxes = document.layout.allImages.map { $0.frame.minY.rounded() }
     #expect(views.map { $0.frame.minY.rounded() } == boxes)

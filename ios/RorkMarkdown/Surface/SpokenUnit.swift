@@ -104,6 +104,7 @@ final class SpokenUnit {
                 frames: link.frames
             )
             element.accessibilityTraits = .link
+            element.destination = link.destination
             element.activate = { openLink(link.destination) }
             return element
         }
@@ -228,6 +229,12 @@ final class SpokenUnitElement: CardContentElement {
     /// Opens the link that the element stands for, or `nil` for text.
     var activate: (() -> Void)?
 
+    /// The destination of the link that the element stands for, or `nil` for text.
+    ///
+    /// VoiceOver reads it for a link without words, such as one around an image without
+    /// alternative text.
+    var destination: String?
+
     /// What VoiceOver reads for the unit, which holds the element while the view shows the unit.
     private weak var spoken: SpokenUnit?
 
@@ -237,7 +244,12 @@ final class SpokenUnitElement: CardContentElement {
     /// `nil` for the whole unit.
     let frames: [CGRect]?
 
-    private lazy var label = spoken?.text(in: range)
+    private lazy var label: String? = {
+        guard let text = spoken?.text(in: range), !text.isEmpty else {
+            return destination
+        }
+        return text
+    }()
 
     /// Creates an element.
     ///

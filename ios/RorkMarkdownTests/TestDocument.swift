@@ -9,6 +9,9 @@ enum TestInline {
     case code(String)
     case link(String, [TestInline])
 
+    /// An image with its address and its alternative text.
+    case image(String, String)
+
     /// A hard line break, which the source writes as a backslash before the line ending.
     case lineBreak
 
@@ -229,6 +232,12 @@ struct TestDocument {
                 write("[")
                 add(children)
                 write("](\(destination))")
+                close(index)
+            case let .image(address, alternativeText):
+                let index = open(.image, strings: [address])
+                write("![")
+                segment(alternativeText)
+                write("](\(address))")
                 close(index)
             case .lineBreak:
                 let index = open(.replaced, values: [0, 0, 1, 0], strings: ["\n"])

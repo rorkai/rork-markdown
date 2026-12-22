@@ -740,11 +740,12 @@ package final class ReplyLayout {
                 continue
             }
             entries[index].discardEstimatedHeights(from: unit)
+            let unitCount = entries[index].plan.count
             let laidOutEnd = entries[index].firstUnitIndex + entries[index].units.count
             if entries[index].estimate > 0 {
                 entries[index].estimate = estimateHeight(
                     of: entries[index],
-                    units: laidOutEnd..<entries[index].plan.count
+                    units: min(laidOutEnd, unitCount)..<unitCount
                 )
                 firstChange = min(firstChange, index)
             }
