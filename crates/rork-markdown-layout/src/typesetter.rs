@@ -1515,18 +1515,24 @@ impl Typesetter {
         let starts = GraphemeStarts::new(&self.analysis);
         for item in &self.items {
             let instance = &fonts[usize::from(item.font)];
-            let glyphs = &self.glyphs[item.glyphs.clone()];
             if item.formula.is_some() || item.range.end <= from {
                 continue;
             }
+            let right_to_left = is_right_to_left(item.level);
+            let (glyphs, first) = glyphs_from(
+                &self.glyphs[item.glyphs.clone()],
+                from,
+                right_to_left,
+                &starts,
+            );
+            let start = first.unwrap_or(item.range.start);
             if !instance.font.has_color_tables()
-                && text.as_bytes()[bytes(&item.range)].is_ascii()
+                && text.as_bytes()[bytes(&(start..item.range.end))].is_ascii()
                 && glyphs.iter().all(|glyph| glyph.id != 0)
             {
                 continue;
             }
             let shaped_end = line_break_start(text, &item.range);
-            let right_to_left = is_right_to_left(item.level);
             let mut clusters = glyphs
                 .chunk_by(|a, b| {
                     a.cluster == b.cluster
@@ -8166,6 +8172,32 @@ impl<'a> GraphemeStarts<'a> {
             .unwrap_or(start);
         self.known.set((found, offset));
         found
+    }
+}
+
+/// Returns those of an item's `glyphs`, which are in the visual order of a run in one direction,
+/// that belong to the grapheme cluster that the glyphs at `from` belong to or to text after it,
+/// with the start of that cluster, or all of them and `None` when every one starts after `from`.
+fn glyphs_from<'a>(
+    glyphs: &'a [ShapedGlyph],
+    from: u32,
+    right_to_left: bool,
+    starts: &GraphemeStarts<'_>,
+) -> (&'a [ShapedGlyph], Option<u32>) {
+    let last_before = if right_to_left {
+        glyphs.get(glyphs.partition_point(|glyph| glyph.cluster > from))
+    } else {
+        glyphs[..glyphs.partition_point(|glyph| glyph.cluster <= from)].last()
+    };
+    let Some(start) = last_before.map(|glyph| starts.of(glyph.cluster)) else {
+        return (glyphs, None);
+    };
+    if right_to_left {
+        let end = glyphs.partition_point(|glyph| glyph.cluster >= start);
+        (&glyphs[..end], Some(start))
+    } else {
+        let first = glyphs.partition_point(|glyph| glyph.cluster < start);
+        (&glyphs[first..], Some(start))
     }
 }
 

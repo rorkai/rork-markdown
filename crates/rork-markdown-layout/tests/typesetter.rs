@@ -11206,6 +11206,34 @@ fn a_change_after_marks_that_mirroring_brings_lays_out_as_a_fresh_layout()
 }
 
 #[test]
+fn an_emoji_appended_to_right_to_left_text_takes_a_color_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("אב⌚", 500), (" ", 250)]).instance()?,
+        TestFont::new(&[("⌚", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("⌚", 1)], &[]);
+    let cache = FallbackCache::new();
+    let mut paragraph = ParagraphLayout::new();
+    for text in ["אב ", "אב ⌚"] {
+        paragraph.lay_out_with_fallback(
+            text,
+            &one_run(text),
+            &[],
+            &mut provider,
+            &cache,
+            &ParagraphStyle::default(),
+        )?;
+    }
+    let line_groups = paragraph.line_groups();
+    let fonts: Vec<_> = line_groups[0].runs.iter().map(|run| run.font).collect();
+    assert_eq!(fonts, [1, 0]);
+    Ok(())
+}
+
+#[test]
 fn an_append_asks_for_no_font_for_the_clusters_before_it() -> Result<(), Box<dyn std::error::Error>>
 {
     let mut provider = Provider::new(fallback_fonts()?, &[], &[]);

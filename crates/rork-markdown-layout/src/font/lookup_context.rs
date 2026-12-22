@@ -564,8 +564,9 @@ fn context_reach(
     };
     match subtable {
         SequenceContext::Format1(subtable) => {
-            for set in subtable.seq_rule_sets().iter().flatten() {
-                budget.take(1)?;
+            let sets = subtable.seq_rule_sets();
+            budget.take(sets.len())?;
+            for set in sets.iter().flatten() {
                 for rule in set.ok()?.seq_rules().iter() {
                     let rule = rule.ok()?;
                     add(rule.glyph_count(), rule.seq_lookup_records())?;
@@ -573,8 +574,9 @@ fn context_reach(
             }
         }
         SequenceContext::Format2(subtable) => {
-            for set in subtable.class_seq_rule_sets().iter().flatten() {
-                budget.take(1)?;
+            let sets = subtable.class_seq_rule_sets();
+            budget.take(sets.len())?;
+            for set in sets.iter().flatten() {
                 for rule in set.ok()?.class_seq_rules().iter() {
                     let rule = rule.ok()?;
                     add(rule.glyph_count(), rule.seq_lookup_records())?;
@@ -608,8 +610,9 @@ fn chained_context_reach(
     };
     match subtable {
         ChainedSequenceContext::Format1(subtable) => {
-            for set in subtable.chained_seq_rule_sets().iter().flatten() {
-                budget.take(1)?;
+            let sets = subtable.chained_seq_rule_sets();
+            budget.take(sets.len())?;
+            for set in sets.iter().flatten() {
                 for rule in set.ok()?.chained_seq_rules().iter() {
                     let rule = rule.ok()?;
                     let counts = (
@@ -622,8 +625,9 @@ fn chained_context_reach(
             }
         }
         ChainedSequenceContext::Format2(subtable) => {
-            for set in subtable.chained_class_seq_rule_sets().iter().flatten() {
-                budget.take(1)?;
+            let sets = subtable.chained_class_seq_rule_sets();
+            budget.take(sets.len())?;
+            for set in sets.iter().flatten() {
                 for rule in set.ok()?.chained_class_seq_rules().iter() {
                     let rule = rule.ok()?;
                     let counts = (
@@ -722,6 +726,32 @@ mod tests {
             words(&[0; 1_024]),
         ]
         .concat()
+    }
+
+    /// Returns a `GSUB` table whose `count` lookups are all the same one, a contextual lookup with
+    /// 4,096 empty places for rule sets, and which applies none of them.
+    fn without_rules(count: u16) -> Vec<u8> {
+        [
+            words(&[1, 0, 10, 12, 14, 0, 0, count]),
+            words(&[2 + 2 * count]).repeat(usize::from(count)),
+            words(&[5, 0, 1, 8, 1, 6 + 2 * 4_096, 4_096]),
+            words(&[0; 4_096]),
+            words(&[1, 1, 1]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn lookups_that_share_a_long_list_of_empty_rule_sets_have_no_bound() {
+        for (count, bounded) in [(1, true), (512, false)] {
+            let table = without_rules(count);
+            let gsub = Gsub::read(FontData::new(&table));
+            assert_eq!(
+                lookup_reach(Some(gsub), None, None).is_some(),
+                bounded,
+                "{count} lookups"
+            );
+        }
     }
 
     #[test]
