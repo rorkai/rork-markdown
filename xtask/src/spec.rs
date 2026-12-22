@@ -22,6 +22,12 @@ use rork_markdown_oracle::Consumer;
 
 use crate::stream::{consumer_model, deliver, fresh, model, one_shot};
 
+/// The most levels below the root of a block that a text compared with comrak may nest.
+///
+/// Records may nest three levels deeper. The parser gives a code span a text child and keeps
+/// levels free for inline content, and comrak's tree shows neither.
+const COMPARED_DEPTH: usize = 60;
+
 /// The fence line that opens and closes each example in the spec.
 const FENCE: &str = "````````````````````````````````";
 
@@ -140,6 +146,43 @@ pub fn check(examples: &[Example], known: &[(usize, &str)]) -> Report {
         }
     }
     report
+}
+
+/// Compares the blocks and the inline content of a finished document of `text` with what comrak
+/// finds, and returns an error that shows both when they differ.
+///
+/// A text that comrak nests deeper than [`COMPARED_DEPTH`] passes without a comparison, because
+/// the parser shows marks as text where records would nest too deep.
+pub fn matches_comrak(document: &Document, text: &str) -> Result<(), String> {
+    if depth_in_comrak(text) > COMPARED_DEPTH {
+        return Ok(());
+    }
+    let mut expected = expected_blocks(text);
+    let mut found = blocks(document, text);
+    if expected == found
+        && let Some(inline) = expected_inlines(text)
+    {
+        expected = inline;
+        found = inlines(document, text);
+    }
+    if expected == found {
+        return Ok(());
+    }
+    Err(format!(
+        "the finished reply holds other content than comrak finds\n  comrak: {}\n  parser: {}",
+        expected.join("\n          "),
+        found.join("\n          ")
+    ))
+}
+
+/// Returns how many levels below the root of its block the deepest node of comrak's tree is.
+fn depth_in_comrak(text: &str) -> usize {
+    let arena = Arena::new();
+    let root = parse_document(&arena, text, &options());
+    root.descendants()
+        .map(|node| node.ancestors().count().saturating_sub(2))
+        .max()
+        .unwrap_or_default()
 }
 
 /// Streams a text one byte at a time and splits it in two at every byte.
@@ -778,7 +821,8 @@ impl<'a> Utf16<'a> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::{COMMONMARK_KNOWN, check, examples};
+    use super::{COMMONMARK_KNOWN, check, examples, matches_comrak};
+    use crate::stream::one_shot;
 
     fn spec(examples: &[&str]) -> String {
         let mut spec = String::from("# Leaf blocks\n\n## Samples\n\n");
@@ -826,6 +870,22 @@ mod tests {
             "{}",
             report.problems[0]
         );
+    }
+
+    #[test]
+    fn compares_nested_text_with_comrak_until_it_nests_too_deep() {
+        for level in 1..=140 {
+            let marks = "*".repeat(level);
+            for text in [
+                format!("{marks}x{marks}"),
+                format!("{marks}`x`{marks}"),
+                format!("{}**x**", "- ".repeat(level)),
+            ] {
+                let found = matches_comrak(one_shot(text.as_bytes()).document(), &text);
+                assert_eq!(found, Ok(()), "{text}");
+            }
+        }
+        assert!(matches_comrak(one_shot(b"**x**").document(), "*x*").is_err());
     }
 
     #[test]

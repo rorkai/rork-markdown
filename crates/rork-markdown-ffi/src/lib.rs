@@ -7,7 +7,7 @@
 //! A host lays out each paragraph into a display list, with the fonts that it adds to a font
 //! state, and draws the display list's line groups, whose bytes `docs/DisplayList.md` specifies.
 //! It reads the accessibility tree and the spoken form of each formula that a screen reader asks
-//! for.
+//! for. It measures the cells of a table and takes the widths of the table's columns.
 //!
 //! Every symbol starts with the prefix rmd. A function that acts on an object is named
 //! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a font state, a
@@ -62,6 +62,7 @@ mod accessibility;
 #[cfg(feature = "panic-injection")]
 mod injection;
 mod layout;
+mod table;
 
 pub use accessibility::{
     RMD_MATH_EXPRESSION_FENCED, RMD_MATH_EXPRESSION_FRACTION, RMD_MATH_EXPRESSION_IDENTIFIER,
@@ -97,6 +98,10 @@ pub use layout::{
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_fallback_provider, rmd_grapheme_cluster_ends,
+};
+
+pub use table::{
+    RmdCellWidths, RmdTableMetrics, RmdTextRange, rmd_table_column_widths, rmd_word_ranges,
 };
 
 #[cfg(feature = "panic-injection")]
@@ -142,7 +147,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 16_u32;
+pub const RMD_ABI_VERSION: u32 = 17_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -258,6 +263,8 @@ enum Function {
     FormulaAccessibilityText,
     FormulaAccessibilityFree,
     TextCounts,
+    WordRanges,
+    TableColumnWidths,
 }
 
 /// Returns the version of this C ABI.
@@ -911,6 +918,8 @@ impl Function {
             Self::FormulaAccessibilityText => "rmd_formula_accessibility_text",
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
             Self::TextCounts => "rmd_text_counts",
+            Self::WordRanges => "rmd_word_ranges",
+            Self::TableColumnWidths => "rmd_table_column_widths",
         }
     }
 }

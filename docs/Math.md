@@ -12,7 +12,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Turning math on](#turning-math-on-and-off) | Each platform takes a set of delimiters, whose empty value turns math off. Math stays off until typesetting, copy and accessibility ship together, and then every delimiter is on, because Claude, Gemini and Llama write 88% to 98% of their formulas with a single `$`. |
 | [Streaming](#streaming) | A formula typesets as it streams. Text after a single `$` that may be a price is marked in the patch, and the platform leaves it out of layout until 64 code units have arrived after it, the wait is decided, or 400 ms have passed. |
 | [TeX subset](#the-tex-subset) | The commands that KaTeX supports, delivered in tiers by how often replies use them, with TeX's own atom classes. |
-| [Errors](#errors) | A command or token that cannot be typeset shows as its source in an error color, and the rest of the formula typesets. |
+| [Errors](#errors) | A command or token that cannot be typeset shows as its source in the color of the formula, and the rest of the formula typesets. |
 | [Parser and patches](#parser-and-patch-format) | Display math is a block in any container. A formula's identity is the source offset of its opening delimiter. Each state of a formula has one rendered text, with isolate characters around an inline formula. |
 | [Math lists](#math-lists) | A new crate, `rork-markdown-math`, parses TeX into TeX's math lists and writes MathML and the accessibility tree. It has no dependencies and builds for WebAssembly. |
 | [Layout](#layout) | A `math` module of the layout crate typesets math lists with the OpenType MATH table. TeX's rules decide every difference between TeX and MathML Core. |
@@ -21,12 +21,6 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Drawing](#drawing) | iOS and Android draw a formula from the display list like any other text. The web writes MathML Core with TeX's spacing. |
 | [Accessibility](#accessibility) | VoiceOver and TalkBack read each formula's spoken form, and the web exposes MathML. |
 | [Selection and copy](#selection-and-copy) | A formula selects as one unit and copies as its TeX source with its delimiters. |
-
-### Open decisions
-
-| Decision | What settles it | Blocks |
-| --- | --- | --- |
-| Whether a `\tag` on a row of an alignment typesets, as [Formulas in a paragraph](#formulas-in-a-paragraph) designs it | Replies that hold one, until which such a formula shows its source | No step |
 
 ## What readers see today
 
@@ -182,7 +176,8 @@ public struct MarkdownMathDelimiters: OptionSet, Hashable, Sendable {
 Markdown(reply)
     .markdownMathDelimiters([.doubleDollar, .parentheses, .brackets, .fence])
     .markdownMathFont(named: "STIXTwoMath-Regular")
-    .markdownTextAttributes(AttributeContainer().foregroundColor(.red), for: .mathError)
+    .markdownTextAttributes(AttributeContainer().foregroundColor(.indigo), for: .math)
+    .markdownMathBlockStyle(CardMathBlockStyle())
 ```
 
 ```kotlin
@@ -195,9 +190,9 @@ markdownView.mathDelimiters = MathDelimiter.entries.toSet() - MathDelimiter.Doll
 const renderer = new MarkdownRenderer({ mathDelimiters: ["double-dollar", "parentheses", "brackets", "fence"] });
 ```
 
-`MathDelimiters` in Rust is a small set type with the constants above, `union`, `difference`, `contains` and `|`. `Parser::new` keeps CommonMark's behavior, so the conformance checks run unchanged, and `MathDelimiters::default()` is the empty set. The C function takes the flags in the argument that `rmd_parser_create` already has, returns `RMD_UNSUPPORTED` for a bit it does not know, and keeps math off for `0`. Swift adds `MarkdownInlineElement.math` and `MarkdownInlineElement.mathError`, so the color of formulas and of errors goes through `markdownTextAttributes(_:for:)` like the other kinds of text, and `markdownMathFont(named:)` names a font with a MATH table. Kotlin and the web name the same font and colors in their themes. The names follow each platform's guidelines in [Engineering.md](Engineering.md#public-api).
+`MathDelimiters` in Rust is a small set type with the constants above, `union`, `difference`, `contains` and `|`. `Parser::new` keeps CommonMark's behavior, so the conformance checks run unchanged, and `MathDelimiters::default()` is the empty set. The C function takes the flags in the argument that `rmd_parser_create` already has, returns `RMD_UNSUPPORTED` for a bit it does not know, and keeps math off for `0`. Swift adds `MarkdownInlineElement.math`, so the color of inline formulas goes through `markdownTextAttributes(_:for:)` like that of the other kinds of text. A `MarkdownMathBlockStyle` sets the color, the padding, the background and the border of display formulas and the space below them, as a `MarkdownCodeBlockStyle` does for code blocks. A color that an app sets for formulas applies in quotes and links too, and without one a formula has the color of the text around it. `markdownMathFont(named:)` names a font with a MATH table. Kotlin and the web name the same font and colors in their themes. The names follow each platform's guidelines in [Engineering.md](Engineering.md#public-api).
 
-Math stays off in the platform views until the step that typesets it, which turns on typesetting, copy and VoiceOver together. Until then an app sees no change, and its readers keep seeing formulas read as ordinary Markdown. A release in between would otherwise drop the delimiters of `$x$` and hide text after prices, with nothing to typeset it. Math follows the renderer, so it stays off whenever TextKit draws a reply. Until the engine makes Metal the only renderer, the Swift options and the two new elements are SPI, marked `@_spi(Math)`, which the library's own tests import and its public API leaves out. Rust and the C ABI take the set from Step 1, because they hand math records to a caller that typesets them itself. Kotlin and the web gain their options in the steps that typeset math there. Wherever math typesets, the default is every delimiter, `.all` in Swift, every entry in Kotlin and every name on the web.
+Math stays off in the platform views until the step that typesets it, which turns on typesetting, copy and VoiceOver together. Until then an app sees no change, and its readers keep seeing formulas read as ordinary Markdown. A release in between would otherwise drop the delimiters of `$x$` and hide text after prices, with nothing to typeset it. Math follows the renderer, so it stays off whenever TextKit draws a reply. Until the engine makes Metal the only renderer, the Swift options, the new element and the style are SPI, marked `@_spi(Math)`, which the library's own tests import and its public API leaves out. Rust and the C ABI take the set from Step 1, because they hand math records to a caller that typesets them itself. Kotlin and the web gain their options in the steps that typeset math there. Wherever math typesets, the default is every delimiter, `.all` in Swift, every entry in Kotlin and every name on the web.
 
 | Replies, at 300 characters per second | Single `$` off | On, showing waiting text | On, as this design does |
 | --- | --- | --- | --- |
@@ -252,7 +247,7 @@ When the reply finishes, or a blank line, the formula's paragraph or its contain
 
 Three behaviors while a reply streams are known and stay as they are, because each fix would cost more than the behavior costs a reader. The counts come from the 31,482 replies of the [measurement of 2026-12-20](#how-the-replies-were-measured), each pushed into the parser in updates of 24 characters with every delimiter on.
 
-A wait that runs out at the 64-unit bound shows its text, but its `$` stays undecided, so the emphasis, links and other Markdown around it take effect only once something decides it, such as the line ending or a `$` that cannot close it. After `*Price $5* ` and 61 more letters, the wait is over and the paragraph shows `*Price $5*` as literal text until the line ending turns it into emphasis. Deciding the `$` when the wait runs out needs an inline scanner that can start again in the middle of a line. 43 replies show the difference. In 37 of them the `$` opens a formula later on the line, so the literal text is that formula's source, which reads better than the Markdown would.
+A wait that runs out at the 64-unit bound shows its text, but its `$` stays undecided, so the emphasis, links and other Markdown around it take effect only once something decides it, such as the line ending or a `$` that cannot close it. After `*Price $5* ` and 61 more letters, the wait is over and the emphasis runs on past its closing `*`, which shows as text, until the line ending settles it. Deciding the `$` when the wait runs out needs an inline scanner that can start again in the middle of a line. 43 replies show the difference. In 37 of them the `$` opens a formula later on the line, so the literal text is that formula's source, which reads better than the Markdown would.
 
 A paragraph can stay hidden after its first line, as one that starts with `|` does until its next line shows whether a delimiter row makes it a table's header row. If that next line opens a display formula with `$$` or `\[` and would continue the paragraph if it were text, the paragraph stays hidden while the formula streams. Any other display opener, such as a math fence, closes the paragraph first, so the paragraph shows. After `| a |` and a line `$$x`, only the formula shows, as the first block. Once `$$` closes it, the paragraph shows as the first block, and the formula moves to a second block with a new id. Showing it sooner needs a copy of the paragraph's state that survives a fallback, without making a paragraph whose lines alternate with display openers quadratic to read. No reply shows this.
 
@@ -277,6 +272,8 @@ The commands that KaTeX supports are the reference, from its [function list](htt
 - `\boxed`, `\pmod`, `\bmod` and `\mod`.
 
 amsmath's `equation` is a display of its own rather than an alignment. When an `equation` with one line is the whole of a display formula, that line is the formula's list, as if the environment were not there, and the line's `\tag` becomes the formula's tag. Anywhere else, and when `\\` splits it, the environment is set as `gathered`, as the lines of a display are.
+
+The rows of `align` and `gather` and an `equation` get no automatic number, where LaTeX counts them through the document. The number of a row would depend on every formula before it in the reply, and most replies never refer to one. MathJax also leaves the numbers out by default, while KaTeX shows them (2026-12-22). Only a `\tag` shows a number.
 
 A length in brackets after `\\` follows LaTeX. amsmath builds `cases` and its matrices other than `smallmatrix` on LaTeX's `array`, so in them and in an `array` a positive length deepens the row's strut by the length. The strut is an invisible box at the start of each row that sets the row's least height and depth, so the row is as deep as the deepened strut or its deepest cell, whichever is deeper. A cell that already reaches below the strut and the length together leaves the row as it was. Any other length is space below the row. amsmath's other environments, mathtools' cases and the lines of a display always put the whole length below the row. `\cr` takes no length, as TeX's `\cr` reads no argument.
 
@@ -331,11 +328,11 @@ Each count is checked before the memory it measures is allocated. Rows are store
 
 ## Errors
 
-A formula with an error still typesets. A command outside the supported subset shows as its name, such as `\foo`, in the error color, as KaTeX shows an undefined command and as MathJax does by default (2026-12-15). A token that cannot stand where it is, such as `&` outside an alignment, a `}` without its `{` or a `\right` without its `\left`, shows as its source in the error color, and layout goes on as if it were absent. A group or environment that a closed formula never closes is closed at its end without a mark, as while it streams, because a reader can do nothing with a red marker for a missing brace.
+A formula with an error still typesets. A command outside the supported subset shows as its name, such as `\foo`, as KaTeX shows an undefined command and as MathJax does by default (2026-12-15). A token that cannot stand where it is, such as `&` outside an alignment, a `}` without its `{` or a `\right` without its `\left`, shows as its source, and layout goes on as if it were absent. A group or environment that a closed formula never closes is closed at its end, as while it streams.
 
-KaTeX turns a whole formula into red source for any error other than an undefined command (KaTeX 0.19.1, 2026-12-15). One typo then hides the formula, so this design marks only the token that failed.
+KaTeX turns a whole formula into red source for any error other than an undefined command (KaTeX 0.19.1, 2026-12-15). One typo then hides the formula, so this design shows only the token that failed as source.
 
-The error color is the color of `mathError` text, which is the platform's red by default and follows dark mode and Increase Contrast. VoiceOver reads an error by its source.
+An error has the color of its formula, because the model made the mistake and a reader can do nothing with a red marker. The C API takes a text style of its own for errors, so another renderer can color them. VoiceOver reads an error by its source.
 
 ## Parser and patch format
 
@@ -406,6 +403,7 @@ TeX and MathML Core differ, and TeX decides each difference for native layout. W
 | Wide accents | The widest variant of the accent no wider than its base, as XeTeX takes it | The narrowest variant that covers the base, which widens the base's box |
 | Scripts of an accented character | Attached to the character, so the accent does not raise a superscript | Attached to the accented base |
 | Limits | The font's limit gaps under and over every op atom, such as `lim` and the base of `\overset` | The limit gaps under and over a large operator, and the underbar and overbar gaps elsewhere |
+| Extensible arrows that the font cannot grow | STIX Two Math cannot grow `=` and U+21CC. A longer `\xlongequal` is a row of equals signs that overlap, as amsmath's `\arrowfill@` sets one, and the arrow of `\xrightleftharpoons` is its two harpoons, each grown by itself, as mathtools sets them | The glyph at its own size |
 | Labels of extensible arrows | Limits of the arrow, placed with the font's limit gaps, as amsmath sets them | Placed with the font's gaps for a stack around a stretched operator |
 | Delimiters | Rule 19 lets the delimiters of `\left` and `\right` fall short of the subformula by the smaller of 9.9% and half an em, and every delimiter is centered on the math axis | Cover the subformula, centered on the math axis, but WebKit sets a delimiter that is taller than the rest of its row, such as `\Bigg(`, up to 1.2 em above the axis |
 | Delimiters of a fraction | `\binom` and its relatives take the `delim1` of Computer Modern in display style and its `delim2` otherwise, 2.39 and 1.01 em, because the MATH table has no counterpart of them | Cover the fraction |
@@ -446,7 +444,7 @@ A display formula is a block of its own, centered once it closes, with the block
 
 A display formula's `\tag` sets in the paragraph's regular font at its size, in parentheses unless it comes from `\tag*`, as amsmath sets it in `\normalfont`. It sits at the right edge of the text width on the formula's baseline. A closed formula with a tag beside it stays centered, unless the room beside it is less than four times the tag's width, and then it moves left by half the tag. When the text width cannot hold the formula, the tag and a quad, the tag moves below the formula, one `\baselineskip` of 1.2 em under its baseline, or under the formula's depth, the tag's height and a `\lineskip` of 0.1 em when those pass the `\baselineskip`. amsmath 2.18f makes an equation's tag a TeX `\eqno`, which TeX places this way (read 2026-12-19). The tag belongs to the formula's piece, so it scrolls with a formula wider than the text width.
 
-A `\tag` on a row of an alignment still shows the formula as its source, which [Open decisions](#open-decisions) lists. Typesetting it waits for replies that hold one. Then a row's tag typesets only when the alignment is the whole formula, which is where LaTeX allows `\tag`. Each row's tag sits at the right edge on its row's baseline, and a tag without room moves below its row and pushes the later rows down, as amsmath does. A row's tag anywhere else keeps showing the source.
+A `\tag` on a row of `align`, `gather` or another alignment of lines typesets when the alignment is the whole formula, which is where LaTeX allows it. Each tag sits at the right edge on its row's baseline. A tag without room moves below its row, by the same rule as a formula's, and pushes the later rows down. Each row of a `gather` is centered by itself and moves left for its own tag, as a formula does. The rows of an `align` move together, so its columns stay aligned. When a row would end within its tag's width of the tag, they move left until that row is in the middle between the left edge and its tag. amsmath 2.18f places them this way, but it also spreads several pairs of columns over the width of the text, which this library sets a `\minalignsep` apart (read 2026-12-22). A formula with a row's tag anywhere else, or in an alignment with an `\hline`, shows its source.
 
 Line breaking inside a display formula, as Microsoft Office and MathJax 4 can do (2026-12-15), was rejected for now. Its breaks move the alignment of `aligned` and `cases`, and no TeX-family engine does it by default.
 
@@ -507,7 +505,9 @@ Math needs a new kind of input to the engine and new items in the display list. 
 
 ## Drawing
 
-iOS draws a formula with no path of its own. Its glyphs come from the shared atlas, which Core Text rasterizes from the system's STIX Two Math, and its rules and strokes are drawn like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Android draws the same display list once its renderer exists, with the bundled font.
+iOS draws a formula with no path of its own. Its glyphs come from the shared atlas, which Core Text rasterizes from the system's STIX Two Math, and its rules are drawn like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list once its renderer exists, with the bundled font.
+
+Some formulas show their source on iOS until their part of the reply can typeset them. They are the formulas in a table cell, a display formula that starts a list item, and every formula of a block that TextKit 2 lays out, such as a paragraph with an image. Of the 167 tables in the [measured replies](#how-the-replies-were-measured), 8 hold formulas, and 7 of those are among the 13 tables of the Claude replies, so table cells come next. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code. A display formula wider than the text runs past its edge until it scrolls sideways.
 
 The web keeps its text in the DOM, so it draws no display list. The math crate, compiled to WebAssembly with the core, writes MathML Core for each formula, with `display="block"` for display math and the TeX source in an `annotation` with the encoding `application/x-tex`, as KaTeX writes it (KaTeX 0.19.1, 2026-12-15). Chrome, Edge, Firefox and Safari render MathML Core (2026-12-15).
 
@@ -521,7 +521,7 @@ The MathML follows TeX where the two differ. Each `mo` carries its `form` and th
 - `subarray` and `\substack` set their one column in an `mstyle` of script level 1 with no space beside it. Each row right below another row starts with an `mspace` 0.4935 em tall, which with a row gap of 0.105 em keeps the baselines at least 0.5985 em apart, the distance that amsmath takes from STIX Two Math.
 - `\overline` and `\underline` are borders over and under their base, with the overbar and underbar gap and thickness of the font.
 - A fraction has TeX's null delimiter space of 0.12 em as padding on each side that has no delimiter.
-- The labels of an extensible arrow such as `\xrightarrow` have padding of 5.5 mu at the arrow's tail and 8.5 mu at its head, which makes the arrow as wide as amsmath makes it and puts each label where amsmath's kern puts it.
+- The labels of an extensible arrow such as `\xrightarrow` have padding of 5.5 mu at the arrow's tail and 8.5 mu at its head, which makes the arrow as wide as amsmath makes it and puts each label where amsmath's kern puts it. Each label of `\xrightleftharpoons` has the padding of the harpoon next to it, as in mathtools 1.32, and those of `\xlongequal`, which has no head, have the 9 mu on each side that extarrows 1.2.0 gives them (read 2026-12-22).
 
 A display with a tag is an `mtable` as wide as the display, with an empty cell of half its width before each row and the tag in a cell of half its width after it, as Temml writes it ([`buildMathML.js`](https://github.com/ronkok/Temml/blob/abf3a71247c3b7a7469f533da7025c5dfa6b7056/src/buildMathML.js), read 2026-12-17). WebKit lays out no CSS grid or flex on MathML, and Chrome stretches the table only when the `math` element is a CSS block (Chrome 159 and WebKit 22625, 2026-12-17). Inside a flex or grid item WebKit keeps the table narrow, so there the tag sits right after the formula. Temml draws `\overline` as a border in Chrome and WebKit too, because WebKit leaves a gap between a stretched `mo` and its base. A prime stays on the baseline after its base, because Unicode's prime characters already sit high, and a wide accent such as `\widehat` is the combining mark that math fonts give wider variants.
 
@@ -688,7 +688,7 @@ Math arrives in six steps. Each is one or more pull requests, each can be verifi
 
 1. Parser and patch format, after #82 merges. The core recognizes math as this design describes, with the delimiter set in Rust and the C ABI and as SPI in Swift, while the platform views keep math off.
 2. Math lists. The new crate turns TeX into math lists, MathML, the accessibility tree and the spoken form, within its limits.
-3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 6 and 9 to 11. Its last pull requests lay out display formulas, then bring formulas through the C ABI with the shared font state and the box cache, and then place the tag of a display formula. A `\tag` on a row of an alignment shows the formula as its source until [Open decisions](#open-decisions) settles it.
+3. Layout. The layout crate typesets math lists, once the engine's layout step brings the font provider, the shaper, the display list and requests 1 to 6 and 9 to 11. Its last pull requests lay out display formulas, then bring formulas through the C ABI with the shared font state and the box cache, and then place the tags of a display formula.
 4. iOS with Metal, together with the engine's interaction step, its step 5, because formulas need the selection, hit testing and accessibility that step brings. Formulas typeset, select, copy and read aloud in the Metal renderer, and math is on by default wherever that renderer draws. The core's appends with math on kept the parser budgets on an iPhone 17 Pro, as [Budgets](#budgets) records. While the engine keeps the Metal renderer behind its runtime switch, the parser's options follow the renderer that draws, so math stays off under TextKit. The Swift options become public when the engine's step 6 makes Metal the only renderer.
 5. The web, once the web build exists.
 6. Android, once its renderer exists.

@@ -34,6 +34,7 @@ enum PanicChecks {
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts()]
+            + [wordRanges(), tableColumnWidths()]
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
@@ -842,6 +843,44 @@ enum PanicChecks {
             rmd_text_counts(text, text.count, &counts) == RMD_OK
                 && counts.half_ems == text.count && counts.lines == 1,
             "counted \(counts.half_ems) half ems once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func wordRanges() -> PanicCheck {
+        var check = Expectations(export: "rmd_word_ranges")
+        var ranges = [RmdTextRange](repeating: RmdTextRange(), count: 32)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_word_ranges(text, text.count, &ranges, ranges.count, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_word_ranges(text, text.count, &ranges, ranges.count, &count) == RMD_OK
+                && count > 0 && ranges[0].end > ranges[0].start,
+            "gave \(count) words once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func tableColumnWidths() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_column_widths")
+        let cells = [
+            RmdCellWidths(column: 0, text: 30, word: 30),
+            RmdCellWidths(column: 1, text: 50, word: 20),
+        ]
+        let metrics = RmdTableMetrics(width: 370, point_size: 17, cell_padding: 24)
+        var widths: [Float] = [99, 99]
+        let status = panicking(in: check.export) {
+            rmd_table_column_widths(cells, cells.count, widths.count, metrics, &widths)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(widths == [0, 0], "left the widths \(widths) in its output")
+        check.expect(
+            rmd_table_column_widths(cells, cells.count, widths.count, metrics, &widths) == RMD_OK
+                && widths == [32, 56],
+            "gave the widths \(widths) once the panic was over"
         )
         return check.result
     }

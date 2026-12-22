@@ -116,11 +116,14 @@ package final class MarkdownSurfaceView: UIView {
     /// as SwiftUI does.
     package var keepsVisibleContentInPlace = false
 
-    /// Whether the view draws the text of paragraphs, headings, lists and quotes with Metal.
+    /// Whether the view draws the text of paragraphs, headings, lists and quotes and the cards of
+    /// code blocks with Metal.
     ///
     /// The view draws a unit with Metal only if ``UnitLayout/isDrawableFromRuns`` is true for
-    /// its layout and it belongs to no code block. Until ``StripRenderer`` is ready, every unit
-    /// draws in tiles. A new view takes the value of ``drawsTextWithMetalByDefault``.
+    /// its layout. A card draws with Metal only if every unit of its code within the reach of a
+    /// shown strip does, and tiles draw it while its code scrolls sideways. Until
+    /// ``StripRenderer`` is ready, every unit draws in tiles. A new view takes the value of
+    /// ``drawsTextWithMetalByDefault``.
     package var drawsTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault {
         didSet {
             guard drawsTextWithMetal != oldValue else {
@@ -131,8 +134,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// The value of ``drawsTextWithMetal`` for views created later, and of
-    /// ``ReplyLayout/laysOutTextWithCore`` for replies created later.
+    /// The value of ``drawsTextWithMetal`` for views created later.
     package static var drawsTextWithMetalByDefault = false
 
     /// The layers that show the strips near the visible area, by the strips' indices.
@@ -166,8 +168,9 @@ package final class MarkdownSurfaceView: UIView {
     /// That holds while strips draw the text, and also while tiles draw it until the strips of
     /// the view's width and appearance are ready, as after a new scale. A change in that time
     /// then waits for its own strips, and the tiles do not draw it first. It holds only if the
-    /// last layout pass found text near the visible area that strips draw, so a view that shows
-    /// only code cards or other blocks that strips never draw shows each change at once.
+    /// last layout pass found text or a code card near the visible area that strips draw, so a
+    /// view that shows only blocks that strips do not draw, such as code cards that keep their
+    /// tiles, shows each change at once.
     private var showsChangesWithStrips: Bool {
         stripGeometry != nil && !wantedStripSignatures.isEmpty
     }
@@ -430,6 +433,27 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A block keeps its offset while its card leaves the visible area and comes back.
     private(set) var codeOffsets: [UInt64: CGFloat] = [:]
+
+    /// The cards that tiles draw while strips draw the rest, because strips cannot draw the card
+    /// or a unit of its code within the reach of a strip that the view shows.
+    private var codeCardsKeepingTiles: Set<UInt64> = []
+
+    /// The sideways scrolls of the cards that strips draw at rest, by the ids of the blocks.
+    private var codeScrolls: [UInt64: CodeScroll] = [:]
+
+    /// A sideways scroll of a card's code, from the touch until strips show the code where the
+    /// scroll stopped.
+    ///
+    /// Tiles of the visible part of the card draw while the reader touches it. They cover the
+    /// strips in the transaction in which the code first moves, and go once the scroll has ended
+    /// and the visible strips draw the code at its last offset.
+    private struct CodeScroll {
+        /// The offset at which strips draw the code, which stays the same until the scroll ends.
+        var stripOffset: CGFloat
+
+        /// Whether the code moved, so that the card's tiles show and cover the strips.
+        var hasMoved = false
+    }
 
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     private var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
@@ -991,9 +1015,18 @@ package final class MarkdownSurfaceView: UIView {
             pendingStripLayers[index] = nil
         }
         var isReady = true
+        let cards = cardDrawing
         for index in indices {
-            guard let plan = Self.stripPlan(of: reply, index: index, width: width, scale: scale),
-                !plan.units.isEmpty
+            guard
+                let plan = Self.stripPlan(
+                    of: reply,
+                    index: index,
+                    width: width,
+                    scale: scale,
+                    traits: traitCollection,
+                    cards: cards
+                ),
+                !plan.isEmpty
             else {
                 continue
             }
@@ -1313,6 +1346,8 @@ package final class MarkdownSurfaceView: UIView {
         var count = stripLayers.count { index, strip in
             !strip.isHidden && strip.frame.intersects(visible) && !indices.contains(index)
         }
+        let cards = cardDrawing
+        let coveredCards = cardsCoveredByTiles
         for index in indices {
             let strip = stripLayers[index].flatMap { $0.isHidden ? nil : $0 }
             guard
@@ -1320,9 +1355,11 @@ package final class MarkdownSurfaceView: UIView {
                     of: reply,
                     index: index,
                     width: bounds.width,
-                    scale: scale
+                    scale: scale,
+                    traits: traitCollection,
+                    cards: cards
                 ),
-                !plan.units.isEmpty
+                !plan.isEmpty
             else {
                 if strip != nil {
                     count += 1
@@ -1331,14 +1368,122 @@ package final class MarkdownSurfaceView: UIView {
             }
             var key = geometry
             key.index = index
-            guard let strip, strip.key == key, strip.signature == plan.signature,
-                strip.top == plan.top
+            guard let strip, strip.key == key, strip.top == plan.top,
+                strip.signature == plan.signature
+                    || strip.signature?.matches(
+                        plan.signature,
+                        apartFromCodeOffsetsOf: coveredCards
+                    ) == true
             else {
                 count += 1
                 continue
             }
         }
         return count
+    }
+
+    /// How a view showed the code of a card in the last commit of Core Animation.
+    package struct CodeCardState: Equatable, Sendable {
+        /// Whether the code showed at another offset than its scroll view's.
+        package var isBehind: Bool
+
+        /// Whether some of the code within the visible area did not show.
+        package var isUncovered: Bool
+
+        /// Whether some of the code showed twice, in strips and in tiles.
+        package var isDoubled: Bool
+
+        /// Whether tiles drew the code, rather than strips.
+        package var isDrawnByTiles: Bool
+    }
+
+    /// The cards of the code blocks near the visible area.
+    package var codeCards: [CodeBlockView] {
+        Array(codeViews.values)
+    }
+
+    /// Returns how the view showed a card's code in the last commit of Core Animation, or `nil`
+    /// for a card that it does not show.
+    ///
+    /// Strips show the code behind when they draw it at another offset than the card's scroll
+    /// view, and leave it uncovered where no visible strip draws the card. Tiles move with
+    /// the scroll view, so they are never behind. They leave the code uncovered where no drawn
+    /// tile lies, and show it twice over strips that also draw the card if its background is
+    /// translucent. While the view still shows an earlier layout, the method does not look for
+    /// uncovered code in tiles.
+    package func codeCardState(of card: CodeBlockView) -> CodeCardState? {
+        guard let id = codeViews.first(where: { $0.value === card })?.key else {
+            return nil
+        }
+        let seen = card.frame.intersection(visibleRect())
+        let pixel = 1 / max(1, traitCollection.displayScale)
+        let shown = shownCodeOffsets(of: id, in: seen.insetBy(dx: 0, dy: pixel))
+        let shownHeight = stripLayers.values.lazy.filter { !$0.isHidden }
+            .map { $0.frame.intersection(seen).height }.reduce(0, +)
+        guard drawsWithStrips, !card.drawsCard else {
+            let isOpaque = card.layer.backgroundColor.map { $0.alpha >= 1 } ?? false
+            return CodeCardState(
+                isBehind: false,
+                isUncovered: presentation?.revision == reply?.revision
+                    && !tilesCoverCode(of: id, on: card, in: seen),
+                isDoubled: drawsWithStrips && !isOpaque && shown.contains { $0 != nil },
+                isDrawnByTiles: true
+            )
+        }
+        let offset = card.scrollView.contentOffset.x
+        return CodeCardState(
+            isBehind: shown.contains { $0 != nil && $0 != offset },
+            isUncovered: shown.contains(nil) || shownHeight < seen.height - pixel,
+            isDoubled: !card.contentView.isHidden
+                && tiles.values.contains { $0.superlayer === card.contentView.layer },
+            isDrawnByTiles: false
+        )
+    }
+
+    /// Returns whether drawn tiles cover the code that a card shows in a part of the view.
+    private func tilesCoverCode(
+        of id: UInt64,
+        on card: CodeBlockView,
+        in rect: CGRect
+    ) -> Bool {
+        guard let reply, !rect.isNull, !rect.isEmpty else {
+            return true
+        }
+        let scroll = card.scrollView
+        let top = card.frame.minY + scroll.frame.minY
+        let seen = CGRect(
+            x: scroll.bounds.minX,
+            y: rect.minY - top,
+            width: scroll.bounds.width,
+            height: rect.height
+        )
+        let drawn = tiles.values.filter {
+            $0.superlayer === card.contentView.layer && $0.contents != nil && !$0.waitsToDraw
+        }
+        let scale = max(1, traitCollection.displayScale)
+        return reply.units(drawingIn: rect).filter { $0.codeBlock == id }.allSatisfy { unit in
+            let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
+            return unit.lineRuns.allSatisfy { run in
+                let bounds = unit.layout.drawingBounds
+                let runTop = Self.round(unitTop + unit.layout.top(ofLines: run), scale: scale)
+                let runBottom = Self.round(unitTop + unit.layout.bottom(ofLines: run), scale: scale)
+                let lines = CGRect(
+                    x: bounds.minX,
+                    y: runTop - top,
+                    width: bounds.width,
+                    height: runBottom - runTop
+                )
+                .intersection(seen)
+                guard !lines.isNull, !lines.isEmpty else {
+                    return true
+                }
+                let covered = drawn.reduce(0) { area, tile in
+                    let part = tile.frame.intersection(lines)
+                    return part.isNull ? area : area + part.width * part.height
+                }
+                return covered >= lines.width * lines.height - 1
+            }
+        }
     }
 
     /// Reports what a change of the layout moved once the view shows the change.
@@ -1506,14 +1651,22 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         updateCodeBlocks(in: area, of: reply, scale: scale)
+        updateCodeScrolls()
         let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
+        removeEndedCodeScrolls(visible: visible, stripsDraw: stripsDraw)
+        let viewScrolls = isScrollingView
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         var showsTile = false
         for unit in reply.units(drawingIn: area) {
-            if stripsDraw, isDrawnByStrips(unit) {
+            let scrolled = unit.codeBlock.flatMap { codeScrolls[$0] }
+            let isInStrips = (stripsDraw || scrolled != nil) && isDrawnByStrips(unit)
+            let codeScroll = isInStrips ? scrolled : nil
+            if stripsDraw, isInStrips, codeScroll == nil {
                 continue
             }
+            let waitsForMove = stripsDraw && codeScroll?.hasMoved == false
+            let area = codeScroll == nil || viewScrolls ? area : visible
             let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
             let host = tileHost(for: unit)
             let drawing = Self.integral(unit.layout.drawingBounds, scale: scale)
@@ -1550,7 +1703,7 @@ package final class MarkdownSurfaceView: UIView {
                                 insert(tile, into: host.layer)
                             }
                             tile.setFrame(frame, origin: origin)
-                            if distance == 0, tile.waitsToDraw {
+                            if distance == 0, !waitsForMove, tile.waitsToDraw {
                                 tile.drawInNextCommit()
                             }
                             continue
@@ -1564,7 +1717,7 @@ package final class MarkdownSurfaceView: UIView {
                             scale: scale
                         )
                         tile.frame = frame
-                        if distance == 0 {
+                        if distance == 0, !waitsForMove {
                             tile.drawInNextCommit()
                         } else {
                             tilesOffScreen.append((tile, distance))
@@ -1584,6 +1737,7 @@ package final class MarkdownSurfaceView: UIView {
             recycle(tile)
         }
         updateBackgrounds(in: area, of: reply, scale: scale)
+        updateCodeCards(stripsDraw: stripsDraw)
         var drawn = area
         if stripsDraw {
             drawn = CGRect(
@@ -1614,6 +1768,9 @@ package final class MarkdownSurfaceView: UIView {
                 ? visible.maxY : area.maxY
             drawn = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
                 .intersection(area)
+        }
+        if !viewScrolls, !cardsCoveredByTiles.isEmpty {
+            drawn = drawn.intersection(visible)
         }
         drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
         var shownStrips: [Int: ShownStrip] = [:]
@@ -1714,16 +1871,32 @@ package final class MarkdownSurfaceView: UIView {
             )
         }
         let visibleIndices = Self.stripIndices(from: visible.minY, to: visible.maxY, of: reply)
+        let reach = CGRect(
+            x: 0,
+            y: reply.stripOrigin + CGFloat(indices.lowerBound) * StripCache.stripHeight
+                - Self.stripReach,
+            width: bounds.width,
+            height: CGFloat(indices.count) * StripCache.stripHeight + 2 * Self.stripReach
+        )
+        codeCardsKeepingTiles = Self.codeCardsKeepingTiles(
+            in: reach,
+            of: reply,
+            scale: scale,
+            traits: traitCollection
+        )
         var plans: [(index: Int, plan: StripPlan)] = []
+        let cards = cardDrawing
         for index in Self.visibleFirst(indices, visible: visibleIndices) {
             guard
                 let plan = Self.stripPlan(
                     of: reply,
                     index: index,
                     width: bounds.width,
-                    scale: scale
+                    scale: scale,
+                    traits: traitCollection,
+                    cards: cards
                 ),
-                !plan.units.isEmpty
+                !plan.isEmpty
             else {
                 if wantedStripSignatures.removeValue(forKey: index) != nil {
                     stopWaiting(forStripAt: index)
@@ -1741,6 +1914,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         var hasVisibleStrip = false
         var notReady: Set<Int> = []
+        let coveredCards = cardsCoveredByTiles
         for (index, plan) in plans {
             wantedStripSignatures[index] = plan.signature
             let isVisible = visibleIndices.contains(index)
@@ -1749,6 +1923,23 @@ package final class MarkdownSurfaceView: UIView {
             key.index = index
             if let strip = stripLayers[index], strip.key == key, strip.signature == plan.signature {
                 strip.move(toTop: plan.top)
+                continue
+            }
+            if drawsWithStrips, isVisible, let strip = stripLayers[index], !strip.isHidden,
+                strip.key == key,
+                strip.signature?.matches(plan.signature, apartFromCodeOffsetsOf: coveredCards)
+                    == true
+            {
+                strip.move(toTop: plan.top)
+                if let image = StripCache.shared.image(
+                    for: key,
+                    of: reply,
+                    signature: plan.signature
+                ) {
+                    showStrip(image, key: key, plan: plan, at: index)
+                } else {
+                    requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
+                }
                 continue
             }
             if let pending = pendingStripLayers.removeValue(forKey: index) {
@@ -1896,7 +2087,7 @@ package final class MarkdownSurfaceView: UIView {
             var shown = plan
             shown.top = Self.stripTop(at: index, of: reply, scale: scale)
             showStrip(image, key: key, plan: shown, at: index)
-            if !drawsWithStrips {
+            if !drawsWithStrips || !codeScrolls.isEmpty {
                 setNeedsLayout()
             }
         }
@@ -1984,6 +2175,8 @@ package final class MarkdownSurfaceView: UIView {
         }
         stripLayers.removeAll()
         removePendingStrips()
+        codeCardsKeepingTiles.removeAll()
+        codeScrolls.removeAll()
         wantedStripSignatures.removeAll()
         stripGeometry = nil
         drawsWithStrips = false
@@ -2026,8 +2219,15 @@ package final class MarkdownSurfaceView: UIView {
         for index in stripIndices(from: range.lowerBound, to: range.upperBound, of: reply) {
             var key = geometry
             key.index = index
-            guard let plan = stripPlan(of: reply, index: index, width: width, scale: scale),
-                !plan.units.isEmpty,
+            guard
+                let plan = stripPlan(
+                    of: reply,
+                    index: index,
+                    width: width,
+                    scale: scale,
+                    traits: traits
+                ),
+                !plan.isEmpty,
                 !StripCache.shared.contains(key, of: reply, signature: plan.signature)
             else {
                 continue
@@ -2130,16 +2330,18 @@ package final class MarkdownSurfaceView: UIView {
     /// because a line's ink can reach past its box.
     private static let stripReach: CGFloat = 48
 
-    /// Returns whether no layout job replaces a unit that a strip draws.
+    /// Returns whether no layout job replaces a unit that a strip draws, on a card or not.
     ///
-    /// The method looks only at those units, so a code card or another block that the strip
-    /// does not draw can still wait for its layout, and so can the units of a block after the
-    /// ones that the strip draws.
+    /// The method looks only at those units, so a block that the strip does not draw can still
+    /// wait for its layout, and so can the units of a block after the ones that the strip draws.
     private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
         plan.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
+            && plan.cards.allSatisfy { card in
+                card.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
+            }
     }
 
-    /// Returns whether every unit that a strip draws was laid out at a width.
+    /// Returns whether every unit that a strip draws, on a card or not, was laid out at a width.
     ///
     /// The view asks for no strip of units of another width, because a layout job replaces
     /// them before the view could show the strip.
@@ -2149,6 +2351,9 @@ package final class MarkdownSurfaceView: UIView {
         of reply: ReplyLayout
     ) -> Bool {
         plan.units.allSatisfy { reply.isLaidOut($0.unit, atWidth: width) }
+            && plan.cards.allSatisfy { card in
+                card.units.allSatisfy { reply.isLaidOut($0.unit, atWidth: width) }
+            }
     }
 
     /// The lines that a strip draws and what they look like, as of the reply's current layout.
@@ -2159,20 +2364,75 @@ package final class MarkdownSurfaceView: UIView {
         /// What the strip draws, from the strip's top.
         var signature: StripSignature
 
-        /// Each unit that the strip draws, with the lines that it draws and the distance from the
-        /// strip's top to the unit's top.
+        /// Each unit outside code blocks that the strip draws, with the lines that it draws and
+        /// the distance from the strip's top to the unit's top.
         var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]
+
+        /// Each card of a code block that the strip draws over its units.
+        var cards: [PlannedCard]
+
+        /// Whether the strip draws nothing.
+        var isEmpty: Bool {
+            units.isEmpty && cards.isEmpty
+        }
+    }
+
+    /// A card of a code block that a strip draws, in the strip's coordinates.
+    private struct PlannedCard {
+        /// The block.
+        var block: PlacedCodeBlock
+
+        /// The card's frame, on whole pixels.
+        var frame: CGRect
+
+        /// The part of the card that the code draws in, below the row with its language.
+        var codeArea: CGRect
+
+        /// The offset at which the strip draws the code.
+        var codeOffset: CGFloat
+
+        /// Each unit of the code that the strip draws, with the lines that it draws and the
+        /// distance from the strip's top to the unit's top.
+        var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]
+    }
+
+    /// What strips draw of the cards of code blocks, beyond what the reply's layout gives.
+    private struct CardDrawing {
+        /// The offsets at which strips draw the code of each card, by the ids of the blocks, or
+        /// none for an unscrolled card.
+        var codeOffsets: [UInt64: CGFloat] = [:]
+
+        /// The cards that strips leave out whole, because tiles draw them.
+        var cardsKeepingTiles: Set<UInt64> = []
+    }
+
+    /// What the view's strips draw of its cards now.
+    ///
+    /// A card's code draws at its scroll view's offset, or at the ``CodeScroll/stripOffset`` of a
+    /// scroll.
+    private var cardDrawing: CardDrawing {
+        CardDrawing(
+            codeOffsets: codeOffsets.merging(codeScrolls.mapValues(\.stripOffset)) { $1 },
+            cardsKeepingTiles: codeCardsKeepingTiles
+        )
     }
 
     /// Returns the lines that a strip of a reply draws, or `nil` past the reply's end.
     ///
     /// The signature measures each unit from ``ReplyLayout/stripOrigin`` before it rounds to
     /// whole pixels. A unit that moves with the origin then keeps its signature.
+    ///
+    /// The strip draws each card of a code block that it reaches, with the card's code at the
+    /// offset that `cards` gives. It leaves out the cards that keep their tiles, a card that
+    /// ``isCardDrawnByStrips(_:scale:traits:)`` rejects, and a card with a unit of code in its
+    /// reach that strips do not draw, as ``isCodeDrawnByStrips(_:scale:)`` decides.
     private static func stripPlan(
         of reply: ReplyLayout,
         index: Int,
         width: CGFloat,
-        scale: CGFloat
+        scale: CGFloat,
+        traits: UITraitCollection,
+        cards drawing: CardDrawing = CardDrawing()
     ) -> StripPlan? {
         let size = StripCache.stripHeight
         let start = reply.stripOrigin + CGFloat(index) * size
@@ -2183,31 +2443,105 @@ package final class MarkdownSurfaceView: UIView {
         let reach = stripReach
         let area = CGRect(x: 0, y: start - reach, width: width, height: height + 2 * reach)
         var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)] = []
-        for unit in reply.units(drawingIn: area)
-        where isDrawnByStrips(unit, width: width, scale: scale) {
+        var codeUnits: [UInt64: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]] = [:]
+        var cardsLeftOut = drawing.cardsKeepingTiles
+        for unit in reply.units(drawingIn: area) {
+            if let id = unit.codeBlock {
+                guard !cardsLeftOut.contains(id) else {
+                    continue
+                }
+                guard isCodeDrawnByStrips(unit, scale: scale) else {
+                    cardsLeftOut.insert(id)
+                    continue
+                }
+            } else if !isDrawnByStrips(unit, width: width, scale: scale) {
+                continue
+            }
             let lines = unit.layout.lineIndices(
                 drawingIn: area.minY..<area.maxY,
                 placedAt: unit.top
             )
-            if !lines.isEmpty {
-                let offset = distance(to: unit.top, fromStripAt: index, of: reply, scale: scale)
+            guard !lines.isEmpty else {
+                continue
+            }
+            let offset = distance(to: unit.top, fromStripAt: index, of: reply, scale: scale)
+            if let id = unit.codeBlock {
+                codeUnits[id, default: []].append((unit, lines, offset))
+            } else {
                 units.append((unit, lines, offset))
+            }
+        }
+        var cards: [PlannedCard] = []
+        let own = CGRect(x: 0, y: start, width: width, height: height)
+        for block in reply.codeBlocks(in: own)
+        where !cardsLeftOut.contains(block.id)
+            && isCardDrawnByStrips(block, scale: scale, traits: traits)
+        {
+            let top = distance(to: block.frame.minY, fromStripAt: index, of: reply, scale: scale)
+            let bottom = distance(
+                to: block.frame.maxY,
+                fromStripAt: index,
+                of: reply,
+                scale: scale
+            )
+            let frame = CGRect(
+                x: block.frame.minX,
+                y: top,
+                width: block.frame.width,
+                height: bottom - top
+            )
+            let header = min(
+                frame.height,
+                round(block.style.codeHeader?.height ?? 0, scale: scale)
+            )
+            cards.append(
+                PlannedCard(
+                    block: block,
+                    frame: frame,
+                    codeArea: CGRect(
+                        x: frame.minX,
+                        y: frame.minY + header,
+                        width: frame.width,
+                        height: frame.height - header
+                    ),
+                    codeOffset: drawing.codeOffsets[block.id] ?? 0,
+                    units: codeUnits[block.id] ?? []
+                )
+            )
+        }
+        func stripUnits(
+            _ units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]
+        ) -> [StripUnit] {
+            units.map {
+                StripUnit(
+                    serial: $0.unit.serial,
+                    top: $0.offset,
+                    heights: $0.offset + $0.unit.layout.top(ofLines: $0.lines)..<$0.offset
+                        + $0.unit.layout.bottom(ofLines: $0.lines)
+                )
             }
         }
         return StripPlan(
             top: stripTop(at: index, of: reply, scale: scale),
             signature: StripSignature(
-                units: units.map {
-                    StripUnit(
-                        serial: $0.unit.serial,
-                        top: $0.offset,
-                        heights: $0.offset + $0.unit.layout.top(ofLines: $0.lines)..<$0.offset
-                            + $0.unit.layout.bottom(ofLines: $0.lines)
+                units: stripUnits(units),
+                height: height,
+                cards: cards.map { card in
+                    let background = card.block.style.codeBlockBackground
+                    return StripCard(
+                        id: card.block.id,
+                        frame: card.frame,
+                        cornerRadius: background?.cornerRadius ?? 0,
+                        borderWidth: background?.borderWidth ?? 0,
+                        background: background?.color ?? .clear,
+                        border: background?.borderColor ?? .clear,
+                        codeOffset: card.codeOffset,
+                        units: stripUnits(card.units)
                     )
-                },
-                height: height
+                }
             ),
-            units: units
+            units: units,
+            cards: cards
         )
     }
 
@@ -2229,13 +2563,115 @@ package final class MarkdownSurfaceView: UIView {
                 rectangles.append(rectangle)
             }
         }
+        let cards = plan.cards.map { card in
+            let background = card.block.style.codeBlockBackground
+            let code = codeContent(
+                of: card.units,
+                movedBy: card.frame.minX - card.codeOffset,
+                in: card.frame.minX..<card.frame.maxX,
+                scale: scale
+            )
+            return StripContent.CodeCard(
+                frame: card.frame,
+                codeArea: card.codeArea,
+                mask: codeCardMask(of: card.block, frame: card.frame, scale: scale),
+                background: background?.color ?? .clear,
+                border: background?.borderColor ?? .clear,
+                runs: code.runs,
+                rectangles: code.rectangles
+            )
+        }
         return StripContent(
             runs: runs,
             rectangles: rectangles,
+            cards: cards,
             width: width,
             height: plan.signature.height,
             scale: scale,
             traits: traits
+        )
+    }
+
+    /// Returns the glyph runs and rectangles of a code block's units moved sideways, without the
+    /// glyphs and rectangles that lie farther than ``StripRenderer/horizontalMargin`` from some
+    /// columns.
+    ///
+    /// - Parameters:
+    ///   - units: Each unit with the lines to draw and the distance from the drawn area's top to
+    ///     the unit's top.
+    ///   - dx: The distance from the drawn area's left edge to the left edge of the code.
+    ///   - columns: The columns that show the code, from the drawn area's left edge.
+    ///   - scale: The number of pixels in a point.
+    /// - Returns: The runs and rectangles of the code, moved into the drawn area.
+    private static func codeContent(
+        of units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)],
+        movedBy dx: CGFloat,
+        in columns: Range<CGFloat>,
+        scale: CGFloat
+    ) -> (runs: [GlyphRun], rectangles: [TextRectangle]) {
+        let margin = StripRenderer.horizontalMargin
+        let reach = columns.lowerBound - margin..<columns.upperBound + margin
+        let unmoved = reach.lowerBound - dx..<reach.upperBound - dx
+        var runs: [GlyphRun] = []
+        var rectangles: [TextRectangle] = []
+        for (unit, lines, offset) in units {
+            for run in unit.layout.glyphRuns(lines: lines) {
+                if let run = run.trimmingGlyphs(outside: unmoved)?.offsetBy(dx: dx, dy: offset) {
+                    runs.append(run)
+                }
+            }
+            for var rectangle in unit.layout.rectangles(lines: lines, scale: scale) {
+                rectangle.frame = rectangle.frame.offsetBy(dx: dx, dy: offset)
+                if rectangle.frame.maxX > reach.lowerBound, rectangle.frame.minX < reach.upperBound
+                {
+                    rectangles.append(rectangle)
+                }
+            }
+        }
+        return (runs, rectangles)
+    }
+
+    /// Returns whether strips draw the card of a code block.
+    ///
+    /// The card's mask must hold at most ``CodeCardMask/maximumPixels`` and fit a texture. If the
+    /// code is wider than the card, the card's background must be opaque in `traits`, because the
+    /// strips would show through it while tiles draw the card during a sideways scroll.
+    private static func isCardDrawnByStrips(
+        _ block: PlacedCodeBlock,
+        scale: CGFloat,
+        traits: UITraitCollection
+    ) -> Bool {
+        let background = block.style.codeBlockBackground
+        if block.contentWidth > block.frame.width,
+            (background?.color.resolvedColor(with: traits).cgColor.alpha ?? 0) < 1
+        {
+            return false
+        }
+        let size = CodeCardMask.imageSize(
+            cornerRadius: background?.cornerRadius ?? 0,
+            borderWidth: background?.borderWidth ?? 0,
+            scale: scale,
+            pixelWidth: Int((block.frame.width * scale).rounded()),
+            pixelHeight: Int((block.frame.height * scale).rounded())
+        )
+        let longest = CGFloat(max(size.width, size.height))
+        return size.width * size.height <= CodeCardMask.maximumPixels
+            && longest <= StripRenderer.maximumPixelWidth
+    }
+
+    /// Returns the coverage of a card's background, content and border at a frame.
+    private static func codeCardMask(
+        of block: PlacedCodeBlock,
+        frame: CGRect,
+        scale: CGFloat
+    ) -> CodeCardMask {
+        let background = block.style.codeBlockBackground
+        return CodeCardMask.mask(
+            cornerRadius: background?.cornerRadius ?? 0,
+            borderWidth: background?.borderWidth ?? 0,
+            scale: scale,
+            pixelWidth: Int((frame.width * scale).rounded()),
+            pixelHeight: Int((frame.height * scale).rounded())
         )
     }
 
@@ -2268,12 +2704,23 @@ package final class MarkdownSurfaceView: UIView {
         return unit.layout.largestGlyphInk?.fitsAtlas(atScale: scale) ?? true
     }
 
+    /// Returns whether strips draw a unit of a code block's code.
+    ///
+    /// They draw it if its layout's runs hold all that it draws and the glyph atlas holds the
+    /// bitmaps of its glyphs at the view's scale, as for any other unit. The card clips the code,
+    /// so its ink may reach past the view's sides.
+    private static func isCodeDrawnByStrips(_ unit: PlacedUnit, scale: CGFloat) -> Bool {
+        unit.layout.isDrawableFromRuns
+            && (unit.layout.largestGlyphInk?.fitsAtlas(atScale: scale) ?? true)
+    }
+
     private func isDrawnByStrips(_ unit: PlacedUnit) -> Bool {
-        Self.isDrawnByStrips(
-            unit,
-            width: bounds.width,
-            scale: max(1, traitCollection.displayScale)
-        )
+        let scale = max(1, traitCollection.displayScale)
+        if let id = unit.codeBlock {
+            return !codeCardsKeepingTiles.contains(id)
+                && Self.isCodeDrawnByStrips(unit, scale: scale)
+        }
+        return Self.isDrawnByStrips(unit, width: bounds.width, scale: scale)
     }
 
     /// Returns the part of the reply within half a screen of the visible area.
@@ -2894,17 +3341,22 @@ package final class MarkdownSurfaceView: UIView {
         card.onScroll = { [weak self] offset in
             self?.codeBlockDidScroll(id, to: offset)
         }
+        card.onScrollStateChange = { [weak self] in
+            self?.setNeedsLayout()
+        }
         card.onCopy = { [weak self] in
             self?.copyCode(of: id)
         }
         addGestureRecognizer(card.scrollView.panGestureRecognizer)
+        addGestureRecognizer(card.touchRecognizer)
         codeViews[id] = card
         return card
     }
 
-    /// Draws the columns that a sideways scroll brings near the visible area and moves the
-    /// selection with the code.
+    /// Shows the tiles of a card whose code scrolled sideways, draws the columns that the scroll
+    /// brings near the visible area, and moves the selection with the code.
     private func codeBlockDidScroll(_ id: UInt64, to offset: CGFloat) {
+        codeScrolls[id, default: CodeScroll(stripOffset: codeOffsets[id] ?? 0)].hasMoved = true
         codeOffsets[id] = offset
         endStripWait(.other)
         isUpdatingLayers = true
@@ -2913,6 +3365,103 @@ package final class MarkdownSurfaceView: UIView {
         showLatestLayout()
         if selection != nil {
             updateSelectionDisplay()
+        }
+    }
+
+    /// The cards whose tiles cover the strips, because their code moved since the touch.
+    private var cardsCoveredByTiles: Set<UInt64> {
+        Set(codeScrolls.lazy.filter(\.value.hasMoved).map(\.key))
+    }
+
+    /// Whether the reader scrolls the enclosing scroll view.
+    private var isScrollingView: Bool {
+        scrollView.map { $0.isDragging || $0.isDecelerating } ?? false
+    }
+
+    /// Returns whether the reader touches a card's code to scroll it, or the code still moves.
+    ///
+    /// A touch counts only until the enclosing scroll view scrolls, because the reader then
+    /// scrolls the view and not the code.
+    private func isScrolling(_ card: CodeBlockView) -> Bool {
+        let scroll = card.scrollView
+        return scroll.isDragging || scroll.isDecelerating || scroll.isScrollAnimating
+            || card.isTouched && !isScrollingView
+    }
+
+    /// Starts a ``CodeScroll`` for each card whose reader touches code wider than the card, lets
+    /// strips draw the code where an ended scroll stopped, and forgets touches that moved no code.
+    private func updateCodeScrolls() {
+        codeScrolls = codeScrolls.filter { codeViews[$0.key] != nil }
+        for (id, card) in codeViews {
+            let offset = codeOffsets[id] ?? 0
+            if isScrolling(card) {
+                let scroll = card.scrollView
+                if codeScrolls[id] == nil, scroll.contentSize.width > scroll.bounds.width {
+                    codeScrolls[id] = CodeScroll(stripOffset: offset)
+                }
+            } else if codeScrolls[id]?.hasMoved == true {
+                codeScrolls[id]?.stripOffset = offset
+            } else {
+                codeScrolls[id] = nil
+            }
+        }
+    }
+
+    /// Forgets each scroll that ended once every visible strip draws the card's code where the
+    /// scroll stopped, or once tiles draw every card.
+    private func removeEndedCodeScrolls(visible: CGRect, stripsDraw: Bool) {
+        codeScrolls = codeScrolls.filter { id, codeScroll in
+            guard let card = codeViews[id], !isScrolling(card) else {
+                return true
+            }
+            let shown = shownCodeOffsets(of: id, in: card.frame.intersection(visible))
+            return stripsDraw && shown.contains { $0 != nil && $0 != codeScroll.stripOffset }
+        }
+    }
+
+    /// Returns the cards in an area of the reply that strips do not draw, as
+    /// ``isCardDrawnByStrips(_:scale:traits:)`` decides, and those with a unit of code in the
+    /// area that strips do not draw, as ``isCodeDrawnByStrips(_:scale:)`` decides.
+    private static func codeCardsKeepingTiles(
+        in area: CGRect,
+        of reply: ReplyLayout,
+        scale: CGFloat,
+        traits: UITraitCollection
+    ) -> Set<UInt64> {
+        var ids = Set(
+            reply.codeBlocks(in: area).lazy.filter {
+                !isCardDrawnByStrips($0, scale: scale, traits: traits)
+            }
+            .map(\.id)
+        )
+        for unit in reply.units(drawingIn: area) {
+            if let id = unit.codeBlock, !ids.contains(id), !isCodeDrawnByStrips(unit, scale: scale)
+            {
+                ids.insert(id)
+            }
+        }
+        return ids
+    }
+
+    /// Lets each card draw its background and border unless strips draw it, and hides the tiles
+    /// that wait for the card's code to move.
+    private func updateCodeCards(stripsDraw: Bool) {
+        for (id, card) in codeViews {
+            let isInStrips = stripsDraw && !codeCardsKeepingTiles.contains(id)
+            let hasMoved = codeScrolls[id]?.hasMoved
+            card.drawsCard = !isInStrips || hasMoved == true
+            card.contentView.isHidden = isInStrips && hasMoved == false
+        }
+    }
+
+    /// Returns the offsets at which the visible strips draw a card's code in a part of the view,
+    /// with `nil` for each strip that does not draw the card.
+    private func shownCodeOffsets(of id: UInt64, in rect: CGRect) -> [CGFloat?] {
+        guard !rect.isNull, !rect.isEmpty else {
+            return []
+        }
+        return stripLayers.values.filter { !$0.isHidden && $0.frame.intersects(rect) }.map {
+            $0.signature?.cards.first { $0.id == id }?.codeOffset
         }
     }
 
@@ -2965,6 +3514,7 @@ package final class MarkdownSurfaceView: UIView {
             confirmation.cancel()
         }
         copyConfirmations = [:]
+        codeScrolls = [:]
         for card in codeViews.values {
             card.scrollToStart()
             card.showsCopied = false
@@ -3148,6 +3698,16 @@ package final class MarkdownSurfaceView: UIView {
             width: pixels.width / scale,
             height: pixels.height / scale
         )
+    }
+
+    /// Always `false`, so that VoiceOver finds the elements inside the view.
+    ///
+    /// UIKit otherwise takes a view that adopts `UITextInput` as one element once an assistive
+    /// technology runs (iOS 27.2, 2026-12-22). VoiceOver then reads the whole reply at once and
+    /// reaches none of its headings, links or buttons.
+    package override var isAccessibilityElement: Bool {
+        get { false }
+        set {}
     }
 
     /// The units as VoiceOver elements, each followed by the elements of its links.
@@ -3564,11 +4124,15 @@ private final class ReaderPlace {
             return
         }
         let recognizers = scrollView.gestureRecognizers ?? []
-        if let recognizer = recognizers.lazy.compactMap({ $0 as? TouchDownRecognizer }).first {
-            recognizer.place = self
-        } else {
-            let recognizer = TouchDownRecognizer()
-            recognizer.place = self
+        let recognizer =
+            recognizers.lazy.compactMap({ $0 as? TouchDownRecognizer }).first
+            ?? TouchDownRecognizer()
+        recognizer.onTouchDown = { [weak self, weak scrollView] _ in
+            if let scrollView {
+                self?.readerTookHold(in: scrollView)
+            }
+        }
+        if recognizer.view !== scrollView {
             scrollView.addGestureRecognizer(recognizer)
         }
     }
@@ -3717,24 +4281,56 @@ private final class ReaderPlace {
     }
 }
 
-/// A recognizer that tells the reader's place when a touch lands in its scroll view, and then
-/// fails, so that every other recognizer handles the touch as it would without it.
+/// A recognizer that tells when a touch lands in its view, and fails once it needs to tell no
+/// more, so that every other recognizer handles the touches as it would without it.
 ///
-/// A Markdown view that keeps the visible content in place adds one to its scroll view.
+/// A Markdown view that keeps the visible content in place adds one to its scroll view, which
+/// tells the reader's place. A code card adds one to the view that holds its scroll view's pan
+/// gesture recognizer, which also tells when the last touch lifts.
 @MainActor
 package final class TouchDownRecognizer: UIGestureRecognizer {
-    fileprivate weak var place: ReaderPlace?
+    /// Called with the touches that land while the recognizer watches.
+    var onTouchDown: ((Set<UITouch>) -> Void)?
 
-    fileprivate init() {
+    /// Called when the last touch lifts or is canceled, or `nil` to fail as soon as a touch
+    /// lands.
+    var onTouchUp: (() -> Void)?
+
+    private var touchCount = 0
+
+    init() {
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
         delaysTouchesEnded = false
     }
 
     package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let scrollView = view as? UIScrollView {
-            place?.readerTookHold(in: scrollView)
+        onTouchDown?(touches)
+        guard onTouchUp != nil else {
+            state = .failed
+            return
         }
+        touchCount += touches.count
+    }
+
+    package override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        lift(touches)
+    }
+
+    package override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        lift(touches)
+    }
+
+    package override func reset() {
+        touchCount = 0
+    }
+
+    private func lift(_ touches: Set<UITouch>) {
+        touchCount = max(0, touchCount - touches.count)
+        guard touchCount == 0 else {
+            return
+        }
+        onTouchUp?()
         state = .failed
     }
 

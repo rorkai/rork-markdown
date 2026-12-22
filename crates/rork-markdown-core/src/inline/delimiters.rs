@@ -15,6 +15,8 @@
 //! looking at those records.
 
 use crate::document::RecordKind;
+use crate::model::{Wrap, at, record};
+use crate::source::Source;
 
 /// The index that marks no entry.
 const NONE: usize = usize::MAX;
@@ -39,6 +41,16 @@ struct Entry {
 enum Mark {
     Run(Run),
     Bracket { image: bool },
+}
+
+impl Mark {
+    /// Returns the number of delimiters in the run, or 1 for a bracket.
+    fn length(self) -> usize {
+        match self {
+            Self::Run(run) => run.length,
+            Self::Bracket { .. } => 1,
+        }
+    }
 }
 
 /// A run of `*`, `_` or `~`.
@@ -105,6 +117,19 @@ pub struct Match {
     pub content_start: usize,
     pub content_end: usize,
     pub end: usize,
+    /// How many levels deep the match nests, with its own.
+    pub height: u8,
+}
+
+impl Match {
+    /// Returns the container of the match.
+    pub fn wrap(&self, source: &Source) -> Wrap {
+        Wrap {
+            record: record(self.kind, at(source, self.start), at(source, self.end)),
+            content_start: at(source, self.content_start),
+            content_end: at(source, self.content_end),
+        }
+    }
 }
 
 /// The runs and brackets that wait for a match, in the order they start.
@@ -186,8 +211,16 @@ impl Delimiters {
         self.tail = self.tail.max(height);
     }
 
-    /// Adds a run of `byte` that covers `start..end`, which holds at most two bytes for `~`.
-    pub fn push_run(&mut self, start: usize, end: usize, byte: u8, open: bool, close: bool) {
+    /// Adds a run of `byte` that covers `start..end`, which holds at most two bytes for `~`, and
+    /// returns its index.
+    pub fn push_run(
+        &mut self,
+        start: usize,
+        end: usize,
+        byte: u8,
+        open: bool,
+        close: bool,
+    ) -> usize {
         self.push(Entry {
             start,
             end,
@@ -203,7 +236,22 @@ impl Delimiters {
             next: NONE,
             live: true,
             inner: 0,
-        });
+        })
+    }
+
+    /// Returns how many delimiters of the run at `index` still wait for a match.
+    pub fn remaining(&self, index: usize) -> usize {
+        let entry = index
+            .checked_sub(self.base)
+            .and_then(|index| self.entries.get(index));
+        match entry {
+            Some(Entry {
+                live: true,
+                mark: Mark::Run(run),
+                ..
+            }) => run.remaining(),
+            _ => 0,
+        }
     }
 
     /// Adds a bracket that covers `start..end`, which is `[` or `![`.
@@ -395,6 +443,30 @@ impl Delimiters {
         Some(height)
     }
 
+    /// Returns what [`link`](Self::link) returns and the matches that it makes, and leaves the
+    /// list as it is. Returns `None` too when the brackets hold more than `most` delimiters and
+    /// brackets, because that many can match one by one.
+    pub fn preview_link(&mut self, limit: u8, most: usize, matches: &mut Vec<Match>) -> Option<u8> {
+        let waiting = *self.brackets.last()?;
+        let from = waiting.index - self.base;
+        let mut left = most;
+        for entry in &self.entries[from..] {
+            left = left.checked_sub(entry.mark.length())?;
+        }
+        let kept = self.entries[from..].to_vec();
+        let (last, inactive, tail) = (self.last, self.inactive, self.tail);
+        let height = self.link(limit, matches)?;
+        self.entries.truncate(from);
+        self.entries.extend(kept);
+        let previous = self.get(waiting.index).previous;
+        if previous != NONE {
+            self.get_mut(previous).next = waiting.index;
+        }
+        self.brackets.push(waiting);
+        (self.last, self.inactive, self.tail) = (last, inactive, tail);
+        Some(height)
+    }
+
     /// Returns the height of the tallest record shown after a live entry.
     ///
     /// This reads every entry after it, so only a link that then takes those entries out of the
@@ -498,6 +570,7 @@ impl Delimiters {
                     content_start,
                     content_end,
                     end: content_end + used,
+                    height,
                 });
                 self.get_mut(closer).inner = height;
             } else {
