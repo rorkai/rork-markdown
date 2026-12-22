@@ -92,6 +92,9 @@ final class Conversation {
         case .blocks:
             add(.reader, SampleReplies.weekQuestion)
             streamReply(SampleReplies.weekAnswer)
+        case .tables:
+            add(.reader, SampleReplies.gaugeChoiceQuestion)
+            streamReply(SampleReplies.gaugeChoiceAnswer)
         }
     }
 

@@ -1389,7 +1389,7 @@ struct StripTests {
             drawsTextWithMetal: true,
             style: style
         )
-        let card = try #require(codeCards(of: hosted.surface).first)
+        let card = try #require(cards(of: hosted.surface).first)
         let frames = hosted.surface.stripFrames
         let inside = CGPoint(x: card.frame.maxX - 32, y: card.frame.maxY - 12)
         try #require(hosted.surface.traitCollection.userInterfaceStyle == .light)
@@ -1871,10 +1871,10 @@ private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
     return pixels
 }
 
-/// Returns the cards of the code blocks that a surface shows, which are the shown subviews of
+/// Returns the cards that a surface shows, which are the shown subviews of
 /// its subviews in a reply without views of renderers.
 @MainActor
-func codeCards(of surface: MarkdownSurfaceView) -> [UIView] {
+func cards(of surface: MarkdownSurfaceView) -> [UIView] {
     surface.subviews.flatMap(\.subviews).filter { !$0.isHidden }
 }
 

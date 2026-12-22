@@ -217,16 +217,16 @@ extension ReplyLayout {
     ///
     /// The move counts the laid-out lines from the caret's line and lands on the last one, as
     /// ``UnitLayout/offset(closestTo:onLine:)`` finds the caret on it. A line that holds only part
-    /// of a character has no caret of its own, so a move down onto it lands after the character
-    /// and a move up lands before it. A caret in a code block at the root keeps its place past the
-    /// edge of the block's card, so a move from a part of a line that the card hides keeps its
-    /// column.
+    /// of a character has no caret of its own, so a move down onto it lands after the character and
+    /// a move up lands before it. A caret in a code block or a table at the root keeps its place
+    /// past the edge of the block's card, so a move from a part of a line that the card hides keeps
+    /// its column.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
     ///   - lines: The number of lines to move, which is negative to move up.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by the id of its block.
     /// - Returns: The position, or `nil` if no line lies that far away or the reply removed or
     ///   replaced the block of `position`.
     package func position(
@@ -241,10 +241,14 @@ extension ReplyLayout {
             return position
         }
         let caret = start.unit.layout.caretRect(at: start.offset)
+        let place = caret.midX - offset(of: start.unit, in: offsets)
         var unit = start.unit
         var line = start.unit.layout.line(ofCaretAt: start.offset) ?? -1
         for _ in 0..<lines.magnitude {
-            guard let next = self.line(besideLine: line, of: unit, below: lines > 0) else {
+            let next = self.line(besideLine: line, of: unit, below: lines > 0) {
+                place + offset(of: $0, in: offsets)
+            }
+            guard let next else {
                 return nil
             }
             (unit, line) = next
@@ -252,7 +256,7 @@ extension ReplyLayout {
         guard unit.layout.lines.indices.contains(line) else {
             return nil
         }
-        let x = caret.midX - offset(of: start.unit, in: offsets) + offset(of: unit, in: offsets)
+        let x = place + offset(of: unit, in: offsets)
         let layout = unit.layout
         var found = layout.offset(closestTo: x, onLine: line)
         if lines < 0, found > 0,
@@ -263,22 +267,23 @@ extension ReplyLayout {
         return ReplyTextPosition(unit: unit.id, offset: found)
     }
 
-    /// Returns the unit and the index of the laid-out line above or below a line of a unit, or
-    /// `nil` if no line is there.
+    /// Returns the unit and the index of the laid-out line above or below a line of a unit.
+    ///
+    /// The result is `nil` if no line is there. The closure gives the horizontal place of the caret
+    /// in a unit.
     private func line(
         besideLine line: Int,
         of unit: PlacedUnit,
-        below: Bool
+        below: Bool,
+        x: (PlacedUnit) -> CGFloat
     ) -> (unit: PlacedUnit, line: Int)? {
-        let target = below ? line + 1 : line - 1
-        if unit.layout.lines.indices.contains(target) {
+        if let target = unit.layout.line(besideLine: line, below: below) {
             return (unit, target)
         }
         var neighbor = below ? self.unit(after: unit.id) : self.unit(before: unit.id)
         while let candidate = neighbor {
-            let count = candidate.layout.lines.count
-            if count > 0 {
-                return (candidate, below ? 0 : count - 1)
+            if let line = candidate.layout.line(enteredFromAbove: below, at: x(candidate)) {
+                return (candidate, line)
             }
             neighbor = below ? self.unit(after: candidate.id) : self.unit(before: candidate.id)
         }
@@ -371,8 +376,8 @@ extension ReplyLayout {
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the reply.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id. A missing block has an offset of 0.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by the id of its block. A missing block has an offset of 0.
     /// - Returns: The position in the laid-out unit nearest to the point, or `nil` if no unit is
     ///   laid out.
     package func closestPosition(
@@ -393,8 +398,8 @@ extension ReplyLayout {
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the reply.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by the id of its block.
     /// - Returns: The start and the end of the character, or `nil` if the nearest unit has no
     ///   text or no unit is laid out.
     package func character(
@@ -445,13 +450,13 @@ extension ReplyLayout {
 
     /// Returns the caret at a position.
     ///
-    /// A caret in a code block at the root stays inside the block's card, at the card's edge
-    /// when the block is scrolled past it.
+    /// A caret in a code block or a table at the root stays inside the block's card, at the card's
+    /// edge when the block is scrolled past it.
     ///
     /// - Parameters:
     ///   - position: The position of the caret.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by the id of its block.
     /// - Returns: A rectangle in points from the top-left corner of the reply, or `nil` once the
     ///   reply removed or replaced the block of `position`.
     package func caretRect(
@@ -464,7 +469,7 @@ extension ReplyLayout {
         let unit = resolved.unit
         return visibleRect(
             unit.layout.caretRect(at: resolved.offset).offsetBy(dx: 0, dy: unit.top),
-            of: unit,
+            inCard: unit.card,
             scrolledBy: offsets
         )
     }
@@ -479,14 +484,14 @@ extension ReplyLayout {
 
     /// Returns the rectangles that a selection from one position to another covers.
     ///
-    /// A rectangle in a code block at the root stays inside the block's card. The part that the
-    /// block is scrolled past is cut off, down to no width at the card's edge.
+    /// A rectangle in a code block or a table at the root stays inside the block's card. The part
+    /// that the block is scrolled past is cut off, down to no width at the card's edge.
     ///
     /// - Parameters:
     ///   - start: The start of the selection.
     ///   - end: The end of the selection.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by the id of its block.
     /// - Returns: The rectangles in the order of the text, or none if `end` does not come after
     ///   `start`.
     package func selectionRects(
@@ -509,7 +514,7 @@ extension ReplyLayout {
     /// The work grows with the lines in the area, not with the selection, so a view can show a
     /// long selection near its visible part at the cost of that part. Each rectangle in the area
     /// is one that ``selectionRects(from:to:scrolledBy:)`` returns, so a rectangle in a code block
-    /// at the root stays inside the block's card.
+    /// or a table at the root stays inside the block's card.
     ///
     /// UIKit puts the handles of a selection at its first and last rectangles. When the area
     /// leaves out an end of the selection, a rectangle of no width at the caret of that end stands
@@ -520,8 +525,8 @@ extension ReplyLayout {
     ///   - start: The start of the selection.
     ///   - end: The end of the selection.
     ///   - area: The part of the reply in points from its top-left corner.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by the id of its block.
     /// - Returns: The rectangles in the order of the text, or an empty array when `end` does not
     ///   come after `start` or the reply no longer holds them.
     package func selectionRects(
@@ -548,11 +553,14 @@ extension ReplyLayout {
             let lower = unit.id == first.unit.id ? first.offset : 0
             let upper = unit.id == last.unit.id ? max(lower, last.offset) : unit.layout.textLength
             let band = (area.minY - unit.top)..<(area.maxY - unit.top)
-            let shown = (lower..<upper).clamped(to: unit.layout.textRange(onLinesIn: band))
             let parts = unit.layout.selectionRects(in: lower..<upper, onLinesIn: band)
-            if !shown.isEmpty, !parts.isEmpty {
-                holdsStart = holdsStart || (unit.id == first.unit.id && shown.lowerBound == lower)
-                holdsEnd = unit.id == last.unit.id && shown.upperBound == upper
+            if !parts.isEmpty {
+                if unit.id == first.unit.id {
+                    holdsStart = unit.layout.holdsCharacter(at: lower, onLinesIn: band)
+                }
+                if unit.id == last.unit.id {
+                    holdsEnd = unit.layout.holdsCharacter(at: upper - 1, onLinesIn: band)
+                }
             }
             append(parts, of: unit, scrolledBy: offsets, to: &rects)
         }
@@ -586,7 +594,7 @@ extension ReplyLayout {
                 ReplySelectionRect(
                     rect: visibleRect(
                         part.rect.offsetBy(dx: 0, dy: unit.top),
-                        of: unit,
+                        inCard: unit.card,
                         scrolledBy: offsets
                     ),
                     isRightToLeft: part.isRightToLeft
@@ -595,31 +603,29 @@ extension ReplyLayout {
         }
     }
 
-    /// Returns the horizontal content offset in points of a unit's code block, or 0 for a unit of
-    /// another block.
-    private func offset(of unit: PlacedUnit, in offsets: [UInt64: CGFloat]) -> CGFloat {
-        unit.codeBlock.flatMap { offsets[$0] } ?? 0
+    /// Returns the horizontal content offset in points of a unit's card, or 0 for a unit without
+    /// one.
+    func offset(of unit: PlacedUnit, in offsets: [UInt64: CGFloat]) -> CGFloat {
+        unit.card.flatMap { offsets[$0] } ?? 0
     }
 
-    /// Moves a rectangle of a unit by its code block's scroll offset and cuts it to the inside of
-    /// the block's card, leaving other units' rectangles as they are.
+    /// Moves a rectangle by the scroll offset of its card and cuts it to the inside of the card,
+    /// or returns it as it is without a card.
     ///
     /// A rectangle wholly outside the card keeps its height and gets no width at the card's
     /// nearest edge.
-    private func visibleRect(
+    func visibleRect(
         _ rect: CGRect,
-        of unit: PlacedUnit,
+        inCard card: UInt64?,
         scrolledBy offsets: [UInt64: CGFloat]
     ) -> CGRect {
-        guard let codeBlock = unit.codeBlock else {
+        guard let card else {
             return rect
         }
-        let moved = rect.offsetBy(dx: -offset(of: unit, in: offsets), dy: 0)
-        let inset = codeBlockBorderWidth(ofBlock: codeBlock)
-        let left = inset
-        let right = max(left, width - inset)
-        let minX = min(max(moved.minX, left), right)
-        let maxX = min(max(moved.maxX, left), right)
+        let moved = rect.offsetBy(dx: -(offsets[card] ?? 0), dy: 0)
+        let interior = interior(ofCard: card)
+        let minX = min(max(moved.minX, interior.lowerBound), interior.upperBound)
+        let maxX = min(max(moved.maxX, interior.lowerBound), interior.upperBound)
         return CGRect(x: minX, y: moved.minY, width: maxX - minX, height: moved.height)
     }
 
