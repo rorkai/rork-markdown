@@ -2352,6 +2352,165 @@ func textStaysInPlaceWhenItsCollectionViewRowGrows(_ growth: CollectionRowGrowth
     #expect(abs(after - before) < 0.5)
 }
 
+@MainActor
+@Test("Content above the first Markdown view grows without moving a reader at the top")
+func headerAboveTheFirstViewGrowsWithoutMovingTheReader() async throws {
+    let host = try ScrolledReply(await laidOutAtOnce(TestDocument(plainNotes(60))))
+    host.attach()
+    host.surface.frame.origin.y = 100
+    host.resize()
+    await host.reply.appendNotes(10, after: 60)
+    host.resize()
+    #expect(host.scrollView.contentOffset.y == 0)
+    host.surface.frame.origin.y = 400
+    host.resize()
+
+    #expect(host.scrollView.contentOffset.y == 0)
+}
+
+@MainActor
+@Test(
+    "A reader who jumps to the end keeps following it once the last row has its height",
+    arguments: [0, 40]
+)
+func readerWhoJumpsToTheEndFollowsItOnceTheLastRowIsSized(spaceBelow: CGFloat) async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+        await laidOutAtOnce(TestDocument(plainNotes(8))),
+    ]
+    let host = try CollectionRows(replies, estimatedHeight: 900, spaceBelow: spaceBelow)
+    host.collectionView.contentOffset.y = host.end
+    host.layOut()
+    #expect(host.collectionView.contentOffset.y == host.end)
+    let before = host.end
+    await replies[2].appendNotes(10, after: 8)
+    host.reconfigure(2)
+
+    #expect(host.end > before + 100)
+    #expect(host.collectionView.contentOffset.y == host.end)
+}
+
+@MainActor
+@Test(
+    "Text in view stays in place after a jump to a row that the collection view had not loaded",
+    arguments: [0, 40]
+)
+func textStaysInPlaceAfterAJumpToARowThatWasNotLoaded(spaceBelow: CGFloat) async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+        await laidOutAtOnce(TestDocument(plainNotes(40))),
+    ]
+    let host = try CollectionRows(replies, estimatedHeight: 900, spaceBelow: spaceBelow)
+    let row = try #require(host.frame(ofRow: 2))
+    host.collectionView.contentOffset.y = row.minY + 60
+    host.layOut()
+    #expect(host.surface(of: 0) == nil)
+    let before = try host.top(ofTextWithPrefix: "Note 4", in: 2)
+    var after: [CGFloat] = []
+    for count in stride(from: 40, to: 70, by: 10) {
+        await replies[2].appendNotes(10, after: count)
+        host.reconfigure(2)
+        after.append(try host.top(ofTextWithPrefix: "Note 4", in: 2))
+    }
+
+    #expect(abs(before) < host.collectionView.bounds.height)
+    #expect(after.allSatisfy { abs($0 - before) < 0.5 })
+}
+
+/// How a row changes height next to the row that the reader reads.
+enum NeighborRowChange: String, CaseIterable, CustomTestStringConvertible {
+    case growsAbove
+    case shrinksAbove
+    case growsBelow
+    case shrinksBelow
+
+    var testDescription: String { rawValue }
+}
+
+@MainActor
+@Test(
+    "Text in view stays in place when a row above or below it changes height",
+    arguments: NeighborRowChange.allCases
+)
+func textStaysInPlaceWhenANeighborRowChanges(_ change: NeighborRowChange) async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument(plainNotes(16))),
+        await laidOutAtOnce(TestDocument([.list(plainRows(20))])),
+        await laidOutAtOnce(TestDocument(plainNotes(16))),
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+    ]
+    let changed = change == .growsAbove || change == .shrinksAbove ? 0 : 2
+    let host = try CollectionRows(replies, spaceBelow: 40)
+    let row = try #require(host.frame(ofRow: 1))
+    host.collectionView.contentOffset.y = row.minY - 20
+    host.layOut()
+    let height = replies[changed].height
+    if change == .growsAbove || change == .growsBelow {
+        await replies[changed].appendNotes(10, after: 16)
+    } else {
+        await replies[changed].removeNotes(10, from: 16)
+    }
+    host.reconfigure(changed)
+    let top = try #require(host.top(of: 1))
+
+    #expect(abs(replies[changed].height - height) > 100)
+    #expect(host.surface(of: changed)?.bounds.height == replies[changed].height)
+    #expect(top - host.collectionView.contentOffset.y == 20)
+}
+
+@MainActor
+@Test("The next row stays in place for a reader in the space above it when that space grows")
+func nextRowStaysInPlaceWhenTheSpaceAboveItGrows() async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument(plainNotes(8))),
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+        await laidOutAtOnce(TestDocument([.list(plainRows(40))])),
+    ]
+    let host = try CollectionRows(replies, spaceBelow: 40)
+    host.collectionView.contentOffset.y = try #require(host.top(of: 1)) - 20
+    host.layOut()
+    let before = try #require(host.top(of: 1))
+    host.spaceBelow = 100
+    host.reconfigure(0)
+    let after = try #require(host.top(of: 1))
+
+    #expect(after == before + 60)
+    #expect(after - host.collectionView.contentOffset.y == 20)
+}
+
+private func plainRows(_ count: Int) -> TestList {
+    TestList(items: (0..<count).map { (nil, [.paragraph([.text("Row \($0)")])]) })
+}
+
+private func plainNotes(_ count: Int) -> [TestBlock] {
+    (0..<count).map { .paragraph([.text("Note \($0) of the reply.")]) }
+}
+
+extension ReplyLayout {
+    /// Appends `added` paragraphs to a reply of `count` paragraphs and waits for the layout.
+    fileprivate func appendNotes(_ added: Int, after count: Int) async {
+        let grown = TestDocument(plainNotes(count + added))
+        var changes = PatchChanges()
+        for id in (count + 1)...(count + added) {
+            changes.changedBlocks[UInt64(id)] = 0
+        }
+        apply(changes, blocks: grown.blocks, source: grown.source, plainTextFrom: nil)
+        await nextChange(of: self)
+    }
+
+    /// Removes the last `removed` paragraphs from a reply of `count` paragraphs and waits for the
+    /// layout.
+    fileprivate func removeNotes(_ removed: Int, from count: Int) async {
+        let shorter = TestDocument(plainNotes(count - removed))
+        var changes = PatchChanges()
+        changes.removedBlocks = Set(UInt64(count - removed + 1)...UInt64(count))
+        apply(changes, blocks: shorter.blocks, source: shorter.source, plainTextFrom: nil)
+        await laidOut()
+    }
+}
+
 /// A collection view whose cells show Markdown views at the heights of their replies.
 ///
 /// Its layout keeps the rows on screen in place when a row that starts above the visible area
@@ -2362,12 +2521,20 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
     let window: UIWindow
     let collectionView: UICollectionView
 
-    init(_ replies: [ReplyLayout]) throws {
+    /// The space below each Markdown view in its row.
+    var spaceBelow: CGFloat
+
+    init(
+        _ replies: [ReplyLayout],
+        estimatedHeight: CGFloat = 100,
+        spaceBelow: CGFloat = 0
+    ) throws {
         self.replies = replies
+        self.spaceBelow = spaceBelow
         window = try makeWindow()
         collectionView = UICollectionView(
             frame: window.bounds,
-            collectionViewLayout: RowKeepingLayout()
+            collectionViewLayout: RowKeepingLayout(estimatedHeight: estimatedHeight)
         )
         super.init()
         collectionView.contentInsetAdjustmentBehavior = .never
@@ -2391,7 +2558,13 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
     ) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
         (cell as? MarkdownCell)?.surface.reply = replies[indexPath.item]
+        (cell as? MarkdownCell)?.spaceBelow = spaceBelow
         return cell
+    }
+
+    /// The largest content offset at which the collection view rests.
+    var end: CGFloat {
+        max(0, collectionView.contentSize.height - collectionView.bounds.height)
     }
 
     /// Sizes a row again after its reply changed, as a host does that reconfigures the row.
@@ -2411,6 +2584,11 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
         (collectionView.cellForItem(at: IndexPath(item: row, section: 0)) as? MarkdownCell)?.surface
     }
 
+    /// Returns the frame that the layout has for a row, also before its cell is loaded.
+    func frame(ofRow row: Int) -> CGRect? {
+        collectionView.layoutAttributesForItem(at: IndexPath(item: row, section: 0))?.frame
+    }
+
     /// Returns the top of a row's Markdown view in the content of the collection view.
     func top(of row: Int) -> CGFloat? {
         surface(of: row).map { $0.convert(CGPoint.zero, to: collectionView).y }
@@ -2427,15 +2605,25 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
 /// A layout of rows that keeps the rows on screen in place when a row that starts above the
 /// visible area changes height, through the context that invalidates the row's size.
 private final class RowKeepingLayout: UICollectionViewLayout {
+    private let estimatedHeight: CGFloat
     private var heights: [CGFloat] = []
     private var frames: [CGRect] = []
+
+    init(estimatedHeight: CGFloat) {
+        self.estimatedHeight = estimatedHeight
+        super.init()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
 
     override func prepare() {
         guard let collectionView else {
             return
         }
         let count = collectionView.numberOfItems(inSection: 0)
-        heights += Array(repeating: 100, count: max(0, count - heights.count))
+        heights += Array(repeating: estimatedHeight, count: max(0, count - heights.count))
         var top: CGFloat = 0
         frames = (0..<count).map { index in
             defer { top += heights[index] }
@@ -2492,9 +2680,17 @@ private final class RowKeepingLayout: UICollectionViewLayout {
     }
 }
 
-/// A cell that pins a Markdown view to its edges, so that Auto Layout sizes it to the reply.
+/// A cell that pins a Markdown view to its edges, with space below it, so that Auto Layout sizes
+/// the cell to the reply.
 private final class MarkdownCell: UICollectionViewCell {
     let surface = MarkdownSurfaceView()
+
+    /// The space below the Markdown view.
+    var spaceBelow: CGFloat = 0 {
+        didSet { bottom.constant = -spaceBelow }
+    }
+
+    private lazy var bottom = surface.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2502,9 +2698,10 @@ private final class MarkdownCell: UICollectionViewCell {
         surface.drawsTextWithMetal = false
         surface.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(surface)
+        bottom.priority = .required - 1
         NSLayoutConstraint.activate([
             surface.topAnchor.constraint(equalTo: contentView.topAnchor),
-            surface.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            bottom,
             surface.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             surface.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
         ])
@@ -2518,7 +2715,7 @@ private final class MarkdownCell: UICollectionViewCell {
         _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
         let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
-        attributes.frame.size.height = surface.intrinsicContentSize.height
+        attributes.frame.size.height = surface.intrinsicContentSize.height + spaceBelow
         return attributes
     }
 }

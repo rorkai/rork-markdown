@@ -398,6 +398,14 @@ package final class MarkdownSurfaceView: UIView {
     /// anchor, or `nil` if no change waits.
     fileprivate var pendingShift: CGFloat?
 
+    /// The height of the layout that the view shows, or of the reply before it shows one.
+    fileprivate var shownHeight: CGFloat {
+        presentation?.height ?? reply?.height ?? bounds.height
+    }
+
+    /// Where the view lies in its row, or `nil` if the row has only an estimated height.
+    fileprivate var positionInRow: PositionInRow?
+
     /// The reader's place in the enclosing scroll view, which every Markdown view in it shares.
     private var readerPlace: ReaderPlace?
 
@@ -644,7 +652,7 @@ package final class MarkdownSurfaceView: UIView {
             pendingShift = nil
             readerPlace.viewShowsChanges(self, shift: shift)
         }
-        readerPlace.scroll(scrollView)
+        readerPlace.scroll(scrollView, whileLayingOut: self)
     }
 
     /// Returns whether the reader holds the scroll view, by dragging it, by a deceleration that
@@ -735,6 +743,7 @@ package final class MarkdownSurfaceView: UIView {
         shownResets = resets
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
             readerPlace.changeDidArrive(
+                for: self,
                 in: scrollView,
                 startsOver: startsOver,
                 isHeld: Self.isHeld(scrollView)
@@ -1391,6 +1400,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingShift = nil
+            positionInRow = nil
         }
         readerPlace?.remove(self)
         scrollView = enclosing
@@ -3516,24 +3526,74 @@ final class BackgroundLayer: CALayer {
     }
 }
 
+/// Where a Markdown view lies in its row of a collection view, from when the row last changed
+/// height.
+private struct PositionInRow {
+    /// The distance from the top of the row to the top of the view.
+    var top: CGFloat
+
+    /// The height that the view had.
+    var viewHeight: CGFloat
+
+    /// The height of the row.
+    var rowHeight: CGFloat
+}
+
 /// The reader's place in one scroll view, which every Markdown view in it shares.
 ///
 /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule that the views
 /// follow with it.
 @MainActor
 private final class ReaderPlace {
-    /// The Markdown view whose shown layout holds the reader's place.
-    private weak var holder: MarkdownSurfaceView?
+    /// The text at the top of the visible area, or the end of the content.
+    private struct Place {
+        /// The Markdown view whose shown layout holds the place.
+        weak var holder: MarkdownSurfaceView?
 
-    /// The distance from the top of ``holder`` to the reader's place, in the layout that the
-    /// holder shows.
-    ///
-    /// It is negative if the place lies above the holder, and larger than the holder's height if
-    /// it lies below.
-    private var point: CGFloat = 0
+        /// The distance from the top of ``holder`` to the place, in the layout that the holder
+        /// shows, or from the bottom of the holder's row if ``isBelowHolder`` is `true`.
+        var point: CGFloat = 0
 
-    /// Whether the reader follows the end of the content.
-    private var followsEnd = false
+        /// Whether the place lies below the text of ``holder``.
+        ///
+        /// The place then moves with the bottom of the holder's row, because a row can get
+        /// taller below its text.
+        var isBelowHolder = false
+
+        /// Whether the reader follows the end of the content.
+        var followsEnd = false
+
+        /// Moves the place with the text of the holder.
+        mutating func textDidMove(by shift: CGFloat) {
+            if !isBelowHolder {
+                point += shift
+            }
+        }
+    }
+
+    /// The heights in the content that a host can keep in place on screen.
+    private struct Heights {
+        /// The place.
+        var place: CGFloat?
+
+        /// The bottom of the holder's row.
+        var rowBottom: CGFloat?
+
+        /// The end of the content.
+        var content: CGFloat
+    }
+
+    /// Where a place lay at one moment.
+    private struct Snapshot {
+        var place: Place
+
+        /// The content offset without ``uncountedDistance``.
+        var offset: CGFloat
+
+        var heights: Heights
+    }
+
+    private var place = Place()
 
     /// Whether the next change of a reply takes the place from the scroll view.
     ///
@@ -3542,19 +3602,18 @@ private final class ReaderPlace {
     /// scroll view shows then.
     private var takesNextChange = true
 
-    /// How far the place lay below the top of the visible area when the place last took the
-    /// offset or scrolled.
+    /// Where the place lay when the turn of the main run loop started, and each time that it took
+    /// the offset or scrolled since then, oldest first.
+    private var snapshots: [Snapshot] = []
+
+    /// The turn of ``snapshots``, as ``SpareTimeQueue/currentTurn`` counts turns.
+    private var turn: UInt64?
+
+    /// How far the views scrolled the scroll view, and how far UIKit moved the offset while the
+    /// content size changed.
     ///
-    /// A move of the offset that brings the place closer to this distance comes from a host
-    /// that keeps its content in place while the content changes.
-    private var settledDistance: CGFloat?
-
-    /// How far the end of the content lay below the content offset when the place last took the
-    /// offset or scrolled.
-    private var settledEndDistance: CGFloat?
-
-    /// The height of the holder's row when the place last took the offset or scrolled.
-    private var settledRowHeight: CGFloat?
+    /// The other moves of the offset come from the reader, the app or the host.
+    private var uncountedDistance: CGFloat = 0
 
     /// The content offset when the place last saw the scroll view.
     ///
@@ -3573,6 +3632,10 @@ private final class ReaderPlace {
 
     /// Whether the content changed since the place last scrolled to it.
     private var needsScroll = false
+
+    /// Where the last view that got a height from the host starts in its row, which stands in for
+    /// a view whose row has only an estimated height.
+    private var lastTopInRow: CGFloat?
 
     /// The Markdown views in the scroll view.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
@@ -3619,29 +3682,32 @@ private final class ReaderPlace {
     /// If the view held the place, the next change takes the place from the scroll view.
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
-        if holder === view {
-            holder = nil
-            takesNextChange = true
+        if place.holder === view {
+            place.holder = nil
+            takesNextChange = takesNextChange || !place.followsEnd
         }
     }
 
     /// Returns whether `view` holds the reader's place.
     func holds(_ view: MarkdownSurfaceView) -> Bool {
-        holder === view
+        place.holder === view
     }
 
     /// Returns whether a Markdown view holds the reader's place or the reader follows the end.
     func isTaken(isHeld: Bool) -> Bool {
-        holder != nil || (followsEnd && !isHeld)
+        place.holder != nil || (place.followsEnd && !isHeld)
     }
 
     /// Returns the reader's place in the latest layout of `view`, if the view holds the place and
     /// the reader does not follow the end.
     func place(in view: MarkdownSurfaceView, isHeld: Bool) -> CGFloat? {
-        guard holds(view), !followsEnd || isHeld else {
+        guard holds(view), !place.followsEnd || isHeld else {
             return nil
         }
-        return point + (view.pendingShift ?? 0)
+        guard place.isBelowHolder else {
+            return place.point + (view.pendingShift ?? 0)
+        }
+        return view.intrinsicContentSize.height + max(0, place.point)
     }
 
     /// Takes the place from the scroll view when the reader takes hold of it by a touch or by
@@ -3658,13 +3724,15 @@ private final class ReaderPlace {
     ///
     /// A move that UIKit makes while the content size changes and a scroll by a Markdown view do
     /// not count. Nor does a move by a host that keeps its content in place while a row changes
-    /// height. Such a host moves the offset while it resizes the holder's row, toward where the
-    /// place was, or by a change in height that it measured and has not shown yet.
+    /// height. A layout can make that move before it has the new frames, so the place that the
+    /// move sets lasts only until ``returnToPlaceOnScreen(in:)`` finds that the content moved as
+    /// far.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - old: The content offset before the move.
     func offsetDidMove(in scrollView: UIScrollView, from old: CGFloat) {
+        startTurn()
         let new = scrollView.contentOffset.y
         guard new != observedOffset else {
             return
@@ -3674,23 +3742,19 @@ private final class ReaderPlace {
             return
         }
         guard !isResizing else {
+            uncountedDistance += new - old
             contentDidChange()
             return
         }
-        let isHeld = MarkdownSurfaceView.isHeld(scrollView)
-        let settled = followsEnd && !isHeld ? settledEndDistance : settledDistance
-        if let settled, let before = distance(in: scrollView, offset: old, isHeld: isHeld),
-            let after = distance(in: scrollView, offset: new, isHeld: isHeld),
-            rowIsResizing(in: scrollView) || abs(after - settled) < abs(before - settled)
-        {
-            contentDidChange()
-            return
+        if let holder = place.holder, row(of: holder, in: scrollView) == nil {
+            bindHolder(in: scrollView, at: old)
+            recordPlace(in: scrollView, at: old)
         }
-        if movesForPendingGrowth(new - old, in: scrollView) {
+        if returnToPlaceOnScreen(in: scrollView) {
             contentDidChange()
-            return
+        } else {
+            take(from: scrollView, movedFrom: old)
         }
-        take(from: scrollView, movedFrom: old)
     }
 
     /// Notes that the content size of the scroll view starts or stops changing.
@@ -3699,6 +3763,7 @@ private final class ReaderPlace {
     /// The animation adds every later move of the offset to its own path, so the place stops it
     /// and scrolls there itself.
     func contentSizeWillChange(in scrollView: UIScrollView, isPrior: Bool) {
+        startTurn()
         if isPrior {
             takeUnobservedScroll(in: scrollView)
             animatedBeforeResize = scrollView.isScrollAnimating
@@ -3717,24 +3782,34 @@ private final class ReaderPlace {
     /// heights.
     ///
     /// - Parameters:
+    ///   - view: The Markdown view that shows the reply.
     ///   - scrollView: The scroll view.
     ///   - startsOver: Whether the reply that holds the place starts over, which leaves the
     ///     reader no place in it. The place then becomes the top of the visible area at that
     ///     moment and the reader does not follow the end, and the next change takes the place
     ///     from the scroll view again.
     ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
-    func changeDidArrive(in scrollView: UIScrollView, startsOver: Bool, isHeld: Bool) {
-        if startsOver {
+    func changeDidArrive(
+        for view: MarkdownSurfaceView,
+        in scrollView: UIScrollView,
+        startsOver: Bool,
+        isHeld: Bool
+    ) {
+        startTurn()
+        notePosition(of: view, in: scrollView)
+        if startsOver || takesNextChange {
             take(from: scrollView)
-            followsEnd = false
-            takesNextChange = true
-            settle(in: scrollView)
-        } else if takesNextChange {
-            take(from: scrollView)
+            takesNextChange = startsOver
+            snapshots = snapshots.suffix(1)
         } else {
             takeUnobservedScroll(in: scrollView)
         }
-        followsEnd = followsEnd && !isHeld
+        if startsOver || isHeld {
+            place.followsEnd = false
+            for index in snapshots.indices {
+                snapshots[index].place.followsEnd = false
+            }
+        }
         observedOffset = scrollView.contentOffset.y
         contentDidChange()
     }
@@ -3742,10 +3817,14 @@ private final class ReaderPlace {
     /// Moves the place with the text of `view` once the view shows the changes that moved it by
     /// `shift`.
     func viewShowsChanges(_ view: MarkdownSurfaceView, shift: CGFloat) {
-        guard holder === view else {
+        startTurn()
+        for index in snapshots.indices where snapshots[index].place.holder === view {
+            snapshots[index].place.textDidMove(by: shift)
+        }
+        guard holds(view) else {
             return
         }
-        point += shift
+        place.textDidMove(by: shift)
         contentDidChange()
     }
 
@@ -3781,17 +3860,17 @@ private final class ReaderPlace {
         showsChanges: Bool
     ) -> CGFloat {
         let end = Self.end(of: scrollView, growth: growth)
-        if followsEnd, !isHeld {
+        if place.followsEnd, !isHeld {
             return end
         }
-        guard let holder, let row = Self.row(of: holder, in: scrollView) else {
+        guard let height = heights(of: place, in: scrollView).place else {
             return scrollView.contentOffset.y
         }
-        let place = row.top + point + (showsChanges ? holder.pendingShift ?? 0 : 0)
+        let offset = height + (showsChanges ? place.holder?.pendingShift ?? 0 : 0)
         if scrollView.isTracking || scrollView.isDecelerating {
-            return place
+            return offset
         }
-        return max(-scrollView.adjustedContentInset.top, min(place, end))
+        return max(-scrollView.adjustedContentInset.top, min(offset, end))
     }
 
     /// Scrolls the scroll view so that the reader's place is where it was, from where the views
@@ -3800,38 +3879,79 @@ private final class ReaderPlace {
     /// The scroll puts the place at the top of the visible area, or at the end of the content if
     /// the reader follows the end. A change of the offset during the scroll comes from the app,
     /// such as a delegate that moves it elsewhere, so the place takes that offset.
-    func scroll(_ scrollView: UIScrollView) {
-        guard needsScroll, !isScrolling else {
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroll view.
+    ///   - view: The Markdown view that lays out in this pass.
+    func scroll(_ scrollView: UIScrollView, whileLayingOut view: MarkdownSurfaceView) {
+        startTurn()
+        notePosition(of: view, in: scrollView)
+        guard !isScrolling else {
+            return
+        }
+        guard needsScroll else {
+            handOver(in: scrollView)
             return
         }
         needsScroll = false
         takeUnobservedScroll(in: scrollView)
+        if returnToPlaceOnScreen(in: scrollView), !holds(view) {
+            place.holder?.setNeedsLayout()
+        }
         let isHeld = MarkdownSurfaceView.isHeld(scrollView)
         let target = target(in: scrollView, growth: 0, isHeld: isHeld, showsChanges: false)
-        if scrollView.contentOffset.y != target {
+        let offset = scrollView.contentOffset.y
+        if offset != target {
             isScrolling = true
             scrollView.contentOffset.y = target
             isScrolling = false
             let current = scrollView.contentOffset.y
             observedOffset = current
-            let pixel = 1 / max(1, scrollView.traitCollection.displayScale)
-            if abs(current - target) > pixel {
+            guard abs(current - target) <= Self.pixel(of: scrollView) else {
+                uncountedDistance += target - offset
                 take(from: scrollView, movedFrom: target)
                 return
             }
+            uncountedDistance += current - offset
         }
-        if followsEnd, !isHeld {
-            bindHolder(in: scrollView)
+        if place.followsEnd, !isHeld {
+            bindHolder(in: scrollView, at: scrollView.contentOffset.y)
+        } else {
+            handOver(in: scrollView)
         }
-        settle(in: scrollView)
+        recordPlace(in: scrollView)
+    }
+
+    /// Gives the place to the view that shows the text at the top of the visible area, or to the
+    /// nearest one above it, if the place does not lie in the text of the holder.
+    ///
+    /// A scroll can reach a row that the collection view has not loaded yet. A view farther above
+    /// or no view then holds the place, and the collection view can take the holder's cell for
+    /// another row. If the end of the content keeps the offset away from the place, the holder
+    /// keeps it.
+    private func handOver(in scrollView: UIScrollView) {
+        guard !takesNextChange, !place.followsEnd || MarkdownSurfaceView.isHeld(scrollView) else {
+            return
+        }
+        let offset = scrollView.contentOffset.y
+        if let height = heights(of: place, in: scrollView).place {
+            guard place.isBelowHolder, abs(height - offset) <= Self.pixel(of: scrollView) else {
+                return
+            }
+        }
+        guard let nearest = nearestView(at: offset, in: scrollView), !holds(nearest.view) else {
+            return
+        }
+        bindHolder(in: scrollView, at: offset)
+        recordPlace(in: scrollView)
     }
 
     /// Notes that the views or their rows may have moved, so that the next layout pass scrolls
     /// to the place again.
     private func contentDidChange() {
         needsScroll = true
-        holder?.setNeedsLayout()
-        if holder == nil {
+        place.holder?.setNeedsLayout()
+        if place.holder == nil {
             views.allObjects.first?.setNeedsLayout()
         }
     }
@@ -3841,106 +3961,144 @@ private final class ReaderPlace {
         let end = Self.end(of: scrollView, growth: 0)
         let isAtEnd = abs(offset - end) <= 1
         if let old {
-            followsEnd = isAtEnd || (followsEnd && abs(end - offset) <= abs(end - old))
+            place.followsEnd =
+                isAtEnd || (place.followsEnd && abs(end - offset) <= abs(end - old))
         } else {
-            followsEnd = isAtEnd
+            place.followsEnd = isAtEnd
         }
-        bindHolder(in: scrollView)
+        bindHolder(in: scrollView, at: offset)
         takesNextChange = false
-        settle(in: scrollView)
+        recordPlace(in: scrollView)
     }
 
-    /// Makes the Markdown view at the top of the visible area the holder, or the nearest one
-    /// above it, or else the nearest one below it.
-    private func bindHolder(in scrollView: UIScrollView) {
-        let offset = scrollView.contentOffset.y
-        if let holder, let row = Self.row(of: holder, in: scrollView), row.top <= offset,
-            offset < row.top + holder.bounds.height
-        {
-            point = offset - row.top
+    /// Makes the Markdown view that shows the text at `offset` the holder, or else the nearest one
+    /// above it.
+    ///
+    /// Without such a view there is no holder, because no change of a Markdown view moves the
+    /// content at `offset`. A view below it would move the reader when a header above it grows.
+    private func bindHolder(in scrollView: UIScrollView, at offset: CGFloat) {
+        let nearest = nearestView(at: offset, in: scrollView)
+        place.holder = nearest?.view
+        guard let (view, row) = nearest else {
             return
         }
-        var above: (view: MarkdownSurfaceView, top: CGFloat, bottom: CGFloat)?
-        var below: (view: MarkdownSurfaceView, top: CGFloat)?
-        for view in views.allObjects where view.window != nil {
-            guard let row = Self.row(of: view, in: scrollView) else {
-                continue
+        place.isBelowHolder = offset >= row.top + view.shownHeight
+        place.point = offset - (place.isBelowHolder ? row.bottom : row.top)
+    }
+
+    /// Returns the Markdown view that shows the text at `offset`, or else the nearest one above it.
+    private func nearestView(
+        at offset: CGFloat,
+        in scrollView: UIScrollView
+    ) -> (view: MarkdownSurfaceView, row: Row)? {
+        let above = views.allObjects.lazy.filter { $0.window != nil }.compactMap { view in
+            self.row(of: view, in: scrollView).map { (view: view, row: $0) }
+        }
+        return above.filter { $0.row.top <= offset }.max { $0.row.top < $1.row.top }
+    }
+
+    /// Adds the place to ``snapshots``, at a content offset or at the current one.
+    private func recordPlace(in scrollView: UIScrollView, at offset: CGFloat? = nil) {
+        snapshots.append(
+            Snapshot(
+                place: place,
+                offset: (offset ?? scrollView.contentOffset.y) - uncountedDistance,
+                heights: heights(of: place, in: scrollView)
+            )
+        )
+    }
+
+    /// Keeps only the last place if a new turn of the main run loop started.
+    ///
+    /// Core Animation commits once in a turn, so the place at its start is what the reader saw
+    /// last.
+    private func startTurn() {
+        let current = SpareTimeQueue.main.currentTurn
+        guard turn != current else {
+            return
+        }
+        turn = current
+        snapshots = snapshots.suffix(1)
+    }
+
+    /// Returns to the latest place in ``snapshots`` that the host kept in place on screen.
+    ///
+    /// Since that place was set, the offset moved exactly as far as the place, the bottom of its
+    /// row or the end of the content. So the move came from a host that corrects the offset for
+    /// a change in height, and not from the reader or the app. The places after it only took the
+    /// offset of that move, so they are dropped.
+    ///
+    /// - Returns: Whether there is such a place.
+    private func returnToPlaceOnScreen(in scrollView: UIScrollView) -> Bool {
+        let tolerance = 1.01 * Self.pixel(of: scrollView)
+        let offset = scrollView.contentOffset.y - uncountedDistance
+        let index = snapshots.lastIndex { snapshot in
+            let distance = offset - snapshot.offset
+            let old = snapshot.heights
+            let new = heights(of: snapshot.place, in: scrollView)
+            guard abs(distance) > tolerance, new.place != nil || snapshot.place.followsEnd else {
+                return false
             }
-            let bottom = row.top + view.bounds.height
-            if row.top <= offset, offset < bottom {
-                above = (view, row.top, bottom)
-                below = nil
-                break
-            }
-            if bottom <= offset {
-                if above.map({ bottom > $0.bottom }) ?? true {
-                    above = (view, row.top, bottom)
+            let changes = [
+                (old.place, new.place), (old.rowBottom, new.rowBottom), (old.content, new.content),
+            ]
+            return changes.contains { old, new in
+                guard let old, let new else {
+                    return false
                 }
-            } else if below.map({ row.top < $0.top }) ?? true {
-                below = (view, row.top)
+                return abs(new - old - distance) <= tolerance
             }
         }
-        if let (view, top, _) = above {
-            holder = view
-            point = offset - top
-        } else if let (view, top) = below {
-            holder = view
-            point = offset - top
-        } else {
-            holder = nil
-        }
-    }
-
-    private func settle(in scrollView: UIScrollView) {
-        let offset = scrollView.contentOffset.y
-        settledDistance = distance(in: scrollView, offset: offset, isHeld: true)
-        settledEndDistance = Self.end(of: scrollView, growth: 0) - offset
-        settledRowHeight = holder.flatMap { Self.row(of: $0, in: scrollView)?.height }
-    }
-
-    /// Returns how far the place lies below the top of the visible area at `offset`, or how far
-    /// the end of the content lies below that offset if the reader follows the end.
-    private func distance(in scrollView: UIScrollView, offset: CGFloat, isHeld: Bool) -> CGFloat? {
-        if followsEnd, !isHeld {
-            return Self.end(of: scrollView, growth: 0) - offset
-        }
-        guard let holder, let row = Self.row(of: holder, in: scrollView) else {
-            return nil
-        }
-        return row.top + point - offset
-    }
-
-    /// Returns whether the host resizes the holder's row, as a collection view does when the
-    /// row's height changed.
-    private func rowIsResizing(in scrollView: UIScrollView) -> Bool {
-        guard let holder, let settledRowHeight, let row = Self.row(of: holder, in: scrollView)
-        else {
+        guard let index else {
             return false
         }
-        return abs(row.height - settledRowHeight) > 0.5
+        place = snapshots[index].place
+        snapshots.removeSubrange((index + 1)...)
+        return true
     }
 
-    /// Returns whether a move of the content offset by `distance` is a change in height that the
-    /// host measured and has not shown yet.
+    /// Returns where a place, the bottom of its holder's row and the end of the content lie now.
+    private func heights(of place: Place, in scrollView: UIScrollView) -> Heights {
+        let content = Self.contentHeight(of: scrollView)
+        guard let holder = place.holder, let row = row(of: holder, in: scrollView) else {
+            return Heights(content: content)
+        }
+        return Heights(
+            place: (place.isBelowHolder ? row.bottom : row.top) + place.point,
+            rowBottom: row.bottom,
+            content: content
+        )
+    }
+
+    /// Notes where `view` lies in its row.
     ///
-    /// A collection view layout can move the offset for a row's new height before it gives the
-    /// row that height, or before it gives the scroll view the new content height. The rows then
-    /// do not lie where the layout puts them, so the place cannot be taken from them. A change of
-    /// a point or less is the rounding of a host that sizes its rows to whole points.
-    private func movesForPendingGrowth(_ distance: CGFloat, in scrollView: UIScrollView) -> Bool {
-        let tolerance = 1.01 / max(1, scrollView.traitCollection.displayScale)
-        var growths = views.allObjects.compactMap { view -> CGFloat? in
-            guard view.reply != nil, let row = Self.row(of: view, in: scrollView) else {
-                return nil
-            }
-            return view.intrinsicContentSize.height - row.height
+    /// A hosting cell lays the view out at a new height before or after the row gets it, and it
+    /// centers the view until then. So a new height of the view counts only once the row changes
+    /// height, the cell has that height and the view fits in the cell. A row with an estimated
+    /// height does not count.
+    private func notePosition(of view: MarkdownSurfaceView, in scrollView: UIScrollView) {
+        guard let cell = Self.cell(of: view, in: scrollView) else {
+            return
         }
-        growths.append(growths.reduce(0, +))
-        if let collectionView = scrollView as? UICollectionView {
-            let height = collectionView.collectionViewLayout.collectionViewContentSize.height
-            growths.append(height - collectionView.contentSize.height)
+        guard let rowHeight = cell.frameInLayout?.height else {
+            view.positionInRow = nil
+            return
         }
-        return growths.contains { abs($0) > 1 + tolerance && abs($0 - distance) <= tolerance }
+        let noted = view.positionInRow
+        let frame = view.convert(view.bounds, to: cell.view)
+        let pixel = Self.pixel(of: scrollView)
+        guard cell.view.bounds.height == rowHeight, frame.minY >= -pixel,
+            frame.maxY <= rowHeight + pixel,
+            noted?.rowHeight != rowHeight || noted?.viewHeight == frame.height
+        else {
+            return
+        }
+        view.positionInRow = PositionInRow(
+            top: frame.minY,
+            viewHeight: frame.height,
+            rowHeight: rowHeight
+        )
+        lastTopInRow = frame.minY
     }
 
     /// Takes the place from the scroll view if its offset moved without a notification, as it
@@ -3949,51 +4107,87 @@ private final class ReaderPlace {
     /// Before the place has seen the scroll view, it only notes the offset, because the first
     /// change of a reply sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
-        if let observedOffset, scrollView.contentOffset.y != observedOffset {
+        if let observedOffset, scrollView.contentOffset.y != observedOffset,
+            !returnToPlaceOnScreen(in: scrollView)
+        {
             take(from: scrollView, movedFrom: observedOffset)
         }
         observedOffset = scrollView.contentOffset.y
     }
 
-    /// Returns where the row of `view` lies in the content of `scrollView`, with the top of the
-    /// view in that row.
+    /// Where a Markdown view and its row lie in the content of the scroll view.
+    private struct Row {
+        /// The top of the Markdown view.
+        var top: CGFloat
+
+        /// The bottom of the row, which is below the view's bottom if the row has space there.
+        var bottom: CGFloat
+    }
+
+    /// Returns where `view` and its row lie in the content of `scrollView`, or `nil` if its cell
+    /// shows no row.
     ///
     /// In a collection view, the row is the view's cell, and its frame comes from the layout. A
     /// collection view moves the content offset for a cell's new height before it gives the
-    /// cells their new frames, and the layout already has them then.
-    private static func row(
+    /// cells their new frames, and the layout already has them then. A cell that the collection
+    /// view sizes before it first shows it is in no row yet, so its own frame counts, which is the
+    /// one the layout gave it.
+    private func row(of view: MarkdownSurfaceView, in scrollView: UIScrollView) -> Row? {
+        guard let cell = Self.cell(of: view, in: scrollView) else {
+            let frame = view.convert(view.bounds, to: scrollView)
+            return Row(top: frame.minY, bottom: frame.maxY)
+        }
+        guard let frame = cell.frameInLayout ?? (cell.view.isHidden ? nil : cell.view.frame) else {
+            return nil
+        }
+        let top =
+            view.positionInRow?.top ?? lastTopInRow
+            ?? max(0, view.convert(CGPoint.zero, to: cell.view).y)
+        return Row(top: frame.minY + top, bottom: frame.maxY)
+    }
+
+    /// Returns the collection view cell that shows `view`, with the frame that the layout has for
+    /// its row, or `nil` if `view` is in no cell of `scrollView`.
+    private static func cell(
         of view: MarkdownSurfaceView,
         in scrollView: UIScrollView
-    ) -> (top: CGFloat, height: CGFloat)? {
+    ) -> (view: UICollectionViewCell, frameInLayout: CGRect?)? {
         guard let collectionView = scrollView as? UICollectionView else {
-            return (view.convert(CGPoint.zero, to: scrollView).y, view.bounds.height)
+            return nil
         }
         var ancestor = view.superview
         while let candidate = ancestor, !(candidate is UICollectionViewCell) {
             ancestor = candidate.superview
         }
         guard let cell = ancestor as? UICollectionViewCell, cell.superview === collectionView else {
-            return (view.convert(CGPoint.zero, to: scrollView).y, view.bounds.height)
-        }
-        guard let indexPath = collectionView.indexPath(for: cell),
-            let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame
-        else {
             return nil
         }
-        return (frame.minY + view.convert(CGPoint.zero, to: cell).y, frame.height)
+        let attributes = collectionView.indexPath(for: cell).flatMap(
+            collectionView.layoutAttributesForItem(at:)
+        )
+        return (cell, attributes?.frame)
     }
 
     /// Returns the largest content offset at which the scroll view rests once its content has
     /// grown by `growth` points.
+    private static func end(of scrollView: UIScrollView, growth: CGFloat) -> CGFloat {
+        let insets = scrollView.adjustedContentInset
+        let height = contentHeight(of: scrollView) + growth
+        return max(-insets.top, height + insets.bottom - scrollView.bounds.height)
+    }
+
+    /// Returns the height of the content.
     ///
     /// A collection view gives the content height of its layout, which it has before the
     /// scroll view's content size changes.
-    private static func end(of scrollView: UIScrollView, growth: CGFloat) -> CGFloat {
-        let insets = scrollView.adjustedContentInset
-        let height =
-            (scrollView as? UICollectionView)?.collectionViewLayout.collectionViewContentSize.height
+    private static func contentHeight(of scrollView: UIScrollView) -> CGFloat {
+        (scrollView as? UICollectionView)?.collectionViewLayout.collectionViewContentSize.height
             ?? scrollView.contentSize.height
-        return max(-insets.top, height + growth + insets.bottom - scrollView.bounds.height)
+    }
+
+    /// Returns the size of a pixel in points.
+    private static func pixel(of scrollView: UIScrollView) -> CGFloat {
+        1 / max(1, scrollView.traitCollection.displayScale)
     }
 }
 
