@@ -116,8 +116,8 @@
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
-//! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
-//!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
+//! - A two-headed arrow such as `\xtwoheadrightarrow{n}` whose labels are wider than its glyph
+//!   when the font cannot grow the glyph, as STIX Two Math cannot
 //! - The tag of a row of an alignment that is not the whole formula, holds a horizontal rule or
 //!   is not one of lines, such as an `array`, because LaTeX allows no tag there
 //! - Text that holds a character that ends a line, such as U+2028

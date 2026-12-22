@@ -1162,6 +1162,73 @@ fn a_tag_on_a_row_that_amsmath_gives_none_is_unsupported() -> Result<(), String>
 }
 
 #[test]
+fn an_arrow_that_the_font_cannot_grow_is_built_from_parts() -> Result<(), String> {
+    let fonts = fonts()?;
+    let lay_out = |tex: &str| {
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        fonts
+            .lay_out(&formula, POINT_SIZE)
+            .map_err(|error| error.to_string())
+    };
+    let split = |layout: &FormulaLayout| {
+        let glyphs = layout.glyphs.iter().cloned();
+        glyphs.partition::<Vec<_>, _>(|glyph| glyph.point_size == POINT_SIZE)
+    };
+    let close = |ours: f32, theirs: f32| (ours - theirs).abs() < 0.5;
+    let script = 0.7 * POINT_SIZE;
+    let label = lay_out("\\scriptstyle abcdef")?.width;
+    let mu = POINT_SIZE / 18.0;
+
+    let long = lay_out("\\xlongequal{abcdef}")?;
+    let equals = lay_out("=")?;
+    let (row, above) = split(&long);
+    assert!(close(long.width, label + script));
+    assert!(close(above[0].x, script / 2.0));
+    assert!(
+        row.iter()
+            .all(|glyph| glyph.id == equals.glyphs[0].id && glyph.y == 0.0)
+    );
+    let longest_step = equals.width - 4.0 * mu;
+    assert!(row[0].x == 0.0 && close(row[row.len() - 1].x + equals.width, long.width));
+    assert!(
+        row.windows(2)
+            .all(|pair| pair[1].x - pair[0].x <= longest_step + 0.5)
+    );
+    assert_eq!(lay_out("\\xlongequal{}")?.width, equals.width);
+
+    for (pair, upper, lower) in [
+        ("xrightleftharpoons", "xrightharpoonup", "xleftharpoondown"),
+        ("xleftrightharpoons", "xleftharpoonup", "xrightharpoondown"),
+    ] {
+        let pair = lay_out(&format!("\\{pair}[b]{{abcdef}}"))?;
+        let upper = lay_out(&format!("\\{upper}[b]{{abcdef}}"))?;
+        let lower = lay_out(&format!("\\{lower}[b]{{abcdef}}"))?;
+        assert!(close(pair.width, label + 14.0 / 18.0 * script));
+        let (arrows, labels) = split(&pair);
+        let ((up, up_labels), (down, down_labels)) = (split(&upper), split(&lower));
+        let shift = 0.22 * 0.473 * POINT_SIZE;
+        let moved = up
+            .iter()
+            .map(|glyph| (glyph, -shift))
+            .chain(down.iter().map(|glyph| (glyph, shift)));
+        assert_eq!(arrows.len(), up.len() + down.len());
+        for (glyph, (single, shift)) in arrows.iter().zip(moved) {
+            assert_eq!((glyph.id, glyph.x), (single.id, single.x));
+            assert!(close(glyph.y, single.y + shift));
+        }
+        assert_eq!(labels[0].x, down_labels[0].x);
+        assert_eq!(labels[1].x, up_labels[1].x);
+    }
+    let formula = Formula::parse("\\xtwoheadrightarrow{abcdef}", Mode::Inline);
+    let formula = formula.map_err(|error| error.to_string())?;
+    assert_eq!(
+        fonts.lay_out(&formula, 16.0),
+        Err(Error::Unsupported(0..27))
+    );
+    Ok(())
+}
+
+#[test]
 fn every_prefix_of_the_math_corpus_lays_out_or_is_unsupported() -> Result<(), String> {
     let fonts = fonts()?;
     for line in read("../rork-markdown-math/tests/corpus.txt")?

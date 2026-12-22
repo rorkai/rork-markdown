@@ -1225,12 +1225,15 @@ fn level(style: Style) -> u8 {
 /// amsmath's `\ext@arrow` makes the arrow 14 mu wider than its wider script and centers each
 /// script over it with a kern of 3 mu on the side of the arrow's head, which puts the script
 /// 5.5 mu from the tail of an arrow that fits it. The padding is therefore 5.5 mu at the tail and
-/// 8.5 mu at the head.
+/// 8.5 mu at the head. The equals sign of `\xlongequal` has no head, and extarrows 1.2.0 gives it
+/// 9 mu on each side.
 fn arrow_padding(arrow: char) -> &'static str {
-    if matches!(arrow, '←' | '⇐' | '↩' | '↞' | '↼' | '↽') {
-        "padding-left:0.4722em;padding-right:0.3056em"
-    } else {
-        "padding-left:0.3056em;padding-right:0.4722em"
+    match arrow {
+        '=' => "padding-left:0.5em;padding-right:0.5em",
+        '←' | '⇐' | '↩' | '↞' | '↼' | '↽' => {
+            "padding-left:0.4722em;padding-right:0.3056em"
+        }
+        _ => "padding-left:0.3056em;padding-right:0.4722em",
     }
 }
 
