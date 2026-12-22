@@ -307,6 +307,10 @@
 //! one is centered, as TeX centers a display. The formula's tag joins its piece at the right edge
 //! of the line, where amsmath puts it.
 //!
+//! An attachment, which [`InlineAttachment`] describes, is laid out as an inline formula of one
+//! piece without glyphs. It has no isolate, so it takes the bidi level and the break opportunities
+//! that the analysis gives its U+FFFC.
+//!
 //! Every behavior of TextKit and Core Text that this module describes is that of macOS 27.0.1,
 //! observed on 2026-12-16, except the behaviors under a font matrix, the grouping and rounding of
 //! line metrics and the size of Apple Color Emoji from 28 points. `docs/TextEngineMeasurements.md`
@@ -334,10 +338,10 @@ use read_fonts::model;
 use read_fonts::types::F48Dot16;
 use rork_markdown_math::Mode;
 
-use crate::analysis::{Analysis, Analyzer, BreakIterator};
+use crate::analysis::{Analysis, Analyzer, BreakIterator, OBJECT_REPLACEMENT};
 use crate::display_list::{
-    FormulaPiece, Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Rectangle, RectangleKind,
-    Run, WritingDirection,
+    Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Piece, Rectangle, RectangleKind, Run,
+    WritingDirection,
 };
 use crate::fallback::{
     Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
@@ -483,6 +487,52 @@ impl Default for ParagraphStyle<'_> {
     }
 }
 
+/// An object among the text of a paragraph, which the paragraph's lines hold as boxes in place of
+/// the glyphs of its characters.
+#[derive(Clone, Debug)]
+pub enum InlineObject<'a> {
+    /// A formula.
+    Formula(InlineFormula<'a>),
+    /// A box that the host fills, such as with a picture.
+    Attachment(InlineAttachment),
+}
+
+impl InlineObject<'_> {
+    /// Returns the object's bytes in the text, or `None` when they would end past 4 GiB.
+    fn range(&self) -> Option<Range<u32>> {
+        match self {
+            Self::Formula(formula) => Some(formula.range.clone()),
+            Self::Attachment(InlineAttachment { offset, .. }) => {
+                Some(*offset..offset.checked_add(offset_of(OBJECT_REPLACEMENT.len_utf8()))?)
+            }
+        }
+    }
+}
+
+/// A box that takes the place of a U+FFFC in the text, where the host shows a picture or another
+/// view of its own, as `NSTextAttachment` does in TextKit.
+///
+/// The host gives the size of the box, which sits on the baseline. The box follows the order of the
+/// text around it, and a line can break before it and after it where UAX #14 lets a line break
+/// around U+FFFC. Each line grows to the height and depth of its boxes, rounded up to whole points.
+/// A box wider than its line takes a line of its own and reaches past the end of that line, so a
+/// host keeps its boxes as narrow as the lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InlineAttachment {
+    /// The byte offset of the attachment's U+FFFC in the text.
+    pub offset: u32,
+    /// The attachment's identity, which its piece in the display list keeps, so that the host can
+    /// tell which of its views belongs there.
+    pub identity: u32,
+    /// The width of the box, at least 0.
+    pub width: f32,
+    /// The height of the box above the baseline.
+    pub height: f32,
+    /// The depth of the box below the baseline, which can be negative but not below the negative of
+    /// the height.
+    pub depth: f32,
+}
+
 /// An inline formula of a paragraph, which the math module typeset and the paragraph's lines hold
 /// as the formula's pieces.
 ///
@@ -496,9 +546,9 @@ impl Default for ParagraphStyle<'_> {
 /// scrolls sideways there, so the line's content edges stay inside its box.
 #[derive(Clone, Debug)]
 pub struct InlineFormula<'a> {
-    /// The formula's bytes in the text, which start with U+2066 and end after U+2069, or at the
-    /// end of the text while the formula is open. A formula with nothing between them lays out as
-    /// text and has no pieces.
+    /// The formula's bytes in the text, which start with U+2066 and end after U+2069. While the
+    /// formula is open, they end at the end of the text or before the separator that ends the
+    /// paragraph there. A formula with nothing between them lays out as text and has no pieces.
     pub range: Range<u32>,
     /// Whether the formula's closing delimiter has arrived, so that `range` ends with the U+2069
     /// that closes the isolate. An open formula ends the text, and its source can end with a
@@ -539,12 +589,15 @@ pub struct InlineFormula<'a> {
 /// twice their separation.
 #[derive(Clone, Debug)]
 pub struct DisplayFormula<'a> {
+    /// The formula's bytes in the text, which are all of it, or all but the separator that ends
+    /// the paragraph.
+    pub range: Range<u32>,
     /// Whether the formula's closing delimiter has arrived.
     pub closed: bool,
     /// The formula's identity, which is the offset of its opening delimiter in the reply's
     /// source, in UTF-16 code units, and which its piece in the display list keeps.
     pub identity: u32,
-    /// The formula typeset from the paragraph's text in display style, as one piece.
+    /// The formula typeset from the text in `range` in display style, as one piece.
     pub layout: &'a FormulaLayout,
     /// The index in the fonts of the instance that draws each glyph of `layout`, at the glyph's
     /// point size.
@@ -586,9 +639,14 @@ pub enum Error {
     /// character boundary of the text or lies across two style runs, or one does not match its
     /// layout, as a glyph without a font or a piece that starts outside the formula's text does,
     /// or a layout holds a position, an advance or a size that is not finite. A display formula
-    /// fails the same way when its text lies across two style runs, its layout does not match it,
-    /// or its layout has more than one piece.
+    /// fails the same way when it leaves out text other than the separator that ends the
+    /// paragraph, its text lies across two style runs, its layout does not match it, or its layout
+    /// has more than one piece.
     InvalidFormulas,
+    /// The attachments come out of order or overlap with a formula, one does not lie at a U+FFFC of
+    /// the text, or a box has a size that is not finite, a negative width or a depth below the
+    /// negative of its height.
+    InvalidAttachments,
 }
 
 impl fmt::Display for Error {
@@ -611,6 +669,9 @@ impl fmt::Display for Error {
             Self::Shaping => "the text could not be shaped with one of the fonts",
             Self::InvalidFormulas => {
                 "the formulas overlap, split a style run or do not match their layouts"
+            }
+            Self::InvalidAttachments => {
+                "the attachments overlap a formula, do not lie at U+FFFC or have an invalid size"
             }
         })
     }
@@ -704,8 +765,8 @@ pub struct Typesetter {
     following: Option<Following>,
     runs: Vec<StyleRun>,
     refits: Vec<(Range<u32>, u16)>,
-    formulas: Formulas,
-    formula_breaks: Vec<u32>,
+    objects: InlineObjects,
+    piece_breaks: Vec<u32>,
     formula_glyphs: Vec<usize>,
     staged_pieces: Vec<StagedPiece>,
     staged_rules: Vec<StagedRule>,
@@ -743,8 +804,8 @@ impl Typesetter {
     /// this leaves without text drops out. A host can find clusters by another rule, as Swift's
     /// `Character` ends one inside the Balinese conjunct U+1B13 U+1B44 U+1B31, which the layout
     /// keeps whole (iOS 27.2 simulator, 2026-12-20).
-    /// `formulas` gives the inline formulas in the order of the text, which
-    /// [`InlineFormula`] describes. `style` sets the width and how the lines stack. Lines stack
+    /// `objects` gives the inline formulas and the attachments in the order of the text, which
+    /// [`InlineObject`] describes. `style` sets the width and how the lines stack. Lines stack
     /// from y = 0, and each one starts `style.line_spacing` below the bottom of the line before.
     /// Empty text has no lines. When the last character of `text` ends a line, such as a line
     /// feed, an empty line follows it, as in TextKit 2. U+000B ends a line inside the text, but a
@@ -777,13 +838,14 @@ impl Typesetter {
     /// advance in the layout is not finite, [`Error::InvalidMatrix`] when shaping does not support
     /// a font's matrix, [`Error::InvalidMetrics`] when a font has metrics that are not finite, and
     /// [`Error::Shaping`] when a font instance cannot shape the text, as [`shape::shape`]
-    /// describes. Returns [`Error::InvalidFormulas`] when `formulas` do not fit the text or their
-    /// layouts. `line_groups` is empty after an error.
+    /// describes. Returns [`Error::InvalidFormulas`] when the formulas among `objects` do not fit
+    /// the text or their layouts, and [`Error::InvalidAttachments`] when the attachments do not fit
+    /// the text or have a size that no box can have. `line_groups` is empty after an error.
     pub fn lay_out(
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        formulas: &[InlineFormula<'_>],
+        objects: &[InlineObject<'_>],
         fonts: &[FontInstance],
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
@@ -794,8 +856,8 @@ impl Typesetter {
             cache: None,
             language: style.language,
         };
-        let formulas = (formulas, Mode::Inline);
-        self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
+        let objects = (objects, Mode::Inline);
+        self.lay_out_runs(text, runs, objects, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph as [`Self::lay_out`] does, but gives each grapheme cluster that the
@@ -849,13 +911,13 @@ impl Typesetter {
     /// even when every cluster of the run takes another font.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the text, runs, formulas, provider, cache and style are separate inputs"
+        reason = "the text, runs, objects, provider, cache and style are separate inputs"
     )]
     pub fn lay_out_with_fallback(
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        formulas: &[InlineFormula<'_>],
+        objects: &[InlineObject<'_>],
         provider: &mut dyn FallbackProvider,
         cache: &FallbackCache,
         style: &ParagraphStyle<'_>,
@@ -866,22 +928,24 @@ impl Typesetter {
             cache: Some(cache),
             language: style.language,
         };
-        let formulas = (formulas, Mode::Inline);
-        self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
+        let objects = (objects, Mode::Inline);
+        self.lay_out_runs(text, runs, objects, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph that holds nothing but a display formula, which [`DisplayFormula`]
     /// describes, and replaces what `line_groups` held with its display list.
     ///
-    /// `text` is the formula's content, and `runs` give it the font instance whose metrics the
-    /// line box holds and its text style, as in [`Self::lay_out`]. The line box grows to the
-    /// height and depth of the formula, rounded up to whole points. Empty text has no lines and
-    /// no piece, as for a formula whose content has not arrived.
+    /// `text` is the formula's content with the separator that ends the paragraph, if it has one,
+    /// and `runs` give it the font instance whose metrics the line box holds and its text style, as
+    /// in [`Self::lay_out`]. The line box grows to the height and depth of the formula, rounded up
+    /// to whole points. Empty text has no lines and no piece, as for a formula whose content has
+    /// not arrived.
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the text lies
-    /// across two style runs or `formula` does not match its layout.
+    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the formula's
+    /// range lies across two style runs, leaves out more of the text than the separator, or does
+    /// not match the formula's layout.
     pub fn lay_out_display(
         &mut self,
         text: &str,
@@ -891,8 +955,8 @@ impl Typesetter {
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
     ) -> Result<(), Error> {
-        let whole = InlineFormula {
-            range: 0..u32::try_from(text.len()).unwrap_or(u32::MAX),
+        let whole = InlineObject::Formula(InlineFormula {
+            range: formula.range.clone(),
             closed: formula.closed,
             identity: formula.identity,
             layout: formula.layout,
@@ -900,8 +964,8 @@ impl Typesetter {
             style: formula.style,
             error_style: formula.error_style,
             rule_color: formula.rule_color,
-        };
-        let formulas = if text.is_empty() {
+        });
+        let objects = if formula.range == (0..0) && is_separator_or_empty(text) {
             &[]
         } else {
             std::slice::from_ref(&whole)
@@ -912,41 +976,41 @@ impl Typesetter {
             cache: None,
             language: style.language,
         };
-        let formulas = (formulas, Mode::Display);
-        self.lay_out_runs(text, runs, formulas, &mut fallback, style, line_groups)
+        let objects = (objects, Mode::Display);
+        self.lay_out_runs(text, runs, objects, &mut fallback, style, line_groups)
     }
 
     /// Lays out a paragraph with the fonts of `fallback`, and empties `line_groups` after an
-    /// error. The formulas lie among the paragraph's text when their mode is
+    /// error. The objects lie among the paragraph's text when their mode is
     /// [`Mode::Inline`], and one formula is the whole paragraph when it is [`Mode::Display`].
     pub(crate) fn lay_out_runs(
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        (formulas, mode): (&[InlineFormula<'_>], Mode),
+        (objects, mode): (&[InlineObject<'_>], Mode),
         fallback: &mut Fallback<'_>,
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
     ) -> Result<(), Error> {
         line_groups.clear();
         let mut taken = mem::take(&mut self.runs);
-        let mut layout_text = mem::take(&mut self.formulas.layout_text);
+        let mut layout_text = mem::take(&mut self.objects.layout_text);
         let fonts = fallback.provider.fonts().len();
         let laid_out = self
-            .formulas
-            .hold(text, runs, (formulas, mode), fonts, &mut layout_text)
+            .objects
+            .hold(text, runs, (objects, mode), fonts, &mut layout_text)
             .and_then(|held| {
                 let text = if held { layout_text.as_str() } else { text };
                 self.lay_out_lines(
                     text,
                     (runs, &mut taken),
-                    formulas,
+                    objects,
                     fallback,
                     style,
                     line_groups,
                 )
             });
-        self.formulas.layout_text = layout_text;
+        self.objects.layout_text = layout_text;
         self.runs = taken;
         self.release_tab_stops();
         if laid_out.is_err() {
@@ -1016,31 +1080,28 @@ impl Typesetter {
         self.indents = Indents::new(style);
     }
 
-    /// Takes each formula that [`Self::formulas`] holds as one word and one grapheme cluster at
-    /// the bidi level of its content in the analysis, which is a left-to-right isolate, except
-    /// that a line can start at each of its pieces when the formula is wider than a line that
-    /// starts with it.
-    fn hold_formulas_in_analysis(&mut self, text: &str) {
-        if self.formulas.held.is_empty() {
+    /// Takes each object that [`Self::objects`] holds as one word and one grapheme cluster at the
+    /// bidi level of its content in the analysis, except that a line can start at each piece of a
+    /// formula that is wider than a line that starts with it. The content of a formula is a
+    /// left-to-right isolate, so its level is even.
+    fn hold_objects_in_analysis(&mut self, text: &str) {
+        if self.objects.held.is_empty() {
             return;
         }
-        self.formula_breaks.clear();
-        for index in 0..self.formulas.held.len() {
-            let formula = &self.formulas.held[index];
-            if !fits_width(formula.width, self.frame(text, formula.range.start).width) {
-                let pieces = &self.formulas.pieces[formula.pieces.clone()];
+        self.piece_breaks.clear();
+        for index in 0..self.objects.held.len() {
+            let object = &self.objects.held[index];
+            if !fits_width(object.width, self.frame(text, object.range.start).width) {
+                let pieces = &self.objects.pieces[object.pieces.clone()];
                 let starts = pieces.iter().skip(1).map(|piece| piece.range.start);
-                self.formula_breaks.extend(starts);
+                self.piece_breaks.extend(starts);
             }
-            let level = self.level_at(formula.content.start);
-            self.formulas.held[index].level = level + level % 2;
+            let level = self.level_at(object.content.start);
+            let raised = if object.is_attachment { 0 } else { level % 2 };
+            self.objects.held[index].level = level + raised;
         }
-        let ranges = self
-            .formulas
-            .held
-            .iter()
-            .map(|formula| formula.range.clone());
-        self.analysis.hold_formulas(ranges, &self.formula_breaks);
+        let ranges = self.objects.held.iter().map(|object| object.range.clone());
+        self.analysis.hold_objects(ranges, &self.piece_breaks);
     }
 
     /// Returns the bidi level that the analysis resolved for the character at `offset`.
@@ -1052,12 +1113,13 @@ impl Typesetter {
 
     /// Lays out a paragraph whose style runs are `given`, after writing to `runs` the runs with
     /// the fonts that its grapheme clusters take. `text` holds a stand-in character for each
-    /// character of a formula that [`Self::formulas`] holds, as [`Formulas::hold`] writes it.
+    /// character of a formula that [`Self::objects`] holds, as [`InlineObjects::hold`] writes it,
+    /// and `objects` are those that the layout takes.
     fn lay_out_lines(
         &mut self,
         text: &str,
         (given, runs): (&[StyleRun], &mut Vec<StyleRun>),
-        formulas: &[InlineFormula<'_>],
+        objects: &[InlineObject<'_>],
         fallback: &mut Fallback<'_>,
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
@@ -1072,17 +1134,17 @@ impl Typesetter {
         }) {
             return Err(Error::InvalidPointSize);
         }
-        let analyzed = if self.formulas.held.is_empty() {
+        let analyzed = if self.objects.held.is_empty() {
             text
         } else {
-            self.formulas.analysis_text.as_str()
+            self.objects.analysis_text.as_str()
         };
         self.analyzer
             .analyze(analyzed, style.direction, &mut self.analysis)
             .map_err(|_| Error::TextTooLong)?;
         let given = &*runs_ending_with_clusters(given, &self.analysis, length);
         self.set_tabs_and_indents(text, style);
-        self.hold_formulas_in_analysis(text);
+        self.hold_objects_in_analysis(text);
         self.find_no_break_space_ends(text);
         self.find_content_ends(text, length);
         self.glyph_info.clear();
@@ -1153,7 +1215,7 @@ impl Typesetter {
             text_start: 0,
             held_before: Vec::new(),
         };
-        self.write_lines(text, runs, (fonts, formulas), style, &mut writer)
+        self.write_lines(text, runs, (fonts, objects), style, &mut writer)
     }
 
     /// Breaks the shaped paragraph in `text` into lines, stacks them as the module docs describe
@@ -1162,7 +1224,7 @@ impl Typesetter {
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        (fonts, formulas): (&[FontInstance], &[InlineFormula<'_>]),
+        (fonts, objects): (&[FontInstance], &[InlineObject<'_>]),
         style: &ParagraphStyle,
         writer: &mut Writer<'_>,
     ) -> Result<(), Error> {
@@ -1184,7 +1246,7 @@ impl Typesetter {
             };
             let line = (start..end, hyphenated, height);
             let (line_bottom, content) =
-                self.write_line(text, runs, (fonts, formulas), style, line, line_top, writer)?;
+                self.write_line(text, runs, (fonts, objects), style, line, line_top, writer)?;
             last_line = (start, fits_width(content, width));
             last_top = line_top;
             bottom = line_bottom;
@@ -1206,7 +1268,7 @@ impl Typesetter {
                 )
             };
             let line = (length..length, false, height);
-            self.write_line(text, runs, (fonts, formulas), style, line, top, writer)?;
+            self.write_line(text, runs, (fonts, objects), style, line, top, writer)?;
         }
         Ok(())
     }
@@ -1326,8 +1388,8 @@ impl Typesetter {
         for run in given {
             let mut start = run.range.start;
             while start < run.range.end {
-                if let Some(formula) = self.formulas.starting_at(start) {
-                    let end = self.formulas.held[formula].range.end;
+                if let Some(object) = self.objects.starting_at(start) {
+                    let end = self.objects.held[object].range.end;
                     push_run(runs, start..end, run.font, run.style);
                     previous = None;
                     start = end;
@@ -1342,7 +1404,7 @@ impl Typesetter {
                 let limit = fixed
                     .peek()
                     .map_or(run.range.end, |(range, _)| range.start.min(run.range.end))
-                    .min(self.formulas.next_start(start, run.range.end));
+                    .min(self.objects.next_start(start, run.range.end));
                 let covered =
                     self.covered_ascii_end(text, start, limit, fallback.instance(run.font));
                 if covered > start {
@@ -1413,7 +1475,7 @@ impl Typesetter {
         for item in &self.items {
             let instance = &fonts[usize::from(item.font)];
             let glyphs = &self.glyphs[item.glyphs.clone()];
-            if item.formula.is_some() {
+            if item.object.is_some() {
                 continue;
             }
             if !instance.font.has_color_tables()
@@ -1559,20 +1621,20 @@ impl Typesetter {
                     .last()
                     .map_or(length, |last| last.range.end);
             }
-            let formula = self.formulas.starting_at(start);
-            let end = match formula {
-                Some(formula) => self.formulas.held[formula].range.end,
+            let object = self.objects.starting_at(start);
+            let end = match object {
+                Some(object) => self.objects.held[object].range.end,
                 None => style_end
                     .min(level_run.range.end)
                     .min(script_run.range.end)
                     .min(mandatory.peek().copied().unwrap_or(length))
                     .min(separators.peek().copied().unwrap_or(length))
-                    .min(self.formulas.next_start(start, length)),
+                    .min(self.objects.next_start(start, length)),
             };
             if start >= part.end {
                 part = self.line_part(text, start, natural, part);
             }
-            let line_end_mark = (formula.is_none()
+            let line_end_mark = (object.is_none()
                 && is_right_to_left(level_run.level)
                 && part.direction == WritingDirection::RightToLeft)
                 .then(|| line_end_mark(&fonts[usize::from(style_run.font)].font, text, start..end))
@@ -1585,11 +1647,11 @@ impl Typesetter {
                 font_run_follows_mark: before.ends_with_mark(),
                 style: style_run.style,
                 style_run_start: style_start,
-                level: formula.map_or(level_run.level, |formula| self.formulas.held[formula].level),
+                level: object.map_or(level_run.level, |object| self.objects.held[object].level),
                 paragraph_direction: part.direction,
                 script: script_run.script,
                 line_end_mark,
-                formula,
+                object,
                 glyphs: 0..0,
             });
             start = end;
@@ -1612,9 +1674,9 @@ impl Typesetter {
         for item in &mut self.items {
             let start = self.glyphs.len();
             let shaped_end = line_break_start(text, &item.range);
-            if let Some(formula) = item.formula {
-                self.formulas
-                    .shape(formula, item.range.clone(), false, &mut self.glyphs);
+            if let Some(object) = item.object {
+                self.objects
+                    .shape(object, item.range.clone(), false, &mut self.glyphs);
             } else {
                 shape_text(
                     &fonts[usize::from(item.font)],
@@ -3515,7 +3577,7 @@ impl Typesetter {
                     .map_or(boundary.offset, |next| next.offset)
             };
             shape_alone(
-                (&self.items, &self.formulas),
+                (&self.items, &self.objects),
                 text,
                 fonts,
                 (start..beyond, (None, None)),
@@ -3576,7 +3638,7 @@ impl Typesetter {
             (None, None)
         };
         shape_alone(
-            (&self.items, &self.formulas),
+            (&self.items, &self.objects),
             text,
             fonts,
             (range, context),
@@ -4204,10 +4266,10 @@ impl Typesetter {
                 || (start > item.range.start && !self.keeps_glyphs(start));
             let glyphs = if reshape {
                 let first_glyph = self.reshaped.len();
-                if let Some(formula) = item.formula {
+                if let Some(object) = item.object {
                     let starts_line = start == range.start;
-                    self.formulas
-                        .shape(formula, start..end, starts_line, &mut self.reshaped);
+                    self.objects
+                        .shape(object, start..end, starts_line, &mut self.reshaped);
                 } else {
                     let context = if line_end_places_mark {
                         (None, None)
@@ -4262,7 +4324,7 @@ impl Typesetter {
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        (fonts, formulas): (&[FontInstance], &[InlineFormula<'_>]),
+        (fonts, objects): (&[FontInstance], &[InlineObject<'_>]),
         style: &ParagraphStyle,
         (range, hyphenated, line_height): (Range<u32>, bool, LineHeight),
         top: f64,
@@ -4293,10 +4355,10 @@ impl Typesetter {
         } else {
             direction
         };
-        let (advance, content) = self.stage(fonts, formulas, (frame.width, alignment));
-        let (ink_top, formula_box, scrolls) = self.measure_staged(frame.width);
+        let (advance, content) = self.stage(fonts, objects, (frame.width, alignment));
+        let (ink_top, piece_box, scrolls) = self.measure_staged(frame.width);
         let (mut height, mut baseline, spacing) =
-            line_height.measure((runs, fonts, self.table_metrics), style, top, formula_box);
+            line_height.measure((runs, fonts, self.table_metrics), style, top, piece_box);
         let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
         if overlap > INK_TOLERANCE {
             let raise = (overlap - INK_TOLERANCE).ceil();
@@ -4321,7 +4383,7 @@ impl Typesetter {
         let placed = frame.width.is_finite() && !scrolls;
         let origin = if let Some(start) = self.staged_origin {
             frame.left + start
-        } else if self.formulas.centered && placed {
+        } else if self.objects.centered && placed {
             frame.left + (frame.width - (content_right - content_left)) / 2.0 - content_left
         } else if alignment == WritingDirection::RightToLeft && placed {
             frame.left + frame.width - content_right
@@ -4464,7 +4526,7 @@ impl Typesetter {
         self.fill_suffix(
             suffix..content_end,
             (before_suffix, frame.width, width),
-            !right_to_left && !hyphenated && !self.formulas.any_in(&range),
+            !right_to_left && !hyphenated && !self.objects.any_in(&range),
         );
         Ok(())
     }
@@ -4801,8 +4863,8 @@ impl Typesetter {
         for index in 0..self.portions.len() {
             let portion = &self.portions[index];
             let item = &self.items[portion.item];
-            if let Some(formula) = item.formula {
-                self.build_formula_segments(index, formula, content_end);
+            if let Some(object) = item.object {
+                self.build_object_segments(index, object, content_end);
                 continue;
             }
             let mut start = portion.range.start;
@@ -4844,14 +4906,14 @@ impl Typesetter {
         }
     }
 
-    /// Adds the segments of portion `index`, which holds pieces of `formula`, as the content
-    /// inside the formula's isolate at the content's level and the U+2066 and U+2069 that the
-    /// portion holds at the levels that the analysis resolved for them. The isolate characters
-    /// have no glyphs, but their levels keep formulas side by side in the order of the text
-    /// around them, as two words would be.
-    fn build_formula_segments(&mut self, index: usize, formula: usize, content_end: u32) {
+    /// Adds the segments of portion `index`, which holds pieces of `object`, as the object's
+    /// content at its level and the U+2066 and U+2069 of a formula that the portion holds at the
+    /// levels that the analysis resolved for them. The isolate characters have no glyphs, but
+    /// their levels keep formulas side by side in the order of the text around them, as two words
+    /// would be.
+    fn build_object_segments(&mut self, index: usize, object: usize, content_end: u32) {
         let portion = &self.portions[index];
-        let formula = &self.formulas.held[formula];
+        let object = &self.objects.held[object];
         let (range, glyphs) = (portion.range.clone(), portion.glyphs.clone());
         let segment = |range: Range<u32>, level: u8, glyphs: Range<usize>| Segment {
             portion: index,
@@ -4860,25 +4922,25 @@ impl Typesetter {
             level,
             glyphs,
         };
-        let content = range.start.max(formula.content.start)..range.end.min(formula.content.end);
-        let start = (range.start == formula.range.start && range.start < formula.content.start)
-            .then(|| {
-                let isolate = range.start..formula.content.start;
+        let content = range.start.max(object.content.start)..range.end.min(object.content.end);
+        let start =
+            (range.start == object.range.start && range.start < object.content.start).then(|| {
+                let isolate = range.start..object.content.start;
                 segment(
                     isolate,
                     self.level_at(range.start),
                     glyphs.start..glyphs.start,
                 )
             });
-        let end = (range.end == formula.range.end && formula.content.end < range.end).then(|| {
-            let isolate = formula.content.end..range.end;
+        let end = (range.end == object.range.end && object.content.end < range.end).then(|| {
+            let isolate = object.content.end..range.end;
             segment(
                 isolate,
-                self.level_at(formula.content.end),
+                self.level_at(object.content.end),
                 glyphs.end..glyphs.end,
             )
         });
-        let content = segment(content, formula.level, glyphs);
+        let content = segment(content, object.level, glyphs);
         self.segments.extend(start);
         self.segments.push(content);
         self.segments.extend(end);
@@ -4929,30 +4991,27 @@ impl Typesetter {
         self.utf16.push(units);
     }
 
-    /// Returns the top of the ink of the staged line, which its formula pieces' boxes reach too,
-    /// the largest height and depth of those boxes, and whether one of them scrolls sideways
-    /// because it is wider than `width`, which it marks so.
+    /// Returns the top of the ink of the staged line, which its pieces' boxes reach too, the
+    /// largest height and depth of those boxes, and whether a piece of a formula among them
+    /// scrolls sideways because it is wider than `width`, which it marks so.
     fn measure_staged(&mut self, width: f64) -> (f32, (f32, f32), bool) {
         let mut ink_top = self
             .staged_glyphs
             .iter()
             .filter_map(|glyph| glyph.ink)
             .fold(f32::INFINITY, |highest, (top, _)| highest.min(top));
-        let mut formula_box = (0.0_f32, 0.0_f32);
+        let mut piece_box = (0.0_f32, 0.0_f32);
         let mut scrolls = false;
         for piece in &mut self.staged_pieces {
             ink_top = ink_top.min(-piece.height);
-            formula_box = (
-                formula_box.0.max(piece.height),
-                formula_box.1.max(piece.depth),
-            );
-            piece.scrolls = !fits_width(piece.right - piece.left, width);
+            piece_box = (piece_box.0.max(piece.height), piece_box.1.max(piece.depth));
+            piece.scrolls = !piece.is_attachment && !fits_width(piece.right - piece.left, width);
             scrolls |= piece.scrolls;
         }
-        (ink_top, formula_box, scrolls)
+        (ink_top, piece_box, scrolls)
     }
 
-    /// Returns whether every position of the staged line's glyphs, formula pieces and rules is
+    /// Returns whether every position of the staged line's glyphs, pieces and rules is
     /// finite once the line starts at `origin` and its baseline lies at `baseline`.
     fn staged_is_finite(&self, origin: f64, baseline: f32) -> bool {
         self.staged_glyphs.iter().all(|glyph| {
@@ -4987,7 +5046,7 @@ impl Typesetter {
     fn stage(
         &mut self,
         fonts: &[FontInstance],
-        formulas: &[InlineFormula<'_>],
+        objects: &[InlineObject<'_>],
         line: (f64, WritingDirection),
     ) -> (f64, Option<(f64, f64)>) {
         self.staged_runs.clear();
@@ -4999,10 +5058,17 @@ impl Typesetter {
         let mut content: Option<(f64, f64)> = None;
         for position in 0..self.order.len() {
             let index = self.order[position];
-            let formula = self.items[self.portions[self.segments[index].portion].item].formula;
-            let (advance, inside) = match formula {
-                Some(formula) => {
-                    let advance = self.stage_formula(fonts, formulas, (index, formula), pen, line);
+            let object = self.items[self.portions[self.segments[index].portion].item].object;
+            let (advance, inside) = match object {
+                Some(object) => {
+                    let advance = match &objects[self.objects.held[object].input] {
+                        InlineObject::Formula(formula) => {
+                            self.stage_formula(fonts, formula, (index, object), pen, line)
+                        }
+                        InlineObject::Attachment(attachment) => {
+                            self.stage_attachment(attachment, (index, object), pen)
+                        }
+                    };
                     (advance, advance)
                 }
                 None => self.stage_segment(fonts, index, (pen, content_pen)),
@@ -5137,8 +5203,35 @@ impl Typesetter {
         (advance, kept)
     }
 
-    /// Places the pieces of the held formula `formula` that segment `index` holds from x = `pen`,
-    /// with the glyphs and rules of each piece, and returns their advance.
+    /// Places the box of `attachment`, which segment `index` holds as the held object `object`, at
+    /// x = `pen`, and returns its width.
+    fn stage_attachment(
+        &mut self,
+        attachment: &InlineAttachment,
+        (index, object): (usize, usize),
+        pen: f64,
+    ) -> f64 {
+        let held = &self.objects.held[object];
+        self.staged_pieces.push(StagedPiece {
+            identity: attachment.identity,
+            object_text: held.utf16.clone(),
+            range: held.range.clone(),
+            left: pen,
+            right: pen + held.width,
+            height: attachment.height,
+            depth: attachment.depth,
+            runs: self.staged_runs.len()..self.staged_runs.len(),
+            rules: self.staged_rules.len()..self.staged_rules.len(),
+            rule_color: 0,
+            level: self.segments[index].level,
+            is_attachment: true,
+            scrolls: false,
+        });
+        held.width
+    }
+
+    /// Places the pieces of `input`, which segment `index` holds as the held object `object`, from
+    /// x = `pen`, with the glyphs and rules of each piece, and returns their advance.
     ///
     /// The glyphs of a piece form a glyph run for each font instance, text style and kind of
     /// glyph, color or outline, and each glyph's cluster is the piece's text, so a glyph run can
@@ -5149,8 +5242,8 @@ impl Typesetter {
     fn stage_formula(
         &mut self,
         fonts: &[FontInstance],
-        formulas: &[InlineFormula<'_>],
-        (index, formula): (usize, usize),
+        input: &InlineFormula<'_>,
+        (index, object): (usize, usize),
         pen: f64,
         line: (f64, WritingDirection),
     ) -> f64 {
@@ -5158,9 +5251,8 @@ impl Typesetter {
         let (level, trailing) = (segment.level, segment.trailing);
         let reshaped = self.portions[segment.portion].reshaped;
         let glyphs = segment.glyphs.clone();
-        let held = &self.formulas.held[formula];
-        let (input, formula_text) = (&formulas[held.input], held.utf16.clone());
-        let held_pieces = held.pieces.clone();
+        let held = &self.objects.held[object];
+        let (object_text, held_pieces) = (held.utf16.clone(), held.pieces.clone());
         let mut advance = 0.0;
         for position in glyphs {
             let glyph = if reshaped {
@@ -5171,7 +5263,7 @@ impl Typesetter {
             let pen = pen + advance;
             advance += glyph.x_advance;
             let left = pen + f64::from(glyph.x_offset);
-            let pieces = &self.formulas.pieces[held_pieces.clone()];
+            let pieces = &self.objects.pieces[held_pieces.clone()];
             let Ok(found) = pieces.binary_search_by_key(&glyph.cluster, |piece| piece.range.start)
             else {
                 continue;
@@ -5181,7 +5273,7 @@ impl Typesetter {
             let mut extent = (piece.height, piece.depth);
             let laid_out = &input.layout.pieces[piece.place];
             let rows = (!input.layout.rows.is_empty())
-                .then(|| place_rows(&input.layout.rows, width, line, self.formulas.centered));
+                .then(|| place_rows(&input.layout.rows, width, line, self.objects.centered));
             if let Some(rows) = &rows {
                 self.staged_origin = Some(rows.formula - left);
             }
@@ -5235,7 +5327,7 @@ impl Typesetter {
             }
             self.staged_pieces.push(StagedPiece {
                 identity: input.identity,
-                formula_text: formula_text.clone(),
+                object_text: object_text.clone(),
                 range,
                 left: edges.0,
                 right: edges.1,
@@ -5244,6 +5336,8 @@ impl Typesetter {
                 runs: first_run..self.staged_runs.len(),
                 rules: first_rule..self.staged_rules.len(),
                 rule_color: input.rule_color,
+                level,
+                is_attachment: false,
                 scrolls: false,
             });
         }
@@ -5488,16 +5582,16 @@ enum LineHeight {
 
 impl LineHeight {
     /// Returns the height of a line at `top` before its ink can grow it, where its baseline lies,
-    /// and the line spacing that the line holds below that height. `formula_box` holds the
-    /// largest height and depth of the line's formula pieces, which the line's ascent and descent
-    /// grow to hold, rounded up to whole points, keeping the line gap below them. Lines measure
+    /// and the line spacing that the line holds below that height. `piece_box` holds the
+    /// largest height and depth of the line's pieces, which the line's ascent and descent grow to
+    /// hold, rounded up to whole points, keeping the line gap below them. Lines measure
     /// every font by its tables when `table_metrics` is true.
     fn measure(
         self,
         (runs, fonts, table_metrics): (&[StyleRun], &[FontInstance], bool),
         style: &ParagraphStyle,
         top: f64,
-        formula_box: (f32, f32),
+        piece_box: (f32, f32),
     ) -> (f64, f64, f64) {
         let spacing = match self {
             Self::EmptyParagraph(_) => style.line_spacing,
@@ -5506,8 +5600,8 @@ impl LineHeight {
         match self {
             Self::Fonts(metrics) | Self::EmptyParagraph(metrics) => {
                 let (ascent, descent, below) = line_metrics(runs, fonts, metrics, table_metrics);
-                let ascent = ascent.max(f64::from(formula_box.0).ceil());
-                let deeper = (f64::from(formula_box.1).ceil() - descent).max(0.0);
+                let ascent = ascent.max(f64::from(piece_box.0).ceil());
+                let deeper = (f64::from(piece_box.1).ceil() - descent).max(0.0);
                 let (descent, below) = (descent + deeper, below + deeper);
                 let height = (ascent + descent).max(style.minimum_line_height) + (below - descent);
                 (height, top + (height - below), spacing)
@@ -5892,8 +5986,8 @@ struct Item {
     /// the mark decides whether it moves, with the offset of the last character that can decide
     /// it, as [`shape::line_end_reach`] finds it.
     line_end_mark: Option<(u32, u32)>,
-    /// The index of the held formula that the item is, as [`Formulas::held`] keeps it.
-    formula: Option<usize>,
+    /// The index of the held object that the item is, as [`InlineObjects::held`] keeps it.
+    object: Option<usize>,
     glyphs: Range<usize>,
 }
 
@@ -6321,13 +6415,13 @@ impl Hasher for GlyphKeyHasher {
     }
 }
 
-/// The formulas of the paragraph being laid out, with the texts that the layout reads in place of
-/// the paragraph's text.
+/// The formulas and attachments of the paragraph being laid out, with the texts that the layout
+/// reads in place of the paragraph's text.
 #[derive(Default)]
-struct Formulas {
-    /// The formulas that have content, in the order of the text.
-    held: Vec<HeldFormula>,
-    /// The pieces of the held formulas, formula after formula.
+struct InlineObjects {
+    /// The attachments and the formulas that have content, in the order of the text.
+    held: Vec<HeldObject>,
+    /// The pieces of the held objects, object after object.
     pieces: Vec<HeldPiece>,
     /// Whether the paragraph is a display formula that has closed, whose line is centered.
     centered: bool,
@@ -6339,33 +6433,37 @@ struct Formulas {
     layout_text: String,
 }
 
-impl Formulas {
-    /// Checks `formulas` against the paragraph's `text`, its style `runs` and the number of font
+impl InlineObjects {
+    /// Checks `objects` against the paragraph's `text`, its style `runs` and the number of font
     /// instances, keeps those that have content, and writes the text that the layout reads to
-    /// `layout_text`. Returns whether it keeps any formula, without which the layout reads the
+    /// `layout_text`. Returns whether it keeps any object, without which the layout reads the
     /// paragraph's own text. A formula in [`Mode::Display`] is the whole text, without isolates,
     /// and has one piece.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::TextTooLong`] when the text is 4 GiB or longer and
-    /// [`Error::InvalidFormulas`] when a formula does not fit the text, the runs or its layout.
+    /// Returns [`Error::TextTooLong`] when the text is 4 GiB or longer,
+    /// [`Error::InvalidFormulas`] when a formula does not fit the text, the runs or its layout, and
+    /// [`Error::InvalidAttachments`] when an attachment does not fit the text or has an invalid
+    /// size.
     fn hold(
         &mut self,
         text: &str,
         runs: &[StyleRun],
-        (formulas, mode): (&[InlineFormula<'_>], Mode),
+        (objects, mode): (&[InlineObject<'_>], Mode),
         fonts: usize,
         layout_text: &mut String,
     ) -> Result<bool, Error> {
         self.held.clear();
         self.pieces.clear();
-        let display = mode == Mode::Display;
-        self.centered = display && formulas.first().is_some_and(|formula| formula.closed);
-        if formulas.is_empty() {
+        self.centered = mode == Mode::Display
+            && matches!(objects, [InlineObject::Formula(formula)] if formula.closed);
+        if objects.is_empty() {
             return Ok(false);
         }
-        let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+        if u32::try_from(text.len()).is_err() {
+            return Err(Error::TextTooLong);
+        }
         let mut counted = (0, 0);
         let mut units = |offset: u32| {
             let (from, units) = &mut counted;
@@ -6377,50 +6475,30 @@ impl Formulas {
             *units
         };
         let mut end = 0;
-        for (input, formula) in formulas.iter().enumerate() {
-            let range = formula.range.clone();
-            let next_run = runs.partition_point(|run| run.range.end <= range.start);
-            let valid = range.start >= end
-                && range.start < range.end
-                && range.end <= length
-                && text.is_char_boundary(index(range.start))
-                && text.is_char_boundary(index(range.end))
-                && (display || text[bytes(&range)].starts_with(ISOLATE_START))
-                && runs
-                    .get(next_run)
-                    .is_none_or(|run| run.range.end >= range.end)
-                && formula.glyph_fonts.len() == formula.layout.glyphs.len()
-                && formula
-                    .glyph_fonts
-                    .iter()
-                    .all(|&font| usize::from(font) < fonts)
-                && (!display || formula.layout.pieces.len() == 1)
-                && (display || formula.layout.rows.is_empty())
-                && layout_is_valid(formula.layout);
-            if !valid {
-                return Err(Error::InvalidFormulas);
-            }
-            end = range.end;
-            let (opening, closing) = if display {
-                (0, 0)
-            } else {
-                let source = &text[bytes(&range)];
-                let closed = source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END);
-                if (formula.closed && !closed) || (!formula.closed && range.end < length) {
-                    return Err(Error::InvalidFormulas);
-                }
-                (
-                    ISOLATE_LENGTH,
-                    if formula.closed { ISOLATE_LENGTH } else { 0 },
-                )
+        for (input, object) in objects.iter().enumerate() {
+            let (invalid, is_attachment) = match object {
+                InlineObject::Formula(_) => (Error::InvalidFormulas, false),
+                InlineObject::Attachment(_) => (Error::InvalidAttachments, true),
             };
-            let content = range.start + offset_of(opening)..range.end - offset_of(closing);
-            if content.is_empty() {
-                continue;
-            }
+            let range = object
+                .range()
+                .filter(|range| range.start >= end && range.start < range.end)
+                .filter(|range| text.get(bytes(range)).is_some())
+                .ok_or(invalid)?;
+            end = range.end;
             let first = self.pieces.len();
-            let width = self.hold_pieces(text, formula, range.clone(), content.clone())?;
-            self.held.push(HeldFormula {
+            let held = match object {
+                InlineObject::Formula(formula) => {
+                    self.hold_formula(text, runs, (formula, mode), fonts)?
+                }
+                InlineObject::Attachment(attachment) => {
+                    Some(self.hold_attachment(text, attachment, range.clone())?)
+                }
+            };
+            let Some((content, width)) = held else {
+                continue;
+            };
+            self.held.push(HeldObject {
                 input,
                 utf16: units(range.start)..units(range.end),
                 range,
@@ -6428,6 +6506,7 @@ impl Formulas {
                 level: 0,
                 pieces: first..self.pieces.len(),
                 width,
+                is_attachment,
             });
         }
         if self.held.is_empty() {
@@ -6437,14 +6516,102 @@ impl Formulas {
         Ok(true)
     }
 
+    /// Checks a formula whose range lies in `text` and keeps its pieces, and returns its content
+    /// with the advance of the pieces and the space between them, or `None` when it has no content.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidFormulas`] when the formula does not fit the text, the runs or its
+    /// layout.
+    fn hold_formula(
+        &mut self,
+        text: &str,
+        runs: &[StyleRun],
+        (formula, mode): (&InlineFormula<'_>, Mode),
+        fonts: usize,
+    ) -> Result<Option<(Range<u32>, f64)>, Error> {
+        let display = mode == Mode::Display;
+        let range = formula.range.clone();
+        let source = &text[bytes(&range)];
+        let next_run = runs.partition_point(|run| run.range.end <= range.start);
+        let isolated = source.starts_with(ISOLATE_START)
+            && (!formula.closed
+                || source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END));
+        let valid = (display && range.start == 0 || !display && isolated)
+            && (!display && formula.closed || is_separator_or_empty(&text[index(range.end)..]))
+            && runs
+                .get(next_run)
+                .is_none_or(|run| run.range.end >= range.end)
+            && formula.glyph_fonts.len() == formula.layout.glyphs.len()
+            && formula
+                .glyph_fonts
+                .iter()
+                .all(|&font| usize::from(font) < fonts)
+            && (!display || formula.layout.pieces.len() == 1)
+            && (display || formula.layout.rows.is_empty())
+            && layout_is_valid(formula.layout);
+        if !valid {
+            return Err(Error::InvalidFormulas);
+        }
+        let (opening, closing) = match (display, formula.closed) {
+            (true, _) => (0, 0),
+            (false, true) => (ISOLATE_LENGTH, ISOLATE_LENGTH),
+            (false, false) => (ISOLATE_LENGTH, 0),
+        };
+        let content = range.start + offset_of(opening)..range.end - offset_of(closing);
+        if content.is_empty() {
+            return Ok(None);
+        }
+        let width = self.hold_pieces(text, formula, range, content.clone())?;
+        Ok(Some((content, width)))
+    }
+
+    /// Checks an attachment whose bytes in `text` are `range` and keeps its box as one piece, and
+    /// returns its content, which is all of its text, with the width of the box.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidAttachments`] when the text at `range` is not U+FFFC or the box has
+    /// a size that is not finite, a negative width or a depth below the negative of its height.
+    fn hold_attachment(
+        &mut self,
+        text: &str,
+        attachment: &InlineAttachment,
+        range: Range<u32>,
+    ) -> Result<(Range<u32>, f64), Error> {
+        let &InlineAttachment {
+            width,
+            height,
+            depth,
+            ..
+        } = attachment;
+        let valid = text[bytes(&range)].starts_with(OBJECT_REPLACEMENT)
+            && [width, height, depth].iter().all(|value| value.is_finite())
+            && width >= 0.0
+            && depth >= -height;
+        if !valid {
+            return Err(Error::InvalidAttachments);
+        }
+        let width = f64::from(width);
+        self.pieces.push(HeldPiece {
+            place: 0,
+            range: range.clone(),
+            glue: 0.0,
+            width,
+            height,
+            depth,
+        });
+        Ok((range, width))
+    }
+
     /// Writes the text that bidi analysis reads, in which each held inline formula keeps its
     /// isolates, and to `layout_text` the text that every other step reads, from the paragraph's
-    /// `text`.
+    /// `text`. Both keep the U+FFFC of an attachment.
     fn write_texts(&mut self, text: &str, layout_text: &mut String) {
         self.analysis_text.clear();
         layout_text.clear();
         let mut written = 0;
-        for formula in &self.held {
+        for formula in self.held.iter().filter(|object| !object.is_attachment) {
             let range = bytes(&formula.range);
             for written_text in [&mut self.analysis_text, &mut *layout_text] {
                 written_text.push_str(&text[written..range.start]);
@@ -6544,39 +6711,39 @@ impl Formulas {
         Ok(width)
     }
 
-    /// Returns the index of the held formula that starts at `offset`.
+    /// Returns the index of the held object that starts at `offset`.
     fn starting_at(&self, offset: u32) -> Option<usize> {
         let found = self
             .held
-            .partition_point(|formula| formula.range.start < offset);
+            .partition_point(|object| object.range.start < offset);
         self.held
             .get(found)
-            .filter(|formula| formula.range.start == offset)
+            .filter(|object| object.range.start == offset)
             .map(|_| found)
     }
 
-    /// Returns whether a held formula lies at least partly in `range`.
+    /// Returns whether a held object lies at least partly in `range`.
     fn any_in(&self, range: &Range<u32>) -> bool {
         let found = self
             .held
-            .partition_point(|formula| formula.range.end <= range.start);
+            .partition_point(|object| object.range.end <= range.start);
         self.held
             .get(found)
-            .is_some_and(|formula| formula.range.start < range.end)
+            .is_some_and(|object| object.range.start < range.end)
     }
 
-    /// Returns where the first held formula that starts after `offset` starts, or `limit` when
+    /// Returns where the first held object that starts after `offset` starts, or `limit` when
     /// none does before it.
     fn next_start(&self, offset: u32, limit: u32) -> u32 {
         let found = self
             .held
-            .partition_point(|formula| formula.range.start <= offset);
+            .partition_point(|object| object.range.start <= offset);
         self.held
             .get(found)
-            .map_or(limit, |formula| formula.range.start.min(limit))
+            .map_or(limit, |object| object.range.start.min(limit))
     }
 
-    /// Writes to `glyphs` a glyph for each piece of the held formula `formula` that starts in
+    /// Writes to `glyphs` a glyph for each piece of the held object `object` that starts in
     /// `range`, which moves the pen over the space before the piece and the piece's box.
     ///
     /// The glyph of a piece that starts `range` on a line that `range` starts leaves out the space
@@ -6584,15 +6751,15 @@ impl Formulas {
     /// the text is shaped again, as HarfRust's `unsafe_to_break` flag tells for any other glyph.
     fn shape(
         &self,
-        formula: usize,
+        object: usize,
         range: Range<u32>,
         starts_line: bool,
         glyphs: &mut Vec<ShapedGlyph>,
     ) {
-        let Some(formula) = self.held.get(formula) else {
+        let Some(object) = self.held.get(object) else {
             return;
         };
-        let pieces = &self.pieces[formula.pieces.clone()];
+        let pieces = &self.pieces[object.pieces.clone()];
         let first = pieces.partition_point(|piece| piece.range.start < range.start);
         for piece in &pieces[first..] {
             if piece.range.start >= range.end {
@@ -6616,33 +6783,34 @@ impl Formulas {
     }
 }
 
-/// An inline formula that has content, as [`Formulas::hold`] keeps it.
-struct HeldFormula {
-    /// The index of the formula among those that the layout takes.
+/// An attachment or an inline formula that has content, as [`InlineObjects::hold`] keeps it.
+struct HeldObject {
+    /// The index of the object among those that the layout takes.
     input: usize,
     range: Range<u32>,
-    /// The formula's text range in UTF-16 code units from the start of the text.
+    /// The object's text range in UTF-16 code units from the start of the text.
     utf16: Range<u32>,
     /// The formula's text between its U+2066 and its U+2069, or the end of the text while it is
-    /// open.
+    /// open, and all of the attachment's text.
     content: Range<u32>,
-    /// The bidi level of the formula's content inside its left-to-right isolate, which is even,
+    /// The bidi level of the content. That of a formula inside its left-to-right isolate is even,
     /// so its pieces keep their order. Where the text around the formula is nested too deep for
     /// the isolate to open a level, the content takes the next even level, as rule I2 of UAX #9
     /// raises a left-to-right character.
     level: u8,
-    /// The formula's pieces among [`Formulas::pieces`].
+    /// The object's pieces among [`InlineObjects::pieces`].
     pieces: Range<usize>,
-    /// The advance of the formula's pieces with the space between them.
+    /// The advance of the object's pieces with the space between them.
     width: f64,
+    is_attachment: bool,
 }
 
-/// A piece of an inline formula, as [`Formulas::hold`] keeps it.
+/// A piece of an inline formula or the box of an attachment, as [`InlineObjects::hold`] keeps it.
 struct HeldPiece {
-    /// The index of the piece among the pieces of the formula's layout.
+    /// The index of the piece among the pieces of the formula's layout, or 0 for an attachment.
     place: usize,
-    /// The piece's bytes in the text, which start at the formula's start for its first piece and
-    /// end at the formula's end for its last.
+    /// The piece's bytes in the text, which start at the object's start for its first piece and
+    /// end at the object's end for its last.
     range: Range<u32>,
     /// The space between the box of the piece before and this piece's box, which is 0 for the
     /// first piece and never negative, because the layout's pieces never overlap.
@@ -6652,12 +6820,13 @@ struct HeldPiece {
     depth: f32,
 }
 
-/// A formula piece of a line, with its box from the line's start before the line is written.
+/// A piece of a line, with its box from the line's start before the line is written.
 #[derive(Clone, Debug)]
 struct StagedPiece {
     identity: u32,
-    /// The formula's text range in UTF-16 code units from the start of the text.
-    formula_text: Range<u32>,
+    /// The text range of the piece's formula or attachment in UTF-16 code units from the start of
+    /// the text.
+    object_text: Range<u32>,
     range: Range<u32>,
     left: f64,
     right: f64,
@@ -6666,6 +6835,8 @@ struct StagedPiece {
     runs: Range<usize>,
     rules: Range<usize>,
     rule_color: u16,
+    level: u8,
+    is_attachment: bool,
     scrolls: bool,
 }
 
@@ -6716,8 +6887,8 @@ struct LineBox {
 }
 
 impl LineBox {
-    /// Returns the line's entry in a line group, whose runs are those in `runs`, whose formula
-    /// pieces are those in `pieces`, and which hold what `part` covers, or the whole line, whose
+    /// Returns the line's entry in a line group, whose runs are those in `runs`, whose pieces are
+    /// those in `pieces`, and which hold what `part` covers, or the whole line, whose
     /// text is `whole_line`, when it has one entry.
     fn entry(
         &self,
@@ -6756,8 +6927,8 @@ impl LineBox {
             text_length: text.end - text.start,
             first_run: index_of(runs.start),
             run_count: index_of(runs.len()),
-            first_formula_piece: index_of(pieces.start),
-            formula_piece_count: index_of(pieces.len()),
+            first_piece: index_of(pieces.start),
+            piece_count: index_of(pieces.len()),
             direction: self.direction,
         }
     }
@@ -6771,13 +6942,13 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// Writes a line whose runs and glyphs `runs` and `glyphs` hold, with the formula pieces and
+    /// Writes a line whose runs and glyphs `runs` and `glyphs` hold, with the pieces and the
     /// rules in `pieces` and `rules`, starting a new line group when the last one is full and
     /// continuing the line into the next one when it holds more glyphs than one line group.
     ///
     /// A piece's entry repeats in each line group that holds one of its runs, and a piece without
-    /// runs goes into the first line group that holds the runs before it. Its rules go into the
-    /// first line group that it reaches.
+    /// runs goes into the line group where the runs before it end. Its rules go into the first line
+    /// group that it reaches.
     ///
     /// Returns [`Error::InvalidPointSize`] when the advance of a glyph run is not finite.
     fn write(
@@ -6845,13 +7016,13 @@ impl Writer<'_> {
                 }
                 run_index += 1;
             }
-            let first_piece = group.formula_pieces.len();
+            let first_piece = group.pieces.len();
             write_pieces(
                 group,
                 &mut part,
                 line,
                 (pieces, rules),
-                (touched_start..touched_end, first_run),
+                (touched_start..touched_end, run_index, first_run),
                 &mut decorated,
                 &units,
             );
@@ -6865,7 +7036,7 @@ impl Writer<'_> {
                 units(line_start)..units(line_start + offset_of(utf16.len().saturating_sub(1)))
             });
             let runs = first_run..group.runs.len();
-            let line_pieces = first_piece..group.formula_pieces.len();
+            let line_pieces = first_piece..group.pieces.len();
             group
                 .lines
                 .push(line.entry(&part, whole_line, (runs, line_pieces)));
@@ -6890,24 +7061,25 @@ impl Writer<'_> {
     }
 }
 
-/// Writes to `group` the entries of the formula pieces of a line that it reaches, given the
+/// Writes to `group` the entries of the pieces of a line that it reaches, given the
 /// line's staged runs in `touched` that it holds from its run `first_run` on, adds what they
-/// cover to `part`, and writes the rules of each piece that `decorated` does not count yet.
+/// cover to `part`, and writes the rules of each piece that `decorated` does not count yet. The
+/// first `written` of the line's staged runs end in this group or an earlier one.
 ///
 /// A piece reaches the group when the group holds one of its runs, or, for a piece without runs,
-/// when the group holds the runs before it and no earlier group took the piece.
+/// when the runs before it end in the group and no earlier group took the piece.
 fn write_pieces(
     group: &mut LineGroupContents,
     part: &mut Part,
     line: &LineBox,
     (pieces, rules): (&[StagedPiece], &[StagedRule]),
-    (touched, first_run): (Range<usize>, usize),
+    (touched, written, first_run): (Range<usize>, usize, usize),
     decorated: &mut usize,
     units: &impl Fn(u32) -> u32,
 ) {
     for (place, piece) in pieces.iter().enumerate() {
         let reached = if piece.runs.is_empty() {
-            place >= *decorated && piece.runs.start <= touched.end
+            place >= *decorated && piece.runs.start <= written
         } else {
             piece.runs.start < touched.end && piece.runs.end > touched.start
         };
@@ -6948,10 +7120,10 @@ fn write_pieces(
         } else {
             part.text.start.min(text.start)..part.text.end.max(text.end)
         };
-        group.formula_pieces.push(FormulaPiece {
-            formula_id: piece.identity,
-            formula_text_start: piece.formula_text.start,
-            formula_text_length: piece.formula_text.end - piece.formula_text.start,
+        group.pieces.push(Piece {
+            object_id: piece.identity,
+            object_text_start: piece.object_text.start,
+            object_text_length: piece.object_text.end - piece.object_text.start,
             text_start: text.start,
             text_length: text.end - text.start,
             left,
@@ -6964,6 +7136,8 @@ fn write_pieces(
             rectangle_count: index_of(group.rectangles.len() - first_rectangle),
             first_stroke: index_of(group.strokes.len()),
             stroke_count: 0,
+            bidi_level: piece.level,
+            is_attachment: piece.is_attachment,
             scrolls: piece.scrolls,
         });
     }
@@ -7243,7 +7417,7 @@ fn group_clusters(
 /// of the item that `context` names before or after the range is shaped with it, as
 /// [`shape_with_context`] shapes it.
 fn shape_alone(
-    (items, formulas): (&[Item], &Formulas),
+    (items, objects): (&[Item], &InlineObjects),
     text: &str,
     fonts: &[FontInstance],
     (range, context): (Range<u32>, (Option<u32>, Option<u32>)),
@@ -7254,8 +7428,8 @@ fn shape_alone(
     let Some(item) = items.get(items.partition_point(|item| item.range.end <= range.start)) else {
         return Ok(());
     };
-    if let Some(formula) = item.formula {
-        formulas.shape(formula, range, starts_line, glyphs);
+    if let Some(object) = item.object {
+        objects.shape(object, range, starts_line, glyphs);
         return Ok(());
     }
     let line = item.line((None, hyphenated.then_some(range.end)), hyphenated);
@@ -7660,6 +7834,12 @@ fn starts_paragraph(text: &str, offset: u32) -> bool {
 /// feed, a carriage return and U+2029 do.
 pub(crate) fn ends_paragraph(character: char) -> bool {
     matches!(character, '\n' | '\r' | '\u{2029}')
+}
+
+/// Returns whether `text` is empty or nothing but the separator that ends a paragraph, which is a
+/// line feed, a carriage return, a carriage return with a line feed, or U+2029.
+fn is_separator_or_empty(text: &str) -> bool {
+    matches!(text, "" | "\n" | "\r" | "\r\n" | "\u{2029}")
 }
 
 /// Returns whether `range` holds a whole paragraph of `text` that is nothing but a line end of one

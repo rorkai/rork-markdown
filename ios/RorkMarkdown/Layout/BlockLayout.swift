@@ -20,8 +20,20 @@ package struct LinkArea: Equatable, Sendable {
     /// The link's text as the reader sees it.
     package var text: String
 
+    /// The UTF-16 offsets of the link in ``UnitLayout/text``.
+    package var range: Range<Int>
+
     /// The rectangles that the link's text covers, one for each line, in the block's coordinates.
     package var frames: [CGRect]
+}
+
+/// The box that takes the place of a picture in a laid-out block.
+package struct AttachmentArea: Equatable, Sendable {
+    /// The offset of the picture's `!` in the reply's source, in UTF-16 code units.
+    package var identity: UInt32
+
+    /// The box in the block's coordinates.
+    package var frame: CGRect
 }
 
 /// One block laid out by TextKit 2 at a fixed width, ready to draw.
@@ -742,6 +754,7 @@ package final class BlockLayout: UnitLayout {
                 LinkArea(
                     destination: destination,
                     text: string.attributedSubstring(from: range).string,
+                    range: range.lowerBound..<range.upperBound,
                     frames: frames
                 )
             )

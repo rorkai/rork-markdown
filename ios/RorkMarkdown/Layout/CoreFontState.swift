@@ -174,13 +174,13 @@ package final class CoreFontState: Sendable {
         /// The formula's range in the paragraph's UTF-8 text.
         ///
         /// An inline formula lies in the text as U+2066, its content and, once it closes,
-        /// U+2069, so its range starts at its U+2066 and ends after its U+2069, or at the end of
-        /// the text while it is open. A display formula's range is the whole text, which is its
-        /// content.
+        /// U+2069, so its range starts at its U+2066 and ends after its U+2069. The range of an
+        /// open formula and that of a display formula, which is all of the text, end before the
+        /// separator that ends the paragraph.
         package var range: Range<Int>
 
         /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code
-        /// units, which the display list's formula pieces keep.
+        /// units, which the formula's pieces in the display list keep.
         package var identity: UInt32
 
         /// Whether the formula's closing delimiter has arrived.
@@ -294,6 +294,44 @@ package final class CoreFontState: Sendable {
             self.textStyle = textStyle
             self.errorTextStyle = errorTextStyle
             self.ruleColorRole = ruleColorRole
+        }
+    }
+
+    /// An attachment of a paragraph, a box that takes the place of a U+FFFC in the paragraph's
+    /// text, as `NSTextAttachment` does in TextKit.
+    ///
+    /// The box sits on the baseline. One wider than its line takes a line of its own and reaches
+    /// past the end of that line.
+    package struct Attachment: Equatable, Sendable {
+        /// The offset of the attachment's U+FFFC in the paragraph's UTF-8 text.
+        package var offset: Int
+
+        /// The attachment's identity, which its piece in the display list keeps.
+        package var identity: UInt32
+
+        /// The width of the box in points, at least 0.
+        package var width: CGFloat
+
+        /// The height of the box above the baseline in points.
+        package var height: CGFloat
+
+        /// The depth of the box below the baseline in points, which can be negative but not below
+        /// the negative of the height.
+        package var depth: CGFloat
+
+        /// Creates an attachment.
+        package init(
+            offset: Int,
+            identity: UInt32,
+            width: CGFloat,
+            height: CGFloat,
+            depth: CGFloat = 0
+        ) {
+            self.offset = offset
+            self.identity = identity
+            self.width = width
+            self.height = height
+            self.depth = depth
         }
     }
 
@@ -853,19 +891,21 @@ package final class CoreFontState: Sendable {
     ///
     /// The runs cover the text in order without gaps, and each names a font that ``add(_:)``
     /// added to this state. Empty text gives a display list without line groups. A paragraph with
-    /// formulas lays each one out as the pieces that the display list's formula pieces name, or
-    /// as its text when the core cannot typeset it, which
-    /// ``CoreDisplayList/formulasShownAsSource()`` then names.
+    /// formulas lays each one out as pieces of its display list, or as its text when the core
+    /// cannot typeset it, which ``CoreDisplayList/formulasShownAsSource()`` then names. Each
+    /// attachment is one piece. The attachments come in the order of the text, outside the
+    /// formulas.
     ///
-    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas or the style,
-    ///   such as a tab stop that aligns other than left or natural, or a math font without a
-    ///   `MATH` table, or if a font cannot shape the text. ``Failure/lineGroup(_:)`` if the core
-    ///   returns a line group that breaks the format.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas, the
+    ///   attachments or the style, such as a tab stop that aligns other than left or natural, or a
+    ///   math font without a `MATH` table, or if a font cannot shape the text.
+    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
     package func displayList(
         for text: String,
         runs: [StyleRun],
         style: ParagraphStyle,
-        formulas: Formulas? = nil
+        formulas: Formulas? = nil,
+        attachments: [Attachment] = []
     ) throws(Failure) -> CoreDisplayList {
         let coreRuns = runs.map { run in
             RmdStyleRun(
@@ -886,6 +926,15 @@ package final class CoreFontState: Sendable {
                 closed: formula.isClosed,
                 display: formula.isDisplay,
                 shows_source: formula.showsSource
+            )
+        }
+        let coreAttachments = attachments.map { attachment in
+            RmdAttachment(
+                start: UInt32(clamping: attachment.offset),
+                identity: attachment.identity,
+                width: Float(attachment.width),
+                height: Float(attachment.height),
+                depth: Float(attachment.depth)
             )
         }
         var text = text
@@ -917,6 +966,8 @@ package final class CoreFontState: Sendable {
                                 coreRuns,
                                 coreRuns.count,
                                 nil,
+                                coreAttachments,
+                                coreAttachments.count,
                                 &coreStyle,
                                 &displayList
                             )
@@ -962,6 +1013,8 @@ package final class CoreFontState: Sendable {
                             coreRuns,
                             coreRuns.count,
                             &paragraphFormulas,
+                            coreAttachments,
+                            coreAttachments.count,
                             &coreStyle,
                             &displayList
                         )

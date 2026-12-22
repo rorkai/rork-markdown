@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::display_list::{
-    FormulaPiece, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
+    LineGroup, LineGroupContents, MAX_GLYPHS, Piece, WritingDirection,
 };
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
@@ -20,8 +20,8 @@ use rork_markdown_layout::shape::{
     FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
 };
 use rork_markdown_layout::typesetter::{
-    DisplayFormula, Error, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
-    Typesetter,
+    DisplayFormula, Error, InlineAttachment, InlineFormula, InlineObject, ParagraphStyle, StyleRun,
+    TabAlignment, TabStop, Typesetter,
 };
 use thread_time::thread_time;
 
@@ -5366,7 +5366,7 @@ fn a_stop_past_the_box_moves_no_tab_further_on_a_line_that_holds_a_formula()
     let layout = formula_of_glyphs(1);
     let glyph_fonts = vec![0; layout.glyphs.len()];
     let text = "aa\u{2066}x\u{2069}\t ";
-    let formulas = [inline_formula(2..9, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(2..9, &layout, &glyph_fonts)].map(InlineObject::Formula);
     for stop in [40.0, 48.0] {
         let stops = natural_stops(&[stop]);
         let style = ParagraphStyle {
@@ -9278,7 +9278,7 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let layout = formula_of_glyphs(count);
     let glyph_fonts = vec![0; layout.glyphs.len()];
     let text = "a\u{2066}x\u{2069}";
-    let formulas = [inline_formula(1..8, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(1..8, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
     Typesetter::new().lay_out(
         text,
@@ -9288,14 +9288,11 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
         &ParagraphStyle::default(),
         &mut groups,
     )?;
-    let pieces: Vec<&FormulaPiece> = groups
-        .iter()
-        .flat_map(|group| &group.formula_pieces)
-        .collect();
+    let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
     let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = pieces
         .iter()
         .map(|piece| {
-            let ranges = (piece.formula_id, piece.text_start, piece.text_length);
+            let ranges = (piece.object_id, piece.text_start, piece.text_length);
             (
                 ranges.0,
                 ranges.1,
@@ -9311,7 +9308,7 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let piece_glyphs: usize = groups
         .iter()
         .flat_map(|group| {
-            group.formula_pieces.iter().flat_map(|piece| {
+            group.pieces.iter().flat_map(|piece| {
                 let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
                 group.runs[runs].iter().map(|run| run.glyph_count as usize)
             })
@@ -9406,14 +9403,195 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
         ),
     ];
     for (formulas, expected) in cases {
+        let objects: Vec<_> = formulas.into_iter().map(InlineObject::Formula).collect();
         let mut groups = Vec::new();
         let laid_out = Typesetter::new().lay_out(
             text,
             &runs,
-            &formulas,
+            &objects,
             &fonts,
             &ParagraphStyle::default(),
             &mut groups,
+        );
+        assert_eq!(laid_out, expected);
+    }
+    Ok(())
+}
+
+/// Returns an attachment 20 points wide, 15 points high and 3 points deep at byte `offset`.
+fn inline_attachment(offset: u32, identity: u32) -> InlineAttachment {
+    InlineAttachment {
+        offset,
+        identity,
+        width: 20.0,
+        height: 15.0,
+        depth: 3.0,
+    }
+}
+
+#[test]
+fn an_attachment_lies_beside_a_formula_and_a_mark_after_it_stays_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 0)]).instance()?];
+    let layout = formula_of_glyphs(1);
+    let glyph_fonts = [0];
+    let text = "a\u{2066}x\u{2069}\u{FFFC}\u{301}a";
+    let objects = [
+        InlineObject::Formula(inline_formula(1..8, &layout, &glyph_fonts)),
+        InlineObject::Attachment(inline_attachment(8, 9)),
+    ];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &objects,
+        &fonts,
+        &ParagraphStyle::default(),
+        &mut groups,
+    )?;
+    let pieces: Vec<_> = groups[0]
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.object_id,
+                piece.text_start..piece.text_start + piece.text_length,
+            )
+        })
+        .collect();
+    assert_eq!(pieces, [(7, 1..4), (9, 4..5)]);
+    let last = groups[0].runs.last().ok_or("no runs")?;
+    assert_eq!((last.x, last.text_start, last.text_length), (30.0, 5, 2));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_wider_than_its_line_takes_a_line_of_its_own()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{93E}", 500)]).instance()?];
+    let text = "a\u{FFFC}\u{93E}a";
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &[InlineObject::Attachment(inline_attachment(1, 0))],
+        &fonts,
+        &width(12.0),
+        &mut groups,
+    )?;
+    let lines: Vec<_> = groups[0]
+        .lines
+        .iter()
+        .map(|line| (line.text_start, line.left, line.right))
+        .collect();
+    assert_eq!(lines, [(0, 0.0, 5.0), (1, 0.0, 20.0), (2, 0.0, 10.0)]);
+    assert!(!groups[0].pieces[0].scrolls);
+    Ok(())
+}
+
+#[test]
+fn an_attachment_keeps_its_own_level_and_leaves_a_mark_after_it_its_own_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{5D0}", 500), ("\u{5D1}", 500), ("\u{600}", 500)]).instance()?,
+        TestFont::new(&[("\u{93E}", 500)]).instance()?,
+    ];
+    let text = "\u{5D0}\u{600}\u{FFFC}\u{93E}\u{5D1}";
+    let runs = [(0..7, 0), (7..10, 1), (10..12, 0)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: font,
+    });
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &runs,
+        &[InlineObject::Attachment(inline_attachment(4, 0))],
+        &fonts,
+        &width(100.0),
+        &mut groups,
+    )?;
+    assert_eq!(groups[0].pieces[0].bidi_level, 1);
+    let mark = groups[0].runs.iter().find(|run| run.text_start == 3);
+    assert_eq!(mark.map(|run| (run.font, run.style)), Some((1, 1)));
+    assert!(groups[0].glyphs.iter().all(|glyph| glyph.id != 0));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_after_a_run_that_fills_a_line_group_lies_in_the_next_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let text = format!("{}\u{FFFC}a", "a".repeat(MAX_GLYPHS + 1));
+    let attachment = inline_attachment(u32::try_from(MAX_GLYPHS + 1)?, 0);
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        &text,
+        &one_run(&text),
+        &[InlineObject::Attachment(attachment)],
+        &fonts,
+        &width(f64::INFINITY),
+        &mut groups,
+    )?;
+    assert_eq!(line_ranges(&groups), [(0, 4096), (4096, 3)]);
+    assert_eq!((groups[0].pieces.len(), groups[1].pieces.len()), (0, 1));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_that_no_box_can_show_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let valid = inline_attachment(1, 0);
+    let text = "a\u{FFFC}b";
+    let cases = [
+        (vec![valid], Ok(())),
+        (vec![valid, valid], Err(Error::InvalidAttachments)),
+        (
+            vec![inline_attachment(0, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![inline_attachment(2, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![inline_attachment(u32::MAX, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                width: -1.0,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                height: f32::INFINITY,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                depth: -16.0,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+    ];
+    for (attachments, expected) in cases {
+        let objects: Vec<_> = attachments
+            .into_iter()
+            .map(InlineObject::Attachment)
+            .collect();
+        let laid_out = Typesetter::new().lay_out(
+            text,
+            &one_run(text),
+            &objects,
+            &fonts,
+            &ParagraphStyle::default(),
+            &mut Vec::new(),
         );
         assert_eq!(laid_out, expected);
     }
@@ -9459,7 +9637,8 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
     let glyph_fonts = [0, 0, 0];
     let text = format!("א{}\u{2066}x+y\u{2069}", "\u{2067}".repeat(62));
     let start = u32::try_from(text.len() - 9)?;
-    let formulas = [inline_formula(start..start + 9, &layout, &glyph_fonts)];
+    let formulas =
+        [inline_formula(start..start + 9, &layout, &glyph_fonts)].map(InlineObject::Formula);
     for width in [f64::INFINITY, 10.0] {
         let mut groups = Vec::new();
         Typesetter::new().lay_out(
@@ -9473,17 +9652,14 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
             },
             &mut groups,
         )?;
-        let pieces: Vec<&FormulaPiece> = groups
-            .iter()
-            .flat_map(|group| &group.formula_pieces)
-            .collect();
+        let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
         assert_eq!(pieces.len(), 2);
         if width.is_infinite() {
             assert!(pieces[0].right <= pieces[1].left);
         }
         for group in &groups {
             LineGroup::new(&group.to_bytes()?)?;
-            for piece in &group.formula_pieces {
+            for piece in &group.pieces {
                 let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
                 assert!(group.runs[runs].iter().all(|run| run.bidi_level == 126));
             }
@@ -9499,7 +9675,7 @@ fn a_line_can_end_between_a_han_character_and_a_formula() -> Result<(), Box<dyn 
     let layout = formula_of_glyphs(2);
     let glyph_fonts = [0, 0];
     let text = "计算\u{2066}x\u{2069} 计算 计算";
-    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
     Typesetter::new().lay_out(
         text,
@@ -9553,7 +9729,7 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
         let laid_out = Typesetter::new().lay_out(
             text,
             &one_run(text),
-            &[formula],
+            &[InlineObject::Formula(formula)],
             &fonts,
             &ParagraphStyle::default(),
             &mut groups,
@@ -9563,12 +9739,18 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
     Ok(())
 }
 
+fn whole(text: &str) -> Range<u32> {
+    0..u32::try_from(text.len()).unwrap_or(u32::MAX)
+}
+
 fn display_formula<'a>(
+    range: Range<u32>,
     closed: bool,
     layout: &'a FormulaLayout,
     fonts: &'a [u16],
 ) -> DisplayFormula<'a> {
     DisplayFormula {
+        range,
         closed,
         identity: 7,
         layout,
@@ -9600,7 +9782,7 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, &layout, &glyph_fonts),
+            &display_formula(whole(text), closed, &layout, &glyph_fonts),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9615,18 +9797,66 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         let [line] = group.lines.as_slice() else {
             panic!("{} lines", group.lines.len());
         };
-        let [piece] = group.formula_pieces.as_slice() else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let [piece] = group.pieces.as_slice() else {
+            panic!("{} pieces", group.pieces.len());
         };
         assert_eq!((line.text_start, line.text_length), (0, 4));
         assert_eq!((line.left, line.right), line_edges);
         assert_eq!((piece.text_start, piece.text_length), (0, 4));
-        assert_eq!(
-            (piece.formula_text_start, piece.formula_text_length),
-            (0, 4)
-        );
+        assert_eq!((piece.object_text_start, piece.object_text_length), (0, 4));
         assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
         assert_eq!(group.rectangles.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let layout = formula_of_glyphs(4);
+    let glyph_fonts = [0; 4];
+    let style = width(100.0);
+    for separator in ["\n", "\r", "\r\n", "\u{2029}"] {
+        let mut groups = Vec::new();
+        let text = format!("x\n+y{separator}");
+        Typesetter::new().lay_out_display(
+            &text,
+            &one_run(&text),
+            &display_formula(0..4, true, &layout, &glyph_fonts),
+            &fonts,
+            &style,
+            &mut groups,
+        )?;
+        let line = &groups[0].lines[0];
+        assert_eq!(line.text_length as usize, text.encode_utf16().count());
+        assert_eq!((line.left, line.right), (40.0, 60.0));
+        assert_eq!(groups[0].pieces[0].text_length, 4);
+
+        for content in ["x", "x\n"] {
+            let formula = format!("a\u{2066}{content}");
+            let open = InlineFormula {
+                closed: false,
+                ..inline_formula(1..u32::try_from(formula.len())?, &layout, &glyph_fonts)
+            };
+            let text = format!("{formula}{separator}");
+            let runs = one_run(&text);
+            Typesetter::new().lay_out(
+                &text,
+                &runs,
+                &[InlineObject::Formula(open)],
+                &fonts,
+                &style,
+                &mut groups,
+            )?;
+            assert_eq!(
+                groups.iter().map(|group| group.lines.len()).sum::<usize>(),
+                2
+            );
+            let piece = &groups[0].pieces[0];
+            assert_eq!(piece.text_length as usize, 1 + content.len());
+            assert_eq!(piece.object_text_length, piece.text_length);
+        }
     }
     Ok(())
 }
@@ -9703,7 +9933,7 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, layout, &glyph_fonts),
+            &display_formula(whole(text), closed, layout, &glyph_fonts),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9715,8 +9945,8 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         let [group] = groups.as_slice() else {
             panic!("{} line groups", groups.len());
         };
-        let [piece] = group.formula_pieces.as_slice() else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let [piece] = group.pieces.as_slice() else {
+            panic!("{} pieces", group.pieces.len());
         };
         let [run] = group.runs.as_slice() else {
             panic!("{} runs", group.runs.len());
@@ -9833,7 +10063,7 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, &tagged_rows(centers, widths), &[0; 6]),
+            &display_formula(whole(text), closed, &tagged_rows(centers, widths), &[0; 6]),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9863,9 +10093,8 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
             (tag, last_tag),
         ];
         assert_eq!(placed, expected, "{case:?} {centers}");
-        let ([rule], [piece]) = (group.rectangles.as_slice(), group.formula_pieces.as_slice())
-        else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let ([rule], [piece]) = (group.rectangles.as_slice(), group.pieces.as_slice()) else {
+            panic!("{} pieces", group.pieces.len());
         };
         let rule = (rule.x, rule.y - group.lines[0].baseline);
         assert_eq!(rule, (lefts[2], 11.0 + shift));
@@ -9961,7 +10190,7 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
             .lay_out_display(
                 text,
                 &runs,
-                &display_formula(true, layout, glyph_fonts),
+                &display_formula(whole(text), true, layout, glyph_fonts),
                 &fonts,
                 &ParagraphStyle::default(),
                 &mut groups,

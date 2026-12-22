@@ -59,6 +59,10 @@ struct FormulaSpan {
     /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code units.
     var identity: UInt32
 
+    /// The source around the formula's text, as ``LaidOutFormula/opening`` and
+    /// ``LaidOutFormula/closing`` hold it.
+    var delimiters: (opening: String, closing: String)
+
     /// Whether the formula's closing delimiter has arrived.
     var isClosed: Bool
 
@@ -78,6 +82,18 @@ private final class StyleReference: Sendable {
     init(_ style: LayoutStyle) {
         self.style = style
     }
+}
+
+/// The box that takes the place of a picture, which the text holds as a U+FFFC.
+struct AttachmentSpan {
+    /// The UTF-16 offset in ``BlockText/string`` of the attachment's U+FFFC.
+    var location: Int
+
+    /// The offset of the picture's `!` in the reply's source, in UTF-16 code units.
+    var identity: UInt32
+
+    /// The size of the box in points.
+    var size: CGSize
 }
 
 /// The text of one block as TextKit lays it out, with what the layout draws around the text.
@@ -103,6 +119,10 @@ package struct BlockText {
     /// The formulas that the core typesets, in the order of the text, or no formulas when TextKit
     /// 2 lays out the text, which then shows their source.
     private(set) var formulas: [FormulaSpan] = []
+
+    /// The boxes that take the places of pictures, in the order of the text, or no boxes when
+    /// TextKit 2 lays out the text, which then shows the alternative text of every picture.
+    private(set) var attachments: [AttachmentSpan] = []
 
     /// The space in points that belongs above the first paragraph.
     ///
@@ -142,6 +162,10 @@ package struct BlockText {
     /// with Core Text, or `nil` to measure it with Core Text alone.
     private let gutterFonts: CoreFontState?
 
+    /// The sizes of the boxes that take the places of pictures, by the offsets of the pictures in
+    /// the reply's source.
+    private let attachmentSizes: [UInt32: CGSize]
+
     /// The space around the text of the block's root, which the indents include.
     private var padding = BlockPadding.zero
 
@@ -167,6 +191,9 @@ package struct BlockText {
     ///     items together with Core Text, or `nil` to measure it with Core Text alone. The indent
     ///     fits the wider of the two measures, so that a marker fits whichever engine draws it.
     ///     Every item of a list needs the same choice, so that the items are measured alike.
+    ///   - attachmentSizes: The size in points of the box that takes the place of each picture, by
+    ///     the offset of the picture's `!` in the reply's source. Any other picture shows its
+    ///     alternative text.
     package init(
         block: PatchBlock,
         source: SourceSpan,
@@ -176,7 +203,8 @@ package struct BlockText {
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         fonts: CoreFontState? = nil,
-        gutterFonts: CoreFontState? = nil
+        gutterFonts: CoreFontState? = nil,
+        attachmentSizes: [UInt32: CGSize] = [:]
     ) {
         records = block.records
         self.source = source
@@ -187,6 +215,7 @@ package struct BlockText {
         self.firstCodeLine = firstCodeLine
         self.fonts = fonts
         self.gutterFonts = gutterFonts
+        self.attachmentSizes = attachmentSizes
         if let root = records.first {
             let padding = style.blockPadding.value(
                 kind: root.kind,
@@ -687,8 +716,8 @@ package struct BlockText {
             lineHeight: .natural
         )
         formula.isLeftToRight = true
-        let source = Self.lines(of: segmentText(of: index))
-            .drop { $0.allSatisfy(\.isWhitespace) }
+        let content = segmentText(of: index)
+        let source = Self.lines(of: content).drop { $0.allSatisfy(\.isWhitespace) }
             .joined(separator: "\n")
         appendParagraph(context: formula) { text in
             let start = text.string.length
@@ -706,6 +735,7 @@ package struct BlockText {
                 FormulaSpan(
                     range: range,
                     identity: record.start,
+                    delimiters: text.delimiters(ofFormulaAt: index, content: content),
                     isClosed: !record.isOpenFormula,
                     isDisplay: true,
                     font: formula.text.font,
@@ -713,6 +743,76 @@ package struct BlockText {
                 )
             )
         }
+    }
+
+    /// Returns the source before and after a formula's text, as ``LaidOutFormula/opening`` and
+    /// ``LaidOutFormula/closing`` hold it.
+    ///
+    /// - Parameters:
+    ///   - index: The index of the formula's record.
+    ///   - content: The text of the record's segments.
+    /// - Returns: The two texts, where that after an open formula is what the core holds back.
+    private func delimiters(
+        ofFormulaAt index: Int,
+        content: String
+    ) -> (opening: String, closing: String) {
+        let record = records[index]
+        let segments = records[(index + 1)..<max(index + 1, index + Int(record.size))]
+        let endsLine = content.last?.isNewline == true
+        var opening: String
+        var closing: String
+        var closesOnItsOwnLine = endsLine
+        switch record.values.first ?? 0 {
+        case 1: (opening, closing) = ("$", "$")
+        case 2: (opening, closing) = ("$$", "$$")
+        case 3: (opening, closing) = ("\\(", "\\)")
+        case 4: (opening, closing) = ("\\[", "\\]")
+        default:
+            let fence = Self.fence(around: content)
+            (opening, closing) = (fence + "math", fence)
+            closesOnItsOwnLine = true
+        }
+        if record.isOpenFormula {
+            closing = Self.withoutContainerMarkers(
+                sourceText(segments.last?.end ?? record.end, record.end),
+                startsLine: endsLine
+            )
+            closesOnItsOwnLine = endsLine
+        }
+        if record.kind == .math {
+            let gap = segments.first.map { sourceText(record.start, $0.start) } ?? ""
+            if (gap + content.prefix(while: \.isWhitespace)).contains(where: \.isNewline) {
+                opening += "\n"
+            }
+            if closesOnItsOwnLine, !closing.isEmpty {
+                closing = "\n" + closing
+            }
+        }
+        return (opening, closing)
+    }
+
+    /// Returns the source that the core holds back at the end of an open formula without the
+    /// indents and the `>` markers of its lines.
+    ///
+    /// The core holds back only an incomplete command, which starts with a backslash.
+    private static func withoutContainerMarkers(_ source: String, startsLine: Bool) -> String {
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        return lines.enumerated().map { index, line in
+            index > 0 || startsLine ? line.drop { " \t>".contains($0) } : line
+        }
+        .joined(separator: "\n")
+    }
+
+    /// Returns a run of backticks that no line of a text can end, because it is longer than every
+    /// run in the text.
+    private static func fence(around text: String) -> String {
+        var longest = 2
+        var run = 0
+        for unit in text.utf8 {
+            run = unit == UInt8(ascii: "`") ? run + 1 : 0
+            longest = max(longest, run)
+        }
+        return String(repeating: "`", count: longest + 1)
     }
 
     /// Appends each line of a block's segments as its own paragraph.
@@ -980,7 +1080,13 @@ package struct BlockText {
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineHTML where inline.isInCell && Self.isLineBreak(record, in: source):
                 append("\n", attributes: runAttributes(inline, text))
-            case .image, .inlineHTML:
+            case .image:
+                if fonts != nil, let size = attachmentSizes[record.start] {
+                    appendAttachment(of: record, size: size, inline: inline, style: text)
+                } else {
+                    appendInlines(of: child, inline: nested, style: text)
+                }
+            case .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineMath:
                 appendInlineFormula(at: child, inline: inline, style: text)
@@ -1019,11 +1125,13 @@ package struct BlockText {
         attributes[.font] = text.font
         attributes[.foregroundColor] = color
         let start = string.length
-        append(segmentText(of: index), attributes: attributes)
+        let content = segmentText(of: index)
+        append(content, attributes: attributes)
         formulas.append(
             FormulaSpan(
                 range: NSRange(location: start, length: string.length - start),
                 identity: record.start,
+                delimiters: delimiters(ofFormulaAt: index, content: content),
                 isClosed: !record.isOpenFormula,
                 isDisplay: false,
                 font: text.font,
@@ -1040,6 +1148,25 @@ package struct BlockText {
             return false
         }
         return ["", "/"].contains(tag.dropFirst(3).dropLast().filter { !$0.isWhitespace })
+    }
+
+    /// Appends the U+FFFC that stands for a picture with a box of its own.
+    ///
+    /// No line is drawn through or below the box, where it would cross the picture or show in the
+    /// gap below it.
+    private mutating func appendAttachment(
+        of record: PatchRecord,
+        size: CGSize,
+        inline: Inline,
+        style text: TextStyle
+    ) {
+        var attributes = runAttributes(inline, text)
+        attributes[.strikethroughStyle] = nil
+        attributes[.underlineStyle] = nil
+        attachments.append(
+            AttachmentSpan(location: string.length, identity: record.start, size: size)
+        )
+        append("\u{FFFC}", attributes: attributes)
     }
 
     /// Returns the attributes of a run of text inside some inline elements.

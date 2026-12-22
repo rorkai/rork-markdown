@@ -44,7 +44,7 @@ private func describe(_ group: LineGroup) -> String {
         "group version=\(LineGroup.majorVersion).\(group.minorVersion) lines=\(group.lineCount)"
         + " runs=\(group.runCount) glyphs=\(group.glyphCount) offsets=\(group.verticalOffsetCount)"
         + " rectangles=\(group.rectangleCount) strokes=\(group.strokeCount)"
-        + " pieces=\(group.formulaPieceCount) top=\(decimal(group.top)) bottom=\(decimal(group.bottom))"
+        + " pieces=\(group.pieceCount) top=\(decimal(group.top)) bottom=\(decimal(group.bottom))"
     if group.continuesFromPrevious {
         text += " continues-from-previous"
     }
@@ -77,18 +77,20 @@ private func describe(_ group: LineGroup) -> String {
                 text += "\n"
             }
         }
-        for index in line.formulaPieceIndices {
-            let piece = group.formulaPiece(at: index)
+        for index in line.pieceIndices {
+            let piece = group.piece(at: index)
             text +=
-                "  piece formula=\(piece.formulaID)"
-                + " formula-text=\(piece.formulaTextRange.lowerBound)..\(piece.formulaTextRange.upperBound)"
+                "  piece object=\(piece.objectID)"
+                + " object-text=\(piece.objectTextRange.lowerBound)..\(piece.objectTextRange.upperBound)"
                 + " text=\(piece.textRange.lowerBound)..\(piece.textRange.upperBound)"
+                + " level=\(piece.bidiLevel)"
                 + " edges=\(decimal(piece.left))..\(decimal(piece.right))"
                 + " height=\(decimal(piece.height)) depth=\(decimal(piece.depth))"
                 + " runs=\(piece.runIndices.lowerBound)..\(piece.runIndices.upperBound)"
                 + " rectangles=\(piece.rectangleIndices.lowerBound)..\(piece.rectangleIndices.upperBound)"
                 + " strokes=\(piece.strokeIndices.lowerBound)..\(piece.strokeIndices.upperBound)"
-                + (piece.scrolls ? " scrolls" : "") + "\n"
+                + (piece.scrolls ? " scrolls" : "") + (piece.isAttachment ? " attachment" : "")
+                + "\n"
         }
     }
     for rectangle in group.rectangles {

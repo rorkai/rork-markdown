@@ -346,6 +346,7 @@ fn grapheme_cluster_ends_are_the_boundaries_that_the_analysis_finds() {
         "\u{1100}\u{1161}\u{11A8}\u{AC00}",
         "a\r\nb\n\u{301}\u{2029}c\u{2028}\u{301}\r",
         "\u{202E}a\u{2068}b\u{2069}\u{202C}\t\u{17B6}",
+        "\u{600}\u{FFFC}\u{301}\u{FFFC}",
     ] {
         let analysis = analyzed(text, None).expect("the text is short");
         let length = u32::try_from(text.len()).expect("the text is short");

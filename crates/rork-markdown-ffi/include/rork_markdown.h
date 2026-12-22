@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 18u
+#define RMD_ABI_VERSION 19u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -557,8 +557,8 @@ typedef struct {
   uint32_t start;
   /**
    * The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
-   * that has closed, and the end of the text for an open inline formula and for a display
-   * formula.
+   * that has closed. An open inline formula and a display formula end at the end of the text or
+   * before the separator that ends the paragraph there.
    */
   uint32_t end;
   /**
@@ -678,6 +678,41 @@ typedef struct {
    */
   RmdSizedFontCallback sized_font;
 } RmdFormulas;
+
+/**
+ * A box that takes the place of a U+FFFC in a paragraph's text, where the host shows a picture or
+ * another view of its own, as `NSTextAttachment` does in TextKit.
+ *
+ * The box sits on the baseline and follows the order of the text around it. A line can break
+ * before it and after it where UAX #14 lets a line break around U+FFFC, and each line grows to the
+ * height and depth of its boxes, rounded up to whole points. A box wider than its line takes a
+ * line of its own and reaches past the end of that line, so a host keeps its boxes as narrow as
+ * the lines.
+ */
+typedef struct {
+  /**
+   * The byte offset of the attachment's U+FFFC in the paragraph's UTF-8 text.
+   */
+  uint32_t start;
+  /**
+   * The attachment's identity, which its piece in the display list keeps, so that the host can
+   * tell which of its views belongs there.
+   */
+  uint32_t identity;
+  /**
+   * The width of the box in points, at least 0.
+   */
+  float width;
+  /**
+   * The height of the box above the baseline in points.
+   */
+  float height;
+  /**
+   * The depth of the box below the baseline in points, which can be negative but not below the
+   * negative of the height.
+   */
+  float depth;
+} RmdAttachment;
 
 /**
  * The direction that a paragraph's lines take, which `NSWritingDirection` also names.
@@ -1827,13 +1862,14 @@ RmdStatus rmd_font_state_free(RmdFontState **state);
 /**
  * Finds where the grapheme clusters of a text end, in UTF-16 code units.
  *
- * `text` holds UTF-8 text. Its clusters are the extended grapheme clusters of UAX #29 that
- * `rmd_display_list_create` finds in text without inline formulas, so that call moves the end of a
- * style run inside one of these clusters to where the cluster ends, counted in UTF-8 bytes. A host
- * that ends its style runs, moves a caret or extends a selection by cluster uses them to agree
- * with the core. Each end is an
- * offset in UTF-16 code units from the start of the text, and they come in increasing order, so
- * the last is the length of the text. Empty text has no clusters.
+ * `text` holds UTF-8 text. Its clusters are the extended grapheme clusters of UAX #29, except that
+ * a U+FFFC, which can stand for an attachment, is always a cluster of its own.
+ * `rmd_display_list_create` finds them in text without inline formulas, so that call moves the end
+ * of a style run inside one of these clusters to where the cluster ends, counted in UTF-8 bytes. A
+ * host that ends its style runs, moves a caret or extends a selection by cluster uses them to
+ * agree with the core. Each end is an offset in UTF-16 code units from the start of the text, and
+ * they come in increasing order, so the last is the length of the text. Empty text has no
+ * clusters.
  *
  * The call writes at most `capacity` ends to `out_ends` and sets `*out_count` to the number of
  * clusters, which can exceed `capacity`. A caller whose array was too small calls again with a
@@ -1875,7 +1911,7 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * closes, U+2069, so that it is one left-to-right isolate. A display formula is the whole
  * paragraph, whose text is its content without isolates. The runs give the content the font
  * whose metrics its lines hold. A formula that typesets lays out as its pieces, which the display
- * list's formula pieces name by the formula's identity. Its glyphs take the `math` text style,
+ * list names by the formula's identity. Its glyphs take the `math` text style,
  * the glyphs that show source which could not be typeset take the `mathError` one, and its rules
  * take the color role that `formulas` names. A formula that cannot be typeset lays out its text
  * as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
@@ -1887,55 +1923,63 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * indent, and its display list has that width.
  * `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
  *
+ * `attachments` gives the box of each attachment, in the order of the text. Each one lies at a
+ * U+FFFC of the text outside the formulas, and the display list holds its box as a piece with the
+ * attachment's identity. A U+FFFC that no attachment names lays out as any other character.
+ *
  * On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
- * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
- * while it runs, and it keeps no pointer to them. The same holds for the formulas that `formulas`
- * points to and the tab stops that `style` points to, which the caller owns. It may call the
- * state's fallback provider, the `sized_font` of `formulas`, and the sources of the fonts that the
- * runs and the formulas name or that the callbacks give. Text that a formula sets at a size other
- * than its font's, as in a script or where the math font lacks a character, can also make it ask
- * the source of each font in the state for its `trak` table, once for each font while the state
- * lives, to find the tracking of that font at that size. The display list's glyph runs name the
- * fonts that their text took, which `RmdFallbackProvider` describes. The core keeps the font that
- * `sized_font` gives for each font and point size for as long as the state lives, so once it has
- * an answer it does not ask about that font and size again, unless layouts on several threads ask
- * at about the same time. It asks again after `sized_font` returns false, so a later call can give
- * the font.
+ * `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas`, `attachments` and
+ * `style` only while it runs, and it keeps no pointer to them. The same holds for the formulas
+ * that `formulas` points to and the tab stops that `style` points to, which the caller owns. It
+ * may call the state's fallback provider, the `sized_font` of `formulas`, and the sources of the
+ * fonts that the runs and the formulas name or that the callbacks give. Text that a formula sets
+ * at a size other than its font's, as in a script or where the math font lacks a character, can
+ * also make it ask the source of each font in the state for its `trak` table, once for each font
+ * while the state lives, to find the tracking of that font at that size. The display list's glyph
+ * runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core keeps
+ * the font that `sized_font` gives for each font and point size for as long as the state lives, so
+ * once it has an answer it does not ask about that font and size again, unless layouts on several
+ * threads ask at about the same time. It asks again after `sized_font` returns false, so a later
+ * call can give the font.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
- * when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
- * or longer. It returns the same when the runs leave a gap, end inside a character or name a font
- * that the state does not hold, and when the style's direction is not one of the
- * `RMD_WRITING_DIRECTION` values or its width is negative or not a number. It returns the same
- * unless each indent and the location of each tab stop are finite, and unless the default tab
+ * when `text`, `runs` or `attachments` is null with a nonzero count, and when the text is not
+ * UTF-8 or is 4 GiB or longer. It returns the same when the runs leave a gap, end inside a
+ * character or name a font that the state does not hold, and when the style's direction is not one
+ * of the `RMD_WRITING_DIRECTION` values or its width is negative or not a number. It returns the
+ * same unless each indent and the location of each tab stop are finite, and unless the default tab
  * interval, the minimum line height and the line spacing are finite and at least 0. Each tab stop
  * also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
  * be null only with a count or length of 0, and the language has to be UTF-8. It returns the same
  * when the formulas are null with a nonzero count, come out of order, overlap or lie across two
- * runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed or
- * before the end of the text while open, and when a display formula is not the only formula or
- * does not span the whole text. It also returns it when `formulas` names a font that the state
- * does not hold or a math font without a `MATH` table. The call returns `RMD_LAYOUT_FAILED` when
- * a font cannot shape the text, or when a point size or a value of the style puts a glyph or a
- * line at a position that is not finite, which a point size that is negative or not finite
- * always does. A panic leaves `*out_display_list` null, and there is nothing to free.
+ * runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed, and
+ * when a display formula is not the only formula or does not start the text. It returns the same
+ * when a display formula or an open inline formula leaves out text after it other than the
+ * separator that ends the paragraph. It also returns it when the attachments come out of order,
+ * one lies inside a formula or not at a U+FFFC, or a box has a size that is not finite, a negative
+ * width or a depth below the negative of its height, and when `formulas` names a font that the
+ * state does not hold or a math font without a `MATH` table. The call returns
+ * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
+ * style puts a glyph or a line at a position that is not finite, which a point size that is
+ * negative or not finite always does. A panic leaves `*out_display_list` null, and there is
+ * nothing to free.
  *
  * # Safety
  *
  * `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
  * points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
- * unless `run_count` is 0. `formulas` is null or points to readable formulas whose `formulas`
+ * unless `run_count` is 0. `attachments` points to `attachment_count` readable attachments unless
+ * `attachment_count` is 0. `formulas` is null or points to readable formulas whose `formulas`
  * points to `formula_count` readable values unless `formula_count` is 0, and whose `sized_font`
  * keeps the promises of `RmdSizedFontCallback` with its `context` until the call returns. It may
  * run on any thread that lays out and at the same time on several threads. `style` is null or
  * points to a readable style whose `tab_stops` points to `tab_stop_count` readable stops unless
  * `tab_stop_count` is 0, and whose `language` points to `language_len` readable bytes unless
- * `language_len` is 0. The text, the runs, the formulas, the style, its tab stops and its
- * language stay unchanged until the call returns, also while the callbacks of a font source, of
- * the fallback provider or of the formulas run.
- * `out_display_list` is null or points to aligned storage for a pointer, which may be
- * uninitialized and which nothing else reads or writes until the call returns, the callbacks
- * included.
+ * `language_len` is 0. The text, the runs, the formulas, the attachments, the style, its tab stops
+ * and its language stay unchanged until the call returns, also while the callbacks of a font
+ * source, of the fallback provider or of the formulas run. `out_display_list` is null or points to
+ * aligned storage for a pointer, which may be uninitialized and which nothing else reads or writes
+ * until the call returns, the callbacks included.
  */
 RmdStatus rmd_display_list_create(const RmdFontState *state,
                                   const uint8_t *text,
@@ -1943,6 +1987,8 @@ RmdStatus rmd_display_list_create(const RmdFontState *state,
                                   const RmdStyleRun *runs,
                                   size_t run_count,
                                   const RmdFormulas *formulas,
+                                  const RmdAttachment *attachments,
+                                  size_t attachment_count,
                                   const RmdParagraphStyle *style,
                                   RmdDisplayList **out_display_list);
 

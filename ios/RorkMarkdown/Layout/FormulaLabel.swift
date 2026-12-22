@@ -13,30 +13,15 @@ extension FormulaAccessibility {
         /// Russian, in words from the Russian rules of MathCAT 0.7.7.
         case russian = "ru"
 
-        /// Tells the language of the paragraph that holds a formula.
+        /// Tells the language of the words around a formula.
         ///
-        /// The paragraph's inline formulas take no part, so TeX does not read as English. A
-        /// paragraph in a language without words here, or in a language that cannot be told,
-        /// gives English.
+        /// Words in a language without words here, or in a language that cannot be told, give
+        /// English.
         ///
-        /// - Parameters:
-        ///   - text: The paragraph's rendered text.
-        ///   - formulas: The paragraph's formulas in the order of the text, whose ranges the text
-        ///     leaves out.
-        package init(of text: String, formulas: [CoreFontState.Formula]) {
-            let utf8 = Array(text.utf8)
-            var prose: [UInt8] = []
-            var position = 0
-            for formula in formulas {
-                let range = formula.range.clamped(to: position..<utf8.count)
-                prose += utf8[position..<range.lowerBound]
-                prose.append(UInt8(ascii: " "))
-                position = range.upperBound
-            }
-            prose += utf8[position...]
-            let language = NLLanguageRecognizer.dominantLanguage(
-                for: String(decoding: prose, as: UTF8.self)
-            )
+        /// - Parameter text: The text around the formula without any formula, because TeX reads as
+        ///   English.
+        package init(of text: String) {
+            let language = NLLanguageRecognizer.dominantLanguage(for: text)
             self = language.flatMap { Self(rawValue: $0.rawValue) } ?? .english
         }
     }
