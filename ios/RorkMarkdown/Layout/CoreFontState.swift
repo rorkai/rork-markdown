@@ -362,18 +362,17 @@ package final class CoreFontState: Sendable {
     /// The state that a reply lays out its next unit with, or `nil` when the core was built for
     /// another version of the C ABI or cannot create a state.
     ///
-    /// The state stays the same until it holds more than ``sharedFontLimit`` fonts. Any thread can
-    /// lay out with it and add fonts to it, also while layouts on other threads use it.
-    package static var shared: CoreFontState? { sharedStates.current }
+    /// Read it once for each layout, because a new state can take its place, as
+    /// ``SharedFontStates/stateForLayout()`` describes. Any thread can lay out with it and add
+    /// fonts to it, also while layouts on other threads use it.
+    package static var shared: CoreFontState? { sharedStates.stateForLayout() }
 
-    private static let sharedStates = SharedFontStates(fontLimit: sharedFontLimit)
-
-    /// The most fonts that the shared state holds before a new one takes its place.
+    /// The shared state can make way for a new one once it holds more than 256 fonts.
     ///
     /// The layout samples of the tests, with text in more than ten scripts, take 49 fonts at one
-    /// text size. A font took 30 to 60 KB on the iOS 27.2 simulator (2026-12-22), so the shared
-    /// state takes about 15 MB at most.
-    package static let sharedFontLimit = 256
+    /// text size. A font took 30 to 60 KB on the iOS 27.2 simulator (2026-12-22), so 256 fonts take
+    /// about 15 MB at most.
+    private static let sharedStates = SharedFontStates(fontLimit: 256)
 
     /// Creates a state without fonts.
     ///

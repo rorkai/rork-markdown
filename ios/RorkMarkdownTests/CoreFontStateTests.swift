@@ -544,35 +544,48 @@ func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
 }
 
-@Test("Layouts share a font state until it holds too many fonts, and it goes with its last layout")
-func sharedFontStateMakesWayForANewOne() throws {
+@Test(
+    "Layouts share a font state until it holds too many fonts and has served as many layouts",
+    arguments: [
+        (fonts: 4, kept: 12), (fonts: 5, kept: 4), (fonts: 16, kept: 12), (fonts: 17, kept: 0),
+    ]
+)
+func sharedFontStateMakesWayForANewOne(fonts: Int, kept: Int) throws {
     let states = SharedFontStates(fontLimit: 4)
-    let document = TestDocument([.paragraph([.text("Bread")])])
-    let block = try #require(document.blocks.first)
-    var layout: CoreBlockLayout?
-    weak var first: CoreFontState?
-    do {
-        let state = try #require(states.current)
-        first = state
-        layout = try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(document.source),
-            style: TextSize.standard.style,
-            width: LayoutSample.width,
-            fonts: state
-        )
-        while state.fontCount < 4 {
-            _ = try state.add(.init(.system, size: 20 + CGFloat(state.fontCount)))
-        }
-        #expect(states.current === state)
-        _ = try state.add(.init(.system, size: 30))
-        #expect(states.current !== state)
+    let state = try #require(states.stateForLayout())
+    for size in 0..<fonts {
+        _ = try state.add(UIFont.systemFont(ofSize: 12 + CGFloat(size)))
     }
-    #expect(states.current?.fontCount == 0)
-    #expect(first != nil)
-    #expect(layout?.glyphRuns(lines: 0..<1).isEmpty == false)
-    layout = nil
-    #expect(first == nil)
+    #expect((0..<12).prefix { _ in states.stateForLayout() === state }.count == kept)
+}
+
+@Test("A layout draws after the font state that it was built with is freed")
+func layoutOutlivesItsFontState() throws {
+    let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
+    let block = try #require(document.blocks.first)
+    func layOut(with fonts: CoreFontState) throws -> CoreBlockLayout {
+        try #require(
+            try CoreBlockLayout(
+                block: block,
+                source: SourceSpan(document.source),
+                style: TextSize.standard.style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+        )
+    }
+    func ink(of layout: CoreBlockLayout) -> InkCanvas {
+        InkCanvas(width: layout.width, height: layout.height) { context in
+            layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+        }
+    }
+    let kept = try CoreFontState()
+    var state: CoreFontState? = try CoreFontState()
+    weak let freed = state
+    let layout = try layOut(with: #require(state))
+    state = nil
+    #expect(freed == nil)
+    #expect(try ink(of: layout).differingPixels(from: ink(of: layOut(with: kept))) == 0)
 }
 
 @Test("A face created from the data of the emoji font's file shapes like Core Text")

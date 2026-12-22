@@ -2,31 +2,53 @@ import Synchronization
 
 /// Gives layouts one font state to share, and a new one once it holds too many fonts.
 ///
-/// A ``CoreFontState`` keeps each of its fonts until it is freed. A layout keeps the state that it
-/// was built with, so a state that made way for a new one is freed with the last of its layouts.
-/// An app that shows its text at one size after another thus keeps the fonts of the text that it
-/// still shows, and not those of every size.
+/// A ``CoreFontState`` keeps each of its fonts until it is freed. A layout uses its state only while
+/// it is built, so a state that made way for a new one is freed once the layouts that got it are
+/// built. An app that shows its text at one size after another then does not keep the fonts of
+/// every size.
 package final class SharedFontStates: Sendable {
+    private struct Shared {
+        let state: CoreFontState
+        var layoutCount = 0
+    }
+
     private let fontLimit: Int
-    private let state = Mutex<CoreFontState?>(nil)
+    private let shared = Mutex<Shared?>(nil)
 
     /// Creates an instance that makes a state when a layout first asks for one.
     ///
-    /// - Parameter fontLimit: The most fonts that a state holds when a layout gets it. The layout
-    ///   can then add more.
+    /// - Parameter fontLimit: The most fonts that a state holds before it can make way for a new
+    ///   one, as ``stateForLayout()`` describes.
     package init(fontLimit: Int) {
         self.fontLimit = fontLimit
     }
 
-    /// The state for the next layout, or `nil` when the core was built for another version of the
-    /// C ABI or cannot create a state.
-    package var current: CoreFontState? {
-        state.withLock { state in
-            if let state, state.fontCount <= fontLimit {
-                return state
+    /// Returns the state for one layout.
+    ///
+    /// Once the state holds more fonts than the limit, a new one takes its place as soon as the
+    /// old one has served as many layouts as it holds fonts. Text that needs more fonts than the
+    /// limit would otherwise get a new state for each of its layouts and add its fonts again each
+    /// time. A state with more than four times the limit makes way at once. The layouts that get a
+    /// state at the same time can still add more fonts to it.
+    ///
+    /// - Returns: The state, or `nil` when the core was built for another version of the C ABI or
+    ///   cannot create a state.
+    package func stateForLayout() -> CoreFontState? {
+        shared.withLock { shared in
+            if let kept = shared, makesWay(kept) {
+                shared = nil
             }
-            state = try? CoreFontState()
-            return state
+            if shared == nil {
+                shared = (try? CoreFontState()).map { Shared(state: $0) }
+            }
+            shared?.layoutCount += 1
+            return shared?.state
         }
+    }
+
+    private func makesWay(_ shared: Shared) -> Bool {
+        let fontCount = shared.state.fontCount
+        return fontCount > fontLimit
+            && (shared.layoutCount >= fontCount || fontCount > 4 * fontLimit)
     }
 }
