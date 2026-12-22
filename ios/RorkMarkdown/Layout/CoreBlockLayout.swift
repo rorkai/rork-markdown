@@ -15,10 +15,11 @@ package import UIKit
 /// line's box where it touches no other ink, and the layout draws it there.
 ///
 /// The layout draws the glyphs of the core's runs, the backgrounds of text such as a code span's,
-/// the rules beside quotes, and strikethroughs, underlines and task boxes as ``BlockLayout``
-/// draws them. It draws each glyph in one color, and ``changesStyleInsideGlyphs`` tells whether a
-/// glyph would need two. Carets, selections and hit tests come from the core's geometry of each
-/// paragraph, and each is as tall as its line, as in ``BlockLayout``.
+/// the rules of quotes and thematic breaks, strikethroughs, underlines and task boxes as
+/// ``BlockLayout`` draws them. It draws each glyph in one color, and
+/// ``changesStyleInsideGlyphs`` tells whether a glyph would need two. Carets, selections and hit
+/// tests come from the core's geometry of each paragraph, and each is as tall as its line, as in
+/// ``BlockLayout``.
 ///
 /// You can build a layout on any thread, but only one thread may use it at a time. Layouts that
 /// share a font state can be built at the same time.
@@ -52,7 +53,7 @@ package final class CoreBlockLayout: UnitLayout {
     package private(set) var lines: [LaidOutLine] = []
 
     /// The heights of the highest and the lowest ink of the lines' glyphs, the rectangles that the
-    /// lines paint and the quote rules, or of the lines' boxes when no line has ink, or `nil`
+    /// lines paint and the rules, or of the lines' boxes when no line has ink, or `nil`
     /// without lines.
     ///
     /// The core lets the ink reach past the boxes of the lines, so it can lie above the top of the
@@ -72,6 +73,9 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// The length of ``text`` in UTF-16 code units.
     package let textLength: Int
+
+    /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
+    package let thematicBreakParagraphs: Set<Int>
 
     /// The width in points of the widest line and the padding after it, which is at least
     /// ``width``.
@@ -229,8 +233,14 @@ package final class CoreBlockLayout: UnitLayout {
     /// them, or no entries when no line paints any.
     private var paintedExtents: [ClosedRange<CGFloat>?] = []
 
-    private var quoteRules: [CGRect] = []
-    private var quoteRulesByLine: [[Int]] = []
+    /// The rules beside quotes and those that draw thematic breaks.
+    private var placedRules: [TextRectangle] = []
+
+    /// The indices in ``placedRules`` of the rules on each line, or no entries without any rule.
+    private var rulesByLine: [[Int]] = []
+
+    /// The rules that draw thematic breaks, by the index of the line.
+    private var thematicBreakRules: [Int: TextRectangle] = [:]
 
     /// One paragraph of the block's text and the core's layout of it.
     private struct Paragraph {
@@ -350,6 +360,7 @@ package final class CoreBlockLayout: UnitLayout {
         )
         let string = blockText.string
         text = string.string
+        thematicBreakParagraphs = blockText.thematicBreakParagraphs
         textLength = string.length
         guard
             (text as NSString).rangeOfCharacter(from: Self.dictionaryCharacters).location
@@ -631,8 +642,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// earlier paragraph, as the core grows lines inside a paragraph, and the lines below it move
     /// down by as much. A line also grows where the rectangles that it paints would reach into the
     /// ink of an earlier line, or its ink into the rectangles of one. Those are its backgrounds,
-    /// strikethroughs, underlines and task boxes, which ``paintedExtent(ofLine:)`` spans. A line
-    /// whose ink has no height holds no glyphs and grows only for its rectangles.
+    /// strikethroughs, underlines, task boxes and thematic breaks, which
+    /// ``paintedExtent(ofLine:)`` spans. A line whose ink has no height holds no glyphs and grows
+    /// only for its rectangles.
     ///
     /// - Parameter painted: The heights that the rectangles of a line span from its baseline, by
     ///   the line's index. A line without an entry paints none.
@@ -848,6 +860,7 @@ package final class CoreBlockLayout: UnitLayout {
                 }
             }
             taskBoxes = placeTaskBoxes(blockText.taskBoxes, in: string, characters: characters)
+            placeThematicBreaks(blockText.thematicBreaks, characters: characters)
         }
         placeRectangles()
         if rectanglesReachIntoInk() {
@@ -865,14 +878,21 @@ package final class CoreBlockLayout: UnitLayout {
             $0?.strikesThroughFontWithoutXHeight == true
         }
         placeQuoteRules(blockText.quotes)
+        for (index, rule) in thematicBreakRules.sorted(by: { $0.key < $1.key }) {
+            if rulesByLine.isEmpty {
+                rulesByLine = Array(repeating: [], count: lines.count)
+            }
+            rulesByLine[index].append(placedRules.count)
+            placedRules.append(rule)
+        }
         paintedExtents = lines.indices.map(paintedExtent(ofLine:))
         let painted = paintedExtents.compactMap(\.self)
         if painted.isEmpty {
             paintedExtents = []
         }
         if let extent = verticalInkExtent,
-            let top = (painted.map(\.lowerBound) + quoteRules.map(\.minY)).min(),
-            let bottom = (painted.map(\.upperBound) + quoteRules.map(\.maxY)).max()
+            let top = (painted.map(\.lowerBound) + placedRules.map(\.frame.minY)).min(),
+            let bottom = (painted.map(\.upperBound) + placedRules.map(\.frame.maxY)).max()
         {
             verticalInkExtent =
                 min(extent.lowerBound, top)...max(extent.upperBound, bottom)
@@ -1287,13 +1307,17 @@ package final class CoreBlockLayout: UnitLayout {
         return false
     }
 
-    /// Returns the heights that the backgrounds, strikethroughs, underlines and task boxes of a
-    /// line span at the scales that the layout prepares, or `nil` if the line paints none of them.
+    /// Returns the heights that the backgrounds, strikethroughs, underlines, task boxes and
+    /// thematic breaks of a line span at the scales that the layout prepares, or `nil` if the line
+    /// paints none of them.
     private func paintedExtent(ofLine index: Int) -> ClosedRange<CGFloat>? {
         var frames = index < lineBackgrounds.count ? lineBackgrounds[index].map(\.frame) : []
         let firstBox = taskBoxes.partitioningIndex { $0.line >= index }
         let endBox = taskBoxes.partitioningIndex { $0.line > index }
         frames += taskBoxes[firstBox..<endBox].map(\.frame)
+        if let rule = thematicBreakRules[index] {
+            frames.append(rule.frame)
+        }
         var top = frames.map(\.minY).min() ?? .infinity
         var bottom = frames.map(\.maxY).max() ?? -.infinity
         if index < lineDecorations.count, let extent = lineDecorations[index]?.verticalExtent {
@@ -1372,8 +1396,8 @@ package final class CoreBlockLayout: UnitLayout {
             else {
                 continue
             }
-            if quoteRulesByLine.isEmpty {
-                quoteRulesByLine = Array(repeating: [], count: lines.count)
+            if rulesByLine.isEmpty {
+                rulesByLine = Array(repeating: [], count: lines.count)
             }
             var start = indices.lowerBound
             for end in indices {
@@ -1392,11 +1416,46 @@ package final class CoreBlockLayout: UnitLayout {
                     height: lines[end].bounds.maxY - top
                 )
                 for index in start...end {
-                    quoteRulesByLine[index].append(quoteRules.count)
+                    rulesByLine[index].append(placedRules.count)
                 }
-                quoteRules.append(rule)
+                placedRules.append(
+                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor)
+                )
                 start = end + 1
             }
+        }
+    }
+
+    /// Places the rule that draws each thematic break.
+    ///
+    /// The ink of other lines keeps clear of these rules, unlike the rules of quotes, so the layout
+    /// places them before it measures that ink and again where it moves the lines apart.
+    private func placeThematicBreaks(
+        _ thematicBreaks: [ThematicBreakSpan],
+        characters: NSString
+    ) {
+        for thematicBreak in thematicBreaks {
+            let location = thematicBreak.location
+            guard let index = line(containing: location) else {
+                continue
+            }
+            let extents = horizontalExtents(
+                of: location..<(location + 1),
+                onLine: index,
+                characters: characters
+            )
+            guard let left = extents.first?.lowerBound,
+                let right = extents.map(\.upperBound).max()
+            else {
+                continue
+            }
+            thematicBreakRules[index] = style.rule(
+                of: thematicBreak,
+                after: left...right,
+                baseline: lines[index].baseline,
+                width: width,
+                isRightToLeft: placements[index].isRightToLeft
+            )
         }
     }
 
@@ -1560,8 +1619,8 @@ package final class CoreBlockLayout: UnitLayout {
                 ink.add(extent)
             }
         }
-        for rule in quoteRules {
-            ink.add(rule.minX...rule.maxX)
+        for rule in placedRules {
+            ink.add(rule.frame.minX...rule.frame.maxX)
         }
         for box in taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
@@ -1619,10 +1678,10 @@ package final class CoreBlockLayout: UnitLayout {
     /// the run's ink, because antialiasing moves the drawn pixels past the ink.
     package func bottom(ofLines range: Range<Int>) -> CGFloat {
         var bottom = boxBottom(ofLines: range)
-        if let last = range.clamped(to: quoteRulesByLine.indices).last {
-            let next = last + 1 < quoteRulesByLine.count ? quoteRulesByLine[last + 1] : []
-            for rule in quoteRulesByLine[last] where !next.contains(rule) {
-                bottom = max(bottom, quoteRules[rule].maxY.rounded(.up))
+        if let last = range.clamped(to: rulesByLine.indices).last {
+            let next = last + 1 < rulesByLine.count ? rulesByLine[last + 1] : []
+            for rule in rulesByLine[last] where !next.contains(rule) {
+                bottom = max(bottom, placedRules[rule].frame.maxY.rounded(.up))
             }
         }
         for index in range.clamped(to: placements.indices) {
@@ -1744,13 +1803,11 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         var rules: Set<Int> = []
-        for line in range.clamped(to: quoteRulesByLine.indices) {
-            rules.formUnion(quoteRulesByLine[line])
+        for line in range.clamped(to: rulesByLine.indices) {
+            rules.formUnion(rulesByLine[line])
         }
         for index in rules.sorted() {
-            rectangles.append(
-                TextRectangle(kind: .rule, frame: quoteRules[index], color: style.quoteRuleColor)
-            )
+            rectangles.append(placedRules[index])
         }
         return rectangles + taskBoxRectangles(lines: range)
     }
@@ -1799,16 +1856,16 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         var rules: Set<Int> = []
-        for line in range.clamped(to: quoteRulesByLine.indices) {
-            rules.formUnion(quoteRulesByLine[line])
+        for line in range.clamped(to: rulesByLine.indices) {
+            rules.formUnion(rulesByLine[line])
         }
         for index in rules.sorted() {
-            let rule = quoteRules[index]
+            let rule = placedRules[index].frame
             let continuesAbove =
-                range.lowerBound > 0 && quoteRulesByLine[range.lowerBound - 1].contains(index)
+                range.lowerBound > 0 && rulesByLine[range.lowerBound - 1].contains(index)
             let continuesBelow =
-                range.upperBound < quoteRulesByLine.count
-                && quoteRulesByLine[range.upperBound].contains(index)
+                range.upperBound < rulesByLine.count
+                && rulesByLine[range.upperBound].contains(index)
             let visibleTop = continuesAbove ? max(rule.minY, top) : rule.minY
             let visibleBottom = continuesBelow ? min(rule.maxY, bottom) : rule.maxY
             let visible = CGRect(
@@ -1819,7 +1876,7 @@ package final class CoreBlockLayout: UnitLayout {
             )
             if !visible.isEmpty {
                 rectangles.append(
-                    TextRectangle(kind: .rule, frame: visible, color: style.quoteRuleColor)
+                    TextRectangle(kind: .rule, frame: visible, color: placedRules[index].color)
                 )
             }
         }

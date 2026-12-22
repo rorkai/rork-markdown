@@ -105,6 +105,9 @@ package final class BlockLayout: UnitLayout {
     /// The length of ``text`` in UTF-16 code units.
     package let textLength: Int
 
+    /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
+    package let thematicBreakParagraphs: Set<Int>
+
     /// About how many bytes of memory the layout keeps.
     ///
     /// A layout keeps its TextKit objects whatever the length of its text. On an iOS 27.2
@@ -159,8 +162,12 @@ package final class BlockLayout: UnitLayout {
     /// The horizontal extent in points of the area that each line's paragraph draws, by line.
     private var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
     private var lineParagraphs: [LineParagraph] = []
-    private var quoteRules: [CGRect] = []
-    private var quoteRulesByLine: [[Int]] = []
+
+    /// The rules beside quotes and those that draw thematic breaks.
+    private var placedRules: [TextRectangle] = []
+
+    /// The indices in ``placedRules`` of the rules on each line, or no entries without any rule.
+    private var rulesByLine: [[Int]] = []
     private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
 
     /// The glyph runs, text backgrounds, strikethroughs and underlines of each line, by line,
@@ -317,8 +324,8 @@ package final class BlockLayout: UnitLayout {
                 )
             }
         }
-        for rule in quoteRules {
-            ink.add(rule.minX...rule.maxX)
+        for rule in placedRules {
+            ink.add(rule.frame.minX...rule.frame.maxX)
         }
         for box in taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
@@ -391,6 +398,7 @@ package final class BlockLayout: UnitLayout {
         )
         let string = text.string
         self.text = string.string
+        thematicBreakParagraphs = text.thematicBreakParagraphs
         textLength = string.length
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []
@@ -422,7 +430,7 @@ package final class BlockLayout: UnitLayout {
         measure(inkChecked: inkChecked)
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
-        if let ink = verticalInkExtent, let rules = quoteRules.map(\.maxY).max() {
+        if let ink = verticalInkExtent, let rules = placedRules.map(\.frame.maxY).max() {
             verticalInkExtent = ink.lowerBound...max(ink.upperBound, rules)
         }
         links = findLinks(in: string)
@@ -721,7 +729,7 @@ package final class BlockLayout: UnitLayout {
         drawDecorations(
             in: context,
             for: traits,
-            rules: Array(quoteRules.indices),
+            rules: Array(placedRules.indices),
             boxes: taskBoxes.indices,
             between: 0,
             and: height
@@ -766,8 +774,8 @@ package final class BlockLayout: UnitLayout {
         let top = Self.pixelAligned(top(ofLines: range), in: context)
         let bottom = Self.pixelAligned(bottom(ofLines: range), in: context)
         var rules: Set<Int> = []
-        for line in range where line < quoteRulesByLine.count {
-            rules.formUnion(quoteRulesByLine[line])
+        for line in range where line < rulesByLine.count {
+            rules.formUnion(rulesByLine[line])
         }
         drawDecorations(
             in: context,
@@ -877,13 +885,11 @@ package final class BlockLayout: UnitLayout {
             }
         }
         var rules: Set<Int> = []
-        for line in range.clamped(to: quoteRulesByLine.indices) {
-            rules.formUnion(quoteRulesByLine[line])
+        for line in range.clamped(to: rulesByLine.indices) {
+            rules.formUnion(rulesByLine[line])
         }
         for index in rules.sorted() {
-            rectangles.append(
-                TextRectangle(kind: .rule, frame: quoteRules[index], color: style.quoteRuleColor)
-            )
+            rectangles.append(placedRules[index])
         }
         for index in taskBoxIndices(lines: range) {
             rectangles += taskBoxRectangles(index)
@@ -1330,13 +1336,15 @@ package final class BlockLayout: UnitLayout {
         between top: CGFloat,
         and bottom: CGFloat
     ) {
-        context.setFillColor(style.quoteRuleColor.resolvedColor(with: traits).cgColor)
         for index in rules {
-            let rule = quoteRules[index]
+            let rule = placedRules[index].frame
             let visible = rule.intersection(
                 CGRect(x: rule.minX, y: top, width: rule.width, height: bottom - top)
             )
             if !visible.isEmpty {
+                context.setFillColor(
+                    placedRules[index].color.resolvedColor(with: traits).cgColor
+                )
                 context.fill(visible)
             }
         }
@@ -1407,7 +1415,7 @@ package final class BlockLayout: UnitLayout {
     ///
     /// The set holds the blocks of these scripts in the Basic Multilingual Plane and beyond it.
     /// It also holds their digits and marks, which only cost a needless check of a paragraph.
-    private static let rightToLeftCharacters = CharacterSet(charactersIn: "\u{0590}"..."\u{08FF}")
+    static let rightToLeftCharacters = CharacterSet(charactersIn: "\u{0590}"..."\u{08FF}")
         .union(CharacterSet(charactersIn: "\u{200F}"))
         .union(CharacterSet(charactersIn: "\u{FB1D}"..."\u{FDFF}"))
         .union(CharacterSet(charactersIn: "\u{FE70}"..."\u{FEFC}"))
@@ -1752,14 +1760,15 @@ package final class BlockLayout: UnitLayout {
         return hasChanged
     }
 
-    /// Places quote rules and task boxes, finding the lines of each one with a binary search.
+    /// Places quote rules, the rules of thematic breaks and task boxes, finding the lines of each
+    /// one with a binary search.
     ///
     /// Each paragraph keeps its indents on the side where its lines start, so a quote whose
     /// paragraphs run in both directions draws its rule in parts, one beside each run of lines
     /// that share a direction.
     private func placeDecorations(_ text: BlockText) {
-        quoteRules = []
-        quoteRulesByLine = []
+        placedRules = []
+        rulesByLine = []
         for quote in text.quotes {
             guard quote.range.length > 0,
                 let first = line(containing: quote.range.location),
@@ -1767,8 +1776,8 @@ package final class BlockLayout: UnitLayout {
             else {
                 continue
             }
-            if quoteRulesByLine.isEmpty {
-                quoteRulesByLine = Array(repeating: [], count: lines.count)
+            if rulesByLine.isEmpty {
+                rulesByLine = Array(repeating: [], count: lines.count)
             }
             var start = first
             for end in first...last {
@@ -1784,11 +1793,33 @@ package final class BlockLayout: UnitLayout {
                     height: lines[end].bounds.maxY - top
                 )
                 for index in start...end {
-                    quoteRulesByLine[index].append(quoteRules.count)
+                    rulesByLine[index].append(placedRules.count)
                 }
-                quoteRules.append(rule)
+                placedRules.append(
+                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor)
+                )
                 start = end + 1
             }
+        }
+        for thematicBreak in text.thematicBreaks {
+            guard let index = line(containing: thematicBreak.location),
+                let segment = segmentFrame(of: thematicBreak.location, onLine: index)
+            else {
+                continue
+            }
+            if rulesByLine.isEmpty {
+                rulesByLine = Array(repeating: [], count: lines.count)
+            }
+            rulesByLine[index].append(placedRules.count)
+            placedRules.append(
+                style.rule(
+                    of: thematicBreak,
+                    after: segment.minX...segment.maxX,
+                    baseline: lines[index].baseline,
+                    width: width,
+                    isRightToLeft: lineParagraphs[index].isRightToLeft
+                )
+            )
         }
         taskBoxes = text.taskBoxes.compactMap { task in
             guard let index = line(containing: task.location),
