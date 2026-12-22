@@ -19,20 +19,20 @@ package struct LineGroup: Sendable {
         /// The baseline, on which the glyphs of the line's runs sit.
         package var baseline: Float
 
-        /// The top of what the line's glyphs and the boxes of its formula pieces cover, which can
-        /// lie above the line box.
+        /// The top of what the line's glyphs and the boxes of its pieces cover, which can lie above
+        /// the line box.
         package var inkTop: Float
 
-        /// The bottom of what the line's glyphs and the boxes of its formula pieces cover, which
-        /// can lie below the line box.
+        /// The bottom of what the line's glyphs and the boxes of its pieces cover, which can lie
+        /// below the line box.
         package var inkBottom: Float
 
         /// The left edge of the line's content, without the whitespace at the line's logical end
-        /// and with every formula piece that does not scroll.
+        /// and with every piece that does not scroll.
         package var left: Float
 
         /// The right edge of the line's content, without the whitespace at the line's logical end
-        /// and with every formula piece that does not scroll.
+        /// and with every piece that does not scroll.
         package var right: Float
 
         /// The line's text range.
@@ -42,7 +42,7 @@ package struct LineGroup: Sendable {
         /// inside a formula piece.
         package var runIndices: Range<Int>
 
-        /// The indices of the line's formula pieces in the line group, in visual order.
+        /// The indices of the line's pieces in the line group, in visual order.
         package var pieceIndices: Range<Int>
 
         /// The paragraph's direction.
@@ -178,21 +178,23 @@ package struct LineGroup: Sendable {
         package var thickness: CGFloat
     }
 
-    /// The part of a formula that lies on one line, between two places where the line may break.
+    /// An attachment, or the part of a formula that lies on one line, between two places where the
+    /// line may break.
     ///
-    /// A display formula is one piece on a line of its own. The piece's box, not its glyphs, gives
-    /// the formula's caret positions and hit area, and its runs and their glyphs may overlap and
+    /// An attachment is a box in which the host shows a picture or another view of its own. A
+    /// display formula is one piece on a line of its own. The piece's box, not its glyphs, gives
+    /// its caret positions and hit area, and the runs of a formula and their glyphs may overlap and
     /// come in any order.
     package struct Piece: Equatable, Sendable {
-        /// The formula's identity, which is the offset of its opening delimiter in the reply's
-        /// source, in UTF-16 code units.
+        /// The identity of the formula, which is the offset of its opening delimiter in the reply's
+        /// source, in UTF-16 code units, or the identity that the host gave the attachment.
         package var objectID: Int
 
-        /// The formula's text range, which every piece of the formula repeats.
+        /// The text range of the attachment or of the whole formula, which every piece of the
+        /// formula repeats.
         package var objectTextRange: Range<Int>
 
-        /// The piece's text range, at least one code unit long, inside the formula's and the
-        /// line's.
+        /// The piece's text range, at least one code unit long, inside the object's and the line's.
         package var textRange: Range<Int>
 
         /// The left edge of the piece's box, at or left of its right edge.
@@ -216,6 +218,15 @@ package struct LineGroup: Sendable {
 
         /// The indices of the piece's strokes in the line group.
         package var strokeIndices: Range<Int>
+
+        /// The bidi level, at most 126, which is even for left to right and odd for right to left.
+        ///
+        /// The content of a formula always runs from left to right.
+        package var bidiLevel: UInt8
+
+        /// Whether the piece is an attachment, which has no runs, rectangles or strokes and does
+        /// not scroll.
+        package var isAttachment: Bool
 
         /// Whether the piece is wider than its line and scrolls sideways in a view of its own,
         /// where a renderer draws its runs, rectangles and strokes.
@@ -281,7 +292,7 @@ package struct LineGroup: Sendable {
     /// The number of strokes, which can be 0.
     package let strokeCount: Int
 
-    /// The number of formula pieces, which can be 0.
+    /// The number of pieces, which can be 0.
     package let pieceCount: Int
 
     private let linesStart: Int
@@ -498,21 +509,22 @@ package struct LineGroup: Sendable {
         )
     }
 
-    /// Returns a formula piece.
+    /// Returns a piece.
     ///
     /// - Parameter index: The piece's index, less than ``pieceCount``.
     /// - Returns: The piece at `index`. A line's ``Line/pieceIndices`` give the indices of
     ///   its pieces.
     package func piece(at index: Int) -> Piece {
         let start = piecesStart + index * Self.pieceLength
-        let formulaStart = Int(uint32(at: start + 4))
+        let objectStart = Int(uint32(at: start + 4))
         let textStart = Int(uint32(at: start + 12))
         let firstRun = Int(uint32(at: start + 36))
         let firstRectangle = Int(uint32(at: start + 44))
         let firstStroke = Int(uint32(at: start + 52))
+        let flags = bytes[start + 60]
         return Piece(
             objectID: Int(uint32(at: start)),
-            objectTextRange: formulaStart..<(formulaStart + Int(uint32(at: start + 8))),
+            objectTextRange: objectStart..<(objectStart + Int(uint32(at: start + 8))),
             textRange: textStart..<(textStart + Int(uint32(at: start + 16))),
             left: float(at: start + 20),
             right: float(at: start + 24),
@@ -521,7 +533,9 @@ package struct LineGroup: Sendable {
             runIndices: firstRun..<(firstRun + Int(uint32(at: start + 40))),
             rectangleIndices: firstRectangle..<(firstRectangle + Int(uint32(at: start + 48))),
             strokeIndices: firstStroke..<(firstStroke + Int(uint32(at: start + 56))),
-            scrolls: bytes[start + 60] & 1 != 0
+            bidiLevel: bytes[start + 61],
+            isAttachment: flags & 2 != 0,
+            scrolls: flags & 1 != 0
         )
     }
 
@@ -696,7 +710,8 @@ package struct LineGroup: Sendable {
                 guard !text.isEmpty, text.lowerBound >= piece.objectTextRange.lowerBound,
                     text.upperBound <= piece.objectTextRange.upperBound,
                     text.lowerBound >= line.textRange.lowerBound,
-                    text.upperBound <= line.textRange.upperBound, runsInside
+                    text.upperBound <= line.textRange.upperBound,
+                    piece.bidiLevel <= Self.maximumBidiLevel, runsInside
                 else {
                     throw .pieceText
                 }
@@ -812,7 +827,7 @@ package enum LineGroupError: Error, Equatable, Sendable {
     /// A line's runs do not follow the previous line's runs, or the lines miss a run.
     case lineRuns
 
-    /// A line's formula pieces do not follow the previous line's pieces, or the lines miss one.
+    /// A line's pieces do not follow the previous line's pieces, or the lines miss one.
     case linePieces
 
     /// A line's text starts before the previous line's ends, or its direction is unknown.
@@ -830,20 +845,20 @@ package enum LineGroupError: Error, Equatable, Sendable {
     /// A glyph's cluster starts at or after the end of its run's text range.
     case cluster
 
-    /// A formula piece's runs lie outside its line's runs or start before the end of the previous
-    /// piece's runs.
+    /// A piece's runs lie outside its line's runs or start before the end of the previous piece's
+    /// runs.
     case pieceRuns
 
-    /// A formula piece's rectangles or strokes lie outside their arrays or start before the end of
-    /// the previous piece's.
+    /// A piece's rectangles or strokes lie outside their arrays or start before the end of the
+    /// previous piece's.
     case pieceDecorations
 
-    /// A formula piece's text range is empty or outside its formula's or its line's, or one of its
-    /// runs has a text range outside the piece's.
+    /// A piece's text range is empty or outside its object's or its line's, one of its runs has a
+    /// text range outside the piece's, or its bidi level is above 126.
     case pieceText
 
     /// The header's top or bottom does not contain a line, a rectangle or a stroke, a size is
-    /// negative, or a formula piece's box is inverted or reaches outside its line.
+    /// negative, or a piece's box is inverted or reaches outside its line.
     case bounds
 
     /// The check's name in `docs/DisplayList.md`, such as `header-length`.

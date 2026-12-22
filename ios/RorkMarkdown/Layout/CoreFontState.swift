@@ -928,6 +928,8 @@ package final class CoreFontState: Sendable {
                                 coreRuns,
                                 coreRuns.count,
                                 nil,
+                                nil,
+                                0,
                                 &coreStyle,
                                 &displayList
                             )
@@ -973,6 +975,8 @@ package final class CoreFontState: Sendable {
                             coreRuns,
                             coreRuns.count,
                             &paragraphFormulas,
+                            nil,
+                            0,
                             &coreStyle,
                             &displayList
                         )

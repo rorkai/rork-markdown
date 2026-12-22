@@ -20,8 +20,8 @@ use rork_markdown_layout::shape::{
     FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
 };
 use rork_markdown_layout::typesetter::{
-    DisplayFormula, Error, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
-    Typesetter,
+    DisplayFormula, Error, InlineAttachment, InlineFormula, InlineObject, ParagraphStyle, StyleRun,
+    TabAlignment, TabStop, Typesetter,
 };
 use thread_time::thread_time;
 
@@ -5366,7 +5366,7 @@ fn a_stop_past_the_box_moves_no_tab_further_on_a_line_that_holds_a_formula()
     let layout = formula_of_glyphs(1);
     let glyph_fonts = vec![0; layout.glyphs.len()];
     let text = "aa\u{2066}x\u{2069}\t ";
-    let formulas = [inline_formula(2..9, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(2..9, &layout, &glyph_fonts)].map(InlineObject::Formula);
     for stop in [40.0, 48.0] {
         let stops = natural_stops(&[stop]);
         let style = ParagraphStyle {
@@ -9278,7 +9278,7 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let layout = formula_of_glyphs(count);
     let glyph_fonts = vec![0; layout.glyphs.len()];
     let text = "a\u{2066}x\u{2069}";
-    let formulas = [inline_formula(1..8, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(1..8, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
     Typesetter::new().lay_out(
         text,
@@ -9403,14 +9403,195 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
         ),
     ];
     for (formulas, expected) in cases {
+        let objects: Vec<_> = formulas.into_iter().map(InlineObject::Formula).collect();
         let mut groups = Vec::new();
         let laid_out = Typesetter::new().lay_out(
             text,
             &runs,
-            &formulas,
+            &objects,
             &fonts,
             &ParagraphStyle::default(),
             &mut groups,
+        );
+        assert_eq!(laid_out, expected);
+    }
+    Ok(())
+}
+
+/// Returns an attachment 20 points wide, 15 points high and 3 points deep at byte `offset`.
+fn inline_attachment(offset: u32, identity: u32) -> InlineAttachment {
+    InlineAttachment {
+        offset,
+        identity,
+        width: 20.0,
+        height: 15.0,
+        depth: 3.0,
+    }
+}
+
+#[test]
+fn an_attachment_lies_beside_a_formula_and_a_mark_after_it_stays_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 0)]).instance()?];
+    let layout = formula_of_glyphs(1);
+    let glyph_fonts = [0];
+    let text = "a\u{2066}x\u{2069}\u{FFFC}\u{301}a";
+    let objects = [
+        InlineObject::Formula(inline_formula(1..8, &layout, &glyph_fonts)),
+        InlineObject::Attachment(inline_attachment(8, 9)),
+    ];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &objects,
+        &fonts,
+        &ParagraphStyle::default(),
+        &mut groups,
+    )?;
+    let pieces: Vec<_> = groups[0]
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.object_id,
+                piece.text_start..piece.text_start + piece.text_length,
+            )
+        })
+        .collect();
+    assert_eq!(pieces, [(7, 1..4), (9, 4..5)]);
+    let last = groups[0].runs.last().ok_or("no runs")?;
+    assert_eq!((last.x, last.text_start, last.text_length), (30.0, 5, 2));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_wider_than_its_line_takes_a_line_of_its_own()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{93E}", 500)]).instance()?];
+    let text = "a\u{FFFC}\u{93E}a";
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &[InlineObject::Attachment(inline_attachment(1, 0))],
+        &fonts,
+        &width(12.0),
+        &mut groups,
+    )?;
+    let lines: Vec<_> = groups[0]
+        .lines
+        .iter()
+        .map(|line| (line.text_start, line.left, line.right))
+        .collect();
+    assert_eq!(lines, [(0, 0.0, 5.0), (1, 0.0, 20.0), (2, 0.0, 10.0)]);
+    assert!(!groups[0].pieces[0].scrolls);
+    Ok(())
+}
+
+#[test]
+fn an_attachment_keeps_its_own_level_and_leaves_a_mark_after_it_its_own_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{5D0}", 500), ("\u{5D1}", 500), ("\u{600}", 500)]).instance()?,
+        TestFont::new(&[("\u{93E}", 500)]).instance()?,
+    ];
+    let text = "\u{5D0}\u{600}\u{FFFC}\u{93E}\u{5D1}";
+    let runs = [(0..7, 0), (7..10, 1), (10..12, 0)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: font,
+    });
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &runs,
+        &[InlineObject::Attachment(inline_attachment(4, 0))],
+        &fonts,
+        &width(100.0),
+        &mut groups,
+    )?;
+    assert_eq!(groups[0].pieces[0].bidi_level, 1);
+    let mark = groups[0].runs.iter().find(|run| run.text_start == 3);
+    assert_eq!(mark.map(|run| (run.font, run.style)), Some((1, 1)));
+    assert!(groups[0].glyphs.iter().all(|glyph| glyph.id != 0));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_after_a_run_that_fills_a_line_group_lies_in_the_next_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let text = format!("{}\u{FFFC}a", "a".repeat(MAX_GLYPHS + 1));
+    let attachment = inline_attachment(u32::try_from(MAX_GLYPHS + 1)?, 0);
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        &text,
+        &one_run(&text),
+        &[InlineObject::Attachment(attachment)],
+        &fonts,
+        &width(f64::INFINITY),
+        &mut groups,
+    )?;
+    assert_eq!(line_ranges(&groups), [(0, 4096), (4096, 3)]);
+    assert_eq!((groups[0].pieces.len(), groups[1].pieces.len()), (0, 1));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_that_no_box_can_show_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let valid = inline_attachment(1, 0);
+    let text = "a\u{FFFC}b";
+    let cases = [
+        (vec![valid], Ok(())),
+        (vec![valid, valid], Err(Error::InvalidAttachments)),
+        (
+            vec![inline_attachment(0, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![inline_attachment(2, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![inline_attachment(u32::MAX, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                width: -1.0,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                height: f32::INFINITY,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                depth: -16.0,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+    ];
+    for (attachments, expected) in cases {
+        let objects: Vec<_> = attachments
+            .into_iter()
+            .map(InlineObject::Attachment)
+            .collect();
+        let laid_out = Typesetter::new().lay_out(
+            text,
+            &one_run(text),
+            &objects,
+            &fonts,
+            &ParagraphStyle::default(),
+            &mut Vec::new(),
         );
         assert_eq!(laid_out, expected);
     }
@@ -9456,7 +9637,8 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
     let glyph_fonts = [0, 0, 0];
     let text = format!("א{}\u{2066}x+y\u{2069}", "\u{2067}".repeat(62));
     let start = u32::try_from(text.len() - 9)?;
-    let formulas = [inline_formula(start..start + 9, &layout, &glyph_fonts)];
+    let formulas =
+        [inline_formula(start..start + 9, &layout, &glyph_fonts)].map(InlineObject::Formula);
     for width in [f64::INFINITY, 10.0] {
         let mut groups = Vec::new();
         Typesetter::new().lay_out(
@@ -9493,7 +9675,7 @@ fn a_line_can_end_between_a_han_character_and_a_formula() -> Result<(), Box<dyn 
     let layout = formula_of_glyphs(2);
     let glyph_fonts = [0, 0];
     let text = "计算\u{2066}x\u{2069} 计算 计算";
-    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
     Typesetter::new().lay_out(
         text,
@@ -9547,7 +9729,7 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
         let laid_out = Typesetter::new().lay_out(
             text,
             &one_run(text),
-            &[formula],
+            &[InlineObject::Formula(formula)],
             &fonts,
             &ParagraphStyle::default(),
             &mut groups,

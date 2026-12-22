@@ -107,6 +107,8 @@ enum LinkCheck {
             runs,
             runs.count,
             nil,
+            nil,
+            0,
             &style,
             &displayList
         )

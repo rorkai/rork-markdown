@@ -83,12 +83,14 @@ private func describe(_ group: LineGroup) -> String {
                 "  piece object=\(piece.objectID)"
                 + " object-text=\(piece.objectTextRange.lowerBound)..\(piece.objectTextRange.upperBound)"
                 + " text=\(piece.textRange.lowerBound)..\(piece.textRange.upperBound)"
+                + " level=\(piece.bidiLevel)"
                 + " edges=\(decimal(piece.left))..\(decimal(piece.right))"
                 + " height=\(decimal(piece.height)) depth=\(decimal(piece.depth))"
                 + " runs=\(piece.runIndices.lowerBound)..\(piece.runIndices.upperBound)"
                 + " rectangles=\(piece.rectangleIndices.lowerBound)..\(piece.rectangleIndices.upperBound)"
                 + " strokes=\(piece.strokeIndices.lowerBound)..\(piece.strokeIndices.upperBound)"
-                + (piece.scrolls ? " scrolls" : "") + "\n"
+                + (piece.scrolls ? " scrolls" : "") + (piece.isAttachment ? " attachment" : "")
+                + "\n"
         }
     }
     for rectangle in group.rectangles {

@@ -76,7 +76,9 @@
 //!
 //! A formula has caret stops only at its outer edges, which the boxes of its pieces place, also
 //! when it wraps onto several lines. A query that takes an offset inside a formula treats it as
-//! the formula's start, and a selection that holds part of a formula holds all of it.
+//! the formula's start, and a selection that holds part of a formula holds all of it. An attachment
+//! has a caret stop at each edge of its box. Its U+FFFC is a grapheme cluster of its own, as
+//! [`analysis`] describes, also where a combining mark follows it.
 //!
 //! At a boundary between two directions, and at the end of a line that wraps, one offset has two
 //! caret positions. [`Affinity::Downstream`] puts the caret at the start edge of the text after
@@ -122,11 +124,13 @@
 //! ```
 
 use std::cmp::Ordering;
+use std::iter::once;
 use std::ops::Range;
 
 use icu_segmenter::GraphemeClusterSegmenter;
 
-use crate::display_list::{Line, LineGroup, LineGroupContents, WritingDirection};
+use crate::analysis;
+use crate::display_list::{Line, LineGroup, LineGroupContents, Piece, WritingDirection};
 use crate::shape::{narrow, shaping_hides};
 use crate::typesetter::{self, Indents, ParagraphStyle, ends_paragraph, is_tab_whitespace};
 
@@ -367,14 +371,14 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         } else {
             point.x
         };
-        let formula = graphemes
+        let object = graphemes
             .iter()
             .find(|grapheme| {
-                grapheme.formula.is_some()
+                grapheme.object.is_some()
                     && grapheme.left() <= point_x
                     && point_x <= grapheme.right()
             })
-            .and_then(|grapheme| grapheme.formula.clone());
+            .and_then(|grapheme| grapheme.object.clone());
         let mut best: Option<(f32, Position)> = None;
         let mut consider = |x: f32, position: Position| {
             let distance = (x - point_x).abs();
@@ -398,13 +402,13 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 },
             );
         }
-        let edges_formula = |offset: u32| {
-            formula
+        let edges_object = |offset: u32| {
+            object
                 .as_ref()
-                .is_none_or(|formula| offset == formula.start || offset == formula.end)
+                .is_none_or(|object| offset == object.start || offset == object.end)
         };
         for grapheme in &graphemes {
-            if grapheme.stops_at_start() && edges_formula(grapheme.text.start) {
+            if grapheme.stops_at_start() && edges_object(grapheme.text.start) {
                 consider(
                     grapheme.start_edge(),
                     Position {
@@ -415,7 +419,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             }
             if (!grapheme.ends_line || is_last)
                 && grapheme.stops_at_end()
-                && edges_formula(grapheme.text.end)
+                && edges_object(grapheme.text.end)
             {
                 let affinity = if grapheme.text.end >= paragraph_end {
                     Affinity::Downstream
@@ -431,16 +435,14 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 );
             }
         }
-        Some(
-            best.map_or_else(
-                || Position {
-                    offset: formula
-                        .map_or_else(|| self.normalize(line.text.start), |formula| formula.start),
-                    affinity: Affinity::Downstream,
-                },
-                |(_, position)| position,
-            ),
-        )
+        Some(best.map_or_else(
+            || Position {
+                offset:
+                    object.map_or_else(|| self.normalize(line.text.start), |object| object.start),
+                affinity: Affinity::Downstream,
+            },
+            |(_, position)| position,
+        ))
     }
 
     /// Returns the caret of a position, 0 points wide, across its line's band and ink.
@@ -874,7 +876,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     }
 
     /// Returns an offset within the paragraph's text, the start of the grapheme cluster that it
-    /// lies inside, and the text of the formula that it lies inside or starts.
+    /// lies inside, and the text of the formula or attachment that it lies inside or starts.
     fn enclosing(&self, offset: u32) -> (u32, u32, Option<Range<u32>>) {
         let offset = offset.min(self.paragraph_end());
         let Some(line) = self.line_at_offset(offset) else {
@@ -888,7 +890,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 (
                     offset,
                     grapheme.text.start.min(offset),
-                    grapheme.formula.clone(),
+                    grapheme.object.clone(),
                 )
             })
     }
@@ -904,9 +906,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         if range.end <= range.start {
             return start..start;
         }
-        let (end, cluster_start, formula) = self.enclosing(range.end);
-        let end = match formula {
-            Some(formula) if formula.start < end => formula.end,
+        let (end, cluster_start, object) = self.enclosing(range.end);
+        let end = match object {
+            Some(object) if object.start < end => object.end,
             _ => cluster_start,
         };
         start..end.max(start)
@@ -1106,32 +1108,30 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// Returns the grapheme clusters of a line in the order of the text, each with the edges of
     /// its glyphs.
     ///
-    /// The work is linear in the length of the line. Boundaries, shaped clusters and formula
-    /// pieces all come in the order of the text, so each is visited once.
+    /// The work is linear in the length of the line. Boundaries, shaped clusters and pieces all
+    /// come in the order of the text, so each is visited once.
     fn graphemes(&self, line: &LineView) -> Vec<Grapheme> {
         let clusters = self.clusters(line);
         let start = line.text.start as usize;
         let end = (line.text.end as usize).min(self.text.len());
         let text = self.text.get(start..end).unwrap_or_default();
-        let mut formulas = clusters
+        let mut pieces = clusters
             .iter()
-            .filter(|span| span.formula.is_some())
+            .filter(|span| span.object.is_some())
             .peekable();
         let mut boundaries = vec![line.text.start];
-        for boundary in SEGMENTER
-            .segment_utf16(text)
+        for boundary in grapheme_cluster_ends(text)
             .filter_map(|boundary| u32::try_from(boundary).ok())
             .map(|boundary| line.text.start + boundary)
-            .filter(|&boundary| boundary > line.text.start)
         {
-            while formulas.next_if(|span| span.text.end <= boundary).is_some() {}
-            if formulas
-                .peek()
-                .is_none_or(|span| span.text.start >= boundary)
-            {
+            while let Some(piece) = pieces.next_if(|span| span.text.end <= boundary) {
+                boundaries.extend([piece.text.start, piece.text.end]);
+            }
+            if pieces.peek().is_none_or(|span| span.text.start >= boundary) {
                 boundaries.push(boundary);
             }
         }
+        boundaries.dedup();
         let mut graphemes: Vec<Grapheme> = Vec::with_capacity(boundaries.len());
         let (mut unit_start, mut unit_cluster, mut cluster) = (0, 0, 0);
         for pair in boundaries.windows(2) {
@@ -1192,9 +1192,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         let (text, whitespace, inside) = self.split_end_whitespace(graphemes, line);
         match line.direction {
             WritingDirection::LeftToRight => {
-                let content = formulas(text)
-                    .map(Grapheme::right)
-                    .fold(line.right, f32::max);
+                let content = pieces(text).map(Grapheme::right).fold(line.right, f32::max);
                 let width = self.width.max(content);
                 let selection_start = text
                     .iter()
@@ -1209,7 +1207,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 }
             }
             WritingDirection::RightToLeft => {
-                let limit = formulas(text)
+                let limit = pieces(text)
                     .map(Grapheme::left)
                     .fold(line.left.min(0.0), f32::min);
                 for grapheme in whitespace {
@@ -1236,7 +1234,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         if line.direction == WritingDirection::LeftToRight {
             let box_end = self.box_end(line, &graphemes);
             let (text, whitespace, _) = self.split_end_whitespace(&mut graphemes, line);
-            let limit = formulas(text)
+            let limit = pieces(text)
                 .map(Grapheme::right)
                 .fold(box_end.max(line.right), f32::max);
             for grapheme in whitespace {
@@ -1253,7 +1251,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     ///
     /// The text that hangs starts where the first run of the line that the display list marks as
     /// hanging starts, or earlier where text that no glyph holds, such as a line feed, follows the
-    /// text that the line's other runs and formula pieces hold. Whitespace that the line counts
+    /// text that the line's other runs and its pieces hold. Whitespace that the line counts
     /// toward its content never hangs, as a figure space before a break between grapheme clusters
     /// does not. The tabs and whitespace before it are those that [`is_tab_whitespace`] tells,
     /// whose advances reach the tabs' stops past the content's edge, as the typesetter places them.
@@ -1324,7 +1322,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             .rev()
             .take_while(|grapheme| {
                 let drawn_hyphen = units(grapheme) == [0xAD] && grapheme.text.end == line.text.end;
-                grapheme.formula.is_none()
+                grapheme.object.is_none()
                     && !drawn_hyphen
                     && char::decode_utf16(units(grapheme).iter().copied())
                         .all(|character| character.is_ok_and(is_tab_whitespace))
@@ -1354,8 +1352,8 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// The content is the text of the line before `suffix`. Its runs follow one another in visual
     /// order, so a run from `suffix` on comes before content when a run of content follows it, or
     /// when it runs from right to left and holds content too, because rule L2 of UAX #9 then puts
-    /// that content after it, as the typesetter finds it. A formula piece takes the place of its
-    /// runs in that order, and one without runs sits where its first run would be.
+    /// that content after it, as the typesetter finds it. A piece takes the place of its runs in
+    /// that order, and one without runs sits where its first run would be.
     fn text_before_content(&self, line: &LineView, suffix: u32) -> Vec<Range<u32>> {
         let mut items = Vec::new();
         for (group_index, _, entry) in &line.entries {
@@ -1400,23 +1398,23 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// typesetter tells it. A line that goes on with a formula from the line before it does not,
     /// because the typesetter reads a line feed inside a formula as a symbol.
     fn starts_paragraph(&self, line: &LineView, graphemes: &[Grapheme]) -> bool {
-        let continues_formula = graphemes.iter().any(|grapheme| {
+        let continues_object = graphemes.iter().any(|grapheme| {
             grapheme
-                .formula
+                .object
                 .as_ref()
-                .is_some_and(|formula| formula.start < line.text.start)
+                .is_some_and(|object| object.start < line.text.start)
         });
         let before = usize::try_from(line.text.start)
             .ok()
             .and_then(|start| start.checked_sub(1))
             .and_then(|index| self.text.get(index));
-        !continues_formula
+        !continues_object
             && before
                 .is_none_or(|&unit| char::from_u32(u32::from(unit)).is_some_and(ends_paragraph))
     }
 
-    /// Returns the shaped clusters and formula pieces of a line in the order of the text, each
-    /// with the edges where its text starts and ends.
+    /// Returns the shaped clusters and pieces of a line in the order of the text, each with the
+    /// edges where its text starts and ends.
     ///
     /// A shaped cluster starts at the smallest pen position among its glyphs, which the line
     /// groups give. The first glyph's pen would not do, because a mark can have a negative advance
@@ -1433,22 +1431,16 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             let pen_positions = self.groups.pen_positions(*group_index);
             let mut piece_runs = Vec::new();
             for piece in group.pieces_of(entry) {
-                spans.push(Span {
-                    text: piece.text_start..piece.text_start + piece.text_length,
-                    start: piece.left,
-                    end: piece.right.max(piece.left),
-                    direction: WritingDirection::LeftToRight,
-                    formula: Some(
-                        piece.object_text_start
-                            ..piece
-                                .object_text_start
-                                .saturating_add(piece.object_text_length),
-                    ),
-                });
+                spans.push(Span::from(&piece));
                 piece_runs.push(piece.first_run..piece.first_run + piece.run_count);
             }
+            let mut piece_runs = piece_runs.into_iter().peekable();
             for (run_index, run) in (entry.first_run..).zip(group.runs_of(entry)) {
-                if piece_runs.iter().any(|runs| runs.contains(&run_index)) {
+                while piece_runs.next_if(|runs| runs.end <= run_index).is_some() {}
+                if piece_runs
+                    .peek()
+                    .is_some_and(|runs| runs.start <= run_index)
+                {
                     continue;
                 }
                 let first = spans.len();
@@ -1471,7 +1463,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                             start: x,
                             end: x,
                             direction,
-                            formula: None,
+                            object: None,
                         }),
                     }
                     previous = Some(glyph.cluster);
@@ -1517,7 +1509,7 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                         (left, right)
                     };
                     last.text.end = last.text.end.max(span.text.end);
-                    last.formula = last.formula.take().or(span.formula);
+                    last.object = last.object.take().or(span.object);
                 }
                 _ => merged.push(span),
             }
@@ -1529,6 +1521,21 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
 /// The grapheme cluster segmenter of ICU4X with its compiled data.
 const SEGMENTER: icu_segmenter::GraphemeClusterSegmenterBorrowed<'static> =
     GraphemeClusterSegmenter::new();
+
+/// Returns the offsets in `text` where its grapheme clusters end, in increasing order, which are
+/// the ends that [`analysis::grapheme_cluster_ends`] finds in the same text as UTF-8.
+fn grapheme_cluster_ends(text: &[u16]) -> impl Iterator<Item = usize> + '_ {
+    let mut start = 0;
+    SEGMENTER.segment_utf16(text).skip(1).flat_map(move |end| {
+        let cluster = start;
+        start = end;
+        (cluster..end)
+            .filter(|&at| text[at] == analysis::OBJECT_REPLACEMENT as u16)
+            .flat_map(|at| [at, at + 1])
+            .filter(move |offset| (cluster + 1..end).contains(offset))
+            .chain(once(end))
+    })
+}
 
 /// How far apart in points two spans can lie and still count as side by side.
 const EDGE_TOLERANCE: f32 = 0.001;
@@ -1591,15 +1598,15 @@ fn join(a: &Range<u32>, b: &Range<u32>) -> Range<u32> {
     a.start.min(b.start)..a.end.max(b.end)
 }
 
-/// Returns the start of the grapheme cluster or formula that an offset lies inside, given the
+/// Returns the start of the grapheme cluster or object that an offset lies inside, given the
 /// grapheme clusters of the line that holds the offset, or the offset when it lies inside neither.
 fn stop_before(graphemes: &[Grapheme], offset: u32) -> u32 {
     let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
     graphemes.get(index).map_or(offset, |grapheme| {
         grapheme
-            .formula
+            .object
             .as_ref()
-            .map_or(grapheme.text.start, |formula| formula.start)
+            .map_or(grapheme.text.start, |object| object.start)
             .min(offset)
     })
 }
@@ -1667,8 +1674,8 @@ fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
             (left, right)
         }
     };
-    let formula = covering.iter().find_map(|span| span.formula.clone());
-    if formula.is_some() {
+    let object = covering.iter().find_map(|span| span.object.clone());
+    if object.is_some() {
         for grapheme in unit.iter_mut() {
             grapheme.ends_line = false;
             grapheme.ends_paragraph = false;
@@ -1693,7 +1700,7 @@ fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
             index += 1.0;
         }
         grapheme.direction = direction;
-        grapheme.formula.clone_from(&formula);
+        grapheme.object.clone_from(&object);
     }
 }
 
@@ -1738,15 +1745,37 @@ fn place_text_without_glyphs(graphemes: &mut [Grapheme], line: &LineView) {
     }
 }
 
-/// A shaped cluster or a formula piece, with the text it holds and the edges where that text
-/// starts and ends.
+/// A shaped cluster or a piece, with the text it holds and the edges where that text starts and
+/// ends.
 #[derive(Debug)]
 struct Span {
     text: Range<u32>,
     start: f32,
     end: f32,
     direction: WritingDirection,
-    formula: Option<Range<u32>>,
+    /// The text of the formula or the attachment that a piece belongs to.
+    object: Option<Range<u32>>,
+}
+
+impl From<&Piece> for Span {
+    fn from(piece: &Piece) -> Self {
+        let (left, right) = (piece.left, piece.right.max(piece.left));
+        let (start, end, direction) = if piece.bidi_level % 2 == 1 {
+            (right, left, WritingDirection::RightToLeft)
+        } else {
+            (left, right, WritingDirection::LeftToRight)
+        };
+        let object_end = piece
+            .object_text_start
+            .saturating_add(piece.object_text_length);
+        Self {
+            text: piece.text_start..piece.text_start + piece.text_length,
+            start,
+            end,
+            direction,
+            object: Some(piece.object_text_start..object_end),
+        }
+    }
 }
 
 impl Span {
@@ -1771,12 +1800,12 @@ fn right_edge_before(graphemes: &[Grapheme], end: u32) -> f32 {
         .fold(f32::NEG_INFINITY, f32::max)
 }
 
-/// Returns the grapheme clusters of formula pieces among `graphemes`, whose boxes can reach past
-/// the content edges of their line where they scroll sideways.
-fn formulas(graphemes: &[Grapheme]) -> impl Iterator<Item = &Grapheme> {
+/// Returns the grapheme clusters of pieces among `graphemes`, whose boxes can reach past the
+/// content edges of their line where they scroll sideways.
+fn pieces(graphemes: &[Grapheme]) -> impl Iterator<Item = &Grapheme> {
     graphemes
         .iter()
-        .filter(|grapheme| grapheme.formula.is_some())
+        .filter(|grapheme| grapheme.object.is_some())
 }
 
 /// A grapheme cluster of a line, with the edges where its text starts and ends.
@@ -1792,7 +1821,8 @@ struct Grapheme {
     ends_line: bool,
     ends_paragraph: bool,
     is_hidden: bool,
-    formula: Option<Range<u32>>,
+    /// The text of the formula or the attachment that the cluster lies in.
+    object: Option<Range<u32>>,
 }
 
 impl Grapheme {
@@ -1812,7 +1842,7 @@ impl Grapheme {
                 .is_some_and(|character| character.is_ok_and(typesetter::ends_paragraph)),
             is_hidden: !units.is_empty()
                 && characters().all(|character| character.is_ok_and(shaping_hides)),
-            formula: None,
+            object: None,
         }
     }
 
@@ -1830,17 +1860,17 @@ impl Grapheme {
     /// Returns whether the caret stops at the cluster's start, which it does unless the start
     /// lies inside a formula.
     fn stops_at_start(&self) -> bool {
-        self.formula
+        self.object
             .as_ref()
-            .is_none_or(|formula| formula.start == self.text.start)
+            .is_none_or(|object| object.start == self.text.start)
     }
 
     /// Returns whether the caret stops at the cluster's end, which it does unless the end lies
     /// inside a formula.
     fn stops_at_end(&self) -> bool {
-        self.formula
+        self.object
             .as_ref()
-            .is_none_or(|formula| formula.end == self.text.end)
+            .is_none_or(|object| object.end == self.text.end)
     }
 
     /// Returns whether a negative advance puts the cluster's end edge before its start edge in

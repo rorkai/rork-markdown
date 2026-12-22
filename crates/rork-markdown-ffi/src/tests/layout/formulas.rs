@@ -122,7 +122,7 @@ impl MathHost {
         text: &str,
         formulas: Option<&RmdFormulas>,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
-        self.lay_out_with_style(text, formulas, &STYLE)
+        self.lay_out_objects(text, (formulas, &[]), &STYLE)
     }
 
     /// Lays out `text` as [`Self::lay_out`] does, with `style`.
@@ -132,17 +132,27 @@ impl MathHost {
         formulas: Option<&RmdFormulas>,
         style: &RmdParagraphStyle,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
+        self.lay_out_objects(text, (formulas, &[]), style)
+    }
+
+    /// Lays out `text` as [`Self::lay_out`] does, with attachments and with `style`.
+    fn lay_out_objects(
+        &self,
+        text: &str,
+        objects: (Option<&RmdFormulas>, &[RmdAttachment]),
+        style: &RmdParagraphStyle,
+    ) -> Result<Vec<LineGroupContents>, RmdStatus> {
         let runs = [run(
             0..u32::try_from(text.len()).unwrap_or(0),
             0,
             TEXT_STYLE,
         )];
         let runs = if text.is_empty() { &[][..] } else { &runs };
-        let (status, display_list) = create_with_formulas(
+        let (status, display_list) = create_with_objects(
             self.fonts.state(),
             text.as_bytes(),
             runs,
-            formulas,
+            objects,
             Some(style),
         );
         if status != RMD_OK {
@@ -165,11 +175,11 @@ impl MathHost {
             TEXT_STYLE,
         )];
         let runs = if text.is_empty() { &[][..] } else { &runs };
-        let (status, mut display_list) = create_with_formulas(
+        let (status, mut display_list) = create_with_objects(
             self.fonts.state(),
             text.as_bytes(),
             runs,
-            Some(formulas),
+            (Some(formulas), &[]),
             Some(&STYLE),
         );
         assert_eq!(status, RMD_OK);
@@ -328,6 +338,53 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     assert_eq!(host.asked(), [(1, script)]);
     assert_eq!(host.lay_out(text, Some(&formulas)), Ok(groups));
     assert_eq!(host.asked().len(), 1);
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
+)]
+fn attachments_lie_around_a_formula_and_never_inside_it() {
+    let _exclusive = exclusive();
+    let host = MathHost::new();
+    let text = "\u{FFFC}\u{2066}x\u{FFFC}\u{2069}\u{FFFC}";
+    let attachment = |start, identity| RmdAttachment {
+        start,
+        identity,
+        width: 20.0,
+        height: 15.0,
+        depth: 0.0,
+    };
+    let formula = inline(3..13, 40, true);
+    let source = RmdFormula {
+        shows_source: true,
+        ..formula
+    };
+    for (formula, expected) in [(formula, &[1, 40, 2][..]), (source, &[1, 2])] {
+        let list = [formula];
+        let formulas = host.formulas(&list, true);
+        let around = [attachment(0, 1), attachment(13, 2)];
+        let groups = host
+            .lay_out_objects(text, (Some(&formulas), &around), &STYLE)
+            .unwrap_or_default();
+        let identities: Vec<_> = groups[0]
+            .pieces
+            .iter()
+            .map(|piece| piece.object_id)
+            .collect();
+        assert_eq!(identities, expected);
+        assert_eq!(
+            host.lay_out_objects(text, (Some(&formulas), &[attachment(7, 1)]), &STYLE),
+            Err(RMD_INVALID_ARGUMENT)
+        );
+    }
+    let list = [display("x", 40)];
+    let formulas = host.formulas(&list, true);
+    assert_eq!(
+        host.lay_out_objects("x", (Some(&formulas), &[attachment(1, 1)]), &STYLE),
+        Err(RMD_INVALID_ARGUMENT)
+    );
 }
 
 #[test]

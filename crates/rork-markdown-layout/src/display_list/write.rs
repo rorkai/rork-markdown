@@ -217,8 +217,9 @@ fn write_piece(bytes: &mut Vec<u8>, piece: &Piece) {
             piece.stroke_count,
         ],
     );
-    bytes.push(u8::from(piece.scrolls));
-    bytes.extend_from_slice(&[0; 3]);
+    bytes.push(u8::from(piece.scrolls) | u8::from(piece.is_attachment) << 1);
+    bytes.push(piece.bidi_level);
+    bytes.extend_from_slice(&[0; 2]);
 }
 
 fn write_floats(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = f32>) {

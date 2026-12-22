@@ -17,7 +17,7 @@ line top=10 height=12 baseline=20 ink=13..22 edges=0..30 text=2..5 direction=ltr
     glyph 47 cluster=0 x=35
     glyph 48 cluster=0 x=40
     glyph 49 cluster=0 x=45
-  piece object=122 object-text=2..5 text=2..5 edges=0..50 height=7 depth=2 runs=2..3 rectangles=0..0 strokes=0..0 scrolls
+  piece object=122 object-text=2..5 text=2..5 level=2 edges=0..50 height=7 depth=2 runs=2..3 rectangles=0..0 strokes=0..0 scrolls
 line top=22 height=10 baseline=32 ink=32..32 edges=0..15 text=5..8 direction=ltr
   run font=0 style=0 level=0 text=5..8 x=0 advance=15
     glyph 0 cluster=0 x=0

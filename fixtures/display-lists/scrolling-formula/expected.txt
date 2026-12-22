@@ -58,4 +58,4 @@ line top=0 height=30 baseline=20 ink=1..29 edges=0..300 text=0..56 direction=ltr
     glyph 153 cluster=53 x=397.5
     glyph 154 cluster=54 x=405
     glyph 155 cluster=55 x=412.5
-  piece object=31 object-text=0..56 text=0..56 edges=0..420 height=12 depth=6 runs=0..1 rectangles=0..0 strokes=0..0 scrolls
+  piece object=31 object-text=0..56 text=0..56 level=0 edges=0..420 height=12 depth=6 runs=0..1 rectangles=0..0 strokes=0..0 scrolls

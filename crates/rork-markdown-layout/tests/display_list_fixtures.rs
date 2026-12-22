@@ -20,7 +20,8 @@ use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::math::{self, FormulaLayout, GlyphFont, MathGlyph, MathRule};
 use rork_markdown_layout::shape::FontInstance;
 use rork_markdown_layout::typesetter::{
-    DisplayFormula, InlineFormula, ParagraphStyle, StyleRun, Typesetter,
+    DisplayFormula, InlineAttachment, InlineFormula, InlineObject, ParagraphStyle, StyleRun,
+    Typesetter,
 };
 
 const WRITE_VARIABLE: &str = "RORK_MARKDOWN_WRITE_FIXTURES";
@@ -357,7 +358,7 @@ fn task_boxes() -> LineGroupContents {
 /// The formula's numerator and denominator are runs that overlap, its fraction bar is a rule and
 /// the line through its `x` is a stroke. The paragraph's source starts at offset 120 in the
 /// reply, so the formula's `$` lies at 124.
-fn pieces() -> LineGroupContents {
+fn formula_pieces() -> LineGroupContents {
     let mut glyphs = spaced_glyphs(40, 4, 7.5);
     glyphs.extend([
         math_glyph(20, 0.0),
@@ -628,13 +629,12 @@ fn letter(id: u16) -> FormulaLayout {
 /// style is 1, their error style 2 and their rules' color 3. A formula's identity is the offset of
 /// its U+2066 plus 120, as in a reply whose paragraph starts at offset 120.
 fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<LineGroupContents>> {
-    let fonts = half_em_fonts()?;
     let glyph_fonts: Vec<Vec<u16>> = layouts.iter().map(glyph_fonts).collect();
     let mut formulas = Vec::new();
     let starts = text.match_indices('\u{2066}').map(|(start, _)| start);
     for ((start, layout), glyph_fonts) in starts.zip(layouts).zip(&glyph_fonts) {
         let end = text[start..].find('\u{2069}').map(|end| start + end + 3);
-        formulas.push(InlineFormula {
+        formulas.push(InlineObject::Formula(InlineFormula {
             range: u32::try_from(start)?..u32::try_from(end.unwrap_or(text.len()))?,
             closed: end.is_some(),
             identity: u32::try_from(text[..start].encode_utf16().count() + 120)?,
@@ -643,8 +643,39 @@ fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<Lin
             style: 1,
             error_style: 2,
             rule_color: 3,
-        });
+        }));
     }
+    lay_out(text, width, &formulas)
+}
+
+/// Lays out `text` at `width` in the half-em font at 10 points, with an attachment 20 points wide,
+/// 15 points high and 3 points deep at each U+FFFC of the text, and returns its line groups. The
+/// identities of the attachments count up from 1.
+fn with_attachments(text: &str, width: f64) -> Outcome<Vec<LineGroupContents>> {
+    let attachments = text
+        .match_indices('\u{FFFC}')
+        .zip(1..)
+        .map(|((offset, _), identity)| {
+            Ok(InlineObject::Attachment(InlineAttachment {
+                offset: u32::try_from(offset)?,
+                identity,
+                width: 20.0,
+                height: 15.0,
+                depth: 3.0,
+            }))
+        })
+        .collect::<Outcome<Vec<_>>>()?;
+    lay_out(text, width, &attachments)
+}
+
+/// Lays out `text` at `width` in the half-em font at 10 points with `objects`, and returns its line
+/// groups.
+fn lay_out(
+    text: &str,
+    width: f64,
+    objects: &[InlineObject<'_>],
+) -> Outcome<Vec<LineGroupContents>> {
+    let fonts = half_em_fonts()?;
     let runs = [StyleRun {
         range: 0..u32::try_from(text.len())?,
         font: 0,
@@ -655,7 +686,7 @@ fn typeset(text: &str, width: f64, layouts: &[FormulaLayout]) -> Outcome<Vec<Lin
         ..ParagraphStyle::default()
     };
     let mut groups = Vec::new();
-    Typesetter::new().lay_out(text, &runs, &formulas, &fonts, &style, &mut groups)?;
+    Typesetter::new().lay_out(text, &runs, objects, &fonts, &style, &mut groups)?;
     Ok(groups)
 }
 
@@ -864,6 +895,18 @@ fn open_display_formula() -> Outcome<Vec<LineGroupContents>> {
     )
 }
 
+/// Text with three attachments 40 points wide. The first line ends before the first attachment,
+/// which does not fit, and each line that holds an attachment grows to its box.
+fn attachments() -> Outcome<Vec<LineGroupContents>> {
+    with_attachments("abc ef\u{FFFC} b\u{FFFC}\u{FFFC}", 40.0)
+}
+
+/// Two attachments side by side between two Hebrew words. The first one lies right of the second,
+/// as the letters of the words do.
+fn right_to_left_attachments() -> Outcome<Vec<LineGroupContents>> {
+    with_attachments("אב \u{FFFC}\u{FFFC} גד", 100.0)
+}
+
 fn typeset_cases() -> Outcome<Vec<(&'static str, Vec<LineGroupContents>)>> {
     Ok(vec![
         ("inline-formulas", inline_formulas()?),
@@ -873,6 +916,8 @@ fn typeset_cases() -> Outcome<Vec<(&'static str, Vec<LineGroupContents>)>> {
         ("scrolled-formula-piece", scrolled_formula_piece()?),
         ("display-formula", display_formula()?),
         ("open-display-formula", open_display_formula()?),
+        ("attachments", attachments()?),
+        ("right-to-left-attachments", right_to_left_attachments()?),
     ])
 }
 
@@ -959,7 +1004,7 @@ fn rejections() -> Outcome<Vec<Vec<u8>>> {
     put_u32(&mut too_many_lines, 12, length);
     let longer = u32::try_from(valid.len() + 4)?;
     let glyphs_at = run_at(&styles, styles.runs.len());
-    let formula = pieces();
+    let formula = formula_pieces();
     let formula_valid = formula.to_bytes()?;
     let formula_changed = |change: &dyn Fn(&mut Vec<u8>)| {
         let mut group = formula_valid.clone();
@@ -987,6 +1032,7 @@ fn rejections() -> Outcome<Vec<Vec<u8>>> {
         formula_changed(&|group| put_u32(group, second_piece_at + 36, 3)),
         formula_changed(&|group| put_u32(group, first_piece_at + 44, 1)),
         formula_changed(&|group| put_u32(group, first_piece_at + 12, 3)),
+        formula_changed(&|group| group[first_piece_at + 61] = 127),
         changed(&|group| put_u32(group, 52, 30.0_f32.to_bits())),
         formula_changed(&|group| put_u32(group, first_piece_at + 28, 30.0_f32.to_bits())),
         formula_changed(&|group| put_u32(group, stroke_at + 16, 70.0_f32.to_bits())),
@@ -1004,7 +1050,7 @@ fn valid_cases() -> Vec<(&'static str, Vec<LineGroupContents>)> {
         ("color-and-outline-glyphs", vec![color_and_outline_glyphs()]),
         ("decorations", vec![decorations()]),
         ("task-boxes", vec![task_boxes()]),
-        ("formula-pieces", vec![pieces()]),
+        ("formula-pieces", vec![formula_pieces()]),
         ("formula-without-glyphs", vec![formula_without_glyphs()]),
         ("scrolling-formula", vec![scrolling_formula()]),
         ("continued-formula", continued_formula()),
@@ -1155,12 +1201,13 @@ fn describe_run(transcript: &mut String, group: &LineGroup<'_>, run: &Run) {
 fn describe_piece(transcript: &mut String, piece: &Piece) {
     let _ = write!(
         transcript,
-        "  piece object={} object-text={}..{} text={}..{} edges={}..{} height={} depth={} runs={}..{} rectangles={}..{} strokes={}..{}",
+        "  piece object={} object-text={}..{} text={}..{} level={} edges={}..{} height={} depth={} runs={}..{} rectangles={}..{} strokes={}..{}",
         piece.object_id,
         piece.object_text_start,
         u64::from(piece.object_text_start) + u64::from(piece.object_text_length),
         piece.text_start,
         u64::from(piece.text_start) + u64::from(piece.text_length),
+        piece.bidi_level,
         piece.left,
         piece.right,
         piece.height,
@@ -1174,6 +1221,9 @@ fn describe_piece(transcript: &mut String, piece: &Piece) {
     );
     if piece.scrolls {
         transcript.push_str(" scrolls");
+    }
+    if piece.is_attachment {
+        transcript.push_str(" attachment");
     }
     transcript.push('\n');
 }
@@ -1342,6 +1392,7 @@ fn every_rejected_line_group_fails_the_check_it_was_built_for() {
             "cluster",
             "piece-runs",
             "piece-decorations",
+            "piece-text",
             "piece-text",
             "bounds",
             "bounds",

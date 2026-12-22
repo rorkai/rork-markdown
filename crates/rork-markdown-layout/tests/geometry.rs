@@ -124,7 +124,7 @@ fn contents(lines: Vec<TestLine>) -> LineGroupContents {
             first_run,
             run_count: u32::try_from(test.runs.len()).unwrap_or(u32::MAX),
             first_piece,
-            piece_count: piece_count,
+            piece_count,
             direction: test.direction,
         });
     }
@@ -461,6 +461,71 @@ fn a_formula_has_caret_stops_only_at_its_ends() {
         assert!(
             position.is_some_and(|position| position.offset == 1 || position.offset == 6),
             "{position:?} at {x}"
+        );
+    }
+}
+
+#[test]
+fn an_attachment_among_right_to_left_text_starts_at_its_right_edge() {
+    let text = utf16("א\u{FFFC}\u{301}ב");
+    let mut attachment_line = line(
+        0..4,
+        0.0,
+        vec![run(3..4, true, 0.0, 10.0), run(0..1, true, 50.0, 10.0)],
+    );
+    attachment_line.direction = WritingDirection::RightToLeft;
+    attachment_line.runs.insert(1, run(2..3, true, 10.0, 0.0));
+    attachment_line.pieces.push(Piece {
+        object_text_start: 1,
+        object_text_length: 1,
+        text_start: 1,
+        text_length: 1,
+        left: 10.0,
+        right: 50.0,
+        height: 12.0,
+        first_run: 2,
+        bidi_level: 1,
+        is_attachment: true,
+        ..Piece::default()
+    });
+    let bytes = bytes(vec![contents(vec![attachment_line])]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(60.0));
+
+    assert_eq!(caret_x(&geometry, downstream(1)), Some((50.0, 0.0)));
+    assert_eq!(caret_x(&geometry, downstream(2)), Some((10.0, 0.0)));
+    for (x, offset) in [(45.0, 1), (15.0, 2)] {
+        let position = geometry.closest_position(Point { x, y: 5.0 });
+        assert_eq!(position.map(|position| position.offset), Some(offset));
+    }
+    let mut selected = Vec::new();
+    geometry.selection_rects(1..2, EVERYWHERE, &mut selected);
+    assert_eq!(
+        parts(&selected),
+        [(10.0, 40.0, WritingDirection::RightToLeft, true, true)]
+    );
+}
+
+#[test]
+fn a_mark_after_an_object_replacement_character_is_selected_apart_from_it() {
+    let text = utf16("\u{FFFC}\u{301}a");
+    let characters = TestRun {
+        text: 0..3,
+        right_to_left: false,
+        x: 0.0,
+        advance: 24.0,
+        glyphs: vec![(0, 0.0), (1, 10.0), (2, 14.0)],
+    };
+    let bytes = bytes(vec![contents(vec![line(0..3, 0.0, vec![characters])])]);
+    let groups = readers(&bytes);
+    let geometry = Geometry::from_display_list(groups.as_slice(), &text, &at_width(60.0));
+
+    for (range, x, width) in [(0..1, 0.0, 10.0), (1..2, 10.0, 4.0)] {
+        let mut selected = Vec::new();
+        geometry.selection_rects(range, EVERYWHERE, &mut selected);
+        assert_eq!(
+            parts(&selected),
+            [(x, width, WritingDirection::LeftToRight, true, true)]
         );
     }
 }

@@ -12,6 +12,7 @@ const RUN_FLAG_VERTICAL_OFFSETS: u8 = 1;
 const RUN_FLAG_COLOR_GLYPHS: u8 = 1 << 1;
 const RUN_FLAG_HANGS: u8 = 1 << 2;
 const PIECE_FLAG_SCROLLS: u8 = 1;
+const PIECE_FLAG_ATTACHMENT: u8 = 1 << 1;
 
 /// The check of `docs/DisplayList.md` that a line group fails.
 ///
@@ -36,7 +37,7 @@ pub enum Error {
     Float,
     /// The lines do not cover the runs in order.
     LineRuns,
-    /// The lines do not cover the formula pieces in order.
+    /// The lines do not cover the pieces in order.
     LinePieces,
     /// A line's text range starts before the previous line's ends, or its direction is unknown.
     LineText,
@@ -48,17 +49,18 @@ pub enum Error {
     RunText,
     /// A glyph's cluster starts at or after the end of its run's text range.
     Cluster,
-    /// A formula piece's runs lie outside its line's runs or start before the end of the previous
-    /// piece's runs.
+    /// A piece's runs lie outside its line's runs or start before the end of the previous piece's
+    /// runs.
     PieceRuns,
-    /// A formula piece's rectangles or strokes lie outside their arrays or start before the end of
-    /// the previous piece's.
+    /// A piece's rectangles or strokes lie outside their arrays or start before the end of the
+    /// previous piece's.
     PieceDecorations,
-    /// A formula piece's text range is empty or lies outside its formula's or its line's, or one
-    /// of its runs has a text range outside the piece's.
+    /// A piece's text range is empty or lies outside its object's or its line's, one of its runs
+    /// has a text range outside the piece's, or the piece's bidi level is more than
+    /// [`MAX_BIDI_LEVEL`].
     PieceText,
     /// The header's top and bottom do not contain every line, rectangle and stroke, or a size is
-    /// negative, or a formula piece's box is inverted or reaches outside its line.
+    /// negative, or a piece's box is inverted or reaches outside its line.
     ///
     /// A size is a line's height, the height of its ink, a rectangle's width or height, or a
     /// stroke's thickness.
@@ -324,7 +326,7 @@ impl<'a> LineGroup<'a> {
         self.stroke_count
     }
 
-    /// Returns the number of formula pieces.
+    /// Returns the number of pieces.
     #[must_use]
     pub fn piece_count(&self) -> usize {
         self.piece_count
@@ -366,7 +368,7 @@ impl<'a> LineGroup<'a> {
         (index < self.stroke_count).then(|| self.decode_stroke(index))
     }
 
-    /// Returns the formula piece at an index, or `None` past the last piece.
+    /// Returns the piece at an index, or `None` past the last piece.
     #[must_use]
     pub fn piece(&self, index: usize) -> Option<Piece> {
         (index < self.piece_count).then(|| self.decode_piece(index))
@@ -420,7 +422,7 @@ impl<'a> LineGroup<'a> {
         (0..self.stroke_count).map(|index| self.decode_stroke(index))
     }
 
-    /// Returns a line's formula pieces in visual order.
+    /// Returns a line's pieces in visual order.
     ///
     /// The line comes from this line group. For any other line, the iterator stops at the last
     /// piece of this line group. A piece's runs, rectangles and strokes are ranges of indices that
@@ -555,6 +557,7 @@ impl<'a> LineGroup<'a> {
     fn decode_piece(&self, index: usize) -> Piece {
         let at = self.pieces_at + index * PIECE_LENGTH;
         let bytes = self.bytes;
+        let flags = u8_at(bytes, at + 60);
         Piece {
             object_id: u32_at(bytes, at),
             object_text_start: u32_at(bytes, at + 4),
@@ -571,7 +574,9 @@ impl<'a> LineGroup<'a> {
             rectangle_count: u32_at(bytes, at + 48),
             first_stroke: u32_at(bytes, at + 52),
             stroke_count: u32_at(bytes, at + 56),
-            scrolls: u8_at(bytes, at + 60) & PIECE_FLAG_SCROLLS != 0,
+            bidi_level: u8_at(bytes, at + 61),
+            is_attachment: flags & PIECE_FLAG_ATTACHMENT != 0,
+            scrolls: flags & PIECE_FLAG_SCROLLS != 0,
         }
     }
 
@@ -797,18 +802,19 @@ impl<'a> LineGroup<'a> {
             for piece in self.pieces_of(&line) {
                 let start = u64::from(piece.text_start);
                 let end = start + u64::from(piece.text_length);
-                let formula_start = u64::from(piece.object_text_start);
-                let formula_end = formula_start + u64::from(piece.object_text_length);
+                let object_start = u64::from(piece.object_text_start);
+                let object_end = object_start + u64::from(piece.object_text_length);
                 let runs = bounded(piece.first_run, piece.run_count, self.run_count);
                 let runs_inside = runs.map(|index| self.decode_run(index)).all(|run| {
                     let run_start = u64::from(run.text_start);
                     run_start >= start && run_start + u64::from(run.text_length) <= end
                 });
                 if piece.text_length == 0
-                    || start < formula_start
-                    || end > formula_end
+                    || start < object_start
+                    || end > object_end
                     || start < line_start
                     || end > line_end
+                    || piece.bidi_level > MAX_BIDI_LEVEL
                     || !runs_inside
                 {
                     return Err(Error::PieceText);
