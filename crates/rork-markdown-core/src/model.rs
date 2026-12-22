@@ -215,6 +215,20 @@ pub struct Wrap {
     pub content_end: u32,
 }
 
+/// The last records of the innermost open record, which [`Model::restore`] puts back.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    index: usize,
+    records: Vec<Record>,
+}
+
+impl Kept {
+    /// Returns the bytes that the records reserve on the heap.
+    pub fn memory(&self) -> usize {
+        memory::reserved(&self.records)
+    }
+}
+
 impl Model {
     pub fn new() -> Self {
         Self {
@@ -609,6 +623,54 @@ impl Model {
             record.size = record.size - removed + added;
         }
         self.touch(changed);
+    }
+
+    /// Copies the records that a wrap from `from` on may change, or returns `None` when there are
+    /// more than `most` of them or their strings hold more than `most_bytes` bytes.
+    pub fn keep_from(&self, from: u32, most: usize, most_bytes: usize) -> Option<Kept> {
+        let first = self.path.last()? + 1;
+        let records = &self.document.blocks.last()?.records;
+        let mut index = first + records[first..].partition_point(|record| record.start < from);
+        if index > first
+            && let last = records[index - 1]
+            && last.kind == RecordKind::Text
+            && usize::from(last.depth) == self.path.len()
+            && last.end > from
+        {
+            index -= 1;
+        }
+        let kept = &records[index..];
+        if kept.len() > most {
+            return None;
+        }
+        let strings = kept
+            .iter()
+            .flat_map(|record| &record.values[..record.kind.string_count()]);
+        let bytes: usize = strings
+            .filter_map(|&id| self.document.strings.get(id))
+            .map(str::len)
+            .sum();
+        (bytes <= most_bytes).then(|| Kept {
+            index,
+            records: kept.to_vec(),
+        })
+    }
+
+    /// Puts back the records that the model kept, as long as the same records are open as when the
+    /// model kept them.
+    pub fn restore(&mut self, kept: Kept) {
+        let Some(block) = self.document.blocks.last_mut() else {
+            return;
+        };
+        let removed = count(block.records.len() - kept.index);
+        let added = count(kept.records.len());
+        block.records.truncate(kept.index);
+        block.records.extend(kept.records);
+        for &open in &self.path {
+            let record = &mut block.records[open];
+            record.size = record.size - removed + added;
+        }
+        self.touch(kept.index);
     }
 
     /// Returns the open record at `depth`.

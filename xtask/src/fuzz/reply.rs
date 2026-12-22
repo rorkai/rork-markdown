@@ -170,11 +170,12 @@ const WORDS: [&str; 79] = [
     "\u{600}",
 ];
 
-/// Runs that open and close emphasis, strikethrough and code spans, with words in several scripts
-/// and the punctuation that decides whether a run can open or close.
-const STYLED: [&str; 31] = [
+/// Marks that open and close emphasis, strikethrough, code spans and links, with words in several
+/// scripts and the punctuation that decides whether a run can open or close.
+const STYLED: [&str; 37] = [
     "*", "*", "*", "**", "**", "**", "***", "****", "~~", "~~", "~", "~~~", "_", "__", "`", "`",
-    "word", "a", "b", "7", "重点", "نص", "é", ".", "!", "\"", "。", "「", "\n", "\n", "\n\n",
+    "word", "a", "b", "7", "重点", "نص", "é", ".", "!", "\"", "。", "「", "\n", "\n", "\n\n", "[",
+    "[", "![", "](", "](u)", ")",
 ];
 
 /// Line ends, weighted toward LF, with a hard break and a missing end among them.
