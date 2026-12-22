@@ -195,44 +195,16 @@ func characterReadsByScalars(_ character: Character, _ english: String, _ russia
     #expect(FormulaAccessibility.Language.russian.name(of: character) == russian)
 }
 
-/// Returns a paragraph's rendered text and its formulas from parts that alternate between prose
-/// and the content of an inline formula.
-private func paragraph(_ parts: [String]) -> (String, [CoreFontState.Formula]) {
-    var text = ""
-    var formulas: [CoreFontState.Formula] = []
-    for (index, part) in parts.enumerated() {
-        guard !index.isMultiple(of: 2) else {
-            text += part
-            continue
-        }
-        let start = text.utf8.count
-        text += "\u{2066}\(part)\u{2069}"
-        formulas.append(
-            CoreFontState.Formula(
-                range: start..<text.utf8.count,
-                identity: UInt32(start),
-                isClosed: true,
-                isDisplay: false
-            )
-        )
-    }
-    return (text, formulas)
-}
-
 @Test(
-    "A paragraph's language decides the language of its formulas",
+    "The language of the text around a formula decides that of its words",
     arguments: [
-        (["Пусть ", "x^2", " — квадрат положительного числа."], .russian),
-        (["Ответ: ", "\\frac{\\sqrt{x^2 + y^2}}{\\sin \\theta \\cos \\theta}"], .russian),
-        (["\u{2066}Ответ:\u{2069} ", "x"], .russian),
-        (["Ответ: ", "\\text{\u{2069} if and only if it is unique}"], .russian),
-        (["Let ", "x", " be a positive real number."], .english),
-        (["Soit ", "x", " un nombre réel strictement positif."], .english),
-        (["", "\\frac{f(x+h) - f(x)}{h}"], .english),
-        ([""], .english),
-    ] as [([String], FormulaAccessibility.Language)]
+        ("Пусть   — квадрат положительного числа.", .russian),
+        ("\u{2066}Ответ:\u{2069} ", .russian),
+        ("Let   be a positive real number.", .english),
+        ("Soit   un nombre réel strictement positif.", .english),
+        ("", .english),
+    ] as [(String, FormulaAccessibility.Language)]
 )
-func paragraphDecidesLanguage(_ parts: [String], _ expected: FormulaAccessibility.Language) {
-    let (text, formulas) = paragraph(parts)
-    #expect(FormulaAccessibility.Language(of: text, formulas: formulas) == expected)
+func textDecidesLanguage(_ text: String, _ expected: FormulaAccessibility.Language) {
+    #expect(FormulaAccessibility.Language(of: text) == expected)
 }

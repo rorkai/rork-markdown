@@ -20,6 +20,9 @@ package struct LinkArea: Equatable, Sendable {
     /// The link's text as the reader sees it.
     package var text: String
 
+    /// The UTF-16 offsets of the link in ``UnitLayout/text``.
+    package var range: Range<Int>
+
     /// The rectangles that the link's text covers, one for each line, in the block's coordinates.
     package var frames: [CGRect]
 }
@@ -701,6 +704,7 @@ package final class BlockLayout: UnitLayout {
                 LinkArea(
                     destination: destination,
                     text: string.attributedSubstring(from: range).string,
+                    range: range.lowerBound..<range.upperBound,
                     frames: frames
                 )
             )

@@ -130,3 +130,49 @@ func linesPassThroughAWrappedFormula() async throws {
     }
     #expect(position.offset == "Let ".count)
 }
+
+@MainActor
+@Test("VoiceOver reads each formula in words, in the language of the text around it")
+func voiceOverReadsFormulasInWords() async {
+    let document = await mathReply(
+        """
+        ## Roots of $x$
+
+        If $a = 1$, then [see $b$](https://example.com).
+
+        > $$c$$
+        > holds here.
+
+        - $x$ is real
+
+        Пусть $a$ — положительное число.
+
+        $$c$$
+        """
+    )
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.reply = document.layout
+    let elements = (surface.accessibilityElements ?? []).compactMap {
+        $0 as? UIAccessibilityElement
+    }
+    #expect(
+        elements.map(\.accessibilityLabel) == [
+            "Roots of x",
+            "If", "a equals 1", ", then see", "b",
+            "see b",
+            "c", "holds here.",
+            "x", "is real",
+            "Пусть", "а", "— положительное число.",
+            "цэ",
+        ]
+    )
+    #expect(
+        elements.map(\.accessibilityLanguage) == [
+            nil, nil, "en", nil, "en", nil, "en", nil, "en", nil, nil, "ru", nil, "ru",
+        ]
+    )
+    #expect(elements.first?.accessibilityTraits == .header)
+    #expect(elements.map(\.accessibilityFrameInContainerSpace).allSatisfy { !$0.isEmpty })
+}

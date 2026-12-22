@@ -177,13 +177,14 @@ package final class CoreBlockLayout: UnitLayout {
     package private(set) lazy var drawingBounds = measureDrawingBounds()
 
     /// The grapheme clusters of the lines that ``clusters(ofLine:)`` has read, by the index of the
-    /// line, or `nil` except while the layout prepares what it draws.
+    /// line, or `nil` except while the layout prepares what it draws or finds the frames of ranges.
     private var preparedClusters: [Int: [CoreDisplayList.GraphemeEdges]]?
 
     /// How many times the layout has read the grapheme clusters of a line from the core.
     ///
     /// Each read walks the whole line. So the layout reads each line at most once while it prepares
-    /// what it draws, however many spans the line holds, and one line for each hit test.
+    /// what it draws or finds the frames of several ranges, however many spans the line holds, and
+    /// one line for each hit test.
     package private(set) var clusterReadCount = 0
 
     /// The places between the grapheme clusters of ``text`` that the core keeps whole.
@@ -1407,8 +1408,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns the grapheme clusters of a line, with offsets from the start of the paragraph that
     /// ``LinePlacement/paragraph`` names.
     ///
-    /// While the layout prepares what it draws, it reads the clusters of each line from the core
-    /// once, however many spans the line holds.
+    /// While the layout prepares what it draws or finds the frames of several ranges, it reads the
+    /// clusters of each line from the core once, however many spans the line holds.
     private func clusters(ofLine index: Int) -> [CoreDisplayList.GraphemeEdges] {
         if let clusters = preparedClusters?[index] {
             return clusters
@@ -1428,7 +1429,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// side by side and runs in one direction, from left to right.
     ///
     /// A line break at the end of the range is left out, so that no part runs on to the end of the
-    /// line.
+    /// line. The core counts the line break after a typeset display formula to the formula, so a
+    /// range that ends with such a formula takes it in.
     private func horizontalExtents(
         of range: Range<Int>,
         onLine index: Int,
@@ -1437,6 +1439,11 @@ package final class CoreBlockLayout: UnitLayout {
         var end = range.upperBound
         while end > range.lowerBound, Self.endsLine(characters.character(at: end - 1)) {
             end -= 1
+        }
+        if let formula = formulas(in: range.lowerBound..<end).last, formula.isDisplay,
+            !formula.showsSource
+        {
+            end = start(ofLineOrEnd: index + 1)
         }
         let start = paragraphs[placements[index].paragraph].start
         return clusters(ofLine: index)
@@ -1711,34 +1718,40 @@ package final class CoreBlockLayout: UnitLayout {
             else {
                 return
             }
-            var frames: [CGRect] = []
-            for index in indices where !heldHeights[index].isEmpty {
-                let heights = heldHeights[index]
-                let onLine = self.range(linkRange, onLine: index)
-                for extent in horizontalExtents(
-                    of: onLine,
-                    onLine: index,
-                    characters: characters
-                ) {
-                    frames.append(
-                        CGRect(
-                            x: extent.lowerBound,
-                            y: heights.lowerBound,
-                            width: extent.upperBound - extent.lowerBound,
-                            height: heights.upperBound - heights.lowerBound
-                        )
-                    )
-                }
-            }
             links.append(
                 LinkArea(
                     destination: destination,
                     text: string.attributedSubstring(from: range).string,
-                    frames: frames
+                    range: linkRange,
+                    frames: indices.filter { !heldHeights[$0].isEmpty }.flatMap {
+                        frames(of: linkRange, onLine: $0, characters: characters)
+                    }
                 )
             )
         }
         return links
+    }
+
+    /// Returns the rectangles that a range of ``text`` covers on a line, across the heights that
+    /// ``heights(ofLine:)`` gives for it.
+    private func frames(
+        of range: Range<Int>,
+        onLine index: Int,
+        characters: NSString
+    ) -> [CGRect] {
+        let heights = heights(ofLine: index)
+        return horizontalExtents(
+            of: self.range(range, onLine: index),
+            onLine: index,
+            characters: characters
+        ).map { extent in
+            CGRect(
+                x: extent.lowerBound,
+                y: heights.lowerBound,
+                width: extent.upperBound - extent.lowerBound,
+                height: heights.upperBound - heights.lowerBound
+            )
+        }
     }
 
     /// Returns the heights that each line holds, as ``offset(closestTo:)`` describes.
@@ -2352,6 +2365,26 @@ package final class CoreBlockLayout: UnitLayout {
     ///   coordinates, with whether its paragraph runs right to left.
     package func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)] {
         selectionRects(in: range, onLines: lines.indices)
+    }
+
+    /// Returns the rectangles that each of some ranges of ``text`` covers.
+    ///
+    /// The layout reads each line from the core once, however many of the ranges lie on it.
+    ///
+    /// - Parameter ranges: UTF-16 offsets of ``text``.
+    /// - Returns: The rectangles of each range, line by line from the top, in the block's
+    ///   coordinates.
+    package func frames(of ranges: [Range<Int>]) -> [[CGRect]] {
+        preparedClusters = [:]
+        defer {
+            preparedClusters = nil
+        }
+        let characters = text as NSString
+        return ranges.map { range in
+            lineIndices(holding: range).map { indices in
+                indices.flatMap { frames(of: range, onLine: $0, characters: characters) }
+            } ?? []
+        }
     }
 
     /// Returns the rectangles that a selection of a range of ``text`` covers on some of the lines.

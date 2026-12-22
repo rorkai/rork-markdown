@@ -3702,6 +3702,9 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// The units as VoiceOver elements, each followed by the elements of its links.
+    ///
+    /// A unit with formulas has an element for each formula and for each run of text between two of
+    /// them.
     package override var accessibilityElements: [Any]? {
         get {
             if let cachedElements {
@@ -3737,7 +3740,9 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         var lastCodeBlock: UInt64?
-        for unit in reply.allUnits() {
+        let units = reply.allUnits()
+        var words: String?
+        for (index, unit) in units.enumerated() {
             appendCustomBlocks(above: unit.top)
             if let id = unit.codeBlock, id != lastCodeBlock, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
@@ -3747,24 +3752,27 @@ package final class MarkdownSurfaceView: UIView {
             guard !text.isEmpty else {
                 continue
             }
-            let element = UIAccessibilityElement(accessibilityContainer: self)
-            element.accessibilityLabel = text
-            element.accessibilityTraits = unit.isHeading ? .header : .staticText
-            let extent = unit.verticalExtent
-            element.accessibilityFrameInContainerSpace = CGRect(
-                x: 0,
-                y: extent.lowerBound,
-                width: bounds.width,
-                height: extent.upperBound - extent.lowerBound
-            )
-            elements.append(element)
+            words = Self.words(of: unit) ?? words
+            var spoken: SpokenUnit?
+            if unit.layout.formulas.isEmpty {
+                let element = UIAccessibilityElement(accessibilityContainer: self)
+                element.accessibilityLabel = text
+                element.accessibilityTraits = unit.isHeading ? .header : .staticText
+                element.accessibilityFrameInContainerSpace = accessibilityFrame(of: unit)
+                elements.append(element)
+            } else {
+                words = words ?? units[index...].lazy.compactMap(Self.words(of:)).first ?? ""
+                let text = SpokenUnit(unit, words: words ?? "")
+                elements.append(contentsOf: makeElements(of: text))
+                spoken = text
+            }
             for link in unit.layout.links {
                 let frame = link.frames.reduce(CGRect.null) { $0.union($1) }
                 guard !frame.isNull else {
                     continue
                 }
                 let element = LinkElement(accessibilityContainer: self)
-                element.accessibilityLabel = link.text
+                element.accessibilityLabel = spoken?.text(in: link.range) ?? link.text
                 element.accessibilityTraits = .link
                 element.accessibilityFrameInContainerSpace = frame.offsetBy(dx: 0, dy: unit.top)
                 element.destination = link.destination
@@ -3776,6 +3784,46 @@ package final class MarkdownSurfaceView: UIView {
         }
         appendCustomBlocks(above: .infinity)
         return elements
+    }
+
+    /// Returns the text of a unit beside its formulas, or `nil` for code and for a unit without
+    /// words.
+    private static func words(of unit: PlacedUnit) -> String? {
+        guard unit.codeBlock == nil else {
+            return nil
+        }
+        let text = unit.layout.textBesideFormulas
+        return SpokenUnit.hasWords(text) ? text : nil
+    }
+
+    private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
+        let extent = unit.verticalExtent
+        return CGRect(
+            x: 0,
+            y: extent.lowerBound,
+            width: bounds.width,
+            height: extent.upperBound - extent.lowerBound
+        )
+    }
+
+    /// Returns the VoiceOver elements of a unit with formulas, which are one for each formula and
+    /// one for each run of text between two of them.
+    ///
+    /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole.
+    private func makeElements(of text: SpokenUnit) -> [UIAccessibilityElement] {
+        let unit = text.unit
+        let parts = unit.isHeading ? [0..<unit.layout.textLength] : text.parts()
+        let frames =
+            parts.count == 1
+            ? [[accessibilityFrame(of: unit)]]
+            : unit.layout.frames(of: parts).map { frames in
+                frames.map { $0.offsetBy(dx: 0, dy: unit.top) }
+            }
+        return zip(parts, frames).map { range, rects in
+            let element = SpokenUnitElement(in: self, spoken: text, range: range, rects: rects)
+            element.accessibilityTraits = unit.isHeading ? .header : .staticText
+            return element
+        }
     }
 
     /// Returns what VoiceOver reads for a block that a renderer's view shows.

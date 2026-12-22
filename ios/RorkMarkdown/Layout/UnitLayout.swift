@@ -145,6 +145,13 @@ package protocol UnitLayout: AnyObject {
     ///   or an empty range when no line overlaps the band.
     func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int>
 
+    /// Returns the rectangles that each of some ranges of ``text`` covers.
+    ///
+    /// - Parameter ranges: UTF-16 offsets of ``text``.
+    /// - Returns: The rectangles of each range, line by line from the top, in the unit's
+    ///   coordinates.
+    func frames(of ranges: [Range<Int>]) -> [[CGRect]]
+
     /// Returns the rectangles that a selection of a range of ``text`` covers on the lines whose
     /// ``heights(ofLine:)`` overlap a band of heights.
     ///
@@ -239,6 +246,11 @@ extension UnitLayout {
         []
     }
 
+    /// Returns the rectangles that a selection of each range alone covers.
+    package func frames(of ranges: [Range<Int>]) -> [[CGRect]] {
+        ranges.map { selectionRects(in: $0).map(\.rect) }
+    }
+
     /// Returns the part of ``text`` in a range as a reader copies it.
     ///
     /// It leaves out the ``thematicBreakParagraphs`` and the line breaks that set them apart, and
@@ -279,6 +291,21 @@ extension UnitLayout {
             end = formula.range.upperBound
         }
         return text + characters.substring(with: NSRange(end..<max(end, range.upperBound)))
+    }
+
+    /// ``text`` with a space in place of each formula.
+    package var textBesideFormulas: String {
+        guard !formulas.isEmpty else {
+            return text
+        }
+        let characters = text as NSString
+        var text = ""
+        var end = 0
+        for formula in formulas {
+            text += characters.substring(with: NSRange(end..<formula.range.lowerBound)) + " "
+            end = formula.range.upperBound
+        }
+        return text + characters.substring(from: end)
     }
 
     /// Returns the formulas that a range of ``text`` touches.
