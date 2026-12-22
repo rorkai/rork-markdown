@@ -1739,10 +1739,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// Returns the card of `card-sideways` with the most of it on screen, and the view that shows
     /// it, or `nil` while no card with code wider than itself is on screen.
-    private func findCard() -> (surface: MarkdownSurfaceView, card: CodeBlockView)? {
-        var best: (surface: MarkdownSurfaceView, card: CodeBlockView, height: CGFloat)?
+    private func findCard() -> (surface: MarkdownSurfaceView, card: CardView)? {
+        var best: (surface: MarkdownSurfaceView, card: CardView, height: CGFloat)?
         for surface in visibleSurfaces() {
-            for card in surface.codeCards where !card.isHidden {
+            for card in surface.cards where !card.isHidden {
                 let scroll = card.scrollView
                 guard scroll.contentSize.width > scroll.bounds.width else {
                     continue
@@ -1802,7 +1802,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
 
         private let surface: MarkdownSurfaceView
-        private let card: CodeBlockView
+        private let card: CardView
         private var drags = CardDrags()
         private var phase = Phase.resting(since: nil)
         private var direction: CGFloat = 1
@@ -1810,7 +1810,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         private var lastTime: CFTimeInterval?
         private var isCounting = false
 
-        init(surface: MarkdownSurfaceView, card: CodeBlockView) {
+        init(surface: MarkdownSurfaceView, card: CardView) {
             self.surface = surface
             self.card = card
         }
@@ -1911,7 +1911,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// Counts how the view shows the card's code in the commit that just ended, once the first
         /// drag started.
         func countCommit() {
-            guard isCounting, let state = surface.codeCardState(of: card) else {
+            guard isCounting, let state = surface.cardState(of: card) else {
                 return
             }
             drags.frames += 1

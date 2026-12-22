@@ -111,7 +111,7 @@ const LONGEST_CACHED_CLUSTER: usize = 64;
 /// language is not known.
 ///
 /// A provider gives the same font for the same arguments for as long as it lives, because a
-/// [`FallbackCache`] keeps the fonts that it gave and does not ask again.
+/// [`FallbackCache`] keeps the fonts that it gave.
 pub trait FallbackProvider {
     /// Returns the font instances. An instance keeps its index for as long as the provider
     /// lives, and the methods below can add instances after it.

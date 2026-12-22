@@ -546,9 +546,9 @@ pub struct InlineAttachment {
 /// scrolls sideways there, so the line's content edges stay inside its box.
 #[derive(Clone, Debug)]
 pub struct InlineFormula<'a> {
-    /// The formula's bytes in the text, which start with U+2066 and end after U+2069, or at the
-    /// end of the text while the formula is open. A formula with nothing between them lays out as
-    /// text and has no pieces.
+    /// The formula's bytes in the text, which start with U+2066 and end after U+2069. While the
+    /// formula is open, they end at the end of the text or before the separator that ends the
+    /// paragraph there. A formula with nothing between them lays out as text and has no pieces.
     pub range: Range<u32>,
     /// Whether the formula's closing delimiter has arrived, so that `range` ends with the U+2069
     /// that closes the isolate. An open formula ends the text, and its source can end with a
@@ -589,12 +589,15 @@ pub struct InlineFormula<'a> {
 /// twice their separation.
 #[derive(Clone, Debug)]
 pub struct DisplayFormula<'a> {
+    /// The formula's bytes in the text, which are all of it, or all but the separator that ends
+    /// the paragraph.
+    pub range: Range<u32>,
     /// Whether the formula's closing delimiter has arrived.
     pub closed: bool,
     /// The formula's identity, which is the offset of its opening delimiter in the reply's
     /// source, in UTF-16 code units, and which its piece in the display list keeps.
     pub identity: u32,
-    /// The formula typeset from the paragraph's text in display style, as one piece.
+    /// The formula typeset from the text in `range` in display style, as one piece.
     pub layout: &'a FormulaLayout,
     /// The index in the fonts of the instance that draws each glyph of `layout`, at the glyph's
     /// point size.
@@ -636,8 +639,9 @@ pub enum Error {
     /// character boundary of the text or lies across two style runs, or one does not match its
     /// layout, as a glyph without a font or a piece that starts outside the formula's text does,
     /// or a layout holds a position, an advance or a size that is not finite. A display formula
-    /// fails the same way when its text lies across two style runs, its layout does not match it,
-    /// or its layout has more than one piece.
+    /// fails the same way when it leaves out text other than the separator that ends the
+    /// paragraph, its text lies across two style runs, its layout does not match it, or its layout
+    /// has more than one piece.
     InvalidFormulas,
     /// The attachments come out of order or overlap with a formula, one does not lie at a U+FFFC of
     /// the text, or a box has a size that is not finite, a negative width or a depth below the
@@ -931,15 +935,17 @@ impl Typesetter {
     /// Lays out a paragraph that holds nothing but a display formula, which [`DisplayFormula`]
     /// describes, and replaces what `line_groups` held with its display list.
     ///
-    /// `text` is the formula's content, and `runs` give it the font instance whose metrics the
-    /// line box holds and its text style, as in [`Self::lay_out`]. The line box grows to the
-    /// height and depth of the formula, rounded up to whole points. Empty text has no lines and
-    /// no piece, as for a formula whose content has not arrived.
+    /// `text` is the formula's content with the separator that ends the paragraph, if it has one,
+    /// and `runs` give it the font instance whose metrics the line box holds and its text style, as
+    /// in [`Self::lay_out`]. The line box grows to the height and depth of the formula, rounded up
+    /// to whole points. Empty text has no lines and no piece, as for a formula whose content has
+    /// not arrived.
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the text lies
-    /// across two style runs or `formula` does not match its layout.
+    /// Returns the errors of [`Self::lay_out`], and [`Error::InvalidFormulas`] when the formula's
+    /// range lies across two style runs, leaves out more of the text than the separator, or does
+    /// not match the formula's layout.
     pub fn lay_out_display(
         &mut self,
         text: &str,
@@ -950,7 +956,7 @@ impl Typesetter {
         line_groups: &mut Vec<LineGroupContents>,
     ) -> Result<(), Error> {
         let whole = InlineObject::Formula(InlineFormula {
-            range: 0..u32::try_from(text.len()).unwrap_or(u32::MAX),
+            range: formula.range.clone(),
             closed: formula.closed,
             identity: formula.identity,
             layout: formula.layout,
@@ -959,7 +965,7 @@ impl Typesetter {
             error_style: formula.error_style,
             rule_color: formula.rule_color,
         });
-        let objects = if text.is_empty() {
+        let objects = if formula.range == (0..0) && is_separator_or_empty(text) {
             &[]
         } else {
             std::slice::from_ref(&whole)
@@ -6529,12 +6535,10 @@ impl InlineObjects {
         let source = &text[bytes(&range)];
         let next_run = runs.partition_point(|run| run.range.end <= range.start);
         let isolated = source.starts_with(ISOLATE_START)
-            && if formula.closed {
-                source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END)
-            } else {
-                index(range.end) == text.len()
-            };
-        let valid = (display || isolated)
+            && (!formula.closed
+                || source.len() >= 2 * ISOLATE_LENGTH && source.ends_with(ISOLATE_END));
+        let valid = (display && range.start == 0 || !display && isolated)
+            && (!display && formula.closed || is_separator_or_empty(&text[index(range.end)..]))
             && runs
                 .get(next_run)
                 .is_none_or(|run| run.range.end >= range.end)
@@ -7830,6 +7834,12 @@ fn starts_paragraph(text: &str, offset: u32) -> bool {
 /// feed, a carriage return and U+2029 do.
 pub(crate) fn ends_paragraph(character: char) -> bool {
     matches!(character, '\n' | '\r' | '\u{2029}')
+}
+
+/// Returns whether `text` is empty or nothing but the separator that ends a paragraph, which is a
+/// line feed, a carriage return, a carriage return with a line feed, or U+2029.
+fn is_separator_or_empty(text: &str) -> bool {
+    matches!(text, "" | "\n" | "\r" | "\r\n" | "\u{2029}")
 }
 
 /// Returns whether `range` holds a whole paragraph of `text` that is nothing but a line end of one

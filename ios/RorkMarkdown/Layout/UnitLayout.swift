@@ -18,8 +18,14 @@ package protocol UnitLayout: AnyObject {
     /// Such a paragraph is a zero-width space, which stands for text that the reader does not see.
     var thematicBreakParagraphs: Set<Int> { get }
 
-    /// The lines from top to bottom.
+    /// The lines in the order of the text, which run from top to bottom except in a table row,
+    /// where the lines of each cell follow those of the cell before it.
     var lines: [LaidOutLine] { get }
+
+    /// Whether ink can reach past the box of its line.
+    ///
+    /// It can on lines of the core. TextKit 2 grows its lines to hold their ink.
+    var inkCanLeaveItsLine: Bool { get }
 
     /// The height in points, which holds every line.
     var height: CGFloat { get }
@@ -33,11 +39,15 @@ package protocol UnitLayout: AnyObject {
     var advance: CGFloat { get }
 
     /// The width in points of the widest line and the padding after it, which is at least the
-    /// width of the area that the unit fills.
+    /// width of the area that the unit fills. In a table row, it is the distance to the right edge
+    /// of the table.
     var contentWidth: CGFloat { get }
 
     /// The links in the order of the text.
     var links: [LinkArea] { get }
+
+    /// The formulas that the core laid out, in the order of the text.
+    var formulas: [LaidOutFormula] { get }
 
     /// About how many bytes of memory the layout keeps.
     var retainedBytes: Int { get }
@@ -102,6 +112,22 @@ package protocol UnitLayout: AnyObject {
     /// - Returns: An offset from 0 to ``textLength``, which grows with the line's index.
     func start(ofLine line: Int) -> Int
 
+    /// Returns the line right above or below a line.
+    ///
+    /// - Parameters:
+    ///   - line: An index in ``lines``.
+    ///   - below: Whether to look below the line instead of above it.
+    /// - Returns: An index in ``lines``, or `nil` when the line lies in another unit.
+    func line(besideLine line: Int, below: Bool) -> Int?
+
+    /// Returns the line that a caret reaches first when it moves into the unit.
+    ///
+    /// - Parameters:
+    ///   - fromAbove: Whether the caret comes from the unit above instead of the one below.
+    ///   - x: The horizontal place of the caret, in points from the left of the unit.
+    /// - Returns: An index in ``lines``, or `nil` without lines.
+    func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int?
+
     /// Returns the offset of the caret position on a line nearest to a horizontal place.
     ///
     /// The offset never splits a character. Its caret lies on the line, also where the line
@@ -134,13 +160,31 @@ package protocol UnitLayout: AnyObject {
     ///   apart from lines whose boxes overlap, as after a lone U+2028.
     func heights(ofLine line: Int) -> Range<CGFloat>
 
-    /// Returns the range of ``text`` on the lines whose ``heights(ofLine:)`` overlap a band of
+    /// Returns whether the ``heights(ofLine:)`` of the line that holds a character overlap a band of
     /// heights.
     ///
-    /// - Parameter heights: Distances in points from the top of the unit.
-    /// - Returns: The range from the start of the first line in the band to the end of the last,
-    ///   or an empty range when no line overlaps the band.
-    func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int>
+    /// - Parameters:
+    ///   - offset: The offset of the character in ``text``.
+    ///   - heights: Distances in points from the top of the unit.
+    /// - Returns: `false` also when `offset` is outside ``text``.
+    func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool
+
+    /// Returns where some ranges of ``text`` lie on a line.
+    ///
+    /// - Parameters:
+    ///   - ranges: Ranges on the line that do not overlap, in the order of the text.
+    ///   - line: An index in ``lines``.
+    /// - Returns: The parts of each range in the order of the text, as distances in points from the
+    ///   left edge of the unit. Two parts can touch, or have other text between them when the range
+    ///   holds text of both directions. A range without width can have no part.
+    func extents(of ranges: [Range<Int>], onLine line: Int) -> [[ClosedRange<CGFloat>]]
+
+    /// Returns the rectangles that each of some ranges of ``text`` covers.
+    ///
+    /// - Parameter ranges: UTF-16 offsets of ``text``.
+    /// - Returns: The rectangles of each range, line by line from the top, in the unit's
+    ///   coordinates.
+    func frames(of ranges: [Range<Int>]) -> [[CGRect]]
 
     /// Returns the rectangles that a selection of a range of ``text`` covers on the lines whose
     /// ``heights(ofLine:)`` overlap a band of heights.
@@ -217,6 +261,15 @@ package protocol UnitLayout: AnyObject {
 }
 
 extension UnitLayout {
+    package func line(besideLine line: Int, below: Bool) -> Int? {
+        let target = below ? line + 1 : line - 1
+        return lines.indices.contains(target) ? target : nil
+    }
+
+    package func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int? {
+        fromAbove ? lines.indices.first : lines.indices.last
+    }
+
     /// Returns the character of ``text`` that holds a UTF-16 offset.
     ///
     /// A character is a grapheme cluster as Swift counts it. An emoji with a skin tone, or a
@@ -231,28 +284,76 @@ extension UnitLayout {
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
     }
 
-    /// Returns the part of ``text`` in a range without its ``thematicBreakParagraphs`` and the line
-    /// breaks that set them apart.
+    /// The formulas of a layout that has none.
+    package var formulas: [LaidOutFormula] {
+        []
+    }
+
+    /// Returns the rectangles that a selection of each range alone covers.
+    package func frames(of ranges: [Range<Int>]) -> [[CGRect]] {
+        ranges.map { selectionRects(in: $0).map(\.rect) }
+    }
+
+    /// Returns the part of ``text`` in a range as a reader copies it.
+    ///
+    /// It leaves out the ``thematicBreakParagraphs`` and the line breaks that set them apart, and
+    /// has each formula that the range touches as its source.
     ///
     /// - Parameter range: Offsets in UTF-16 code units, from 0 to ``textLength``.
     /// - Returns: The text, or `nil` if the range holds nothing but thematic breaks.
-    package func textWithoutThematicBreaks(in range: Range<Int>) -> String? {
-        let text = (text as NSString).substring(with: NSRange(range))
+    package func copiedText(in range: Range<Int>) -> String? {
+        let characters = text as NSString
         guard !thematicBreakParagraphs.isEmpty else {
-            return text
+            return copiedText(in: range, of: characters)
         }
+        let text = characters.substring(with: NSRange(range))
         var start = range.lowerBound
         let paragraphs = text.utf16.split(separator: 0x0A, omittingEmptySubsequences: false)
-            .filter { paragraph in
+            .compactMap { paragraph -> Range<Int>? in
                 defer {
                     start += paragraph.count + 1
                 }
                 let startsOnBreak = thematicBreakParagraphs.contains(start)
                 let startsAfterBreak = thematicBreakParagraphs.contains(start - 1)
-                return !startsOnBreak && !startsAfterBreak
+                return startsOnBreak || startsAfterBreak ? nil : start..<(start + paragraph.count)
             }
         return paragraphs.isEmpty
-            ? nil : paragraphs.map { String(Substring($0)) }.joined(separator: "\n")
+            ? nil
+            : paragraphs.map { copiedText(in: $0, of: characters) }.joined(separator: "\n")
+    }
+
+    /// Returns the part of a layout's text in a range with each formula as its source.
+    private func copiedText(in range: Range<Int>, of characters: NSString) -> String {
+        var text = ""
+        var end = range.lowerBound
+        for formula in formulas(in: range) {
+            text += characters.substring(
+                with: NSRange(end..<max(end, formula.range.lowerBound))
+            )
+            text += formula.source(in: characters)
+            end = formula.range.upperBound
+        }
+        return text + characters.substring(with: NSRange(end..<max(end, range.upperBound)))
+    }
+
+    /// ``text`` with a space in place of each formula.
+    package var textBesideFormulas: String {
+        guard !formulas.isEmpty else {
+            return text
+        }
+        let characters = text as NSString
+        var text = ""
+        var end = 0
+        for formula in formulas {
+            text += characters.substring(with: NSRange(end..<formula.range.lowerBound)) + " "
+            end = formula.range.upperBound
+        }
+        return text + characters.substring(from: end)
+    }
+
+    /// Returns the formulas that a range of ``text`` touches.
+    package func formulas(in range: Range<Int>) -> ArraySlice<LaidOutFormula> {
+        formulas.touching(range)
     }
 
     /// Looks for text beside thematic breaks in a range.
@@ -303,10 +404,13 @@ extension UnitLayout {
     /// into the line if its caret lies on the next line.
     ///
     /// An offset inside a character moves to the character's start, or to its end where the line
-    /// starts inside the character. The offset where a line wraps has its caret at the start of
-    /// the next line, so a place at the end of the line finds the character before it instead.
-    /// Where the line starts inside that character, the line holds no whole character before the
-    /// offset, so the offset stays. No offset that this returns splits a character.
+    /// starts inside the character. On a line that holds only the middle of a formula, a place
+    /// finds an offset before the line, which moves to the formula's end.
+    ///
+    /// The offset where a line wraps has its caret at the start of the next line, so a place at the
+    /// end of the line finds the character before it instead. Where the line starts inside that
+    /// character, the line holds no whole character before the offset, so the offset stays. No
+    /// offset that this returns splits a character.
     ///
     /// - Parameters:
     ///   - offset: An offset from 0 to ``textLength``.
@@ -315,7 +419,9 @@ extension UnitLayout {
     /// - Returns: An offset from 0 to ``textLength``.
     package func offset(_ offset: Int, keptOnLine line: Int, startingAt start: Int) -> Int {
         var offset = offset
-        if offset > 0, offset < textLength {
+        if offset < start, start < textLength {
+            offset = characterRange(containing: start).upperBound
+        } else if offset > 0, offset < textLength {
             let character = characterRange(containing: offset)
             if character.lowerBound < offset {
                 offset = character.lowerBound >= start ? character.lowerBound : character.upperBound

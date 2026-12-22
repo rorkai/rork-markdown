@@ -557,8 +557,8 @@ typedef struct {
   uint32_t start;
   /**
    * The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
-   * that has closed, and the end of the text for an open inline formula and for a display
-   * formula.
+   * that has closed. An open inline formula and a display formula end at the end of the text or
+   * before the separator that ends the paragraph there.
    */
   uint32_t end;
   /**
@@ -979,7 +979,8 @@ typedef struct {
   /**
    * The width of the widest word in a cell of the header row. In any other cell, the width of
    * the text from its start to the end of its first word, so that white space before the word
-   * counts too. The words are the ranges that `rmd_word_ranges` finds.
+   * counts too. The words are the ranges that `rmd_word_ranges` finds. The width is 0 for a cell
+   * without words.
    */
   float word;
 } RmdCellWidths;
@@ -1951,15 +1952,17 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
  * be null only with a count or length of 0, and the language has to be UTF-8. It returns the same
  * when the formulas are null with a nonzero count, come out of order, overlap or lie across two
- * runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed or
- * before the end of the text while open, and when a display formula is not the only formula or
- * does not span the whole text. It also returns it when `formulas` names a font that the state
- * does not hold or a math font without a `MATH` table, and when the attachments come out of order,
+ * runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed, and
+ * when a display formula is not the only formula or does not start the text. It returns the same
+ * when a display formula or an open inline formula leaves out text after it other than the
+ * separator that ends the paragraph. It also returns it when the attachments come out of order,
  * one lies inside a formula or not at a U+FFFC, or a box has a size that is not finite, a negative
- * width or a depth below the negative of its height. The call returns `RMD_LAYOUT_FAILED` when a
- * font cannot shape the text, or when a point size or a value of the style puts a glyph or a line
- * at a position that is not finite, which a point size that is negative or not finite always does.
- * A panic leaves `*out_display_list` null, and there is nothing to free.
+ * width or a depth below the negative of its height, and when `formulas` names a font that the
+ * state does not hold or a math font without a `MATH` table. The call returns
+ * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
+ * style puts a glyph or a line at a position that is not finite, which a point size that is
+ * negative or not finite always does. A panic leaves `*out_display_list` null, and there is
+ * nothing to free.
  *
  * # Safety
  *

@@ -1005,6 +1005,16 @@ let drawingSamples: [LayoutSample] = {
             document: TestDocument([.paragraph(hebrew)])
         ),
         LayoutSample(
+            name: "links inside Arabic ligatures",
+            document: TestDocument([
+                .paragraph([
+                    .text("اكتب ل"), .link("https://example.com", [.text("أحمد")]),
+                    .text(" عن "), .link("https://example.com", [.text("الأعمال ل")]),
+                    .text("إنجاز العمل اليوم."),
+                ])
+            ])
+        ),
+        LayoutSample(
             name: "right-to-left nested list",
             document: TestDocument([
                 .list(

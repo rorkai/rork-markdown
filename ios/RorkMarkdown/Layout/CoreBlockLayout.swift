@@ -32,7 +32,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// Whether lines wrap at ``width``.
     ///
     /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
-    /// ``BlockLayout/maximumUnwrappedWidth``.
+    /// ``BlockLayout/maximumUnwrappedWidth``. The lines of a table cell do not wrap at all while
+    /// the table measures them.
     package let wrapsLines: Bool
 
     /// The height in points, which holds every line.
@@ -77,6 +78,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
 
+    package let inkCanLeaveItsLine = true
+
     /// The width in points of the widest line and the padding after it, which is at least
     /// ``width``.
     ///
@@ -115,13 +118,18 @@ package final class CoreBlockLayout: UnitLayout {
     package private(set) var strikesThroughFontWithoutXHeight = false
 
     /// Whether the color, the background, a strikethrough, an underline or a link of the block's
-    /// text changes inside a glyph of the core's runs or inside a cluster that the core keeps
-    /// whole.
+    /// text changes inside a cluster that the core keeps whole, or inside a glyph of the core's
+    /// runs where the layout would draw the change differently from Core Text.
     ///
     /// The layout draws a glyph in the color of its first character, and places backgrounds,
     /// strikethroughs, underlines and link frames by whole clusters. It would thus draw the
-    /// ligature of `f[i](https://example.com)` in one color, and give a background or a link
-    /// that ends inside a cluster no rectangle.
+    /// ligature of `f[i](https://example.com)` in one color, where Core Text draws two letters,
+    /// and give a background or a link that ends inside a cluster no rectangle. Core Text keeps a
+    /// ligature that Arabic requires, such as the lam and the alef of
+    /// `ل[أحمد](https://example.com)`, and draws it in the color of its first letter as the layout
+    /// does (iOS 26.5 and 27.2 simulators, 2026-12-22). A vowel mark on that alef keeps the
+    /// link's color there, and a background covers the whole ligature or none of it, which the
+    /// layout does not draw.
     package private(set) var changesStyleInsideGlyphs = false
 
     /// Whether a run of the core draws the missing glyph, glyph 0.
@@ -130,6 +138,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// cluster when no font holds all of it. TextKit 2 draws such a mark from a second font, as
     /// it does for U+0332 after the Devanagari letter ka.
     package private(set) var drawsMissingGlyph = false
+
+    package private(set) var formulas: [LaidOutFormula] = []
 
     /// The formulas that show their source and have not closed, by the offsets of their opening
     /// delimiters in the reply's source.
@@ -180,13 +190,14 @@ package final class CoreBlockLayout: UnitLayout {
     package private(set) lazy var drawingBounds = measureDrawingBounds()
 
     /// The grapheme clusters of the lines that ``clusters(ofLine:)`` has read, by the index of the
-    /// line, or `nil` except while the layout prepares what it draws.
+    /// line, or `nil` except while the layout prepares what it draws or finds the frames of ranges.
     private var preparedClusters: [Int: [CoreDisplayList.GraphemeEdges]]?
 
     /// How many times the layout has read the grapheme clusters of a line from the core.
     ///
     /// Each read walks the whole line. So the layout reads each line at most once while it prepares
-    /// what it draws, however many spans the line holds, and one line for each hit test.
+    /// what it draws or finds the frames of several ranges, however many spans the line holds, and
+    /// one line for each hit test.
     package private(set) var clusterReadCount = 0
 
     /// The places between the grapheme clusters of ``text`` that the core keeps whole.
@@ -334,6 +345,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
     ///     the offsets of their opening delimiters in the reply's source.
+    ///   - wrapsLines: Whether lines wrap at `width`. The lines of a code block at the root never
+    ///     do.
     ///   - attachmentSizes: The size in points of the box that takes the place of each picture, by
     ///     the offset of the picture's `!` in the reply's source. Any other picture shows its
     ///     alternative text.
@@ -348,12 +361,20 @@ package final class CoreBlockLayout: UnitLayout {
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
+        wrapsLines: Bool = true,
         attachmentSizes: [UInt32: CGSize] = [:]
     ) throws(CoreFontState.Failure) {
         self.width = width
         self.style = style
         self.fonts = fonts
-        wrapsLines = block.records.first?.kind != .code
+        let kind = block.records.first?.kind
+        self.wrapsLines = wrapsLines && kind != .code
+        if kind == .code {
+            wrappingWidth = BlockLayout.maximumUnwrappedWidth
+        } else {
+            wrappingWidth = wrapsLines && width > 0 ? width : .infinity
+        }
+        trailingPadding = kind == .code ? style.codeBlockPadding.right : 0
         let blockText = BlockText(
             block: block,
             source: source,
@@ -380,6 +401,15 @@ package final class CoreBlockLayout: UnitLayout {
         leadingSpacing = blockText.leadingSpacing + (paragraphs.isEmpty ? 0 : firstLineSpacing)
         prepareDrawing(of: blockText)
     }
+
+    /// The space in points to the right of lines that do not wrap.
+    private let trailingPadding: CGFloat
+
+    /// The width in points that the core wraps lines at.
+    ///
+    /// It has no end when the lines of a table cell do not wrap, because right-to-left text then
+    /// starts at the left edge instead of the right one.
+    private let wrappingWidth: CGFloat
 
     private var firstLineSpacing: CGFloat = 0
     private var lastParagraphSpacing: CGFloat = 0
@@ -490,11 +520,7 @@ package final class CoreBlockLayout: UnitLayout {
             if paragraphText.utf16.count(where: { $0 == 0x09 }) > Self.maximumTabsOnLine {
                 return false
             }
-            var coreStyle = Self.coreStyle(
-                of: paragraphStyle,
-                width: !wrapsLines
-                    ? BlockLayout.maximumUnwrappedWidth : width > 0 ? width : .infinity
-            )
+            var coreStyle = Self.coreStyle(of: paragraphStyle, width: wrappingWidth)
             let coreAttachments = Self.coreAttachments(
                 paragraphAttachments,
                 in: paragraphText,
@@ -528,8 +554,22 @@ package final class CoreBlockLayout: UnitLayout {
                     attachments: coreAttachments
                 )
             }
-            openFormulasShownAsSource += paragraphFormulas.filter { !$0.isClosed }
-                .map(\.identity).filter(shownAsSource.contains)
+            for formula in paragraphFormulas {
+                let showsSource = coreFormulas == nil || shownAsSource.contains(formula.identity)
+                if showsSource, !formula.isClosed {
+                    openFormulasShownAsSource.append(formula.identity)
+                }
+                self.formulas.append(
+                    LaidOutFormula(
+                        range: formula.range.lowerBound..<formula.range.upperBound,
+                        opening: formula.delimiters.opening,
+                        closing: formula.delimiters.closing,
+                        isDisplay: formula.isDisplay,
+                        isClosed: formula.isClosed,
+                        showsSource: showsSource
+                    )
+                )
+            }
             let isFirst = paragraphs.isEmpty
             let isEmpty =
                 !isFirst && range.length == 1 && Self.endsLine(characters.character(at: start))
@@ -674,7 +714,7 @@ package final class CoreBlockLayout: UnitLayout {
                 string.addAttribute(
                     .font,
                     value: formula.sourceFont,
-                    range: Self.coreRange(of: formula, in: paragraph)
+                    range: formula.isDisplay ? paragraph : formula.range
                 )
             }
             let runs = try styleRuns(of: paragraph, in: string, text: text)
@@ -694,17 +734,6 @@ package final class CoreBlockLayout: UnitLayout {
             }
             shownAsSource.formUnion(failed)
         }
-    }
-
-    /// Returns the UTF-16 range that the core takes as a formula, which reaches the end of the
-    /// paragraph for a display formula and for an open one.
-    private static func coreRange(of formula: FormulaSpan, in paragraph: NSRange) -> NSRange {
-        if formula.isDisplay {
-            return paragraph
-        }
-        return formula.isClosed
-            ? formula.range
-            : NSRange(formula.range.lowerBound..<paragraph.upperBound)
     }
 
     /// Returns the runs of a paragraph that each have one font.
@@ -804,11 +833,10 @@ package final class CoreBlockLayout: UnitLayout {
             return length
         }
         for span in spans {
-            let range = Self.coreRange(of: span, in: paragraph)
-            let start = utf8Offset(of: range.lowerBound - paragraph.lowerBound)
+            let start = utf8Offset(of: span.range.lowerBound - paragraph.lowerBound)
             formulas.append(
                 CoreFontState.Formula(
-                    range: start..<utf8Offset(of: range.upperBound - paragraph.lowerBound),
+                    range: start..<utf8Offset(of: span.range.upperBound - paragraph.lowerBound),
                     identity: span.identity,
                     isClosed: span.isClosed,
                     isDisplay: span.isDisplay,
@@ -1011,6 +1039,36 @@ package final class CoreBlockLayout: UnitLayout {
         return start(ofLineOrEnd: band.lowerBound)..<start(ofLineOrEnd: band.upperBound)
     }
 
+    package func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool {
+        textRange(onLinesIn: heights).contains(offset)
+    }
+
+    /// Returns where some ranges of ``text`` lie on a line.
+    ///
+    /// The call reads the line from the core once, however many ranges there are.
+    package func extents(
+        of ranges: [Range<Int>],
+        onLine line: Int
+    ) -> [[ClosedRange<CGFloat>]] {
+        let start = paragraphs[placements[line].paragraph].start
+        let clusters = clusters(ofLine: line)
+        var next = 0
+        return ranges.map { range in
+            while next < clusters.count,
+                clusters[next].textRange.upperBound + start <= range.lowerBound
+            {
+                next += 1
+            }
+            let first = next
+            while next < clusters.count,
+                clusters[next].textRange.lowerBound + start < range.upperBound
+            {
+                next += 1
+            }
+            return clusters[first..<next].map(\.extent)
+        }
+    }
+
     /// Returns the heights that the carets, the selection rectangles and the link frames of a line
     /// cover.
     ///
@@ -1063,11 +1121,18 @@ package final class CoreBlockLayout: UnitLayout {
                 backgrounds.append((range.location..<NSMaxRange(range), color))
             }
         }
-        changes += backgrounds.flatMap { [$0.range.lowerBound, $0.range.upperBound] }
+        let backgroundEdges = backgrounds.flatMap { [$0.range.lowerBound, $0.range.upperBound] }
         let decorationEdges =
             Self.edges(of: .strikethroughStyle, in: string)
             + Self.edges(of: .underlineStyle, in: string)
-        changesStyleInsideGlyphs = liesInsideGlyphs(changes + decorationEdges)
+        let splitGlyphs = glyphs(splitBy: changes + backgroundEdges + decorationEdges)
+        changesStyleInsideGlyphs =
+            splitGlyphs.map { splitGlyphs in
+                backgroundEdges.contains { splitGlyphs[$0] != nil }
+                    || splitGlyphs.contains { change, glyph in
+                        splitsInCoreText(glyph, of: string, at: change)
+                    }
+            } ?? true
         let decorated =
             decorationEdges.isEmpty
             ? nil : TextDecorations.Spans(in: string, range: 0..<string.length)
@@ -1153,17 +1218,16 @@ package final class CoreBlockLayout: UnitLayout {
             tops: lines.indices.map { top(ofLines: $0..<$0 + 1) },
             bottoms: lines.indices.map { bottom(ofLines: $0..<$0 + 1) }
         )
-        links = findLinks(in: string, characters: characters)
+        links = findLinks(in: string, characters: characters, splitGlyphs: splitGlyphs ?? [:])
         contentWidth = width
         if !wrapsLines {
-            let trailing = style.codeBlockPadding.right
-            let limit = BlockLayout.maximumUnwrappedWidth - trailing
+            let limit = BlockLayout.maximumUnwrappedWidth - trailingPadding
             let widestLine =
                 lines.indices.map {
                     max(lines[$0].bounds.maxX, min(fullExtent(ofLine: $0), limit))
                 }.max() ?? 0
-            if widestLine + trailing > width {
-                contentWidth = (widestLine + trailing).rounded(.up)
+            if widestLine + trailingPadding > width {
+                contentWidth = (widestLine + trailingPadding).rounded(.up)
             }
         }
         retainedBytes = estimateRetainedBytes()
@@ -1366,6 +1430,7 @@ package final class CoreBlockLayout: UnitLayout {
             bytes += 320 * decorations.segmentCount + 18 * decorations.glyphCount
         }
         bytes += 64 * taskBoxes.count
+        bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
         bytes += formulaRules.values.reduce(0) { $0 + 80 * $1.count }
         bytes += MemoryLayout<AttachmentArea>.stride * attachments.count
         bytes += paintedExtents.count * MemoryLayout<ClosedRange<CGFloat>?>.stride
@@ -1446,8 +1511,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns the grapheme clusters of a line, with offsets from the start of the paragraph that
     /// ``LinePlacement/paragraph`` names.
     ///
-    /// While the layout prepares what it draws, it reads the clusters of each line from the core
-    /// once, however many spans the line holds.
+    /// While the layout prepares what it draws or finds the frames of several ranges, it reads the
+    /// clusters of each line from the core once, however many spans the line holds.
     private func clusters(ofLine index: Int) -> [CoreDisplayList.GraphemeEdges] {
         if let clusters = preparedClusters?[index] {
             return clusters
@@ -1467,14 +1532,16 @@ package final class CoreBlockLayout: UnitLayout {
     /// side by side and runs in one direction, from left to right.
     ///
     /// A line break at the end of the range is left out, so that no part runs on to the end of the
-    /// line.
+    /// line, unless it belongs to an open formula, which the core typesets with it.
     private func horizontalExtents(
         of range: Range<Int>,
         onLine index: Int,
         characters: NSString
     ) -> [ClosedRange<CGFloat>] {
         var end = range.upperBound
-        while end > range.lowerBound, Self.endsLine(characters.character(at: end - 1)) {
+        while end > range.lowerBound, Self.endsLine(characters.character(at: end - 1)),
+            formulas(in: (end - 1)..<end).isEmpty
+        {
             end -= 1
         }
         let start = paragraphs[placements[index].paragraph].start
@@ -1621,12 +1688,11 @@ package final class CoreBlockLayout: UnitLayout {
             let paragraph = paragraphs[part.paragraph]
             let group = paragraph.displayList.lineGroups[part.group]
             let line = group.line(at: part.line)
-            var pieceRuns = line.pieceIndices.map { group.piece(at: $0).runIndices }[...]
-            for runIndex in line.runIndices {
-                pieceRuns = pieceRuns.drop { $0.upperBound <= runIndex }
-                if let runs = pieceRuns.first, runs.contains(runIndex) {
-                    continue
-                }
+            var textRuns = IndexSet(integersIn: line.runIndices)
+            for pieceIndex in line.pieceIndices {
+                textRuns.remove(integersIn: group.piece(at: pieceIndex).runIndices)
+            }
+            for runIndex in textRuns {
                 let run = group.run(at: runIndex)
                 let runStart = paragraph.start + run.textRange.lowerBound
                 let runEnd = paragraph.start + run.textRange.upperBound
@@ -1740,45 +1806,76 @@ package final class CoreBlockLayout: UnitLayout {
     /// A link's frame on a line covers the heights that the line holds. A line that the ink of
     /// other lines covers holds none and gives no frame, because a point there finds the line
     /// whose ink lies there.
-    private func findLinks(in string: NSAttributedString, characters: NSString) -> [LinkArea] {
+    ///
+    /// A glyph has the color of its first character. The frame of a link that holds that
+    /// character and ends inside the glyph therefore covers the rest of the glyph too, up to the
+    /// next link in it.
+    private func findLinks(
+        in string: NSAttributedString,
+        characters: NSString,
+        splitGlyphs: [Int: SplitGlyph]
+    ) -> [LinkArea] {
         var links: [LinkArea] = []
         string.enumerateAttribute(
             .markdownLinkDestination,
             in: NSRange(location: 0, length: string.length)
         ) { value, range, _ in
-            let linkRange = range.location..<NSMaxRange(range)
-            guard let destination = value as? String, let indices = lineIndices(holding: linkRange)
-            else {
+            guard let destination = value as? String else {
                 return
             }
-            var frames: [CGRect] = []
-            for index in indices where !heldHeights[index].isEmpty {
-                let heights = heldHeights[index]
-                let onLine = self.range(linkRange, onLine: index)
-                for extent in horizontalExtents(
-                    of: onLine,
-                    onLine: index,
-                    characters: characters
-                ) {
-                    frames.append(
-                        CGRect(
-                            x: extent.lowerBound,
-                            y: heights.lowerBound,
-                            width: extent.upperBound - extent.lowerBound,
-                            height: heights.upperBound - heights.lowerBound
-                        )
-                    )
+            var linkRange = range.location..<NSMaxRange(range)
+            if let glyph = splitGlyphs[linkRange.upperBound],
+                linkRange.contains(glyph.range.lowerBound)
+            {
+                let rest = NSRange(linkRange.upperBound..<glyph.range.upperBound)
+                var plain = NSRange()
+                let next = string.attribute(
+                    .markdownLinkDestination,
+                    at: rest.location,
+                    longestEffectiveRange: &plain,
+                    in: rest
+                )
+                if next == nil {
+                    linkRange = linkRange.lowerBound..<NSMaxRange(plain)
                 }
+            }
+            guard let indices = lineIndices(holding: linkRange) else {
+                return
             }
             links.append(
                 LinkArea(
                     destination: destination,
                     text: string.attributedSubstring(from: range).string,
-                    frames: frames
+                    range: range.location..<NSMaxRange(range),
+                    frames: indices.filter { !heldHeights[$0].isEmpty }.flatMap {
+                        frames(of: linkRange, onLine: $0, characters: characters)
+                    }
                 )
             )
         }
         return links
+    }
+
+    /// Returns the rectangles that a range of ``text`` covers on a line, across the heights that
+    /// ``heights(ofLine:)`` gives for it.
+    private func frames(
+        of range: Range<Int>,
+        onLine index: Int,
+        characters: NSString
+    ) -> [CGRect] {
+        let heights = heights(ofLine: index)
+        return horizontalExtents(
+            of: self.range(range, onLine: index),
+            onLine: index,
+            characters: characters
+        ).map { extent in
+            CGRect(
+                x: extent.lowerBound,
+                y: heights.lowerBound,
+                width: extent.upperBound - extent.lowerBound,
+                height: heights.upperBound - heights.lowerBound
+            )
+        }
     }
 
     /// Returns the heights that each line holds, as ``offset(closestTo:)`` describes.
@@ -1821,15 +1918,28 @@ package final class CoreBlockLayout: UnitLayout {
         return lines.indices.map { tops[$0]..<max(tops[$0], bottoms[$0]) }
     }
 
-    /// Returns whether any of some UTF-16 offsets of ``text`` lies inside a glyph of the core's
-    /// runs or inside a cluster that the core keeps whole.
-    private func liesInsideGlyphs(_ offsets: [Int]) -> Bool {
+    /// A glyph of the core's runs whose characters differ in style.
+    private struct SplitGlyph {
+        /// The UTF-16 offsets in ``text`` of the glyph's characters.
+        var range: Range<Int>
+
+        /// The index of the glyph's font in the font state.
+        var fontInstance: UInt16
+    }
+
+    /// Finds the glyphs of the core's runs that some UTF-16 offsets of ``text`` lie inside.
+    ///
+    /// - Parameter offsets: The offsets, in any order.
+    /// - Returns: Each such glyph by the offset inside it, or `nil` when an offset lies inside a
+    ///   cluster that the core keeps whole.
+    private func glyphs(splitBy offsets: [Int]) -> [Int: SplitGlyph]? {
+        var glyphs: [Int: SplitGlyph] = [:]
         let inner = offsets.filter { $0 > 0 && $0 < textLength }.sorted()
         guard !inner.isEmpty else {
-            return false
+            return glyphs
         }
         if inner.contains(where: { characterRange(containing: $0).lowerBound != $0 }) {
-            return true
+            return nil
         }
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
             for group in paragraph.displayList.lineGroups {
@@ -1841,19 +1951,57 @@ package final class CoreBlockLayout: UnitLayout {
                     guard next < inner.count, inner[next] < end else {
                         continue
                     }
-                    let glyphStarts = Set(
-                        run.glyphIndices.map { start + Int(group.glyph(at: $0).cluster) }
-                    )
+                    let glyphStarts = run.glyphIndices.map {
+                        start + Int(group.glyph(at: $0).cluster)
+                    }.sorted()
                     while next < inner.count, inner[next] < end {
-                        if !glyphStarts.contains(inner[next]) {
-                            return true
+                        let following = glyphStarts.partitioningIndex { $0 > inner[next] }
+                        let glyphStart = following > 0 ? glyphStarts[following - 1] : start
+                        let glyphEnd = following < glyphStarts.count ? glyphStarts[following] : end
+                        if glyphStart < inner[next] {
+                            glyphs[inner[next]] = SplitGlyph(
+                                range: glyphStart..<glyphEnd,
+                                fontInstance: run.fontInstance
+                            )
                         }
                         next += 1
                     }
                 }
             }
         }
-        return false
+        return glyphs
+    }
+
+    /// Returns whether Core Text draws the characters of a glyph with a glyph that starts at or
+    /// after a UTF-16 offset inside them, where their attributes change.
+    ///
+    /// Core Text does so when it splits a ligature at the change, and when a mark after the
+    /// change, such as a vowel on the alef of a lam and alef, has a glyph of its own. The
+    /// characters take the font that the core drew them in, because fallback depends on the text
+    /// before them.
+    private func splitsInCoreText(
+        _ glyph: SplitGlyph,
+        of string: NSAttributedString,
+        at offset: Int
+    ) -> Bool {
+        guard let font = fonts.font(at: glyph.fontInstance) else {
+            return true
+        }
+        let characters = NSMutableAttributedString(
+            attributedString: string.attributedSubstring(from: NSRange(glyph.range))
+        )
+        characters.addAttribute(
+            .font,
+            value: font,
+            range: NSRange(location: 0, length: characters.length)
+        )
+        let line = CTLineCreateWithAttributedString(characters)
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        return runs.contains { run in
+            var indices = [CFIndex](repeating: 0, count: CTRunGetGlyphCount(run))
+            CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
+            return indices.contains { $0 >= offset - glyph.range.lowerBound }
+        }
     }
 
     /// Returns the attachments and the parts of formulas on a line, each with the line group that
@@ -2285,7 +2433,9 @@ package final class CoreBlockLayout: UnitLayout {
         let characters = text as NSString
         let textStart = paragraphs[placements[index].paragraph].start
         let clusters = clusters(ofLine: index).filter {
-            !Self.endsLine(characters.character(at: textStart + $0.textRange.upperBound - 1))
+            let last = textStart + $0.textRange.upperBound - 1
+            return !Self.endsLine(characters.character(at: last))
+                || !formulas(in: last..<(last + 1)).isEmpty
         }
         if let spanning = clusters.first(where: { $0.extent.contains(point.x) }) {
             return characterRange(containing: textStart + spanning.textRange.lowerBound)
@@ -2314,6 +2464,10 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns the offset whose caret the core puts nearest a horizontal place on a line, or
     /// `nil` if the core finds none.
+    ///
+    /// The core finds the edges of a formula that it typesets. An offset that it finds inside the
+    /// source of another formula moves to the formula's nearer end, which the offsets tell for a
+    /// formula that wraps.
     private func coreOffset(closestTo x: CGFloat, onLine index: Int) -> Int? {
         let placement = placements[index]
         let paragraph = paragraphs[placement.paragraph]
@@ -2328,7 +2482,27 @@ package final class CoreBlockLayout: UnitLayout {
         else {
             return nil
         }
-        return min(max(0, paragraph.start + position.offset), textLength)
+        let offset = min(max(0, paragraph.start + position.offset), textLength)
+        guard let formula = formulas(in: offset..<(offset + 1)).first?.range,
+            formula.lowerBound < offset
+        else {
+            return offset
+        }
+        let isNearStart: Bool
+        if lineIndices(holding: formula) == index...index,
+            case let extents = horizontalExtents(
+                of: formula,
+                onLine: index,
+                characters: text as NSString
+            ),
+            let left = extents.first?.lowerBound, let right = extents.last?.upperBound
+        {
+            let start = caretRect(at: formula.lowerBound).minX
+            isNearStart = (x - left < right - x) == (start - left < right - start)
+        } else {
+            isNearStart = offset - formula.lowerBound < formula.upperBound - offset
+        }
+        return isNearStart ? formula.lowerBound : formula.upperBound
     }
 
     /// Returns the caret at a UTF-16 offset of ``text``, as tall as the heights that
@@ -2392,6 +2566,26 @@ package final class CoreBlockLayout: UnitLayout {
     ///   coordinates, with whether its paragraph runs right to left.
     package func selectionRects(in range: Range<Int>) -> [(rect: CGRect, isRightToLeft: Bool)] {
         selectionRects(in: range, onLines: lines.indices)
+    }
+
+    /// Returns the rectangles that each of some ranges of ``text`` covers.
+    ///
+    /// The layout reads each line from the core once, however many of the ranges lie on it.
+    ///
+    /// - Parameter ranges: UTF-16 offsets of ``text``.
+    /// - Returns: The rectangles of each range, line by line from the top, in the block's
+    ///   coordinates.
+    package func frames(of ranges: [Range<Int>]) -> [[CGRect]] {
+        preparedClusters = [:]
+        defer {
+            preparedClusters = nil
+        }
+        let characters = text as NSString
+        return ranges.map { range in
+            lineIndices(holding: range).map { indices in
+                indices.flatMap { frames(of: range, onLine: $0, characters: characters) }
+            } ?? []
+        }
     }
 
     /// Returns the rectangles that a selection of a range of ``text`` covers on some of the lines.
@@ -2562,16 +2756,17 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Returns the grapheme cluster of ``text`` that holds a UTF-16 offset, as the core keeps it
-    /// whole.
+    /// Returns the formula of ``text`` that holds a UTF-16 offset, or the grapheme cluster as the
+    /// core keeps it whole.
     ///
     /// The first call asks the core for the boundaries of every cluster of ``text``, as
     /// ``GraphemeClusterBoundaries`` describes.
     ///
     /// - Parameter offset: A UTF-16 offset smaller than ``textLength``.
-    /// - Returns: The cluster's range in UTF-16 code units.
+    /// - Returns: The range of the formula or the cluster in UTF-16 code units.
     package func characterRange(containing offset: Int) -> Range<Int> {
-        clusterBoundaries.cluster(containing: offset)
+        formulas(in: offset..<(offset + 1)).first?.range
+            ?? clusterBoundaries.cluster(containing: offset)
     }
 
     /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.
