@@ -78,7 +78,8 @@ package struct TableLayout {
     /// The time grows with the text of the rows to measure and with the number of all cells. With a
     /// `maximumRowLength`, the result is `nil` when one of those rows holds more source, when all of
     /// them hold more than twice as much or when they have more than ``largestCellCount`` cells. It
-    /// is also `nil` when `shouldContinue` returns `false` before a row.
+    /// is also `nil` when the header row alone has more cells, even if every row has measures, and
+    /// when `shouldContinue` returns `false` before a row.
     ///
     /// - Parameters:
     ///   - units: Every unit of the table, each of which holds one row.
@@ -101,6 +102,11 @@ package struct TableLayout {
         self.units = units
         self.style = style.table
         self.layOut = layOut
+        if maximumRowLength != .max, let header = units.first,
+            Self.cellCount(of: header) > Self.largestCellCount
+        {
+            return nil
+        }
         let known = min(earlier?.currentRowCount ?? 0, units.count)
         if let earlier, known == units.count, known == earlier.rows.count, width == earlier.width {
             measured = earlier
@@ -112,7 +118,7 @@ package struct TableLayout {
             var cellCount = 0
             for unit in units.dropFirst(known) {
                 length += unit.sourceLength
-                cellCount += unit.block.records.count { $0.kind == .cell }
+                cellCount += Self.cellCount(of: unit)
                 guard unit.sourceLength <= maximumRowLength, length <= 2 * maximumRowLength,
                     cellCount <= Self.largestCellCount
                 else {
@@ -159,6 +165,11 @@ package struct TableLayout {
             columns: columns,
             width: width
         )
+    }
+
+    /// Returns how many cells a row has.
+    private static func cellCount(of unit: LayoutUnit) -> Int {
+        unit.block.records.count { $0.kind == .cell }
     }
 
     /// Lays out one row.
