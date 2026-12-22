@@ -134,6 +134,8 @@ These facts were checked before the prototype, and the design relies on them. A 
 | The words that push-out counts in TextKit 2, on macOS 27.0.1 and the iOS 26.5 and 27.2 simulators (2026-12-18) | A mark counted as part of a word, so a lone U+0301 after a space moved as a word, and U+0301 or U+FE0F after the last word made a second one. Hangul next to a letter or digit of another script made two words, as in `USB포트`, while `key.value`, `key·value` and a run of Hangul stayed one. A colon between two letters ended a word on macOS and on iOS 27.2 but not on iOS 26.5. A word moved only when the shorter first line, with the hyphen that it drew at a soft hyphen, still fit the width, and nothing checked the new next line. |
 | A space followed by a combining mark or a joiner in TextKit 2, on macOS 27.0.1 and the iOS 26.5 and 27.2 simulators (2026-12-18) | Broke between the space and the mark under both line break strategies and started the next line with the mark |
 | TextKit 2's breaks where ICU4X's rules for Unicode 15.1 and 18 differ away from quotation marks, on macOS 27.0.1 and the iOS 26.5 and 27.2 simulators (2026-12-21) | In 954 short strings, one for each such difference found, TextKit broke as the rules for Unicode 17 do in all of them, as those for 18 do in 792 and as those for 15.1 do in 162 |
+| Places in 31,482 public replies, away from quotation marks, where a set of rules and the one of Unicode 17 disagree on whether a line can break, on macOS (2026-12-22) | 80,775 for the rules of Unicode 15.1, of which 1,871 are in lines without code, a table or a formula, and 6 for the core's |
+| Lines of the core and of TextKit 2 in 518 paragraphs of those replies whose breaks differ between the rules of Unicode 15.1 and the core's, at 18 widths from 160 to 500 pt, on the iOS 27.2 simulator (2026-12-22) | At the standard text size, 902 of 9,324 layouts differed with the rules of 15.1 and 11 with the core's. At the largest size, where many words are wider than a line, 3,963 and 1,927 did. |
 | TextKit 2's breaks at quotation marks without a space beside them, by the first of the preferred languages, on the iOS 26.5 and 27.2 simulators (2026-12-21) | `里\|“word”\|中` and `里\|‘word’中` in English, Simplified Chinese and Korean, where a bar is a break. `里\|“word”\|中` and `里‘word’\|中` in Traditional Chinese. `里“word\|”\|中` and `里‘word’\|中` in Japanese. `里“word”\|中` and `里‘word’\|中` in German and French. UAX #14 has no break in either text. |
 | Lines of the core and of TextKit 2 in 1,200 random Chinese, Japanese, Korean and mixed paragraphs at six widths from 240 to 500 pt, with English first, on the iOS 26.5 and 27.2 simulators (2026-12-21) | Of the 600 paragraphs with quotation marks, 197 differed at the standard text size and 290 at the largest, where 398 and 508 did with the rules for Unicode 15.1. Of the 600 without them, 5 differed at each size with either rules. |
 | ICU4X's dictionaries for Thai, Lao, Khmer and Burmese in icu_segmenter_data 2.4.0 (2026-12-15) | 1,036,109 bytes |
@@ -146,6 +148,8 @@ These facts were checked before the prototype, and the design relies on them. A 
 | The tables that Core Text counts as color glyphs, in `CTFontTraits.h` of the iOS 27.3 SDK (2026-12-15) | `sbix`, `COLR` and `SVG ` |
 | Memory that the layout crate's typesetter keeps after a layout, on an M-series Mac (2026-12-16) | At most 323 bytes for each byte of text, for tabs with a style run for each byte in a line without a width. Latin text took 94 to 168 bytes, and Chinese, Arabic, Devanagari, emoji and stacked marks took 21 to 84. The cost grew linearly from 1,024 to 4,096 bytes. A fresh typesetter added 0.8 µs to the layout of a paragraph of 16 bytes, which is 9%, and 4.7 µs to those of 1,024 and 4,096 bytes, which is 2.2% and 0.6%. Of the paragraphs in the two benchmark replies, 95.4% and 79.2% hold at most 1,024 bytes. |
 | Layout of an open paragraph with fallback, on one core of an M-series Mac (2026-12-17) | The core lays out a whole paragraph on each call, because it has no incremental layout yet. Chinese in the system font, where a provider gave each Han character Hiragino Sans GB, took 13.2, 13.8 and 44.1 ms at the three [streaming sizes](#streaming-sizes), and 11.3, 11.5 and 35.5 ms set in Hiragino Sans GB itself, so fallback added 17 to 24%. The Latin of `fixtures/documents/paragraph.md` took 3.2, 10.7 and 54.8 ms, within 1% of its time without fallback. Analysis of the whole Chinese paragraph took 0.8, 0.9 and 4.1 ms. Shaping its last line with an append of 40 units took 90 µs with fallback and 85 µs without. The append budget leaves shaping out, and [Streaming](TextEngine.md#streaming) shapes only the lines that an append changes, so fallback adds nothing to the time that the append budget counts. A whole layout at the largest size would take longer than the append budget in both scripts, with or without fallback. The times are the median thread CPU time of seven runs on a busy machine. |
+| Analysis of a whole open paragraph, on one core of an Apple M5 Max (2026-12-22) | The Latin of `fixtures/documents/paragraph.md` without its marks for emphasis and code, repeated to the length, took 2.3 ms at 47 KB, 3.2 ms at 65 KB and 15.3 ms at 318 KB. The times are thread CPU times, the medians of three runs at a load average of 17 to 22. |
+| Appends to an open paragraph that `ParagraphLayout` lays out again, on one core of an M-series Mac (2026-12-22) | SF Pro from the iOS 27.2 simulator at 17 pt, with its optical size at 17 and its weight at 400, in a paragraph 350 pt wide that grew by 40 characters at a time. Over the last 100 appends to the rendered text of `fixtures/documents/paragraph.md`, 47 KB in 1,053 lines, an append took 2.0 ms at the median and 2.4 ms at the 99th percentile, against 11.9 ms for a fresh layout of the same text. Over the last 100 appends to that text lengthened with its own start to 65 KB in 1,462 lines, an append took 2.8 and 3.9 ms, against 17.2 ms. Every display list equaled the fresh one. At both sizes, one of those appends shaped 124 clusters again at the median and 126 at the 99th percentile, and laid out 4 and 5 lines. The paragraph layout held 2.1 MB at 47 KB and 2.9 MB at 65 KB, of which its line groups took 0.5 and 0.7 MB and its glyphs 1.2 and 1.6 MB. A fresh layout took 1.2% longer than before the change at 47 KB and 0.6% longer at 65 KB, as the medians of five pairs of runs side by side. The times are thread CPU times, the medians of six runs at a load average of 13 to 20. |
 | What `CTFontCreateForStringWithLanguage` returns for a range, on iOS simulators and macOS 27 (2026-12-15) | One font and no covered range. For the whole of 中文😀ไทย it returned PingFang, which covers two of the seven code units. |
 | Decorations that TextKit 2 draws at a scale of 4, on the iOS 27.2 simulator (2026-12-16) | A background spans the advance of its run, with both edges moved left to whole pixels, and from the ascent of the tallest font on the line above the baseline to the descent of the deepest one below it. A strikethrough and an underline are 1 pt thick and reach about 0.44 pt past their run, 4.749 pt above and 1 pt below the baseline. |
 | Marks and positioning features under a font matrix that slants by 0.25, in a `CTLine` on the iOS 27.2 simulator (2026-12-17) | In Times New Roman and Arial, Core Text put each mark's origin at its base's origin plus 1.25 times its distance from that origin, to within 0.01 pt, and did not move it for its height, for Latin marks and Hebrew points alike. Bodoni 72 and Helvetica Neue hold no `GPOS` table, the table in which a font positions glyphs against each other. In them Core Text kept the center of each mark's ink where it is in upright text. To do so it moved the mark's origin along the baseline by 0.25 times the height of that center in the glyph, to the left for a mark above the baseline and to the right for one below it, also with an a of 1.25 or a d of 1.5. A circumflex in Bodoni 72 moved 2.5 pt. Arial Hebrew attaches its points through its `kerx` table, the table of Apple's font format that kerns and attaches glyphs, and Core Text placed them by the same rule as in Times New Roman. It scaled the advance that `palt` took from a punctuation mark in Hiragino Sans by 1.25, as it scales kerning. |
@@ -354,6 +358,43 @@ The documents of these runs were laid out before each run, so no height changed 
 
 No scroll, fling or reversal with strips showed a visible strip without pixels. The streamed reply counted 71 visible strips without pixels, each counted again in each layout pass that found it so. Streaming had that count before this change. On the simulator, the streamed reply counted 110 such strips in each of three runs at 38816e2 and 72 in each of three runs at 419ade4.
 
+## Table columns
+
+These counts chose the rule for the widths of [table columns](TextEngine.md#table-columns). They come from 2,517 different tables in 216,779 replies of the sources below, which the parser of this repository found (2026-12-22). Core Text measured and wrapped the cells on macOS 27.0.1 in the system font, with a semibold header, code at 0.9 times the text size and 12 points of padding on each side of a cell. The computed widths equal those of `rmd_table_column_widths`.
+
+The browser's rule is the automatic table layout of CSS, which gives each column at least the width of its longest word. The fixed rule gives each column the width of its text between 60 and 300 points with padding, whatever the width of the reply. A narrow column here is one that wraps and is narrower than 5 em. The iPad width is 700 points.
+
+| Rule and setting | Lines of all tables | Tables that scroll | Tables with a narrow column | Tables with a word on several lines |
+| --- | --- | --- | --- | --- |
+| Browser, 370 points | 54,637 | 922 | 926 | 0 |
+| Fixed, 370 points | 30,609 | 2,217 | 0 | 53 |
+| Chosen, 370 points | 50,227 | 1,413 | 0 | 292 |
+| Browser, 370 points at the largest text size | 70,601 | 2,389 | 1,622 | 0 |
+| Fixed, 370 points at the largest text size | 77,404 | 2,472 | 0 | 1,667 |
+| Chosen, 370 points at the largest text size | 63,205 | 2,475 | 0 | 911 |
+| Browser, iPad width | 33,232 | 86 | 272 | 0 |
+| Fixed, iPad width | 30,609 | 894 | 0 | 53 |
+| Chosen, iPad width | 33,604 | 202 | 0 | 84 |
+
+Most words on several lines are web addresses, file paths and identifiers, and some are long German, Russian or Swedish words. A least width of 10 em instead of 8 would put fewer words on several lines, but tables with two columns would then scroll on a phone.
+
+The second comparison streamed each table three characters at a time at 370 points. A column moves sideways when a column before it gets wider or narrower.
+
+| When a column gets wider | Steps in which a column moved sideways | Steps in which the table got shorter | Most lines lost in one step |
+| --- | --- | --- | --- |
+| At the end of each cell | 4,794 | 3,350 | 63 |
+| As soon as the arriving text needs it, with every long word | 13,058 | 188 | 46 |
+| As soon as the arriving text needs it, as chosen | 12,458 | 0 | 0 |
+
+Earlier rows wrapped again in 397 of the steps with the chosen rule. At the iPad width, one table got shorter by one line with the chosen rule, because Core Text needs fewer lines for one of its cells in a narrower column.
+
+| Source | Revision | Sample |
+| --- | --- | --- |
+| [WildChat-4.8M](https://huggingface.co/datasets/allenai/WildChat-4.8M) | `c827c6d`, ODC-BY | 500 windows of 100 conversations spread over all 3,199,860 rows and 500 more over the rows from 2,700,000 on, whose models write more tables. Every assistant turn. |
+| [magpie-ultra-v1.0](https://huggingface.co/datasets/argilla/magpie-ultra-v1.0) | `218cd0a`, no license stated | Rows 0 to 24,999, every assistant turn |
+| [s1K-claude-3-7-sonnet](https://huggingface.co/datasets/simplescaling/s1K-claude-3-7-sonnet) | `f56202c`, MIT | All 1,000 rows |
+| [s1K-1.1](https://huggingface.co/datasets/simplescaling/s1K-1.1) | `96c411f`, MIT | All 1,000 rows |
+
 ## Changes shown with their strips
 
 [Frames](TextEngine.md#frames) describes how a view that shows strips shows a change of its reply only together with the strips of the change. The runs below used 10fc999 on the iPhone 17 Pro with iOS 27.0.1 (2026-12-19), against `main` at 5ab4e3a (2026-12-18). Each run lasted 20 seconds. Each scenario ran twice, and `restyle-long` and `stream-long-html` ran three more times, alternating with cb536bb, an earlier revision of this change. In the alternating runs the two revisions measured alike. Rows that name cb536bb come from that revision on the same phone (2026-12-18). The runs of `main` come from that day too. Its three runs of `stream-long-html` alternated with cb536bb.
@@ -520,7 +561,7 @@ After the release, the next draw waits longer for the GPU. On the phone, the fir
 
 The path to the bar is a projection, not a measurement, and it covers step 6, where the bar is judged. Three changes before then move the 61.7 MB gap of the second run.
 
-- Step 4 draws code cards in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own. How a card follows its own sideways scroll stays open until the prototype measures it before that step, by drawing the shared layer again in every frame or through a small Metal layer of its own while it scrolls.
+- Step 4 draws code cards in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own. While a card scrolls sideways, tiles of its visible rows draw it.
 - Step 5 takes TextKit's 29.8 MB of layouts out for every unit that the layer draws, when selection, hit testing and VoiceOver move to the core's geometry. Step 6 deletes the rest with the tiles.
 - The core's layouts take their place. The memory budget caps them at a third of the 29.8 MB, 9.9 MB, and the cap is a limit, not an estimate.
 

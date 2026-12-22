@@ -28,6 +28,19 @@ import UIKit
 /// syntax of CommonMark, such as emphasis, links and code spans. The view does not load images
 /// yet, so an image shows its alternative text.
 ///
+/// While the text is not complete, some marks stay hidden, and the text after them shows in its
+/// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
+/// word, and a single backtick right before the text of a code span. If the paragraph ends without a
+/// closing mark, the opening one shows as text, as it does in the complete text, and the text after
+/// it moves. Inside a style of its own kind, or after a `[` that can still start a link, a `*` or
+/// `~~` shows as text until it closes. So does any other mark, such as `_`. A mark at the very end
+/// of the text stays hidden until the next character arrives, which tells what it does.
+///
+/// Text in brackets waits for the character after them, but for no more than 64 characters. At the
+/// start of a paragraph it can wait longer, because it may define a link. A link then shows its
+/// text while its address arrives, and the address stays hidden. Until the whole address is there,
+/// a tap on the link does nothing and VoiceOver reads it as plain text.
+///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
 /// glyphs of one line never reach into the next.
@@ -82,17 +95,17 @@ public struct Markdown: View {
         MarkdownSurface(content: content)
     }
 
-    /// Whether Markdown views created from now on draw their text with Metal.
+    /// Whether the library's core, instead of TextKit, lays out the text of the Markdown views and
+    /// documents created from now on.
     ///
-    /// With Metal, a view draws its text from a glyph atlas once the shaders compile, a moment
-    /// after the first view needs them. Views that exist keep the renderer they started with. The
-    /// default is `false`.
+    /// The core lays out paragraphs, headings, quotes, list items and thematic breaks. A view's
+    /// lines, selection, links and VoiceOver elements then come from it. Views and documents that
+    /// exist keep the engine they started with, and a view that shows a ``MarkdownDocument`` uses
+    /// the document's. The default is `true`, and with `false` TextKit lays out everything.
     ///
-    /// The switch also lets the core lay out the paragraphs, headings, quotes and list items of
-    /// the replies created from then on, instead of TextKit. TextKit still lays out table rows,
-    /// and each of the others that holds any of the following:
+    /// TextKit still lays out table rows, and each of the others that holds any of the following:
     ///
-    /// - A formula, an image, a code block or HTML.
+    /// - An image, a code block or HTML.
     /// - Text of a script that breaks into words by a dictionary, such as Thai.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
     /// - A change of color, background, strikethrough, underline or link inside a glyph, such as
@@ -103,8 +116,33 @@ public struct Markdown: View {
     /// - A mark that no font holds together with the letter before it, such as U+0332 after the
     ///   Devanagari letter ka, which TextKit draws from a second font.
     ///
-    /// TextKit also lays out a heading with a background, so that its text stays inside the
-    /// background.
+    /// The switch lets you compare the two engines. Set it before you create the first Markdown view
+    /// or document, for example in your app's initializer.
+    @_spi(TextEngine) @MainActor public static var laysOutTextWithCore: Bool {
+        get { ReplyLayout.laysOutTextWithCoreByDefault }
+        set { ReplyLayout.laysOutTextWithCoreByDefault = newValue }
+    }
+
+    /// The TeX delimiters that Markdown views and documents created from now on read as math.
+    ///
+    /// The default is the empty set, which keeps math off, so that a formula reads as ordinary
+    /// Markdown. The core typesets formulas in paragraphs, headings, quotes and list items. A
+    /// formula shows its source in text that TextKit lays out, as ``laysOutTextWithCore``
+    /// describes, and where it starts a list item as a display formula. Math stays off while that
+    /// switch is `false`.
+    ///
+    /// Set it before you create the first Markdown view or document, for example in your app's
+    /// initializer.
+    @_spi(Math) @MainActor public static var mathDelimiters: MarkdownMathDelimiters {
+        get { ReplyDocument.mathDelimitersByDefault }
+        set { ReplyDocument.mathDelimitersByDefault = newValue }
+    }
+
+    /// Whether Markdown views created from now on draw their text with Metal.
+    ///
+    /// With Metal, a view draws its text from a glyph atlas once the shaders compile, a moment
+    /// after the first view needs them. Views that exist keep the renderer they started with. The
+    /// default is `false`.
     ///
     /// The view makes the choice for each paragraph, heading, quote, list item and table row. One
     /// that the core lays out draws in tiles when it draws an outline glyph of an emoji font, such
@@ -122,9 +160,17 @@ public struct Markdown: View {
     /// Either one also draws in tiles when its ink reaches more than 64 points past a side of the
     /// view, as the swash of a script font can.
     ///
-    /// The built-in cards of code blocks at the top level of the reply always draw their text in
-    /// tiles. A whole view keeps its tiles at a display scale that is not a whole number, and when
-    /// its width with 64 points on each side is more than 8,192 pixels.
+    /// The built-in card of a code block at the top level of the reply draws with Metal, with its
+    /// code, and draws in tiles while the reader scrolls its code sideways. A card always draws in
+    /// tiles if any of the following is true:
+    ///
+    /// - A part of its code near the screen draws in tiles by the list above.
+    /// - Its code is wider than the card, and the card's background is not opaque.
+    /// - Its corners need an image of more than 262,144 pixels, as a tall card with a corner
+    ///   radius of 60 points at 3x does.
+    ///
+    /// A whole view keeps its tiles at a display scale that is not a whole number, and when its
+    /// width with 64 points on each side is more than 8,192 pixels.
     ///
     /// The switch lets you compare the two renderers. Set it before the first Markdown view
     /// appears, for example in your app's initializer.

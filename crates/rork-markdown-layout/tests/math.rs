@@ -92,6 +92,10 @@ const ARRAY_RULE: f64 = 0.04;
 /// of STIX Two Math, which WebKit build 2405 rounded past that sign on 2026-12-17.
 const SIGN_BOUNDARY: &str = r"$$\sqrt{(\gamma)}$$";
 
+/// A label that makes its arrow longer than one equals sign by a whole number of the longest steps
+/// between two of them, which rounding at some point size could count as one step more.
+const EQUALS_BOUNDARY: &str = r"$\scriptscriptstyle\xlongequal{\kern5em}$";
+
 /// How far in ems a measurement may stray from WebKit's, or from a known difference.
 const TOLERANCE: f64 = 0.002;
 
@@ -1050,7 +1054,10 @@ fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String>
         let layout = fonts
             .lay_out(&formula, POINT_SIZE)
             .map_err(|error| error.to_string())?;
-        let tag = layout.tag.clone().ok_or(format!("{tex} has no tag"))?;
+        let [row] = layout.rows.as_slice() else {
+            return Err(format!("{tex} has {} rows", layout.rows.len()));
+        };
+        let tag = row.tag.clone().ok_or(format!("{tex} has no tag"))?;
         let set = &layout.glyphs[tag.glyphs.clone()];
         let regular = set
             .iter()
@@ -1067,10 +1074,161 @@ fn a_tag_sets_in_the_regular_text_font_after_the_formula() -> Result<(), String>
             || follows != Some(tag.glyphs.start)
             || (tag.separation - 500.0).abs() > 0.01
             || (tag.shifted_baseline - shifted).abs() > 0.01
+            || (row.left, row.right, row.baseline, row.centers) != (0.0, layout.width, 0.0, true)
+            || (row.glyphs.clone(), tag.shift) != (0..tag.glyphs.start, 0.0)
         {
             return Err(format!("{tex} gives {layout:?}"));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_whole_alignment_of_lines_gives_each_row_with_its_tag() -> Result<(), String> {
+    let fonts = fonts()?;
+    let lay_out = |tex: &str| {
+        let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
+        fonts
+            .lay_out(&formula, POINT_SIZE)
+            .map_err(|error| error.to_string())
+    };
+    let close = |ours: f32, theirs: f32| (ours - theirs).abs() < 0.5;
+    let cases = [
+        (
+            "\\begin{align} a &= b \\tag{1} \\\\ cc &= dd \\\\ ee &= f \\tag*{2} \\end{align}",
+            false,
+        ),
+        (
+            "\\begin{gather} a = b \\tag{1} \\\\ cc = dd \\\\ ee = f \\tag*{2} \\end{gather}",
+            true,
+        ),
+        ("a = b \\tag{1} \\\\ cc = dd \\\\ ee = f \\tag*{2}", true),
+    ];
+    for (tex, centers) in cases {
+        let tagged = lay_out(tex)?;
+        let plain = lay_out(&tex.replace("\\tag{1}", "").replace("\\tag*{2}", ""))?;
+        let [first, second, third] = tagged.rows.as_slice() else {
+            return Err(format!("{tex} has {} rows", tagged.rows.len()));
+        };
+        assert_eq!(plain.rows, []);
+        assert_eq!(tagged.pieces[0].glyphs, 0..plain.glyphs.len());
+        assert_eq!(
+            (tagged.width, tagged.height, tagged.depth),
+            (plain.width, plain.height, plain.depth)
+        );
+        assert_eq!(
+            (first.glyphs.start, first.glyphs.end),
+            (0, second.glyphs.start)
+        );
+        assert_eq!(
+            (second.glyphs.end, third.glyphs.end),
+            (third.glyphs.start, plain.glyphs.len())
+        );
+        assert!(tagged.rows.iter().all(|row| row.centers == centers));
+        assert!(close(second.baseline - first.baseline, 1500.0));
+        assert!(close(third.baseline - second.baseline, 1500.0));
+        assert_eq!(first.left > 0.0, centers);
+        assert!(first.right < second.right && close(second.right, tagged.width));
+        let (Some(one), None, Some(two)) = (&first.tag, &second.tag, &third.tag) else {
+            return Err(format!("{tex} gives {tagged:?}"));
+        };
+        assert_eq!((one.glyphs.len(), two.glyphs.len()), (3, 1));
+        assert_eq!(
+            (one.glyphs.end, two.glyphs.end),
+            (two.glyphs.start, tagged.glyphs.len())
+        );
+        assert!(close(one.shifted_baseline, 1200.0) && close(two.shifted_baseline, 1200.0));
+        assert!(close(one.shift, 1560.0 + 400.0 - 660.0) && two.shift == 0.0);
+    }
+    let backward = lay_out("\\begin{align} \\hspace{-9em} & a \\tag{1} \\end{align}")?;
+    assert_eq!((backward.rows[0].left, backward.rows[0].right), (0.0, 0.0));
+    Ok(())
+}
+
+#[test]
+fn a_tag_on_a_row_that_amsmath_gives_none_is_unsupported() -> Result<(), String> {
+    let fonts = fonts()?;
+    for tex in [
+        "x + \\begin{aligned} a \\tag{1} \\end{aligned}",
+        "\\begin{aligned} a \\tag{1} \\end{aligned}^2",
+        "\\begin{matrix} a \\tag{1} \\end{matrix}",
+        "\\begin{array}{c} a \\tag{1} \\end{array}",
+        "\\begin{align} a \\tag{1} \\\\ \\hline b \\end{align}",
+        "\\begin{align} a \\tag{1} \\end{align} \\tag{2}",
+    ] {
+        let formula = Formula::parse(tex, Mode::Display).map_err(|error| error.to_string())?;
+        let tag = "\\tag{1}";
+        let start = tex.find(tag).ok_or("The formula has no tag.")?;
+        let expected = Err(Error::Unsupported(start..start + tag.len()));
+        assert_eq!(fonts.lay_out(&formula, 16.0), expected, "{tex}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_arrow_that_the_font_cannot_grow_is_built_from_parts() -> Result<(), String> {
+    let fonts = fonts()?;
+    let lay_out = |tex: &str| {
+        let formula = Formula::parse(tex, Mode::Inline).map_err(|error| error.to_string())?;
+        fonts
+            .lay_out(&formula, POINT_SIZE)
+            .map_err(|error| error.to_string())
+    };
+    let split = |layout: &FormulaLayout| {
+        let glyphs = layout.glyphs.iter().cloned();
+        glyphs.partition::<Vec<_>, _>(|glyph| glyph.point_size == POINT_SIZE)
+    };
+    let close = |ours: f32, theirs: f32| (ours - theirs).abs() < 0.5;
+    let script = 0.7 * POINT_SIZE;
+    let label = lay_out("\\scriptstyle abcdef")?.width;
+    let mu = POINT_SIZE / 18.0;
+
+    let long = lay_out("\\xlongequal{abcdef}")?;
+    let equals = lay_out("=")?;
+    let (row, above) = split(&long);
+    assert!(close(long.width, label + script));
+    assert!(close(above[0].x, script / 2.0));
+    assert!(
+        row.iter()
+            .all(|glyph| glyph.id == equals.glyphs[0].id && glyph.y == 0.0)
+    );
+    let longest_step = equals.width - 4.0 * mu;
+    assert!(row[0].x == 0.0 && close(row[row.len() - 1].x + equals.width, long.width));
+    assert!(
+        row.windows(2)
+            .all(|pair| pair[1].x - pair[0].x <= longest_step + 0.5)
+    );
+    assert_eq!(lay_out("\\xlongequal{}")?.width, equals.width);
+
+    for (pair, upper, lower) in [
+        ("xrightleftharpoons", "xrightharpoonup", "xleftharpoondown"),
+        ("xleftrightharpoons", "xleftharpoonup", "xrightharpoondown"),
+    ] {
+        let pair = lay_out(&format!("\\{pair}[b]{{abcdef}}"))?;
+        let upper = lay_out(&format!("\\{upper}[b]{{abcdef}}"))?;
+        let lower = lay_out(&format!("\\{lower}[b]{{abcdef}}"))?;
+        assert!(close(pair.width, label + 14.0 / 18.0 * script));
+        let (arrows, labels) = split(&pair);
+        let ((up, up_labels), (down, down_labels)) = (split(&upper), split(&lower));
+        let shift = 0.22 * 0.473 * POINT_SIZE;
+        let moved = up
+            .iter()
+            .map(|glyph| (glyph, -shift))
+            .chain(down.iter().map(|glyph| (glyph, shift)));
+        assert_eq!(arrows.len(), up.len() + down.len());
+        for (glyph, (single, shift)) in arrows.iter().zip(moved) {
+            assert_eq!((glyph.id, glyph.x), (single.id, single.x));
+            assert!(close(glyph.y, single.y + shift));
+        }
+        assert_eq!(labels[0].x, down_labels[0].x);
+        assert_eq!(labels[1].x, up_labels[1].x);
+    }
+    let formula = Formula::parse("\\xtwoheadrightarrow{abcdef}", Mode::Inline);
+    let formula = formula.map_err(|error| error.to_string())?;
+    assert_eq!(
+        fonts.lay_out(&formula, 16.0),
+        Err(Error::Unsupported(0..27))
+    );
     Ok(())
 }
 
@@ -1137,7 +1295,7 @@ fn glyphs_do_not_depend_on_the_point_size() -> Result<(), String> {
     let lines = list
         .lines()
         .filter(|line| !line.is_empty())
-        .chain([SIGN_BOUNDARY]);
+        .chain([SIGN_BOUNDARY, EQUALS_BOUNDARY]);
     for line in lines {
         let (mode, tex) = split(line)?;
         let formula = Formula::parse(tex, mode).map_err(|error| format!("{line}: {error}"))?;

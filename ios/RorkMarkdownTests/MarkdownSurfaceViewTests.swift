@@ -174,6 +174,39 @@ func viewLoadsCopySymbolsWithItsReply() {
 }
 
 @MainActor
+@Test(
+    "A link whose address still arrives looks like a link but opens nothing and reads as text",
+    arguments: [false, true]
+)
+func linkWithoutAddress(laysOutTextWithCore: Bool) async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: laysOutTextWithCore
+    )
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 200)
+    )
+    func labels(with trait: UIAccessibilityTraits) -> [String] {
+        (surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+            .filter { $0.accessibilityTraits.contains(trait) }.compactMap(\.accessibilityLabel)
+    }
+
+    document.update(text: "[Docs](https://exam", isComplete: false)
+    await document.layout.laidOut()
+    surface.reply = document.layout
+    #expect(labels(with: .staticText) == ["Docs"])
+    #expect(labels(with: .link).isEmpty)
+    #expect(document.layout.link(at: CGPoint(x: 5, y: 10)) == nil)
+
+    document.update(text: "[Docs](https://example.com) now", isComplete: false)
+    await document.layout.laidOut()
+    surface.accessibilityElements = nil
+    #expect(labels(with: .link) == ["Docs"])
+    #expect(document.layout.link(at: CGPoint(x: 5, y: 10))?.destination == "https://example.com")
+}
+
+@MainActor
 private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceView {
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
@@ -192,9 +225,15 @@ private func codeCards(in surface: MarkdownSurfaceView) -> [CodeBlockView] {
 }
 
 @MainActor
-@Test("Tiles start and end on device pixels when a right-to-left block ends between them")
+@Test(
+    "Tiles start and end on device pixels when a right-to-left block of TextKit 2 ends between them"
+)
 func tilesOfRightToLeftTextEndOnPixels() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: false
+    )
     document.update(
         text: """
             ## قائمة النزهة

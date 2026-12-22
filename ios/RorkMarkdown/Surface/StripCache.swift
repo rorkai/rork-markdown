@@ -95,14 +95,98 @@ package struct StripSignature: Hashable, Sendable {
     /// The strip's height in points.
     package var height: CGFloat
 
+    /// Each card of a code block that the strip draws over its units, from the top.
+    package var cards: [StripCard]
+
     /// Describes what a strip draws.
     ///
     /// - Parameters:
     ///   - units: Each unit that the strip draws, from the top.
     ///   - height: The strip's height in points.
-    package init(units: [StripUnit], height: CGFloat) {
+    ///   - cards: Each card of a code block that the strip draws over its units, from the top.
+    package init(units: [StripUnit], height: CGFloat, cards: [StripCard] = []) {
         self.units = units
         self.height = height
+        self.cards = cards
+    }
+
+    /// Returns whether the signature draws what another one draws, apart from the offsets at
+    /// which some cards draw their code.
+    ///
+    /// - Parameters:
+    ///   - other: The other signature.
+    ///   - ids: The ids of the cards whose offsets may differ.
+    /// - Returns: `true` if the two signatures draw the same apart from those offsets.
+    package func matches(
+        _ other: StripSignature,
+        apartFromCodeOffsetsOf ids: Set<UInt64>
+    ) -> Bool {
+        guard cards.count == other.cards.count else {
+            return false
+        }
+        var moved = other
+        for index in cards.indices where ids.contains(cards[index].id) {
+            moved.cards[index].codeOffset = cards[index].codeOffset
+        }
+        return self == moved
+    }
+}
+
+/// A card of a code block that a strip draws, as of one of its layouts and one offset of its code.
+package struct StripCard: Hashable, Sendable {
+    /// The id of the block.
+    package var id: UInt64
+
+    /// The card's frame in points from the view's left edge and the strip's top, on whole pixels.
+    package var frame: CGRect
+
+    /// The card's corner radius in points.
+    package var cornerRadius: CGFloat
+
+    /// The width of the card's border in points.
+    package var borderWidth: CGFloat
+
+    /// The color of the card's background, which may be dynamic.
+    package var background: UIColor
+
+    /// The color of the card's border, which may be dynamic.
+    package var border: UIColor
+
+    /// The horizontal offset in points at which the strip draws the card's code.
+    package var codeOffset: CGFloat
+
+    /// Each unit of the card's code that the strip draws, from the top.
+    package var units: [StripUnit]
+
+    /// Describes a card that a strip draws.
+    ///
+    /// - Parameters:
+    ///   - id: The id of the block.
+    ///   - frame: The card's frame in points from the view's left edge and the strip's top.
+    ///   - cornerRadius: The card's corner radius in points.
+    ///   - borderWidth: The width of the card's border in points.
+    ///   - background: The color of the card's background.
+    ///   - border: The color of the card's border.
+    ///   - codeOffset: The horizontal offset in points at which the strip draws the card's code.
+    ///   - units: Each unit of the card's code that the strip draws, from the top.
+    package init(
+        id: UInt64,
+        frame: CGRect,
+        cornerRadius: CGFloat,
+        borderWidth: CGFloat,
+        background: UIColor,
+        border: UIColor,
+        codeOffset: CGFloat,
+        units: [StripUnit]
+    ) {
+        self.id = id
+        self.frame = frame
+        self.cornerRadius = cornerRadius
+        self.borderWidth = borderWidth
+        self.background = background
+        self.border = border
+        self.codeOffset = codeOffset
+        self.units = units
     }
 }
 

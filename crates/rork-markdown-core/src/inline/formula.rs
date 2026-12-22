@@ -48,8 +48,8 @@ pub(super) enum Shown {
     Waiting { record: usize, run: Run },
     /// The record of a formula whose closing `$` at this offset waits for the bytes after it.
     Closed(usize),
-    /// The record of an open formula, at this index, with the run of its content and the
-    /// position up to which the content shows.
+    /// The record of an open formula or code span, at this index, with the run of its content
+    /// and the position up to which the content shows.
     Open { record: usize, run: Run, end: At },
 }
 

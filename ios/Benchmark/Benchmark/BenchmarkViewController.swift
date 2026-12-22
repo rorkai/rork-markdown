@@ -26,6 +26,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// offset it started from, or `nil` before the next fling starts.
     private var fling: (start: CFTimeInterval, offset: CGFloat)?
 
+    /// The drags of `card-sideways`, or `nil` before the run finds its card.
+    private var sideways: Sideways?
+
     /// The direction of the end that `fling-reversal` works toward, 1 for the bottom.
     private var reversalGoal: CGFloat = 1
 
@@ -416,6 +419,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if scenario.kind == .resizeLong {
             readingPlace = placeAtScreenTop()
         }
+        sideways = nil
+        if scenario.kind == .cardSideways {
+            scrollDirection = 0
+        }
         if scenario.kind == .scrollUpTranscript {
             scrollDirection = -1
             collectionView.contentOffset.y = max(
@@ -576,6 +583,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return [Message(BenchmarkDocuments.longParagraph())]
         case .relayoutMarkers:
             return [Message(BenchmarkDocuments.markers())]
+        case .cardSideways, .scrollCards:
+            return BenchmarkDocuments.cardTranscript(lines: scenario.cardLines).map(Message.init)
         }
     }
 
@@ -630,6 +639,18 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
         }
         if scenario.kind == .darkModeTranscript || scenario.kind == .resizeLong {
+            if elapsed > scenario.seconds + 1 {
+                finish()
+            }
+            return
+        }
+        if scenario.kind == .cardSideways {
+            if elapsed >= Self.warmUp {
+                if sideways == nil {
+                    sideways = findCard().map { Sideways(surface: $0.surface, card: $0.card) }
+                }
+                sideways?.step(at: link.targetTimestamp)
+            }
             if elapsed > scenario.seconds + 1 {
                 finish()
             }
@@ -1075,6 +1096,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 compareReadingPlace()
             }
             recordShownRelayout()
+            sideways?.countCommit()
             let start = CACurrentMediaTime()
             let stale = visibleSurfaces().reduce(0) { $0 + $1.countStaleVisibleStrips() }
             staleStrips.countFrame(
@@ -1272,6 +1294,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     }
 
     private func finish() {
+        let cards = sideways?.finish()
+        sideways = nil
         memoryWarningTime = nil
         updateTimer?.invalidate()
         updateTimer = nil
@@ -1332,10 +1356,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 device: Self.deviceName,
                 system: UIDevice.current.systemVersion,
                 codeLines: scenario.kind == .streamCode ? scenario.codeLines : nil,
+                cardLines: scenario.kind == .cardSideways || scenario.kind == .scrollCards
+                    ? scenario.cardLines : nil,
                 renderer: scenario.renderer?.rawValue,
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
+                cards: cards,
                 strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
                 footprint: footprint,
                 conditions: conditions,
@@ -1368,6 +1395,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// scenario.
         var codeLines: Int?
 
+        /// The number of lines in each code card of `card-sideways` and `scroll-cards`, or `nil`
+        /// for another scenario.
+        var cardLines: Int?
+
         /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
         var renderer: String?
 
@@ -1382,6 +1413,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         var layoutMilliseconds: Double?
 
         var result: FrameMeter.Result
+
+        /// What the drags of `card-sideways` showed, or `nil` for another scenario.
+        var cards: CardDrags?
 
         /// The strips that the run rendered and showed, or `nil` when the run draws text in
         /// tiles.
@@ -1700,6 +1734,195 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let startSeconds = Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
             let wallTime = Date().timeIntervalSince1970 - (CACurrentMediaTime() - time)
             return wallTime - startSeconds
+        }
+    }
+
+    /// Returns the card of `card-sideways` with the most of it on screen, and the view that shows
+    /// it, or `nil` while no card with code wider than itself is on screen.
+    private func findCard() -> (surface: MarkdownSurfaceView, card: CodeBlockView)? {
+        var best: (surface: MarkdownSurfaceView, card: CodeBlockView, height: CGFloat)?
+        for surface in visibleSurfaces() {
+            for card in surface.codeCards where !card.isHidden {
+                let scroll = card.scrollView
+                guard scroll.contentSize.width > scroll.bounds.width else {
+                    continue
+                }
+                let height = card.convert(card.bounds, to: view).intersection(view.bounds).height
+                if height > best?.height ?? 0 {
+                    best = (surface, card, height)
+                }
+            }
+        }
+        return best.map { ($0.surface, $0.card) }
+    }
+
+    /// What the drags of `card-sideways` showed.
+    ///
+    /// The counts cover the commits of Core Animation from the first drag on, each read from the
+    /// layers' state right after the commit.
+    private struct CardDrags: Encodable {
+        /// The drags.
+        var drags = 0
+
+        /// The commits counted.
+        var frames = 0
+
+        /// The frames that showed the card's code at another offset than its scroll view's.
+        var behindFrames = 0
+
+        /// The frames that showed nothing in some of the card's code that the screen shows.
+        var uncoveredFrames = 0
+
+        /// The frames that showed some of the card's code twice, at two offsets.
+        var doubledFrames = 0
+
+        /// The frames in which tiles drew the card's code rather than strips.
+        var framesDrawnByTiles = 0
+
+        /// The process's footprint when the first drag started, in megabytes.
+        var footprintAtStartMegabytes = 0.0
+
+        /// The largest footprint of a counted frame, in megabytes.
+        var peakFootprintMegabytes = 0.0
+    }
+
+    /// The drags of `card-sideways`, one after another in alternating directions.
+    ///
+    /// The update link that counts the frames reads how the view shows the card's code after each
+    /// commit of Core Animation.
+    @MainActor
+    private final class Sideways {
+        private enum Phase {
+            case resting(since: CFTimeInterval?)
+            case touched(at: CFTimeInterval, pulls: Bool)
+            case dragging(since: CFTimeInterval)
+            case decelerating(speed: CGFloat)
+            case pulling(since: CFTimeInterval, distance: CGFloat)
+            case bouncing(since: CFTimeInterval, from: CGFloat)
+        }
+
+        private let surface: MarkdownSurfaceView
+        private let card: CodeBlockView
+        private var drags = CardDrags()
+        private var phase = Phase.resting(since: nil)
+        private var direction: CGFloat = 1
+        private var hasPulled = false
+        private var lastTime: CFTimeInterval?
+        private var isCounting = false
+
+        init(surface: MarkdownSurfaceView, card: CodeBlockView) {
+            self.surface = surface
+            self.card = card
+        }
+
+        /// Moves the drag to the time of the next frame.
+        func step(at time: CFTimeInterval) {
+            let elapsed = lastTime.map { time - $0 } ?? 0
+            lastTime = time
+            let scroll = card.scrollView
+            let largest = max(0, scroll.contentSize.width - scroll.bounds.width)
+            switch phase {
+            case .resting(let since):
+                guard let since else {
+                    phase = .resting(since: time)
+                    return
+                }
+                guard time - since >= Scenario.cardRestTime else {
+                    return
+                }
+                let pulls = scroll.contentOffset.x <= 1 && !hasPulled
+                hasPulled = pulls
+                if direction > 0, scroll.contentOffset.x >= largest - 1 {
+                    direction = -1
+                } else if direction < 0, scroll.contentOffset.x <= 1 {
+                    direction = 1
+                }
+                card.touchDown()
+                phase = .touched(at: time, pulls: pulls)
+            case .touched(let at, let pulls):
+                guard time - at >= Scenario.cardTouchLead else {
+                    return
+                }
+                if !isCounting {
+                    isCounting = true
+                    drags.footprintAtStartMegabytes = Footprint()?.megabytes ?? 0
+                }
+                drags.drags += 1
+                phase = pulls ? .pulling(since: time, distance: 0) : .dragging(since: time)
+            case .pulling(let since, let distance):
+                let distance = distance + Scenario.cardDragSpeed * CGFloat(elapsed)
+                let width = scroll.bounds.width
+                let pulled = (1 - 1 / (distance * 0.55 / width + 1)) * width
+                place(at: -pulled)
+                phase =
+                    time - since >= Scenario.cardDragTime
+                    ? .bouncing(since: time, from: -pulled)
+                    : .pulling(since: since, distance: distance)
+            case .bouncing(let since, let from):
+                let progress = CGFloat((time - since) / Scenario.cardBounceTime)
+                let offset = from * (1 + progress) * exp(-progress)
+                guard abs(offset) < 0.5 else {
+                    place(at: offset)
+                    return
+                }
+                place(at: 0)
+                lift(at: time)
+            case .dragging(let since):
+                move(by: direction * Scenario.cardDragSpeed * CGFloat(elapsed), largest: largest)
+                if time - since >= Scenario.cardDragTime {
+                    phase = .decelerating(speed: Scenario.cardDragSpeed)
+                }
+            case .decelerating(let speed):
+                let next = speed * CGFloat(pow(0.998, elapsed * 1_000))
+                move(by: direction * (speed + next) / 2 * CGFloat(elapsed), largest: largest)
+                let isAtEnd =
+                    (direction > 0 && scroll.contentOffset.x >= largest)
+                    || (direction < 0 && scroll.contentOffset.x <= 0)
+                guard next < 20 || isAtEnd else {
+                    phase = .decelerating(speed: next)
+                    return
+                }
+                lift(at: time)
+                direction = -direction
+            }
+        }
+
+        private func lift(at time: CFTimeInterval) {
+            card.touchUp()
+            phase = .resting(since: time)
+        }
+
+        /// Stops counting and returns what the drags showed.
+        func finish() -> CardDrags {
+            isCounting = false
+            card.touchUp()
+            return drags
+        }
+
+        private func move(by distance: CGFloat, largest: CGFloat) {
+            place(at: min(max(0, card.scrollView.contentOffset.x + distance), largest))
+        }
+
+        private func place(at offset: CGFloat) {
+            let scale = max(1, card.traitCollection.displayScale)
+            card.scrollView.contentOffset.x = (offset * scale).rounded() / scale
+        }
+
+        /// Counts how the view shows the card's code in the commit that just ended, once the first
+        /// drag started.
+        func countCommit() {
+            guard isCounting, let state = surface.codeCardState(of: card) else {
+                return
+            }
+            drags.frames += 1
+            drags.behindFrames += state.isBehind ? 1 : 0
+            drags.uncoveredFrames += state.isUncovered ? 1 : 0
+            drags.doubledFrames += state.isDoubled ? 1 : 0
+            drags.framesDrawnByTiles += state.isDrawnByTiles ? 1 : 0
+            drags.peakFootprintMegabytes = max(
+                drags.peakFootprintMegabytes,
+                Footprint()?.megabytes ?? 0
+            )
         }
     }
 

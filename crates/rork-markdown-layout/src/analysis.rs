@@ -18,13 +18,14 @@
 //! with the mark on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-18), so the
 //! analysis keeps it.
 //!
-//! At quotation marks of the class QU, such as `“`, `’` and `«`, the opportunities follow Unicode
-//! 18, and elsewhere the rules of Unicode 15.1, the only ones that `parley_engine` offers. By those
-//! a line breaks at such a mark only beside a space. Since Unicode 16, UAX #14 also lets a line
-//! break before an opening mark and after a closing one when the characters on both sides of the
-//! mark are East Asian, as around the quoted word in `标记“引号”和`. The rules of Unicode 18 stay at
-//! quotation marks because they let no line break before the U+00B7 in a name such as `多·达`, where
-//! TextKit 2 breaks on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-21).
+//! `parley_engine` offers only the rules of Unicode 15.1, so the analysis takes the opportunities
+//! from ICU4X's segmenter for Unicode 18 instead. Those let a line end after the slash in `km/24h`,
+//! before the number in `costs .50` and between East Asian text and a quotation mark, and they keep
+//! the hyphen of a flag such as `-v` with its letter. Beside the U+00B7 in a name such as `多·达`,
+//! the opportunities stay those of Unicode 15.1, because the later rules let no line break before
+//! it, where TextKit 2 breaks on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-21).
+//! So do those beside U+0387, the Greek character that is equivalent to it. After a soft hyphen, a
+//! line can start where either set of rules lets it.
 //!
 //! TextKit 2 also breaks at some quotation marks beside other characters, such as before the
 //! opening one in `里“word”中`. It picks those marks by the reader's preferred languages, which
@@ -156,6 +157,31 @@ impl Analysis {
         Self::default()
     }
 
+    /// Gives back the room that the lists of the analysis have past their lengths, as
+    /// [`shrink_to_length`](crate::shrink_to_length) does, so that an analysis that a layout keeps
+    /// for a paragraph that grew shorter holds no more than its text needs.
+    pub(crate) fn shrink_to_length(&mut self) {
+        crate::shrink_to_length(&mut self.paragraph_directions);
+        crate::shrink_to_length(&mut self.break_opportunities);
+        crate::shrink_to_length(&mut self.level_runs);
+        crate::shrink_to_length(&mut self.script_runs);
+        crate::shrink_to_length(&mut self.grapheme_boundaries);
+        crate::shrink_to_length(&mut self.tab_marks);
+        crate::shrink_to_length(&mut self.word_boundaries);
+    }
+
+    /// Returns the bytes that the lists of the analysis take, room past their lengths included.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        crate::held(&self.paragraph_directions)
+            + crate::held(&self.break_opportunities)
+            + crate::held(&self.level_runs)
+            + crate::held(&self.script_runs)
+            + crate::held(&self.grapheme_boundaries)
+            + crate::held(&self.tab_marks)
+            + crate::held(&self.word_boundaries)
+    }
+
     /// The paragraphs of the text in order, each with its direction, which together cover all of
     /// it. Empty text has none.
     ///
@@ -282,6 +308,53 @@ impl Analysis {
         }
     }
 
+    /// Returns the first offset where this analysis and `other`, the analysis of another text,
+    /// differ in anything that line layout reads, or `None` when they are the same. Two runs or
+    /// paragraphs that differ only in where they end differ from the earlier of their ends.
+    pub(crate) fn first_difference(&self, other: &Self) -> Option<u32> {
+        let Self {
+            paragraph_directions,
+            break_opportunities,
+            level_runs,
+            script_runs,
+            grapheme_boundaries,
+            tab_marks,
+            word_boundaries,
+        } = self;
+        let opportunity = break_opportunities
+            .iter()
+            .zip(&other.break_opportunities)
+            .find(|(old, new)| old != new)
+            .map(|(old, new)| old.offset.min(new.offset))
+            .or_else(|| {
+                let shorter = break_opportunities
+                    .len()
+                    .min(other.break_opportunities.len());
+                [break_opportunities, &other.break_opportunities]
+                    .iter()
+                    .find_map(|opportunities| opportunities.get(shorter))
+                    .map(|opportunity| opportunity.offset)
+            });
+        [
+            first_run_difference(paragraph_directions, &other.paragraph_directions, |run| {
+                (run.range.clone(), run.direction)
+            }),
+            opportunity,
+            first_run_difference(level_runs, &other.level_runs, |run| {
+                (run.range.clone(), run.level)
+            }),
+            first_run_difference(script_runs, &other.script_runs, |run| {
+                (run.range.clone(), run.script)
+            }),
+            first_bit_difference(grapheme_boundaries, &other.grapheme_boundaries),
+            first_bit_difference(tab_marks, &other.tab_marks),
+            first_bit_difference(word_boundaries, &other.word_boundaries),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
     fn mark_grapheme_boundary(&mut self, offset: u32) {
         set_bit(&mut self.grapheme_boundaries, offset);
     }
@@ -371,8 +444,8 @@ pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
     GraphemeClusterSegmenter::new().segment_str(text).skip(1)
 }
 
-/// ICU4X's line segmenter for the rules of Unicode 18, which the analysis uses at quotation marks.
-const QUOTATION_SEGMENTER: LineSegmenterBorrowed<'static> =
+/// ICU4X's line segmenter for the rules of Unicode 18.
+const LINE_SEGMENTER: LineSegmenterBorrowed<'static> =
     LineSegmenter::new_neo_for_non_complex_scripts(LineBreakOptions::default());
 
 /// The length of U+2066 in UTF-8, which starts every inline formula.
@@ -383,6 +456,43 @@ fn has_bit(bits: &[u64], offset: u32) -> bool {
     let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
     bits.get(word)
         .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
+}
+
+/// Returns the first offset where the runs `old` and `new` differ, given each run's range and
+/// value, or `None` when they are the same. A run that only ends at another offset differs from
+/// the earlier of the two ends, and a run that only one of them holds differs from its start.
+fn first_run_difference<T, V: PartialEq>(
+    old: &[T],
+    new: &[T],
+    parts: impl Fn(&T) -> (Range<u32>, V),
+) -> Option<u32> {
+    for (old, new) in old.iter().zip(new) {
+        let ((old_range, old_value), (new_range, new_value)) = (parts(old), parts(new));
+        if old_range.start != new_range.start || old_value != new_value {
+            return Some(old_range.start.min(new_range.start));
+        }
+        if old_range.end != new_range.end {
+            return Some(old_range.end.min(new_range.end));
+        }
+    }
+    let shorter = old.len().min(new.len());
+    [old, new]
+        .iter()
+        .find_map(|runs| runs.get(shorter))
+        .map(|run| parts(run).0.start)
+}
+
+/// Returns the first offset whose bit differs between `old` and `new`, two sets with a bit for
+/// each byte offset of a text, or `None` when they hold the same bits.
+fn first_bit_difference(old: &[u64], new: &[u64]) -> Option<u32> {
+    (0..old.len().max(new.len())).find_map(|word| {
+        let differ = old.get(word).copied().unwrap_or(0) ^ new.get(word).copied().unwrap_or(0);
+        (differ != 0).then(|| {
+            u32::try_from(word * 64)
+                .unwrap_or(u32::MAX)
+                .saturating_add(differ.trailing_zeros())
+        })
+    })
 }
 
 /// Sets the bit of `offset` in `bits`, a bit for each byte offset of the text.
@@ -526,7 +636,7 @@ impl Analyzer {
         let mut after_tab = AfterTab::Other;
         let mut after_space = false;
         let mut characters = paragraph.char_indices().peekable();
-        let mut quotation_breaks = QuotationBreaks::new(QUOTATION_SEGMENTER.segment_str(paragraph));
+        let mut line_starts = LineStarts::new(LINE_SEGMENTER.segment_str(paragraph));
         let mut cluster_start = 0;
         let mut tab_cluster = None;
         let mut cluster_has_script = false;
@@ -540,9 +650,9 @@ impl Analyzer {
             let class = line_breaks.get(character);
             let complex_context = class == LineBreak::ComplexContext;
             let resolved = resolved_class(character, class);
-            let can_start_line = quotation_breaks
-                .can_start_line(start, resolved)
-                .unwrap_or_else(|| info.is_some_and(|info| info.is_soft_wrap_opportunity()));
+            let wraps_in_15_1 = info.is_some_and(|info| info.is_soft_wrap_opportunity());
+            let can_start_line =
+                line_starts.can_start_line(start, (character, resolved), wraps_in_15_1);
             let with_tab = after_tab != AfterTab::Other && resolved == LineBreak::CombiningMark;
             let joins_tab = with_tab || after_tab != AfterTab::Other && resolved == LineBreak::ZWJ;
             let leaves_space =
@@ -891,36 +1001,44 @@ fn resolved_class(character: char, class: LineBreak) -> LineBreak {
     }
 }
 
-/// Where lines can start at the quotation marks of one paragraph, by the rules of Unicode 18.
-struct QuotationBreaks<I: Iterator<Item = usize>> {
-    /// The byte offsets where a line of the paragraph can start, without those already passed.
-    line_starts: Peekable<I>,
-    /// Whether a quotation mark comes before the next character, with only combining marks and
-    /// joiners between them.
-    after_mark: bool,
+/// Where the lines of one paragraph can start.
+struct LineStarts<I: Iterator<Item = usize>> {
+    /// The byte offsets where a line can start by the rules of Unicode 18, without those already
+    /// passed.
+    offsets: Peekable<I>,
+    /// The last character before the next one that is neither a combining mark nor a joiner.
+    before: Option<char>,
 }
 
-impl<I: Iterator<Item = usize>> QuotationBreaks<I> {
-    fn new(line_starts: I) -> Self {
+impl<I: Iterator<Item = usize>> LineStarts<I> {
+    fn new(offsets: I) -> Self {
         Self {
-            line_starts: line_starts.peekable(),
-            after_mark: false,
+            offsets: offsets.peekable(),
+            before: None,
         }
     }
 
-    /// Returns whether a line can start at byte `offset`, before a character that UAX #14 resolves
-    /// to `class`, or `None` when no quotation mark is there to decide it.
+    /// Returns whether a line can start at byte `offset`, before `character`, which UAX #14
+    /// resolves to `class`. `wraps_in_15_1` says whether the rules of Unicode 15.1 let it.
     ///
     /// The calls go through every character of the paragraph in order.
-    fn can_start_line(&mut self, offset: usize, class: LineBreak) -> Option<bool> {
-        let quotation = class == LineBreak::Quotation;
-        let decides = quotation || self.after_mark;
-        let extends = matches!(class, LineBreak::CombiningMark | LineBreak::ZWJ);
-        self.after_mark = quotation || self.after_mark && extends;
-        decides.then(|| {
-            while self.line_starts.next_if(|&start| start < offset).is_some() {}
-            self.line_starts.peek() == Some(&offset)
-        })
+    fn can_start_line(
+        &mut self,
+        offset: usize,
+        (character, class): (char, LineBreak),
+        wraps_in_15_1: bool,
+    ) -> bool {
+        while self.offsets.next_if(|&start| start < offset).is_some() {}
+        let wraps = self.offsets.peek() == Some(&offset);
+        let before = self.before;
+        if !matches!(class, LineBreak::CombiningMark | LineBreak::ZWJ) {
+            self.before = Some(character);
+        }
+        match (before, character) {
+            (Some('\u{B7}' | '\u{387}'), _) | (_, '\u{B7}' | '\u{387}') => wraps_in_15_1,
+            (Some('\u{AD}'), _) => wraps_in_15_1 || wraps,
+            _ => wraps,
+        }
     }
 }
 

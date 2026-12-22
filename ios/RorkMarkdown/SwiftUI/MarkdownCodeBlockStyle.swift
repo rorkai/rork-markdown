@@ -4,8 +4,7 @@ public import SwiftUI
 ///
 /// Apply a style with ``SwiftUICore/View/markdownCodeBlockStyle(_:)``. A view calls
 /// ``makeBody(configuration:)`` when it appears and again after the environment changes, not for
-/// every update of its text. Until math gets a style of its own, it takes the font, color and
-/// line height of this style as well, but not its padding or its background.
+/// every update of its text.
 ///
 /// The lines of a code block at the top level of the reply wrap only past 100,000 points. When a
 /// line is wider than the block, the reader scrolls the block sideways, and the row with the

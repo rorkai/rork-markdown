@@ -29,6 +29,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     var borderColor: Color?
     var borderWidth: CGFloat = 0
     var headerVisibility: Visibility = .automatic
+    var spacingBelow: CGFloat?
 
     /// Returns the block with a font for its text.
     ///
@@ -155,6 +156,20 @@ public struct MarkdownBlock: Hashable, Sendable {
         var block = self
         block.borderColor = color
         block.borderWidth = width
+        return block
+    }
+
+    /// Returns the block with a space of its own below it, in place of the spacing that
+    /// `markdownBlockSpacing(_:)` sets.
+    ///
+    /// The padding of the two blocks adds to the space. Only blocks at the top level of the reply
+    /// get it, as with padding.
+    ///
+    /// - Parameter spacing: The distance in points between the block and the next one.
+    /// - Returns: A copy of the block with the space below it.
+    @_spi(Math) public func blockSpacing(_ spacing: CGFloat) -> MarkdownBlock {
+        var block = self
+        block.spacingBelow = spacing
         return block
     }
 
