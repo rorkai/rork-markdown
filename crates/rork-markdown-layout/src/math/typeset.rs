@@ -15,15 +15,16 @@ use std::ops::Range;
 
 use read_fonts::tables::math::{MathConstant, StretchAxis};
 use rork_markdown_math::{
-    Accent, Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode, Nucleus,
-    Phantom, PhantomDimensions, Style, Symbol, Unit,
+    Accent, Alignment, Atom, Class, Dimension, Formula, Item, ItemKind, Limits, MathList, Mode,
+    Nucleus, Phantom, PhantomDimensions, Style, Symbol, Unit,
 };
 
+use self::alignments::{TaggedRow, shifted_baseline};
 use self::stretch::Fit;
 use super::boxes::{MathBox, PlacedGlyph};
 use super::{
-    Error, FormulaLayout, FormulaPiece, FormulaTag, GlyphFont, MathFont, MathGlyph, MathRule,
-    MathSize, TextFonts, narrow,
+    Error, FormulaLayout, FormulaPiece, FormulaRow, FormulaTag, GlyphFont, MathFont, MathGlyph,
+    MathRule, MathSize, TextFonts, narrow,
 };
 use crate::analysis::{Analysis, Analyzer};
 use crate::display_list::{LineGroupContents, WritingDirection};
@@ -72,13 +73,6 @@ pub(super) fn typeset<'a>(
     fallback: Fallback<'a>,
     text: TextFonts,
 ) -> Result<FormulaLayout, Error> {
-    let style = MathStyle {
-        style: match formula.mode() {
-            Mode::Display => Style::Display,
-            Mode::Inline => Style::Text,
-        },
-        cramped: false,
-    };
     let mut paragraphs = crate::typesetter::Typesetter::new();
     paragraphs.table_metrics = true;
     let mut typesetter = Typesetter {
@@ -94,13 +88,12 @@ pub(super) fn typeset<'a>(
         line_groups: Vec::new(),
         source_analysis: None,
     };
-    let pieces = typesetter.pieces(&formula.list().items, style)?;
-    let breaking = formula.mode() == Mode::Inline;
-    let (formula_box, parts) = typesetter.join_breaking(pieces, breaking)?;
-    let tag_box = formula.tag().map(|tag| typesetter.tag(tag)).transpose()?;
-    let tag_items = tag_box
-        .as_ref()
-        .map_or(0, |tag| tag.glyphs.len() + tag.rules.len());
+    let (formula_box, parts, rows) = typesetter.formula(formula)?;
+    let tag_items: usize = rows
+        .iter()
+        .filter_map(|row| row.tag.as_ref())
+        .map(|tag| tag.glyphs.len() + tag.rules.len())
+        .sum();
     if formula_box.glyphs.len() + formula_box.rules.len() + tag_items > MAX_ITEMS {
         return Err(Error::TooLarge);
     }
@@ -108,10 +101,13 @@ pub(super) fn typeset<'a>(
     let width = narrow(formula_box.width);
     let height = narrow(formula_box.height);
     let depth = narrow(formula_box.depth);
-    let below = (formula_box.depth, typesetter.points(MathSize::Text));
+    let em = typesetter.points(MathSize::Text);
     let pieces = parts.into_iter().map(BrokenPart::into_piece).collect();
     let (mut glyphs, mut rules) = formula_box.into_parts();
-    let tag = tag_box.map(|tag| append_tag(tag, (&mut glyphs, &mut rules), below));
+    let rows = rows
+        .into_iter()
+        .map(|row| append_tag(row, (&mut glyphs, &mut rules), em))
+        .collect();
     let layout = FormulaLayout {
         width,
         height,
@@ -119,17 +115,30 @@ pub(super) fn typeset<'a>(
         glyphs,
         rules,
         pieces,
-        tag,
+        rows,
     };
-    let finite = [layout.width, layout.height, layout.depth]
+    if is_finite(&layout) {
+        Ok(layout)
+    } else {
+        Err(Error::InvalidPointSize)
+    }
+}
+
+/// Returns whether every position and size of `layout` is finite.
+fn is_finite(layout: &FormulaLayout) -> bool {
+    let rows = layout.rows.iter();
+    let tags = rows.clone().filter_map(|row| row.tag.as_ref());
+    [layout.width, layout.height, layout.depth]
         .into_iter()
-        .chain(layout.tag.iter().flat_map(|tag| {
+        .chain(rows.flat_map(|row| [row.left, row.right, row.baseline]))
+        .chain(tags.flat_map(|tag| {
             [
                 tag.width,
                 tag.height,
                 tag.depth,
                 tag.separation,
                 tag.shifted_baseline,
+                tag.shift,
             ]
         }))
         .chain(
@@ -150,41 +159,70 @@ pub(super) fn typeset<'a>(
                 .iter()
                 .flat_map(|piece| [piece.left, piece.right, piece.height, piece.depth]),
         )
-        .all(f32::is_finite);
-    if finite {
-        Ok(layout)
-    } else {
-        Err(Error::InvalidPointSize)
+        .all(f32::is_finite)
+}
+
+/// Returns the alignment that is the whole of a display formula and has a tagged row, with its
+/// source, unless the formula has a tag of its own.
+fn tagged_alignment(formula: &Formula) -> Option<(&Alignment, &Range<usize>)> {
+    let [
+        Item {
+            kind: ItemKind::Atom(atom),
+            range,
+        },
+    ] = formula.list().items.as_slice()
+    else {
+        return None;
+    };
+    match &atom.nucleus {
+        Nucleus::Alignment(alignment)
+            if formula.mode() == Mode::Display
+                && formula.tag().is_none()
+                && atom.superscript.is_none()
+                && atom.subscript.is_none()
+                && alignment.rows.iter().any(|row| row.tag.is_some()) =>
+        {
+            Some((alignment, range))
+        }
+        _ => None,
     }
 }
 
-/// Appends the glyphs and rules of `tag`, the box of a display formula's tag, after the formula's
-/// `glyphs` and `rules`, and returns the tag. `below` gives the formula's depth and the em, which
-/// set the line that TeX's interline glue puts the tag on when it moves below the formula.
+/// Appends the glyphs and rules of the tag of `row`, if it has one, after the formula's `glyphs`
+/// and `rules`, and returns the row, in points of `em`.
 fn append_tag(
-    tag: MathBox,
+    row: TaggedRow,
     (glyphs, rules): (&mut Vec<MathGlyph>, &mut Vec<MathRule>),
-    (depth, em): (f64, f64),
-) -> FormulaTag {
-    let reach = depth + tag.height;
-    let shifted_baseline = if reach <= BASELINE_SKIP * em {
-        BASELINE_SKIP * em
-    } else {
-        reach + LINE_SKIP * em
-    };
-    let (width, height, depth) = (tag.width, tag.height, tag.depth);
-    let (tag_glyphs, tag_rules) = tag.into_parts();
-    let first = (glyphs.len(), rules.len());
-    glyphs.extend(tag_glyphs);
-    rules.extend(tag_rules);
-    FormulaTag {
-        glyphs: first.0..glyphs.len(),
-        rules: first.1..rules.len(),
-        width: narrow(width),
-        height: narrow(height),
-        depth: narrow(depth),
-        separation: narrow(TAG_SEPARATION * em),
-        shifted_baseline: narrow(shifted_baseline),
+    em: f64,
+) -> FormulaRow {
+    let depth = row.depth;
+    let shift = row.shift;
+    let tag = row.tag.map(|tag| {
+        let shifted_baseline = shifted_baseline(depth, tag.height, em);
+        let (width, height, depth) = (tag.width, tag.height, tag.depth);
+        let (tag_glyphs, tag_rules) = tag.into_parts();
+        let first = (glyphs.len(), rules.len());
+        glyphs.extend(tag_glyphs);
+        rules.extend(tag_rules);
+        FormulaTag {
+            glyphs: first.0..glyphs.len(),
+            rules: first.1..rules.len(),
+            width: narrow(width),
+            height: narrow(height),
+            depth: narrow(depth),
+            separation: narrow(TAG_SEPARATION * em),
+            shifted_baseline: narrow(shifted_baseline),
+            shift: narrow(shift),
+        }
+    });
+    FormulaRow {
+        glyphs: row.glyphs,
+        rules: row.rules,
+        left: narrow(row.left),
+        right: narrow(row.right),
+        baseline: narrow(row.baseline),
+        centers: row.centers,
+        tag,
     }
 }
 
@@ -395,6 +433,43 @@ struct Delimiter<'i> {
 }
 
 impl Typesetter<'_> {
+    /// Typesets `formula`, and returns its box, its parts between the places where a line can
+    /// break, as [`Self::join_breaking`] gives them, and its rows when it has a tag.
+    fn formula(
+        &mut self,
+        formula: &Formula,
+    ) -> Result<(MathBox, Vec<BrokenPart>, Vec<TaggedRow>), Error> {
+        let style = MathStyle {
+            style: match formula.mode() {
+                Mode::Display => Style::Display,
+                Mode::Inline => Style::Text,
+            },
+            cramped: false,
+        };
+        if let Some((alignment, source)) = tagged_alignment(formula) {
+            self.produce(1)?;
+            let (table, rows) = self.tagged_alignment(alignment, style)?;
+            let table = Piece::Atom(Class::Ord, table, style, source);
+            let (table, parts) = self.join_breaking(vec![table], false)?;
+            return Ok((table, parts, rows));
+        }
+        let pieces = self.pieces(&formula.list().items, style)?;
+        let (formula_box, parts) = self.join_breaking(pieces, formula.mode() == Mode::Inline)?;
+        let Some(tag) = formula.tag() else {
+            return Ok((formula_box, parts, Vec::new()));
+        };
+        let row = TaggedRow {
+            glyphs: 0..formula_box.glyphs.len(),
+            rules: 0..formula_box.rules.len(),
+            right: formula_box.width.max(0.0),
+            depth: formula_box.depth,
+            centers: true,
+            tag: Some(self.tag(tag)?),
+            ..TaggedRow::default()
+        };
+        Ok((formula_box, parts, vec![row]))
+    }
+
     /// Returns the font size in points of glyphs of `size`.
     fn points(&self, size: MathSize) -> f64 {
         self.point_size * self.font.scale_down(size)

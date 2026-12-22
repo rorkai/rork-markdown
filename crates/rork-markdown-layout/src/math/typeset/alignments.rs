@@ -4,10 +4,12 @@
 //! of the text size, because TeX sets the cells of an alignment as lists of their own at full
 //! size even inside a script.
 
-use read_fonts::tables::math::MathConstant;
-use rork_markdown_math::{Alignment, AlignmentKind, ColumnAlignment, Rule, Style};
+use std::ops::Range;
 
-use super::{MathStyle, Typesetter};
+use read_fonts::tables::math::MathConstant;
+use rork_markdown_math::{Alignment, AlignmentKind, ColumnAlignment, Rule, Style, Tag};
+
+use super::{BASELINE_SKIP, LINE_SKIP, MathStyle, Typesetter};
 use crate::math::boxes::MathBox;
 use crate::math::{Error, MathSize};
 
@@ -133,9 +135,65 @@ impl Typesetter<'_> {
         alignment: &Alignment,
         style: MathStyle,
     ) -> Result<MathBox, Error> {
-        if let Some(tag) = alignment.rows.iter().find_map(|row| row.tag.as_ref()) {
+        if let Some(tag) = first_tag(alignment) {
             return Err(Error::Unsupported(tag.range.clone()));
         }
+        Ok(self.stacked_rows(alignment, &[], style)?.0)
+    }
+
+    /// Typesets an alignment that is the whole of a display formula and has a tagged row, and
+    /// returns its rows with the boxes of their tags beside its box.
+    ///
+    /// amsmath puts a strut in the box of a row's tag, and the tag counts for the height and the
+    /// depth of its row.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unsupported`] with the range of the first tag when the alignment is not
+    /// one of lines or holds a horizontal rule, and otherwise the errors of [`Self::alignment`].
+    pub(super) fn tagged_alignment(
+        &mut self,
+        alignment: &Alignment,
+        style: MathStyle,
+    ) -> Result<(MathBox, Vec<TaggedRow>), Error> {
+        let of_lines = matches!(
+            alignment.kind,
+            AlignmentKind::Aligned | AlignmentKind::AlignedAt | AlignmentKind::Gathered
+        );
+        let has_rules = !alignment.rules_after_rows.is_empty()
+            || alignment
+                .rows
+                .iter()
+                .any(|row| !row.rules_before.is_empty());
+        if let Some(tag) = first_tag(alignment).filter(|_| !of_lines || has_rules) {
+            return Err(Error::Unsupported(tag.range.clone()));
+        }
+        let em = self.points(MathSize::Text);
+        let mut tags = Vec::with_capacity(alignment.rows.len());
+        for row in &alignment.rows {
+            let mut tag = row.tag.as_ref().map(|tag| self.tag(tag)).transpose()?;
+            if let Some(tag) = &mut tag {
+                tag.height = tag.height.max(STRUT.0 * em);
+                tag.depth = tag.depth.max(STRUT.1 * em);
+            }
+            tags.push(tag);
+        }
+        let (table, mut rows) = self.stacked_rows(alignment, &tags, style)?;
+        for (row, tag) in rows.iter_mut().zip(tags) {
+            row.tag = tag;
+        }
+        Ok((table, rows))
+    }
+
+    /// Typesets an alignment as [`Self::alignment`] describes, with the box of each row's tag in
+    /// `tags`, which is empty for an alignment without a tag. Returns the alignment's box and the
+    /// places of its rows without their tags, which are empty when `tags` is.
+    fn stacked_rows(
+        &mut self,
+        alignment: &Alignment,
+        tags: &[Option<MathBox>],
+        style: MathStyle,
+    ) -> Result<(MathBox, Vec<TaggedRow>), Error> {
         let em = self.points(MathSize::Text);
         let cell_style = MathStyle {
             style: alignment.style,
@@ -178,10 +236,62 @@ impl Typesetter<'_> {
             .map(|row| self.space(row.space_after, text))
             .collect();
         let spacing = self.line_spacing(alignment.kind, em);
-        let stack = Stack::of(alignment, &rows, &lengths, &columns, spacing, em);
+        let stack = Stack::of(alignment, (&rows, tags), &lengths, &columns, spacing, em);
         let top = stack.height / 2.0 + self.length(MathConstant::AxisHeight, style);
         let mut table = MathBox::kern(columns.width.max(0.0));
-        for line in &stack.rules {
+        self.add_lines(&mut table, &stack.rules, top)?;
+        let mut placed = Vec::with_capacity(tags.len());
+        for (index, (cells, baseline)) in rows.into_iter().zip(stack.baselines).enumerate() {
+            let first = (table.glyphs.len(), table.rules.len());
+            let mut row = TaggedRow {
+                centers: alignment.kind == AlignmentKind::Gathered && columns.widths.len() == 1,
+                baseline: baseline - top,
+                shift: stack.shifts.get(index).copied().unwrap_or(0.0),
+                ..TaggedRow::default()
+            };
+            for (column, cell) in cells.into_iter().enumerate() {
+                let room = columns.widths[column] - cell.width;
+                let offset = match column_alignment(alignment, column) {
+                    ColumnAlignment::Left => 0.0,
+                    ColumnAlignment::Center => room / 2.0,
+                    ColumnAlignment::Right => room,
+                };
+                let left = columns.lefts[column] + offset;
+                row.depth = row.depth.max(cell.depth);
+                if row.centers {
+                    row.left = left;
+                    row.right = left + cell.width.max(0.0);
+                } else if cell.width > 0.0 {
+                    row.right = (left + cell.width).max(0.0);
+                }
+                table.place(cell, left, baseline - top);
+            }
+            if !tags.is_empty() {
+                row.glyphs = first.0..table.glyphs.len();
+                row.rules = first.1..table.rules.len();
+                placed.push(row);
+            }
+        }
+        table.height = top;
+        table.depth = stack.height - top;
+        if alignment.kind != AlignmentKind::SmallMatrix {
+            return Ok((table, placed));
+        }
+        let thin = self.mu(3, style);
+        let mut spaced = MathBox::kern(table.width + 2.0 * thin);
+        spaced.place(table, thin, 0.0);
+        Ok((spaced, placed))
+    }
+
+    /// Adds the rules of an alignment, which count from its top edge, to its box, whose baseline
+    /// lies `top` below that edge, and draws a dashed rule as its dashes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TooLarge`] when the dashes would pass the formula's bound.
+    fn add_lines(&mut self, table: &mut MathBox, lines: &[Line], top: f64) -> Result<(), Error> {
+        let em = self.points(MathSize::Text);
+        for line in lines {
             let [left, line_top, width, height] = line.bounds;
             let line_top = line_top - top;
             if line.rule == Rule::Solid || width <= 0.0 || height <= 0.0 {
@@ -204,26 +314,41 @@ impl Typesetter<'_> {
                 }
             }
         }
-        for (cells, baseline) in rows.into_iter().zip(stack.baselines) {
-            for (column, cell) in cells.into_iter().enumerate() {
-                let room = columns.widths[column] - cell.width;
-                let offset = match column_alignment(alignment, column) {
-                    ColumnAlignment::Left => 0.0,
-                    ColumnAlignment::Center => room / 2.0,
-                    ColumnAlignment::Right => room,
-                };
-                table.place(cell, columns.lefts[column] + offset, baseline - top);
-            }
-        }
-        table.height = top;
-        table.depth = stack.height - top;
-        if alignment.kind != AlignmentKind::SmallMatrix {
-            return Ok(table);
-        }
-        let thin = self.mu(3, style);
-        let mut spaced = MathBox::kern(table.width + 2.0 * thin);
-        spaced.place(table, thin, 0.0);
-        Ok(spaced)
+        Ok(())
+    }
+}
+
+/// A row of a display formula with a tag, from the left edge of the formula's box and its
+/// baseline, whose fields are those of [`FormulaRow`](crate::math::FormulaRow) in `f64`.
+#[derive(Default)]
+pub(super) struct TaggedRow {
+    pub(super) glyphs: Range<usize>,
+    pub(super) rules: Range<usize>,
+    pub(super) left: f64,
+    pub(super) right: f64,
+    pub(super) baseline: f64,
+    /// The depth of the row's cells, without the strut and the tag.
+    pub(super) depth: f64,
+    pub(super) centers: bool,
+    /// How far the rows below move down when the tag moves below the row.
+    pub(super) shift: f64,
+    pub(super) tag: Option<MathBox>,
+}
+
+/// Returns the first tag among the rows of an alignment.
+fn first_tag(alignment: &Alignment) -> Option<&Tag> {
+    alignment.rows.iter().find_map(|row| row.tag.as_ref())
+}
+
+/// Returns the y of a tag's baseline below that of its row when the tag moves below the row,
+/// whose depth is `depth`, as TeX's interline glue with LaTeX's `\normalbaselines` sets a tag of
+/// `height` there, in points of `em`.
+pub(super) fn shifted_baseline(depth: f64, height: f64, em: f64) -> f64 {
+    let reach = depth + height;
+    if reach <= BASELINE_SKIP * em {
+        BASELINE_SKIP * em
+    } else {
+        reach + LINE_SKIP * em
     }
 }
 
@@ -316,6 +441,9 @@ impl Columns {
 struct Stack {
     /// The baseline of each row.
     baselines: Vec<f64>,
+    /// How far the rows below each row move down when the row's tag moves below it, or nothing
+    /// for an alignment without a tag.
+    shifts: Vec<f64>,
     /// The rules, in the order that the box holds them.
     rules: Vec<Line>,
     /// The height and depth of the alignment together.
@@ -323,9 +451,10 @@ struct Stack {
 }
 
 impl Stack {
-    /// Stacks the rows of an alignment whose cells, row by row, are `rows`, with the glue that
-    /// `spacing` puts between them, in points of `em`. `lengths` holds the length in points after
-    /// the `\\` that ends each row.
+    /// Stacks the rows of an alignment whose cells, row by row, are `rows` and whose tags are
+    /// `tags`, with the glue that `spacing` puts between them, in points of `em`. `tags` is empty
+    /// for an alignment without a tag, and `lengths` holds the length in points after the `\\` that
+    /// ends each row.
     ///
     /// The rows stack as TeX stacks boxes with the environment's spacing, each at least as tall
     /// and as deep as its strut. A positive length makes a row of an `array`, of `cases` or of a
@@ -342,7 +471,7 @@ impl Stack {
     /// the rows at once instead, so its dashes fall elsewhere along the rule.
     fn of(
         alignment: &Alignment,
-        rows: &[Vec<MathBox>],
+        (rows, tags): (&[Vec<MathBox>], &[Option<MathBox>]),
         lengths: &[f64],
         columns: &Columns,
         spacing: LineSpacing,
@@ -352,19 +481,26 @@ impl Stack {
         let thickness = RULE_THICKNESS * em;
         let mut rules = Vec::new();
         let mut baselines = Vec::with_capacity(rows.len());
+        let mut shifts: Vec<f64> = Vec::with_capacity(tags.len());
         let mut y = 0.0;
         let mut previous_depth = None;
-        for ((row, cells), &space) in alignment.rows.iter().zip(rows).zip(lengths) {
+        let mut depth_with_tag_below = None;
+        for (index, ((row, cells), &space)) in
+            alignment.rows.iter().zip(rows).zip(lengths).enumerate()
+        {
+            let tag = tags.get(index).and_then(Option::as_ref);
             y = horizontal_rules(&mut rules, y, &row.rules_before, columns.across, em);
             if !row.rules_before.is_empty() {
                 previous_depth = None;
             }
             let height = cells
                 .iter()
+                .chain(tag)
                 .map(|cell| cell.height)
                 .fold(strut_height * em, f64::max);
             let mut depth = cells
                 .iter()
+                .chain(tag)
                 .map(|cell| cell.depth)
                 .fold(strut_depth * em, f64::max);
             let glue_below = match alignment.kind {
@@ -377,7 +513,11 @@ impl Stack {
                 _ => space,
             };
             if let Some(previous) = previous_depth {
-                y += spacing.glue(previous, height);
+                let glue = spacing.glue(previous, height);
+                if let (Some(below), Some(shift)) = (depth_with_tag_below, shifts.last_mut()) {
+                    *shift = below + spacing.glue(below, height) - previous - glue;
+                }
+                y += glue;
             }
             rules.extend(columns.rules_of(cells.len()).iter().map(|rule| Line {
                 bounds: [rule.center - thickness / 2.0, y, thickness, height + depth],
@@ -387,6 +527,13 @@ impl Stack {
             baselines.push(y + height);
             y += height + depth + glue_below;
             previous_depth = Some(depth);
+            depth_with_tag_below = tag.map(|tag| {
+                let cells = cells.iter().map(|cell| cell.depth).fold(0.0, f64::max);
+                depth.max(shifted_baseline(cells, tag.height, em) + tag.depth)
+            });
+            if !tags.is_empty() {
+                shifts.push(0.0);
+            }
         }
         let height = horizontal_rules(
             &mut rules,
@@ -397,6 +544,7 @@ impl Stack {
         );
         Self {
             baselines,
+            shifts,
             rules,
             height,
         }

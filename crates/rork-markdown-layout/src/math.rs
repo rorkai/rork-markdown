@@ -109,15 +109,17 @@
 //!
 //! The tag of a display formula sets as text in the regular font that [`TextFonts`] names at the
 //! paragraph's point size, in parentheses unless it comes from `\tag*`, as amsmath sets `\tag` in
-//! `\normalfont`. The layout of the paragraph places it, because where amsmath puts a tag depends
-//! on the width of the line, which [`FormulaTag`] describes.
+//! `\normalfont`. So does the tag of a row of `align`, `gather` and the other alignments of lines
+//! when the alignment is the whole formula. The layout of the paragraph places the tags, because
+//! where amsmath puts them depends on the width of the line, as [`FormulaRow`] describes.
 //!
 //! [`MathFont::lay_out`] returns [`Error::Unsupported`] for a formula that holds something that
 //! the module does not typeset yet.
 //!
 //! - An extensible arrow whose labels are wider than its glyph when the font cannot grow the
 //!   glyph, as STIX Two Math cannot grow the equals sign of `\xlongequal{n}`
-//! - The tag of a row of an alignment
+//! - The tag of a row of an alignment that is not the whole formula, holds a horizontal rule or
+//!   is not one of lines, such as an `array`, because LaTeX allows no tag there
 //! - Text that holds a character that ends a line, such as U+2028
 //! - A delimiter, a radical sign or an accent that the math font lacks, because its place in the
 //!   formula comes from the `MATH` table's entries for its glyph
@@ -170,13 +172,15 @@ pub struct FormulaLayout {
     /// The depth of the box below the baseline.
     pub depth: f32,
     /// The glyphs, in the order of the elements that the math crate's MathML writes for them, so
-    /// each base comes before its subscript and its superscript.
+    /// each base comes before its subscript and its superscript. The glyphs of the tags follow all
+    /// others, where MathML writes the tag of a row before the next row.
     pub glyphs: Vec<MathGlyph>,
     /// The rules, such as fraction bars, in the order of the elements that the math crate's
-    /// MathML writes for them, so a fraction's bar comes before the rules of its numerator.
+    /// MathML writes for them, so a fraction's bar comes before the rules of its numerator. The
+    /// rules of the tags follow all others.
     pub rules: Vec<MathRule>,
     /// The parts of the formula between the places where a line can break inside it, from left
-    /// to right, which together hold all of its glyphs and rules but those of its tag.
+    /// to right, which together hold all of its glyphs and rules but those of its tags.
     ///
     /// A line can break after a bin or rel atom at the top level of an inline formula, unless a
     /// rel atom follows or nothing does, as TeX inserts `\binoppenalty` and `\relpenalty` there.
@@ -190,22 +194,47 @@ pub struct FormulaLayout {
     /// piece's right edge is where its content ends, as a formula's width is. A display formula
     /// has one piece.
     pub pieces: Vec<FormulaPiece>,
-    /// The tag of a display formula, from `\tag` or `\tag*`, whose glyphs and rules follow those
-    /// of the pieces.
+    /// The rows of a display formula with a tag, from `\tag` or `\tag*`, from top to bottom, which
+    /// together hold the glyphs and rules of its one piece. It is empty without a tag. A formula
+    /// has one row unless it is an alignment. The glyphs and rules of the tags follow those of the
+    /// piece, row by row.
+    pub rows: Vec<FormulaRow>,
+}
+
+/// A row of a display formula with a tag, which the layout of the paragraph places with its tag
+/// for the width of the formula's line.
+///
+/// A tag sits at the right edge of the line, on its row's baseline when the line has room for it
+/// there and at [`shifted_baseline`](FormulaTag::shifted_baseline) below the row otherwise, and
+/// then the rows below move down by [`shift`](FormulaTag::shift). That is where amsmath 2.18f puts
+/// the tag of an `equation`, a `gather` and an `align`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormulaRow {
+    /// The row's glyphs among the formula's glyphs.
+    pub glyphs: Range<usize>,
+    /// The row's rules among the formula's rules.
+    pub rules: Range<usize>,
+    /// The x of the row's left edge from the left edge of the formula's box.
+    pub left: f32,
+    /// The x of the row's right edge from the left edge of the formula's box, at or right of its
+    /// left edge. In an `align`, it is the right edge of the last cell that is not empty.
+    pub right: f32,
+    /// The y of the row's baseline below the formula's.
+    pub baseline: f32,
+    /// Whether the row centers on the line by itself, as an `equation` and each row of a `gather`
+    /// do. The rows of an `align` move together instead, so their columns stay aligned.
+    pub centers: bool,
+    /// The row's tag.
     pub tag: Option<FormulaTag>,
 }
 
-/// The tag of a display formula, which the layout of the paragraph places on the formula's line.
-///
-/// The tag sits at the right edge of the line, on the formula's baseline when the line has room
-/// for it there and at [`shifted_baseline`](Self::shifted_baseline) below the formula otherwise,
-/// as TeX places the `\eqno` that amsmath 2.18f makes of an equation's tag.
+/// The tag of a [`FormulaRow`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FormulaTag {
-    /// The tag's glyphs among the formula's glyphs, after those of the pieces, with their x from
+    /// The tag's glyphs among the formula's glyphs, after those of the piece, with their x from
     /// the tag's left edge and their y below the tag's baseline.
     pub glyphs: Range<usize>,
-    /// The tag's rules among the formula's rules, after those of the pieces, with their x from
+    /// The tag's rules among the formula's rules, after those of the piece, with their x from
     /// the tag's left edge and their y below the tag's baseline.
     pub rules: Range<usize>,
     /// The advance of the tag's box.
@@ -214,15 +243,18 @@ pub struct FormulaTag {
     pub height: f32,
     /// The depth of the tag's box below its baseline.
     pub depth: f32,
-    /// The separation between the formula and its tag that amsmath's `\mintagsep` sets, half an
-    /// em of the math font. The tag stays beside the formula only on a line that holds the
-    /// formula, the tag and twice this separation, the quad that TeX's `\eqno` asks for.
+    /// The separation between the row and its tag that amsmath's `\mintagsep` sets, half an em of
+    /// the math font. The tag stays beside the row only on a line that holds the row, the tag and
+    /// twice this separation.
     pub separation: f32,
-    /// The y of the tag's baseline below the formula's when the tag moves below the formula. It is
-    /// one `\baselineskip` of 1.2 ems, or the formula's depth, the tag's height and a `\lineskip`
-    /// of 0.1 em when the depth and the height pass the `\baselineskip`, as TeX's interline glue
-    /// with LaTeX's `\normalbaselines` sets the line that TeX moves an `\eqno` to.
+    /// The y of the tag's baseline below the row's when the tag moves below the row. It is one
+    /// `\baselineskip` of 1.2 ems, or the row's depth, the tag's height and a `\lineskip` of 0.1 em
+    /// when the depth and the height pass the `\baselineskip`, as TeX's interline glue with
+    /// LaTeX's `\normalbaselines` sets the line that TeX moves an `\eqno` to.
     pub shifted_baseline: f32,
+    /// How far the rows below move down when the tag moves below its row, as TeX's interline glue
+    /// sets them below the deeper row. It is 0 for the last row.
+    pub shift: f32,
 }
 
 /// The part of a typeset formula between two places where a line can break, which a line holds
