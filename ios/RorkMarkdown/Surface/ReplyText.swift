@@ -606,7 +606,7 @@ extension ReplyLayout {
     /// Returns the horizontal content offset in points of a unit's code block, or 0 for a unit of
     /// another block.
     private func offset(of unit: PlacedUnit, in offsets: [UInt64: CGFloat]) -> CGFloat {
-        unit.codeBlock.flatMap { offsets[$0] } ?? 0
+        unit.card.flatMap { offsets[$0] } ?? 0
     }
 
     /// Moves a rectangle of a unit by its code block's scroll offset and cuts it to the inside of
@@ -619,11 +619,11 @@ extension ReplyLayout {
         of unit: PlacedUnit,
         scrolledBy offsets: [UInt64: CGFloat]
     ) -> CGRect {
-        guard let codeBlock = unit.codeBlock else {
+        guard let card = unit.card else {
             return rect
         }
         let moved = rect.offsetBy(dx: -offset(of: unit, in: offsets), dy: 0)
-        let inset = codeBlockBorderWidth(ofBlock: codeBlock)
+        let inset = borderWidth(ofCard: card)
         let left = inset
         let right = max(left, width - inset)
         let minX = min(max(moved.minX, left), right)

@@ -46,7 +46,7 @@ extension StripTests {
     func tilesDrawACardThroughoutADrag() async throws {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         let cardStrips = hosted.surface.stripFrames.values.count { $0.intersects(card.frame) }
         let rendered = StripCache.shared.statistics.stripsRendered
         card.touchDown()
@@ -70,7 +70,7 @@ extension StripTests {
     func pullPastTheStartShowsTheCodeOnce() async throws {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         let rendered = StripCache.shared.statistics.stripsRendered
         card.touchDown()
         for offset in [-8, -16, -32, -64, -24, 0] as [CGFloat] {
@@ -89,7 +89,7 @@ extension StripTests {
         var style = TextSize.standard.style
         style.codeBlockBackground?.color = UIColor.gray.withAlphaComponent(0.25)
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true, style: style)
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         try expectCodeShownOnce(card, of: hosted, inTiles: true)
         card.touchDown()
         for step in 1...12 {
@@ -115,7 +115,7 @@ extension StripTests {
     func darkModeSwitchDuringADragEndsInDarkColors() async throws {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         await drag(card, of: hosted, to: 96)
         hosted.surface.traitOverrides.userInterfaceStyle = .dark
         await settle(hosted)
@@ -134,7 +134,7 @@ extension StripTests {
             drawsTextWithMetal: true,
             isComplete: false
         )
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         await drag(card, of: hosted, to: 96)
         let streamed = start + "let more = answer * 2\n"
         hosted.document.update(text: streamed, isComplete: false)
@@ -159,7 +159,7 @@ extension StripTests {
             preparesGlyphRuns: true,
             viewportHeight: 300
         )
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         try expectCodeShownOnce(card, of: hosted, inTiles: false)
         await drag(card, of: hosted, to: 96)
         let tile = try #require(card.contentView.layer.sublayers?.first)
@@ -182,7 +182,7 @@ extension StripTests {
     func turningMetalOffDuringATouchLeavesTheCardToTiles(offset: CGFloat) async throws {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         await drag(card, of: hosted, to: offset)
         hosted.surface.drawsTextWithMetal = false
         hosted.surface.layoutIfNeeded()
@@ -205,7 +205,7 @@ extension StripTests {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
         let layout = hosted.document.layout
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         await drag(card, of: hosted, to: 96)
         let width = card.frame.width
         hosted.surface.frame.size.width -= 40
@@ -232,7 +232,7 @@ extension StripTests {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true)
         let layout = hosted.document.layout
-        let card = try #require(codeCard(of: hosted.surface))
+        let card = try #require(firstCard(of: hosted.surface))
         await drag(card, of: hosted, to: 96)
         card.touchUp()
         hosted.surface.layoutIfNeeded()
@@ -267,10 +267,10 @@ private let wideCode = """
     A paragraph below the code.
     """
 
-/// Returns the card of the first code block that a surface shows.
+/// Returns the first card that a surface shows.
 @MainActor
-private func codeCard(of surface: MarkdownSurfaceView) -> CodeBlockView? {
-    codeCards(of: surface).lazy.compactMap { $0 as? CodeBlockView }.first
+private func firstCard(of surface: MarkdownSurfaceView) -> CardView? {
+    cards(of: surface).lazy.compactMap { $0 as? CardView }.first
 }
 
 /// Lays a surface out and waits for the strips that it asks for, twice, so that a layout pass that
@@ -289,7 +289,7 @@ private func settle(_ hosted: HostedSurface) async {
 /// the strips that the offset needs.
 @MainActor
 private func scrollCode(of hosted: HostedSurface, to offset: CGFloat) async throws {
-    let card = try #require(codeCard(of: hosted.surface))
+    let card = try #require(firstCard(of: hosted.surface))
     card.scrollView.contentOffset = CGPoint(x: offset, y: 0)
     await settle(hosted)
 }
@@ -297,7 +297,7 @@ private func scrollCode(of hosted: HostedSurface, to offset: CGFloat) async thro
 /// Moves a card's code sideways to an offset, as a drag does, and commits the frame that shows it,
 /// without a wait for the strips that it asks for.
 @MainActor
-private func moveCode(of card: CodeBlockView, to offset: CGFloat, in hosted: HostedSurface) {
+private func moveCode(of card: CardView, to offset: CGFloat, in hosted: HostedSurface) {
     card.scrollView.contentOffset = CGPoint(x: offset, y: 0)
     hosted.surface.layoutIfNeeded()
     CATransaction.flush()
@@ -313,13 +313,13 @@ private func moveCode(of card: CodeBlockView, to offset: CGFloat, in hosted: Hos
 /// - Throws: An error if the surface does not show the card.
 @MainActor
 private func expectCodeShownOnce(
-    _ card: CodeBlockView,
+    _ card: CardView,
     of hosted: HostedSurface,
     inTiles: Bool? = nil,
     sourceLocation: SourceLocation = #_sourceLocation
 ) throws {
     let state = try #require(
-        hosted.surface.codeCardState(of: card),
+        hosted.surface.cardState(of: card),
         sourceLocation: sourceLocation
     )
     #expect(!state.isBehind, sourceLocation: sourceLocation)
@@ -332,7 +332,7 @@ private func expectCodeShownOnce(
 
 /// Touches a card's code and drags it sideways to an offset in steps of 8 points.
 @MainActor
-private func drag(_ card: CodeBlockView, of hosted: HostedSurface, to offset: CGFloat) async {
+private func drag(_ card: CardView, of hosted: HostedSurface, to offset: CGFloat) async {
     card.touchDown()
     await settle(hosted)
     var current = card.scrollView.contentOffset.x
@@ -367,7 +367,7 @@ private func expectCardMatchesTiles(
         userInterfaceStyle: strips.surface.traitCollection.userInterfaceStyle
     )
     try await scrollCode(of: tiles, to: offset)
-    let card = try #require(codeCard(of: strips.surface))
+    let card = try #require(firstCard(of: strips.surface))
     #expect(card.scrollView.contentOffset.x == offset)
     let expected = tiles.renderedPixels()
     #expect(differentPixels(strips.renderedPixels(), expected) == 0)
@@ -376,7 +376,7 @@ private func expectCardMatchesTiles(
     }
     #expect(card.contentView.layer.sublayers?.isEmpty ?? true)
     #expect(card.layer.backgroundColor == nil)
-    let header = CodeBlockView.headerFrames(width: card.bounds.width, style: style)
+    let header = CardView.headerFrames(width: card.bounds.width, style: style)
     let excluded = [header?.label, header?.button].compactMap { $0 }.map {
         $0.offsetBy(dx: card.frame.minX, dy: card.frame.minY).insetBy(dx: -2, dy: -2)
     }

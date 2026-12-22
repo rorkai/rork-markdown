@@ -98,7 +98,7 @@ func longReplyBuildsCodeCardsBeforeFirstScreen() async throws {
 func codeBlockTakesPooledCardOfViewThatLeft() async throws {
     let window = try makeWindow()
     window.isHidden = false
-    weak var card: CodeBlockView?
+    weak var card: CardView?
     do {
         let first = await surfaceShowingCode(in: window)
         let shown = try #require(codeCards(in: first).first)
@@ -148,7 +148,7 @@ func poolOfReleasedWindowBuildsNoSpareCard() throws {
     let pool = try autoreleasepool {
         let window = try makeWindow()
         released = window
-        return CodeCardPool.pool(for: window)
+        return CardPool.pool(for: window)
     }
     try #require(released == nil)
     pool.buildSpareCards(in: surface, queue: queue, showedCard: false)
@@ -168,9 +168,9 @@ func viewLoadsCopySymbolsWithItsReply() {
     style.codeHeader?.symbolSize = size
     let document = ReplyDocument(width: LayoutSample.width, style: style)
     let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
-    #expect(!CodeBlockView.hasSymbols(pointSize: size))
+    #expect(!CardView.hasSymbols(pointSize: size))
     surface.reply = document.layout
-    #expect(CodeBlockView.hasSymbols(pointSize: size))
+    #expect(CardView.hasSymbols(pointSize: size))
 }
 
 @MainActor
@@ -220,8 +220,8 @@ private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceVie
 }
 
 @MainActor
-private func codeCards(in surface: MarkdownSurfaceView) -> [CodeBlockView] {
-    surface.subviews.flatMap(\.subviews).compactMap { $0 as? CodeBlockView }
+private func codeCards(in surface: MarkdownSurfaceView) -> [CardView] {
+    surface.subviews.flatMap(\.subviews).compactMap { $0 as? CardView }
 }
 
 @MainActor

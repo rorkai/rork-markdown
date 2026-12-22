@@ -16,7 +16,7 @@ import UIKit
 /// shorter than two caps and one pixel has its own image, as long as that side.
 ///
 /// Each image is drawn once for its corner radius, border width, scale and size, and then shared.
-package final class CodeCardMask: Sendable {
+package final class CardMask: Sendable {
     /// What an image is drawn for.
     package struct Key: Hashable, Sendable {
         /// The card's corner radius in points.
@@ -56,7 +56,7 @@ package final class CodeCardMask: Sendable {
     package let pixels: [UInt8]
 
     /// The images that cards share, by what each is drawn for.
-    @MainActor private static var shared: [Key: CodeCardMask] = [:]
+    @MainActor private static var shared: [Key: CardMask] = [:]
 
     /// The most images that ``shared`` keeps before it starts over.
     private static let sharedLimit = 32
@@ -67,7 +67,7 @@ package final class CodeCardMask: Sendable {
     }
 
     /// An image of one pixel that covers nothing.
-    static let empty = CodeCardMask(
+    static let empty = CardMask(
         key: Key(cornerRadius: 0, borderWidth: 0, scale: 1, pixelWidth: 1, pixelHeight: 1),
         pixels: [0, 0, 0, 0]
     )
@@ -143,7 +143,7 @@ package final class CodeCardMask: Sendable {
         scale: CGFloat,
         pixelWidth: Int,
         pixelHeight: Int
-    ) -> CodeCardMask {
+    ) -> CardMask {
         let size = imageSize(
             cornerRadius: cornerRadius,
             borderWidth: borderWidth,
@@ -164,7 +164,7 @@ package final class CodeCardMask: Sendable {
         if shared.count >= sharedLimit {
             shared.removeAll()
         }
-        let mask = CodeCardMask(key: key, pixels: draw(key))
+        let mask = CardMask(key: key, pixels: draw(key))
         shared[key] = mask
         return mask
     }

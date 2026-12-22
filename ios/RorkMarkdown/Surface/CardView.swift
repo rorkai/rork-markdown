@@ -15,7 +15,7 @@ package import UIKit
 /// and ``touchRecognizer``, which tells the card when a touch lands on the code and when the last
 /// touch lifts.
 @MainActor
-package final class CodeBlockView: UIView, UIScrollViewDelegate {
+package final class CardView: UIView, UIScrollViewDelegate {
     /// Scrolls the code sideways.
     package let scrollView = CardScrollView()
 
@@ -119,7 +119,7 @@ package final class CodeBlockView: UIView, UIScrollViewDelegate {
 
     @available(*, unavailable)
     package required init?(coder: NSCoder) {
-        fatalError("CodeBlockView is created in code only.")
+        fatalError("CardView is created in code only.")
     }
 
     /// Returns where the language's name and the copy button sit in a card, in the card's
@@ -170,7 +170,7 @@ package final class CodeBlockView: UIView, UIScrollViewDelegate {
     /// - Returns: The horizontal content offset that the view shows.
     @discardableResult
     func configure(
-        _ block: PlacedCodeBlock,
+        _ block: PlacedCard,
         frame: CGRect,
         contentOffset: CGFloat,
         traits: UITraitCollection
@@ -309,7 +309,7 @@ package final class CodeBlockView: UIView, UIScrollViewDelegate {
     }
 
     private func configureHeader(
-        _ block: PlacedCodeBlock,
+        _ block: PlacedCard,
         width: CGFloat,
         style: LayoutStyle
     ) -> CGFloat {

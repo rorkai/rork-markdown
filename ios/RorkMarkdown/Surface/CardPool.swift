@@ -30,7 +30,7 @@ import UIKit
 /// also draws the code of the card. The pool releases a card that it has not finished once it
 /// holds ``spareCount`` cards or loses the surface that builds it.
 @MainActor
-final class CodeCardPool: SpareTimeWork {
+final class CardPool: SpareTimeWork {
     /// The largest number of cards that a pool holds.
     ///
     /// A hidden card kept 100 to 120 KB of memory at 3x scale on the iOS 27.2 simulator on
@@ -41,13 +41,13 @@ final class CodeCardPool: SpareTimeWork {
     static let spareCount = 2
 
     /// The hidden cards, the most recently added last.
-    private(set) var cards: [CodeBlockView] = []
+    private(set) var cards: [CardView] = []
 
     /// The surface that builds the next spare card, or `nil` if the pool builds none.
     private weak var spareBuilder: MarkdownSurfaceView?
 
     /// The spare card that the pool builds until it joins ``cards``.
-    private var spareCard: CodeBlockView?
+    private var spareCard: CardView?
 
     /// The queue that does the pieces of the spare cards.
     private weak var spareQueue: SpareTimeQueue?
@@ -70,25 +70,25 @@ final class CodeCardPool: SpareTimeWork {
     )
 
     /// Returns the pool of a window, which the window holds from the first call on.
-    static func pool(for window: UIWindow) -> CodeCardPool {
+    static func pool(for window: UIWindow) -> CardPool {
         if let pool = existingPool(for: window) {
             return pool
         }
-        let pool = CodeCardPool(window: window)
+        let pool = CardPool(window: window)
         objc_setAssociatedObject(window, windowKey, pool, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return pool
     }
 
     /// Returns the pool of a window, or `nil` if no surface used one in that window yet.
-    static func existingPool(for window: UIWindow) -> CodeCardPool? {
-        objc_getAssociatedObject(window, windowKey) as? CodeCardPool
+    static func existingPool(for window: UIWindow) -> CardPool? {
+        objc_getAssociatedObject(window, windowKey) as? CardPool
     }
 
-    /// Adds a hidden card that ``CodeBlockView/prepareForReuse()`` prepared.
+    /// Adds a hidden card that ``CardView/prepareForReuse()`` prepared.
     ///
     /// - Returns: `true` if the pool holds the card, and `false` if it holds ``limit`` cards
     ///   already. If the result is `false`, the caller keeps the card or releases it.
-    func add(_ card: CodeBlockView) -> Bool {
+    func add(_ card: CardView) -> Bool {
         guard cards.count < Self.limit, !cards.contains(where: { $0 === card }) else {
             return false
         }
@@ -104,7 +104,7 @@ final class CodeCardPool: SpareTimeWork {
     /// - Parameter container: The view where the caller shows the card. If no card waits in it,
     ///   the caller adds the card to it.
     /// - Returns: The card, or `nil` if the pool is empty.
-    func takeCard(for container: UIView) -> CodeBlockView? {
+    func takeCard(for container: UIView) -> CardView? {
         let index = cards.lastIndex { $0.superview === container } ?? cards.indices.last
         return index.map { cards.remove(at: $0) }
     }
@@ -148,16 +148,16 @@ final class CodeCardPool: SpareTimeWork {
             return
         }
         guard let card = spareCard else {
-            let card = CodeBlockView()
+            let card = CardView()
             card.isHidden = true
             spareCard = card
             return
         }
         guard card.superview != nil else {
-            surface.addSpareCodeView(card)
+            surface.addSpareCard(card)
             return
         }
-        surface.prepareSpareCodeView(card)
+        surface.prepareSpareCard(card)
         spareCard = nil
         if !add(card) {
             card.removeFromSuperview()

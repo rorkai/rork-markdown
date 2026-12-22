@@ -126,7 +126,7 @@ package struct StripSignature: Hashable, Sendable {
         }
         var moved = other
         for index in cards.indices where ids.contains(cards[index].id) {
-            moved.cards[index].codeOffset = cards[index].codeOffset
+            moved.cards[index].contentOffset = cards[index].contentOffset
         }
         return self == moved
     }
@@ -153,7 +153,7 @@ package struct StripCard: Hashable, Sendable {
     package var border: UIColor
 
     /// The horizontal offset in points at which the strip draws the card's code.
-    package var codeOffset: CGFloat
+    package var contentOffset: CGFloat
 
     /// Each unit of the card's code that the strip draws, from the top.
     package var units: [StripUnit]
@@ -167,7 +167,7 @@ package struct StripCard: Hashable, Sendable {
     ///   - borderWidth: The width of the card's border in points.
     ///   - background: The color of the card's background.
     ///   - border: The color of the card's border.
-    ///   - codeOffset: The horizontal offset in points at which the strip draws the card's code.
+    ///   - contentOffset: The horizontal offset in points at which the strip draws the card's code.
     ///   - units: Each unit of the card's code that the strip draws, from the top.
     package init(
         id: UInt64,
@@ -176,7 +176,7 @@ package struct StripCard: Hashable, Sendable {
         borderWidth: CGFloat,
         background: UIColor,
         border: UIColor,
-        codeOffset: CGFloat,
+        contentOffset: CGFloat,
         units: [StripUnit]
     ) {
         self.id = id
@@ -185,7 +185,7 @@ package struct StripCard: Hashable, Sendable {
         self.borderWidth = borderWidth
         self.background = background
         self.border = border
-        self.codeOffset = codeOffset
+        self.contentOffset = contentOffset
         self.units = units
     }
 }

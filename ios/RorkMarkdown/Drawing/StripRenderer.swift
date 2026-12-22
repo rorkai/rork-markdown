@@ -25,24 +25,24 @@ package struct StripContent: Sendable {
     package var traits: UITraitCollection
 
     /// The cards of code blocks that the strip draws over its runs and rectangles, from the top.
-    package var cards: [CodeCard]
+    package var cards: [Card]
 
     /// The card of a code block that a strip draws, with colors that no longer depend on traits.
     ///
     /// The strip draws the card's background, then its code, then its border, each through the
     /// channel of ``mask`` that Core Animation draws it through on the card's layer. The code
-    /// draws only within ``codeArea``, as the card's scroll view clips it.
-    package struct CodeCard: Sendable {
+    /// draws only within ``contentArea``, as the card's scroll view clips it.
+    package struct Card: Sendable {
         /// The card's frame in points from the view's left edge and the strip's top, with its
         /// edges on whole pixels.
         package var frame: CGRect
 
         /// The part of the card that the code draws in, below the row with the code's language,
         /// in the same coordinates as ``frame``.
-        package var codeArea: CGRect
+        package var contentArea: CGRect
 
         /// The coverage of the card's background, content and border.
-        package var mask: CodeCardMask
+        package var mask: CardMask
 
         /// The color of the card's background.
         package var background: UIColor
@@ -61,7 +61,7 @@ package struct StripContent: Sendable {
         /// - Parameters:
         ///   - frame: The card's frame in points from the view's left edge and the strip's top,
         ///     with its edges on whole pixels.
-        ///   - codeArea: The part of the card that the code draws in, in the same coordinates as
+        ///   - contentArea: The part of the card that the code draws in, in the same coordinates as
         ///     `frame`.
         ///   - mask: The coverage of the card's background, content and border.
         ///   - background: The color of the card's background.
@@ -70,15 +70,15 @@ package struct StripContent: Sendable {
         ///   - rectangles: The rectangles of the card's code, in the strip's coordinates.
         package init(
             frame: CGRect,
-            codeArea: CGRect,
-            mask: CodeCardMask,
+            contentArea: CGRect,
+            mask: CardMask,
             background: UIColor,
             border: UIColor,
             runs: [GlyphRun],
             rectangles: [TextRectangle]
         ) {
             self.frame = frame
-            self.codeArea = codeArea
+            self.contentArea = contentArea
             self.mask = mask
             self.background = background
             self.border = border
@@ -103,7 +103,7 @@ package struct StripContent: Sendable {
     @MainActor package init(
         runs: [GlyphRun],
         rectangles: [TextRectangle],
-        cards: [CodeCard] = [],
+        cards: [Card] = [],
         width: CGFloat,
         height: CGFloat,
         scale: CGFloat,
@@ -149,7 +149,7 @@ package struct StripContent: Sendable {
     }
 }
 
-extension StripContent.CodeCard {
+extension StripContent.Card {
     /// Draws the card with Core Graphics, as a strip draws it with Metal.
     ///
     /// - Parameters:
@@ -176,7 +176,7 @@ extension StripContent.CodeCard {
             width: CGFloat(right - left) / scale,
             height: CGFloat(bottom - top) / scale
         )
-        let layers: [(CodeCardMask.Channel, (CGContext) -> Void)] = [
+        let layers: [(CardMask.Channel, (CGContext) -> Void)] = [
             (
                 .background,
                 { context in
@@ -187,7 +187,7 @@ extension StripContent.CodeCard {
             (
                 .content,
                 { context in
-                    context.clip(to: codeArea)
+                    context.clip(to: contentArea)
                     GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
                 }
             ),
@@ -284,7 +284,7 @@ package final class StripRenderer {
     private var turn: UInt64 = 0
 
     /// The textures of the cards' masks that strips drew last, by what each mask is drawn for.
-    private var maskTextures: [CodeCardMask.Key: any MTLTexture] = [:]
+    private var maskTextures: [CardMask.Key: any MTLTexture] = [:]
 
     /// The most textures of masks that the renderer keeps before it starts over.
     private static let maskTextureLimit = 32
@@ -500,7 +500,7 @@ package final class StripRenderer {
     /// Encodes a card's background, code and border, each through its channel of the card's
     /// mask, and returns whether the glyph renderer encoded all of them.
     private func encode(
-        _ card: StripContent.CodeCard,
+        _ card: StripContent.Card,
         shiftedBy dx: CGFloat,
         viewportSize: CGSize,
         scale: CGFloat,
@@ -517,7 +517,7 @@ package final class StripRenderer {
             rectangle.frame = rectangle.frame.offsetBy(dx: dx, dy: 0)
             return rectangle
         }
-        var layers: [(CodeCardMask.Channel, [GlyphRun], [TextRectangle])] = []
+        var layers: [(CardMask.Channel, [GlyphRun], [TextRectangle])] = []
         if card.background.cgColor.alpha > 0 {
             layers.append(
                 (
@@ -541,7 +541,7 @@ package final class StripRenderer {
         for (channel, runs, rectangles) in layers {
             var scissor = whole
             if channel == .content {
-                let area = card.codeArea.offsetBy(dx: dx, dy: 0)
+                let area = card.contentArea.offsetBy(dx: dx, dy: 0)
                 let left = min(max(0, Int((area.minX * scale).rounded())), pixelWidth)
                 let top = min(max(0, Int((area.minY * scale).rounded())), pixelHeight)
                 let right = min(max(left, Int((area.maxX * scale).rounded())), pixelWidth)
@@ -570,7 +570,7 @@ package final class StripRenderer {
 
     /// Returns the texture of a card's mask, which the renderer creates the first time that a
     /// strip draws through it, or `nil` if Metal creates none.
-    private func maskTexture(for mask: CodeCardMask) -> (any MTLTexture)? {
+    private func maskTexture(for mask: CardMask) -> (any MTLTexture)? {
         if let texture = maskTextures[mask.key] {
             return texture
         }

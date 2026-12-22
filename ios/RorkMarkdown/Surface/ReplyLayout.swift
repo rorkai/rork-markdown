@@ -30,7 +30,7 @@ package struct PlacedUnit {
     ///
     /// The lines of such a unit do not wrap, and the view scrolls them sideways with the rest of
     /// the block.
-    package let codeBlock: UInt64?
+    package let card: UInt64?
 
     /// The heights in points from the top of the reply that the unit's box and its ink span
     /// together.
@@ -121,7 +121,7 @@ package struct PlacedBackground {
 }
 
 /// A code block at the root of a reply and the card it sits on.
-package struct PlacedCodeBlock {
+package struct PlacedCard {
     /// The id of the block.
     package let id: UInt64
 
@@ -785,7 +785,7 @@ package final class ReplyLayout {
         }
 
         /// The block's id if it is a code block, whose units draw on the code block's card.
-        var codeBlock: UInt64? {
+        var card: UInt64? {
             !key.isPlainText && plan.rootKind == .code ? key.id : nil
         }
 
@@ -1672,7 +1672,7 @@ package final class ReplyLayout {
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
     /// waits for its first layout fills its estimated height. Code blocks at the root draw their
-    /// own card, so ``codeBlocks(in:limit:)`` finds them instead.
+    /// own card, so ``cards(in:limit:)`` finds them instead.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The backgrounds from top to bottom.
@@ -1718,8 +1718,8 @@ package final class ReplyLayout {
     ///   - rect: The area to look in, in points from the top of the reply.
     ///   - limit: The largest number of code blocks to return.
     /// - Returns: The code blocks from top to bottom, the topmost `limit` of them.
-    package func codeBlocks(in rect: CGRect, limit: Int = .max) -> [PlacedCodeBlock] {
-        var placed: [PlacedCodeBlock] = []
+    package func cards(in rect: CGRect, limit: Int = .max) -> [PlacedCard] {
+        var placed: [PlacedCard] = []
         var index = entries.partitioningIndex { bottom(of: $0) > rect.minY }
         while index < entries.count, placed.count < limit {
             let entry = entries[index]
@@ -1732,7 +1732,7 @@ package final class ReplyLayout {
                 !entry.isCustom
             {
                 placed.append(
-                    PlacedCodeBlock(
+                    PlacedCard(
                         id: entry.key.id,
                         frame: CGRect(
                             x: 0,
@@ -2061,7 +2061,7 @@ package final class ReplyLayout {
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
             isHeading: entry.plan.rootKind == .heading,
-            codeBlock: entry.codeBlock
+            card: entry.card
         )
     }
 
@@ -2551,7 +2551,7 @@ package final class ReplyLayout {
     ///
     /// - Parameter id: The id of the code block.
     /// - Returns: The width, or 0 if the card has no border or the reply has no such block.
-    func codeBlockBorderWidth(ofBlock id: UInt64) -> CGFloat {
+    func borderWidth(ofCard id: UInt64) -> CGFloat {
         positions[Key(id: id)].flatMap {
             styleReference(of: entries[$0]).style.codeBlockBackground?.borderWidth
         } ?? 0
