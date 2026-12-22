@@ -6,6 +6,7 @@ public struct MarkdownInlineElement: Hashable, Sendable {
         case text
         case codeSpan
         case link
+        case math
     }
 
     private let kind: Kind
@@ -26,6 +27,12 @@ public struct MarkdownInlineElement: Hashable, Sendable {
     ///
     /// By default it shows in the system's link color without an underline.
     public static let link = MarkdownInlineElement(kind: .link)
+
+    /// A formula in a line of text.
+    ///
+    /// By default it takes the color of the text around it. Only the foreground color has an
+    /// effect on it, also in a quote or a link.
+    @_spi(Math) public static let math = MarkdownInlineElement(kind: .math)
 }
 
 extension View {
