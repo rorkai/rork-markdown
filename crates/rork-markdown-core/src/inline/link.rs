@@ -28,6 +28,12 @@ pub(super) const TEXT_LIMIT: usize = 64;
 /// with the paragraph.
 const COPY_LIMIT: usize = 256;
 
+/// The most bytes of destinations and titles in the brackets of such a link.
+///
+/// A patch that moves a record carries its strings again, and an image inside the brackets can hold
+/// its whole picture in a `data:` URL.
+const STRING_LIMIT: usize = 4_096;
+
 /// The link that shows while the address after the `](` at the cursor arrives.
 #[derive(Clone, Debug, Default)]
 pub(super) enum Preview {
@@ -137,7 +143,7 @@ impl Inlines {
     ) -> Option<Kept> {
         let limit = nesting(self.outside(model));
         let bracket = self.delimiters.bracket()?;
-        let kept = model.keep_from(at(source, bracket.start), COPY_LIMIT)?;
+        let kept = model.keep_from(at(source, bracket.start), COPY_LIMIT, STRING_LIMIT)?;
         let height = self.delimiters.preview_link(limit, COPY_LIMIT, matches)?;
         if model.depth() + usize::from(height) > DEPTH_LIMIT + 1 {
             return None;

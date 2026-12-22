@@ -626,8 +626,8 @@ impl Model {
     }
 
     /// Copies the records that a wrap from `from` on may change, or returns `None` when there are
-    /// more than `limit` of them.
-    pub fn keep_from(&self, from: u32, limit: usize) -> Option<Kept> {
+    /// more than `most` of them or their strings hold more than `most_bytes` bytes.
+    pub fn keep_from(&self, from: u32, most: usize, most_bytes: usize) -> Option<Kept> {
         let first = self.path.last()? + 1;
         let records = &self.document.blocks.last()?.records;
         let mut index = first + records[first..].partition_point(|record| record.start < from);
@@ -639,9 +639,20 @@ impl Model {
         {
             index -= 1;
         }
-        (records.len() - index <= limit).then(|| Kept {
+        let kept = &records[index..];
+        if kept.len() > most {
+            return None;
+        }
+        let strings = kept
+            .iter()
+            .flat_map(|record| &record.values[..record.kind.string_count()]);
+        let bytes: usize = strings
+            .filter_map(|&id| self.document.strings.get(id))
+            .map(str::len)
+            .sum();
+        (bytes <= most_bytes).then(|| Kept {
             index,
-            records: records[index..].to_vec(),
+            records: kept.to_vec(),
         })
     }
 
