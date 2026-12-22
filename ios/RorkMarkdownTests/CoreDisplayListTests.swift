@@ -64,7 +64,10 @@ private let lineWidth: CGFloat = 1_000
 
 /// Returns the core's display list of one paragraph in the system font at 17 points, with the
 /// fonts that fallback picks for the text that the system font cannot show.
-private func coreDisplayList(_ text: String) throws -> CoreDisplayList {
+private func coreDisplayList(
+    _ text: String,
+    width: CGFloat = lineWidth
+) throws -> CoreDisplayList {
     let state = try CoreFontState()
     let instance = try state.add(UIFont.systemFont(ofSize: 17))
     return try state.displayList(
@@ -72,7 +75,7 @@ private func coreDisplayList(_ text: String) throws -> CoreDisplayList {
         runs: [
             CoreFontState.StyleRun(range: 0..<text.utf8.count, fontInstance: instance, textStyle: 0)
         ],
-        style: CoreFontState.ParagraphStyle(width: lineWidth)
+        style: CoreFontState.ParagraphStyle(width: width)
     )
 }
 
@@ -169,6 +172,55 @@ func closestPositionToACaretHasThatCaret(sample: CaretSample) throws {
             "\(caret.position) found \(closest)"
         )
     }
+}
+
+@Test(
+    "The grapheme clusters of a line give every range on it the edges of its selection",
+    arguments: CaretSample.all + [
+        CaretSample(name: "kerning", text: "AVAVA To. fi ffl"),
+        CaretSample(name: "tabs and spaces", text: "a\tb  \tc   "),
+        CaretSample(name: "line start inside a cluster", text: "abc \u{0301}d abc"),
+    ],
+    [lineWidth, 60]
+)
+func graphemeEdgesPlaceEveryRange(sample: CaretSample, width: CGFloat) throws {
+    let displayList = try coreDisplayList(sample.text, width: width)
+    var mismatches: [String] = []
+    for (groupIndex, group) in displayList.lineGroups.enumerated() {
+        for (lineIndex, line) in group.lines.enumerated() {
+            let clusters = try displayList.graphemeEdges(
+                ofLine: lineIndex,
+                inLineGroup: groupIndex
+            )
+            for start in line.textRange {
+                for end in (start + 1)...line.textRange.upperBound {
+                    let extents = clusters.covered(by: start..<end).contiguousExtents()
+                    let selected = try displayList.selectionRects(for: start..<end, in: .infinite)
+                        .map(\.rect)
+                    let agree =
+                        extents.count == selected.count
+                        && zip(extents, selected).allSatisfy {
+                            abs($0.lowerBound - $1.minX) < 0.001
+                                && abs($0.upperBound - $1.maxX) < 0.001
+                        }
+                    if !agree {
+                        mismatches.append("\(start)..<\(end): \(extents) not \(selected)")
+                    }
+                }
+            }
+        }
+    }
+    #expect(mismatches.isEmpty, "\(mismatches.joined(separator: "\n"))")
+}
+
+@Test("Clusters far along a line lie side by side where the core selects them as one")
+func distantClustersLieSideBySide() throws {
+    let text = String(repeating: "a字", count: 1_000)
+    let displayList = try coreDisplayList(text, width: 100_000)
+    let selected = try displayList.selectionRects(for: 0..<text.utf16.count, in: .infinite)
+    let clusters = try displayList.graphemeEdges(ofLine: 0, inLineGroup: 0)
+    #expect(clusters.count == text.count)
+    #expect(clusters[...].contiguousExtents().count == selected.count)
 }
 
 @Test("A range across more lines than the first array holds gives a rectangle for each line")

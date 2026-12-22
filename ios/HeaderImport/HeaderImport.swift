@@ -143,6 +143,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
             let visible = RmdRect(x: 0, y: 0, width: 100, height: 100)
             var selectionRects = [RmdSelectionRect](repeating: RmdSelectionRect(), count: 4)
             var lineRects = [RmdRect](repeating: RmdRect(), count: 4)
+            var edges = [RmdGraphemeEdges](repeating: RmdGraphemeEdges(), count: 4)
             var rectCount = 0
             var identities = [UInt32](repeating: 0, count: 4)
             var identityCount = 0
@@ -216,6 +217,14 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     &lineRects,
                     lineRects.count,
                     &rectCount
+                ),
+                rmd_display_list_grapheme_edges(
+                    displayList,
+                    0,
+                    0,
+                    &edges,
+                    edges.count,
+                    &clusterCount
                 ),
                 rmd_display_list_formulas_shown_as_source(
                     displayList,

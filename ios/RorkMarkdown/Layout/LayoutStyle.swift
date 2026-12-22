@@ -78,19 +78,19 @@ package struct TaskBoxStyle: Sendable {
     /// paragraph that runs right to left.
     ///
     /// - Parameters:
-    ///   - tab: The frame of the tab, in the block's coordinates.
+    ///   - tab: The left and right edges of the tab, in the block's coordinates.
     ///   - baseline: The line's baseline, in the block's coordinates.
     ///   - font: The tab's font, or `nil` to center the box half its side above the baseline.
     ///   - isRightToLeft: Whether the tab's paragraph runs right to left.
     /// - Returns: The box's frame, in the block's coordinates.
     package func frame(
-        onTab tab: CGRect,
+        onTab tab: ClosedRange<CGFloat>,
         baseline: CGFloat,
         font: UIFont?,
         isRightToLeft: Bool
     ) -> CGRect {
         let center = baseline - (font?.xHeight ?? side) / 2
-        let x = isRightToLeft ? tab.maxX - side : tab.minX
+        let x = isRightToLeft ? tab.upperBound - side : tab.lowerBound
         return CGRect(x: x, y: (center - side / 2).rounded(), width: side, height: side)
     }
 
