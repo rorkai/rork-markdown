@@ -148,6 +148,11 @@ struct Scenario {
         /// per second.
         case scrollCards = "scroll-cards"
 
+        /// Scrolls down and back up at 2,400 points per second through a conversation whose replies
+        /// each hold ten photos that the app draws, and first makes the views of ten photos to time
+        /// them.
+        case scrollImages = "scroll-images"
+
         /// Whether the run shows its messages in a SwiftUI scroll view, through the core parser.
         var showsSwiftUI: Bool {
             self == .streamLongSwiftUI || opensReply
