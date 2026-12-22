@@ -389,10 +389,10 @@ func scrolledCodeKeepsSelectionInsideItsCard(engine: TextEngine) async throws {
     let reply = await laidOutReply("Intro.\n\n```swift\n\(line)\nlet b = 2\n```", engine: engine)
         .layout
     let bounds = CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
-    let block = try #require(reply.codeBlocks(in: bounds).first)
+    let block = try #require(reply.cards(in: bounds).first)
     let border = try #require(TextSize.standard.style.codeBlockBackground).borderWidth
     let card = block.frame.insetBy(dx: border, dy: 0)
-    let scrollRange = block.contentWidth - block.frame.width
+    let scrollRange = block.content.upperBound - block.frame.width
     #expect(scrollRange > 0)
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
@@ -518,8 +518,7 @@ func lineMoveOntoALineInsideACharacterLandsAfterIt(
     surface.reply = document.layout
     let unit = try #require(document.layout.allUnits().first)
     try #require(unit.layout.lines.count >= 2)
-    let second = unit.layout.lines[1].bounds
-    try #require(unit.layout.textRange(onLinesIn: second.minY..<second.maxY).lowerBound == 2)
+    try #require(unit.layout.start(ofLine: 1) == 2)
     let start = surface.beginningOfDocument
     let position = try #require(surface.position(from: start, offset: offset))
     let below = try #require(surface.position(from: position, in: .down, offset: 1))

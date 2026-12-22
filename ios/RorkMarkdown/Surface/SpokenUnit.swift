@@ -27,6 +27,9 @@ final class SpokenUnit {
         }
     }
 
+    /// The id of the block on whose card the unit lies, or `nil` for a unit outside cards.
+    private let card: UInt64?
+
     private let formulas: [LaidOutFormula]
     private let isHeading: Bool
     private let characters: NSString
@@ -35,6 +38,7 @@ final class SpokenUnit {
 
     /// Creates what VoiceOver reads for a unit whose layout holds a formula.
     init(_ unit: PlacedUnit) {
+        card = unit.card
         formulas = unit.layout.formulas
         isHeading = unit.isHeading
         characters = unit.layout.text as NSString
@@ -85,6 +89,7 @@ final class SpokenUnit {
         let elements = zip(parts, frames).map { range, frames in
             let element = SpokenUnitElement(in: view, spoken: self, range: range, frames: frames)
             element.accessibilityTraits = isHeading ? .header : .staticText
+            element.card = frames == nil ? nil : card
             return element
         }
         let links = layout.links.filter { !$0.frames.isEmpty }.map { link in
@@ -95,6 +100,7 @@ final class SpokenUnit {
                 frames: link.frames
             )
             element.accessibilityTraits = .link
+            element.card = card
             element.activate = { openLink(link.destination) }
             return element
         }
@@ -185,7 +191,7 @@ final class SpokenUnit {
 ///
 /// Its words come from the core when VoiceOver first asks for them, because a reply can hold many
 /// formulas.
-final class SpokenUnitElement: UIAccessibilityElement {
+final class SpokenUnitElement: CardContentElement {
     /// Opens the link that the element stands for, or `nil` for text.
     var activate: (() -> Void)?
 
@@ -246,15 +252,16 @@ final class SpokenUnitElement: UIAccessibilityElement {
     override var accessibilityPath: UIBezierPath? {
         get {
             guard let frames, frames.count > 1, let top = place?.top,
-                let view = accessibilityContainer as? UIView
+                let surface = accessibilityContainer as? MarkdownSurfaceView
             else {
                 return nil
             }
             let path = UIBezierPath()
-            for frame in frames {
-                path.append(UIBezierPath(rect: frame.offsetBy(dx: 0, dy: top)))
+            for frame in frames.map({ $0.offsetBy(dx: 0, dy: top) }) {
+                let shown = card.map { surface.shownFrame(of: frame, onCard: $0) } ?? frame
+                path.append(UIBezierPath(rect: shown))
             }
-            return UIAccessibility.convertToScreenCoordinates(path, in: view)
+            return UIAccessibility.convertToScreenCoordinates(path, in: surface)
         }
         set {}
     }

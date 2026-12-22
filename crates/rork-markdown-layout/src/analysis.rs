@@ -32,19 +32,37 @@
 //! the analysis does not know, so the analysis follows UAX #14 there.
 //!
 //! UAX #14 leaves the words of scripts such as Thai, Lao, Khmer and Myanmar to a dictionary, and
-//! gives their letters and marks the class SA. The analysis carries no dictionary, so two
-//! characters of the class SA have no opportunity between them, and such text breaks only where
-//! other rules allow, such as after a space or a punctuation mark. A mark of the class SA right
-//! after a tab is the one exception, because it takes the tab's class as any combining mark
-//! does. ICU4X alone would break around a few of them, such as the Lao letter U+0EA3.
+//! gives their letters and marks the class SA. The analysis carries no dictionary, so it takes the
+//! opportunities between two characters of the class SA from the platform's [`BreakIterator`]. In
+//! a paragraph with such characters it also takes the opportunities at quotation marks from there,
+//! because TextKit 2 breaks on the outer side of the marks around a word, where UAX #14 does not.
+//! Without a break iterator, two characters of the class SA have no opportunity between them, and
+//! such text breaks only where other rules allow, such as after a space or a punctuation mark. A
+//! mark of the class SA right after a tab is the one exception, because it takes the tab's class
+//! as any combining mark does. ICU4X alone would break around a few of them, such as the Lao
+//! letter U+0EA3.
+//!
+//! TextKit 2 fits such text by the composed character sequences of `NSString`, which can be longer
+//! than grapheme clusters. In text of the class SA, a composed character sequence also holds every
+//! mark after a letter or a digit, such as U+102C, and the letter after a virama that follows a
+//! letter or a mark, such as the letter after U+103A or U+17D2, also with a U+200D between them. A
+//! virama after a digit and its marks joins no letter. A line ends at an opportunity inside such a
+//! sequence only when the whole sequence fits, and a line that breaks inside a word does not split
+//! one, on the iOS 26.5 and 27.2 simulators (2026-12-22). When not even the sequence that starts a
+//! line fits, the core ends the line at the first opportunity inside it, or after it when it has
+//! none. It also ends a sequence at the first grapheme cluster boundary after 32 characters, so
+//! that the time that layout takes stays linear in the length of the text.
 //!
 //! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary, with
 //! two changes that TextKit 2 makes on macOS 27.0.1 and on the iOS 27.2 simulator (2026-12-18).
 //! A colon ends a word, as in `key:value`, where UAX #29 and the iOS 26.5 simulator let the colon
 //! join two letters, and a Hangul character and a letter or number of another script next to it
-//! belong to different words, as in `USB포트`. The colons are U+003A, U+FE55 and U+FF1A. Han, Hiragana and Thai text has no word boundaries of
-//! that kind, so each of its grapheme clusters is a word of its own, while a run of Katakana is
-//! one word.
+//! belong to different words, as in `USB포트`. The colons are U+003A, U+FE55 and U+FF1A. Han and
+//! Hiragana text has no word boundaries of that kind, so each of its grapheme clusters is a word of
+//! its own, while a run of Katakana is one word. Between two characters of the class SA, the words
+//! are the pieces between the opportunities that the [`BreakIterator`] finds, and such a character
+//! and a letter or number beside it belong to one word unless that is a Han, Hiragana, Katakana or
+//! Hangul character. Without a break iterator, each grapheme cluster of the class SA is a word.
 //!
 //! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
 //! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
@@ -67,9 +85,10 @@
 //! are those of macOS 27.0.1, observed on 2026-12-17. The word boundaries were observed on
 //! 2026-12-17.
 
-use std::fmt;
 use std::iter::Peekable;
 use std::ops::Range;
+use std::sync::Arc;
+use std::{fmt, mem};
 
 use icu_properties::props::{BidiClass, GeneralCategory, GeneralCategoryGroup, LineBreak, Script};
 use icu_properties::{CodePointMapData, PropertyNamesShort, PropertyNamesShortBorrowed};
@@ -138,6 +157,23 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The platform's knowledge of where lines can break inside text of the scripts that are written
+/// without spaces between words, such as Thai, Lao, Khmer and Burmese, which takes a dictionary.
+///
+/// An [`Analyzer`] calls it on the thread that analyzes, and analyzers on several threads can call
+/// it at the same time.
+pub trait BreakIterator: Send + Sync {
+    /// Adds to `breaks`, which is empty, the byte offsets in `text` where a line can start, in
+    /// increasing order.
+    ///
+    /// `text` is a paragraph that holds at least one character of such a script. The analyzer
+    /// reads only the offsets between two characters of such scripts and those right before and
+    /// after a quotation mark, because UAX #14 gives the others, and passes over an offset inside
+    /// a grapheme cluster. The same text always gets the same offsets, because a layout can keep
+    /// them.
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>);
+}
+
 /// The results of analyzing a text, which [`Analyzer::analyze`] fills in and line layout reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Analysis {
@@ -147,6 +183,7 @@ pub struct Analysis {
     script_runs: Vec<ScriptRun>,
     grapheme_boundaries: Vec<u64>,
     tab_marks: Vec<u64>,
+    joined_clusters: Vec<u64>,
     word_boundaries: Vec<u64>,
 }
 
@@ -155,31 +192,6 @@ impl Analysis {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Gives back the room that the lists of the analysis have past their lengths, as
-    /// [`shrink_to_length`](crate::shrink_to_length) does, so that an analysis that a layout keeps
-    /// for a paragraph that grew shorter holds no more than its text needs.
-    pub(crate) fn shrink_to_length(&mut self) {
-        crate::shrink_to_length(&mut self.paragraph_directions);
-        crate::shrink_to_length(&mut self.break_opportunities);
-        crate::shrink_to_length(&mut self.level_runs);
-        crate::shrink_to_length(&mut self.script_runs);
-        crate::shrink_to_length(&mut self.grapheme_boundaries);
-        crate::shrink_to_length(&mut self.tab_marks);
-        crate::shrink_to_length(&mut self.word_boundaries);
-    }
-
-    /// Returns the bytes that the lists of the analysis take, room past their lengths included.
-    #[cfg(test)]
-    pub(crate) fn held(&self) -> usize {
-        crate::held(&self.paragraph_directions)
-            + crate::held(&self.break_opportunities)
-            + crate::held(&self.level_runs)
-            + crate::held(&self.script_runs)
-            + crate::held(&self.grapheme_boundaries)
-            + crate::held(&self.tab_marks)
-            + crate::held(&self.word_boundaries)
     }
 
     /// The paragraphs of the text in order, each with its direction, which together cover all of
@@ -244,13 +256,20 @@ impl Analysis {
         has_bit(&self.tab_marks, offset)
     }
 
+    /// Whether the grapheme cluster that starts at `offset` belongs to the same composed character
+    /// sequence as the one before it, as the module describes for text of the class SA.
+    pub(crate) fn joins_cluster_before(&self, offset: u32) -> bool {
+        has_bit(&self.joined_clusters, offset)
+    }
+
     /// Whether a word starts or ends at `offset`, a byte offset in the analyzed text, by the word
     /// boundaries of UAX #29 with the changes that the module describes.
     ///
-    /// The analysis carries no dictionary, so every grapheme cluster of a script that needs one to
-    /// find its words, such as Han, Hiragana or Thai, starts a word of its own. Both ends of the
-    /// text and of each paragraph are boundaries, and an offset past the end of the text is none.
-    /// Empty text has no words and so no boundaries.
+    /// The analysis carries no dictionary, so every grapheme cluster of Han or Hiragana text
+    /// starts a word of its own, and so does every grapheme cluster of a script such as Thai when
+    /// the analyzer has no [`BreakIterator`]. Both ends of the text and of each paragraph are
+    /// boundaries, and an offset past the end of the text is none. Empty text has no words and so
+    /// no boundaries.
     #[must_use]
     pub fn is_word_boundary(&self, offset: u32) -> bool {
         has_bit(&self.word_boundaries, offset)
@@ -308,59 +327,22 @@ impl Analysis {
         }
     }
 
-    /// Returns the first offset where this analysis and `other`, the analysis of another text,
-    /// differ in anything that line layout reads, or `None` when they are the same. Two runs or
-    /// paragraphs that differ only in where they end differ from the earlier of their ends.
-    pub(crate) fn first_difference(&self, other: &Self) -> Option<u32> {
-        let Self {
-            paragraph_directions,
-            break_opportunities,
-            level_runs,
-            script_runs,
-            grapheme_boundaries,
-            tab_marks,
-            word_boundaries,
-        } = self;
-        let opportunity = break_opportunities
-            .iter()
-            .zip(&other.break_opportunities)
-            .find(|(old, new)| old != new)
-            .map(|(old, new)| old.offset.min(new.offset))
-            .or_else(|| {
-                let shorter = break_opportunities
-                    .len()
-                    .min(other.break_opportunities.len());
-                [break_opportunities, &other.break_opportunities]
-                    .iter()
-                    .find_map(|opportunities| opportunities.get(shorter))
-                    .map(|opportunity| opportunity.offset)
-            });
-        [
-            first_run_difference(paragraph_directions, &other.paragraph_directions, |run| {
-                (run.range.clone(), run.direction)
-            }),
-            opportunity,
-            first_run_difference(level_runs, &other.level_runs, |run| {
-                (run.range.clone(), run.level)
-            }),
-            first_run_difference(script_runs, &other.script_runs, |run| {
-                (run.range.clone(), run.script)
-            }),
-            first_bit_difference(grapheme_boundaries, &other.grapheme_boundaries),
-            first_bit_difference(tab_marks, &other.tab_marks),
-            first_bit_difference(word_boundaries, &other.word_boundaries),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-    }
-
     fn mark_grapheme_boundary(&mut self, offset: u32) {
         set_bit(&mut self.grapheme_boundaries, offset);
     }
 
     fn keep_with_tab(&mut self, offset: u32) {
         set_bit(&mut self.tab_marks, offset);
+    }
+
+    /// Records that the grapheme cluster at `offset` belongs to the composed character sequence of
+    /// the one before it. Most text has no such cluster, so the set takes room only once it does.
+    fn join_cluster(&mut self, offset: u32) {
+        if self.joined_clusters.is_empty() {
+            self.joined_clusters
+                .resize(self.grapheme_boundaries.len(), 0);
+        }
+        set_bit(&mut self.joined_clusters, offset);
     }
 
     fn mark_word_boundary(&mut self, offset: u32) {
@@ -387,6 +369,7 @@ impl Analysis {
             for offset in range.start + 1..range.end {
                 clear_bit(&mut self.grapheme_boundaries, offset);
                 clear_bit(&mut self.tab_marks, offset);
+                clear_bit(&mut self.joined_clusters, offset);
                 clear_bit(&mut self.word_boundaries, offset);
             }
         }
@@ -458,43 +441,6 @@ fn has_bit(bits: &[u64], offset: u32) -> bool {
         .is_some_and(|bits| bits & (1 << (offset % 64)) != 0)
 }
 
-/// Returns the first offset where the runs `old` and `new` differ, given each run's range and
-/// value, or `None` when they are the same. A run that only ends at another offset differs from
-/// the earlier of the two ends, and a run that only one of them holds differs from its start.
-fn first_run_difference<T, V: PartialEq>(
-    old: &[T],
-    new: &[T],
-    parts: impl Fn(&T) -> (Range<u32>, V),
-) -> Option<u32> {
-    for (old, new) in old.iter().zip(new) {
-        let ((old_range, old_value), (new_range, new_value)) = (parts(old), parts(new));
-        if old_range.start != new_range.start || old_value != new_value {
-            return Some(old_range.start.min(new_range.start));
-        }
-        if old_range.end != new_range.end {
-            return Some(old_range.end.min(new_range.end));
-        }
-    }
-    let shorter = old.len().min(new.len());
-    [old, new]
-        .iter()
-        .find_map(|runs| runs.get(shorter))
-        .map(|run| parts(run).0.start)
-}
-
-/// Returns the first offset whose bit differs between `old` and `new`, two sets with a bit for
-/// each byte offset of a text, or `None` when they hold the same bits.
-fn first_bit_difference(old: &[u64], new: &[u64]) -> Option<u32> {
-    (0..old.len().max(new.len())).find_map(|word| {
-        let differ = old.get(word).copied().unwrap_or(0) ^ new.get(word).copied().unwrap_or(0);
-        (differ != 0).then(|| {
-            u32::try_from(word * 64)
-                .unwrap_or(u32::MAX)
-                .saturating_add(differ.trailing_zeros())
-        })
-    })
-}
-
 /// Sets the bit of `offset` in `bits`, a bit for each byte offset of the text.
 fn set_bit(bits: &mut [u64], offset: u32) {
     let word = usize::try_from(offset / 64).unwrap_or(usize::MAX);
@@ -537,6 +483,9 @@ pub struct Analyzer {
     open_isolates: Vec<Option<usize>>,
     directional_status: Vec<DirectionalStatus>,
     rewritten_text: String,
+    break_iterator: Option<Arc<dyn BreakIterator>>,
+    has_dictionary_breaks: bool,
+    dictionary_breaks: Vec<usize>,
 }
 
 impl Analyzer {
@@ -545,6 +494,13 @@ impl Analyzer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Gives the analyzer the platform's break iterator, in place of any earlier one, or takes it
+    /// away with `None`. Every later analysis takes the opportunities between two characters of the
+    /// class SA from it, as the module describes.
+    pub fn set_break_iterator(&mut self, break_iterator: Option<Arc<dyn BreakIterator>>) {
+        self.break_iterator = break_iterator;
     }
 
     /// Analyzes `text` and replaces what `analysis` held with the result.
@@ -556,7 +512,8 @@ impl Analyzer {
     /// Each mandatory break of UAX #14, such as after a line feed or the line separator U+2028,
     /// ends a line. A carriage return and the line feed after it end one line together.
     ///
-    /// The time and memory it takes grow in proportion to the length of `text`.
+    /// The time and memory it takes grow in proportion to the length of `text`, apart from what the
+    /// [`BreakIterator`] takes for the text that it gets.
     ///
     /// # Errors
     ///
@@ -583,6 +540,7 @@ impl Analyzer {
         analysis.script_runs.clear();
         analysis.grapheme_boundaries.clear();
         analysis.tab_marks.clear();
+        analysis.joined_clusters.clear();
         analysis.word_boundaries.clear();
         if !text.is_empty() {
             analysis.grapheme_boundaries.resize(text.len() / 64 + 1, 0);
@@ -592,6 +550,7 @@ impl Analyzer {
         let mut start = 0;
         while start < text.len() {
             let end = paragraph_end(text, start);
+            self.find_dictionary_breaks(&text[start..end]);
             self.analyze_paragraph(text, start..end, &options, analysis);
             start = end;
         }
@@ -600,7 +559,8 @@ impl Analyzer {
         Ok(())
     }
 
-    /// Analyzes the paragraph of `text` in `range` and adds the result to `analysis`.
+    /// Analyzes the paragraph of `text` in `range`, which [`Self::find_dictionary_breaks`] read
+    /// last, and adds the result to `analysis`.
     fn analyze_paragraph(
         &mut self,
         text: &str,
@@ -632,7 +592,8 @@ impl Analyzer {
         let levels = self.analysis.bidi_levels();
         let mut mandatory_at = None;
         let mut after_hangul_cluster = false;
-        let mut after_complex_context = false;
+        let mut dictionary_breaks = self.dictionary_breaks();
+        let mut sequence = ComposedSequence::default();
         let mut after_tab = AfterTab::Other;
         let mut after_space = false;
         let mut characters = paragraph.char_indices().peekable();
@@ -648,7 +609,6 @@ impl Analyzer {
             let grapheme_start = info.is_none_or(|info| info.is_grapheme_start());
             let hangul = info.is_some_and(|info| info.script == Script::Hangul);
             let class = line_breaks.get(character);
-            let complex_context = class == LineBreak::ComplexContext;
             let resolved = resolved_class(character, class);
             let wraps_in_15_1 = info.is_some_and(|info| info.is_soft_wrap_opportunity());
             let can_start_line =
@@ -657,18 +617,20 @@ impl Analyzer {
             let joins_tab = with_tab || after_tab != AfterTab::Other && resolved == LineBreak::ZWJ;
             let leaves_space =
                 after_space && matches!(resolved, LineBreak::CombiningMark | LineBreak::ZWJ);
+            let dictionary_break = dictionary_breaks.can_start_line(start, class);
+            if sequence.takes(character, class, grapheme_start) && grapheme_start {
+                analysis.join_cluster(offset);
+            }
             if start > 0 {
-                let kept_together =
-                    after_hangul_cluster && hangul || after_complex_context && complex_context;
+                let kept_together = after_hangul_cluster && hangul || with_tab;
                 let wraps = (grapheme_start || leaves_space)
                     && (after_tab == AfterTab::Tab && breaks_after_tab(character, resolved)
-                        || !(kept_together || with_tab) && can_start_line);
+                        || dictionary_break.unwrap_or(!kept_together && can_start_line));
                 let mandatory = mandatory_at == Some(offset);
                 let tab = grapheme_start && character == '\t';
                 let opportunity = break_opportunity(offset, mandatory, wraps, tab);
                 analysis.break_opportunities.extend(opportunity);
             }
-            after_complex_context = complex_context;
             after_tab = after_tab.then(character, resolved);
             after_space = character == ' ';
             let next = characters.peek().map(|&(_, next)| next);
@@ -710,6 +672,30 @@ impl Analyzer {
         self.mark_word_boundaries(paragraph, range.start, analysis);
     }
 
+    /// Returns where lines can start in the paragraph that [`Self::find_dictionary_breaks`] read.
+    fn dictionary_breaks(&self) -> DictionaryBreaks<impl Iterator<Item = usize> + '_> {
+        DictionaryBreaks {
+            line_starts: self.dictionary_breaks.iter().copied().peekable(),
+            is_complete: self.has_dictionary_breaks,
+            after_complex_context: false,
+            after_quotation_mark: false,
+        }
+    }
+
+    /// Asks the break iterator where a line can start in `paragraph` when the paragraph holds a
+    /// character of the class SA, and records whether it did, with the offsets that it found.
+    fn find_dictionary_breaks(&mut self, paragraph: &str) {
+        self.dictionary_breaks.clear();
+        let asked = self
+            .break_iterator
+            .as_ref()
+            .filter(|_| paragraph.chars().any(is_complex_context));
+        self.has_dictionary_breaks = asked.is_some();
+        if let Some(break_iterator) = asked {
+            break_iterator.line_breaks(paragraph, &mut self.dictionary_breaks);
+        }
+    }
+
     /// Adds to `analysis` the direction that `parley_engine` found for the paragraph in `range`,
     /// and the break before it where a line must end, unless the paragraph starts the text.
     fn start_paragraph(&self, range: &Range<usize>, analysis: &mut Analysis) {
@@ -732,28 +718,51 @@ impl Analyzer {
 
     /// Marks in `analysis` each word boundary that `parley_engine` found in `paragraph`, the
     /// paragraph that starts at byte `start` of the analyzed text, and each one that the module
-    /// adds around a colon and between Hangul and another script. A mark or a format character
-    /// stays with the character before it.
+    /// adds around a colon and between Hangul and another script. Between two characters of the
+    /// class SA that the break iterator read, the offsets that it found are the boundaries. A mark
+    /// or a format character stays with the character before it.
     fn mark_word_boundaries(&self, paragraph: &str, start: usize, analysis: &mut Analysis) {
         let categories = CodePointMapData::<GeneralCategory>::new();
         let infos = self.analysis.char_info();
+        let mut dictionary_breaks = self.dictionary_breaks.iter().copied().peekable();
+        let mut part_before = WordPart::Other;
         let mut before = None;
         for ((offset, character), info) in paragraph.char_indices().zip(infos) {
             let category = categories.get(character);
+            let letter = GeneralCategoryGroup::Letter.contains(category)
+                || GeneralCategoryGroup::Number.contains(category);
+            let part = if self.has_dictionary_breaks && is_complex_context(character) {
+                WordPart::Dictionary
+            } else if letter && !joins_no_dictionary_word(info.script) {
+                WordPart::Letter
+            } else {
+                WordPart::Other
+            };
+            while dictionary_breaks.next_if(|&at| at < offset).is_some() {}
+            let word_boundary = match (part_before, part) {
+                (WordPart::Dictionary, WordPart::Dictionary) => {
+                    dictionary_breaks.next_if_eq(&offset).is_some() && info.is_grapheme_start()
+                }
+                (WordPart::Dictionary, WordPart::Letter)
+                | (WordPart::Letter, WordPart::Dictionary) => false,
+                _ => info.is_word_boundary(),
+            };
             if GeneralCategoryGroup::Mark.contains(category) || category == GeneralCategory::Format
             {
-                if info.is_word_boundary() {
+                if part == WordPart::Dictionary || character == '\u{200B}' {
+                    part_before = part;
+                }
+                if word_boundary {
                     analysis.mark_word_boundary(byte_offset(start + offset));
                 }
                 continue;
             }
-            let letter = GeneralCategoryGroup::Letter.contains(category)
-                || GeneralCategoryGroup::Number.contains(category);
+            part_before = part;
             let hangul = letter && info.script == Script::Hangul;
             let splits = before.is_some_and(|(colon, letter_before, hangul_before)| {
                 colon || is_colon(character) || letter && letter_before && hangul != hangul_before
             });
-            if info.is_word_boundary() || splits {
+            if word_boundary || splits {
                 analysis.mark_word_boundary(byte_offset(start + offset));
             }
             before = Some((is_colon(character), letter, hangul));
@@ -767,6 +776,26 @@ impl fmt::Debug for Analyzer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Analyzer").finish_non_exhaustive()
     }
+}
+
+/// What a character adds to a word of a paragraph that the break iterator read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WordPart {
+    /// A character of the class SA, whose words the break iterator found.
+    Dictionary,
+    /// A letter or number that forms one word with a character of the class SA beside it.
+    Letter,
+    /// Any other character.
+    Other,
+}
+
+/// Returns whether a letter of `script` never belongs to the word of a character of the class SA
+/// beside it.
+fn joins_no_dictionary_word(script: Script) -> bool {
+    matches!(
+        script,
+        Script::Han | Script::Hiragana | Script::Katakana | Script::Hangul
+    )
 }
 
 /// Returns the bidi level of the grapheme cluster that starts with the first character of `rest`,
@@ -976,6 +1005,22 @@ fn break_opportunity(
     })
 }
 
+/// Returns whether `character` has the class SA of UAX #14, which the property data calls Complex
+/// Context.
+fn is_complex_context(character: char) -> bool {
+    character >= '\u{0E00}'
+        && CodePointMapData::<LineBreak>::new().get(character) == LineBreak::ComplexContext
+}
+
+/// Returns whether `character` is a virama of the class SA that joins the letter after it to the
+/// composed character sequence before it. The Ahom killer U+1172B joins no letter.
+fn joins_next_letter(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0E3A}' | '\u{0EBA}' | '\u{1039}' | '\u{103A}' | '\u{17D2}' | '\u{1A60}'
+    )
+}
+
 /// Returns whether `character` is a nonspacing, spacing or enclosing mark.
 fn is_mark(character: char) -> bool {
     matches!(
@@ -1039,6 +1084,101 @@ impl<I: Iterator<Item = usize>> LineStarts<I> {
             (Some('\u{AD}'), _) => wraps_in_15_1 || wraps,
             _ => wraps,
         }
+    }
+}
+
+/// Where lines can start in one paragraph beside characters of the class SA, by the platform's
+/// break iterator.
+struct DictionaryBreaks<I: Iterator<Item = usize>> {
+    /// The byte offsets where a line of the paragraph can start, without those already passed.
+    line_starts: Peekable<I>,
+    /// Whether the break iterator read the paragraph.
+    is_complete: bool,
+    /// Whether the character before has the class SA.
+    after_complex_context: bool,
+    /// Whether the character before is a quotation mark.
+    after_quotation_mark: bool,
+}
+
+impl<I: Iterator<Item = usize>> DictionaryBreaks<I> {
+    /// Returns whether a line can start before the next character, which starts at `offset` and
+    /// has the class `class`, or `None` when UAX #14 decides that. Between two characters of the
+    /// class SA, no line starts when no break iterator read the paragraph.
+    fn can_start_line(&mut self, offset: usize, class: LineBreak) -> Option<bool> {
+        let complex_context = class == LineBreak::ComplexContext;
+        let quotation_mark = class == LineBreak::Quotation;
+        let between_complex_context =
+            mem::replace(&mut self.after_complex_context, complex_context) && complex_context;
+        let beside_quotation_mark =
+            mem::replace(&mut self.after_quotation_mark, quotation_mark) || quotation_mark;
+        while self.line_starts.next_if(|&start| start < offset).is_some() {}
+        (between_complex_context || self.is_complete && beside_quotation_mark)
+            .then(|| self.line_starts.next_if_eq(&offset).is_some())
+    }
+}
+
+/// The most characters that the analysis joins into one composed character sequence.
+///
+/// `NSString` sets no limit, so a letter and U+103A that repeat form one sequence as long as the
+/// text (iOS 27.2 simulator, 2026-12-22). A line that breaks inside such a sequence would read all
+/// of it, and laying out the lines would take time quadratic in its length. Words hold sequences
+/// of a few syllables at most. A sequence that reaches the limit inside a grapheme cluster ends
+/// where the cluster does.
+const LONGEST_SEQUENCE: usize = 32;
+
+/// What comes right before a character, for the composed character sequences that the module
+/// describes.
+#[derive(Clone, Copy, Debug, Default)]
+struct ComposedSequence {
+    /// The character before, or `None` at the start of a paragraph.
+    before: Option<char>,
+    /// Whether that character has the class SA, or is a U+200D right after such a character.
+    complex_context: bool,
+    /// Whether the sequence starts with a character of the class NU, such as a Burmese digit.
+    after_digit: bool,
+    /// Whether that character is a virama that joins a letter after it, or a U+200D after one.
+    joins_letter: bool,
+    /// The characters of the sequence so far.
+    length: usize,
+}
+
+impl ComposedSequence {
+    /// Returns whether `character`, of the class `class`, belongs to the composed character
+    /// sequence of the character before it, and moves past it. `grapheme_start` tells whether the
+    /// character starts a grapheme cluster. One inside a cluster always belongs to the sequence,
+    /// because no line ends before it.
+    fn takes(&mut self, character: char, class: LineBreak, grapheme_start: bool) -> bool {
+        let joiner = character == '\u{200D}' && self.complex_context;
+        let complex_context = class == LineBreak::ComplexContext || joiner;
+        let is_letter = |character: char| {
+            GeneralCategoryGroup::Letter
+                .contains(CodePointMapData::<GeneralCategory>::new().get(character))
+        };
+        let joins = !grapheme_start
+            || self.length < LONGEST_SEQUENCE
+                && (self.joins_letter && is_letter(character)
+                    || (self.complex_context || self.after_digit)
+                        && complex_context
+                        && is_mark(character));
+        let after_digit = if joins {
+            self.after_digit
+        } else {
+            class == LineBreak::Numeric
+        };
+        *self = Self {
+            before: Some(character),
+            complex_context,
+            after_digit,
+            joins_letter: joiner && self.joins_letter
+                || complex_context
+                    && !after_digit
+                    && joins_next_letter(character)
+                    && self
+                        .before
+                        .is_some_and(|before| is_letter(before) || is_mark(before)),
+            length: if joins { self.length + 1 } else { 1 },
+        };
+        joins
     }
 }
 

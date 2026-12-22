@@ -37,9 +37,10 @@ import UIKit
 /// of the text stays hidden until the next character arrives, which tells what it does.
 ///
 /// Text in brackets waits for the character after them, but for no more than 64 characters. At the
-/// start of a paragraph it can wait longer, because it may define a link. A link then shows its
-/// text while its address arrives, and the address stays hidden. Until the whole address is there,
-/// a tap on the link does nothing and VoiceOver reads it as plain text.
+/// start of a paragraph, a `:` after the brackets hides the text again for as long as it may define
+/// a link, as `[a]: b` does. A link shows its text while its address arrives, and the address stays
+/// hidden. Until the whole address is there, a tap on the link does nothing and VoiceOver reads it
+/// as plain text.
 ///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
@@ -98,15 +99,16 @@ public struct Markdown: View {
     /// Whether the library's core, instead of TextKit, lays out the text of the Markdown views and
     /// documents created from now on.
     ///
-    /// The core lays out paragraphs, headings, quotes, list items and thematic breaks. A view's
-    /// lines, selection, links and VoiceOver elements then come from it. Views and documents that
-    /// exist keep the engine they started with, and a view that shows a ``MarkdownDocument`` uses
-    /// the document's. The default is `true`, and with `false` TextKit lays out everything.
+    /// The core lays out paragraphs, headings, quotes, list items, table cells and thematic breaks.
+    /// A view's lines, selection, links and VoiceOver elements then come from it. Views and
+    /// documents that exist keep the engine they started with, and a view that shows a
+    /// ``MarkdownDocument`` uses the document's. The default is `true`, and with `false` TextKit
+    /// lays out everything.
     ///
-    /// TextKit still lays out table rows, and each of the others that holds any of the following:
+    /// TextKit still lays out each of them that holds any of the following:
     ///
-    /// - An image, a code block or HTML.
-    /// - Text of a script that breaks into words by a dictionary, such as Thai.
+    /// - An image, a code block or HTML other than a `<br>` in a table cell.
+    /// - A formula in a table cell, or a table inside a list item or a quote.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
     /// - A change of color, background, strikethrough, underline or link inside a glyph, such as
     ///   a link that ends inside the ligature of `f[i](https://example.com)` in some fonts. A
@@ -160,12 +162,13 @@ public struct Markdown: View {
     /// Either one also draws in tiles when its ink reaches more than 64 points past a side of the
     /// view, as the swash of a script font can.
     ///
-    /// The built-in card of a code block at the top level of the reply draws with Metal, with its
-    /// code, and draws in tiles while the reader scrolls its code sideways. A card always draws in
-    /// tiles if any of the following is true:
+    /// The built-in card of a code block or a table at the top level of the reply draws with
+    /// Metal, with its code or its cells, and draws in tiles while the reader scrolls it sideways.
+    /// The whole card always draws in tiles if any of the following is true:
     ///
-    /// - A part of its code near the screen draws in tiles by the list above.
-    /// - Its code is wider than the card, and the card's background is not opaque.
+    /// - A part of its text near the screen draws in tiles by the list above.
+    /// - Its content is wider than the card, and the card's background is not opaque. A table has
+    ///   no background by default.
     /// - Its corners need an image of more than 262,144 pixels, as a tall card with a corner
     ///   radius of 60 points at 3x does.
     ///

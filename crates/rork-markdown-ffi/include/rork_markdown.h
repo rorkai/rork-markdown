@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 17u
+#define RMD_ABI_VERSION 18u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -474,6 +474,57 @@ typedef struct {
 } RmdFallbackProvider;
 
 /**
+ * Finds where a line can start inside text of the scripts that are written without spaces between
+ * words, such as Thai, Lao, Khmer and Burmese.
+ *
+ * `text` holds the `text_len` UTF-16 code units of one paragraph, which has at least one character
+ * of such a script, which UAX #14 gives the class SA, and can hold text of other scripts too.
+ * Other characters stand in for the source of an inline formula. It is not null-terminated.
+ * `out_breaks` points to `text_len` bytes of the core that it has set to 0, one for each code
+ * unit. The callback writes a value other than 0 for each code unit where a line can start. The
+ * core reads the breaks between two characters of the class SA and those right before and after a
+ * quotation mark. It finds every other break itself and passes over a break inside a grapheme
+ * cluster. The callback always finds the same breaks in the same text. The text and `out_breaks`
+ * are valid only during the call.
+ */
+typedef void (*RmdLineBreaksCallback)(void *context,
+                                      const uint16_t *text,
+                                      size_t text_len,
+                                      uint8_t *out_breaks);
+
+/**
+ * Finds line breaks that take a dictionary, which the core does not carry, usually with the
+ * platform's own break iterator, such as `CFStringTokenizer` on iOS.
+ *
+ * The core calls `line_breaks` during `rmd_display_list_create`, on the thread that runs that
+ * call, once for each paragraph of its text that has a character of such a script. Layouts on
+ * several threads can call it at the same time, so it must be safe to call while it runs on
+ * another thread. It calls no function of the core on the state. It may be null, and the core
+ * then breaks such text only where UAX #14 lets it without a dictionary, such as after a space.
+ *
+ * The core calls `release_context` exactly once, after the last call of `line_breaks` has
+ * returned. It runs on whichever thread ends the last use of the iterator, which is the thread
+ * that replaces or clears it with `rmd_font_state_set_break_iterator`, frees the state, or
+ * finishes the last layout that used it. It may run inside `rmd_font_state_free`, so it calls no
+ * function of the core on the state. The core never passes it a null context, so a null context
+ * is never released, and `release_context` may be null when there is nothing to release.
+ */
+typedef struct {
+  /**
+   * What the callback finds breaks with, such as a retained object of the host.
+   */
+  void *context;
+  /**
+   * Finds where a line can start inside a text.
+   */
+  RmdLineBreaksCallback line_breaks;
+  /**
+   * Releases `context`.
+   */
+  RmdReleaseCallback release_context;
+} RmdBreakIterator;
+
+/**
  * A stretch of a paragraph's text that takes one font and one text style.
  */
 typedef struct {
@@ -893,7 +944,8 @@ typedef struct {
   /**
    * The width of the widest word in a cell of the header row. In any other cell, the width of
    * the text from its start to the end of its first word, so that white space before the word
-   * counts too. The words are the ranges that `rmd_word_ranges` finds.
+   * counts too. The words are the ranges that `rmd_word_ranges` finds. The width is 0 for a cell
+   * without words.
    */
   float word;
 } RmdCellWidths;
@@ -1729,12 +1781,35 @@ RmdStatus rmd_font_state_set_fallback_provider(const RmdFontState *state,
                                                const RmdFallbackProvider *provider);
 
 /**
+ * Gives a font state the iterator that finds line breaks inside text such as Thai, in place of any
+ * earlier iterator. A null `iterator` leaves the state without one.
+ *
+ * The call takes ownership of `iterator->context` as soon as it begins, whatever status it
+ * returns, and the core calls `iterator->release_context` once it no longer needs the context.
+ * When the call fails, that happens before it returns. The earlier iterator's context is released
+ * once no layout uses it any longer, which is during the call when no layout is running. The call
+ * borrows `state` and `iterator` only while it runs. It returns `RMD_INVALID_ARGUMENT` when
+ * `state` is null. A panic leaves the earlier iterator in place, and the core still releases the
+ * new context once it no longer needs it.
+ *
+ * # Safety
+ *
+ * `state` is null or a font state from `rmd_font_state_create` that is not being freed.
+ * `iterator` is null or points to an iterator whose callback keeps the promises that
+ * `RmdBreakIterator` and `RmdLineBreaksCallback` describe, and which stays unchanged until the
+ * call returns.
+ */
+RmdStatus rmd_font_state_set_break_iterator(const RmdFontState *state,
+                                            const RmdBreakIterator *iterator);
+
+/**
  * Destroys a font state and sets the caller's pointer to null.
  *
  * The call takes ownership of the font state that `*state` holds, and the pointer is invalid once
  * the call begins, whatever status it returns. The core releases each font's tables and context
- * through its source's callbacks during the call, and the fallback provider's context through
- * its `release_context`. Display lists that the state laid out stay valid until they are freed.
+ * through its source's callbacks during the call, and the contexts of the fallback provider and
+ * the break iterator through their `release_context`. Display lists that the state laid out stay
+ * valid until they are freed.
  *
  * If `state` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null
  * pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same cleared
@@ -1842,9 +1917,10 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * when a display formula or an open inline formula leaves out text after it other than the
  * separator that ends the paragraph. It also returns it when `formulas` names a font that the
  * state does not hold or a math font without a `MATH` table. The call returns
- * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the style puts a glyph or a
- * line at a position that is not finite, which a point size that is negative or not finite
- * always does. A panic leaves `*out_display_list` null, and there is nothing to free.
+ * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
+ * style puts a glyph or a line at a position that is not finite, which a point size that is
+ * negative or not finite always does. A panic leaves `*out_display_list` null, and there is
+ * nothing to free.
  *
  * # Safety
  *

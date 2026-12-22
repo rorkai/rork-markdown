@@ -22,7 +22,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rork_markdown_layout::analysis;
+use rork_markdown_layout::analysis::{self, BreakIterator};
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
@@ -67,6 +67,7 @@ pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
     fallback_provider: Mutex<Option<Arc<Provider>>>,
+    break_iterator: Mutex<Option<Arc<HostBreakIterator>>>,
     math: MathState,
 }
 
@@ -410,6 +411,53 @@ pub struct RmdFallbackProvider {
     pub release_context: RmdReleaseCallback,
 }
 
+/// Finds where a line can start inside text of the scripts that are written without spaces between
+/// words, such as Thai, Lao, Khmer and Burmese.
+///
+/// `text` holds the `text_len` UTF-16 code units of one paragraph, which has at least one character
+/// of such a script, which UAX #14 gives the class SA, and can hold text of other scripts too.
+/// Other characters stand in for the source of an inline formula. It is not null-terminated.
+/// `out_breaks` points to `text_len` bytes of the core that it has set to 0, one for each code
+/// unit. The callback writes a value other than 0 for each code unit where a line can start. The
+/// core reads the breaks between two characters of the class SA and those right before and after a
+/// quotation mark. It finds every other break itself and passes over a break inside a grapheme
+/// cluster. The callback always finds the same breaks in the same text. The text and `out_breaks`
+/// are valid only during the call.
+pub type RmdLineBreaksCallback = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        text: *const u16,
+        text_len: usize,
+        out_breaks: *mut u8,
+    ),
+>;
+
+/// Finds line breaks that take a dictionary, which the core does not carry, usually with the
+/// platform's own break iterator, such as `CFStringTokenizer` on iOS.
+///
+/// The core calls `line_breaks` during `rmd_display_list_create`, on the thread that runs that
+/// call, once for each paragraph of its text that has a character of such a script. Layouts on
+/// several threads can call it at the same time, so it must be safe to call while it runs on
+/// another thread. It calls no function of the core on the state. It may be null, and the core
+/// then breaks such text only where UAX #14 lets it without a dictionary, such as after a space.
+///
+/// The core calls `release_context` exactly once, after the last call of `line_breaks` has
+/// returned. It runs on whichever thread ends the last use of the iterator, which is the thread
+/// that replaces or clears it with `rmd_font_state_set_break_iterator`, frees the state, or
+/// finishes the last layout that used it. It may run inside `rmd_font_state_free`, so it calls no
+/// function of the core on the state. The core never passes it a null context, so a null context
+/// is never released, and `release_context` may be null when there is nothing to release.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdBreakIterator {
+    /// What the callback finds breaks with, such as a retained object of the host.
+    pub context: *mut c_void,
+    /// Finds where a line can start inside a text.
+    pub line_breaks: RmdLineBreaksCallback,
+    /// Releases `context`.
+    pub release_context: RmdReleaseCallback,
+}
+
 /// The direction that a paragraph's lines take, which `NSWritingDirection` also names.
 pub type RmdWritingDirection = u32;
 
@@ -635,6 +683,7 @@ pub unsafe extern "C" fn rmd_font_state_create(
             fonts: Mutex::new(Arc::new(Vec::new())),
             typesetters: Mutex::new(Vec::new()),
             fallback_provider: Mutex::new(None),
+            break_iterator: Mutex::new(None),
             math: MathState::new(),
         });
         panic_if_selected(Function::FontStateCreate);
@@ -881,12 +930,55 @@ pub unsafe extern "C" fn rmd_font_state_set_fallback_provider(
     })
 }
 
+/// Gives a font state the iterator that finds line breaks inside text such as Thai, in place of any
+/// earlier iterator. A null `iterator` leaves the state without one.
+///
+/// The call takes ownership of `iterator->context` as soon as it begins, whatever status it
+/// returns, and the core calls `iterator->release_context` once it no longer needs the context.
+/// When the call fails, that happens before it returns. The earlier iterator's context is released
+/// once no layout uses it any longer, which is during the call when no layout is running. The call
+/// borrows `state` and `iterator` only while it runs. It returns `RMD_INVALID_ARGUMENT` when
+/// `state` is null. A panic leaves the earlier iterator in place, and the core still releases the
+/// new context once it no longer needs it.
+///
+/// # Safety
+///
+/// `state` is null or a font state from `rmd_font_state_create` that is not being freed.
+/// `iterator` is null or points to an iterator whose callback keeps the promises that
+/// `RmdBreakIterator` and `RmdLineBreaksCallback` describe, and which stays unchanged until the
+/// call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_font_state_set_break_iterator(
+    state: Option<&RmdFontState>,
+    iterator: Option<&RmdBreakIterator>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        // SAFETY: The caller guarantees that the iterator's callback keeps the promises that
+        // `RmdBreakIterator` describes, and the call owns its context from here on.
+        let iterator = iterator.map(|iterator| unsafe { HostBreakIterator::adopt(iterator) });
+        let Some(state) = state else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::FontStateSetBreakIterator);
+        let earlier = mem::replace(
+            &mut *state
+                .break_iterator
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            iterator.map(Arc::new),
+        );
+        drop(earlier);
+        RMD_OK
+    })
+}
+
 /// Destroys a font state and sets the caller's pointer to null.
 ///
 /// The call takes ownership of the font state that `*state` holds, and the pointer is invalid once
 /// the call begins, whatever status it returns. The core releases each font's tables and context
-/// through its source's callbacks during the call, and the fallback provider's context through
-/// its `release_context`. Display lists that the state laid out stay valid until they are freed.
+/// through its source's callbacks during the call, and the contexts of the fallback provider and
+/// the break iterator through their `release_context`. Display lists that the state laid out stay
+/// valid until they are freed.
 ///
 /// If `state` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null
 /// pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same cleared
@@ -1039,9 +1131,10 @@ pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
 /// when a display formula or an open inline formula leaves out text after it other than the
 /// separator that ends the paragraph. It also returns it when `formulas` names a font that the
 /// state does not hold or a math font without a `MATH` table. The call returns
-/// `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the style puts a glyph or a
-/// line at a position that is not finite, which a point size that is negative or not finite
-/// always does. A panic leaves `*out_display_list` null, and there is nothing to free.
+/// `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
+/// style puts a glyph or a line at a position that is not finite, which a point size that is
+/// negative or not finite always does. A panic leaves `*out_display_list` null, and there is
+/// nothing to free.
 ///
 /// # Safety
 ///
@@ -1739,12 +1832,7 @@ impl RmdFontState {
         } else {
             *style
         };
-        let mut typesetter = self
-            .typesetters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop()
-            .unwrap_or_default();
+        let mut typesetter = self.typesetter();
         let mut contents = Vec::new();
         let laid_out = fonts.lay_out(
             &mut typesetter,
@@ -1903,14 +1991,35 @@ impl RmdFontState {
         Ok(typeset)
     }
 
+    /// Returns a typesetter of the pool, or a new one when the pool is empty, with the state's
+    /// break iterator, or without one when the iterator has no callback.
+    fn typesetter(&self) -> Typesetter {
+        let mut typesetter = self
+            .typesetters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_default();
+        let break_iterator = self
+            .break_iterator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|iterator| iterator.line_breaks.is_some());
+        typesetter.set_break_iterator(break_iterator.map(|iterator| iterator as _));
+        typesetter
+    }
+
     /// Puts a typesetter that laid out `len` bytes back in the pool, or drops it, outside the
     /// lock, when the paragraph was longer than [`POOLED_TEXT_LIMIT`] or the pool is full. Each
     /// glyph and rule of a formula counts as a byte, since the typesetter stages each as it
-    /// stages the glyphs of text.
-    pub(crate) fn give_back(&self, typesetter: Typesetter, len: usize) {
+    /// stages the glyphs of text. A typesetter in the pool holds no break iterator, so that the
+    /// state alone decides when the iterator's context is released.
+    pub(crate) fn give_back(&self, mut typesetter: Typesetter, len: usize) {
         if len > POOLED_TEXT_LIMIT {
             return;
         }
+        typesetter.set_break_iterator(None);
         let mut pool = self
             .typesetters
             .lock()
@@ -2059,6 +2168,76 @@ impl Provider {
 impl Drop for Provider {
     fn drop(&mut self) {
         // SAFETY: The provider owns its context, and this is the only place that releases it.
+        unsafe { Source::release(self.release_context, self.context) };
+    }
+}
+
+/// A host's break iterator, which owns its context and releases it when it is dropped.
+///
+/// The state holds it in an [`Arc`], and a layout clones the `Arc` for as long as it runs, so the
+/// context is released once the state has replaced the iterator and no layout uses it.
+#[derive(Debug)]
+struct HostBreakIterator {
+    context: *mut c_void,
+    line_breaks: RmdLineBreaksCallback,
+    release_context: RmdReleaseCallback,
+}
+
+// SAFETY: `rmd_font_state_set_break_iterator` requires the iterator's callback to work from any
+// thread and at the same time on several threads, and its context to stay valid until
+// `release_context`.
+unsafe impl Send for HostBreakIterator {}
+
+// SAFETY: As above. The core never writes through the context, it only passes it to the callback.
+unsafe impl Sync for HostBreakIterator {}
+
+impl HostBreakIterator {
+    /// Takes ownership of a break iterator's context.
+    ///
+    /// # Safety
+    ///
+    /// The iterator's callback keeps the promises that `RmdBreakIterator` describes, and nothing
+    /// else releases its context.
+    unsafe fn adopt(iterator: &RmdBreakIterator) -> Self {
+        Self {
+            context: iterator.context,
+            line_breaks: iterator.line_breaks,
+            release_context: iterator.release_context,
+        }
+    }
+}
+
+impl BreakIterator for HostBreakIterator {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        let Some(callback) = self.line_breaks else {
+            return;
+        };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut starts = vec![0_u8; units.len()];
+        // SAFETY: `rmd_font_state_set_break_iterator` requires the callback to keep the promises
+        // of `RmdLineBreaksCallback`, and the context stays valid while the iterator lives. The
+        // text is readable and `starts` writable for the length given until the call returns.
+        unsafe {
+            callback(
+                self.context,
+                units.as_ptr(),
+                units.len(),
+                starts.as_mut_ptr(),
+            );
+        }
+        let mut unit = 0;
+        for (offset, character) in text.char_indices() {
+            if starts.get(unit).is_some_and(|&starts| starts != 0) {
+                breaks.push(offset);
+            }
+            unit += character.len_utf16();
+        }
+    }
+}
+
+impl Drop for HostBreakIterator {
+    fn drop(&mut self) {
+        // SAFETY: The iterator owns its context, and this is the only place that releases it.
         unsafe { Source::release(self.release_context, self.context) };
     }
 }

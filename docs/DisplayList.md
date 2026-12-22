@@ -6,7 +6,7 @@ Version 1.0 is a draft until the library's first release, and until then it chan
 
 ## The model
 
-A paragraph is any unit of text that the core lays out on its own, such as a heading, a list item's paragraph or a stretch of lines of a long code block. Its display list is a sequence of line groups. A line group is one byte buffer that holds up to 32 consecutive lines of the paragraph, with their glyph runs, glyphs, decorations and formula pieces. A line group never changes once the core builds it. When the core lays out a paragraph again, the new display list keeps the line groups before the first line that changed and builds new ones from there, so a renderer can keep what it built for a line group for as long as it holds that line group.
+A paragraph is any unit of text that the core lays out on its own, such as a heading, a list item's paragraph or a stretch of lines of a long code block. Its display list is a sequence of line groups. A line group is one byte buffer that holds up to 32 consecutive lines of the paragraph, with their glyph runs, glyphs, decorations and formula pieces. A line group never changes once the core builds it, so a renderer can keep what it built for a line group for as long as it holds that line group. When the core lays out a paragraph again, it builds all of the paragraph's line groups again.
 
 A line group holds at most 4,096 glyphs. A line with more glyphs, such as a long line of code, continues into the next line group. The line then has an entry in each line group it reaches. Each entry has the line's top, height and baseline, and the text range, ink and edges of the part of the line that its runs and formula pieces hold. The header's flags say which ends continue.
 

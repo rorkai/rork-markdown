@@ -66,7 +66,7 @@ func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
             == (engine == .core
                 ? [
                     "Heading", "Some bold, italics, code and a link.", "A quote", "•\tAn item",
-                    "\tA task", "Some struck text.",
+                    "\tA task", "Some struck text.", "ภาษาไทยไม่มีช่องว่าง",
                 ] : [])
     )
 }
@@ -191,7 +191,7 @@ func coreInkStaysClearOfCardsAndEmptyUnits() async throws {
     #expect(try ink(of: units[2]).lowerBound >= ink(of: units[0]).upperBound)
     let carded = await laidOutReply("\(below)\n\n```\nlet x = 1\n```\n\n\(above)", engine: .core)
     let card = try #require(
-        carded.codeBlocks(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: carded.height))
+        carded.cards(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: carded.height))
             .first
     ).frame
     let text = allUnits(of: carded).filter { $0.layout is CoreBlockLayout }

@@ -324,7 +324,7 @@ use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 
 use icu_properties::props::{
     BidiClass, DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup,
@@ -334,7 +334,7 @@ use read_fonts::model;
 use read_fonts::types::F48Dot16;
 use rork_markdown_math::Mode;
 
-use crate::analysis::{Analysis, Analyzer};
+use crate::analysis::{Analysis, Analyzer, BreakIterator};
 use crate::display_list::{
     FormulaPiece, Glyph, Line, LineGroupContents, MAX_GLYPHS, MAX_LINES, Rectangle, RectangleKind,
     Run, WritingDirection,
@@ -349,10 +349,6 @@ use crate::shape::{
     self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph,
     TextBeforeFontRun, decimal, narrow,
 };
-
-mod paragraph_layout;
-
-pub use paragraph_layout::ParagraphLayout;
 
 /// A stretch of a paragraph's text that has one font instance and one text style.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -726,16 +722,6 @@ pub struct Typesetter {
     /// its ink, and the rounding of ink positions around a baseline that falls between whole
     /// points would change the formula's box.
     pub(crate) table_metrics: bool,
-    /// The furthest offset that laying out the current line has read, which [`Self::read`]
-    /// records.
-    reach: AtomicU32,
-    /// Whether [`Self::write_lines`] records the state that each line starts from in
-    /// [`Self::line_states`], as a [`ParagraphLayout`] needs it.
-    records_lines: bool,
-    /// The state that each line of the last layout started from, when [`Self::records_lines`]
-    /// holds. The last entry is where [`Self::write_lines`] starts again when it lays out a
-    /// changed paragraph.
-    line_states: Vec<LineState>,
 }
 
 impl Typesetter {
@@ -744,6 +730,13 @@ impl Typesetter {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Gives the typesetter the platform's break iterator, in place of any earlier one, or takes
+    /// it away with `None`. Later layouts break lines inside text such as Thai where it tells, and
+    /// without one such text breaks only as the [`analysis`](crate::analysis) module describes.
+    pub fn set_break_iterator(&mut self, break_iterator: Option<Arc<dyn BreakIterator>>) {
+        self.analyzer.set_break_iterator(break_iterator);
     }
 
     /// Lays out a paragraph and replaces what `line_groups` held with its display list.
@@ -1075,7 +1068,16 @@ impl Typesetter {
         style: &ParagraphStyle<'_>,
         line_groups: &mut Vec<LineGroupContents>,
     ) -> Result<(), Error> {
-        let length = check_input(text, given, fallback.provider.fonts(), style)?;
+        let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+        check_style(style)?;
+        check_runs(text, given, fallback.provider.fonts().len())?;
+        let fonts = fallback.provider.fonts();
+        if given.iter().any(|run| {
+            let size = fonts[usize::from(run.font)].point_size;
+            !size.is_finite() || size < 0.0
+        }) {
+            return Err(Error::InvalidPointSize);
+        }
         let analyzed = if self.formulas.held.is_empty() {
             text
         } else {
@@ -1105,8 +1107,7 @@ impl Typesetter {
         );
         self.shape_items(text, fallback.provider.fonts(), length)?;
         self.refits.clear();
-        let refitted = fallback.cache.is_some() && self.refit(text, given, 0, fallback);
-        if refitted {
+        if fallback.cache.is_some() && self.refit(text, given, fallback) {
             runs.clear();
             self.fall_back(text, given, &self.refits, runs, fallback);
             self.itemize(
@@ -1117,7 +1118,7 @@ impl Typesetter {
                 length,
             );
             self.shape_items(text, fallback.provider.fonts(), length)?;
-            if self.refit(text, given, 0, fallback) {
+            if self.refit(text, given, fallback) {
                 give_fixed_fonts(runs, &self.refits);
                 self.itemize(
                     text,
@@ -1128,12 +1129,16 @@ impl Typesetter {
                 );
                 self.shape_items(text, fallback.provider.fonts(), length)?;
             }
-        } else {
-            self.refits.clear();
         }
         let fonts = fallback.provider.fonts();
         let runs: &[StyleRun] = runs;
-        check_metrics(runs, fonts)?;
+        if runs.iter().any(|run| {
+            fonts[usize::from(run.font)]
+                .metrics
+                .is_some_and(|metrics| !metrics.is_finite())
+        }) {
+            return Err(Error::InvalidMetrics);
+        }
         self.advances_back = self.glyphs.iter().any(|glyph| glyph.x_advance < 0.0);
         self.find_endable(text);
         self.end_widths.clear();
@@ -1149,7 +1154,6 @@ impl Typesetter {
         self.window = None;
         self.hyphens.clear();
         self.hyphens.resize(fonts.len(), None);
-        self.line_states.clear();
         let mut writer = Writer {
             groups: line_groups,
             text_start: 0,
@@ -1170,23 +1174,12 @@ impl Typesetter {
     ) -> Result<(), Error> {
         let length = offset_of(text.len());
         let spacing = style.line_spacing;
-        let LineState {
-            mut start,
-            mut top,
-            mut bottom,
-            mut last_top,
-            mut last_line,
-            ..
-        } = match self.line_states.pop() {
-            Some(state) => self.restore(state, writer),
-            None => LineState::default(),
-        };
+        let mut top = 0.0_f64;
+        let mut bottom = top;
+        let mut last_top = top;
+        let mut start = 0;
+        let mut last_line = (0, false);
         while start < length {
-            if self.records_lines {
-                let state = self.line_state(start, (top, bottom, last_top, last_line), writer);
-                self.line_states.push(state);
-            }
-            self.reach.store(start, Ordering::Relaxed);
             let width = self.frame(text, start).width;
             let (end, hyphenated) = self.line_end(text, fonts, width, start, length)?;
             let metrics = metrics_range(text, start..end);
@@ -1202,12 +1195,6 @@ impl Typesetter {
             last_top = line_top;
             bottom = line_bottom;
             top = line_bottom + spacing;
-            if self.records_lines {
-                let read_to = self.read_end(text, self.reach.load(Ordering::Relaxed).max(end));
-                if let Some(state) = self.line_states.last_mut() {
-                    state.read_to = read_to;
-                }
-            }
             start = end;
         }
         if text.chars().next_back().is_some_and(adds_empty_line) {
@@ -1230,92 +1217,14 @@ impl Typesetter {
         Ok(())
     }
 
-    /// Records that laying out the current line read the text and its layout at `offset`.
-    fn read(&self, offset: u32) {
-        self.reach.fetch_max(offset, Ordering::Relaxed);
-    }
-
-    /// Returns the furthest offset whose text or layout a line could depend on when laying it out
-    /// read as far as `read`, as [`context_end`] finds it after the shaped cluster at `read`,
-    /// whose glyphs a read there takes.
-    fn read_end(&self, text: &str, read: u32) -> u32 {
-        if index(read) >= text.len() {
-            return u32::MAX;
-        }
-        let next = self.boundaries[self
-            .boundaries
-            .partition_point(|boundary| boundary.offset <= read)..]
-            .first()
-            .map_or(offset_of(text.len()), |boundary| boundary.offset);
-        context_end(text, next)
-    }
-
-    /// Returns the state that the line from `start` starts from, given where it and the lines
-    /// before it lie as [`Self::write_lines`] keeps it, and the line groups that `writer` has
-    /// written so far.
-    fn line_state(
-        &self,
-        start: u32,
-        (top, bottom, last_top, last_line): (f64, f64, f64, (u32, bool)),
-        writer: &Writer<'_>,
-    ) -> LineState {
-        LineState {
-            start,
-            read_to: u32::MAX,
-            top,
-            bottom,
-            last_top,
-            last_line,
-            checked: [
-                self.checked,
-                self.too_wide_checked,
-                self.space_checked,
-                self.space_too_wide_checked,
-                self.soft_hyphen_checked,
-            ],
-            measured_to: self.measured_to,
-            lowest_ink: self.lowest_ink,
-            groups: writer.groups.len(),
-            group: writer.groups.last().map_or_default(GroupLengths::of),
-            text_start: writer.text_start,
-            boundary: self
-                .boundaries
-                .partition_point(|boundary| boundary.offset < start)
-                .checked_sub(1)
-                .and_then(|index| self.boundaries.get(index))
-                .map_or((0, Advance::default()), |boundary| {
-                    (boundary.offset, boundary.advance)
-                }),
-        }
-    }
-
-    /// Brings the line search and `writer` back to `state`, the state that a line of the last
-    /// layout started from, and returns it, so that [`Self::write_lines`] lays out the lines from
-    /// that line on again.
-    fn restore(&mut self, state: LineState, writer: &mut Writer<'_>) -> LineState {
-        [
-            self.checked,
-            self.too_wide_checked,
-            self.space_checked,
-            self.space_too_wide_checked,
-            self.soft_hyphen_checked,
-        ] = state.checked;
-        self.measured_to = state.measured_to;
-        self.lowest_ink = state.lowest_ink;
-        writer.groups.truncate(state.groups);
-        if let Some(group) = writer.groups.last_mut() {
-            state.group.truncate(group);
-        }
-        writer.text_start = state.text_start;
-        state
-    }
-
     /// Records where the content of a line would end if the line ended at each break
     /// opportunity, and then at the end of the text, leaving out the grapheme clusters at its end
     /// that hang there, as [`Self::content_end`] tells. Each record also holds where the content
     /// ends on a line that starts at a mandatory break, which differs at a mandatory break and at
     /// the end of the text. A soft hyphen right before the opportunity counts as content, because
-    /// the line draws it as a hyphen.
+    /// the line draws it as a hyphen. At an opportunity inside a composed character sequence, as
+    /// [`Analysis::joins_cluster_before`] tells, the content ends where the sequence does, past the
+    /// opportunity, because a line ends there only when the whole sequence fits.
     fn find_content_ends(&mut self, text: &str, length: u32) {
         self.content_ends.clear();
         let opportunities = self.analysis.break_opportunities();
@@ -1333,6 +1242,7 @@ impl Typesetter {
         let (mut content_end, mut spaces_start, mut mandatory_end) = (0, 0, 0);
         let (mut hanging, mut space, mut hanging_at_mandatory) = (true, true, true);
         let mut soft_hyphen = false;
+        let mut whole_sequences = 0;
         for (index, character) in text.char_indices() {
             let offset = offset_of(index);
             let opportunity = opportunities
@@ -1353,7 +1263,14 @@ impl Typesetter {
                 } else {
                     (content_end.min(spaces_start), mandatory_end)
                 };
+                let sequence_end = !self.analysis.joins_cluster_before(offset);
+                if sequence_end {
+                    self.content_ends[whole_sequences..].fill((offset, offset));
+                }
                 record(offset, ends, &mut self.content_ends);
+                if sequence_end {
+                    whole_sequences = self.content_ends.len();
+                }
                 (hanging, space, hanging_at_mandatory) = (true, true, true);
                 soft_hyphen = true;
             }
@@ -1371,6 +1288,7 @@ impl Typesetter {
         if !hanging_at_mandatory {
             mandatory_end = length;
         }
+        self.content_ends[whole_sequences..].fill((length, length));
         let ends = (content_end.min(spaces_start), mandatory_end);
         record(length, ends, &mut self.content_ends);
         self.content_ends.push(ends);
@@ -1409,26 +1327,10 @@ impl Typesetter {
         runs: &mut Vec<StyleRun>,
         fallback: &mut Fallback<'_>,
     ) {
-        self.fall_back_from(text, given, fixed, (0, None), runs, fallback);
-    }
-
-    /// Writes to `runs` the runs that [`Self::fall_back`] writes for the text from `from`, a
-    /// grapheme cluster boundary, on. `previous` holds the font of the style run of the cluster
-    /// before `from` and the font that the cluster took, or `None` at the start of the text.
-    fn fall_back_from(
-        &self,
-        text: &str,
-        given: &[StyleRun],
-        fixed: &[(Range<u32>, u16)],
-        (from, mut previous): (u32, Option<(u16, u16)>),
-        runs: &mut Vec<StyleRun>,
-        fallback: &mut Fallback<'_>,
-    ) {
         let mut fixed = fixed.iter().peekable();
-        while fixed.next_if(|(range, _)| range.start < from).is_some() {}
-        let first = given.partition_point(|run| run.range.end <= from);
-        for run in &given[first..] {
-            let mut start = run.range.start.max(from);
+        let mut previous: Option<(u16, u16)> = None;
+        for run in given {
+            let mut start = run.range.start;
             while start < run.range.end {
                 if let Some(formula) = self.formulas.starting_at(start) {
                     let end = self.formulas.held[formula].range.end;
@@ -1504,42 +1406,30 @@ impl Typesetter {
         end
     }
 
-    /// Adds to `self.refits` each grapheme cluster that ends after `from`, that it does not hold
-    /// yet and whose glyphs hold the missing glyph or do not fit its presentation, with the font
-    /// for it on its own, and returns whether one of them takes a font that it was not shaped in.
+    /// Adds to `self.refits` each grapheme cluster that it does not hold yet and whose glyphs
+    /// hold the missing glyph or do not fit its presentation, with the font for it on its own, and
+    /// returns whether one of them takes a font that it was not shaped in.
     ///
     /// Shaping can split a grapheme cluster, as it keeps a zero width non-joiner in a cluster of
     /// its own, so the glyphs of a grapheme cluster count together.
-    fn refit(
-        &mut self,
-        text: &str,
-        given: &[StyleRun],
-        from: u32,
-        fallback: &mut Fallback<'_>,
-    ) -> bool {
+    fn refit(&mut self, text: &str, given: &[StyleRun], fallback: &mut Fallback<'_>) -> bool {
         let found = self.refits.len();
         let fonts = fallback.provider.fonts();
         let starts = GraphemeStarts::new(&self.analysis);
         for item in &self.items {
             let instance = &fonts[usize::from(item.font)];
-            if item.formula.is_some() || item.range.end <= from {
+            let glyphs = &self.glyphs[item.glyphs.clone()];
+            if item.formula.is_some() {
                 continue;
             }
-            let right_to_left = is_right_to_left(item.level);
-            let (glyphs, first) = glyphs_from(
-                &self.glyphs[item.glyphs.clone()],
-                from,
-                right_to_left,
-                &starts,
-            );
-            let start = first.unwrap_or(item.range.start);
             if !instance.font.has_color_tables()
-                && text.as_bytes()[bytes(&(start..item.range.end))].is_ascii()
+                && text.as_bytes()[bytes(&item.range)].is_ascii()
                 && glyphs.iter().all(|glyph| glyph.id != 0)
             {
                 continue;
             }
             let shaped_end = line_break_start(text, &item.range);
+            let right_to_left = is_right_to_left(item.level);
             let mut clusters = glyphs
                 .chunk_by(|a, b| {
                     a.cluster == b.cluster
@@ -1560,9 +1450,6 @@ impl Typesetter {
                         .map_or(shaped_end, |glyph| starts.of(glyph.cluster))
                 };
                 after = start;
-                if end <= from {
-                    continue;
-                }
                 let missing = glyphs.iter().any(|glyph| glyph.id == 0);
                 let color = instance.font.has_color_tables()
                     && glyphs.iter().any(|glyph| {
@@ -1727,23 +1614,10 @@ impl Typesetter {
     ) -> Result<(), Error> {
         self.glyphs.clear();
         self.boundaries.clear();
-        self.shape_items_from(text, fonts, length, (0, Advance::default()))?;
-        self.find_last_ends(0);
-        Ok(())
-    }
-
-    /// Shapes the items from the item at `first` on after the glyphs and boundaries of the items
-    /// before it, as [`Self::shape_items`] shapes them, given the `advance` before that item, and
-    /// leaves the last ends of the new boundaries to [`Self::find_last_ends`].
-    fn shape_items_from(
-        &mut self,
-        text: &str,
-        fonts: &[FontInstance],
-        length: u32,
-        (first, mut advance): (usize, Advance),
-    ) -> Result<(), Error> {
-        for item in &mut self.items[first..] {
+        let mut advance = Advance::default();
+        for item in &mut self.items {
             let start = self.glyphs.len();
+            let shaped_end = line_break_start(text, &item.range);
             if let Some(formula) = item.formula {
                 self.formulas
                     .shape(formula, item.range.clone(), false, &mut self.glyphs);
@@ -1759,18 +1633,39 @@ impl Typesetter {
             item.glyphs = start..self.glyphs.len();
             self.boundaries
                 .push(Boundary::edge(item.range.start, advance));
-            let glyphs = &self.glyphs[item.glyphs.clone()];
-            add_cluster_boundaries(&mut self.boundaries, glyphs, item, &mut advance);
-            end_item(&mut self.boundaries, text, item, &mut advance);
+            let clusters = self.glyphs[item.glyphs.clone()].chunk_by(|a, b| a.cluster == b.cluster);
+            let mut add = |cluster: &[ShapedGlyph]| {
+                let offset = cluster
+                    .first()
+                    .map_or(item.range.start, |glyph| glyph.cluster);
+                if offset > item.range.start {
+                    self.boundaries.push(Boundary {
+                        offset,
+                        advance,
+                        safe: !cluster.iter().any(|glyph| glyph.unsafe_to_break),
+                        joins: !cluster.iter().any(|glyph| glyph.unsafe_to_concat),
+                        edge: false,
+                        last_end: offset,
+                    });
+                }
+                for glyph in cluster {
+                    advance.add(glyph.x_advance);
+                }
+            };
+            if is_right_to_left(item.level) {
+                clusters.rev().for_each(&mut add);
+            } else {
+                clusters.for_each(&mut add);
+            }
+            if shaped_end > item.range.start && shaped_end < item.range.end {
+                self.boundaries.push(Boundary::edge(shaped_end, advance));
+            }
+            if shaped_end < item.range.end {
+                advance = Advance::default();
+            }
         }
         self.boundaries.push(Boundary::edge(length, advance));
-        Ok(())
-    }
-
-    /// Records the last end of each boundary from the one before the boundary at `first` on, as
-    /// [`Boundary::last_end`] describes it.
-    fn find_last_ends(&mut self, first: usize) {
-        for index in first.max(1)..self.boundaries.len() {
+        for index in 1..self.boundaries.len() {
             let (start, end) = (
                 self.boundaries[index - 1].offset,
                 self.boundaries[index].offset,
@@ -1780,6 +1675,7 @@ impl Typesetter {
                 .nth(MAX_REACH - 1)
                 .unwrap_or(end);
         }
+        Ok(())
     }
 
     /// Records for each break opportunity, and for the end of the text after the last one, the
@@ -1906,13 +1802,13 @@ impl Typesetter {
                 .map_or(length, |opportunity| opportunity.offset);
             let last = opportunities
                 .partition_point(|opportunity| opportunity.offset < self.next_mandatory);
-            let (mandatory_end, _) = self.end_at(last, start, length);
+            let (mandatory_end, _) = self.candidate(last, start, length);
             self.next_hanging =
                 self.trim_end(text, start, mandatory_end.content_end, is_tab_whitespace);
         }
         let last =
             opportunities.partition_point(|opportunity| opportunity.offset < self.next_mandatory);
-        let (mandatory_end, _) = self.end_at(last, start, length);
+        let (mandatory_end, _) = self.candidate(last, start, length);
         let tabs = self.tabs[self.tabs.partition_point(|&tab| tab < start)..]
             .partition_point(|&tab| tab < mandatory_end.content_end);
         if width == f64::INFINITY {
@@ -2168,11 +2064,7 @@ impl Typesetter {
         let (candidate, _) = self.candidate(index, start, length);
         let earlier = candidate.end;
         let rest_end = line_break_start(text, &(end..self.next_mandatory));
-        let holds_one_short_word = self.holds_one_short_word(text, end, rest_end);
-        if self.reach.load(Ordering::Relaxed) >= rest_end {
-            self.read(self.next_mandatory);
-        }
-        if !holds_one_short_word {
+        if !self.holds_one_short_word(text, end, rest_end) {
             return Ok(chosen);
         }
         let widths = (
@@ -2221,7 +2113,6 @@ impl Typesetter {
         let mut units = 0;
         let mut after_word = false;
         for (index, character) in text[bytes(&(start..end))].char_indices() {
-            self.read(start + offset_of(index + character.len_utf8()));
             units += character.len_utf16();
             let category = categories.get(character);
             let word_like = GeneralCategoryGroup::Letter.contains(category)
@@ -2241,7 +2132,6 @@ impl Typesetter {
                 return false;
             }
         }
-        self.read(end);
         start < end
     }
 
@@ -2474,14 +2364,6 @@ impl Typesetter {
     /// of the text for the index past the last opportunity, with where the line's content ends,
     /// and whether the line must end there.
     fn candidate(&self, index: usize, start: u32, length: u32) -> (LineEnd, bool) {
-        let found = self.end_at(index, start, length);
-        self.read(found.0.end);
-        found
-    }
-
-    /// Returns the end of the line from `start` at the break opportunity at `index`, as
-    /// [`Self::candidate`] does, without counting it as read.
-    fn end_at(&self, index: usize, start: u32, length: u32) -> (LineEnd, bool) {
         let (end, mandatory) = self
             .analysis
             .break_opportunities()
@@ -2521,7 +2403,7 @@ impl Typesetter {
         width: f64,
         (kind, scan): (EndKind, &mut Scan),
     ) -> Result<Fit, Error> {
-        self.measured_to = self.measured_to.max(candidate.end);
+        self.measured_to = self.measured_to.max(candidate.measured().end);
         self.line_checks += 1;
         let (fit, verified) = self.fits(text, fonts, start, candidate, width, kind)?;
         match (fit, verified) {
@@ -2602,7 +2484,7 @@ impl Typesetter {
             }
             _ => return Ok(fit == Fit::TooWide { hyphen_only: true }),
         };
-        if !self.spend_at_soft_hyphen(start, candidate.end) {
+        if !self.spend_at_soft_hyphen(start, candidate.measured().end) {
             return Ok(fit == Fit::TooWide { hyphen_only: true });
         }
         let hyphen = self.drawn_hyphen(text, fonts, start, candidate.end)?;
@@ -2655,7 +2537,8 @@ impl Typesetter {
         width: f64,
         kind: EndKind,
     ) -> Result<bool, Error> {
-        if measured == Measured::Rejected || !self.spend(start, candidate.end, (measured, kind)) {
+        let end = candidate.measured().end;
+        if measured == Measured::Rejected || !self.spend(start, end, (measured, kind)) {
             return Ok(false);
         }
         self.own_glyphs_fit(text, fonts, start, candidate, width)
@@ -2936,6 +2819,7 @@ impl Typesetter {
         width: f64,
         kind: EndKind,
     ) -> Result<(Fit, bool), Error> {
+        let candidate = candidate.measured();
         let LineEnd {
             end, content_end, ..
         } = candidate;
@@ -3049,7 +2933,7 @@ impl Typesetter {
     ) -> Result<bool, Error> {
         if !self.spend(
             start,
-            candidate.end,
+            candidate.measured().end,
             (Measured::TooWide, EndKind::Opportunity),
         ) {
             return Ok(false);
@@ -3070,6 +2954,7 @@ impl Typesetter {
         hyphen: Option<f64>,
         width: f64,
     ) -> Result<bool, Error> {
+        let candidate = candidate.measured();
         let own = self.line_width(text, fonts, start, candidate, hyphen.is_some())?
             + hyphen.unwrap_or(0.0);
         self.tabs_fit(text, fonts, start, candidate, own, width, Glyphs::Own)
@@ -3719,7 +3604,8 @@ impl Typesetter {
     /// the same content and, as [`Self::keeps_line_end`] tells, the same glyphs at its end. A line
     /// whose first cluster does not fit takes all of them, so that they hang instead of filling a
     /// line of their own. A line that cannot end where none fits, as [`Self::can_end_at`] tells,
-    /// ends at [`Self::allowed_end`]. `length` is the length of the text.
+    /// ends at [`Self::allowed_end`]. When none fits and `word.end` lies inside the first composed
+    /// character sequence, the line ends at `word.end`. `length` is the length of the text.
     ///
     /// When `spaces_hang` is false, a space counts toward the width wherever it lies, and the line
     /// takes no space after its end. TextKit 2 so breaks a line that fits up to a soft hyphen in
@@ -3783,7 +3669,14 @@ impl Typesetter {
             offset = self.next_cluster_end(offset, word.content_end);
         }
         let fitting = self.last_fitting(text, fonts, start, width, EndKind::Opportunity)?;
-        let mut end = fitting.unwrap_or_else(|| self.allowed_end(first, length));
+        let mut end = fitting.unwrap_or_else(|| {
+            let limit = if self.can_end_at(word.end) {
+                word.end
+            } else {
+                length
+            };
+            self.allowed_end(first.min(limit), limit)
+        });
         let content_end = if spaces_hang {
             self.content_end(text, start, end)
         } else {
@@ -3859,7 +3752,6 @@ impl Typesetter {
             .is_some_and(before)
             && !spaces.scan.ended()
         {
-            self.read_content_after(text, candidate.content_end, mandatory_end);
             let ends = &self.no_break_space_ends[spaces.next..];
             let space = self.no_break_space_end(text, start, ends[0], spaces.partial);
             if space.content_end >= reach && self.is_safe(space.end) && self.is_safe(later) {
@@ -3894,29 +3786,6 @@ impl Typesetter {
         Ok(())
     }
 
-    /// Counts as read the text that tells whether the content of a line up to `mandatory_end`
-    /// reaches `offset`, where the content of the line up to an earlier break opportunity ends.
-    ///
-    /// It does when a character that hangs nowhere, as [`can_hang`] and [`hangs_as_space`] tell,
-    /// ends at `offset` or comes after it. That character is almost always the last one before
-    /// `offset` or one of the next few, so only [`MAX_REACH`] characters after `offset` are
-    /// searched for it, and all the text up to `mandatory_end` counts as read when none is found.
-    fn read_content_after(&self, text: &str, offset: u32, mandatory_end: LineEnd) {
-        let counts = |character: char| !can_hang(character) && !hangs_as_space(character);
-        let (before, after) = text.split_at(index(offset));
-        if before.chars().next_back().is_some_and(counts) {
-            return;
-        }
-        let end = after
-            .char_indices()
-            .take(MAX_REACH)
-            .find(|&(_, character)| counts(character))
-            .map_or(mandatory_end.end, |(at, character)| {
-                offset + offset_of(at + character.len_utf8())
-            });
-        self.read(end);
-    }
-
     /// Returns the line end right after the no-break space of `entry`, an entry of
     /// [`Self::no_break_space_ends`], for the line that starts at `start` inside the grapheme
     /// cluster of `partial`, as [`Self::partial_cluster`] returns it.
@@ -3927,7 +3796,6 @@ impl Typesetter {
         (end, [content_end, spaces_start]): (u32, [u32; 2]),
         partial: Option<(u32, [bool; 2])>,
     ) -> LineEnd {
-        self.read(end);
         let content_end = if self.must_break(text, end) && self.must_start_line(start) {
             self.content_end(text, start, end)
         } else {
@@ -3995,10 +3863,27 @@ impl Typesetter {
             .is_none_or(|boundary| boundary.offset == offset || offset <= boundary.last_end)
     }
 
-    /// Returns `offset` when a line can end there, and otherwise the first grapheme cluster
-    /// boundary after it where a line can end, which comes at the end of the shaped cluster that
-    /// holds `offset` or later, or `limit` when that boundary lies past `limit`.
+    /// Returns `offset` when a line can end there, and otherwise the first boundary after it that
+    /// [`Self::ends_cluster`] lets a line end at and where [`Self::can_end_at`] holds, or `limit`
+    /// when that boundary lies past `limit`. When the first [`MAX_REACH`] such ends that split no
+    /// grapheme cluster all split a composed character sequence, the line ends at the first of
+    /// them, so that the search takes a bounded number of steps.
     fn allowed_end(&self, offset: u32, limit: u32) -> u32 {
+        let first = self.allowed_grapheme_end(offset, limit);
+        let mut end = first;
+        for _ in 0..MAX_REACH {
+            if end >= limit || self.ends_cluster(end) {
+                return end;
+            }
+            end = self.allowed_grapheme_end(self.next_cluster_end(end, limit), limit);
+        }
+        first
+    }
+
+    /// Returns `offset` when it is a grapheme cluster boundary where a line can end, and otherwise
+    /// the first such boundary after it, which comes at the end of the shaped cluster that holds
+    /// `offset` or later, or `limit` when that boundary lies past `limit`.
+    fn allowed_grapheme_end(&self, offset: u32, limit: u32) -> u32 {
         let mut offset = offset;
         while offset < limit {
             if !self.can_end_at(offset) {
@@ -4009,10 +3894,10 @@ impl Typesetter {
                     .boundaries
                     .get(next)
                     .map_or(limit, |boundary| boundary.offset.min(limit));
-            } else if self.ends_cluster(offset) {
+            } else if self.ends_grapheme_cluster(offset) {
                 break;
             } else {
-                offset = self.next_cluster_end(offset, limit);
+                offset = self.next_grapheme_boundary(offset, limit);
             }
         }
         offset
@@ -4034,10 +3919,16 @@ impl Typesetter {
             .unwrap_or(limit)
     }
 
-    /// Returns whether a line that breaks inside a word can end at `offset`, which it can at a
-    /// grapheme cluster boundary other than one before a mark that stays with a tab, as
-    /// [`Analysis::keeps_with_tab`] tells.
+    /// Returns whether a line that breaks inside a word can end at `offset`, which it can where
+    /// [`Self::ends_grapheme_cluster`] holds, other than inside a composed character sequence, as
+    /// [`Analysis::joins_cluster_before`] tells.
     fn ends_cluster(&self, offset: u32) -> bool {
+        self.ends_grapheme_cluster(offset) && !self.analysis.joins_cluster_before(offset)
+    }
+
+    /// Returns whether `offset` is a grapheme cluster boundary other than one before a mark that
+    /// stays with a tab, as [`Analysis::keeps_with_tab`] tells.
+    fn ends_grapheme_cluster(&self, offset: u32) -> bool {
         self.analysis.is_grapheme_boundary(offset) && !self.analysis.keeps_with_tab(offset)
     }
 
@@ -4216,7 +4107,6 @@ impl Typesetter {
     }
 
     fn boundary(&self, offset: u32) -> Option<&Boundary> {
-        self.read(offset);
         let index = self
             .boundaries
             .partition_point(|boundary| boundary.offset <= offset);
@@ -5524,10 +5414,6 @@ impl fmt::Debug for Typesetter {
 /// The most UTF-16 code units that a glyph run's text range holds.
 const MAX_RUN_UNITS: u32 = 65_535;
 
-/// The number of characters on each side of the text that HarfRust shapes that it reads as
-/// context, as `CONTEXT_LENGTH` in its buffer sets it (harfrust 0.16.2, read 2026-12-21).
-const SHAPING_CONTEXT: usize = 5;
-
 /// The soft hyphen U+00AD, which marks where a word can break and is drawn as a hyphen only at
 /// the end of a line that breaks there.
 const SOFT_HYPHEN: char = '\u{AD}';
@@ -5881,8 +5767,20 @@ struct LineEnd {
     /// Where the line ends.
     end: u32,
     /// Where the line's content ends, counting a soft hyphen right before `end` that the line
-    /// draws as a hyphen.
+    /// draws as a hyphen. It lies past `end` when `end` lies inside a composed character sequence,
+    /// where a line ends only when the whole sequence fits.
     content_end: u32,
+}
+
+impl LineEnd {
+    /// Returns the end of the line whose width decides whether a line can end here, which is this
+    /// end, or the end of the composed character sequence that this end lies inside.
+    fn measured(self) -> Self {
+        Self {
+            end: self.end.max(self.content_end),
+            content_end: self.content_end,
+        }
+    }
 }
 
 /// Which candidates a candidate line end counts among. The ends right after no-break spaces keep
@@ -6006,36 +5904,6 @@ struct Item {
 }
 
 impl Item {
-    /// Returns whether `other` shapes its text as this item does when both start at the same
-    /// offset, which holds when they differ at most in where they end and in their glyphs.
-    fn shapes_like(&self, other: &Self) -> bool {
-        let Self {
-            range,
-            font,
-            font_run_start,
-            font_run_follows_mark,
-            style,
-            style_run_start,
-            level,
-            paragraph_direction,
-            script,
-            line_end_mark,
-            formula,
-            glyphs: _,
-        } = self;
-        range.start == other.range.start
-            && *font == other.font
-            && *font_run_start == other.font_run_start
-            && *font_run_follows_mark == other.font_run_follows_mark
-            && *style == other.style
-            && *style_run_start == other.style_run_start
-            && *level == other.level
-            && *paragraph_direction == other.paragraph_direction
-            && *script == other.script
-            && *line_end_mark == other.line_end_mark
-            && *formula == other.formula
-    }
-
     fn properties(&self) -> SegmentProperties<'static> {
         SegmentProperties {
             direction: if is_right_to_left(self.level) {
@@ -6111,88 +5979,6 @@ impl Boundary {
             edge: true,
             last_end: offset,
         }
-    }
-}
-
-/// What the lines before a line left for laying it out, so that a later layout of a changed
-/// paragraph can start again at the line and keep the lines before it.
-#[derive(Clone, Copy, Debug, Default)]
-struct LineState {
-    /// Where the line starts.
-    start: u32,
-    /// The offset before which everything that laying out the line read lies, as
-    /// [`Typesetter::read_end`] finds it, so that only a change before it can move the line.
-    read_to: u32,
-    /// The top of the line, where the line before it ended and its spacing.
-    top: f64,
-    /// The bottom of the line before it.
-    bottom: f64,
-    /// The top of the line before it.
-    last_top: f64,
-    /// Where the line before it started and whether its content fit its width.
-    last_line: (u32, bool),
-    /// The counts of [`Typesetter::checked`], [`Typesetter::too_wide_checked`],
-    /// [`Typesetter::space_checked`], [`Typesetter::space_too_wide_checked`] and
-    /// [`Typesetter::soft_hyphen_checked`] so far.
-    checked: [u64; 5],
-    /// [`Typesetter::measured_to`] so far.
-    measured_to: u32,
-    /// [`Typesetter::lowest_ink`] so far.
-    lowest_ink: f64,
-    /// The number of line groups written so far.
-    groups: usize,
-    /// What the last of those line groups held.
-    group: GroupLengths,
-    /// Where the line's text starts, in UTF-16 code units.
-    text_start: u32,
-    /// The offset and the advance of the last shaped cluster boundary before the line's start,
-    /// from which a [`ParagraphLayout`] finds the boundaries again. A line that starts where the
-    /// whole text's glyphs cannot be cut is shaped again with the cluster before its start as
-    /// context.
-    boundary: (u32, Advance),
-}
-
-/// How many entries each list of a line group holds, and whether its last line continues into
-/// the next line group.
-#[derive(Clone, Copy, Debug, Default)]
-struct GroupLengths {
-    lines: usize,
-    runs: usize,
-    glyphs: usize,
-    vertical_offsets: usize,
-    rectangles: usize,
-    strokes: usize,
-    formula_pieces: usize,
-    pen_positions: usize,
-    continues_into_next: bool,
-}
-
-impl GroupLengths {
-    fn of(group: &LineGroupContents) -> Self {
-        Self {
-            lines: group.lines.len(),
-            runs: group.runs.len(),
-            glyphs: group.glyphs.len(),
-            vertical_offsets: group.vertical_offsets.len(),
-            rectangles: group.rectangles.len(),
-            strokes: group.strokes.len(),
-            formula_pieces: group.formula_pieces.len(),
-            pen_positions: group.pen_positions.len(),
-            continues_into_next: group.continues_into_next,
-        }
-    }
-
-    /// Takes out of `group` what was written to it after it held these entries.
-    fn truncate(self, group: &mut LineGroupContents) {
-        group.lines.truncate(self.lines);
-        group.runs.truncate(self.runs);
-        group.glyphs.truncate(self.glyphs);
-        group.vertical_offsets.truncate(self.vertical_offsets);
-        group.rectangles.truncate(self.rectangles);
-        group.strokes.truncate(self.strokes);
-        group.formula_pieces.truncate(self.formula_pieces);
-        group.pen_positions.truncate(self.pen_positions);
-        group.continues_into_next = self.continues_into_next;
     }
 }
 
@@ -8192,32 +7978,6 @@ impl<'a> GraphemeStarts<'a> {
     }
 }
 
-/// Returns those of an item's `glyphs`, which are in the visual order of a run in one direction,
-/// that belong to the grapheme cluster that the glyphs at `from` belong to or to text after it,
-/// with the start of that cluster, or all of them and `None` when every one starts after `from`.
-fn glyphs_from<'a>(
-    glyphs: &'a [ShapedGlyph],
-    from: u32,
-    right_to_left: bool,
-    starts: &GraphemeStarts<'_>,
-) -> (&'a [ShapedGlyph], Option<u32>) {
-    let last_before = if right_to_left {
-        glyphs.get(glyphs.partition_point(|glyph| glyph.cluster > from))
-    } else {
-        glyphs[..glyphs.partition_point(|glyph| glyph.cluster <= from)].last()
-    };
-    let Some(start) = last_before.map(|glyph| starts.of(glyph.cluster)) else {
-        return (glyphs, None);
-    };
-    if right_to_left {
-        let end = glyphs.partition_point(|glyph| glyph.cluster >= start);
-        (&glyphs[..end], Some(start))
-    } else {
-        let first = glyphs.partition_point(|glyph| glyph.cluster < start);
-        (&glyphs[first..], Some(start))
-    }
-}
-
 /// Returns whether the character before `offset` is a variation selector.
 fn ends_with_selector(text: &str, offset: u32) -> bool {
     text[..index(offset)]
@@ -8254,53 +8014,6 @@ fn push_run(runs: &mut Vec<StyleRun>, range: Range<u32>, font: u16, style: u16) 
             last.range.end = range.end;
         }
         _ => runs.push(StyleRun { range, font, style }),
-    }
-}
-
-/// Adds to `boundaries` a boundary at each shaped cluster of `glyphs`, glyphs of `item`, that
-/// starts after the item's start, with the advance before it, which counts on from `advance` in
-/// the order of the text.
-fn add_cluster_boundaries(
-    boundaries: &mut Vec<Boundary>,
-    glyphs: &[ShapedGlyph],
-    item: &Item,
-    advance: &mut Advance,
-) {
-    let clusters = glyphs.chunk_by(|a, b| a.cluster == b.cluster);
-    let mut add = |cluster: &[ShapedGlyph]| {
-        let offset = cluster
-            .first()
-            .map_or(item.range.start, |glyph| glyph.cluster);
-        if offset > item.range.start {
-            boundaries.push(Boundary {
-                offset,
-                advance: *advance,
-                safe: !cluster.iter().any(|glyph| glyph.unsafe_to_break),
-                joins: !cluster.iter().any(|glyph| glyph.unsafe_to_concat),
-                edge: false,
-                last_end: offset,
-            });
-        }
-        for glyph in cluster {
-            advance.add(glyph.x_advance);
-        }
-    };
-    if is_right_to_left(item.level) {
-        clusters.rev().for_each(&mut add);
-    } else {
-        clusters.for_each(&mut add);
-    }
-}
-
-/// Adds to `boundaries` the boundary before the characters at the end of `item` that end a line,
-/// which shaping leaves out, and starts `advance` again after them, from the last mandatory break.
-fn end_item(boundaries: &mut Vec<Boundary>, text: &str, item: &Item, advance: &mut Advance) {
-    let shaped_end = line_break_start(text, &item.range);
-    if shaped_end > item.range.start && shaped_end < item.range.end {
-        boundaries.push(Boundary::edge(shaped_end, *advance));
-    }
-    if shaped_end < item.range.end {
-        *advance = Advance::default();
     }
 }
 
@@ -8450,39 +8163,6 @@ fn cluster_slice(
     glyphs.start + start..glyphs.start + end
 }
 
-/// Returns the length of `text` once it, its style runs `given`, the point sizes of their `fonts`
-/// and `style` can be laid out, or the error that [`Typesetter::lay_out`] returns for them.
-fn check_input(
-    text: &str,
-    given: &[StyleRun],
-    fonts: &[FontInstance],
-    style: &ParagraphStyle,
-) -> Result<u32, Error> {
-    let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
-    check_style(style)?;
-    check_runs(text, given, fonts.len())?;
-    if given.iter().any(|run| {
-        let size = fonts[usize::from(run.font)].point_size;
-        !size.is_finite() || size < 0.0
-    }) {
-        return Err(Error::InvalidPointSize);
-    }
-    Ok(length)
-}
-
-/// Returns [`Error::InvalidMetrics`] when the font of one of `runs` has metrics that are not
-/// finite.
-fn check_metrics(runs: &[StyleRun], fonts: &[FontInstance]) -> Result<(), Error> {
-    if runs.iter().any(|run| {
-        fonts[usize::from(run.font)]
-            .metrics
-            .is_some_and(|metrics| !metrics.is_finite())
-    }) {
-        return Err(Error::InvalidMetrics);
-    }
-    Ok(())
-}
-
 fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
     let valid = style.width >= 0.0
         && style.first_line_head_indent.is_finite()
@@ -8562,17 +8242,6 @@ fn shaping_error(error: shape::Error) -> Error {
         shape::Error::InvalidPointSize => Error::InvalidPointSize,
         shape::Error::InvalidMatrix => Error::InvalidMatrix,
         _ => Error::Shaping,
-    }
-}
-
-/// Returns the end of the [`SHAPING_CONTEXT`] characters after `offset` in `text`, which HarfRust
-/// takes as context when it shapes text that ends at `offset`, or `u32::MAX` when fewer follow,
-/// because shaping then also reads where `text` ends.
-fn context_end(text: &str, offset: u32) -> u32 {
-    let mut characters = text[index(offset)..].char_indices();
-    match characters.nth(SHAPING_CONTEXT - 1) {
-        Some((at, character)) => offset + offset_of(at + character.len_utf8()),
-        None => u32::MAX,
     }
 }
 

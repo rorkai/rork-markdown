@@ -18,8 +18,14 @@ package protocol UnitLayout: AnyObject {
     /// Such a paragraph is a zero-width space, which stands for text that the reader does not see.
     var thematicBreakParagraphs: Set<Int> { get }
 
-    /// The lines from top to bottom.
+    /// The lines in the order of the text, which run from top to bottom except in a table row,
+    /// where the lines of each cell follow those of the cell before it.
     var lines: [LaidOutLine] { get }
+
+    /// Whether ink can reach past the box of its line.
+    ///
+    /// It can on lines of the core. TextKit 2 grows its lines to hold their ink.
+    var inkCanLeaveItsLine: Bool { get }
 
     /// The height in points, which holds every line.
     var height: CGFloat { get }
@@ -33,7 +39,8 @@ package protocol UnitLayout: AnyObject {
     var advance: CGFloat { get }
 
     /// The width in points of the widest line and the padding after it, which is at least the
-    /// width of the area that the unit fills.
+    /// width of the area that the unit fills. In a table row, it is the distance to the right edge
+    /// of the table.
     var contentWidth: CGFloat { get }
 
     /// The links in the order of the text.
@@ -105,6 +112,22 @@ package protocol UnitLayout: AnyObject {
     /// - Returns: An offset from 0 to ``textLength``, which grows with the line's index.
     func start(ofLine line: Int) -> Int
 
+    /// Returns the line right above or below a line.
+    ///
+    /// - Parameters:
+    ///   - line: An index in ``lines``.
+    ///   - below: Whether to look below the line instead of above it.
+    /// - Returns: An index in ``lines``, or `nil` when the line lies in another unit.
+    func line(besideLine line: Int, below: Bool) -> Int?
+
+    /// Returns the line that a caret reaches first when it moves into the unit.
+    ///
+    /// - Parameters:
+    ///   - fromAbove: Whether the caret comes from the unit above instead of the one below.
+    ///   - x: The horizontal place of the caret, in points from the left of the unit.
+    /// - Returns: An index in ``lines``, or `nil` without lines.
+    func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int?
+
     /// Returns the offset of the caret position on a line nearest to a horizontal place.
     ///
     /// The offset never splits a character. Its caret lies on the line, also where the line
@@ -137,13 +160,24 @@ package protocol UnitLayout: AnyObject {
     ///   apart from lines whose boxes overlap, as after a lone U+2028.
     func heights(ofLine line: Int) -> Range<CGFloat>
 
-    /// Returns the range of ``text`` on the lines whose ``heights(ofLine:)`` overlap a band of
+    /// Returns whether the ``heights(ofLine:)`` of the line that holds a character overlap a band of
     /// heights.
     ///
-    /// - Parameter heights: Distances in points from the top of the unit.
-    /// - Returns: The range from the start of the first line in the band to the end of the last,
-    ///   or an empty range when no line overlaps the band.
-    func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int>
+    /// - Parameters:
+    ///   - offset: The offset of the character in ``text``.
+    ///   - heights: Distances in points from the top of the unit.
+    /// - Returns: `false` also when `offset` is outside ``text``.
+    func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool
+
+    /// Returns where some ranges of ``text`` lie on a line.
+    ///
+    /// - Parameters:
+    ///   - ranges: Ranges on the line that do not overlap, in the order of the text.
+    ///   - line: An index in ``lines``.
+    /// - Returns: The parts of each range in the order of the text, as distances in points from the
+    ///   left edge of the unit. Two parts can touch, or have other text between them when the range
+    ///   holds text of both directions. A range without width can have no part.
+    func extents(of ranges: [Range<Int>], onLine line: Int) -> [[ClosedRange<CGFloat>]]
 
     /// Returns the rectangles that each of some ranges of ``text`` covers.
     ///
@@ -227,6 +261,15 @@ package protocol UnitLayout: AnyObject {
 }
 
 extension UnitLayout {
+    package func line(besideLine line: Int, below: Bool) -> Int? {
+        let target = below ? line + 1 : line - 1
+        return lines.indices.contains(target) ? target : nil
+    }
+
+    package func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int? {
+        fromAbove ? lines.indices.first : lines.indices.last
+    }
+
     /// Returns the character of ``text`` that holds a UTF-16 offset.
     ///
     /// A character is a grapheme cluster as Swift counts it. An emoji with a skin tone, or a

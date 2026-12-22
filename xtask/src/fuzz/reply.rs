@@ -23,7 +23,7 @@ const CONTAINERS: [&str; 14] = [
 ];
 
 /// Text that may turn a line into a leaf block of its own, or close one.
-const LEADERS: [&str; 61] = [
+const LEADERS: [&str; 63] = [
     "# ",
     "## ",
     "###### ",
@@ -68,6 +68,8 @@ const LEADERS: [&str; 61] = [
     "[X]\t",
     "[ ]\\",
     "[x]: /x",
+    "[a label of more than sixty four characters shows before its bracket",
+    "[a label of more than sixty four characters shows before its bracket]: /url",
     "'title'",
     "| a | b |",
     "| --- | :-: |",

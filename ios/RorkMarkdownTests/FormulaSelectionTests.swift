@@ -286,3 +286,21 @@ func voiceOverReadsFormulasInWords() async {
     #expect(elements.first?.accessibilityTraits == .header)
     #expect(elements.map(\.accessibilityFrameInContainerSpace).allSatisfy { !$0.isEmpty })
 }
+
+@MainActor
+@Test("The words of a table tell the language of a formula near it, and code does not")
+func tableWordsTellTheLanguageOfAFormula() async {
+    let samples = [
+        ("| Величина |\n|---|\n| Длина и ширина комнаты |", "ru"),
+        ("```\nДлина и ширина комнаты\n```", "en"),
+    ]
+    for (block, language) in samples {
+        let document = await mathReply("\(block)\n\n$$c$$")
+        let surface = MarkdownSurfaceView(
+            frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+        )
+        surface.reply = document.layout
+        let formula = surface.accessibilityElements?.last as? UIAccessibilityElement
+        #expect(formula?.accessibilityLanguage == language)
+    }
+}

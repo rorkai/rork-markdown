@@ -418,6 +418,23 @@ package final class CoreFontState: Sendable {
         guard providerStatus == RMD_OK else {
             throw .status(providerStatus)
         }
+        var iterator = RmdBreakIterator(
+            context: nil,
+            line_breaks: { _, text, length, starts in
+                guard let text, let starts else {
+                    return
+                }
+                CoreFontState.markLineBreaks(
+                    in: UnsafeBufferPointer(start: text, count: length),
+                    starts: UnsafeMutableBufferPointer(start: starts, count: length)
+                )
+            },
+            release_context: nil
+        )
+        let iteratorStatus = rmd_font_state_set_break_iterator(state, &iterator)
+        guard iteratorStatus == RMD_OK else {
+            throw .status(iteratorStatus)
+        }
     }
 
     deinit {
@@ -427,13 +444,9 @@ package final class CoreFontState: Sendable {
 
     /// Adds a font instance and returns the index that style runs and display lists name it by.
     ///
-    /// The instance takes the font's point size and the value of each variation axis that
-    /// `CTFontCopyVariation` reports. Core Text sets the optical size axis of the system font from
-    /// the point size on its own, and `CTFontCopyVariation` reports that value too. It leaves out
-    /// an axis at its default, which the core also keeps at its default (iOS 27.2 simulator,
-    /// 2026-12-17). The instance also takes the feature settings that ``features(of:)`` reads and
-    /// the a, b, c and d of the font's `CTFontGetMatrix`. The state retains the font until it is
-    /// freed.
+    /// The instance takes the font's point size, the values of the variation axes that
+    /// ``variations(of:)`` reads, the feature settings that ``features(of:)`` reads and the a, b, c
+    /// and d of the font's `CTFontGetMatrix`. The state retains the font until it is freed.
     ///
     /// - Throws: ``Failure/status(_:)`` if the core cannot take the font. That happens when the
     ///   font has no `cmap` table, when one of the feature values that ``features(of:)`` gives is
@@ -494,6 +507,34 @@ package final class CoreFontState: Sendable {
     /// or nil when the core cannot take it.
     private func index(of font: CTFont) -> UInt16? {
         try? instance(of: font)
+    }
+
+    /// Sets the entry of each code unit of `text` where a line can start to 1 in `starts`, which
+    /// holds as many entries.
+    ///
+    /// The breaks are those of `CFStringTokenizer`'s line break unit, which are the ones where
+    /// TextKit 2 breaks Thai, Lao, Khmer and Burmese text. Inside a run of these letters the
+    /// tokenizer finds the same breaks in every locale. Beside quotation marks its breaks depend
+    /// on the device's preferred languages, as TextKit 2's do (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-22).
+    private static func markLineBreaks(
+        in text: UnsafeBufferPointer<UInt16>,
+        starts: UnsafeMutableBufferPointer<UInt8>
+    ) {
+        let string = CFStringCreateWithCharacters(nil, text.baseAddress, text.count)
+        let tokenizer = CFStringTokenizerCreate(
+            nil,
+            string,
+            CFRange(location: 0, length: text.count),
+            kCFStringTokenizerUnitLineBreak,
+            nil
+        )
+        while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
+            let start = CFStringTokenizerGetCurrentTokenRange(tokenizer).location
+            if starts.indices.contains(start) {
+                starts[start] = 1
+            }
+        }
     }
 
     /// Returns the index of the font that Core Text picks for a grapheme cluster that the font at
@@ -600,11 +641,7 @@ package final class CoreFontState: Sendable {
                 context.map { Unmanaged<CTFont>.fromOpaque($0).release() }
             }
         )
-        let variation = CTFontCopyVariation(font) as? [NSNumber: NSNumber] ?? [:]
-        let variations = variation.map {
-            RmdVariation(tag: $0.key.uint32Value, value: $0.value.floatValue)
-        }
-        .sorted { $0.tag < $1.tag }
+        let variations = Self.variations(of: font)
         let features = Self.features(of: font)
         let matrix = CTFontGetMatrix(font)
         let characterSet = Self.characterSet(of: font)
@@ -641,6 +678,56 @@ package final class CoreFontState: Sendable {
             throw .status(status)
         }
         return index
+    }
+
+    /// Returns the values of the variation axes of `font` in the order of the axes' tags, which can
+    /// leave out an axis at its default, where the core keeps it too.
+    ///
+    /// `CTFontCopyVariation` reports the values, among them the optical size that Core Text gives
+    /// the system font for its point size (iOS 27.2 simulator, 2026-12-17). It reports nothing for
+    /// the hidden font `.ThonburiUI-Bold`, which draws bold Thai and is a variable font at the
+    /// weight 700 (iOS 27.2 simulator, 2026-12-22). Core Graphics still gives the values of such a
+    /// font, but it names each axis instead of giving its tag, so the tags come from the `fvar`
+    /// table, which lists the axes in the same order.
+    private static func variations(of font: CTFont) -> [RmdVariation] {
+        if let variation = CTFontCopyVariation(font) as? [NSNumber: NSNumber] {
+            return variation.map {
+                RmdVariation(tag: $0.key.uint32Value, value: $0.value.floatValue)
+            }
+            .sorted { $0.tag < $1.tag }
+        }
+        let graphics = CTFontCopyGraphicsFont(font, nil)
+        guard let values = graphics.variations as? [String: NSNumber],
+            let axes = graphics.variationAxes as? [[String: Any]],
+            let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableFvar), []) as Data?
+        else {
+            return []
+        }
+        return zip(axes, variationAxisTags(inTable: Array(table))).compactMap { axis, tag in
+            (axis[CGFont.variationAxisName as String] as? String).flatMap { values[$0] }.map {
+                RmdVariation(tag: tag, value: $0.floatValue)
+            }
+        }
+        .sorted { $0.tag < $1.tag }
+    }
+
+    /// Returns the tag of each axis in the bytes of an `fvar` table, in the table's order, or as
+    /// many of them as a truncated table holds.
+    private static func variationAxisTags(inTable table: [UInt8]) -> [UInt32] {
+        func integer(at offset: Int, length: Int) -> Int? {
+            guard offset + length <= table.count else {
+                return nil
+            }
+            return table[offset..<(offset + length)].reduce(0) { $0 << 8 | Int($1) }
+        }
+        guard let first = integer(at: 4, length: 2), let count = integer(at: 8, length: 2),
+            let length = integer(at: 10, length: 2)
+        else {
+            return []
+        }
+        return (0..<count).compactMap { axis in
+            integer(at: first + axis * length, length: 4).map { UInt32($0) }
+        }
     }
 
     /// Returns the tracking in font units that Core Text adds to the advance of each glyph of
