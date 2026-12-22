@@ -1529,6 +1529,14 @@ func listItemsBeforeAChangeStayCurrent() async throws {
     #expect(reply.hasCurrentLayout(units[0]))
     #expect(reply.hasCurrentLayout(units[28]))
     #expect(!reply.hasCurrentLayout(units[29]))
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let latest = reply.allUnits()
+    #expect(latest[29].serial != units[29].serial)
+    #expect(!reply.hasCurrentLayout(units[29]))
+    #expect(reply.hasCurrentLayout(latest[29]))
+    jobs.isHolding = true
     reply.setWidth(300)
     #expect(!reply.hasCurrentLayout(units[0]))
 }

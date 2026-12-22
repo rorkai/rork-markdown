@@ -2580,14 +2580,17 @@ package final class ReplyLayout {
     ///
     /// - Parameter unit: A unit that the reply returned.
     /// - Returns: `false` if a job waits to lay out the unit or a unit before it, if the unit is
-    ///   in an earlier style, or if its block is gone.
+    ///   in an earlier style, if another layout replaced it, or if its block is gone.
     package func hasCurrentLayout(_ unit: PlacedUnit) -> Bool {
         let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
         guard let index = positions[key], entries[index].version == unit.id.version else {
             return false
         }
         let entry = entries[index]
-        guard styleReference(of: entry) === styleReference else {
+        let position = unit.id.index - entry.firstUnitIndex
+        guard styleReference(of: entry) === styleReference,
+            entry.units.indices.contains(position), entry.units[position].serial == unit.serial
+        else {
             return false
         }
         if let first = pending[key] {
@@ -3677,7 +3680,10 @@ package final class ReplyLayout {
         style: LayoutStyle
     ) async -> sending [LaidOutBlock] {
         var results: [LaidOutBlock] = []
-        for block in work where !Task.isCancelled {
+        for block in work {
+            guard !Task.isCancelled else {
+                break
+            }
             results.append(layout(block, width: width, style: style) { _ in !Task.isCancelled })
         }
         return results
