@@ -5,6 +5,9 @@ package import UIKit
 extension NSAttributedString.Key {
     /// The destination of a link, with its backslash escapes and character references resolved.
     ///
+    /// A link whose destination is empty has none, because its address still arrives or there is
+    /// nothing that it could open. It keeps the look of a link.
+    ///
     /// Links use this key instead of `.link`. The layout manager draws text under `.link` with its
     /// own link rendering attributes, which would hide the style's color.
     static let markdownLinkDestination = NSAttributedString.Key("MarkdownLinkDestination")
@@ -998,7 +1001,9 @@ package struct BlockText {
             attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
         }
         if let destination = inline.destination {
-            attributes[.markdownLinkDestination] = destination
+            if !destination.isEmpty {
+                attributes[.markdownLinkDestination] = destination
+            }
             color = style.link.color ?? color
             if style.link.isUnderlined {
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue

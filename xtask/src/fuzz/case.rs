@@ -307,13 +307,13 @@ impl Run {
 
 /// Returns whether the check compares the content of a reply with what comrak finds.
 ///
-/// A reply of words, spaces, common punctuation and the marks of emphasis, strikethrough and code
-/// holds no construct on which the two differ for a known reason, such as an email address.
+/// A reply of words, spaces, common punctuation and the marks of emphasis, strikethrough, code and
+/// links holds no construct on which the two differ for a known reason, such as an email address.
 /// comrak 1.4.0 misses some code spans after a run of two or more backticks (2026-12-22), so a
 /// reply with such a run is left out.
 fn compares_with_comrak(text: &str) -> bool {
     let known = |character: char| {
-        character.is_alphanumeric() || "*_~` \n.,!?\"'，。「」".contains(character)
+        character.is_alphanumeric() || "*_~`[]() \n.,!?\"'，。「」".contains(character)
     };
     text.chars().all(known) && !text.contains("``")
 }

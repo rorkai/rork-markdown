@@ -210,6 +210,11 @@ fn a_style_shows_from_its_first_character_and_nothing_that_shows_changes_later()
         "| a | b |\n| - | - |\n| **x** | `y\\|z` |",
         "\\*a\\* b\\\nc",
         "**a** (*b*) \"`c`\" —**d**",
+        "see [the docs](https://example.com/a_b?c=*d*) now",
+        "**bold [link](u) text** and [**bold** `code`](u) end",
+        "[![logo](u)](v) \\[a\\] b",
+        "- [محتوى](u) هنا\n- 见[文档](u)。",
+        "| [a](u) |\n| - |\n| [b\\|c](u) d |",
     ] {
         let expected = styled(&finished(text));
         let mut parser = Parser::new();
@@ -231,11 +236,55 @@ fn a_link_in_bold_text_keeps_the_style_around_it() {
     assert_eq!(
         shown(&["**see [do", "cs](u) now", "** end"]),
         [
-            "block 1\n  paragraph 0..9\n    strong 0..9\n      text 2..9 \"see [do\"\n",
+            "block 1\n  paragraph 0..9\n    strong 0..9\n      text 2..6 \"see \"\n",
             "block 1\n  paragraph 0..19\n    strong 0..19\n      text 2..6 \"see \"\n      link 6..15 destination=\"u\" title=\"\"\n        text 7..11 \"docs\"\n      text 15..19 \" now\"\n",
             "block 1\n  paragraph 0..25\n    strong 0..21\n      text 2..6 \"see \"\n      link 6..15 destination=\"u\" title=\"\"\n        text 7..11 \"docs\"\n      text 15..19 \" now\"\n    text 21..25 \" end\"\n",
         ]
     );
+}
+
+#[test]
+fn a_link_without_its_address_shows_its_text_with_an_empty_destination() {
+    assert_eq!(
+        shown(&["a [b *c*](htt", "ps://example.com", ") d"]),
+        [
+            "block 1\n  paragraph 0..13\n    text 0..2 \"a \"\n    link 2..10 destination=\"\" title=\"\"\n      text 3..5 \"b \"\n      emphasis 5..8\n        text 6..7 \"c\"\n",
+            "block 1\n  paragraph 0..29\n    text 0..2 \"a \"\n    link 2..10 destination=\"\" title=\"\"\n      text 3..5 \"b \"\n      emphasis 5..8\n        text 6..7 \"c\"\n",
+            "block 1\n  paragraph 0..32\n    text 0..2 \"a \"\n    link 2..30 destination=\"https://example.com\" title=\"\"\n      text 3..5 \"b \"\n      emphasis 5..8\n        text 6..7 \"c\"\n    text 30..32 \" d\"\n",
+        ]
+    );
+}
+
+#[test]
+fn text_in_brackets_shows_once_it_can_no_longer_start_a_link_soon() {
+    let long = format!("a [{}", "中".repeat(64));
+    let longer = format!("{long}b");
+    let nested = format!("a [b [{}", "中".repeat(62));
+    let label = format!("a [1][{}", "中".repeat(65));
+    for (text, shows) in [
+        ("a [", "a "),
+        ("a [1]", "a "),
+        ("a [1] ", "a [1]"),
+        ("a [1],", "a [1],"),
+        ("a [1\n", "a [1"),
+        ("a [1][2", "a [1]"),
+        ("a [1][2]", "a [1]"),
+        ("a [1][2].", "a [1][2]."),
+        ("a [1][2\n", "a [1][2"),
+        (&label, &label),
+        ("a [b [c] d](u", "a b [c] d"),
+        ("a [b](c d", "a [b](c d"),
+        ("a [b \\] c", "a "),
+        ("a [b \\] c](u", "a b ] c"),
+        ("a!", "a!"),
+        ("a![", "a"),
+        ("a![b](", "ab"),
+        (&long, "a "),
+        (&longer, &longer),
+        (&nested, &nested),
+    ] {
+        assert_eq!(visible(&streamed(text)), shows, "{text:?}");
+    }
 }
 
 #[test]
@@ -283,7 +332,7 @@ fn a_run_that_more_likely_stands_for_itself_shows_at_once() {
         "``a",
         "` a",
         "a ~~~b",
-        "x [**a",
+        "x [a\n**a",
         "****a",
     ] {
         let parser = streamed(text);
@@ -317,17 +366,22 @@ fn a_run_or_a_backslash_waits_for_the_character_after_it() {
 
 #[test]
 fn styles_that_are_still_open_nest_no_deeper_than_records_may() {
-    for quotes in 55..=61 {
-        let mut parser = streamed(&"> ".repeat(quotes));
-        for character in "***a `b` ~~_c `d` _e *f* g_ h_~~ i*** ~~***`j".chars() {
-            let _ = parser.push(character.to_string().as_bytes());
-            let records = parser
-                .document()
-                .blocks
-                .iter()
-                .flat_map(|block| &block.records);
-            let deepest = records.map(|record| record.depth).max();
-            assert!(deepest <= Some(63), "{quotes} quotes: {}", parser.text());
+    for text in [
+        "***a `b` ~~_c `d` _e *f* g_ h_~~ i*** ~~***`j",
+        "***~~[_a **b** c_](u) d~~ ![*e*](u",
+    ] {
+        for quotes in 55..=61 {
+            let mut parser = streamed(&"> ".repeat(quotes));
+            for character in text.chars() {
+                let _ = parser.push(character.to_string().as_bytes());
+                let records = parser
+                    .document()
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.records);
+                let deepest = records.map(|record| record.depth).max();
+                assert!(deepest <= Some(63), "{quotes} quotes: {}", parser.text());
+            }
         }
     }
 }
@@ -690,7 +744,8 @@ fn every_byte_shows_what_one_push_of_the_text_so_far_shows() {
     let text = "# No\0tes\n\nSome\0\0text\nwith two lines.  \nSetext\n---\n\n    indented\n\n\n    \
                 code\n\n~~~ sh\nls\0-l\n~~~\n\n<div>\nblock\n</div>\n\n[ref]: https://example.com \
                 'Title'\n***\n> Quoted\nlazy\n>\n> - item\n>   - nested\n\n1. one\n2) two\n\n   \
-                text\n- [a]: /x\n- * * *\n-\n\n  \tcode\nEnd\r\nof text\r";
+                text\n- [a]: /x\n- * * *\n-\n\n  \tcode\nEnd\r\nof text\r\r\
+                *a [b\n[c](d e](f) [g](h i* [j](k\n";
     let mut parser = Parser::new();
     let mut consumer = Consumer::new();
     let mut length = 0;
