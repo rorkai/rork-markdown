@@ -818,11 +818,7 @@ pub(crate) fn shape_line(
     if !matrix.is_supported() {
         return Err(Error::InvalidMatrix);
     }
-    let mut script =
-        Script::from_iso15924_tag(Tag::new(&properties.script)).unwrap_or(Script::UNKNOWN);
-    if script == Script::HEBREW && instance.font.shapes_hebrew_as_old_italic() {
-        script = Script::OLD_ITALIC;
-    }
+    let script = shaping_script(&instance.font, properties.script);
     if shaped.is_empty() {
         return Ok(());
     }
@@ -1052,7 +1048,10 @@ fn shape_range(
 /// other mark and across the glyphs where Core Text [`stops_kerning`]. So `V`, U+0301 and `A`
 /// make 51.39 points in SF Pro at 40 points in Core Text, against 48.26 with HarfRust's
 /// kerning, and U+0631, U+200C and U+0627 make 17.50 points in SF Arabic at 30 points, against
-/// 16.31 (macOS 27.0.1, 2026-12-21).
+/// 16.31 (macOS 27.0.1, 2026-12-21). A mark that a substitution splits off an accented letter
+/// stops no kerning, also when marks stand elsewhere in the text. In a test font without a `GDEF`
+/// table that splits U+00E9 into an accent and then a letter, Core Text kept the kerning between
+/// the accent and the glyph before it (macOS 27.0.1, 2026-12-22).
 ///
 /// In a font where [`Font::offsets_only_from_kern_table`] holds, the kerning of a pair is the
 /// offset of its second glyph, which HarfRust also adds to the advances of both glyphs, and the
@@ -1103,9 +1102,7 @@ fn remove_kerning_across_stops(
     if !stops {
         return Ok(());
     }
-    let sources = classes
-        .is_none()
-        .then(|| glyph_sources(font, input.text, input.range.end, buffer, None).0);
+    let sources = classes.is_none().then(|| separate_marks(input, buffer));
     let is_mark = |index: usize| {
         sources.as_ref().map_or_else(
             || classed_as_mark(&buffer.glyph_infos()[index]),
@@ -1177,6 +1174,19 @@ fn remove_kerning_across_stops(
         }
     }
     Ok(())
+}
+
+/// Returns whether each glyph of `buffer`, which holds the glyphs of `input`, stands for nonspacing
+/// marks in a cluster whose text holds a nonspacing mark as a character of its own.
+fn separate_marks(input: &Input<'_>, buffer: &Buffer) -> Vec<bool> {
+    let (marks, _) = glyph_sources(
+        input.font,
+        (input.text, input.range.end),
+        buffer,
+        None,
+        is_nonspacing_mark,
+    );
+    marks
 }
 
 /// Returns the indices in `buffer` of each pair of glyphs that the kerning of HarfRust takes
@@ -1465,7 +1475,13 @@ fn mark_advances(
                 .collect()
         });
     }
-    let (marks, first) = glyph_sources(input.font, input.text, input.range.end, buffer, leading);
+    let (marks, first) = glyph_sources(
+        input.font,
+        (input.text, input.range.end),
+        buffer,
+        leading,
+        may_stand_for_mark,
+    );
     Some(
         marks
             .iter()
@@ -1499,13 +1515,13 @@ fn is_nonspacing_mark(character: char) -> bool {
 /// Returns whether each glyph of `buffer` stands for nonspacing marks of `text`, as
 /// [`ClusterSources`] tells them in the text of its cluster, which ends at the next cluster or at
 /// `end`, and the index of the glyph that stands for the character at byte `leading`. The glyphs
-/// of a cluster whose text holds no character that [`may_stand_for_mark`] stand for none.
+/// of a cluster whose text holds no character that `holds_marks` accepts stand for none.
 fn glyph_sources(
     font: &Font,
-    text: &str,
-    end: usize,
+    (text, end): (&str, usize),
     buffer: &Buffer,
     leading: Option<usize>,
+    holds_marks: fn(char) -> bool,
 ) -> (Vec<bool>, Option<usize>) {
     let infos = buffer.glyph_infos();
     let mut order: Vec<usize> = (0..infos.len()).collect();
@@ -1530,7 +1546,7 @@ fn glyph_sources(
         };
         let to = clusters.get(position + 1).and_then(start).unwrap_or(end);
         let source = text.get(from..to).unwrap_or_default();
-        if !source.chars().any(may_stand_for_mark) {
+        if !source.chars().any(holds_marks) {
             continue;
         }
         let ids = glyphs.iter().map(|&index| infos[index].glyph_id);
@@ -2187,7 +2203,6 @@ fn place_unattached_marks(
     let marks = MarkFont::of(instance);
     let mut sources = ClusterSources::default();
     let mut finite = true;
-    let mut pen = 0.0;
     let mut start = 0;
     while start < glyphs.len() {
         let end = (start + 1..glyphs.len())
@@ -2208,12 +2223,8 @@ fn place_unattached_marks(
             let cluster = &mut glyphs[start..end];
             let ids = cluster.iter().map(|glyph| u32::from(glyph.id));
             sources.read(&instance.font, (source, from), ids, None);
-            finite &= marks.place_on_base(&sources, cluster, pen);
+            finite &= marks.place_on_base(&sources, cluster);
         }
-        pen += glyphs[start..end]
-            .iter()
-            .map(|glyph| glyph.x_advance)
-            .sum::<f64>();
         start = end;
     }
     finite
@@ -2447,15 +2458,11 @@ impl<'a> MarkFont<'a> {
         }
     }
 
-    /// Places the marks of `cluster`, a cluster whose glyphs `sources` has read and whose pen is at
-    /// `pen`, as [`place_unattached_marks`] describes, and returns false when an offset stops being
-    /// finite.
-    fn place_on_base(
-        &self,
-        sources: &ClusterSources,
-        cluster: &mut [ShapedGlyph],
-        pen: f64,
-    ) -> bool {
+    /// Places the marks of `cluster`, a cluster whose glyphs `sources` has read, as
+    /// [`place_unattached_marks`] describes, and returns false when an offset stops being finite.
+    /// It measures from the cluster's own pen, so that the text before the cluster cannot change
+    /// how the offsets round.
+    fn place_on_base(&self, sources: &ClusterSources, cluster: &mut [ShapedGlyph]) -> bool {
         let first = cluster[0];
         let Some(mut later) = (1..cluster.len())
             .map(|slot| {
@@ -2489,8 +2496,8 @@ impl<'a> MarkFont<'a> {
                 }
             }
         }
-        let pens = pens(cluster, pen);
-        let origin = pen + f64::from(first.x_offset);
+        let pens = pens(cluster, 0.0);
+        let origin = f64::from(first.x_offset);
         let base = self
             .ink(first.id)
             .map(|ink| ink.moved(origin, first.y_offset));
@@ -4205,16 +4212,85 @@ fn stacked_glyphs(
         .collect()
 }
 
+/// Returns the script that the layout shapes text of the script that the ISO 15924 tag `script`
+/// names in `font` as, which is Old Italic for the Hebrew text that
+/// [`Font::shapes_hebrew_as_old_italic`] holds for.
+fn shaping_script(font: &Font, script: [u8; 4]) -> Script {
+    let script = Script::from_iso15924_tag(Tag::new(&script)).unwrap_or(Script::UNKNOWN);
+    if script == Script::HEBREW && font.shapes_hebrew_as_old_italic() {
+        Script::OLD_ITALIC
+    } else {
+        script
+    }
+}
+
+/// Returns whether HarfRust shapes every range of the script that the ISO 15924 tag `script`
+/// names in `font` in `direction` in that direction, whatever text the range holds.
+///
+/// HarfRust shapes a range whose direction is not its script's own from its other end, but it
+/// keeps the text before and after the range as the context on the same sides, so the text
+/// before the range decides the form of its last character. Whether it does so for a
+/// left-to-right range of a script that runs right to left also depends on whether the range
+/// holds a letter. In SF Arabic, the `ب` that ends a left-to-right range of `ا`, 105 Arabic
+/// digits and `ب` after `ب` and U+202D takes another glyph when shaping starts among the digits
+/// (harfrust 0.16.2, 2026-12-21).
+pub(crate) fn keeps_direction(font: &Font, script: [u8; 4], direction: WritingDirection) -> bool {
+    let script = shaping_script(font, script);
+    has_no_direction(script)
+        || right_to_left_script(script) == (direction == WritingDirection::RightToLeft)
+}
+
+/// Returns whether HarfRust shapes the script that the ISO 15924 tag `script` names in `font` with
+/// its default, Hebrew or Hangul shaper, which change glyphs only through the font's lookups and,
+/// for marks and conjoining jamo, through rules of their own. The shapers of other scripts also
+/// reorder, split, insert and stretch glyphs (harfrust 0.16.2, 2026-12-21).
+pub(crate) fn shapes_by_lookups(font: &Font, script: [u8; 4]) -> bool {
+    matches!(
+        shaping_script(font, script),
+        Script::LATIN
+            | Script::GREEK
+            | Script::CYRILLIC
+            | Script::ARMENIAN
+            | Script::GEORGIAN
+            | Script::HAN
+            | Script::HIRAGANA
+            | Script::KATAKANA
+            | Script::BOPOMOFO
+            | Script::HANGUL
+            | Script::HEBREW
+            | Script::OLD_ITALIC
+            | Script::COMMON
+            | Script::INHERITED
+    )
+}
+
+/// Returns whether HarfRust can give the digits around a fraction slash another value of the
+/// `frac`, `numr` or `dnom` feature than `instance` sets for the text around them, which it can
+/// when that value is above 1. A fraction slash after a run of digits then changes the glyphs of
+/// all of them, however many there are (harfrust 0.16.2, 2026-12-21).
+pub(crate) fn shapes_fractions_apart(instance: &FontInstance) -> bool {
+    instance
+        .features
+        .iter()
+        .any(|setting| matches!(&setting.tag, b"frac" | b"numr" | b"dnom") && setting.value > 1)
+}
+
+/// Returns whether HarfRust gives `script` no direction of its own and shapes it in the direction
+/// of the range, as it does Old Hungarian, Old Italic, Runic and Tifinagh.
+fn has_no_direction(script: Script) -> bool {
+    matches!(
+        script,
+        Script::OLD_HUNGARIAN | Script::OLD_ITALIC | Script::RUNIC | Script::TIFINAGH
+    )
+}
+
 /// Returns whether HarfRust shapes `text`, a range of `script` in `direction`, from right to left,
 /// which puts the glyphs of each cluster in the reverse of the text's order. It does so for a
 /// script that [`right_to_left_script`] accepts, unless the range runs left to right and holds a
-/// decimal digit or a regional indicator but no letter. HarfRust gives Old Hungarian, Old Italic,
-/// Runic and Tifinagh no direction of their own and shapes them in `direction`.
+/// decimal digit or a regional indicator but no letter, and for a script that
+/// [`has_no_direction`] accepts when `direction` runs right to left.
 fn shapes_right_to_left(script: Script, direction: WritingDirection, text: &str) -> bool {
-    if matches!(
-        script,
-        Script::OLD_HUNGARIAN | Script::OLD_ITALIC | Script::RUNIC | Script::TIFINAGH
-    ) {
+    if has_no_direction(script) {
         return direction == WritingDirection::RightToLeft;
     }
     let categories = CodePointMapData::<GeneralCategory>::new();
