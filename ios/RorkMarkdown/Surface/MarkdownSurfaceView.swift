@@ -4103,6 +4103,10 @@ private struct PositionInRow {
     /// Whether the reader has seen the view in the row, because the view had its position there
     /// when the current turn of the main run loop started.
     var isSeen = false
+
+    /// Whether the cell had no index path when the current turn of the main run loop was first
+    /// noticed.
+    var isRowMissing = false
 }
 
 /// A row of a collection view, from the collection view's layout.
@@ -4319,6 +4323,7 @@ private final class ReaderPlace {
     func readerTookHold(in scrollView: UIScrollView) {
         startTurn(in: scrollView)
         take(from: scrollView)
+        snapshots = snapshots.suffix(1)
         observedOffset = scrollView.contentOffset.y
         for view in views.allObjects {
             view.readerTookHold()
@@ -4381,7 +4386,8 @@ private final class ReaderPlace {
         } else {
             if !animatedBeforeResize, scrollView.isScrollAnimating,
                 !MarkdownSurfaceView.isHeld(scrollView),
-                place.followsEnd || heights(of: place, in: scrollView).place != nil
+                place.followsEnd || heights(of: place, in: scrollView).place != nil,
+                views.allObjects.contains(where: \.keepsVisibleContentInPlace)
             {
                 scrollView.stopScrollingAndZooming()
             }
@@ -4411,7 +4417,9 @@ private final class ReaderPlace {
         isHeld: Bool
     ) {
         startTurn(in: scrollView)
+        var startsOver = startsOver
         if replacesReply, let cell = Self.cell(of: view, in: scrollView), cell.row == nil {
+            startsOver = false
             view.positionInRow = nil
             mayHaveNewTopView = true
         }
@@ -4520,10 +4528,10 @@ private final class ReaderPlace {
             place.holder?.setNeedsLayout()
         }
         let isHeld = MarkdownSurfaceView.isHeld(scrollView)
-        if isHeld, Self.end(of: scrollView, growth: 0) - scrollView.contentOffset.y > 1 {
+        let target = target(in: scrollView, growth: 0, isHeld: isHeld, showsChanges: false)
+        if isHeld, Self.end(of: scrollView, growth: 0) - target > 1 {
             stopFollowingEnd()
         }
-        let target = target(in: scrollView, growth: 0, isHeld: isHeld, showsChanges: false)
         let offset = scrollView.contentOffset.y
         if offset != target {
             isScrolling = true
@@ -4663,7 +4671,8 @@ private final class ReaderPlace {
     ///
     /// While a collection view updates its rows, the cells that it keeps have no index path for
     /// a moment, as the cells that it takes for other rows do. A cell that it keeps gets its row
-    /// back in the same turn, so until the next turn the place waits and nothing scrolls.
+    /// back in the same turn, so the place waits and nothing scrolls until ``startTurn(in:)``
+    /// finds the row missing twice.
     private func isHolderBetweenRows(in scrollView: UIScrollView) -> Bool {
         guard !place.followsEnd || MarkdownSurfaceView.isHeld(scrollView),
             let holder = place.holder, holder.positionInRow?.isSeen == true,
@@ -4716,12 +4725,19 @@ private final class ReaderPlace {
         mayHaveNewTopView = true
         snapshots = snapshots.suffix(1)
         for view in views.allObjects {
-            guard let position = view.positionInRow else {
+            guard var position = view.positionInRow else {
                 continue
             }
-            let row = Self.cell(of: view, in: scrollView)?.row
-            view.positionInRow = row?.continues(position.row) == true ? position : nil
-            view.positionInRow?.isSeen = true
+            let cell = Self.cell(of: view, in: scrollView)
+            let isRowMissing = cell != nil && cell?.row == nil
+            guard cell?.row?.continues(position.row) ?? (isRowMissing && !position.isRowMissing)
+            else {
+                view.positionInRow = nil
+                continue
+            }
+            position.isSeen = true
+            position.isRowMissing = isRowMissing
+            view.positionInRow = position
         }
     }
 
@@ -4779,7 +4795,9 @@ private final class ReaderPlace {
     ///
     /// A hosting cell lays the view out at a new height before or after the row gets it, and it
     /// centers the view until then. So a new height of the view counts only once the row changes
-    /// height, the cell has that height and the view fits in the cell.
+    /// height, the cell has that height and the view fits in the cell. If the holder moved in its
+    /// row, a view that laid out before it scrolled to where the place was, so the views scroll
+    /// again.
     private func notePosition(of view: MarkdownSurfaceView, in scrollView: UIScrollView) {
         guard let (cell, row) = Self.cell(of: view, in: scrollView), let row else {
             return
@@ -4792,6 +4810,9 @@ private final class ReaderPlace {
             noted?.row.frame.height != row.frame.height || noted?.viewHeight == frame.height
         else {
             return
+        }
+        if holds(view), let noted, noted.top != frame.minY {
+            needsScroll = true
         }
         view.positionInRow = PositionInRow(
             top: frame.minY,

@@ -2612,6 +2612,30 @@ func growthUnderAFingerEndsFollowing() async throws {
     #expect(scrollView.contentOffset.y == end)
 }
 
+@MainActor
+@Test("Text in view stays in place when a header above it in its row grows")
+func textStaysInPlaceWhenAHeaderInItsRowGrows() async throws {
+    let replies = [
+        await laidOutAtOnce(TestDocument(plainNotes(8))),
+        await laidOutAtOnce(TestDocument(plainNotes(12))),
+        await laidOutAtOnce(TestDocument([.list(plainRows(80))])),
+    ]
+    let host = try CollectionRows(replies)
+    host.collectionView.contentOffset.y = host.end
+    host.layOut()
+    #expect(host.surface(of: 1) == nil)
+    for _ in 0..<2 {
+        host.collectionView.contentOffset.y = try #require(host.frame(ofRow: 1)).minY + 60
+        host.layOut()
+    }
+    try await nextTurn()
+    host.spaceAboveSecondReply = 100
+    host.reconfigure(1)
+
+    #expect(try #require(host.frame(ofRow: 1)).height == replies[1].height + 100)
+    #expect(try #require(host.top(of: 1)) - host.collectionView.contentOffset.y == -60)
+}
+
 /// Waits for the next turn of the main run loop, in which the reader has seen the last layout.
 @MainActor
 private func nextTurn() async throws {
@@ -2665,6 +2689,9 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
     /// The space below each Markdown view in its row.
     var spaceBelow: CGFloat
 
+    /// The space above the second Markdown view in its row.
+    var spaceAboveSecondReply: CGFloat = 0
+
     init(
         _ replies: [ReplyLayout],
         estimatedHeight: CGFloat = 100,
@@ -2701,6 +2728,7 @@ private final class CollectionRows: NSObject, UICollectionViewDataSource {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
         (cell as? MarkdownCell)?.surface.reply = replies[indexPath.item]
         (cell as? MarkdownCell)?.spaceBelow = spaceBelow
+        (cell as? MarkdownCell)?.spaceAbove = indexPath.item == 1 ? spaceAboveSecondReply : 0
         return cell
     }
 
@@ -2839,7 +2867,7 @@ private final class RowKeepingLayout: UICollectionViewLayout {
     }
 }
 
-/// A cell that pins a Markdown view to its edges, with space below it, so that Auto Layout sizes
+/// A cell that pins a Markdown view to its edges, with space around it, so that Auto Layout sizes
 /// the cell to the reply.
 private final class MarkdownCell: UICollectionViewCell {
     let surface = MarkdownSurfaceView()
@@ -2849,6 +2877,12 @@ private final class MarkdownCell: UICollectionViewCell {
         didSet { bottom.constant = -spaceBelow }
     }
 
+    /// The space above the Markdown view.
+    var spaceAbove: CGFloat = 0 {
+        didSet { top.constant = spaceAbove }
+    }
+
+    private lazy var top = surface.topAnchor.constraint(equalTo: contentView.topAnchor)
     private lazy var bottom = surface.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
 
     override init(frame: CGRect) {
@@ -2859,7 +2893,7 @@ private final class MarkdownCell: UICollectionViewCell {
         contentView.addSubview(surface)
         bottom.priority = .required - 1
         NSLayoutConstraint.activate([
-            surface.topAnchor.constraint(equalTo: contentView.topAnchor),
+            top,
             bottom,
             surface.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             surface.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -2874,7 +2908,8 @@ private final class MarkdownCell: UICollectionViewCell {
         _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
         let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
-        attributes.frame.size.height = surface.intrinsicContentSize.height + spaceBelow
+        attributes.frame.size.height =
+            spaceAbove + surface.intrinsicContentSize.height + spaceBelow
         return attributes
     }
 }
