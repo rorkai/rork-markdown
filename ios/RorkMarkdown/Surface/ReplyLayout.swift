@@ -1897,15 +1897,8 @@ package final class ReplyLayout {
     /// Returns where the content of a block with a card lies before the reader scrolls it, in
     /// points from the left edge of the reply.
     private func content(of entry: Entry) -> Range<CGFloat> {
-        if let columns = entry.columns {
-            return columns.extent
-        }
-        guard let formula = entry.wideFormula,
-            styleReference(of: entry).style.mathBlockBackground == nil
-        else {
-            return 0..<max(width, entry.contentWidth)
-        }
-        return formula.drawingBounds.minX..<max(width, entry.contentWidth)
+        let left = entry.wideFormula?.drawingBounds.minX ?? 0
+        return entry.columns?.extent ?? left..<max(width, entry.contentWidth)
     }
 
     /// Returns where the card of a block lies, in points from the left edge of the reply.
@@ -1916,8 +1909,10 @@ package final class ReplyLayout {
     private func cardExtent(of entry: Entry) -> Range<CGFloat> {
         let shownWidth = entry.columns == nil ? width : entry.unitsWidth ?? width
         let content = content(of: entry)
-        let left = entry.wideFormula == nil ? 0 : content.lowerBound
-        return content.clamped(to: left..<shownWidth)
+        let showsInkBesideReply =
+            entry.wideFormula != nil
+            && styleReference(of: entry).style.mathBlockBackground == nil
+        return content.clamped(to: (showsInkBesideReply ? content.lowerBound : 0)..<shownWidth)
     }
 
     /// Finds the code blocks at the root of the reply that a renderer of the app draws and that

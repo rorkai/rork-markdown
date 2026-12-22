@@ -1999,6 +1999,9 @@ package final class CoreBlockLayout: UnitLayout {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         ink.add(glyphRuns(onLine: index))
         ink.add(CGFloat(piece.left)...CGFloat(piece.right))
+        for rule in formulaRules[index] ?? [] {
+            ink.add(rule.frame.minX...rule.frame.maxX)
+        }
         if index < lineDecorations.count, let extent = lineDecorations[index]?.horizontalExtent {
             ink.add(extent)
         }
@@ -2056,6 +2059,9 @@ package final class CoreBlockLayout: UnitLayout {
             ink.add(glyphRuns(onLine: index))
             for (piece, _, _) in formulaPieces(onLine: index) {
                 ink.add(CGFloat(piece.left)...CGFloat(piece.right))
+            }
+            for rule in formulaRules[index] ?? [] {
+                ink.add(rule.frame.minX...rule.frame.maxX)
             }
             if index < lineBackgrounds.count {
                 for background in lineBackgrounds[index] {
@@ -2710,6 +2716,10 @@ package final class CoreBlockLayout: UnitLayout {
         in range: Range<Int>,
         on card: FormulaCard
     ) -> [UnitSelectionRect] {
+        let formulas = formulas(in: range).map(\.range)
+        let lower = min(range.lowerBound, formulas.first?.lowerBound ?? range.lowerBound)
+        let upper = max(range.upperBound, formulas.last?.upperBound ?? range.upperBound)
+        let range = lower..<upper
         let line = placements[card.line].start..<start(ofLineOrEnd: card.line + 1)
         let isRightToLeft = placements[card.line].isRightToLeft
         let startsAbove = range.lowerBound < line.lowerBound

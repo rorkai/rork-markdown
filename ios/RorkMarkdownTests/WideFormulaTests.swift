@@ -187,3 +187,31 @@ func onlyAWideDisplayFormulaHasACard() async throws {
     #expect(extent(of: formula, in: layout).lowerBound == 10)
     #expect(card.content.upperBound >= extent(of: formula, in: layout).upperBound + 10)
 }
+
+@MainActor
+@Test("A wide matrix scrolls with the ends of its rules, and a selection takes in all of it")
+func wideMatrixKeepsItsRules() async throws {
+    let cells = Array(repeating: "a_{0} + a_{1} x + a_{2} x^{2}", count: 5)
+    let matrix = "$$\\begin{matrix} \\hline \(cells.joined(separator: " & ")) \\end{matrix}$$"
+    for (text, background) in [("> \(matrix)", nil), (matrix, nil), (matrix, UIColor.yellow)] {
+        var style = TextSize.standard.style
+        style.mathBlockBackground = background.map { BlockBackground(color: $0, cornerRadius: 8) }
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
+        )
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
+        let card = try #require(document.layout.cards(in: area).first)
+        let layout = try #require(document.layout.allUnits().first?.layout)
+        let formula = try #require(layout.formulas.first?.range)
+        let whole = layout.selectionRects(in: formula).map(\.rect)
+        #expect(card.content.lowerBound < (whole.first?.minX ?? 0) - 4)
+        #expect(card.frame.minX == (background == nil ? card.content.lowerBound : 0))
+        let start = formula.lowerBound..<(formula.lowerBound + 2)
+        #expect(layout.selectionRects(in: start).map(\.rect) == whole)
+    }
+}
