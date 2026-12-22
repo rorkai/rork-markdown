@@ -135,14 +135,14 @@ func linkInMixedTextIsFoundUnderItsText(engine: TextEngine) async throws {
         let text = unit.layout.text as NSString
         let link = text.range(of: "the guide")
         let other = text.range(of: "עולם")
-        let linkRects = unit.layout.selectionRects(in: link.location..<NSMaxRange(link))
-        let otherRects = unit.layout.selectionRects(in: other.location..<NSMaxRange(other))
+        let rects = unit.layout.frames(of: [link, other].map { $0.location..<NSMaxRange($0) })
+        let (linkRects, otherRects) = (rects[0], rects[1])
         #expect(!linkRects.isEmpty && !otherRects.isEmpty)
-        for (rect, _) in linkRects {
+        for rect in linkRects {
             let point = CGPoint(x: rect.midX, y: unit.top + rect.midY)
             #expect(reply.link(at: point)?.destination == "https://example.com")
         }
-        for (rect, _) in otherRects {
+        for rect in otherRects {
             #expect(reply.link(at: CGPoint(x: rect.midX, y: unit.top + rect.midY)) == nil)
         }
     }

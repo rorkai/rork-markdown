@@ -1,7 +1,7 @@
 import CoreText
 import IOSurface
 import Metal
-import RorkMarkdown
+@_spi(Math) import RorkMarkdown
 import Testing
 import UIKit
 
@@ -1667,6 +1667,8 @@ struct HostedSurface {
     ///     ``BlockLayout/prepareGlyphRuns()`` before the surface shows it, as the reply's layout
     ///     does while ``MarkdownSurfaceView/drawsTextWithMetalByDefault`` is on.
     ///   - laysOutTextWithCore: The reply's ``ReplyLayout/laysOutTextWithCore``.
+    ///   - mathDelimiters: The TeX delimiters that the parser reads as math. Only the core typesets
+    ///     formulas.
     ///   - viewportHeight: The height of the scroll view that shows the surface, or `nil` for the
     ///     window's height.
     ///   - userInterfaceStyle: The window's appearance.
@@ -1681,6 +1683,7 @@ struct HostedSurface {
         scale: CGFloat? = nil,
         preparesGlyphRuns: Bool = false,
         laysOutTextWithCore: Bool = false,
+        mathDelimiters: MarkdownMathDelimiters = [],
         viewportHeight: CGFloat? = nil,
         userInterfaceStyle: UIUserInterfaceStyle = .light,
         jobs: HeldJobs? = nil
@@ -1698,13 +1701,15 @@ struct HostedSurface {
                     width: LayoutSample.width,
                     style: style,
                     laysOutTextWithCore: laysOutTextWithCore,
+                    mathDelimiters: mathDelimiters,
                     schedule: jobs.schedule
                 )
             } else {
                 ReplyDocument(
                     width: LayoutSample.width,
                     style: style,
-                    laysOutTextWithCore: laysOutTextWithCore
+                    laysOutTextWithCore: laysOutTextWithCore,
+                    mathDelimiters: mathDelimiters
                 )
             }
         document.update(text: text, isComplete: isComplete)

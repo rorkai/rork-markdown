@@ -1,15 +1,15 @@
 package import UIKit
 
-/// The card of a code block or a table at the root of a reply, whose content scrolls sideways when
-/// it is wider than the card.
+/// The card of a code block or a table at the root of a reply, or of a formula that is wider than
+/// its line, whose content scrolls sideways when it is wider than the card.
 ///
 /// The card of a code block has a row above the code that names its language and copies it.
 ///
 /// While the ``MarkdownSurfaceView`` draws the card in tiles, as it does throughout a sideways
-/// scroll, it adds the tiles of the block's lines to ``contentView``, so the content scrolls
+/// scroll, it adds the tiles of the card's lines to ``contentView``, so the content scrolls
 /// without drawing again. The card then clips the content to its rounded corners and draws its
-/// border above the content. While the surface's
-/// strips draw the card, the card draws neither its background nor its border.
+/// border above the content. While the surface's strips draw the card, the card draws neither its
+/// background nor its border.
 ///
 /// Touches anywhere on the card except the copy button go to the surface below, because the
 /// surface's text interaction selects only text under touches that land on the surface itself.
@@ -21,7 +21,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Scrolls the content sideways.
     package let scrollView = CardScrollView()
 
-    /// Holds the tiles of the block's lines, as wide as ``PlacedCard/content``.
+    /// Holds the tiles of the card's lines, as wide as ``PlacedCard/content``.
     package let contentView = UIView()
 
     /// The distance in points from the left edge of the reply to where ``contentView`` starts
@@ -178,7 +178,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Places the card and its content.
     ///
     /// - Parameters:
-    ///   - block: The code block or the table, whose style the card takes.
+    ///   - block: The card's place and content, whose style the card takes.
     ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
     ///   - contentOffset: The ``contentOffset`` to show, which the view keeps inside the content.
     ///     While the reader touches, drags or flicks the content, the view keeps the offset that

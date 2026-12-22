@@ -27,8 +27,8 @@ package struct StripContent: Sendable {
     /// The cards that the strip draws over its runs and rectangles, from the top.
     package var cards: [Card]
 
-    /// The card of a code block or a table that a strip draws, with colors that no longer depend on
-    /// traits.
+    /// The card of a code block, a table or a wide display formula that a strip draws, with colors
+    /// that no longer depend on traits.
     ///
     /// The strip draws the card's background, then its content, then its border, each through the
     /// channel of ``mask`` that Core Animation draws it through on the card's layer. The content

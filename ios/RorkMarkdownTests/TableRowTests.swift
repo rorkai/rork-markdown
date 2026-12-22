@@ -112,7 +112,7 @@ func rowPlacesOffsetsInColumns(engine: TextEngine) throws {
                 #expect(found.midY == caret.midY, "\(offset) in \(row.text)")
             }
         }
-        for (rect, _) in row.selectionRects(in: 0..<row.textLength) {
+        for rect in row.selectionRects(in: 0..<row.textLength).map(\.rect) {
             #expect(rect.minX >= 0 && rect.maxX <= columns.extent.upperBound)
         }
         let cells = row.selectionRects(in: 0..<row.textLength).map(\.rect)

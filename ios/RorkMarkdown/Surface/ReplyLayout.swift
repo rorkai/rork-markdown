@@ -25,12 +25,13 @@ package struct PlacedUnit {
     /// Whether the unit belongs to a heading.
     package let isHeading: Bool
 
-    /// The id of the code block or the table at the root of the reply that holds the unit, or
-    /// `nil` for a unit of another block.
+    /// The card of the code block, the table or the wide display formula at the root of the reply
+    /// that holds the unit, or `nil` for a unit of another block.
     ///
     /// Such a unit can be wider than the reply, and the view scrolls it sideways with the rest of
-    /// the block.
-    package let card: UInt64?
+    /// the block. A unit without such a card can hold wide parts of formulas, each on a card of its
+    /// own, which ``UnitLayout/formulaCards`` gives.
+    package let card: CardID?
 
     /// The heights in points from the top of the reply that the unit's box and its ink span
     /// together.
@@ -94,7 +95,7 @@ package struct PlacedUnit {
 /// Names a unit of a reply across the layouts of its block, until the reply removes or replaces
 /// the block.
 package struct ReplyUnitID: Hashable, Sendable {
-    fileprivate let block: UInt64
+    let block: UInt64
     fileprivate let isPlainText: Bool
     fileprivate let version: UInt64
 
@@ -120,42 +121,100 @@ package struct PlacedBackground {
     package let background: BlockBackground
 }
 
-/// A code block or a table at the root of a reply and the card it sits on.
+/// Names a card of a reply across its layouts.
+package struct CardID: Hashable, Sendable {
+    /// The id of the block at the root of the reply that holds the card.
+    package let block: UInt64
+
+    /// The part of a formula that lies on the card, or `nil` for the card of the whole block.
+    package let formulaPiece: FormulaPieceID?
+
+    /// Names a card.
+    ///
+    /// - Parameters:
+    ///   - block: The id of the block at the root of the reply that holds the card.
+    ///   - formulaPiece: The part of a formula that lies on the card, or `nil` for the card of the
+    ///     whole block.
+    package init(block: UInt64, formulaPiece: FormulaPieceID? = nil) {
+        self.block = block
+        self.formulaPiece = formulaPiece
+    }
+}
+
+/// What lies on a card.
+package enum CardKind: Sendable {
+    /// A code block at the root of the reply.
+    case code
+
+    /// A table at the root of the reply.
+    case table
+
+    /// A display formula at the root of the reply that is wider than the reply.
+    case displayFormula
+
+    /// A part of a formula in a paragraph, a list or a quote that is wider than its line.
+    case formulaPiece
+
+    /// Returns the color, the corners and the border that a style gives the card, or `nil` for a
+    /// card without them.
+    func background(in style: LayoutStyle) -> BlockBackground? {
+        switch self {
+        case .code: style.codeBlockBackground
+        case .table: style.table.card
+        case .displayFormula: style.mathBlockBackground
+        case .formulaPiece: nil
+        }
+    }
+}
+
+/// A card and the columns that a caret or a selection on it can cover.
+struct CardInterior: Equatable {
+    /// Names the card.
+    let id: CardID
+
+    /// The part of the card inside its border and inside the reply, in points from the left edge of
+    /// the reply.
+    let columns: Range<CGFloat>
+}
+
+/// A part of a reply on a card, which scrolls sideways when it is wider than the card.
 package struct PlacedCard {
-    /// The id of the block.
-    package let id: UInt64
+    /// Names the card.
+    package let id: CardID
+
+    /// What lies on the card.
+    package let kind: CardKind
 
     /// The part of the reply that the card covers, in points from the top-left corner of the
     /// reply.
     ///
-    /// The card of a code block is as wide as the reply. The card of a table is as wide as its
-    /// columns, and at most as wide as the reply.
+    /// The card of a code block or a display formula is as wide as the reply. The card of a table
+    /// is as wide as its columns, and at most as wide as the reply. The card of a part of a formula
+    /// is as wide as the line that holds it. Where a formula has no background, its card starts
+    /// left of its line to hold the ink of a glyph that reaches past the line's edge.
     package let frame: CGRect
 
-    /// Where the block's content lies before the reader scrolls it sideways, in points from the
-    /// left edge of the reply.
+    /// Where the content lies before the reader scrolls it sideways, in points from the left edge
+    /// of the reply.
     ///
-    /// It covers at least the card. Content that is wider than the reply goes on past its right
+    /// It covers at least the card. Content that is wider than the card goes on past its right
     /// edge, or past its left edge in a right-to-left table.
     package let content: Range<CGFloat>
 
     /// The language that the info string of a code block names, or `nil` if it names none.
     package let language: String?
 
-    /// Whether the block is a table instead of a code block.
-    package let isTable: Bool
-
     /// The style of the block's layout, which the card's header and colors take.
     package let style: LayoutStyle
 
     /// The color, the corners and the border of the card, or `nil` for a card without them.
     package var background: BlockBackground? {
-        isTable ? style.table.card : style.codeBlockBackground
+        kind.background(in: style)
     }
 
     /// The look of the row with the language and the copy button, which only code blocks have.
     package var header: CodeHeaderStyle? {
-        isTable ? nil : style.codeHeader
+        kind == .code ? style.codeHeader : nil
     }
 }
 
@@ -809,15 +868,35 @@ package final class ReplyLayout {
             (units.first?.layout as? TableRowLayout)?.columns
         }
 
-        /// Whether the units of the block draw on a card, as those of a code block and of a table
-        /// do.
-        var hasCard: Bool {
-            !key.isPlainText && !isCustom && (plan.rootKind == .code || columns != nil)
+        /// What lies on the card that the units of the block draw on, or `nil` for a block without
+        /// a card.
+        var cardKind: CardKind? {
+            guard !key.isPlainText, !isCustom else {
+                return nil
+            }
+            if plan.rootKind == .code {
+                return .code
+            }
+            if columns != nil {
+                return .table
+            }
+            return wideFormula == nil ? nil : .displayFormula
         }
 
-        /// The block's id if its units draw on a card.
-        var card: UInt64? {
-            hasCard ? key.id : nil
+        /// The layout of the display formula that the block is, or `nil` for another block and for
+        /// a formula that fits the width.
+        var wideFormula: CoreBlockLayout? {
+            guard plan.rootKind == .math, let layout = units.first?.layout as? CoreBlockLayout,
+                layout.contentWidth > layout.width
+            else {
+                return nil
+            }
+            return layout
+        }
+
+        /// Names the card that the units of the block draw on, or `nil` for a block without a card.
+        var card: CardID? {
+            cardKind.map { _ in CardID(block: key.id) }
         }
 
         /// Whether the block is placed in the style of its laid-out units, which a new style of
@@ -1703,8 +1782,8 @@ package final class ReplyLayout {
     /// Finds the block backgrounds that overlap an area of the reply.
     ///
     /// A background fills the block's text and its padding across the whole width. A block that
-    /// waits for its first layout fills its estimated height. Code blocks and tables at the root
-    /// draw their own card, so ``cards(in:limit:)`` finds them instead.
+    /// waits for its first layout fills its estimated height. Code blocks, tables and wide display
+    /// formulas at the root draw their own card, so ``cards(in:limit:)`` finds them instead.
     ///
     /// - Parameter rect: The area to look in, in points from the top of the reply.
     /// - Returns: The backgrounds from top to bottom.
@@ -1719,6 +1798,7 @@ package final class ReplyLayout {
                 break
             }
             if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
+                entry.cardKind == nil,
                 let background = styleReference(of: entry).style.blockBackground.value(
                     of: entry.plan
                 )
@@ -1741,12 +1821,11 @@ package final class ReplyLayout {
         return placed
     }
 
-    /// Finds the code blocks and the tables at the root of the reply that overlap an area of the
-    /// reply.
+    /// Finds the cards that overlap an area of the reply.
     ///
-    /// A code block that waits for its first layout fills its estimated height, and a table has no
-    /// card until then. A block whose view a renderer of the app shows in place of the built-in
-    /// block is not one of them.
+    /// A code block that waits for its first layout fills its estimated height, and a table or a
+    /// formula has no card until then. A block whose view a renderer of the app shows in place of
+    /// the built-in block has none.
     ///
     /// - Parameters:
     ///   - rect: The area to look in, in points from the top of the reply.
@@ -1762,11 +1841,12 @@ package final class ReplyLayout {
             guard top < rect.maxY else {
                 break
             }
-            if entry.height > 0, entry.hasCard {
+            if entry.height > 0, let kind = entry.cardKind {
                 let columns = cardExtent(of: entry)
                 placed.append(
                     PlacedCard(
-                        id: entry.key.id,
+                        id: CardID(block: entry.key.id),
+                        kind: kind,
                         frame: CGRect(
                             x: columns.lowerBound,
                             y: top,
@@ -1775,12 +1855,41 @@ package final class ReplyLayout {
                         ),
                         content: content(of: entry),
                         language: entry.plan.codeLanguage,
-                        isTable: entry.columns != nil,
+                        style: styleReference(of: entry).style
+                    )
+                )
+            } else {
+                placed += formulaCards(of: entry, in: rect).prefix(limit - placed.count)
+            }
+            index += 1
+        }
+        return placed
+    }
+
+    /// Finds the cards of the wide parts of formulas in a block that overlap an area of the reply.
+    private func formulaCards(of entry: Entry, in rect: CGRect) -> [PlacedCard] {
+        let first = entry.units.partitioningIndex {
+            entry.top + $0.offset + $0.layout.height > rect.minY
+        }
+        var placed: [PlacedCard] = []
+        for unit in entry.units[first...] {
+            let top = entry.top + unit.offset
+            guard top < rect.maxY else {
+                break
+            }
+            for card in unit.layout.formulaCards
+            where top + card.frame.maxY > rect.minY && top + card.frame.minY < rect.maxY {
+                placed.append(
+                    PlacedCard(
+                        id: CardID(block: entry.key.id, formulaPiece: card.id),
+                        kind: .formulaPiece,
+                        frame: card.frame.offsetBy(dx: 0, dy: top),
+                        content: card.content,
+                        language: nil,
                         style: styleReference(of: entry).style
                     )
                 )
             }
-            index += 1
         }
         return placed
     }
@@ -1788,7 +1897,8 @@ package final class ReplyLayout {
     /// Returns where the content of a block with a card lies before the reader scrolls it, in
     /// points from the left edge of the reply.
     private func content(of entry: Entry) -> Range<CGFloat> {
-        entry.columns?.extent ?? 0..<max(width, entry.contentWidth)
+        let left = entry.wideFormula?.drawingBounds.minX ?? 0
+        return entry.columns?.extent ?? left..<max(width, entry.contentWidth)
     }
 
     /// Returns where the card of a block lies, in points from the left edge of the reply.
@@ -1798,7 +1908,11 @@ package final class ReplyLayout {
     /// how far the reader scrolled it, or leave them out.
     private func cardExtent(of entry: Entry) -> Range<CGFloat> {
         let shownWidth = entry.columns == nil ? width : entry.unitsWidth ?? width
-        return content(of: entry).clamped(to: 0..<shownWidth)
+        let content = content(of: entry)
+        let showsInkBesideReply =
+            entry.wideFormula != nil
+            && styleReference(of: entry).style.mathBlockBackground == nil
+        return content.clamped(to: (showsInkBesideReply ? content.lowerBound : 0)..<shownWidth)
     }
 
     /// Finds the code blocks at the root of the reply that a renderer of the app draws and that
@@ -2060,13 +2174,13 @@ package final class ReplyLayout {
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the reply.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
-    ///     distance is negative, by the id of its block. A missing block has an offset of 0.
+    ///     distance is negative, by its id. A missing card has an offset of 0.
     ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
     ///     The method skips the links of a unit for which it returns `false`.
     /// - Returns: The link whose text covers the point, or `nil` when no link does.
     package func link(
         at point: CGPoint,
-        scrolledBy offsets: [UInt64: CGFloat] = [:],
+        scrolledBy offsets: [CardID: CGFloat] = [:],
         where isShown: (PlacedUnit) -> Bool = { _ in true }
     ) -> LinkArea? {
         var owners: [PlacedUnit] = []
@@ -2084,13 +2198,12 @@ package final class ReplyLayout {
             owners = [unit]
         }
         for owner in owners {
-            if let card = owner.card, !interior(ofCard: card).contains(point.x) {
+            let y = point.y - owner.top
+            let card = card(of: owner, formulaCard: owner.layout.formulaCard(at: y))
+            if let card, !card.columns.contains(point.x) {
                 continue
             }
-            let local = CGPoint(
-                x: point.x + offset(of: owner, in: offsets),
-                y: point.y - owner.top
-            )
+            let local = CGPoint(x: point.x + offset(of: card?.id, in: offsets), y: y)
             if let link = owner.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
             }) {
@@ -2557,7 +2670,8 @@ package final class ReplyLayout {
     /// A block that a patch turns into one or out of one moves, so that its frame stays clear of
     /// the ink above it.
     private func framesInk(_ entry: Entry) -> Bool {
-        entry.isCustom || entry.hasCard || hasBackground(entry, in: styleReference(of: entry))
+        entry.isCustom || entry.cardKind != nil
+            || hasBackground(entry, in: styleReference(of: entry))
     }
 
     /// Returns whether a block draws a background behind its text and its padding in a style, as
@@ -2571,17 +2685,17 @@ package final class ReplyLayout {
     /// does not have.
     ///
     /// The core draws ink such as a tall stack of accents past the box of its text. In a block with
-    /// a background, the padding grows by whole points at an edge where the ink does so. The
-    /// background then holds all of the block's ink, and the style's padding stays between them.
-    /// The bottom padding is at least large enough for ink that drawing moves down by
-    /// ``drawingShift``.
+    /// a background and in a display formula on a card, the padding grows by whole points at an
+    /// edge where the ink does so. The background or the card then holds all of the block's ink,
+    /// and the style's padding stays between them. The bottom padding is at least large enough for
+    /// ink that drawing moves down by ``drawingShift``.
     private func padding(of entry: Entry) -> BlockPadding {
         guard !entry.isCustom else {
             return .zero
         }
         let reference = styleReference(of: entry)
         var padding = reference.blockPadding.value(of: entry.plan)
-        guard hasBackground(entry, in: reference) else {
+        guard hasBackground(entry, in: reference) || entry.wideFormula != nil else {
             return padding
         }
         if let first = entry.units.first, first.layout.inkCanLeaveItsLine,
@@ -2601,22 +2715,31 @@ package final class ReplyLayout {
         return padding
     }
 
-    /// Returns the part of a card inside its border, in points from the left edge of the reply.
+    /// Returns the card that a part of a unit lies on.
     ///
-    /// - Parameter id: The id of the code block or the table on the card.
-    /// - Returns: The distances to the left and the right edge, or the whole width of the reply if
-    ///   the reply has no such block.
-    func interior(ofCard id: UInt64) -> Range<CGFloat> {
-        guard let position = positions[Key(id: id)] else {
-            return 0..<width
+    /// - Parameters:
+    ///   - unit: The unit.
+    ///   - formulaCard: The card in the unit's ``UnitLayout/formulaCards`` that holds the part, or
+    ///     `nil` for any other part.
+    /// - Returns: The card of the unit's block, or that of the formula, or `nil` for a part without
+    ///   a card.
+    func card(of unit: PlacedUnit, formulaCard: FormulaCard?) -> CardInterior? {
+        if let formulaCard {
+            return CardInterior(
+                id: CardID(block: unit.id.block, formulaPiece: formulaCard.id),
+                columns: max(0, formulaCard.frame.minX)..<formulaCard.frame.maxX
+            )
+        }
+        guard let id = unit.card, let position = positions[Key(id: id.block)],
+            let kind = entries[position].cardKind
+        else {
+            return nil
         }
         let entry = entries[position]
-        let style = styleReference(of: entry).style
-        let background = entry.columns == nil ? style.codeBlockBackground : style.table.card
-        let border = background?.borderWidth ?? 0
+        let border = kind.background(in: styleReference(of: entry).style)?.borderWidth ?? 0
         let card = cardExtent(of: entry)
-        let left = card.lowerBound + border
-        return left..<max(left, card.upperBound - border)
+        let left = max(0, card.lowerBound + border)
+        return CardInterior(id: id, columns: left..<max(left, card.upperBound - border))
     }
 
     /// Returns the style of a block's layout.

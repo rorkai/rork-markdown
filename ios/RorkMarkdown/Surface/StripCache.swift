@@ -119,7 +119,7 @@ package struct StripSignature: Hashable, Sendable {
     /// - Returns: `true` if the two signatures draw the same apart from those offsets.
     package func matches(
         _ other: StripSignature,
-        apartFromCodeOffsetsOf ids: Set<UInt64>
+        apartFromCodeOffsetsOf ids: Set<CardID>
     ) -> Bool {
         guard cards.count == other.cards.count else {
             return false
@@ -135,7 +135,7 @@ package struct StripSignature: Hashable, Sendable {
 /// A card that a strip draws, as of one layout of its block and one offset of its content.
 package struct StripCard: Hashable, Sendable {
     /// The id of the block.
-    package var id: UInt64
+    package var id: CardID
 
     /// The card's frame in points from the view's left edge and the strip's top, on whole pixels.
     package var frame: CGRect
@@ -171,7 +171,7 @@ package struct StripCard: Hashable, Sendable {
     ///     content.
     ///   - units: Each unit of the card's content that the strip draws, from the top.
     package init(
-        id: UInt64,
+        id: CardID,
         frame: CGRect,
         cornerRadius: CGFloat,
         borderWidth: CGFloat,
