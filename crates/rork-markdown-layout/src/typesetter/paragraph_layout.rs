@@ -518,7 +518,6 @@ impl Typesetter {
     /// HarfRust's `unsafe_to_concat` flag cannot tell where to shape again, because a `GPOS` pair
     /// lookup sets it on each pair of glyphs that it reads, kerned or not, so SF Pro has it on
     /// every glyph (harfrust 0.16.2, iOS 27.2 simulator, 2026-12-21).
-    ///
     fn reshape(
         &mut self,
         text: &str,
