@@ -663,7 +663,7 @@ package final class CoreBlockLayout: UnitLayout {
             let coreFormulas = try coreFormulas(
                 formulas,
                 in: text,
-                startingAt: paragraph.location,
+                of: paragraph,
                 sourceFormulas: shownAsSource
             )
             for formula in formulas
@@ -671,7 +671,7 @@ package final class CoreBlockLayout: UnitLayout {
                 string.addAttribute(
                     .font,
                     value: formula.sourceFont,
-                    range: formula.isDisplay ? paragraph : formula.range
+                    range: Self.coreRange(of: formula, in: paragraph)
                 )
             }
             let runs = try styleRuns(of: paragraph, in: string, text: text)
@@ -690,6 +690,17 @@ package final class CoreBlockLayout: UnitLayout {
             }
             shownAsSource.formUnion(failed)
         }
+    }
+
+    /// Returns the UTF-16 range that the core takes as a formula, which reaches the end of the
+    /// paragraph for a display formula and for an open one.
+    private static func coreRange(of formula: FormulaSpan, in paragraph: NSRange) -> NSRange {
+        if formula.isDisplay {
+            return paragraph
+        }
+        return formula.isClosed
+            ? formula.range
+            : NSRange(formula.range.lowerBound..<paragraph.upperBound)
     }
 
     /// Returns the runs of a paragraph that each have one font.
@@ -736,7 +747,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameters:
     ///   - spans: The paragraph's formulas.
     ///   - text: The paragraph's text with the separator that ends it.
-    ///   - start: The UTF-16 offset of the paragraph in the block's text.
+    ///   - paragraph: The UTF-16 range of the paragraph in the block's text.
     ///   - sourceFormulas: The formulas that show their source, as the initializer takes them.
     /// - Returns: The formulas, or `nil` for a paragraph without formulas and when the system has
     ///   no math font.
@@ -744,7 +755,7 @@ package final class CoreBlockLayout: UnitLayout {
     private func coreFormulas(
         _ spans: ArraySlice<FormulaSpan>,
         in text: String,
-        startingAt start: Int,
+        of paragraph: NSRange,
         sourceFormulas: Set<UInt32>
     ) throws(CoreFontState.Failure) -> CoreFontState.Formulas? {
         guard let first = spans.first,
@@ -762,14 +773,11 @@ package final class CoreBlockLayout: UnitLayout {
             return length
         }
         for span in spans {
-            let location = span.range.location - start
-            let range =
-                span.isDisplay
-                ? 0..<text.utf8.count
-                : utf8Offset(of: location)..<utf8Offset(of: location + span.range.length)
+            let range = Self.coreRange(of: span, in: paragraph)
+            let start = utf8Offset(of: range.lowerBound - paragraph.lowerBound)
             formulas.append(
                 CoreFontState.Formula(
-                    range: range,
+                    range: start..<utf8Offset(of: range.upperBound - paragraph.lowerBound),
                     identity: span.identity,
                     isClosed: span.isClosed,
                     isDisplay: span.isDisplay,

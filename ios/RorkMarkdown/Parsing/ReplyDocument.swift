@@ -74,7 +74,7 @@ package final class ReplyDocument {
     ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
     ///     quotes and list items, as ``ReplyLayout/laysOutTextWithCore`` describes.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math, where the empty set
-    ///     keeps math off.
+    ///     keeps math off. Math also stays off when TextKit lays out the text.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
     ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes, and for the
     ///     longest time that text after a single `$` stays hidden.
@@ -95,6 +95,7 @@ package final class ReplyDocument {
         nextFrame: @escaping ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) },
         largeTextLength: Int = 16_384
     ) {
+        let mathDelimiters = laysOutTextWithCore ? mathDelimiters : []
         self.largeTextLength = largeTextLength
         self.mathDelimiters = mathDelimiters
         self.pause = pause

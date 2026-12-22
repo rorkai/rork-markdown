@@ -250,6 +250,16 @@ func sourceOfOneFormulaLeavesTheOthersTypeset() async throws {
 }
 
 @MainActor
+@Test("A display formula after an open inline formula leaves its quote typeset")
+func openInlineFormulaBeforeDisplayFormulaIsTypeset() async throws {
+    let document = mathDocument()
+    document.update(text: "> $x$ in \\(y\n> $$z", isComplete: false)
+    await document.layout.laidOut()
+    let quote = try #require(units(of: document).first?.layout as? CoreBlockLayout)
+    #expect(isTypeset(quote))
+}
+
+@MainActor
 @Test("The font of code gives a formula no height")
 func codeFontGivesFormulasNoHeight() async throws {
     let text = "A $x$ b\n\n$$x$$"

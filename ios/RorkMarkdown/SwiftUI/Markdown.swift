@@ -115,7 +115,8 @@ public struct Markdown: View {
     /// The default is the empty set, which keeps math off, so that a formula reads as ordinary
     /// Markdown. The core typesets formulas in paragraphs, headings, quotes and list items. A
     /// formula shows its source in text that TextKit lays out, as ``laysOutTextWithCore``
-    /// describes, and where it starts a list item as a display formula.
+    /// describes, and where it starts a list item as a display formula. Math stays off while that
+    /// switch is `false`.
     ///
     /// Set it before you create the first Markdown view or document, for example in your app's
     /// initializer.
