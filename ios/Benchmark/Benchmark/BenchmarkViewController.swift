@@ -366,8 +366,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         let next = buildingDocuments { messages(for: scenario) }
         let renderers = scenario.renderer.map { [$0.makeRenderer()] } ?? []
-        let imageRenderer =
+        let imageRenderer = buildingDocuments {
             scenario.kind == .scrollImages ? ImageRenderer(BenchmarkImageRenderer()) : nil
+        }
         for message in next {
             message.renderers = renderers
             message.imageRenderer = imageRenderer
@@ -383,8 +384,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 }
                 layoutMilliseconds = (CACurrentMediaTime() - layoutStart) * 1000
                 if imageRenderer != nil {
-                    imageViews = next.last?.existingDocument.flatMap {
-                        ImageViewTimes(of: $0, in: view)
+                    imageViews = buildingDocuments {
+                        next.last?.existingDocument.flatMap { ImageViewTimes(of: $0, in: view) }
                     }
                 }
                 start(scenario, with: next)
@@ -498,11 +499,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// Runs a closure that builds test documents, and returns its result.
+    /// Runs a closure that builds test documents or photos, and returns its result.
     ///
-    /// The documents stand in for the output of a parser, and a host does not build them. The
-    /// time to first strips therefore leaves out the time that this function spends before a
-    /// surface first shows strips.
+    /// The documents stand in for the output of a parser and the photos for downloads, and a host
+    /// builds neither. The time to first strips therefore leaves out the time that this function
+    /// spends before a surface first shows strips.
     private func buildingDocuments<Result>(_ build: () -> Result) -> Result {
         let start = CACurrentMediaTime()
         let result = build()
