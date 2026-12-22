@@ -45,6 +45,30 @@ struct TaskBoxSpan {
     var isChecked: Bool
 }
 
+/// A formula that the core typesets from its text.
+struct FormulaSpan {
+    /// The UTF-16 range in ``BlockText/string`` of the formula's text.
+    ///
+    /// An inline formula lies between U+2066 and U+2069, or runs from U+2066 to the end of its
+    /// paragraph while it is open. A display formula is a paragraph of its own.
+    var range: NSRange
+
+    /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code units.
+    var identity: UInt32
+
+    /// Whether the formula's closing delimiter has arrived.
+    var isClosed: Bool
+
+    var isDisplay: Bool
+
+    /// The font of the text around the formula, which gives the formula its size and sets the
+    /// words of its `\text`.
+    var font: UIFont
+
+    /// The font of the formula's source, which shows when the core cannot typeset it.
+    var sourceFont: UIFont
+}
+
 /// The text of one block as TextKit lays it out, with what the layout draws around the text.
 ///
 /// Each paragraph, heading, code line and table row of the block becomes one paragraph of
@@ -64,6 +88,10 @@ package struct BlockText {
         )
     }
     private(set) var taskBoxes: [TaskBoxSpan] = []
+
+    /// The formulas that the core typesets, in the order of the text, or no formulas when TextKit
+    /// 2 lays out the text, which then shows their source.
+    private(set) var formulas: [FormulaSpan] = []
 
     /// The space in points that belongs above the first paragraph.
     ///
@@ -140,7 +168,7 @@ package struct BlockText {
         self.fonts = fonts
         self.gutterFonts = gutterFonts
         if let root = records.first {
-            let padding = style.padding(
+            let padding = style.blockPadding.value(
                 kind: root.kind,
                 headingLevel: root.kind == .heading ? Int(root.values.first ?? 1) : nil
             )
@@ -453,9 +481,14 @@ package struct BlockText {
             appendQuote(at: index, context: context)
         case .list:
             appendList(at: index, context: context)
+        case .math where typesetsFormula(at: index, context: context):
+            appendDisplayFormula(at: index, context: context)
         case .code, .math:
             var code = context
             code.text = style.code
+            if records[index].kind == .math {
+                code.text.color = mathBlockColor(in: context)
+            }
             code.isLeftToRight = true
             appendLines(at: index, context: code)
         case .html:
@@ -597,6 +630,61 @@ package struct BlockText {
     }
 
     private static let bullets = ["•", "◦", "▪︎"]
+
+    /// Returns whether the core typesets a display formula, which it does for a paragraph that
+    /// holds nothing else.
+    ///
+    /// A formula that starts a list item shares its paragraph with the item's marker, and a
+    /// formula that splits into units is longer than the core typesets. Both show their source, as
+    /// every formula does when TextKit 2 lays out the text.
+    private func typesetsFormula(at index: Int, context: Context) -> Bool {
+        fonts != nil && context.marker == nil && context.outerMarkers.isEmpty
+            && (index > 0 || rootChildren == nil)
+    }
+
+    /// Returns the color of a display formula, which is that of the text around it unless the style
+    /// gives it one.
+    private func mathBlockColor(in context: Context) -> UIColor {
+        style.mathBlock.color ?? context.text.color
+    }
+
+    /// Appends a display formula as a paragraph of its own.
+    private mutating func appendDisplayFormula(at index: Int, context: Context) {
+        let record = records[index]
+        var formula = context
+        formula.text = TextStyle(
+            font: style.mathBlock.font ?? context.text.font,
+            color: mathBlockColor(in: context),
+            lineHeight: .natural
+        )
+        formula.isLeftToRight = true
+        let source = Self.lines(of: segmentText(of: index))
+            .drop { $0.allSatisfy(\.isWhitespace) }
+            .joined(separator: "\n")
+        appendParagraph(context: formula) { text in
+            let start = text.string.length
+            text.append(
+                source,
+                attributes: [
+                    .font: formula.text.font, .foregroundColor: formula.text.color,
+                ]
+            )
+            let range = NSRange(location: start, length: text.string.length - start)
+            guard range.length > 0 else {
+                return
+            }
+            text.formulas.append(
+                FormulaSpan(
+                    range: range,
+                    identity: record.start,
+                    isClosed: !record.isOpenFormula,
+                    isDisplay: true,
+                    font: formula.text.font,
+                    sourceFont: text.style.code.font
+                )
+            )
+        }
+    }
 
     /// Appends each line of a block's segments as its own paragraph.
     ///
@@ -841,12 +929,53 @@ package struct BlockText {
             case .image, .inlineHTML:
                 appendInlines(of: child, inline: nested, style: text)
             case .inlineMath:
-                nested.isCode = true
-                appendSource(of: record, attributes: runAttributes(nested, text))
+                appendInlineFormula(at: child, inline: inline, style: text)
             default:
                 appendSource(of: record, attributes: runAttributes(inline, text))
             }
         }
+    }
+
+    /// Appends an inline formula, or its source when TextKit 2 lays out the text.
+    ///
+    /// The text from a single `$` that waits stays hidden, until the wait takes too long and the
+    /// text shows as any other.
+    private mutating func appendInlineFormula(
+        at index: Int,
+        inline: Inline,
+        style text: TextStyle
+    ) {
+        let record = records[index]
+        var attributes = runAttributes(inline, text)
+        guard !record.isWaitingFormula else {
+            if record.showsWaitingText {
+                append(segmentText(of: index), attributes: attributes)
+            }
+            return
+        }
+        let color = style.inlineMath.color ?? attributes[.foregroundColor]
+        guard fonts != nil else {
+            var source = inline
+            source.isCode = true
+            attributes = runAttributes(source, text)
+            attributes[.foregroundColor] = color
+            appendSource(of: record, attributes: attributes)
+            return
+        }
+        attributes[.font] = text.font
+        attributes[.foregroundColor] = color
+        let start = string.length
+        append(segmentText(of: index), attributes: attributes)
+        formulas.append(
+            FormulaSpan(
+                range: NSRange(location: start, length: string.length - start),
+                identity: record.start,
+                isClosed: !record.isOpenFormula,
+                isDisplay: false,
+                font: text.font,
+                sourceFont: style.codeSpan.font ?? text.font
+            )
+        )
     }
 
     /// Returns the attributes of a run of text inside some inline elements.

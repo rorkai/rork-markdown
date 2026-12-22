@@ -193,27 +193,19 @@ package final class ReplyLayout {
     /// ``style``, because a call to a method of the style copies the whole style.
     private final class StyleReference {
         let style: LayoutStyle
-        let blockSpacing: CGFloat
-        private let headingPadding: [BlockPadding]
-        private let codeBlockPadding: BlockPadding
+
+        /// The space in points below each kind of block.
+        let spacingBelow: BlockValues<CGFloat>
+
+        /// The padding of each kind of block.
+        let blockPadding: BlockValues<BlockPadding>
         let estimator: HeightEstimator
 
         init(_ style: LayoutStyle) {
             self.style = style
-            blockSpacing = style.blockSpacing
-            headingPadding = style.headingPadding
-            codeBlockPadding = style.codeBlockPadding
+            spacingBelow = style.spacingBelow
+            blockPadding = style.blockPadding
             estimator = HeightEstimator(style)
-        }
-
-        /// Returns the padding of a block in the style.
-        func padding(of block: LayoutUnits) -> BlockPadding {
-            LayoutStyle.padding(
-                kind: block.rootKind,
-                headingLevel: block.headingLevel,
-                headingPadding: headingPadding,
-                codeBlockPadding: codeBlockPadding
-            )
         }
     }
 
@@ -644,6 +636,13 @@ package final class ReplyLayout {
     /// reach the area, but never misses one.
     private var inkReach = InkReach()
 
+    /// The formulas that showed their source while they were open, by the offsets of their opening
+    /// delimiters in the reply's source.
+    ///
+    /// They keep their source for as long as the source stays the same but for text at its end, so
+    /// that no formula turns from its source into its typeset form.
+    private var formulasShownAsSource: Set<UInt32> = []
+
     /// The number of resets that made a block id name a different block.
     ///
     /// A view that keeps state for a block by its id drops that state when the count changes.
@@ -1013,6 +1012,10 @@ package final class ReplyLayout {
         /// ``ReplyLayout/laysOutTextWithCore`` describes.
         let laysOutWithCore: Bool
 
+        /// The formulas that keep their source, as ``ReplyLayout/formulasShownAsSource`` holds
+        /// them.
+        let sourceFormulas: Set<UInt32>
+
         /// Returns the unit at a position counted from ``firstUnit``.
         func unit(at position: Int) -> LayoutUnit {
             units[units.startIndex + position]
@@ -1118,8 +1121,7 @@ package final class ReplyLayout {
     /// Whether the core lays out the reply's paragraphs, headings, quotes, list items and thematic
     /// breaks instead of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds a formula, a table, an image, a code block or
-    /// HTML.
+    /// A unit stays with TextKit 2 when it holds a table, an image, a code block or HTML.
     ///
     /// A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
@@ -1593,7 +1595,9 @@ package final class ReplyLayout {
                 break
             }
             if entry.height > 0, !entry.key.isPlainText, entry.plan.rootKind != .code,
-                let background = styleReference(of: entry).style.background(of: entry.plan)
+                let background = styleReference(of: entry).style.blockBackground.value(
+                    of: entry.plan
+                )
             {
                 placed.append(
                     PlacedBackground(
@@ -2057,6 +2061,7 @@ package final class ReplyLayout {
         entries = []
         Self.release(consume dropped)
         inkReach = InkReach()
+        formulasShownAsSource = []
         positions = [:]
         pending = [:]
         changedLiveBlocks = []
@@ -2285,7 +2290,7 @@ package final class ReplyLayout {
     private func measureUnits(at index: Int) {
         entries[index].measureContentWidth()
         for unit in entries[index].units {
-            inkReach.include(unit.layout)
+            include(unit.layout)
         }
     }
 
@@ -2293,7 +2298,15 @@ package final class ReplyLayout {
     private func measureUnits(at index: Int, including addedUnits: [Unit]) {
         entries[index].measureContentWidth(including: addedUnits)
         for unit in addedUnits {
-            inkReach.include(unit.layout)
+            include(unit.layout)
+        }
+    }
+
+    /// Widens ``inkReach`` to a unit and records its open formulas that show their source.
+    private func include(_ layout: any UnitLayout) {
+        inkReach.include(layout)
+        if let layout = layout as? CoreBlockLayout {
+            formulasShownAsSource.formUnion(layout.openFormulasShownAsSource)
         }
     }
 
@@ -2309,13 +2322,20 @@ package final class ReplyLayout {
     private func placedTop(at index: Int) -> CGFloat {
         var top = index > 0 ? bottom(of: index - 1) : 0
         if entries[index].height > 0 {
-            if top > 0 {
-                top += styleReference(of: entries[index]).blockSpacing
+            if top > 0, let above = entries[..<index].last(where: { $0.height > 0 }) {
+                top += spacing(below: above, in: styleReference(of: entries[index]))
             }
             top += padding(of: entries[index]).top
             top += inkClearance(above: index, at: top)
         }
         return top
+    }
+
+    /// Returns the space below a block in a style, which for a block that a renderer's view shows
+    /// is the one between any two blocks.
+    private func spacing(below entry: Entry, in reference: StyleReference) -> CGFloat {
+        entry.isCustom || entry.key.isPlainText
+            ? reference.spacingBelow.other : reference.spacingBelow.value(of: entry.plan)
     }
 
     /// Returns the whole points that a block moves down by so that ink stays clear of the ink above
@@ -2398,7 +2418,7 @@ package final class ReplyLayout {
     /// ``backgrounds(in:)`` finds it.
     private func hasBackground(_ entry: Entry, in reference: StyleReference) -> Bool {
         !entry.isCustom && !entry.key.isPlainText && entry.plan.rootKind != .code
-            && reference.style.background(of: entry.plan) != nil
+            && reference.style.blockBackground.value(of: entry.plan) != nil
     }
 
     /// Returns the padding around a block's text, which a block that a renderer's view shows
@@ -2414,7 +2434,7 @@ package final class ReplyLayout {
             return .zero
         }
         let reference = styleReference(of: entry)
-        var padding = reference.padding(of: entry.plan)
+        var padding = reference.blockPadding.value(of: entry.plan)
         guard hasBackground(entry, in: reference) else {
             return padding
         }
@@ -3332,7 +3352,8 @@ package final class ReplyLayout {
             codeColors: entry.codeColors,
             preparesDrawing: preparesDrawing,
             preparesGlyphRuns: preparesDrawing && MarkdownSurfaceView.drawsTextWithMetalByDefault,
-            laysOutWithCore: laysOutTextWithCore
+            laysOutWithCore: laysOutTextWithCore,
+            sourceFormulas: formulasShownAsSource
         )
     }
 
@@ -3848,7 +3869,7 @@ package final class ReplyLayout {
     /// The kinds of the records that a unit which the core lays out can hold.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .link, .thematicBreak,
+        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .inlineMath,
     ]
 
     /// Lays out a unit with the core, or returns `nil` when TextKit 2 lays it out, as
@@ -3856,7 +3877,8 @@ package final class ReplyLayout {
     private nonisolated static func coreLayout(
         of unit: LayoutUnit,
         width: CGFloat,
-        style: LayoutStyle
+        style: LayoutStyle,
+        sourceFormulas: Set<UInt32>
     ) -> CoreBlockLayout? {
         let isCoreText = unit.block.records.allSatisfy { coreRecordKinds.contains($0.kind) }
         guard isCoreText, let fonts = CoreFontState.shared,
@@ -3866,7 +3888,8 @@ package final class ReplyLayout {
                 style: style,
                 width: width,
                 fonts: fonts,
-                children: unit.children
+                children: unit.children,
+                sourceFormulas: sourceFormulas
             ),
             !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
             !layout.drawsMissingGlyph
@@ -3883,7 +3906,14 @@ package final class ReplyLayout {
         style: LayoutStyle
     ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
         let unit = work.unit(at: position)
-        if work.laysOutWithCore, let layout = coreLayout(of: unit, width: width, style: style) {
+        if work.laysOutWithCore,
+            let layout = coreLayout(
+                of: unit,
+                width: width,
+                style: style,
+                sourceFormulas: work.sourceFormulas
+            )
+        {
             if work.preparesDrawing {
                 layout.prepareForDrawing()
             }
