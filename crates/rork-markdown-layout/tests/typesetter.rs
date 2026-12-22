@@ -9548,6 +9548,41 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
     Ok(())
 }
 
+#[test]
+fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let layout = formula_of_glyphs(4);
+    let glyph_fonts = [0; 4];
+    let style = width(100.0);
+    for separator in ["\n", "\r", "\r\n", "\u{2029}"] {
+        let mut groups = Vec::new();
+        let text = format!("x\n+y{separator}");
+        Typesetter::new().lay_out_display(
+            &text,
+            &one_run(&text),
+            &display_formula(true, &layout, &glyph_fonts),
+            &fonts,
+            &style,
+            &mut groups,
+        )?;
+        let line = &groups[0].lines[0];
+        assert_eq!(line.text_length as usize, text.encode_utf16().count());
+        assert_eq!((line.left, line.right), (40.0, 60.0));
+        assert_eq!(groups[0].formula_pieces[0].text_length, 4);
+
+        let text = format!("a\u{2066}x{separator}");
+        let open = InlineFormula {
+            closed: false,
+            ..inline_formula(1..u32::try_from(text.len())?, &layout, &glyph_fonts)
+        };
+        Typesetter::new().lay_out(&text, &one_run(&text), &[open], &fonts, &style, &mut groups)?;
+        assert_eq!(groups[0].formula_pieces[0].text_length, 2);
+        assert_eq!(groups[0].formula_pieces[0].formula_text_length, 2);
+    }
+    Ok(())
+}
+
 /// Returns `formula_of_glyphs(4)`, 20 points wide, with a tag of one glyph 6 points wide whose
 /// separation is 5 points and which moves 12 points down when it moves below the formula.
 fn tagged_formula() -> FormulaLayout {

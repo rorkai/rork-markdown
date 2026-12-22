@@ -501,7 +501,8 @@ impl Default for ParagraphStyle<'_> {
 #[derive(Clone, Debug)]
 pub struct InlineFormula<'a> {
     /// The formula's bytes in the text, which start with U+2066 and end after U+2069, or at the
-    /// end of the text while the formula is open. A formula with nothing between them lays out as
+    /// end of the text while the formula is open. The separator that ends the paragraph follows an
+    /// open formula, whose pieces leave it out. A formula with nothing between them lays out as
     /// text and has no pieces.
     pub range: Range<u32>,
     /// Whether the formula's closing delimiter has arrived, so that `range` ends with the U+2069
@@ -528,7 +529,9 @@ pub struct InlineFormula<'a> {
 /// A display formula, which the math module typeset and which is a paragraph of its own.
 ///
 /// The paragraph's text is the formula's content, which can span several lines of source, and
-/// the formula lies on one line as one piece, which never breaks. Once the formula closes, the
+/// the separator that ends the paragraph, if it has one. The formula's piece leaves out the
+/// separator, so a caret after the formula lies before it. The formula lies on one line as one
+/// piece, which never breaks. Once the formula closes, the
 /// line is centered in its box. While it is open, the line starts at the start edge of its box,
 /// so the formula keeps that edge as it grows rather than moving by half of each append. A
 /// formula wider than the line's box starts at the box's left edge in either direction and
@@ -880,8 +883,9 @@ impl Typesetter {
     /// Lays out a paragraph that holds nothing but a display formula, which [`DisplayFormula`]
     /// describes, and replaces what `line_groups` held with its display list.
     ///
-    /// `text` is the formula's content, and `runs` give it the font instance whose metrics the
-    /// line box holds and its text style, as in [`Self::lay_out`]. The line box grows to the
+    /// `text` is the formula's content with the separator that ends the paragraph, if it has one,
+    /// and `runs` give it the font instance whose metrics the line box holds and its text style, as
+    /// in [`Self::lay_out`]. The line box grows to the
     /// height and depth of the formula, rounded up to whole points. Empty text has no lines and
     /// no piece, as for a formula whose content has not arrived.
     ///
@@ -6580,6 +6584,7 @@ impl Formulas {
             return Ok(false);
         }
         let length = u32::try_from(text.len()).map_err(|_| Error::TextTooLong)?;
+        let content_length = offset_of(without_separator(text).len());
         let mut counted = (0, 0);
         let mut units = |offset: u32| {
             let (from, units) = &mut counted;
@@ -6628,6 +6633,7 @@ impl Formulas {
                     if formula.closed { ISOLATE_LENGTH } else { 0 },
                 )
             };
+            let range = range.start..range.end.min(content_length);
             let content = range.start + offset_of(opening)..range.end - offset_of(closing);
             if content.is_empty() {
                 continue;
@@ -7874,6 +7880,14 @@ fn starts_paragraph(text: &str, offset: u32) -> bool {
 /// feed, a carriage return and U+2029 do.
 pub(crate) fn ends_paragraph(character: char) -> bool {
     matches!(character, '\n' | '\r' | '\u{2029}')
+}
+
+/// Returns `text` without the separator that ends its last paragraph, which is a line feed, a
+/// carriage return, a carriage return with a line feed, or U+2029.
+fn without_separator(text: &str) -> &str {
+    text.strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix(ends_paragraph))
+        .unwrap_or(text)
 }
 
 /// Returns whether `range` holds a whole paragraph of `text` that is nothing but a line end of one

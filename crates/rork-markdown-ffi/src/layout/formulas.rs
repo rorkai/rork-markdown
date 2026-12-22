@@ -31,7 +31,8 @@ pub struct RmdFormula {
     pub start: u32,
     /// The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
     /// that has closed, and the end of the text for an open inline formula and for a display
-    /// formula.
+    /// formula. The separator that ends the paragraph lies in that range, and the formula's pieces
+    /// leave it out.
     pub end: u32,
     /// The formula's identity, which is the offset of its opening delimiter in the reply's source,
     /// in UTF-16 code units, and which its pieces in the display list keep.

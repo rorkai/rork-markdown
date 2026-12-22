@@ -507,7 +507,8 @@ typedef struct {
   /**
    * The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
    * that has closed, and the end of the text for an open inline formula and for a display
-   * formula.
+   * formula. The separator that ends the paragraph lies in that range, and the formula's pieces
+   * leave it out.
    */
   uint32_t end;
   /**
