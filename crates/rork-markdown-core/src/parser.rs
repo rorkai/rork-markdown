@@ -25,33 +25,35 @@ use crate::writer::{RecordPosition, Writer};
 /// items, and strikethrough and links for bare URLs and email addresses.
 ///
 /// An inline construct shows once the bytes that decide it arrive, and until then its text shows as
-/// it is. Emphasis, strikethrough and code spans can show earlier. A run of `*` or `~~` or a
-/// backtick that starts a word hides and opens its style at once. If the content ends before the
-/// style closes, the run shows as text and the style goes away. A run of delimiters or a backslash
-/// at the end of the text so far shows nothing until the next byte arrives. A code span closes at
-/// the byte after its closing backticks, and emphasis and strikethrough at the byte after their
-/// closing delimiters. Emphasis inside brackets waits until the brackets make a link or cannot make
-/// one, and a hard break waits for the next line of its paragraph. A URL or an email address
-/// without angle brackets waits for the first byte after it that cannot be part of it, or for the
-/// end of its line. A space or a tab that ends the text so far decides these, although it does not
-/// show yet. A link to a reference definition that comes later in the reply shows at the finish,
-/// which then reads the whole reply again. The destinations and titles that reference links copy
-/// from their definitions add up to at most the length of the reply up to the link, or 100,000
-/// bytes when that is more, and a reference link past that bound shows as text. A task list marker
-/// sets the task flags of a list item record that showed already once the byte after the marker
-/// arrives, and a setext underline below its paragraph clears them again. A table shows once the
-/// line ending of its delimiter row arrives, and it takes its header row back from the paragraph
-/// above it, which loses that line. A paragraph whose only line starts with a pipe waits for its
-/// next line before it shows. Later rows and their cells show and grow as their bytes arrive. A row
-/// with fewer cells than the table has columns gets empty cells up to the columns, while the empty
-/// cells add up to at most the length of the reply up to the row, or 10,000 when that is more. A
-/// short row past that bound keeps only its own cells. A list shows as tight until a blank line
-/// inside it turns it loose, which sets the loose flag of a list record that showed already.
-/// Records nest at most 63 levels below the root of their block, so a reply that nests deeper shows
-/// as plain text from the first line that would go past that depth. A paragraph or heading counts
-/// one level below it for the inline records it may hold, and a table counts two more for its rows
-/// and cells. A table that would nest deeper stays a paragraph, and emphasis, strikethrough or a
-/// link that would nest deeper shows its delimiters as text.
+/// it is. Emphasis, strikethrough and code spans can show earlier. A `*`, `**`, `***` or `~~` that
+/// starts a word and a single backtick before any character but a space hide and open their style
+/// at once. A run of `*` or `~` stays text inside an open style of its own kind, and while a `[`
+/// before it can still start a link. If the content ends before the style closes, its opening mark
+/// shows as text and the style goes away. A run of delimiters or a backslash at the end of the text
+/// so far shows nothing until the next byte arrives. A code span closes at the byte after its
+/// closing backticks, and emphasis and strikethrough at the byte after their closing delimiters.
+/// Emphasis inside brackets waits until the brackets make a link or cannot make one, and a hard
+/// break waits for the next line of its paragraph. A URL or an email address without angle brackets
+/// waits for the first byte after it that cannot be part of it, or for the end of its line. A space
+/// or a tab that ends the text so far decides these, although it does not show yet. A link to a
+/// reference definition that comes later in the reply shows at the finish, which then reads the
+/// whole reply again. The destinations and titles that reference links copy from their definitions
+/// add up to at most the length of the reply up to the link, or 100,000 bytes when that is more,
+/// and a reference link past that bound shows as text. A task list marker sets the task flags of a
+/// list item record that showed already once the byte after the marker arrives, and a setext
+/// underline below its paragraph clears them again. A table shows once the line ending of its
+/// delimiter row arrives, and it takes its header row back from the paragraph above it, which loses
+/// that line. A paragraph whose only line starts with a pipe waits for its next line before it
+/// shows. Later rows and their cells show and grow as their bytes arrive. A row with fewer cells
+/// than the table has columns gets empty cells up to the columns, while the empty cells add up to
+/// at most the length of the reply up to the row, or 10,000 when that is more. A short row past
+/// that bound keeps only its own cells. A list shows as tight until a blank line inside it turns it
+/// loose, which sets the loose flag of a list record that showed already. Records nest at most 63
+/// levels below the root of their block, so a reply that nests deeper shows as plain text from the
+/// first line that would go past that depth. A paragraph or heading counts one level below it for
+/// the inline records it may hold, and a table counts two more for its rows and cells. A table that
+/// would nest deeper stays a paragraph, and emphasis, strikethrough or a link that would nest
+/// deeper shows its delimiters as text.
 ///
 /// # Example
 ///

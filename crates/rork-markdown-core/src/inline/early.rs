@@ -263,13 +263,17 @@ fn delimiters_of(kind: RecordKind) -> usize {
 /// likely opens than closes or stands for itself.
 ///
 /// Wide characters come before a word too, because Chinese and Japanese put no space between
-/// words. No word starts with punctuation that ends or separates words, as in `(*)`, or with the
-/// rest of the emoji `*️⃣`.
+/// words. No word starts with punctuation that ends or separates words, as in `(*)`, or with a
+/// mark that combines with the delimiter before it, as in the emoji `*️⃣`.
 fn starts_word(before: Option<char>, after: Option<char>) -> bool {
     let opens = |before| {
         characters::is_whitespace(before)
             || characters::is_wide(before)
             || "([{<>\"'“‘’„‚«‹¿¡–—*_~".contains(before)
     };
-    before.is_none_or(opens) && !after.is_some_and(|after| ")]},;:\u{FE0F}\u{20E3}".contains(after))
+    let opened = |after| {
+        !")]},;:".contains(after)
+            && !matches!(after, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}')
+    };
+    before.is_none_or(opens) && after.is_none_or(opened)
 }

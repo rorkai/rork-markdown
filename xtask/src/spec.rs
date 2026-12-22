@@ -22,6 +22,9 @@ use rork_markdown_oracle::Consumer;
 
 use crate::stream::{consumer_model, deliver, fresh, model, one_shot};
 
+/// The number of levels that records may nest below the root of their block.
+const RECORD_DEPTH_LIMIT: usize = 63;
+
 /// The fence line that opens and closes each example in the spec.
 const FENCE: &str = "````````````````````````````````";
 
@@ -144,7 +147,13 @@ pub fn check(examples: &[Example], known: &[(usize, &str)]) -> Report {
 
 /// Compares the blocks and the inline content of a finished document of `text` with what comrak
 /// finds, and returns an error that shows both when they differ.
+///
+/// A text that comrak nests deeper than records may nest passes without a comparison, because the
+/// parser shows the marks of the innermost levels as text.
 pub fn matches_comrak(document: &Document, text: &str) -> Result<(), String> {
+    if depth_in_comrak(text) > RECORD_DEPTH_LIMIT {
+        return Ok(());
+    }
     let mut expected = expected_blocks(text);
     let mut found = blocks(document, text);
     if expected == found
@@ -161,6 +170,16 @@ pub fn matches_comrak(document: &Document, text: &str) -> Result<(), String> {
         expected.join("\n          "),
         found.join("\n          ")
     ))
+}
+
+/// Returns how many levels below the root of its block the deepest node of comrak's tree is.
+fn depth_in_comrak(text: &str) -> usize {
+    let arena = Arena::new();
+    let root = parse_document(&arena, text, &options());
+    root.descendants()
+        .map(|node| node.ancestors().count().saturating_sub(2))
+        .max()
+        .unwrap_or_default()
 }
 
 /// Streams a text one byte at a time and splits it in two at every byte.
@@ -799,7 +818,8 @@ impl<'a> Utf16<'a> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::{COMMONMARK_KNOWN, check, examples};
+    use super::{COMMONMARK_KNOWN, check, examples, matches_comrak};
+    use crate::stream::one_shot;
 
     fn spec(examples: &[&str]) -> String {
         let mut spec = String::from("# Leaf blocks\n\n## Samples\n\n");
@@ -847,6 +867,16 @@ mod tests {
             "{}",
             report.problems[0]
         );
+    }
+
+    #[test]
+    fn compares_emphasis_with_comrak_down_to_the_depth_that_records_may_have() {
+        for stars in 1..=140 {
+            let text = format!("{0}x{0}", "*".repeat(stars));
+            let found = matches_comrak(one_shot(text.as_bytes()).document(), &text);
+            assert_eq!(found, Ok(()), "{stars} asterisks");
+        }
+        assert!(matches_comrak(one_shot(b"**x**").document(), "*x*").is_err());
     }
 
     #[test]

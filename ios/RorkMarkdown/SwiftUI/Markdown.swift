@@ -28,10 +28,12 @@ import UIKit
 /// syntax of CommonMark, such as emphasis, links and code spans. The view does not load images
 /// yet, so an image shows its alternative text.
 ///
-/// While the text is not complete, a `*`, `**`, `***`, `~~` or backtick that starts a word stays
-/// hidden, and the text after it shows in its style before the mark that closes it arrives. If the
-/// paragraph ends without a closing mark, the opening one shows as text, as it does in the complete
-/// text, and the text after it moves. Other marks, such as `_`, show as text until they close.
+/// While the text is not complete, a `*`, `**`, `***` or `~~` that starts a word and a single
+/// backtick stay hidden, and the text after them shows in its style before the mark that closes it
+/// arrives. If the paragraph ends without a closing mark, the opening one shows as text, as it does
+/// in the complete text, and the text after it moves. A mark inside a style of its own kind, or
+/// after a `[` that can still start a link, shows as text until it closes, and so does any other
+/// mark, such as `_`. A mark at the very end of the text shows once the next character arrives.
 ///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the

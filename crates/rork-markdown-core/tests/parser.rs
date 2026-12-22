@@ -269,6 +269,8 @@ fn a_run_that_more_likely_stands_for_itself_shows_at_once() {
         "f(*)",
         "*\u{FE0F}\u{20E3} b",
         "*\u{20E3} b",
+        "*\u{FE0E} b",
+        "*\u{338} b",
         "a _b",
         "5 ~6",
         "``a",
