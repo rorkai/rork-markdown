@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 16u
+#define RMD_ABI_VERSION 17u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -862,6 +862,59 @@ typedef struct {
    */
   RmdWritingDirection direction;
 } RmdGraphemeEdges;
+
+/**
+ * A part of a text, in UTF-16 code units from the start of the text.
+ */
+typedef struct {
+  /**
+   * The offset where the part starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the part ends, which exceeds `start`.
+   */
+  uint32_t end;
+} RmdTextRange;
+
+/**
+ * The column of a table cell and the widths of its text in points, measured on lines that do not
+ * wrap.
+ */
+typedef struct {
+  /**
+   * The index of the cell's column, from 0 for the first one of a row.
+   */
+  uint32_t column;
+  /**
+   * The width of the cell's widest line.
+   */
+  float text;
+  /**
+   * The width of the widest word in a cell of the header row. In any other cell, the width of
+   * the text from its start to the end of its first word, so that white space before the word
+   * counts too. The words are the ranges that `rmd_word_ranges` finds.
+   */
+  float word;
+} RmdCellWidths;
+
+/**
+ * The measures of a table that all its columns share, in points.
+ */
+typedef struct {
+  /**
+   * The width that the table can take without scrolling.
+   */
+  float width;
+  /**
+   * The point size of the table's text, which is one em.
+   */
+  float point_size;
+  /**
+   * The padding of a cell on its left and right sides together.
+   */
+  float cell_padding;
+} RmdTableMetrics;
 
 /**
  * The call succeeded and its outputs are set.
@@ -2080,6 +2133,84 @@ RmdStatus rmd_display_list_formulas_shown_as_source(const RmdDisplayList *displa
  * and no pointer from `rmd_display_list_line_group_bytes` is read once the call begins.
  */
 RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
+
+/**
+ * Finds the words that a table column should be wide enough for, in UTF-16 code units. A host
+ * measures them for `rmd_table_column_widths`.
+ *
+ * `text` holds UTF-8 text. A line can end between two of these words. White space and invisible
+ * characters at the end of a word do not belong to it, while a no-break space before a word does.
+ * No word splits a grapheme cluster. An address such as `https://example.com/docs` is several
+ * words, since a line can end after a slash. A soft hyphen does not end a word, although a line
+ * can end there. The scripts whose words only a dictionary finds, such as Thai, count as if a line
+ * could end between any two of their grapheme clusters. The call reads a formula as plain text,
+ * although a display list can set the formula in one piece.
+ *
+ * The call writes at most `capacity` ranges to `out_ranges`, in the order of the text, and sets
+ * `*out_count` to the number of words, which can exceed `capacity`. A caller that needs only the
+ * first word passes room for one. `out_ranges` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `out_count` is null, when `text` is null with a
+ * nonzero length or `out_ranges` is null with a nonzero capacity, and when the text is not UTF-8
+ * or is 4 GiB or longer. It reads `text` only while it runs, and it may run on any thread. A
+ * panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `text` points to `len` readable bytes unless `len` is 0, which stay unchanged during the call.
+ * `out_ranges` points to `capacity` writable `RmdTextRange` values unless `capacity` is 0, and
+ * they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`,
+ * which may be uninitialized. The outputs do not overlap, and nothing else reads or writes them
+ * during the call.
+ */
+RmdStatus rmd_word_ranges(const uint8_t *text,
+                          size_t len,
+                          RmdTextRange *out_ranges,
+                          size_t capacity,
+                          size_t *out_count);
+
+/**
+ * Sets the widths in points of a table's columns, without the padding of its cells.
+ *
+ * `cells` holds `cell_count` cells in reading order. The first `column_count` of them are the
+ * header row, and a later row can leave out cells without text. The call writes one width for
+ * each of the `column_count` columns to `out_widths`.
+ *
+ * A table whose cells all fit on one line within `metrics.width` takes just the width that its
+ * text needs, rounded up to steps of 8 points as far as they fit. In a wider table, columns with
+ * little text keep the width of their text, and the others share the rest equally and wrap. A
+ * column that wraps stays at least 8 em wide. Half of `metrics.width` is enough when it holds 6
+ * em, so that two columns fit side by side in larger text too. When even these least widths do
+ * not fit, each column takes its least width, and the table is wider than `metrics.width`.
+ *
+ * A column is also as wide as each `word` in its header cell, and in any other cell that comes
+ * before the first cell of the column that wraps. A later word that is wider than its column ends
+ * up on several lines. No least width is larger than `metrics.width` without the padding of one
+ * cell.
+ *
+ * While a table streams, its last cell gets wider and new cells follow it. That makes no column
+ * wider once an earlier cell of the column has wrapped, as long as no measure gets smaller and the
+ * `word` of the last cell stays as it is once more text follows the word. The widths depend only
+ * on the arguments, so a table that streamed ends up with the widths that it has when it is laid
+ * out at once.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when a measure is negative or not finite, when the
+ * column of a cell is not below `column_count`, and when `cells` is null with a nonzero
+ * `cell_count` or `out_widths` is null with a nonzero `column_count`. It reads `cells` only while
+ * it runs, and it may run on any thread. Every width is 0 after an error or a panic.
+ *
+ * # Safety
+ *
+ * `cells` points to `cell_count` readable values unless `cell_count` is 0, which stay unchanged
+ * during the call. `out_widths` points to `column_count` writable `float` values unless
+ * `column_count` is 0, which may be uninitialized, do not overlap `cells`, and which nothing else
+ * reads or writes during the call.
+ */
+RmdStatus rmd_table_column_widths(const RmdCellWidths *cells,
+                                  size_t cell_count,
+                                  size_t column_count,
+                                  RmdTableMetrics metrics,
+                                  float *out_widths);
 
 #ifdef __cplusplus
 }  // extern "C"
