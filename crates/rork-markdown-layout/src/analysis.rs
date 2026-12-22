@@ -24,7 +24,8 @@
 //! the hyphen of a flag such as `-v` with its letter. Beside the U+00B7 in a name such as `多·达`,
 //! the opportunities stay those of Unicode 15.1, because the later rules let no line break before
 //! it, where TextKit 2 breaks on macOS 27.0.1 and on the iOS 26.5 and 27.2 simulators (2026-12-21).
-//! After a soft hyphen, a line can start where either set of rules lets it.
+//! So do those beside U+0387, the Greek character that is equivalent to it. After a soft hyphen, a
+//! line can start where either set of rules lets it.
 //!
 //! TextKit 2 also breaks at some quotation marks beside other characters, such as before the
 //! opening one in `里“word”中`. It picks those marks by the reader's preferred languages, which
@@ -650,7 +651,8 @@ impl Analyzer {
             let complex_context = class == LineBreak::ComplexContext;
             let resolved = resolved_class(character, class);
             let wraps_in_15_1 = info.is_some_and(|info| info.is_soft_wrap_opportunity());
-            let can_start_line = line_starts.can_start_line(start, character, wraps_in_15_1);
+            let can_start_line =
+                line_starts.can_start_line(start, (character, resolved), wraps_in_15_1);
             let with_tab = after_tab != AfterTab::Other && resolved == LineBreak::CombiningMark;
             let joins_tab = with_tab || after_tab != AfterTab::Other && resolved == LineBreak::ZWJ;
             let leaves_space =
@@ -1004,7 +1006,7 @@ struct LineStarts<I: Iterator<Item = usize>> {
     /// The byte offsets where a line can start by the rules of Unicode 18, without those already
     /// passed.
     offsets: Peekable<I>,
-    /// The character before the next one.
+    /// The last character before the next one that is neither a combining mark nor a joiner.
     before: Option<char>,
 }
 
@@ -1016,15 +1018,24 @@ impl<I: Iterator<Item = usize>> LineStarts<I> {
         }
     }
 
-    /// Returns whether a line can start at byte `offset`, before `character`, where
-    /// `wraps_in_15_1` says whether the rules of Unicode 15.1 let it.
+    /// Returns whether a line can start at byte `offset`, before `character`, which UAX #14
+    /// resolves to `class`. `wraps_in_15_1` says whether the rules of Unicode 15.1 let it.
     ///
     /// The calls go through every character of the paragraph in order.
-    fn can_start_line(&mut self, offset: usize, character: char, wraps_in_15_1: bool) -> bool {
+    fn can_start_line(
+        &mut self,
+        offset: usize,
+        (character, class): (char, LineBreak),
+        wraps_in_15_1: bool,
+    ) -> bool {
         while self.offsets.next_if(|&start| start < offset).is_some() {}
         let wraps = self.offsets.peek() == Some(&offset);
-        match (self.before.replace(character), character) {
-            (Some('\u{B7}'), _) | (_, '\u{B7}') => wraps_in_15_1,
+        let before = self.before;
+        if !matches!(class, LineBreak::CombiningMark | LineBreak::ZWJ) {
+            self.before = Some(character);
+        }
+        match (before, character) {
+            (Some('\u{B7}' | '\u{387}'), _) | (_, '\u{B7}' | '\u{387}') => wraps_in_15_1,
             (Some('\u{AD}'), _) => wraps_in_15_1 || wraps,
             _ => wraps,
         }

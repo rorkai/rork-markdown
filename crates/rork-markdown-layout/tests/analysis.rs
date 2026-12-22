@@ -101,7 +101,10 @@ fn a_line_breaks_by_the_rules_of_unicode_18_apart_from_a_middle_dot() {
         "多|·|达",
         "a |· |b",
         "x·(y)",
+        "x·\u{301}(y)",
+        "α\u{387}(β)",
         "\u{AD}|a |\u{AD}|b",
+        "a |\u{AD}\u{200E}|b",
         "ש\u{AD}|ל",
     ] {
         assert_eq!(
