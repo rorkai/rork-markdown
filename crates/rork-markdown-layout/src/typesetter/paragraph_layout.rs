@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 use std::{fmt, mem};
 
 use icu_properties::props::{
@@ -15,7 +16,7 @@ use super::{
     Typesetter, Writer, add_cluster_boundaries, bytes, check_input, check_metrics, context_end,
     end_item, index, is_right_to_left, offset_of, push_run, runs_ending_with_clusters, shape_text,
 };
-use crate::analysis::Analysis;
+use crate::analysis::{Analysis, BreakIterator};
 use crate::display_list::{LineGroupContents, WritingDirection};
 use crate::fallback::{Fallback, FallbackCache, FallbackProvider, FixedFonts};
 use crate::font::Font;
@@ -106,6 +107,13 @@ impl ParagraphLayout {
             line_groups: Vec::new(),
             previous: None,
         }
+    }
+
+    /// Gives the layout the platform's break iterator, as [`Typesetter::set_break_iterator`]
+    /// gives it to a typesetter. The next version of the paragraph lays out again from the first
+    /// line that the breaks of the new one can move.
+    pub fn set_break_iterator(&mut self, break_iterator: Option<Arc<dyn BreakIterator>>) {
+        self.typesetter.set_break_iterator(break_iterator);
     }
 
     /// The line groups of the paragraph's last layout, which are empty after an error.
@@ -848,17 +856,17 @@ impl Typesetter {
     }
 
     /// Frees what a [`ParagraphLayout`] does not keep between two layouts, and the room that what
-    /// it keeps has past its length. It keeps the analysis, the items, the runs with their fonts,
-    /// the glyphs, the ink of the glyphs that it measured while they are no more than the glyphs
-    /// of the paragraph, the states that the lines started from, and the boundaries of the last
-    /// [`KEPT_BOUNDARIES`] shaped clusters, as
-    /// [`Self::find_boundaries_from`] finds the others again when a change reaches them. The rest
-    /// is scratch that a layout fills again, and the layout frees it all when it `keeps` nothing
-    /// for the next one.
+    /// it keeps has past its length. It always keeps the break iterator. When it `keeps` something
+    /// for the next layout, it also keeps the analysis, the items, the runs with their fonts, the
+    /// glyphs, the ink of the glyphs that it measured while they are no more than the glyphs of
+    /// the paragraph, the states that the lines started from, and the boundaries of the last
+    /// [`KEPT_BOUNDARIES`] shaped clusters, as [`Self::find_boundaries_from`] finds the others
+    /// again when a change reaches them. The rest is scratch that a layout fills again.
     fn release(&mut self, keeps: bool) {
         let mut kept = Self::new();
         kept.records_lines = self.records_lines;
         kept.table_metrics = self.table_metrics;
+        kept.set_break_iterator(self.analyzer.take_break_iterator());
         if keeps {
             let cut = self.boundaries.len().saturating_sub(KEPT_BOUNDARIES);
             self.boundaries.drain(..cut);
