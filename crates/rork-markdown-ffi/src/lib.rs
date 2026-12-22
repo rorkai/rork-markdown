@@ -88,15 +88,15 @@ pub use layout::{
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdCascadeFontCallback, RmdCodePointRange,
     RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature,
     RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula,
-    RmdFormulas, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback, RmdSelectionRect,
-    RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts, RmdTextPosition,
-    RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
+    RmdFormulas, RmdGraphemeEdges, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback,
+    RmdSelectionRect, RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts,
+    RmdTextPosition, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
     rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
-    rmd_display_list_line_group_bytes, rmd_display_list_line_group_count,
-    rmd_display_list_line_rects, rmd_display_list_selection_rects, rmd_font_state_add_font,
-    rmd_font_state_create, rmd_font_state_free, rmd_font_state_set_fallback_provider,
-    rmd_grapheme_cluster_ends,
+    rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
+    rmd_display_list_line_group_count, rmd_display_list_line_rects,
+    rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
+    rmd_font_state_free, rmd_font_state_set_fallback_provider, rmd_grapheme_cluster_ends,
 };
 
 #[cfg(feature = "panic-injection")]
@@ -142,7 +142,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 15_u32;
+pub const RMD_ABI_VERSION: u32 = 16_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -249,6 +249,7 @@ enum Function {
     DisplayListCaretRect,
     DisplayListSelectionRects,
     DisplayListLineRects,
+    DisplayListGraphemeEdges,
     DisplayListFormulasShownAsSource,
     DisplayListFree,
     FormulaAccessibilityCreate,
@@ -901,6 +902,7 @@ impl Function {
             Self::DisplayListCaretRect => "rmd_display_list_caret_rect",
             Self::DisplayListSelectionRects => "rmd_display_list_selection_rects",
             Self::DisplayListLineRects => "rmd_display_list_line_rects",
+            Self::DisplayListGraphemeEdges => "rmd_display_list_grapheme_edges",
             Self::DisplayListFormulasShownAsSource => "rmd_display_list_formulas_shown_as_source",
             Self::DisplayListFree => "rmd_display_list_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",

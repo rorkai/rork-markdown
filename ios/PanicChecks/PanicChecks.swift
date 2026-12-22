@@ -28,7 +28,8 @@ enum PanicChecks {
             + [displayListLineGroupCount(), displayListLineGroupBytes()]
             + [displayListClosestPosition(), displayListCaretRect()]
             + [displayListSelectionRects(), displayListLineRects()]
-            + [displayListFormulasShownAsSource(), displayListFree()]
+            + [displayListGraphemeEdges(), displayListFormulasShownAsSource()]
+            + [displayListFree()]
             + [fontStateFree()]
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
@@ -488,6 +489,28 @@ enum PanicChecks {
             rmd_display_list_line_rects(displayList, 0, 5, visibleArea, &rects, rects.count, &count)
                 == RMD_OK && count == 1,
             "gave \(count) rectangles once the panic was over"
+        )
+        _ = rmd_display_list_free(&displayList)
+        return check.result
+    }
+
+    private static func displayListGraphemeEdges() -> PanicCheck {
+        var check = Expectations(export: "rmd_display_list_grapheme_edges")
+        var displayList = laidOutDisplayList()
+        guard displayList != nil else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        var edges = [RmdGraphemeEdges](repeating: RmdGraphemeEdges(), count: 32)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_display_list_grapheme_edges(displayList, 0, 0, &edges, edges.count, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_display_list_grapheme_edges(displayList, 0, 0, &edges, edges.count, &count)
+                == RMD_OK && count == paragraphText.count,
+            "gave \(count) grapheme clusters once the panic was over"
         )
         _ = rmd_display_list_free(&displayList)
         return check.result

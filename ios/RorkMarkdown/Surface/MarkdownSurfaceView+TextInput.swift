@@ -310,7 +310,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             guard let reply, let selection else {
                 return false
             }
-            return reply.compare(selection.start, selection.end) == .orderedAscending
+            return reply.hasTextToCopy(from: selection.start, to: selection.end)
         }
         return super.canPerformAction(action, withSender: sender)
     }

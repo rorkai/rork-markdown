@@ -70,6 +70,56 @@ package struct TaskBoxStyle: Sendable {
         self.fillColor = fillColor
         self.checkColor = checkColor
     }
+
+    /// Returns where a box goes on the tab that holds it in a line.
+    ///
+    /// The box centers on half the x-height of the tab's font above the baseline, with its top
+    /// on a whole point. It starts where the tab starts, or ends where the tab ends in a
+    /// paragraph that runs right to left.
+    ///
+    /// - Parameters:
+    ///   - tab: The left and right edges of the tab, in the block's coordinates.
+    ///   - baseline: The line's baseline, in the block's coordinates.
+    ///   - font: The tab's font, or `nil` to center the box half its side above the baseline.
+    ///   - isRightToLeft: Whether the tab's paragraph runs right to left.
+    /// - Returns: The box's frame, in the block's coordinates.
+    package func frame(
+        onTab tab: ClosedRange<CGFloat>,
+        baseline: CGFloat,
+        font: UIFont?,
+        isRightToLeft: Bool
+    ) -> CGRect {
+        let center = baseline - (font?.xHeight ?? side) / 2
+        let x = isRightToLeft ? tab.upperBound - side : tab.lowerBound
+        return CGRect(x: x, y: (center - side / 2).rounded(), width: side, height: side)
+    }
+
+    /// Returns the rectangles that draw a box, which are its box and, if its task is done, its
+    /// check mark.
+    ///
+    /// - Parameters:
+    ///   - frame: The box's frame.
+    ///   - isChecked: Whether the box's task is done.
+    /// - Returns: The box, then the check mark of a done task.
+    package func rectangles(in frame: CGRect, isChecked: Bool) -> [TextRectangle] {
+        guard isChecked else {
+            return [
+                TextRectangle(
+                    kind: .uncheckedTaskBox(cornerRadius: cornerRadius),
+                    frame: frame,
+                    color: borderColor
+                )
+            ]
+        }
+        return [
+            TextRectangle(
+                kind: .checkedTaskBox(cornerRadius: cornerRadius),
+                frame: frame,
+                color: fillColor
+            ),
+            TextRectangle(kind: .checkMark, frame: frame, color: checkColor),
+        ]
+    }
 }
 
 /// The space in points that a block keeps between its edges and its text.
@@ -225,7 +275,9 @@ package struct LayoutStyle: Sendable {
 
     /// How far in points each level of a list moves its text from the leading edge.
     ///
-    /// An ordered list moves its text further when its widest number needs the room.
+    /// An ordered list moves its text further when the widest number with as many digits as its
+    /// last number needs the room, as ``ListMarkers`` finds it, or when its last number needs
+    /// more.
     package var listIndent: CGFloat
 
     /// The smallest space in points between a list number and the text of its item.
@@ -244,6 +296,11 @@ package struct LayoutStyle: Sendable {
 
     package var quoteRuleColor: UIColor
 
+    /// The height in points of the rule that draws a thematic break.
+    package var thematicBreakHeight: CGFloat
+
+    package var thematicBreakColor: UIColor
+
     /// The color of text inside a quote.
     package var quoteTextColor: UIColor
 
@@ -252,6 +309,9 @@ package struct LayoutStyle: Sendable {
 
     /// The ink bounds of the glyphs that the style's text draws.
     package let glyphInkBounds = GlyphInkBounds()
+
+    /// The widths of the widest markers of ordered lists in the style's fonts.
+    package let listMarkers = ListMarkers()
 
     /// Creates a layout style.
     package init(
@@ -274,6 +334,8 @@ package struct LayoutStyle: Sendable {
         quoteIndent: CGFloat,
         quoteRuleWidth: CGFloat,
         quoteRuleColor: UIColor,
+        thematicBreakHeight: CGFloat,
+        thematicBreakColor: UIColor,
         quoteTextColor: UIColor
     ) {
         self.body = body
@@ -295,7 +357,43 @@ package struct LayoutStyle: Sendable {
         self.quoteIndent = quoteIndent
         self.quoteRuleWidth = quoteRuleWidth
         self.quoteRuleColor = quoteRuleColor
+        self.thematicBreakHeight = thematicBreakHeight
+        self.thematicBreakColor = thematicBreakColor
         self.quoteTextColor = quoteTextColor
+    }
+
+    /// Returns the rule that draws a thematic break, which spans its line between the break's
+    /// insets.
+    ///
+    /// The rule lies halfway between the ascent and the descent of the break's font, with its top
+    /// on a whole point. A list marker that reaches past the break's inset, as a wide one does in
+    /// a narrow block, comes before the rule on the line and shortens it.
+    ///
+    /// - Parameters:
+    ///   - thematicBreak: The break.
+    ///   - character: The left and right edges of the character at the break's location.
+    ///   - baseline: The height of the line's baseline in the block's coordinates.
+    ///   - width: The width of the block in points.
+    ///   - isRightToLeft: Whether the line's paragraph runs right to left.
+    /// - Returns: The rule, in the block's coordinates.
+    func rule(
+        of thematicBreak: ThematicBreakSpan,
+        after character: ClosedRange<CGFloat>,
+        baseline: CGFloat,
+        width: CGFloat,
+        isRightToLeft: Bool
+    ) -> TextRectangle {
+        let font = thematicBreak.font
+        let markerEnd = isRightToLeft ? width - character.lowerBound : character.upperBound
+        let inset = max(thematicBreak.inset, markerEnd)
+        let top = baseline - (font.ascender + font.descender + thematicBreakHeight) / 2
+        let frame = CGRect(
+            x: isRightToLeft ? thematicBreak.trailingInset : inset,
+            y: top.rounded(),
+            width: max(0, width - inset - thematicBreak.trailingInset),
+            height: thematicBreakHeight
+        )
+        return TextRectangle(kind: .rule, frame: frame, color: thematicBreakColor)
     }
 
     /// Returns the style of a heading level, where levels outside 1 to 6 take the nearest one.
@@ -449,6 +547,8 @@ package struct LayoutStyle: Sendable {
             quoteIndent: indent(14),
             quoteRuleWidth: 3,
             quoteRuleColor: .separator,
+            thematicBreakHeight: 1,
+            thematicBreakColor: .separator,
             quoteTextColor: .secondaryLabel
         )
     }

@@ -19,6 +19,24 @@ struct QuoteSpan {
     var inset: CGFloat
 }
 
+/// A thematic break, which the layout draws as a rule on a line without other text than the markers
+/// of list items that start with the break.
+struct ThematicBreakSpan {
+    /// The UTF-16 offset in ``BlockText/string`` of the last character on the break's line, a
+    /// zero-width space or the tab after a marker.
+    var location: Int
+
+    /// The distance in points from the block's leading edge to the rule.
+    var inset: CGFloat
+
+    /// The distance in points from the rule to the block's trailing edge.
+    var trailingInset: CGFloat
+
+    /// The font of text in the break's place, which tells how far above the baseline to draw the
+    /// rule.
+    var font: UIFont
+}
+
 /// The box of a task in a list, which the layout draws in place of a bullet.
 struct TaskBoxSpan {
     /// The UTF-16 offset in ``BlockText/string`` of the tab that holds the box's place.
@@ -36,6 +54,15 @@ package struct BlockText {
     /// The text with its fonts, colors, paragraph styles and link destinations.
     package private(set) var string = NSMutableAttributedString()
     private(set) var quotes: [QuoteSpan] = []
+    private(set) var thematicBreaks: [ThematicBreakSpan] = []
+
+    /// The UTF-16 offsets in ``string`` of the paragraphs that hold only a thematic break.
+    var thematicBreakParagraphs: Set<Int> {
+        let characters = string.string as NSString
+        return Set(
+            thematicBreaks.map(\.location).filter { characters.character(at: $0) == 0x200B }
+        )
+    }
     private(set) var taskBoxes: [TaskBoxSpan] = []
 
     /// The space in points that belongs above the first paragraph.
@@ -60,6 +87,13 @@ package struct BlockText {
     /// The index in the whole code block of the first line that this text builds.
     private let firstCodeLine: Int
 
+    /// The core's font state that lays out the text, or `nil` when TextKit 2 lays it out.
+    private let fonts: CoreFontState?
+
+    /// The core's font state that measures how far ordered lists indent their items together
+    /// with Core Text, or `nil` to measure it with Core Text alone.
+    private let gutterFonts: CoreFontState?
+
     /// The space around the text of the block's root, which the indents include.
     private var padding = BlockPadding.zero
 
@@ -78,6 +112,13 @@ package struct BlockText {
     ///   - codeColors: The colors of the lines of a code block at the root. Code inside a list or
     ///     a quote keeps the color of the code style.
     ///   - firstCodeLine: The index in the whole code block of the first line to build.
+    ///   - fonts: The core's font state that lays out the text, or `nil` when TextKit 2 lays it
+    ///     out. The marker of an outer item, which has to fit before a nested list's marker, is
+    ///     measured with the same engine.
+    ///   - gutterFonts: The core's font state that measures how far an ordered list indents its
+    ///     items together with Core Text, or `nil` to measure it with Core Text alone. The indent
+    ///     fits the wider of the two measures, so that a marker fits whichever engine draws it.
+    ///     Every item of a list needs the same choice, so that the items are measured alike.
     package init(
         block: PatchBlock,
         source: SourceSpan,
@@ -85,7 +126,9 @@ package struct BlockText {
         width: CGFloat,
         children: UnitChildren? = nil,
         codeColors: CodeColors = CodeColors(),
-        firstCodeLine: Int = 0
+        firstCodeLine: Int = 0,
+        fonts: CoreFontState? = nil,
+        gutterFonts: CoreFontState? = nil
     ) {
         records = block.records
         self.source = source
@@ -94,6 +137,8 @@ package struct BlockText {
         rootChildren = children
         self.codeColors = codeColors
         self.firstCodeLine = firstCodeLine
+        self.fonts = fonts
+        self.gutterFonts = gutterFonts
         if let root = records.first {
             let padding = style.padding(
                 kind: root.kind,
@@ -126,6 +171,7 @@ package struct BlockText {
             appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
+        directThematicBreaks()
     }
 
     /// Returns the style of a paragraph of ``string`` that runs right to left, with its indents and
@@ -159,6 +205,80 @@ package struct BlockText {
             )
         }
         return mirrored
+    }
+
+    /// Runs thematic breaks right to left where the text around them does, so that their rules
+    /// start on the side where the text of the same quote or list item starts.
+    ///
+    /// The paragraph of a break has no letter that would give it a direction. It takes the
+    /// direction of the nearest paragraph with a letter before it, or after it when none comes
+    /// before.
+    private mutating func directThematicBreaks() {
+        guard !thematicBreaks.isEmpty,
+            string.string.rangeOfCharacter(from: BlockLayout.rightToLeftCharacters) != nil
+        else {
+            return
+        }
+        var breaks = thematicBreaks.map(\.location)[...]
+        var isRightToLeft: Bool?
+        var undirected: [NSRange] = []
+        var mirrored: [NSRange] = []
+        string.mutableString.enumerateSubstrings(
+            in: NSRange(location: 0, length: string.length),
+            options: .byParagraphs
+        ) { [string] paragraph, _, range, _ in
+            if let location = breaks.first, NSLocationInRange(location, range) {
+                breaks.removeFirst()
+                switch isRightToLeft {
+                case true?: mirrored.append(range)
+                case false?: break
+                case nil: undirected.append(range)
+                }
+                return
+            }
+            let style = string.attribute(.paragraphStyle, at: range.location, effectiveRange: nil)
+            guard (style as? NSParagraphStyle)?.baseWritingDirection == .natural,
+                let paragraph,
+                let direction = Self.runsRightToLeft(paragraph)
+            else {
+                return
+            }
+            if direction {
+                mirrored += undirected
+            }
+            undirected = []
+            isRightToLeft = direction
+        }
+        for range in mirrored {
+            let style = string.attribute(.paragraphStyle, at: range.location, effectiveRange: nil)
+            if let style = style as? NSParagraphStyle, style.baseWritingDirection == .natural {
+                string.addAttribute(
+                    .paragraphStyle,
+                    value: rightToLeftStyle(of: style),
+                    range: range
+                )
+            }
+        }
+    }
+
+    /// Returns whether the first letter or directional mark of a paragraph outside directional
+    /// isolates belongs to right-to-left text, or `nil` without one.
+    private static func runsRightToLeft(_ paragraph: String) -> Bool? {
+        var openIsolates = 0
+        for scalar in paragraph.unicodeScalars {
+            switch scalar {
+            case "\u{2066}"..."\u{2068}": openIsolates += 1
+            case "\u{2069}": openIsolates = max(0, openIsolates - 1)
+            case _ where openIsolates > 0: continue
+            case "\u{200E}": return false
+            case "\u{200F}", "\u{061C}": return true
+            default:
+                if scalar.properties.isAlphabetic {
+                    return BlockLayout.rightToLeftCharacters.contains(scalar)
+                }
+            }
+        }
+        return nil
     }
 
     /// Gives each grapheme cluster that two style runs share the attributes of its first character.
@@ -226,7 +346,8 @@ package struct BlockText {
         /// lines of code do.
         var isLeftToRight = false
 
-        /// The width in points of the space before the text that holds the list marker.
+        /// The width in points that the list's markers need before the text, which fits its last
+        /// marker and the spacing after it and is at least the list indent.
         var gutter: CGFloat = 0
 
         var spacingBefore: CGFloat = 0
@@ -255,7 +376,8 @@ package struct BlockText {
         /// The distance in points from the block's leading edge to where the marker starts.
         var start: CGFloat
 
-        /// The width in points of the space that the item's list sets aside for its markers.
+        /// The width in points that the markers of the item's list need, as the list's
+        /// ``Context/gutter`` gives it.
         var gutter: CGFloat
 
         /// The style of the text that the item's list sized its markers for.
@@ -340,6 +462,16 @@ package struct BlockText {
             appendLines(at: index, context: context)
         case .table:
             appendTable(at: index, context: context)
+        case .thematicBreak:
+            appendParagraph(context: context) { _ in }
+            thematicBreaks.append(
+                ThematicBreakSpan(
+                    location: string.length - 1,
+                    inset: context.indent,
+                    trailingInset: context.trailingIndent,
+                    font: context.text.font
+                )
+            )
         default:
             appendParagraph(context: context) { text in
                 text.appendSource(
@@ -378,6 +510,12 @@ package struct BlockText {
         )
     }
 
+    /// Appends the items of a list.
+    ///
+    /// An ordered list moves the text of its items as far as the widest marker with as many
+    /// digits as its last number needs, so that streamed items line up. Its markers need only the
+    /// room of its last marker. Where indents stop growing at half the width, they start only as
+    /// far left as that room needs, which leaves more room for the markers of enclosing items.
     private mutating func appendList(at index: Int, context: Context) {
         let list = records[index]
         let isOrdered = list.flags & 1 != 0
@@ -386,12 +524,31 @@ package struct BlockText {
         let delimiter = list.values.count > 1 && list.values[1] == 0x29 ? ")" : "."
         let items = builtChildren(of: index)
         var gutter = style.listIndent
+        var markerGutter = style.listIndent
         if isOrdered {
-            let widest = "\(first + max(0, childCount(of: index) - 1))\(delimiter)"
             let font = Self.monospacedDigits(context.text.font)
-            gutter = max(
+            let last = String(first + max(0, childCount(of: index) - 1))
+            var widths = style.listMarkers.widths(
+                lastNumber: last,
+                delimiter: delimiter,
+                in: font,
+                isMeasuredByCore: false
+            ) { glyphPositions(of: $0, font: font, in: nil) }
+            if let gutterFonts {
+                let core = style.listMarkers.widths(
+                    lastNumber: last,
+                    delimiter: delimiter,
+                    in: font,
+                    isMeasuredByCore: true
+                ) { glyphPositions(of: $0, font: font, in: gutterFonts) }
+                widths = (max(widths.widest, core.widest), max(widths.last, core.last))
+            }
+            let marker =
+                widths.last > widths.widest + Self.columnTolerance ? widths.last : widths.widest
+            gutter = max(gutter, (marker + style.markerSpacing).rounded(.up))
+            markerGutter = min(
                 gutter,
-                (Self.width(of: widest, font: font) + style.markerSpacing).rounded(.up)
+                max(markerGutter, (widths.last + style.markerSpacing).rounded(.up))
             )
         }
         for (position, item) in items {
@@ -408,8 +565,11 @@ package struct BlockText {
             }
             itemContext.listLevel += 1
             itemContext.indent = min(context.indent + gutter, maximumIndent)
-            itemContext.gutter = gutter
-            itemContext.markerStart = max(0, itemContext.indent - gutter)
+            itemContext.gutter = markerGutter
+            itemContext.markerStart = max(
+                0,
+                min(context.indent, itemContext.indent - markerGutter)
+            )
             if position > 0 {
                 itemContext.spacingBefore = isLoose ? style.paragraphSpacing : 0
             }
@@ -562,7 +722,10 @@ package struct BlockText {
             var width = outer.gutter
             if case let .text(marker) = outer.marker {
                 let font = Self.monospacedDigits(outer.text.font)
-                width = max(width, Self.width(of: marker, font: font) + style.markerSpacing)
+                width = max(
+                    width,
+                    self.width(of: marker, font: font, in: fonts) + style.markerSpacing
+                )
             }
             if outer.start + width <= next + Self.columnTolerance {
                 fitting.append(outer)
@@ -851,12 +1014,41 @@ package struct BlockText {
     /// with.
     ///
     /// Layout replaces the font of each character that the font can't draw, so the text is
-    /// measured after the same replacement.
-    private static func width(of text: String, font: UIFont) -> CGFloat {
+    /// measured after the same replacement. The core measures the text when `fonts` is set, and
+    /// Core Text measures it otherwise or when the core cannot.
+    private func width(of text: String, font: UIFont, in fonts: CoreFontState?) -> CGFloat {
+        glyphPositions(of: text, font: font, in: fonts).width
+    }
+
+    /// Returns where a single line of text places the glyph of each of its UTF-16 offsets, as
+    /// ``ListMarkers/widths(lastNumber:delimiter:in:isMeasuredByCore:positions:)``
+    /// reads them, with the line's typographic width.
+    ///
+    /// The core lays out the text when `fonts` is set, and Core Text lays it out otherwise or
+    /// when the core cannot, after the same replacement of fonts as in ``width(of:font:in:)``.
+    private func glyphPositions(
+        of text: String,
+        font: UIFont,
+        in fonts: CoreFontState?
+    ) -> (positions: [CGFloat?], width: CGFloat) {
+        if let fonts, let laidOut = try? fonts.glyphPositions(of: text, in: font) {
+            return laidOut
+        }
         let string = NSMutableAttributedString(string: text, attributes: [.font: font])
         string.fixAttributes(in: NSRange(location: 0, length: string.length))
         let line = CTLineCreateWithAttributedString(string as CFAttributedString)
-        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        var positions = [CGFloat?](repeating: nil, count: string.length)
+        for case let run as CTRun in CTLineGetGlyphRuns(line) as NSArray {
+            let count = CTRunGetGlyphCount(run)
+            var origins = [CGPoint](repeating: .zero, count: count)
+            var offsets = [CFIndex](repeating: 0, count: count)
+            CTRunGetPositions(run, CFRange(location: 0, length: count), &origins)
+            CTRunGetStringIndices(run, CFRange(location: 0, length: count), &offsets)
+            for (offset, origin) in zip(offsets, origins) where positions.indices.contains(offset) {
+                positions[offset] = min(positions[offset] ?? origin.x, origin.x)
+            }
+        }
+        return (positions, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
     }
 
     private static func monospacedDigits(_ font: UIFont) -> UIFont {

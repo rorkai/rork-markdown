@@ -142,16 +142,18 @@ package struct PlacedCodeBlock {
 /// The reply splits each block into units, as ``LayoutUnits`` describes, and stacks the units from
 /// top to bottom. After a patch, only the units from the first changed one to the end of each
 /// changed block lay out again. Applying the patch copies the records and source of only those
-/// units, so the time that an update at the end of a block takes does not grow with the block.
-/// The layout runs off the main actor, one job at a time. Changes that arrive while a job runs go
-/// into the next job together, and a unit keeps its earlier layout until its new one is ready.
+/// units, so the time that an update at the end of a block takes does not grow with the block. The
+/// layout runs off the main actor, one job at a time. Each job takes the waiting blocks near the
+/// visible area, and then the others nearest to it until their text reaches a budget, so that a new
+/// width or style shows on screen before the rest of the reply lays out. Changes that arrive while
+/// a job runs wait for a later job, and a unit keeps its earlier layout until its new one is ready.
 ///
 /// Until a reply is first laid out, its blocks have heights estimated from the width of their
 /// text, its paragraphs and its line breaks. A view that is about to show the reply calls
 /// ``ensureLayout(in:followsAnchor:)``, which lays out the units in the visible area on the main
 /// actor, so the first frame already shows text.
-/// While ``synchronousBudget`` lasts, it lays out more units from the top. One job lays out the
-/// rest and swaps in their exact heights at once. A view that takes its height from the reply calls
+/// While ``synchronousBudget`` lasts, it lays out more units from the top. Jobs lay out the rest,
+/// and each swaps in the exact heights of its blocks at once. A view that takes its height from the reply calls
 /// ``layoutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
 /// scroll can show blocks with estimated heights before the job reaches them, and the view then
 /// lays out their visible units the same way. If changes start a new generation, the reply drops
@@ -573,6 +575,12 @@ package final class ReplyLayout {
     private var pending: [Key: Int] = [:]
     private var isLayingOut = false
 
+    /// The task of the layout job that runs off the main actor, or `nil` while none runs.
+    ///
+    /// A new ``layoutGeneration`` cancels it, and the job then stops after the unit that it lays
+    /// out, because the reply drops its results.
+    private var job: Task<Void, Never>?
+
     /// Whether a layout job runs off the main actor with blocks to lay out.
     ///
     /// A job that starts after the main actor laid out all of its blocks has nothing to change.
@@ -696,6 +704,9 @@ package final class ReplyLayout {
         /// The style that ``units`` were laid out in.
         var unitsStyle: StyleReference?
 
+        /// The width in points that ``units`` were laid out at, or `nil` before the first layout.
+        var unitsWidth: CGFloat?
+
         /// The units of the block's latest revision.
         ///
         /// The layout that the reply shows can be from an older revision. Change the units only
@@ -765,6 +776,12 @@ package final class ReplyLayout {
         /// never in strips.
         var codeBlock: UInt64? {
             !key.isPlainText && plan.rootKind == .code ? key.id : nil
+        }
+
+        /// Whether the block is placed in the style of its laid-out units, which a new style of
+        /// the reply leaves as they are.
+        var keepsItsStyle: Bool {
+            !isCustom && !units.isEmpty && unitsStyle != nil
         }
 
         /// Whether a renderer's view shows the block in place of its laid-out units, which the
@@ -1091,22 +1108,25 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether the core lays out the reply's paragraphs, headings, quotes and list items instead
-    /// of TextKit 2.
+    /// Whether the core lays out the reply's paragraphs, headings, quotes, list items and thematic
+    /// breaks instead of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds any of the following:
-    ///
-    /// - Struck or underlined text, or a task.
-    /// - A formula, a table or an image.
-    /// - A code block or HTML.
+    /// A unit stays with TextKit 2 when it holds a formula, a table, an image, a code block or
+    /// HTML.
     ///
     /// The units of a heading with a background stay with TextKit 2 too, which keeps their ink
     /// inside the background. A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
     /// does for text of a script that breaks into words by a dictionary, such as Thai. It stays
-    /// when the color, the background or a link of its text changes inside a glyph, as
-    /// ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, and when the core would draw a
-    /// missing glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes.
+    /// when the color, the background, a strikethrough, an underline or a link of its text
+    /// changes inside a glyph, as ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, when
+    /// the core would draw a missing glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes,
+    /// and when it strikes through a font without an x-height, as
+    /// ``CoreBlockLayout/strikesThroughFontWithoutXHeight`` describes.
+    ///
+    /// While this is true, the core and Core Text both measure how far the reply's ordered lists
+    /// indent their items, those that TextKit 2 lays out included. The items of a list are then
+    /// measured alike, and each marker fits the engine that draws it.
     package let laysOutTextWithCore: Bool
 
     /// Starts each layout job on the main actor some time after the reply asks for it.
@@ -1316,7 +1336,7 @@ package final class ReplyLayout {
     package func waitForBlocks(of text: String) {
         let anchorLocation = locateAnchor()
         forgetBlocks()
-        layoutGeneration += 1
+        startLayoutGeneration()
         plainTextChunks = []
         plainTextEnd = 0
         awaitedText = TextCounts(of: text)
@@ -1427,6 +1447,7 @@ package final class ReplyLayout {
                 measureUnits(at: index)
                 entries[index].firstUnitIndex = 0
                 entries[index].laidOutRevision = nil
+                entries[index].unitsWidth = nil
                 entries[index].isPartial = false
                 entries[index].estimate = estimateHeight(
                     of: entries[index],
@@ -1476,10 +1497,11 @@ package final class ReplyLayout {
     /// A built-in block with laid-out text keeps that layout and its style until a layout job lays
     /// it out again. Until then, the block keeps the places of its text, and a view that shows more
     /// of the block lays out the new part in that style. A block without laid-out text takes the
-    /// new padding and spacing at once, so the reply places every block again and reports how far
-    /// the text at the anchor moved. The views that renderers of the app draw for code blocks do
-    /// not wait for the layout job. They need a new measurement, and the lines of a streaming block
-    /// are built again in the new code style.
+    /// new padding and spacing at once, so the reply places the blocks again from the first such
+    /// block and reports how far the text at the anchor moved. The blocks above it keep their
+    /// places, so a reply whose blocks all show laid-out text places none of them again. The views
+    /// that renderers of the app draw for code blocks do not wait for the layout job. They need a
+    /// new measurement, and the lines of a streaming block are built again in the new code style.
     package func setStyle(_ style: LayoutStyle) {
         let anchorLocation = locateAnchor()
         self.style = style
@@ -1490,7 +1512,11 @@ package final class ReplyLayout {
             forgetEmptyMeasurement(at: index)
             markLinesStale(at: index, from: 0)
         }
-        restack(from: 0)
+        if let first = entries.firstIndex(where: { !$0.keepsItsStyle }) {
+            restack(from: first)
+        } else if entries.isEmpty {
+            restack(from: 0)
+        }
         report(anchorLocation)
         invalidateLayout()
     }
@@ -1964,7 +1990,7 @@ package final class ReplyLayout {
     ) {
         var replacement: [Entry] = []
         replacement.reserveCapacity(blocks.count)
-        layoutGeneration += 1
+        startLayoutGeneration()
         var replacementPending: [Key: Int] = [:]
         for (offset, block) in blocks.enumerated() {
             let key = Key(id: block.id)
@@ -2401,7 +2427,7 @@ package final class ReplyLayout {
     /// A block that shows a renderer's view, and a block without units, take the latest
     /// ``style``.
     private func styleReference(of entry: Entry) -> StyleReference {
-        if !entry.isCustom, !entry.units.isEmpty, let unitsStyle = entry.unitsStyle {
+        if entry.keepsItsStyle, let unitsStyle = entry.unitsStyle {
             return unitsStyle
         }
         return styleReference
@@ -2421,11 +2447,24 @@ package final class ReplyLayout {
         return entry.top + entry.height + padding(of: entry).bottom
     }
 
-    /// Lays out every built-in block again in a layout job, from its first unit.
+    /// Makes the results of the layout jobs that run now stale, and stops the job for the rest of
+    /// the reply.
     ///
-    /// Each block keeps its units until the job's results replace them.
-    private func invalidateLayout() {
+    /// The next job then takes the blocks near the visible area alone, and the jobs after it
+    /// size themselves by the text that waits from then on.
+    private func startLayoutGeneration() {
         layoutGeneration += 1
+        job?.cancel()
+        mostPendingText = 0
+        lastJobTookNearBlocksAlone = false
+        dueFarKeys = []
+    }
+
+    /// Lays out every built-in block again in layout jobs, from its first unit.
+    ///
+    /// Each block keeps its units until a job's results replace them.
+    private func invalidateLayout() {
+        startLayoutGeneration()
         for index in entries.indices where !entries[index].isCustom {
             pending[entries[index].key] = 0
         }
@@ -2493,6 +2532,68 @@ package final class ReplyLayout {
             index += 1
         }
         return true
+    }
+
+    /// Returns whether every built-in block in an area shows units that were laid out at a width.
+    ///
+    /// After a new width, a block keeps showing units of the earlier width until a layout job
+    /// lays it out again. A change to the block's text after the job started does not count
+    /// here, so a block that streams while the job runs passes once the job's units arrive.
+    ///
+    /// - Parameters:
+    ///   - width: The width in points.
+    ///   - visible: The heights to check, in points from the top of the reply.
+    /// - Returns: `false` if a block in the area shows units of another width or an estimated
+    ///   height.
+    package func showsUnits(laidOutAt width: CGFloat, in visible: Range<CGFloat>) -> Bool {
+        var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
+        while index < entries.count, entries[index].top < visible.upperBound {
+            let entry = entries[index]
+            if !entry.isCustom, entry.unitsWidth != width || showsEstimate(entry, in: visible) {
+                return false
+            }
+            index += 1
+        }
+        return true
+    }
+
+    /// Returns whether a unit's block shows units that were laid out at a width.
+    ///
+    /// - Parameters:
+    ///   - unit: A unit that the reply returned.
+    ///   - width: The width in points.
+    /// - Returns: `false` if the block's units have another width, or if the block is gone.
+    package func isLaidOut(_ unit: PlacedUnit, atWidth width: CGFloat) -> Bool {
+        let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
+        guard let index = positions[key], entries[index].version == unit.id.version else {
+            return false
+        }
+        return entries[index].unitsWidth == width
+    }
+
+    /// Returns whether a unit shows its block's current text in the current style, so that no
+    /// layout job replaces it.
+    ///
+    /// If a change to the block leaves the unit's text as it was, the unit stays current while a
+    /// job waits to lay out the units after it. While a job lays out the block, the unit counts
+    /// as current only if the block's latest revision is laid out.
+    ///
+    /// - Parameter unit: A unit that the reply returned.
+    /// - Returns: `false` if a job waits to lay out the unit or a unit before it, if the unit is
+    ///   in an earlier style, or if its block is gone.
+    package func hasCurrentLayout(_ unit: PlacedUnit) -> Bool {
+        let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
+        guard let index = positions[key], entries[index].version == unit.id.version else {
+            return false
+        }
+        let entry = entries[index]
+        guard styleReference(of: entry) === styleReference else {
+            return false
+        }
+        if let first = pending[key] {
+            return unit.id.index < first
+        }
+        return entry.laidOutRevision == entry.revision
     }
 
     /// Returns whether the visible area shows units of a block that are not laid out and so have
@@ -2933,6 +3034,7 @@ package final class ReplyLayout {
         }
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = unitsStyle
+        entries[index].unitsWidth = width
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(of: entries[index], units: end..<unitCount)
         pending[key] = 0
@@ -3103,6 +3205,7 @@ package final class ReplyLayout {
         entries[index].firstUnitIndex = result.firstUnit
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = unitsStyle
+        entries[index].unitsWidth = width
         entries[index].isPartial = true
         entries[index].estimate = estimateHeight(
             of: entries[index],
@@ -3221,23 +3324,18 @@ package final class ReplyLayout {
         }
     }
 
-    /// Takes the blocks that wait for layout and lays them out off the main actor.
+    /// Takes the next blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
         let preparesGlyphRuns =
             laysOutTextWithCore || MarkdownSurfaceView.drawsTextWithMetalByDefault
-        let work = pending.compactMap { key, unit in
-            positions[key].flatMap {
-                entries[$0].isCustom
-                    ? nil
-                    : self.work(at: $0, fromUnit: unit, preparesGlyphRuns: preparesGlyphRuns)
-            }
+        let work = takeNextBlocks().map {
+            self.work(at: $0.index, fromUnit: $0.unit, preparesGlyphRuns: preparesGlyphRuns)
         }
-        pending.removeAll()
         isRunningJobWithWork = !work.isEmpty
         let generation = layoutGeneration
         let width = width
         let style = style
-        Task { [weak self] in
+        job = Task { [weak self] in
             let results = await BackgroundRelease.shared.pausing {
                 await Self.layout(work, width: width, style: style)
             }
@@ -3249,7 +3347,210 @@ package final class ReplyLayout {
         }
     }
 
+    /// The least text in half ems that a layout job takes when it takes blocks away from the
+    /// visible area.
+    ///
+    /// On an iPhone 17 Pro simulator with iOS 27.2, a job of this size takes about 30 ms
+    /// (2026-12-21). A block that a scroll shows while a job runs waits about that long for the
+    /// next one.
+    private static let jobBudget = 32_768
+
+    /// The most jobs that lay out the text that waits away from the visible area.
+    ///
+    /// Such a job takes at least this share of the most text that waited, or all the text that
+    /// waits there, so that the work on the main actor to pick and install the blocks of all
+    /// jobs grows linearly with the reply.
+    private static let maximumJobCount = 16
+
+    /// The most text in half ems that waited for layout since ``pending`` was last empty or a
+    /// generation started.
+    private var mostPendingText = 0
+
+    /// Whether the last layout job took only blocks near the visible area while other blocks
+    /// waited.
+    private var lastJobTookNearBlocksAlone = false
+
+    /// The blocks that waited away from the visible area when the current round of layout jobs
+    /// began and have not been in a job since.
+    private var dueFarKeys: Set<Key> = []
+
+    /// A block that waits for layout away from the visible area.
+    private struct FarBlock {
+        /// The distance in points between the block and the nearest area that counts as near.
+        var distance: CGFloat
+
+        /// The index of the block's entry.
+        var index: Int
+
+        /// The first unit to lay out.
+        var unit: Int
+
+        /// The text from that unit to the block's end, in half ems.
+        var size: Int
+    }
+
+    /// Takes the blocks for the next layout job out of ``pending``.
+    ///
+    /// The blocks within a screen of the visible area or of ``scrollEndArea`` count as near. If
+    /// near blocks and others wait, the job takes the near ones alone, unless the last job did.
+    /// Otherwise it takes the near blocks and then the others nearest to the visible area, until
+    /// their text reaches ``jobBudget`` or a ``maximumJobCount``th of the most text that waited,
+    /// whichever is more, or all of them if their text fits. The blocks that waited away from the
+    /// visible area when the current round of jobs began come first, until each of them was in a
+    /// job. A new round then begins with every block that waits. So blocks that keep changing or
+    /// keep arriving cannot hold the others back. A block counts as near if any part of its box or
+    /// of the ink that the reply's units draw past their boxes lies near. If no view set a visible
+    /// area, every block counts as near. The visible area is the one that a view set last, so a
+    /// block that a scroll shows while a job runs goes into the next job.
+    ///
+    /// - Returns: The indices of the blocks' entries in no particular order, each with the first
+    ///   unit to lay out.
+    private func takeNextBlocks() -> [(index: Int, unit: Int)] {
+        let screen = visibleHeight
+        let areas = [anchor..<(anchor + screen), scrollEndArea].compactMap { area in
+            area.map { ($0.lowerBound - screen)..<($0.upperBound + screen) }
+        }
+        .filter { !$0.isEmpty }
+        var taken: [(index: Int, unit: Int)] = []
+        var due: [FarBlock] = []
+        var others: [FarBlock] = []
+        var skipped: [Key] = []
+        var pendingText = 0
+        var farText = 0
+        for (key, unit) in pending {
+            guard let index = positions[key], !entries[index].isCustom else {
+                skipped.append(key)
+                continue
+            }
+            let plan = entries[index].plan
+            let size = plan.textCounts(ofUnits: unit..<plan.count).halfEms
+            pendingText += size
+            let top = entries[index].top - inkReach.above
+            let bottom = entries[index].top + entries[index].height + inkReach.below
+            let distance =
+                areas.map { area in
+                    max(0, area.lowerBound - bottom, top - area.upperBound)
+                }.min() ?? 0
+            if distance == 0 {
+                taken.append((index, unit))
+                continue
+            }
+            farText += size
+            let block = FarBlock(distance: distance, index: index, unit: unit, size: size)
+            if dueFarKeys.contains(key) {
+                due.append(block)
+            } else {
+                others.append(block)
+            }
+        }
+        for key in skipped {
+            pending[key] = nil
+        }
+        mostPendingText = max(mostPendingText, pendingText)
+        if due.isEmpty {
+            swap(&due, &others)
+            dueFarKeys = Set(due.map { entries[$0.index].key })
+        }
+        let waitsFar = !due.isEmpty
+        let takesNearBlocksAlone = !taken.isEmpty && waitsFar && !lastJobTookNearBlocksAlone
+        if !takesNearBlocksAlone, waitsFar {
+            let share = (mostPendingText + Self.maximumJobCount - 1) / Self.maximumJobCount
+            let budget = max(Self.jobBudget, share)
+            if farText <= budget {
+                taken += (due + others).map { ($0.index, $0.unit) }
+            } else {
+                let first = Self.nearest(due, reaching: budget, step: screen)
+                taken += first.blocks
+                if first.text < budget {
+                    let rest = budget - first.text
+                    taken += Self.nearest(others, reaching: rest, step: screen).blocks
+                }
+            }
+        }
+        for block in taken {
+            let key = entries[block.index].key
+            pending[key] = nil
+            dueFarKeys.remove(key)
+        }
+        lastJobTookNearBlocksAlone = takesNearBlocksAlone
+        if pending.isEmpty {
+            pending = [:]
+            dueFarKeys = []
+            mostPendingText = 0
+        }
+        return taken
+    }
+
+    /// The most blocks in the group at the edge of a job's budget that the job sorts by their
+    /// distance.
+    ///
+    /// Blocks that a patch adds after the first layout have no height until a job lays them
+    /// out, so a large addition puts them all at one distance.
+    private static let largestSortedGroup = 64
+
+    /// Returns the blocks nearest to the visible area until their text reaches a budget.
+    ///
+    /// The method groups the blocks by their distance in steps of a screen, or of a 1,024th of
+    /// the largest distance if that is more. It takes whole groups, nearest first, and then the
+    /// blocks of the next group by their distance, the earlier block first when two are as far,
+    /// until the text reaches the budget. If that group holds more than ``largestSortedGroup``
+    /// blocks, it takes the whole group instead. Its time thus grows linearly with the number of
+    /// blocks.
+    ///
+    /// - Parameters:
+    ///   - blocks: The blocks to choose from, in any order.
+    ///   - budget: The text in half ems that the blocks reach together. The block that reaches
+    ///     it is the last one taken.
+    ///   - step: The height of the visible area in points.
+    /// - Returns: The blocks taken, in no particular order, and their text in half ems.
+    private static func nearest(
+        _ blocks: [FarBlock],
+        reaching budget: Int,
+        step: CGFloat
+    ) -> (blocks: [(index: Int, unit: Int)], text: Int) {
+        guard let farthest = blocks.map(\.distance).max() else {
+            return ([], 0)
+        }
+        let groupCount = 1_024
+        let height = max(step, farthest / CGFloat(groupCount), 1)
+        let group = { (block: FarBlock) in min(groupCount, Int(block.distance / height)) }
+        var groupTexts = [Int](repeating: 0, count: groupCount + 1)
+        for block in blocks {
+            groupTexts[group(block)] += block.size
+        }
+        var edge = 0
+        var text = 0
+        while edge < groupCount, text + groupTexts[edge] < budget {
+            text += groupTexts[edge]
+            edge += 1
+        }
+        var taken: [(index: Int, unit: Int)] = []
+        var edgeBlocks: [FarBlock] = []
+        for block in blocks {
+            let blockGroup = group(block)
+            if blockGroup < edge {
+                taken.append((block.index, block.unit))
+            } else if blockGroup == edge {
+                edgeBlocks.append(block)
+            }
+        }
+        guard edgeBlocks.count <= largestSortedGroup else {
+            taken += edgeBlocks.map { ($0.index, $0.unit) }
+            return (taken, text + edgeBlocks.reduce(0) { $0 + $1.size })
+        }
+        edgeBlocks.sort { ($0.distance, $0.index) < ($1.distance, $1.index) }
+        for block in edgeBlocks {
+            guard text < budget else {
+                break
+            }
+            text += block.size
+            taken.append((block.index, block.unit))
+        }
+        return (taken, text)
+    }
+
     private func finish(_ results: consuming [LaidOutBlock], generation: UInt64) {
+        job = nil
         isLayingOut = false
         isRunningJobWithWork = false
         install(consume results, generation: generation)
@@ -3320,6 +3621,7 @@ package final class ReplyLayout {
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].unitsStyle = styleReference
+        entries[index].unitsWidth = width
         entries[index].isPartial = !result.isComplete
         if result.isComplete {
             entries[index].estimate = 0
@@ -3366,13 +3668,19 @@ package final class ReplyLayout {
         return kept
     }
 
+    /// Lays out each block from its first changed unit, and stops after the current unit once the
+    /// task is canceled.
     @concurrent
     private nonisolated static func layout(
         _ work: [Work],
         width: CGFloat,
         style: LayoutStyle
     ) async -> sending [LaidOutBlock] {
-        work.map { layout($0, width: width, style: style) }
+        var results: [LaidOutBlock] = []
+        for block in work where !Task.isCancelled {
+            results.append(layout(block, width: width, style: style) { _ in !Task.isCancelled })
+        }
+        return results
     }
 
     /// Lays out each block from its first unit until its units reach a height in points.
@@ -3514,7 +3822,7 @@ package final class ReplyLayout {
     /// The kinds of the records that a unit which the core lays out can hold.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .codeSpan, .link,
+        .strikethrough, .codeSpan, .link, .thematicBreak,
     ]
 
     /// Lays out a unit with the core, or returns `nil` when TextKit 2 lays it out, as
@@ -3524,11 +3832,7 @@ package final class ReplyLayout {
         width: CGFloat,
         style: LayoutStyle
     ) -> CoreBlockLayout? {
-        let isCoreText = unit.block.records.allSatisfy { record in
-            coreRecordKinds.contains(record.kind)
-                && !(record.kind == .item && record.flags & 1 != 0)
-                && !(record.kind == .link && style.link.isUnderlined)
-        }
+        let isCoreText = unit.block.records.allSatisfy { coreRecordKinds.contains($0.kind) }
         guard isCoreText, let fonts = CoreFontState.shared,
             let layout = try? CoreBlockLayout(
                 block: unit.block,
@@ -3538,7 +3842,7 @@ package final class ReplyLayout {
                 fonts: fonts,
                 children: unit.children
             ),
-            !layout.hasUndrawnDecorations, !layout.changesStyleInsideGlyphs,
+            !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
             !layout.drawsMissingGlyph
         else {
             return nil
@@ -3566,7 +3870,8 @@ package final class ReplyLayout {
             width: width,
             children: unit.children,
             codeColors: work.codeColors,
-            firstCodeLine: (work.firstUnit + position) * LayoutUnits.linesPerUnit
+            firstCodeLine: (work.firstUnit + position) * LayoutUnits.linesPerUnit,
+            gutterFonts: work.laysOutWithCore ? CoreFontState.shared : nil
         )
         if work.preparesGlyphRuns {
             layout.prepareGlyphRuns()
@@ -4084,6 +4389,7 @@ extension ReplyLayout {
         measureUnits(at: index)
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = nil
+        entries[index].unitsWidth = nil
         entries[index].isPartial = false
         let isLive = entries[index].custom?.isLive ?? false
         entries[index].estimate =
