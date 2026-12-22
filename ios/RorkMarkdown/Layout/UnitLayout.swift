@@ -13,6 +13,11 @@ package protocol UnitLayout: AnyObject {
     /// The length of ``text`` in UTF-16 code units.
     var textLength: Int { get }
 
+    /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
+    ///
+    /// Such a paragraph is a zero-width space, which stands for text that the reader does not see.
+    var thematicBreakParagraphs: Set<Int> { get }
+
     /// The lines from top to bottom.
     var lines: [LaidOutLine] { get }
 
@@ -224,6 +229,44 @@ extension UnitLayout {
         let end = text.index(after: index)
         let start = text.index(before: end)
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
+    }
+
+    /// Returns the part of ``text`` in a range without its ``thematicBreakParagraphs`` and the line
+    /// breaks that set them apart.
+    ///
+    /// - Parameter range: Offsets in UTF-16 code units, from 0 to ``textLength``.
+    /// - Returns: The text, or `nil` if the range holds nothing but thematic breaks.
+    package func textWithoutThematicBreaks(in range: Range<Int>) -> String? {
+        let text = (text as NSString).substring(with: NSRange(range))
+        guard !thematicBreakParagraphs.isEmpty else {
+            return text
+        }
+        var start = range.lowerBound
+        let paragraphs = text.utf16.split(separator: 0x0A, omittingEmptySubsequences: false)
+            .filter { paragraph in
+                defer {
+                    start += paragraph.count + 1
+                }
+                let startsOnBreak = thematicBreakParagraphs.contains(start)
+                let startsAfterBreak = thematicBreakParagraphs.contains(start - 1)
+                return !startsOnBreak && !startsAfterBreak
+            }
+        return paragraphs.isEmpty
+            ? nil : paragraphs.map { String(Substring($0)) }.joined(separator: "\n")
+    }
+
+    /// Looks for text beside thematic breaks in a range.
+    ///
+    /// - Parameter range: Offsets in UTF-16 code units, from 0 to ``textLength``.
+    /// - Returns: Whether the range holds more than thematic breaks and the line breaks around them.
+    package func hasTextBesideThematicBreaks(in range: Range<Int>) -> Bool {
+        guard !thematicBreakParagraphs.isEmpty else {
+            return !range.isEmpty
+        }
+        let characters = text as NSString
+        return range.contains {
+            !thematicBreakParagraphs.contains($0) && characters.character(at: $0) != 0x0A
+        }
     }
 
     /// Returns the index of the line that holds the caret at a UTF-16 offset.

@@ -50,6 +50,46 @@ fn lines_break_after_spaces_hyphens_and_between_ideographs() {
     assert_eq!(offsets("今天去"), Ok(vec![(3, false), (6, false)]));
 }
 
+/// Returns `text` with a vertical bar at each place where a line can start.
+fn with_bars(text: &str) -> Result<String, Error> {
+    let mut marked = text.to_owned();
+    for (offset, _) in offsets(text)?.into_iter().rev() {
+        marked.insert(usize::try_from(offset).unwrap_or(usize::MAX), '|');
+    }
+    Ok(marked)
+}
+
+#[test]
+fn a_line_breaks_outside_a_quotation_mark_between_east_asian_characters() {
+    for expected in [
+        "标|记|“引|号”|和|一|个",
+        "标|记|‘引|号’|和|一|个",
+        "标|记|«引|号»|和|一|个",
+        "标|记|‹引|号›|和|一|个",
+        "“引|号”|和|“引|号”",
+        "𠀀|“𠀁|𠀂”|𠀃",
+        "か|な|“カ|ナ”|か|な",
+        "낱말|“낱말”|낱말 |낱말",
+        "标|记：|“引|号。”|和，|“引|号”，|和",
+        "标|记|“引|号|‘引|号’”和|一",
+        "标|记“‘引|号’|引|号”|和|一",
+        "标|记 |“引|号” |和",
+        "标|记“word”和|一",
+        "标|记“ไทย”和|一",
+        "标|记|“引|号”ไทย",
+        "“多|·|达” |·|和",
+        "word“引|号”word",
+        "第“12”章",
+        "标|记\"引|号\"和|一",
+        "It’s |the |“quoted” |word, |isn’t |it",
+    ] {
+        assert_eq!(
+            with_bars(&expected.replace('|', "")).as_deref(),
+            Ok(expected)
+        );
+    }
+}
+
 #[test]
 fn two_hangul_characters_have_no_opportunity_between_them() {
     assert_eq!(offsets("안녕하세요 여러분"), Ok(vec![(16, false)]));

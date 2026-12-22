@@ -1107,8 +1107,8 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether the core lays out the reply's paragraphs, headings, quotes and list items instead
-    /// of TextKit 2.
+    /// Whether the core lays out the reply's paragraphs, headings, quotes, list items and thematic
+    /// breaks instead of TextKit 2.
     ///
     /// A unit stays with TextKit 2 when it holds a formula, a table, an image, a code block or
     /// HTML.
@@ -3820,7 +3820,7 @@ package final class ReplyLayout {
     /// The kinds of the records that a unit which the core lays out can hold.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .link,
+        .strikethrough, .codeSpan, .link, .thematicBreak,
     ]
 
     /// Lays out a unit with the core, or returns `nil` when TextKit 2 lays it out, as
