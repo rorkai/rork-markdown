@@ -192,9 +192,15 @@ private func codeCards(in surface: MarkdownSurfaceView) -> [CodeBlockView] {
 }
 
 @MainActor
-@Test("Tiles start and end on device pixels when a right-to-left block ends between them")
+@Test(
+    "Tiles start and end on device pixels when a right-to-left block of TextKit 2 ends between them"
+)
 func tilesOfRightToLeftTextEndOnPixels() async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: false
+    )
     document.update(
         text: """
             ## قائمة النزهة

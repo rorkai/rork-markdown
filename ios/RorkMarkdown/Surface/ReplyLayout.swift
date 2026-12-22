@@ -943,6 +943,8 @@ package final class ReplyLayout {
     }
 
     /// How far ink reaches past the boxes of units, in points.
+    ///
+    /// The reach below a unit of the core counts ``drawingShift`` too.
     private struct InkReach {
         var above: CGFloat = 0
         var below: CGFloat = 0
@@ -956,8 +958,9 @@ package final class ReplyLayout {
             guard let ink = layout.verticalInkExtent else {
                 return
             }
+            let shift = layout is CoreBlockLayout ? ReplyLayout.drawingShift : 0
             above = max(above, -ink.lowerBound)
-            below = max(below, ink.upperBound - layout.height)
+            below = max(below, ink.upperBound + shift - layout.height)
             belowAdvance = max(belowAdvance, ink.upperBound - layout.advance)
         }
     }
@@ -998,7 +1001,12 @@ package final class ReplyLayout {
         /// The colors of the lines of a code block.
         let codeColors: CodeColors
 
-        /// Whether the layout calls ``BlockLayout/prepareGlyphRuns()`` on each unit.
+        /// Whether the layout calls ``CoreBlockLayout/prepareForDrawing()`` on each unit that the
+        /// core lays out.
+        let preparesDrawing: Bool
+
+        /// Whether the layout calls ``BlockLayout/prepareGlyphRuns()`` on each unit that TextKit 2
+        /// lays out.
         let preparesGlyphRuns: Bool
 
         /// Whether the core lays out the units that it can, as
@@ -1113,8 +1121,7 @@ package final class ReplyLayout {
     /// A unit stays with TextKit 2 when it holds a formula, a table, an image, a code block or
     /// HTML.
     ///
-    /// The units of a heading with a background stay with TextKit 2 too, which keeps their ink
-    /// inside the background. A unit also stays when the core refuses its text, as
+    /// A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
     /// does for text of a script that breaks into words by a dictionary, such as Thai. It stays
     /// when the color, the background, a strikethrough, an underline or a link of its text
@@ -1127,6 +1134,9 @@ package final class ReplyLayout {
     /// indent their items, those that TextKit 2 lays out included. The items of a list are then
     /// measured alike, and each marker fits the engine that draws it.
     package let laysOutTextWithCore: Bool
+
+    /// The value of ``laysOutTextWithCore`` for replies created later.
+    package static var laysOutTextWithCoreByDefault = true
 
     /// Starts each layout job on the main actor some time after the reply asks for it.
     private let schedule: JobScheduler
@@ -1160,8 +1170,8 @@ package final class ReplyLayout {
     ///   - width: The width in points that the text wraps at.
     ///   - style: The fonts, colors and spacing of the reply.
     ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
-    ///     quotes and list items, which a reply takes from
-    ///     ``MarkdownSurfaceView/drawsTextWithMetalByDefault`` unless a test chooses.
+    ///     quotes and list items, which a reply takes from ``laysOutTextWithCoreByDefault``
+    ///     unless a test chooses.
     ///   - schedule: Runs the start of each layout job later. A job takes the blocks that wait
     ///     for layout when it starts, so blocks that a first layout lays out before then stay out
     ///     of it. Tests pass their own function to choose that moment.
@@ -1173,7 +1183,7 @@ package final class ReplyLayout {
     package init(
         width: CGFloat,
         style: LayoutStyle,
-        laysOutTextWithCore: Bool = MarkdownSurfaceView.drawsTextWithMetalByDefault,
+        laysOutTextWithCore: Bool = ReplyLayout.laysOutTextWithCoreByDefault,
         schedule: @escaping JobScheduler = { start in Task { start() } },
         pause: @escaping HighlightPause = { duration in try? await Task.sleep(for: duration) },
         nextFrame: @escaping FrameScheduler = { NextFrame.main.schedule($0) }
@@ -2228,7 +2238,7 @@ package final class ReplyLayout {
         if let last = entries.last {
             height = bottom(of: last)
             if let ink = lowestCoreInk(before: entries.count, reachingBelow: height) {
-                height += Self.clearance(overlap: ink - height)
+                height += Self.clearance(overlap: ink + Self.drawingShift - height)
             }
         } else {
             height = awaitedText.map(estimateHeight(of:)) ?? 0
@@ -2313,9 +2323,7 @@ package final class ReplyLayout {
     ///
     /// The ink of a block of text is the ink of its first or its last unit, once that unit is laid
     /// out. A code card, a renderer's view and a block with a background count as ink across their
-    /// frames, and so does a block above whose last unit is not laid out yet. The core's ink of
-    /// units that such a frame shows counts too where it reaches past the frame, as it does while
-    /// a paragraph that turns into a heading with a background still shows its earlier layout. The ink of a unit
+    /// frames, and so does a block above whose last unit is not laid out yet. The ink of a unit
     /// that the core lays out in an earlier block counts too where it reaches past the blocks in
     /// between, as it can while they wait for their layout. The top of the reply counts as ink
     /// above the first block. The block moves only when the core lays out the unit on one side,
@@ -2343,7 +2351,10 @@ package final class ReplyLayout {
     /// The ink is that of the first laid-out unit, also when units before it wait for their
     /// layout, because ink from above can reach past the space that the reply keeps for them.
     private func topInk(of entry: Entry, at top: CGFloat) -> InkEdge? {
-        let unitInk = entry.units.first.flatMap { first in
+        if framesInk(entry) {
+            return InkEdge(y: top - padding(of: entry).top, isCore: false)
+        }
+        return entry.units.first.flatMap { first in
             first.layout.verticalInkExtent.map { ink in
                 InkEdge(
                     y: top + first.offset + ink.lowerBound,
@@ -2351,27 +2362,12 @@ package final class ReplyLayout {
                 )
             }
         }
-        if framesInk(entry) {
-            let frame = InkEdge(y: top - padding(of: entry).top, isCore: false)
-            guard let unitInk, unitInk.isCore, unitInk.y < frame.y else {
-                return frame
-            }
-            return unitInk
-        }
-        return unitInk
     }
 
     /// Returns the lowest ink of a block, or `nil` when its last unit is not laid out.
     private func bottomInk(of entry: Entry) -> InkEdge? {
         if framesInk(entry) {
-            let frame = InkEdge(y: bottom(of: entry), isCore: false)
-            guard let last = entry.units.last, last.layout is CoreBlockLayout,
-                let ink = last.layout.verticalInkExtent,
-                entry.top + last.offset + ink.upperBound > frame.y
-            else {
-                return frame
-            }
-            return InkEdge(y: entry.top + last.offset + ink.upperBound, isCore: true)
+            return InkEdge(y: bottom(of: entry), isCore: false)
         }
         guard entry.firstUnitIndex + entry.units.count == entry.plan.count,
             let last = entry.units.last, let ink = last.layout.verticalInkExtent
@@ -2407,8 +2403,36 @@ package final class ReplyLayout {
 
     /// Returns the padding around a block's text, which a block that a renderer's view shows
     /// does not have.
+    ///
+    /// The core draws ink such as a tall stack of accents past the box of its text. In a block with
+    /// a background, the padding grows by whole points at an edge where the ink does so. The
+    /// background then holds all of the block's ink, and the style's padding stays between them.
+    /// The bottom padding is at least large enough for ink that drawing moves down by
+    /// ``drawingShift``.
     private func padding(of entry: Entry) -> BlockPadding {
-        entry.isCustom ? .zero : styleReference(of: entry).padding(of: entry.plan)
+        guard !entry.isCustom else {
+            return .zero
+        }
+        let reference = styleReference(of: entry)
+        var padding = reference.padding(of: entry.plan)
+        guard hasBackground(entry, in: reference) else {
+            return padding
+        }
+        if let first = entry.units.first, first.layout is CoreBlockLayout,
+            let ink = first.layout.verticalInkExtent
+        {
+            padding.top += Self.clearance(overlap: -(first.offset + ink.lowerBound))
+        }
+        if let last = entry.units.last, last.layout is CoreBlockLayout,
+            let ink = last.layout.verticalInkExtent
+        {
+            let overlap = last.offset + ink.upperBound - entry.height
+            padding.bottom += max(
+                Self.clearance(overlap: overlap),
+                Self.clearance(overlap: overlap + Self.drawingShift - padding.bottom)
+            )
+        }
+        return padding
     }
 
     /// Returns the width in points of the border of a code block's card.
@@ -2803,8 +2827,6 @@ package final class ReplyLayout {
                 areas.append(lower..<upper)
             }
         }
-        let preparesGlyphRuns =
-            laysOutTextWithCore || MarkdownSurfaceView.drawsTextWithMetalByDefault
         var work: [(work: Work, height: CGFloat)] = []
         var next = 0
         for area in areas {
@@ -2822,7 +2844,7 @@ package final class ReplyLayout {
                 {
                     work.append(
                         (
-                            self.work(at: index, fromUnit: 0, preparesGlyphRuns: preparesGlyphRuns),
+                            self.work(at: index, fromUnit: 0, preparesDrawing: true),
                             area.upperBound - top
                         )
                     )
@@ -3280,8 +3302,9 @@ package final class ReplyLayout {
     ///   - unit: The index of the first unit to lay out.
     ///   - end: The index of the unit to stop before. Without it, the work goes to the end of
     ///     the block.
-    ///   - preparesGlyphRuns: Whether to prepare the glyph runs of each unit for strips while
-    ///     laying it out.
+    ///   - preparesDrawing: Whether the work also does what the first draw of each unit would do
+    ///     on the main thread. Pass `true` for work that runs off the main actor. With Metal, a
+    ///     unit that TextKit 2 lays out then prepares its glyph runs for strips.
     ///   - sharesUnits: Whether the work shares the storage of the block's units instead of
     ///     copying them. Pass `true` only for a layout that ends before the block can change,
     ///     such as one on the main actor. Otherwise the next change to the block copies every
@@ -3291,7 +3314,7 @@ package final class ReplyLayout {
         at index: Int,
         fromUnit unit: Int,
         toUnit end: Int = .max,
-        preparesGlyphRuns: Bool = false,
+        preparesDrawing: Bool = false,
         sharesUnits: Bool = false
     ) -> Work {
         let entry = entries[index]
@@ -3307,8 +3330,9 @@ package final class ReplyLayout {
                 ? entry.plan.sharedUnits(from: first, to: end)
                 : ArraySlice(entry.plan.units(from: first, to: end)),
             codeColors: entry.codeColors,
-            preparesGlyphRuns: preparesGlyphRuns,
-            laysOutWithCore: laysOutTextWithCore && !hasBackground(entry, in: styleReference)
+            preparesDrawing: preparesDrawing,
+            preparesGlyphRuns: preparesDrawing && MarkdownSurfaceView.drawsTextWithMetalByDefault,
+            laysOutWithCore: laysOutTextWithCore
         )
     }
 
@@ -3324,10 +3348,8 @@ package final class ReplyLayout {
 
     /// Takes the next blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
-        let preparesGlyphRuns =
-            laysOutTextWithCore || MarkdownSurfaceView.drawsTextWithMetalByDefault
         let work = takeNextBlocks().map {
-            self.work(at: $0.index, fromUnit: $0.unit, preparesGlyphRuns: preparesGlyphRuns)
+            self.work(at: $0.index, fromUnit: $0.unit, preparesDrawing: true)
         }
         isRunningJobWithWork = !work.isEmpty
         let generation = layoutGeneration
@@ -3810,6 +3832,12 @@ package final class ReplyLayout {
         return clearance(overlap: upperInk.upperBound - (distance + lowerInk.lowerBound))
     }
 
+    /// The most in points that drawing can move the ink of a line down.
+    ///
+    /// Drawing puts a line on the next whole pixel, which lies up to half a point lower at 2 pixels
+    /// per point.
+    private nonisolated static let drawingShift: CGFloat = 0.5
+
     /// Returns the whole points that end an overlap of ink, which may be up to
     /// ``CoreBlockLayout/inkTolerance`` deep, or 0 when the ink does not overlap.
     private nonisolated static func clearance(overlap: CGFloat) -> CGFloat {
@@ -3856,7 +3884,7 @@ package final class ReplyLayout {
     ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
         let unit = work.unit(at: position)
         if work.laysOutWithCore, let layout = coreLayout(of: unit, width: width, style: style) {
-            if work.preparesGlyphRuns {
+            if work.preparesDrawing {
                 layout.prepareForDrawing()
             }
             return (layout: layout, lineRuns: layout.lineRuns(upTo: maximumTileHeight))
