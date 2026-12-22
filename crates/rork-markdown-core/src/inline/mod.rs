@@ -1,17 +1,19 @@
 //! Reads the inline syntax in the text of a paragraph or a heading while the text streams in.
 //!
 //! A cursor reads the text in order, as `CommonMark` describes it, and the model shows what lies
-//! before the cursor. A construct whose deciding bytes have not arrived, such as a code span
-//! before its closing backticks, holds the cursor at its first byte, and the text after the
-//! cursor shows as it is until those bytes arrive. A state machine reads each byte that arrives
-//! once, so a construct that waits costs nothing more than its length. A construct that fails
-//! leaves its first byte as text, and the cursor reads the bytes after that byte again. At the
-//! end of the content, tables of where each kind of closing text last occurs let a construct that
-//! cannot end fail at once, so that the cursor does not read to the end again and again.
+//! before the cursor. A construct whose deciding bytes have not arrived, such as an HTML tag
+//! before its `>`, holds the cursor at its first byte, and the text after the cursor shows as it
+//! is until those bytes arrive. A run of delimiters or a backslash that is the last byte shows
+//! nothing until the next one arrives. A state machine reads each byte that arrives once, so a
+//! construct that waits costs nothing more than its length. A construct that fails leaves its
+//! first byte as text, and the cursor reads the bytes after that byte again. At the end of the
+//! content, tables of where each kind of closing text last occurs let a construct that cannot end
+//! fail at once, so that the cursor does not read to the end again and again.
 //!
 //! Runs of `*`, `_` and `~` and brackets wait in [`delimiters`] for a match. Once two runs match,
 //! or a bracket and the text after its `]` make a link, the model puts the records between them
-//! in a container. A run of more than two `~` is text.
+//! in a container. A run of more than two `~` is text. Emphasis, strikethrough and code spans
+//! that most likely close show their style before they do, as [`early`] describes.
 //!
 //! A URL or an email address without angle brackets becomes a link, as [`bare`] reads them,
 //! unless a bracket waits. The local part of an email address arrives before its `@`, so the
@@ -26,6 +28,7 @@
 
 mod bare;
 mod delimiters;
+mod early;
 mod formula;
 mod tag;
 mod tail;
@@ -42,6 +45,7 @@ use crate::reference::{References, normalize};
 use crate::source::Source;
 use bare::{Email, Mail, Read, Url, character_before, joins, mailbox_byte, mailbox_character};
 use delimiters::{Delimiters, Match};
+use early::Early;
 use formula::{Formula, Shown};
 use tag::{Found, Tag};
 use tail::Tail;
@@ -115,13 +119,16 @@ pub struct Inlines {
     /// The run that shows the text after the cursor while a construct holds the cursor, or the
     /// text after a formula's record when a formula holds it.
     tail: Option<Run>,
-    /// What the model shows of a formula that holds the cursor.
+    /// What the model shows of a formula or a code span that holds the cursor.
     shown: Option<Shown>,
     /// The construct at the cursor that waits for more bytes.
     pending: Pending,
     /// Whether the backslash before the cursor's line ending makes it a hard break.
     hard: bool,
     delimiters: Delimiters,
+    /// The runs whose styles are open before a run closes them, the innermost last. Two runs
+    /// never open styles of one kind, so there are at most three.
+    early: Vec<Early>,
     /// The text inside the latest bracket, which a link may look up as a label.
     label: Label,
     /// Where the text before the cursor that the local part of an email address may start in
@@ -347,6 +354,7 @@ impl Inlines {
             pending: Pending::None,
             hard: false,
             delimiters: Delimiters::new(),
+            early: Vec::new(),
             label: Label::default(),
             plain: first,
             joined: usize::MAX,
@@ -388,6 +396,7 @@ impl Inlines {
             pending,
             hard,
             delimiters,
+            early,
             label,
             plain,
             joined,
@@ -412,6 +421,7 @@ impl Inlines {
         *pending = Pending::None;
         *hard = false;
         delimiters.clear();
+        early.clear();
         label.bracket = None;
         label.text.clear();
         label.characters = 0;
@@ -431,6 +441,7 @@ impl Inlines {
     pub fn memory(&self) -> usize {
         self.lines.capacity() * size_of::<Span>()
             + self.delimiters.memory()
+            + self.early.capacity() * size_of::<Early>()
             + self.label.text.capacity()
             + self.matches.capacity() * size_of::<Match>()
             + self.wraps.capacity() * size_of::<Wrap>()
@@ -506,9 +517,10 @@ impl Inlines {
             self.scan(model, source, references);
         }
         let mut matches = std::mem::take(&mut self.matches);
-        self.delimiters.drop_brackets(nesting(model), &mut matches);
-        self.apply(model, source, &mut matches, None);
-        matches.clear();
+        self.delimiters
+            .drop_brackets(nesting(self.outside(model)), &mut matches);
+        self.apply(model, source, &mut matches, None, usize::MAX);
+        self.take_back_all(model);
         self.matches = matches;
         self.lines.clear();
         self.label.text.clear();
@@ -540,10 +552,15 @@ impl Inlines {
             }
         }
         match self.pending {
-            Pending::None => {}
+            Pending::None | Pending::Run { .. } => {}
+            Pending::Again if source.text().as_bytes()[self.cursor] == b'\\' => {}
             Pending::Formula(formula) => self.show_waiting_formula(model, source, formula),
+            Pending::Code { length, at, count } => {
+                self.show_waiting_code(model, source, length, at, count);
+            }
             _ => self.show_tail(model, source),
         }
+        self.reach_early(model);
     }
 
     /// Reads the byte at the cursor when no construct waits there.
@@ -1163,16 +1180,21 @@ impl Inlines {
                     || mailbox_byte(bytes[start - 1])
                     || character_before(bytes, start).is_some_and(joins))
         };
+        let joined = self.run.segment.is_some();
         self.show(model, source, end);
-        self.delimiters.push_run(start, end, byte, open, close);
+        let run = self.delimiters.push_run(start, end, byte, open, close);
         self.advance(source, At::on_cursor_line(end));
         let mut found = false;
         if close {
             let mut matches = std::mem::take(&mut self.matches);
-            self.delimiters.settle(nesting(model), &mut matches);
+            self.delimiters
+                .settle(nesting(self.outside(model)), &mut matches);
             found = !matches.is_empty();
-            self.apply(model, source, &mut matches, None);
+            self.apply(model, source, &mut matches, None, start);
             self.matches = matches;
+        }
+        if open {
+            self.open_early(model, source, byte, start, run, joined);
         }
         let interrupts = open || found;
         if !interrupts && byte == b'_' {
@@ -1262,7 +1284,9 @@ impl Inlines {
         let bracket = self.delimiters.bracket();
         let mut matches = std::mem::take(&mut self.matches);
         if let Some(bracket) = bracket
-            && self.delimiters.link(nesting(model), &mut matches).is_some()
+            && let Some(height) = self
+                .delimiters
+                .link(nesting(self.outside(model)), &mut matches)
         {
             let mut link = record(
                 if bracket.image {
@@ -1281,7 +1305,13 @@ impl Inlines {
                 content_end: at(source, start),
             };
             self.label.bracket = None;
-            self.apply(model, source, &mut matches, Some(wrap));
+            self.apply(
+                model,
+                source,
+                &mut matches,
+                Some((wrap, height)),
+                usize::MAX,
+            );
             self.run = Run::new(end.offset);
             self.advance(source, end);
             self.joined = end.offset;
@@ -1303,8 +1333,9 @@ impl Inlines {
                 self.label.bracket = None;
             }
             let mut matches = std::mem::take(&mut self.matches);
-            self.delimiters.drop_bracket(nesting(model), &mut matches);
-            self.apply(model, source, &mut matches, None);
+            self.delimiters
+                .drop_bracket(nesting(self.outside(model)), &mut matches);
+            self.apply(model, source, &mut matches, None, usize::MAX);
             self.matches = matches;
         }
     }
@@ -1338,7 +1369,9 @@ impl Inlines {
         self.run = Run::new(next);
     }
 
-    /// Puts the containers of new matches, and of a new link, around the records they hold.
+    /// Puts the containers of new matches, and of a new link of the given height, around the
+    /// records they hold. A match of the closing run that starts at `closer` may close a style
+    /// that is open already instead.
     ///
     /// Empties `matches` and keeps its buffer for the next step.
     fn apply(
@@ -1346,27 +1379,38 @@ impl Inlines {
         model: &mut Model,
         source: &Source,
         matches: &mut Vec<Match>,
-        link: Option<Wrap>,
+        link: Option<(Wrap, u8)>,
+        closer: usize,
     ) {
         let mut wraps = std::mem::take(&mut self.wraps);
         wraps.clear();
-        wraps.extend(matches.drain(..).map(|found| Wrap {
-            record: record(found.kind, at(source, found.start), at(source, found.end)),
-            content_start: at(source, found.content_start),
-            content_end: at(source, found.content_end),
-        }));
-        wraps.extend(link);
-        if !wraps.is_empty() {
-            model.wrap(&mut wraps);
-            self.run = Run {
-                end: self.cursor,
-                segment: model.last_segment(at(source, self.cursor)),
-            };
+        let mut height = 0;
+        for found in matches.drain(..) {
+            height = found.height.max(height);
+            if !self.close_early(model, source, &found, closer, &mut wraps) {
+                wraps.push(Wrap {
+                    record: record(found.kind, at(source, found.start), at(source, found.end)),
+                    content_start: at(source, found.content_start),
+                    content_end: at(source, found.content_end),
+                });
+            }
         }
+        if let Some((link, levels)) = link {
+            height = levels.max(height);
+            wraps.push(link);
+        }
+        self.take_back_settled(model, height);
+        model.wrap(&mut wraps);
+        self.run = Run {
+            end: self.cursor,
+            segment: model.last_segment(at(source, self.cursor)),
+        };
         self.wraps = wraps;
     }
 
     /// Shows the text after the cursor as it is, while a construct holds the cursor.
+    ///
+    /// Delimiters at the end of a URL or an email address stay hidden, as [`bare::shown_end`] says.
     fn show_tail(&mut self, model: &mut Model, source: &Source) {
         let mut tail = if let Some(tail) = self.tail {
             tail
@@ -1384,7 +1428,11 @@ impl Inlines {
             }
             run
         };
-        model.show(source, &mut tail, self.read);
+        let mut end = self.read;
+        if matches!(self.pending, Pending::Url(_) | Pending::Email(_)) {
+            end = self.cursor + bare::shown_end(&source.text().as_bytes()[self.cursor..end]);
+        }
+        model.show(source, &mut tail, end);
         self.tail = Some(tail);
     }
 
@@ -1617,13 +1665,7 @@ impl Inlines {
             let mut run = Run::new(piece.start);
             show_text(model, source, &mut run, piece.end, self.pipes);
             if let Some((end, ending_end)) = piece.ending {
-                let mut space = record(
-                    RecordKind::Replaced,
-                    at(source, end),
-                    at(source, ending_end),
-                );
-                space.values[0] = model.intern(" ");
-                model.push(space);
+                show_code_break(model, source, end, ending_end);
             }
         }
         model.close(depth);
@@ -1790,7 +1832,14 @@ fn flanking(byte: u8, before: Option<char>, after: Option<char>) -> (bool, bool)
     }
 }
 
-/// Returns how many levels deep the records inside the innermost open record may nest.
-fn nesting(model: &Model) -> u8 {
-    u8::try_from((DEPTH_LIMIT + 1).saturating_sub(model.depth())).unwrap_or(u8::MAX)
+/// Shows the line ending from `start` to `end` inside a code span, which reads as a space.
+fn show_code_break(model: &mut Model, source: &Source, start: usize, end: usize) {
+    let mut space = record(RecordKind::Replaced, at(source, start), at(source, end));
+    space.values[0] = model.intern(" ");
+    model.push(space);
+}
+
+/// Returns how many levels deep the records from `depth` on may nest.
+fn nesting(depth: usize) -> u8 {
+    u8::try_from((DEPTH_LIMIT + 1).saturating_sub(depth)).unwrap_or(u8::MAX)
 }
