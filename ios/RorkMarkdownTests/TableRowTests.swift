@@ -210,6 +210,52 @@ func linksStayInTheirColumn(engine: TextEngine) throws {
     #expect(links.map { text.substring(with: NSRange($0.range)) } == links.map(\.text))
 }
 
+@Test(
+    "Spaces at the end of a line keep their background and their caret in the column",
+    arguments: TextEngine.allCases,
+    [
+        (cell: "`x     `<br>wide word", alignment: "--:", caret: 6),
+        (cell: "`x     `<br>wide word", alignment: ":-:", caret: 6),
+        (cell: "`hello         Extraordinary`", alignment: "--:", caret: 13),
+        (cell: "`שלום     `<br>wide word", alignment: "---", caret: 9),
+    ]
+)
+func spacesStayInTheirColumn(
+    engine: TextEngine,
+    sample: (cell: String, alignment: String, caret: Int)
+) throws {
+    let table = try TableSample(
+        "| A | B |\n|\(sample.alignment)|---|\n| \(sample.cell) | b |",
+        engine: engine,
+        width: 190
+    )
+    let (columns, rows) = try table.layouts()
+    let row = rows[1]
+    let left = columns.textEdge(ofColumn: 0)
+    let right = left + columns.widths[0]
+    let column = left - 0.01...right + 0.01
+    let caret = row.caretRect(at: sample.caret).midX
+    #expect(column.contains(caret), "The caret stands at \(caret), not in \(column).")
+    let frames = row.rectangles(lines: 0..<1, scale: 2).filter { $0.kind == .background }
+        .map(\.frame)
+    #expect(!frames.isEmpty)
+    #expect(frames.allSatisfy { column.contains($0.minX) && column.contains($0.maxX) })
+    let ink = InkCanvas(width: row.contentWidth, height: row.height) { context in
+        let padding = TableSample.padding
+        context.clip(
+            to: CGRect(
+                x: left - padding.left + 2,
+                y: padding.top,
+                width: columns.widths[0] + padding.left + padding.right - 4,
+                height: row.height
+            )
+        )
+        row.draw(lines: 0..<1, in: context, for: .standard)
+    }
+    let bounds = try #require(ink.inkBounds)
+    #expect(bounds.minX > left - 1 && bounds.maxX < right + 1, "The row draws at \(bounds).")
+}
+
 @Test("Measuring a header cell reads each of its lines from the core once")
 func headerWordsReadTheirLineOnce() throws {
     let header = String(repeating: "数字列", count: 60)
