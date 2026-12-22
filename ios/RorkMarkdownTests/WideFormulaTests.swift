@@ -215,3 +215,52 @@ func wideMatrixKeepsItsRules() async throws {
         #expect(layout.selectionRects(in: start).map(\.rect) == whole)
     }
 }
+
+@MainActor
+@Test("A selection from a wide formula to the words after it covers the formula")
+func selectionPastAWideFormulaCoversIt() async throws {
+    let formula = "\\(\\frac{\(sum) + \(product)}{2}\\)"
+    for (text, comment) in [
+        ("One \(formula) and two", "left to right" as Comment),
+        ("אחת \(formula) ועוד שתיים", "right to left"),
+    ] {
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: TextSize.standard.style,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
+        )
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        let layout = try #require(document.layout.allUnits().first?.layout, comment)
+        let card = try #require(layout.formulaCards.first, comment)
+        let start = try #require(layout.formulas.first, comment).range.lowerBound
+        let onCard = layout.selectionRects(in: start..<layout.textLength).map(\.rect).filter {
+            $0.midY > card.frame.minY && $0.midY < card.frame.maxY
+        }
+        #expect((onCard.map(\.width).max() ?? 0) > LayoutSample.width, comment)
+    }
+}
+
+@MainActor
+@Test("A scrolled formula keeps its place in a view that turns wide and back")
+func scrolledFormulaKeepsItsPlaceAcrossWidths() async throws {
+    for text in ["$$\(sum)$$", "> $$\(sum)$$"] {
+        let hosted = try await HostedSurface(
+            text: text,
+            drawsTextWithMetal: false,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
+        )
+        let surface = hosted.surface
+        let width = surface.frame.width
+        try #require(surface.cards.first).scrollView.contentOffset.x = 40
+        for width in [width * 3, width] {
+            surface.frame.size.width = width
+            surface.layoutIfNeeded()
+            await hosted.document.layout.laidOut()
+            surface.layoutIfNeeded()
+        }
+        #expect(try #require(surface.cards.first).contentOffset == 40, "\(text)")
+    }
+}

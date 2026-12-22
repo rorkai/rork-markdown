@@ -2818,18 +2818,16 @@ package final class CoreBlockLayout: UnitLayout {
             onLine: card.line,
             characters: text as NSString
         )
+        let first = extents.first?.lowerBound
+        let last = extents.map(\.upperBound).max()
         let left: CGFloat
         let right: CGFloat
         if isRightToLeft {
-            right =
-                startsAbove
-                ? card.content.upperBound : extents.last?.upperBound ?? card.content.lowerBound
-            left = endsBelow ? card.content.lowerBound : extents.first?.lowerBound ?? right
+            right = startsAbove ? card.content.upperBound : last ?? card.content.lowerBound
+            left = endsBelow ? card.content.lowerBound : first ?? right
         } else {
-            left =
-                startsAbove
-                ? card.content.lowerBound : extents.first?.lowerBound ?? card.content.upperBound
-            right = endsBelow ? card.content.upperBound : extents.last?.upperBound ?? left
+            left = startsAbove ? card.content.lowerBound : first ?? card.content.upperBound
+            right = endsBelow ? card.content.upperBound : last ?? left
         }
         let heights = heights(ofLine: card.line)
         func rect(from minX: CGFloat, to maxX: CGFloat) -> CGRect {
