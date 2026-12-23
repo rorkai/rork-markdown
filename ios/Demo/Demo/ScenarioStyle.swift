@@ -14,6 +14,7 @@ struct ScenarioStyle: ViewModifier {
                 .markdownBlockSpacing(12)
                 .markdownHeadingStyle(CompactHeadingStyle())
                 .markdownCodeBlockStyle(TealCodeBlockStyle())
+                .markdownTableStyle(TealTableStyle())
                 .markdownTextAttributes(
                     AttributeContainer()
                         .font(.callout.monospaced().weight(.medium))
@@ -65,5 +66,21 @@ struct TealCodeBlockStyle: MarkdownCodeBlockStyle {
             .foregroundStyle(.teal)
             .lineHeight(.multiple(factor: 1.3))
             .padding(.all, 4)
+    }
+}
+
+/// Tables on a gray box, with a teal header row and no lines.
+struct TealTableStyle: MarkdownTableStyle {
+    func makeBody(configuration: Configuration) -> MarkdownTable {
+        configuration.content
+            .font(.footnote)
+            .lineHeight(.normal)
+            .headerFont(.caption.weight(.semibold))
+            .headerForegroundStyle(.black)
+            .headerBackground(.teal)
+            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 8))
+            .border(.clear, width: 0)
+            .cellPadding(.vertical, 6)
+            .blockSpacing(20)
     }
 }

@@ -924,7 +924,13 @@ package struct BlockText {
     private mutating func appendCell(ofRow index: Int, context: Context) {
         var context = context
         context.alignment = .left
-        let inline = Inline(isBold: records[index].flags & 1 != 0, isInCell: true)
+        context.text = style.tableText
+        var inline = Inline(isInCell: true)
+        if records[index].flags & 1 != 0 {
+            context.text.color = style.table.headerColor ?? context.text.color
+            context.text.font = style.table.headerFont ?? context.text.font
+            inline.isBold = style.table.headerFont == nil
+        }
         appendParagraph(context: context) { text in
             for cell in text.children(of: index) {
                 text.appendInlines(of: cell, inline: inline, style: context.text)

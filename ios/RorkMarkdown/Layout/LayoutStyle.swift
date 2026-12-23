@@ -183,6 +183,8 @@ struct BlockValues<Value: Sendable>: Sendable {
     /// The value of display formulas.
     var mathBlock: Value
 
+    var table: Value
+
     /// The value of every other block, and of headings without a value of their own.
     var other: Value
 
@@ -201,13 +203,23 @@ struct BlockValues<Value: Sendable>: Sendable {
             headings[min(max(headingLevel ?? 1, 1), headings.count) - 1]
         case .code: codeBlock
         case .math: mathBlock
+        case .table: table
         default: other
         }
     }
 }
 
 /// The look of a table at the root of a reply.
-package struct TableStyle: Equatable, Sendable {
+package struct TableStyle: Sendable {
+    /// The style of the text, or `nil` for the style of paragraphs.
+    package var text: TextStyle?
+
+    /// The font of the header row, or `nil` for the bold face of the font of the other rows.
+    package var headerFont: UIFont?
+
+    /// The color of the text in the header row, or `nil` for the color of the other rows.
+    package var headerColor: UIColor?
+
     /// The space between the edges of a cell and its text.
     package var cellPadding: BlockPadding
 
@@ -217,7 +229,10 @@ package struct TableStyle: Equatable, Sendable {
     /// The color behind the header row, which may be dynamic.
     package var headerBackground: UIColor
 
-    /// Creates the look of a table.
+    /// The space in points below the table, or `nil` for ``LayoutStyle/blockSpacing``.
+    package var spacingBelow: CGFloat?
+
+    /// Creates the look of a table whose text is that of paragraphs, with a bold header row.
     package init(cellPadding: BlockPadding, card: BlockBackground, headerBackground: UIColor) {
         self.cellPadding = cellPadding
         self.card = card
@@ -341,7 +356,6 @@ package struct LayoutStyle: Sendable {
     package var codeBlockPadding: BlockPadding
     package var mathBlockPadding: BlockPadding
 
-    /// The look of tables.
     package var table: TableStyle
 
     /// The backgrounds of headings of levels 1 to 6, in that order, where `nil` draws none.
@@ -507,6 +521,11 @@ package struct LayoutStyle: Sendable {
         return headings[min(max(level, 1), headings.count) - 1]
     }
 
+    /// The style of the text in the rows of a table below its header row.
+    var tableText: TextStyle {
+        table.text ?? body
+    }
+
     /// The padding of the blocks at the root of the reply, which headings, code blocks and display
     /// formulas have.
     var blockPadding: BlockValues<BlockPadding> {
@@ -514,6 +533,7 @@ package struct LayoutStyle: Sendable {
             headings: headingPadding,
             codeBlock: codeBlockPadding,
             mathBlock: mathBlockPadding,
+            table: .zero,
             other: .zero
         )
     }
@@ -524,6 +544,7 @@ package struct LayoutStyle: Sendable {
             headings: headingSpacing.map { $0 ?? blockSpacing },
             codeBlock: codeBlockSpacing ?? blockSpacing,
             mathBlock: mathBlockSpacing ?? blockSpacing,
+            table: table.spacingBelow ?? blockSpacing,
             other: blockSpacing
         )
     }
@@ -536,6 +557,7 @@ package struct LayoutStyle: Sendable {
             headings: headingBackgrounds,
             codeBlock: codeBlockBackground,
             mathBlock: mathBlockBackground,
+            table: nil,
             other: nil
         )
     }
@@ -618,16 +640,7 @@ package struct LayoutStyle: Sendable {
             headingPadding: Array(repeating: .zero, count: headingStyles.count),
             codeBlockPadding: codeBlockPadding,
             mathBlockPadding: Self.mathBlockInsets,
-            table: TableStyle(
-                cellPadding: BlockPadding(top: 8, left: 12, bottom: 8, right: 12),
-                card: BlockBackground(
-                    color: .clear,
-                    cornerRadius: 12,
-                    borderColor: Self.codeBlockCard.borderColor,
-                    borderWidth: Self.codeBlockCard.borderWidth
-                ),
-                headerBackground: .quaternarySystemFill
-            ),
+            table: Self.standardTable,
             headingBackgrounds: Array(repeating: nil, count: headingStyles.count),
             codeBlockBackground: Self.codeBlockCard,
             mathBlockBackground: nil,
@@ -731,6 +744,18 @@ extension LayoutStyle {
         cornerRadius: 24,
         borderColor: UIColor(light: 0xE4E4E7, dark: 0x323335, increasedContrast: .systemGray),
         borderWidth: 1
+    )
+
+    /// The look of tables, whose text is that of paragraphs.
+    static let standardTable = TableStyle(
+        cellPadding: BlockPadding(top: 8, left: 12, bottom: 8, right: 12),
+        card: BlockBackground(
+            color: .clear,
+            cornerRadius: 12,
+            borderColor: codeBlockCard.borderColor,
+            borderWidth: codeBlockCard.borderWidth
+        ),
+        headerBackground: .quaternarySystemFill
     )
 }
 
