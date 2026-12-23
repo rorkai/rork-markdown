@@ -36,6 +36,9 @@ The Markdown view proposes the reply's width and no height, so your view takes i
 at that width. Give a view without an ideal height, such as a chart or a shape, a frame with a
 height. When Dynamic Type changes, the Markdown view measures your view again.
 
+Your view reads the environment of the Markdown view, with its font and line height. If your view
+opens a sheet or a cover, <doc:ShowingImages#Show-a-picture-full-screen> describes a limit.
+
 ### Pick a kind of renderer
 
 The three kinds of renderer differ in what the reader sees while a block streams, and in the

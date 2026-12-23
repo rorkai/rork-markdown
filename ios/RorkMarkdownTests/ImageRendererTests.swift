@@ -285,6 +285,55 @@ func voiceOverReachesImages() async throws {
 }
 
 @MainActor
+@Test("The page is the parent of the controllers of image views while it shows them")
+func pageIsParentOfImageControllers() async throws {
+    let document = await imageReply("![a](a.png) ![b](b.png)", renderer: BoxRenderer())
+    let window = try makeWindow()
+    let page = UIViewController()
+    window.rootViewController = page
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    page.view.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    #expect(page.children.count == 2)
+
+    surface.removeFromSuperview()
+    #expect(page.children.isEmpty)
+    page.view.addSubview(surface)
+    #expect(page.children.count == 2)
+
+    let sidebar = UIViewController()
+    window.addSubview(sidebar.view)
+    sidebar.view.addSubview(surface)
+    surface.setNeedsLayout()
+    surface.layoutIfNeeded()
+    #expect(page.children.isEmpty)
+    #expect(sidebar.children.count == 2)
+
+    surface.reply = nil
+    surface.layoutIfNeeded()
+    #expect(sidebar.children.isEmpty)
+}
+
+@MainActor
+@Test("The controller of an image view in a navigation bar is not a page of the navigation stack")
+func navigationStackKeepsItsPages() async throws {
+    let document = await imageReply("![a](a.png)", renderer: BoxRenderer())
+    let window = try makeWindow()
+    let page = UIViewController()
+    let navigation = UINavigationController(rootViewController: page)
+    window.rootViewController = navigation
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+    navigation.navigationBar.addSubview(surface)
+    surface.reply = document.layout
+    surface.layoutIfNeeded()
+    #expect(imageViews(in: surface).count == 1)
+    #expect(navigation.viewControllers == [page])
+}
+
+@MainActor
 @Test("A linked image opens its link, and no selection starts on an image")
 func linkedImageOpensItsLink() async throws {
     let document = await imageReply(

@@ -667,15 +667,21 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Removes the cards that the view does not show from its container before the view leaves
     /// its window, as ``CardPool`` describes.
+    ///
+    /// The view controller of the page also lets go of the hosting controllers of the renderers'
+    /// views. It would otherwise keep them after a list drops the row with this view.
     package override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if window != nil, newWindow !== window {
             removeHiddenCards()
+            setParentOfHostingControllers(nil)
         }
     }
 
     /// Finds the enclosing scroll view and asks for a layout pass, which draws the visible tiles.
     ///
+    /// The hosting controllers of the renderers' views become children of the page's controller
+    /// again.
     /// The text interaction follows at the next frame if ``allowsTextSelection`` is on.
     package override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -683,6 +689,8 @@ package final class MarkdownSurfaceView: UIView {
             endStripWait(.other)
             removeStrips()
             removeHiddenCards()
+        } else {
+            setParentOfHostingControllers(pageController)
         }
         observeScrollView()
         setNeedsLayout()
@@ -733,6 +741,7 @@ package final class MarkdownSurfaceView: UIView {
             prepareCards(for: reply)
         }
         if window != nil {
+            setParentOfHostingControllers(pageController)
             reply?.didDraw()
         }
     }
@@ -3024,15 +3033,80 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
-        host.view.isHidden = true
-        cardContainer.addSubview(host.view)
+        addHidden(host.view, of: host.controller)
         imageHosts[image.id] = host
-        cachedElements = nil
         return host
     }
 
     private func removeImageHost(of id: UInt32) {
-        imageHosts.removeValue(forKey: id)?.view.removeFromSuperview()
+        guard let host = imageHosts.removeValue(forKey: id) else {
+            return
+        }
+        remove(host.view, of: host.controller)
+    }
+
+    /// The hosting controllers of the SwiftUI views that renderers draw.
+    private var hostingControllers: [UIViewController] {
+        customHosts.values.compactMap(\.controller) + imageHosts.values.map(\.controller)
+    }
+
+    /// The view controller that holds this view, or `nil` if none can be a parent.
+    ///
+    /// A navigation, tab bar or split view controller shows each child as a page, so a view that sits
+    /// directly in one, such as a title in a navigation bar, has no parent to offer.
+    private var pageController: UIViewController? {
+        let nearest = sequence(first: self as UIResponder, next: \.next).lazy
+            .compactMap { $0 as? UIViewController }.first
+        if nearest is UINavigationController || nearest is UITabBarController
+            || nearest is UISplitViewController
+        {
+            return nil
+        }
+        return nearest
+    }
+
+    /// Moves the hosting controllers of the renderers' views to a parent.
+    ///
+    /// Each layout pass calls this as well, because UIKit does not tell a view that a view around it
+    /// moved to another page of the same window.
+    ///
+    /// - Parameter parent: The new parent, or `nil` to leave the controllers without one.
+    private func setParentOfHostingControllers(_ parent: UIViewController?) {
+        for controller in hostingControllers where controller.parent !== parent {
+            if let parent {
+                parent.addChild(controller)
+                controller.didMove(toParent: parent)
+            } else {
+                controller.willMove(toParent: nil)
+                controller.removeFromParent()
+            }
+        }
+    }
+
+    /// Adds the view of a renderer to the container and hides it until its place is known.
+    ///
+    /// UIKit supports a sheet or a cover only from a controller in the hierarchy of the page, so
+    /// ``pageController`` becomes the parent while this view is in a window.
+    ///
+    /// - Parameters:
+    ///   - view: The view to add.
+    ///   - controller: The hosting controller of a SwiftUI view, or `nil` for a UIKit view.
+    private func addHidden(_ view: UIView, of controller: UIViewController?) {
+        view.isHidden = true
+        if let controller, window != nil, let parent = pageController {
+            parent.addChild(controller)
+            cardContainer.addSubview(view)
+            controller.didMove(toParent: parent)
+        } else {
+            cardContainer.addSubview(view)
+        }
+        cachedElements = nil
+    }
+
+    private func remove(_ view: UIView, of controller: UIViewController?) {
+        controller?.willMove(toParent: nil)
+        view.removeFromSuperview()
+        controller?.removeFromParent()
         cachedElements = nil
     }
 
@@ -3225,10 +3299,8 @@ package final class MarkdownSurfaceView: UIView {
             serial: block.serial,
             environment: rendererEnvironment
         )
-        host.view.isHidden = true
-        cardContainer.addSubview(host.view)
+        addHidden(host.view, of: host.controller)
         customHosts[block.id] = host
-        cachedElements = nil
         return host
     }
 
@@ -3236,8 +3308,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let host = customHosts.removeValue(forKey: id) else {
             return
         }
-        host.view.removeFromSuperview()
-        cachedElements = nil
+        remove(host.view, of: host.controller)
     }
 
     /// Where the tiles of a part of a unit go, and which columns of the part they draw.
