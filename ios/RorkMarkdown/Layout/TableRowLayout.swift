@@ -599,8 +599,13 @@ package final class TableRowLayout: UnitLayout {
 
     /// Returns the text of a cell, which is empty for a cell without text.
     package func text(ofColumn column: Int) -> String {
-        let text = cells[column].layout.text
-        return text == "\u{200B}" ? "" : text
+        Self.shownText(of: cells[column].layout.text)
+    }
+
+    /// Returns what a reader sees of a cell's text, which is a zero-width space in a cell without
+    /// text.
+    static func shownText(of text: String) -> String {
+        text == "\u{200B}" ? "" : text
     }
 
     /// Returns the box of a cell with its padding, in the coordinates of the row.

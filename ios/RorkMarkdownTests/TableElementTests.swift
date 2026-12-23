@@ -115,6 +115,47 @@ func tableElementsOfAnotherReplyAreEmpty() async throws {
 }
 
 @MainActor
+@Test("The last rows of a table have the names of its columns before the rows above are laid out")
+func headersComeWithTheLastRows() async throws {
+    let header = "| Gauge | [Price](https://example.com) | `Notes` and **more** | |"
+    let rows = (1...40).map { "| Row \($0) | \($0) € | Dry | None |" }
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
+    document.update(
+        text: ([header, "| --- | --: | --- | --- |"] + rows).joined(separator: "\n"),
+        isComplete: true
+    )
+    let reply = document.layout
+    reply.synchronousBudget = .zero
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
+    )
+    surface.reply = reply
+    reply.ensureLayout(in: (reply.height - 100)..<reply.height)
+    let table = try #require(surface.accessibilityElements?.first as? TableElement)
+    #expect(table.accessibilityDataTableCellElement(forRow: 40, column: 0) != nil)
+    #expect(table.accessibilityDataTableCellElement(forRow: 0, column: 0) == nil)
+    let headers = (0..<5).map {
+        table.accessibilityHeaderElements(forColumn: $0)?.first as? TableCellElement
+    }
+    let names = ["Gauge", "Price", "Notes and more", "", nil]
+    #expect(headers.map { $0?.accessibilityLabel } == names)
+
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    for column in 0..<4 {
+        let cell = table.accessibilityDataTableCellElement(forRow: 0, column: column)
+        #expect(cell != nil && cell === headers[column])
+    }
+    #expect(headers.map { $0?.accessibilityLabel } == names)
+}
+
+@MainActor
 @Test("An empty cell of a table with one column has no text")
 func emptyCellOfOneColumnHasNoText() async throws {
     let hosted = try await HostedSurface(

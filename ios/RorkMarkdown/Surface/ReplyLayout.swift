@@ -2908,6 +2908,20 @@ package final class ReplyLayout {
         positions[Key(id: id)].map { entries[$0].plan.count } ?? 0
     }
 
+    /// Returns the text of each cell in the first row of a table, which may not be laid out.
+    ///
+    /// - Parameter id: The id of any row of the table.
+    /// - Returns: The texts, as ``TableRowLayout/text(ofColumn:)`` gives them once the row is laid
+    ///   out, or no texts if the reply removed or replaced the table.
+    func headerTexts(ofTableWithRow id: ReplyUnitID) -> [String] {
+        guard let index = entryIndex(of: id),
+            let header = entries[index].plan.sharedUnits(from: 0, to: 1).first
+        else {
+            return []
+        }
+        return TableRow.texts(of: header, style: styleReference(of: entries[index]).style)
+    }
+
     /// Finds out how far the card of a code block or a table scrolls to show a rectangle of its
     /// content.
     ///

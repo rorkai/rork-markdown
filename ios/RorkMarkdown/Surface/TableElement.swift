@@ -11,6 +11,9 @@ package import UIKit
 /// and column and reads their latest layout, so VoiceOver keeps its place in a table while text
 /// streams in. The container holds no layout, because it can outlive the one that the reply shows.
 /// The elements of a table that is gone read nothing and open nothing.
+///
+/// A reply that opens at its end shows the last rows of a long table before the rows above them
+/// are laid out. The headers of the columns then read the text of the first row.
 package final class TableElement: UIAccessibilityElement, UIAccessibilityContainerDataTable {
     fileprivate weak var surface: MarkdownSurfaceView?
 
@@ -26,6 +29,9 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     private var columnCount = 0
     private var parts: [TablePart] = []
     private var positions: [TablePart: Int] = [:]
+
+    /// The links in the cells, and the link of each cell whose whole text is one.
+    private var links: [TablePart: LinkArea] = [:]
     private var elements: [TablePart: TablePartElement] = [:]
 
     /// Creates the container of a table in the reply that a view shows.
@@ -58,11 +64,19 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         self.serials = serials
         self.rows = rows.map(\.id)
         columnCount = (rows.first?.layout as? TableRowLayout)?.columns.widths.count ?? 0
-        parts = rows.flatMap { row in
-            (row.layout as? TableRowLayout).map { TablePart.parts(of: $0, row: row.id.index) } ?? []
+        parts = []
+        links = [:]
+        for row in rows {
+            guard let layout = row.layout as? TableRowLayout else {
+                continue
+            }
+            for (part, link) in TablePart.parts(of: layout, row: row.id.index) {
+                parts.append(part)
+                links[part] = link
+            }
         }
         positions = Dictionary(uniqueKeysWithValues: zip(parts, parts.indices))
-        elements = elements.filter { positions[$0.key] != nil }
+        elements = elements.filter { positions[$0.key] != nil || isHeader($0.key) }
     }
 
     /// Where the table shows on the screen, with the part of a wide table that its card hides.
@@ -118,13 +132,19 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         column: Int
     ) -> (any UIAccessibilityContainerDataTableCell)? {
         takeLatestRows()
-        return element(for: TablePart(row: row, column: column)) as? TableCellElement
+        let cell = TablePart(row: row, column: column)
+        return positions[cell] == nil ? nil : element(for: cell) as? TableCellElement
     }
 
     package func accessibilityHeaderElements(
         forColumn column: Int
     ) -> [any UIAccessibilityContainerDataTableCell]? {
-        accessibilityDataTableCellElement(forRow: 0, column: column).map { [$0] }
+        takeLatestRows()
+        let header = TablePart(row: 0, column: column)
+        guard isHeader(header), let cell = element(for: header) as? TableCellElement else {
+            return nil
+        }
+        return [cell]
     }
 
     /// Takes the rows that arrived since VoiceOver last read the elements of the view.
@@ -135,10 +155,11 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         _ = surface?.accessibilityElements
     }
 
-    private func element(for part: TablePart) -> TablePartElement? {
-        guard positions[part] != nil else {
-            return nil
-        }
+    private func isHeader(_ part: TablePart) -> Bool {
+        part.row == 0 && part.link == nil && (0..<columnCount).contains(part.column)
+    }
+
+    private func element(for part: TablePart) -> TablePartElement {
         if let element = elements[part] {
             return element
         }
@@ -149,8 +170,27 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         return element
     }
 
+    /// Returns the text of a header cell, which can come before the layout of its row, or `nil` for
+    /// any other part and for a table that is gone.
+    fileprivate func headerText(of part: TablePart) -> String? {
+        guard isHeader(part), let row = rows.first, let reply, surface?.reply === reply else {
+            return nil
+        }
+        let texts = reply.headerTexts(ofTableWithRow: row)
+        return texts.indices.contains(part.column) ? texts[part.column] : nil
+    }
+
+    /// Returns the link of a part in the latest layout of the reply, or `nil` if the part has none
+    /// or its row is not laid out.
+    ///
+    /// Looking a link up takes the same time however many links the cell has.
+    fileprivate func link(of part: TablePart) -> LinkArea? {
+        row(part.row) == nil ? nil : links[part]
+    }
+
     /// Returns a row in the latest layout of the reply, or `nil` if it is not laid out.
     fileprivate func row(_ index: Int) -> (unit: PlacedUnit, layout: TableRowLayout)? {
+        takeLatestRows()
         guard let first = rows.first?.index, rows.indices.contains(index - first),
             let reply, surface?.reply === reply,
             let unit = reply.unit(rows[index - first]),
@@ -183,19 +223,25 @@ private struct TablePart: Hashable {
     var link: Link?
 
     /// Returns the cells of a row, each followed by its links.
-    static func parts(of layout: TableRowLayout, row: Int) -> [TablePart] {
-        (0..<layout.cellCount).flatMap { column in
+    ///
+    /// A cell comes with a link of its own only if the link is its whole text.
+    static func parts(
+        of layout: TableRowLayout,
+        row: Int
+    ) -> [(part: TablePart, link: LinkArea?)] {
+        (0..<layout.cellCount).flatMap { column -> [(part: TablePart, link: LinkArea?)] in
             let cell = TablePart(row: row, column: column)
-            guard layout.link(fillingColumn: column) == nil else {
-                return [cell]
+            if let link = layout.link(fillingColumn: column) {
+                return [(cell, link)]
             }
             var positions: [String: Int] = [:]
-            let links = layout.links(ofColumn: column).map { link in
-                let position = positions[link.destination, default: 0]
-                positions[link.destination] = position + 1
-                return Link(destination: link.destination, position: position)
-            }
-            return [cell] + links.map { TablePart(row: row, column: column, link: $0) }
+            return [(cell, nil)]
+                + layout.links(ofColumn: column).map { link in
+                    let position = positions[link.destination, default: 0]
+                    positions[link.destination] = position + 1
+                    let name = Link(destination: link.destination, position: position)
+                    return (TablePart(row: row, column: column, link: name), link)
+                }
         }
     }
 }
@@ -227,15 +273,7 @@ package class TablePartElement: CardContentElement {
 
     /// The link that activating the element opens, or `nil` for a cell with other text.
     private var link: LinkArea? {
-        guard let layout = row?.layout else {
-            return nil
-        }
-        guard let name = part.link else {
-            return layout.link(fillingColumn: part.column)
-        }
-        let links = layout.links(ofColumn: part.column)
-            .filter { $0.destination == name.destination }
-        return links.indices.contains(name.position) ? links[name.position] : nil
+        table?.link(of: part)
     }
 
     override var areas: [Area] {
@@ -249,7 +287,10 @@ package class TablePartElement: CardContentElement {
 
     package override var accessibilityLabel: String? {
         get {
-            part.link == nil ? row?.layout.text(ofColumn: part.column) : link?.text
+            guard part.link == nil else {
+                return link?.text
+            }
+            return row?.layout.text(ofColumn: part.column) ?? table?.headerText(of: part)
         }
         set {}
     }
