@@ -366,6 +366,9 @@ package final class MarkdownSurfaceView: UIView {
     /// the gesture finds the text that the reader sees.
     var isTrackingTextInteraction = false
 
+    /// Whether the view updates the handles of the selection at the next frame.
+    var waitsToUpdateHandles = false
+
     /// The texts of the units that hold the two ends of the selection, from the layout that the
     /// selection last matched.
     private var selectedUnitTexts: (start: ReplyUnitText, end: ReplyUnitText)?

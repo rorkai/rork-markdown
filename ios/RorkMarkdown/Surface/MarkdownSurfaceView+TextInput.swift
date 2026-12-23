@@ -10,6 +10,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             selection.map { SurfaceTextRange(start: $0.start, end: $0.end) }
         }
         set {
+            defer { updateSelectionDisplay() }
             guard let reply, let range = newValue as? SurfaceTextRange,
                 let start = range.startPosition.position, let end = range.endPosition.position
             else {
@@ -53,6 +54,16 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// Always `false`, which keeps the keyboard hidden while the view is the first responder.
     package var isEditable: Bool {
         false
+    }
+
+    /// The bounds of the view, which let a finger take a selection handle by its round end above
+    /// the first line or below the last one.
+    ///
+    /// UIKit puts a round end that lies outside this rectangle on top of the views around the
+    /// view. Without the rectangle it compares the round end with the bounds of the enclosing
+    /// scroll view, and the touch then goes to another view (iOS 26.5 and 27.2, 2026-12-23).
+    package var unobscuredContentRect: CGRect {
+        bounds
     }
 
     /// Returns the text of a range, with a line break between two units.
@@ -394,10 +405,35 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Asks UIKit to draw the selection again, with the rectangles it gets next.
+    ///
+    /// The view asks twice more at the next frame and lays out the handles in between. UIKit
+    /// decides during an update which round ends of the handles go on top of other views, and it
+    /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23).
     func updateSelectionDisplay() {
-        for case let display as UITextSelectionDisplayInteraction in interactions {
-            display.setNeedsSelectionUpdate()
+        selectionDisplay?.setNeedsSelectionUpdate()
+        guard selection != nil, !waitsToUpdateHandles else {
+            return
         }
+        waitsToUpdateHandles = true
+        let nextFrame = reply?.nextFrame ?? { NextFrame.main.schedule($0) }
+        nextFrame { [weak self] in
+            guard let self else {
+                return
+            }
+            waitsToUpdateHandles = false
+            guard selection != nil, let display = selectionDisplay else {
+                return
+            }
+            display.layoutManagedSubviews()
+            for handle in display.handleViews {
+                handle.layoutIfNeeded()
+            }
+            display.layoutManagedSubviews()
+        }
+    }
+
+    private var selectionDisplay: UITextSelectionDisplayInteraction? {
+        interactions.lazy.compactMap { $0 as? UITextSelectionDisplayInteraction }.first
     }
 
     private func position(_ position: UITextPosition) -> ReplyTextPosition? {
