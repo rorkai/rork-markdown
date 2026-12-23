@@ -374,12 +374,103 @@ extension ReplyLayout {
                 text += part.text
             }
         }
+        return Self.copyCharacters(of: text)
+    }
+
+    /// Returns text with a line feed for each line break inside a paragraph and without zero-width
+    /// spaces, as every copy holds it.
+    nonisolated static func copyCharacters(of text: String) -> String {
+        guard text.unicodeScalars.contains(where: { $0 == "\u{200B}" || $0 == "\u{2028}" }) else {
+            return text
+        }
         return String(
             String.UnicodeScalarView(
                 text.unicodeScalars.lazy.filter { $0 != "\u{200B}" }.map {
                     $0 == "\u{2028}" ? "\n" : $0
                 }
             )
+        )
+    }
+
+    /// Returns the HTML of the text between two positions, as ``HTMLExcerpt`` describes.
+    ///
+    /// - Returns: `nil` if `end` does not come after `start`, when the text has no formatting, and
+    ///   while a new style or image renderer waits for the layout.
+    package func copiedHTML(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String? {
+        var blocks: [[HTMLExcerpt]] = []
+        var last: ReplyUnitID?
+        var isComplete = true
+        forEachUnit(from: start, to: end) { unit, range, _ in
+            guard !range.isEmpty else {
+                return true
+            }
+            guard let excerpt = htmlExcerpt(range, of: unit) else {
+                isComplete = false
+                return false
+            }
+            if let last, last.isInSameBlock(as: unit.id) {
+                blocks[blocks.count - 1].append(excerpt)
+            } else {
+                blocks.append([excerpt])
+            }
+            last = unit.id
+            return true
+        }
+        return isComplete ? HTMLExcerpt.html(of: blocks) : nil
+    }
+
+    /// Finds the records behind a range of a unit's text, or returns `nil` when a new style or image
+    /// renderer waits for the layout and gives another text.
+    private func htmlExcerpt(_ selection: Range<Int>, of unit: PlacedUnit) -> HTMLExcerpt? {
+        guard let (shown, style) = shownUnit(unit.id) else {
+            return nil
+        }
+        let row = unit.layout as? TableRowLayout
+        let isRow = row != nil
+        let blocks = isRow ? TableRow.cellBlocks(of: shown) : [shown.block]
+        let texts = zip(blocks, row?.cellLayouts ?? [unit.layout]).map { block, layout in
+            BlockText(
+                block: block,
+                source: shown.source,
+                style: style,
+                width: width,
+                children: isRow ? nil : shown.children,
+                fonts: layout is CoreBlockLayout ? .shared : nil,
+                imageRenderer: imageRenderer,
+                locatesRecords: true
+            )
+        }
+        var text = ""
+        var length = 0
+        var ranges: [Range<Int>?] = isRow ? [nil, nil] : []
+        for (index, part) in texts.enumerated() {
+            if index > 0 {
+                text += "\t"
+                length += 1
+            }
+            let shown =
+                texts.count > 1
+                ? TableRowLayout.shownText(of: part.string.string) : part.string.string
+            let start = length
+            text += shown
+            length += shown.utf16.count
+            ranges += part.recordRanges.dropFirst(isRow ? 1 : 0).map { range in
+                range.map { (start + $0.lowerBound)..<(start + $0.upperBound) }?
+                    .clamped(to: start..<length)
+            }
+        }
+        guard text.utf16.elementsEqual(unit.layout.text.utf16) else {
+            return nil
+        }
+        if isRow {
+            ranges.replaceSubrange(0..<2, with: [0..<length, 0..<length])
+        }
+        return HTMLExcerpt(
+            records: shown.block.records,
+            ranges: ranges,
+            layout: unit.layout,
+            selection: selection,
+            firstPosition: shown.children?.positions.lowerBound ?? 0
         )
     }
 

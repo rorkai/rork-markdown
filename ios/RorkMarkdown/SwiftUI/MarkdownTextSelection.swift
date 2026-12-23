@@ -9,9 +9,16 @@ extension View {
     ///
     /// Selection is on by default. A long press or a double tap selects a word and shows the edit
     /// menu, and the reader drags the handles to select more of the same view's text. The copied
-    /// text joins the blocks with empty lines, and list markers and numbers stay in it. Turn
-    /// selection off where a long press on the text should reach a gesture of an enclosing view,
-    /// such as a context menu. A long press on a link opens the link's own menu either way.
+    /// text joins the blocks with empty lines, and list markers and numbers stay in it. The
+    /// pasteboard holds it as HTML too, so an app that pastes formatted text keeps headings, lists,
+    /// tables and bold text. A link keeps its address when it opens a web page, a mail or a phone
+    /// call. An image is its alternative text in both forms.
+    ///
+    /// Words from inside one paragraph, heading or table cell keep only their own formatting, so
+    /// that they paste into a line. Text without any formatting is copied as plain text only.
+    ///
+    /// Turn selection off where a long press on the text should reach a gesture of an enclosing
+    /// view, such as a context menu. A long press on a link opens the link's own menu either way.
     ///
     /// A Markdown view that keeps a growing reply at the end of a scroll view stops doing so
     /// while the reader touches the scroll view or holds a selection in it, so the selected text
