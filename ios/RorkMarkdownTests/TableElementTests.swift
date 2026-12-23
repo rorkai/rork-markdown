@@ -109,6 +109,8 @@ func tableElementsOfAnotherReplyAreEmpty() async throws {
     #expect(cells.map(\.accessibilityLabel) == ["Tipping", "Guide"])
 
     hosted.surface.reply = other.document.layout
+    #expect(table.accessibilityElementCount() == 0)
+    #expect(table.accessibilityRowCount() == 0)
     #expect(cells.map(\.accessibilityLabel) == [nil, nil])
     #expect(cells.allSatisfy { !$0.accessibilityActivate() })
 

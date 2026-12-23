@@ -49,6 +49,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     /// must not look for them there.
     func retire() {
         surface = nil
+        update(rows: [], rowCount: 0)
     }
 
     /// Returns whether the container belongs to the table of a row.
