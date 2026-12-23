@@ -40,6 +40,14 @@ also sets how much space each cell leaves around its text. To color or underline
 blocks, such as links and code spans, pass text attributes for a ``MarkdownInlineElement``. Set
 the space between blocks with `markdownBlockSpacing(_:)`.
 
+TeX math is typeset in place. The view reads formulas between `$…$` or `\(…\)` in a line of text,
+between `$$…$$` or `\[…\]` on lines of their own, and in fenced code blocks whose info string is
+`math`. A price such as `$5` stays text. To choose the delimiters that count, pass
+``MarkdownMathDelimiters`` to `markdownMathDelimiters(_:)`. An empty set turns math off. Write a
+``MarkdownMathBlockStyle`` to change how formulas on lines of their own look, and pass text
+attributes for ``MarkdownInlineElement/math`` to color the ones in a line. A formula in a table cell
+shows its source for now.
+
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
 
@@ -76,6 +84,12 @@ list items, and strikethrough and links for bare URLs and email addresses.
 - ``MarkdownTableStyle``
 - ``MarkdownTableStyleConfiguration``
 - ``MarkdownTable``
+
+### Showing Math
+
+- ``MarkdownMathDelimiters``
+- ``MarkdownMathBlockStyle``
+- ``MarkdownMathBlockStyleConfiguration``
 
 ### Styling Text
 

@@ -1,7 +1,7 @@
 import CoreText
 import IOSurface
 import Metal
-@_spi(Math) import RorkMarkdown
+import RorkMarkdown
 import Testing
 import UIKit
 

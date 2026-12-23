@@ -47,16 +47,23 @@ public import CoreGraphics
     ///   - theme: The fonts, colors and spacing of the text.
     ///   - width: The width in points that the text wraps at.
     ///   - text: The Markdown text so far.
+    ///   - mathDelimiters: The TeX delimiters that the document reads as math, where an empty set
+    ///     turns math off.
     ///   - imageRenderer: The renderer that draws the images, or `nil` to show their alternative
     ///     text.
     public init(
         theme: MarkdownTheme,
         width: CGFloat,
         text: String = "",
+        mathDelimiters: MarkdownMathDelimiters = .all,
         imageRenderer: (any MarkdownImageRenderer)? = nil
     ) {
         sharedStyle = SharedLayoutStyle.of(theme)
-        reply = ReplyDocument(width: width, style: sharedStyle.style)
+        reply = ReplyDocument(
+            width: width,
+            style: sharedStyle.style,
+            mathDelimiters: mathDelimiters
+        )
         self.imageRenderer = imageRenderer
         reply.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
         if !text.isEmpty {
@@ -148,9 +155,11 @@ public import CoreGraphics
     ///
     /// The height is an estimate before the first layout and while blocks wait for layout work
     /// off the main thread. A long text that a parse off the main thread reads also keeps an
-    /// estimate until the parse ends. While a view waits for the strips of a change, the height
-    /// is that of the layout the view shows, and it changes once the view shows the new layout.
-    /// Each change of the height reports through ``layoutChangeHandler``.
+    /// estimate until the parse ends. Text after a single `$` that can still be a formula or a
+    /// price is hidden for at most 400 milliseconds, and the height leaves it out. While a view
+    /// waits for the strips of a change, the height is that of the layout the view shows, and it
+    /// changes once the view shows the new layout. Each change of the height reports through
+    /// ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
         reply.isHeightEstimated
     }
