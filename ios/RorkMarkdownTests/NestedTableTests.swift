@@ -176,6 +176,51 @@ func wideNestedTableScrollsWithinItsCard() async throws {
 
 @MainActor
 @Test(
+    "A long press beside a scrolled card finds a word that shows",
+    arguments: [
+        "> ```\n> // \(String(repeating: "rain = step(4) ", count: 12))\n> ```",
+        "- Text\n\n  \(String(repeating: "| Rain gauge ", count: 12))|\n  \(String(repeating: "| --- ", count: 12))|",
+        "- אב\n\n  \(String(repeating: "| מחירים ", count: 12))|\n  \(String(repeating: "| --- ", count: 12))|",
+        "- Text\n\n  \(String(repeating: "| Long heading<br>A | B ", count: 6))|\n  \(String(repeating: "| --- ", count: 12))|",
+    ],
+    TextEngine.allCases
+)
+func longPressBesideAScrolledCardFindsShownWord(text: String, engine: TextEngine) async throws {
+    let reply = await laidOutReply(text, engine: engine).layout
+    let card = try #require(cards(of: reply).first)
+    let isRightToLeft = card.content.lowerBound < card.frame.minX
+    let hidden = card.content.upperBound - card.content.lowerBound - card.frame.width
+    try #require(hidden > 200)
+    let line = try #require(reply.allUnits().first { $0.card == card.id })
+    let y = line.top + line.layout.height * 0.6
+    let beside = CGPoint(x: isRightToLeft ? reply.width : 0, y: y)
+    let edge = CGPoint(x: isRightToLeft ? card.frame.maxX - 2 : card.frame.minX + 2, y: y)
+    #expect(abs(beside.x - edge.x) > 10)
+    #expect(reply.closestPosition(to: beside) == reply.closestPosition(to: edge))
+    let letters = line.layout.text.utf16.enumerated()
+        .filter { Unicode.Scalar($1).map(CharacterSet.alphanumerics.contains) ?? false }
+        .map(\.offset)
+    for distance in stride(from: 0, through: hidden, by: 4) {
+        let offsets = [card.id: isRightToLeft ? -distance : distance]
+        let caret = try #require(reply.closestPosition(to: beside, scrolledBy: offsets)).offset
+        let sides = [caret - 1, caret].filter { $0 >= 0 }
+        var word = sides.filter(letters.contains)
+        if word.isEmpty {
+            word = letters.last { $0 < caret }.map { [$0] } ?? sides
+        }
+        let shows = word.contains { character in
+            let ends = [character, character + 1].map {
+                ReplyTextPosition(unit: line.id, offset: $0)
+            }
+            return reply.selectionRects(from: ends[0], to: ends[1], scrolledBy: offsets)
+                .contains { $0.rect.width > 0 }
+        }
+        #expect(shows)
+    }
+}
+
+@MainActor
+@Test(
     "The marker of an item that starts with a table sits on the baseline of the header row",
     arguments: TextEngine.allCases
 )

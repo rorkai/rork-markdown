@@ -488,6 +488,13 @@ extension ReplyLayout {
 
     /// Returns the position nearest to a point.
     ///
+    /// Beside a card, that is the position at the card's nearest edge. If a long press there would
+    /// select a word that is scrolled out of view, it is the position at the nearest word that shows
+    /// in the same line of code or row of a table instead.
+    ///
+    /// UIKit asks for the position again during a long press and extends the selection to it. The
+    /// answer is therefore the same for a long press and for a handle of the selection.
+    ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the reply.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
@@ -502,7 +509,13 @@ extension ReplyLayout {
             return nil
         }
         let local = local(point, in: unit, scrolledBy: offsets)
-        return ReplyTextPosition(unit: unit.id, offset: unit.layout.offset(closestTo: local))
+        guard let card = card(of: unit, at: local.y), !card.columns.contains(point.x) else {
+            return ReplyTextPosition(unit: unit.id, offset: unit.layout.offset(closestTo: local))
+        }
+        let left = card.columns.lowerBound + offset(of: card.id, in: offsets)
+        let shown = left...(left + (card.columns.upperBound - card.columns.lowerBound))
+        let caret = Self.caret(atEdge: local, of: shown, in: unit.layout)
+        return ReplyTextPosition(unit: unit.id, offset: caret)
     }
 
     /// Returns the character under a point.
@@ -803,16 +816,81 @@ extension ReplyLayout {
         return offset(of: card(of: unit, formulaCard: formulaCard)?.id, in: offsets)
     }
 
+    /// Returns the card that a unit draws on at a height in points from the top of the unit.
+    private func card(of unit: PlacedUnit, at y: CGFloat) -> CardInterior? {
+        card(of: unit, formulaCard: unit.layout.formulaCard(at: y))
+    }
+
     /// Returns a point of the reply in a unit's coordinates, moved by the scroll offset of the card
-    /// that it falls on.
+    /// that the unit draws on at the height of the point.
+    ///
+    /// The space beside a card does not scroll, so a point there counts as one at the nearest edge
+    /// of the card.
     private func local(
         _ point: CGPoint,
         in unit: PlacedUnit,
         scrolledBy offsets: [CardID: CGFloat]
     ) -> CGPoint {
         let y = point.y - unit.top
-        let card = card(of: unit, formulaCard: unit.layout.formulaCard(at: y))
-        return CGPoint(x: point.x + offset(of: card?.id, in: offsets), y: y)
+        guard let card = card(of: unit, at: y) else {
+            return CGPoint(x: point.x, y: y)
+        }
+        let x = min(max(point.x, card.columns.lowerBound), card.columns.upperBound)
+        return CGPoint(x: x + offset(of: card.id, in: offsets), y: y)
+    }
+
+    /// Returns the caret for a touch at an edge of the part of a card that shows.
+    ///
+    /// A long press selects the word beside the caret, or the one before it if the caret stands
+    /// between spaces and punctuation. The caret moves away from the edge only if that word does
+    /// not show, for example where only the padding of a table's cell does.
+    ///
+    /// - Parameters:
+    ///   - edge: A point at the left or the right edge.
+    ///   - shown: The horizontal places in the unit's coordinates that show.
+    ///   - layout: The layout of the unit.
+    /// - Returns: The caret nearest to `edge`, or the first one from there beside a word that shows.
+    private static func caret(
+        atEdge edge: CGPoint,
+        of shown: ClosedRange<CGFloat>,
+        in layout: any UnitLayout
+    ) -> Int {
+        let text = layout.text as NSString
+        func isInWord(_ offset: Int) -> Bool {
+            (0..<text.length).contains(offset) && isPartOfWord(text.character(at: offset))
+        }
+        func shows(_ offset: Int) -> Bool {
+            layout.frames(of: [layout.characterRange(containing: offset)]).joined().contains {
+                let width = min($0.maxX, shown.upperBound) - max($0.minX, shown.lowerBound)
+                return width > 0 && width >= min($0.width / 2, 8)
+            }
+        }
+        let caret = layout.offset(closestTo: edge)
+        let line = text.lineRange(for: NSRange(location: caret, length: 0))
+        var word = [caret - 1, caret].filter(isInWord)
+        if word.isEmpty, let last = (line.location..<caret).last(where: isInWord) {
+            word = [last]
+        }
+        guard !word.isEmpty, !word.contains(where: shows) else {
+            return caret
+        }
+        let isLeft = edge.x == shown.lowerBound
+        let otherEdge = isLeft ? shown.upperBound : shown.lowerBound
+        let places = Array(stride(from: edge.x, to: otherEdge, by: isLeft ? 4 : -4)) + [otherEdge]
+        return places.lazy
+            .map { layout.offset(closestTo: CGPoint(x: $0, y: edge.y)) }
+            .first { [$0 - 1, $0].contains { isInWord($0) && shows($0) } } ?? caret
+    }
+
+    /// Returns whether a UTF-16 code unit belongs to a letter, a digit, an emoji or another
+    /// character that a long press can select by itself, unlike a space or punctuation.
+    private static func isPartOfWord(_ character: unichar) -> Bool {
+        guard let character = Unicode.Scalar(character).map(Character.init) else {
+            return true
+        }
+        return character.isASCII
+            ? character.isLetter || character.isNumber
+            : !character.isWhitespace && !character.isPunctuation
     }
 
     /// Moves a rectangle by the scroll offset of its card and cuts it to the inside of the card,
