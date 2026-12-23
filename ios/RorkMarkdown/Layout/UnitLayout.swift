@@ -348,7 +348,9 @@ package protocol UnitLayout: AnyObject {
     ) -> [TextRectangle]
 
     /// The glyphs and rectangles of all lines as a value that any thread can read, or `nil` if only
-    /// the layout itself can collect them, as one from TextKit 2.
+    /// the layout itself can collect them.
+    ///
+    /// It is `nil` for a ``BlockLayout`` that has not run ``BlockLayout/prepareGlyphRuns()``.
     var drawing: (any UnitDrawing)? { get }
 }
 

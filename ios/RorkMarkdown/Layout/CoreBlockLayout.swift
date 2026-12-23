@@ -240,7 +240,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// What the block draws, which the layout fills in while it lays out and a strip reads later on
     /// another thread.
-    private var blockDrawing: BlockDrawing
+    private var blockDrawing = BlockDrawing()
 
     private var paragraphs: [BlockDrawing.Paragraph] { blockDrawing.paragraphs }
     private var lineParts: [[BlockDrawing.LinePart]] { blockDrawing.lineParts }
@@ -250,9 +250,7 @@ package final class CoreBlockLayout: UnitLayout {
     private var lineBackgrounds: [[TextRectangle]] { blockDrawing.lineBackgrounds }
     private var lineDecorations: [TextDecorations?] { blockDrawing.lineDecorations }
     private var formulaRules: [Int: [FormulaRule]] { blockDrawing.formulaRules }
-    private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] { blockDrawing.taskBoxes }
-    private var placedRules: [TextRectangle] { blockDrawing.placedRules }
-    private var rulesByLine: [[Int]] { blockDrawing.rulesByLine }
+    private var shapes: BlockShapes { blockDrawing.shapes }
 
     /// The font of the text up to each UTF-16 offset of ``text``, in the order of the text.
     private var textFonts: [(end: Int, font: UIFont)] = []
@@ -304,7 +302,6 @@ package final class CoreBlockLayout: UnitLayout {
     ) throws(CoreFontState.Failure) {
         self.width = width
         self.style = style
-        blockDrawing = BlockDrawing(taskBoxStyle: style.taskBox)
         let kind = block.records.first?.kind
         rootKind = kind
         self.wrapsLines = wrapsLines && kind != .code
@@ -1120,7 +1117,7 @@ package final class CoreBlockLayout: UnitLayout {
                     decorations(ofLine: $0, from: decorated, characters: characters)
                 }
             }
-            blockDrawing.taskBoxes = placeTaskBoxes(
+            blockDrawing.shapes.taskBoxes = placeTaskBoxes(
                 blockText.taskBoxes,
                 in: string,
                 characters: characters
@@ -1153,11 +1150,7 @@ package final class CoreBlockLayout: UnitLayout {
         }
         placeQuoteRules(blockText.quotes)
         for (index, rule) in thematicBreakRules.sorted(by: { $0.key < $1.key }) {
-            if rulesByLine.isEmpty {
-                blockDrawing.rulesByLine = Array(repeating: [], count: lines.count)
-            }
-            blockDrawing.rulesByLine[index].append(placedRules.count)
-            blockDrawing.placedRules.append(rule)
+            blockDrawing.shapes.add(rule, onLines: index...index, of: lines.count)
         }
         paintedExtents = lines.indices.map(paintedExtent(ofLine:))
         let painted = paintedExtents.compactMap(\.self)
@@ -1165,8 +1158,8 @@ package final class CoreBlockLayout: UnitLayout {
             paintedExtents = []
         }
         if let extent = verticalInkExtent,
-            let top = (painted.map(\.lowerBound) + placedRules.map(\.frame.minY)).min(),
-            let bottom = (painted.map(\.upperBound) + placedRules.map(\.frame.maxY)).max()
+            let top = (painted.map(\.lowerBound) + shapes.rules.map(\.frame.minY)).min(),
+            let bottom = (painted.map(\.upperBound) + shapes.rules.map(\.frame.maxY)).max()
         {
             verticalInkExtent =
                 min(extent.lowerBound, top)...max(extent.upperBound, bottom)
@@ -1207,7 +1200,7 @@ package final class CoreBlockLayout: UnitLayout {
                 contentWidth = (widestLine + trailingPadding).rounded(.up)
             }
         }
-        blockDrawing.findColors()
+        blockDrawing.storeColors()
         retainedBytes = estimateRetainedBytes()
     }
 
@@ -1353,7 +1346,7 @@ package final class CoreBlockLayout: UnitLayout {
         _ spans: [TaskBoxSpan],
         in string: NSAttributedString,
         characters: NSString
-    ) -> [(frame: CGRect, isChecked: Bool, line: Int)] {
+    ) -> [TaskBox] {
         spans.compactMap { task in
             guard let index = line(containing: task.location) else {
                 return nil
@@ -1372,7 +1365,12 @@ package final class CoreBlockLayout: UnitLayout {
                 font: string.attribute(.font, at: task.location, effectiveRange: nil) as? UIFont,
                 isRightToLeft: placements[index].isRightToLeft
             )
-            return (frame, task.isChecked, index)
+            return TaskBox(
+                frame: frame,
+                isChecked: task.isChecked,
+                line: index,
+                style: style.taskBox
+            )
         }
     }
 
@@ -1420,7 +1418,7 @@ package final class CoreBlockLayout: UnitLayout {
         for case let decorations? in lineDecorations {
             bytes += 320 * decorations.segmentCount + 18 * decorations.glyphCount
         }
-        bytes += 64 * taskBoxes.count
+        bytes += MemoryLayout<TaskBox>.stride * shapes.taskBoxes.count
         bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
         bytes += formulaRules.values.reduce(0) { $0 + 80 * $1.count }
         bytes += MemoryLayout<FormulaCard>.stride * formulaCards.count
@@ -1635,9 +1633,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// paints none of them.
     private func paintedExtent(ofLine index: Int) -> ClosedRange<CGFloat>? {
         var frames = index < lineBackgrounds.count ? lineBackgrounds[index].map(\.frame) : []
-        let firstBox = taskBoxes.partitioningIndex { $0.line >= index }
-        let endBox = taskBoxes.partitioningIndex { $0.line > index }
-        frames += taskBoxes[firstBox..<endBox].map(\.frame)
+        frames += shapes.taskBoxes[shapes.taskBoxIndices(lines: index..<index + 1)].map(\.frame)
         if let rule = thematicBreakRules[index] {
             frames.append(rule.frame)
         }
@@ -1724,9 +1720,6 @@ package final class CoreBlockLayout: UnitLayout {
             else {
                 continue
             }
-            if rulesByLine.isEmpty {
-                blockDrawing.rulesByLine = Array(repeating: [], count: lines.count)
-            }
             var start = indices.lowerBound
             for end in indices {
                 let isRightToLeft = placements[start].isRightToLeft
@@ -1743,11 +1736,10 @@ package final class CoreBlockLayout: UnitLayout {
                     width: style.quoteRuleWidth,
                     height: lines[end].bounds.maxY - top
                 )
-                for index in start...end {
-                    blockDrawing.rulesByLine[index].append(placedRules.count)
-                }
-                blockDrawing.placedRules.append(
-                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor)
+                blockDrawing.shapes.add(
+                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor),
+                    onLines: start...end,
+                    of: lines.count
                 )
                 start = end + 1
             }
@@ -2110,10 +2102,10 @@ package final class CoreBlockLayout: UnitLayout {
                 ink.add(extent)
             }
         }
-        for rule in placedRules {
+        for rule in shapes.rules {
             ink.add(rule.frame.minX...rule.frame.maxX)
         }
-        for box in taskBoxes {
+        for box in shapes.taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
         }
         return (ink.drawnExtent, ink.largestGlyphs)
@@ -2169,10 +2161,11 @@ package final class CoreBlockLayout: UnitLayout {
     /// the run's ink, because antialiasing moves the drawn pixels past the ink.
     package func bottom(ofLines range: Range<Int>) -> CGFloat {
         var bottom = boxBottom(ofLines: range)
+        let rulesByLine = shapes.rulesByLine
         if let last = range.clamped(to: rulesByLine.indices).last {
             let next = last + 1 < rulesByLine.count ? rulesByLine[last + 1] : []
             for rule in rulesByLine[last] where !next.contains(rule) {
-                bottom = max(bottom, placedRules[rule].frame.maxY.rounded(.up))
+                bottom = max(bottom, shapes.rules[rule].frame.maxY.rounded(.up))
             }
         }
         for index in range.clamped(to: placements.indices) {
@@ -2283,12 +2276,9 @@ package final class CoreBlockLayout: UnitLayout {
             drawingIn: heights,
             scale: Self.scale(of: context)
         )
-        var rules: Set<Int> = []
-        for line in range.clamped(to: rulesByLine.indices) {
-            rules.formUnion(rulesByLine[line])
-        }
-        for index in rules.sorted() {
-            let rule = placedRules[index].frame
+        let rulesByLine = shapes.rulesByLine
+        for index in shapes.ruleIndices(lines: range) {
+            let rule = shapes.rules[index].frame
             let continuesAbove =
                 range.lowerBound > 0 && rulesByLine[range.lowerBound - 1].contains(index)
             let continuesBelow =
@@ -2304,11 +2294,11 @@ package final class CoreBlockLayout: UnitLayout {
             )
             if !visible.isEmpty {
                 rectangles.append(
-                    TextRectangle(kind: .rule, frame: visible, color: placedRules[index].color)
+                    TextRectangle(kind: .rule, frame: visible, color: shapes.rules[index].color)
                 )
             }
         }
-        rectangles += blockDrawing.taskBoxRectangles(lines: range)
+        rectangles += shapes.taskBoxRectangles(lines: range)
         let runs = glyphRuns(lines: RangeSet(range), drawingIn: heights)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)

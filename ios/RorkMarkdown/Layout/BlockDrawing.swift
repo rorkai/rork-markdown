@@ -6,9 +6,6 @@ package import UIKit
 /// The arrays share their storage with the layout, so a copy takes no more memory than the
 /// references. Lines count as in ``UnitLayout/lines``.
 struct BlockDrawing: UnitDrawing {
-    /// The look of the boxes of task list items.
-    let taskBoxStyle: TaskBoxStyle
-
     var paragraphs: [Paragraph] = []
 
     /// The parts of each line, from the top.
@@ -34,20 +31,18 @@ struct BlockDrawing: UnitDrawing {
     /// The rules of the formulas on each line that has some, by the index of the line.
     var formulaRules: [Int: [FormulaRule]] = [:]
 
-    /// The task boxes in the order of their lines, with the index of each one's line.
-    var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
-
-    /// The rules beside quotes and those that draw thematic breaks.
-    var placedRules: [TextRectangle] = []
-
-    /// The indices in ``placedRules`` of the rules on each line, or no entries without any rule.
-    var rulesByLine: [[Int]] = []
+    /// The rules and task boxes beside the text.
+    var shapes = BlockShapes()
 
     /// The parts of formulas that scroll on cards of their own, in the order of their lines.
     var formulaCards: [FormulaCard] = []
 
-    /// The colors that ``findColors()`` found.
-    private(set) var colors: [UIColor] = []
+    /// The ``colors`` of a block whose text has many pieces, or `nil` for any other block.
+    ///
+    /// Every strip of the block asks for the colors on the main actor, and highlighted code has
+    /// hundreds of pieces to look through. Most blocks have one or two, and an array for each of
+    /// them would only take memory.
+    private var storedColors: [UIColor]?
 
     /// One paragraph of the block's text and the core's layout of it.
     struct Paragraph {
@@ -107,24 +102,27 @@ struct BlockDrawing: UnitDrawing {
         var start: Int
     }
 
-    init(taskBoxStyle: TaskBoxStyle) {
-        self.taskBoxStyle = taskBoxStyle
+    var colors: [UIColor] { storedColors ?? findColors() }
+
+    /// Stores ``colors`` if the block's text has many pieces, once everything else is in place.
+    mutating func storeColors() {
+        if textColors.count > 8 {
+            storedColors = findColors()
+        }
     }
 
-    /// Finds ``colors``, once everything else is in place.
-    mutating func findColors() {
+    private func findColors() -> [UIColor] {
         var found = ColorObjects()
-        found.insert(contentsOf: textColors.map(\.color))
+        for (_, color) in textColors {
+            found.insert(color)
+        }
         found.insert(contentsOf: lineBackgrounds.joined().map(\.color))
         for case let decorations? in lineDecorations {
             found.insert(contentsOf: decorations.colors)
         }
         found.insert(contentsOf: formulaRules.values.joined().map(\.color))
-        found.insert(contentsOf: placedRules.map(\.color))
-        if !taskBoxes.isEmpty {
-            found.insert(contentsOf: taskBoxStyle.colors)
-        }
-        colors = found.colors
+        found.insert(contentsOf: shapes.colors)
+        return found.colors
     }
 
     /// Returns the color of the character at a UTF-16 offset of the block's text.
@@ -242,15 +240,8 @@ struct BlockDrawing: UnitDrawing {
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle] {
-        var rectangles = textRectangles(lines: range, drawingIn: heights, scale: scale)
-        var rules: Set<Int> = []
-        for line in range.clamped(to: rulesByLine.indices) {
-            rules.formUnion(rulesByLine[line])
-        }
-        for index in rules.sorted() {
-            rectangles.append(placedRules[index])
-        }
-        return rectangles + taskBoxRectangles(lines: range)
+        textRectangles(lines: range, drawingIn: heights, scale: scale)
+            + shapes.rectangles(lines: range)
     }
 
     /// Returns the rectangles that move with the text of some of the block's lines, as
@@ -283,15 +274,5 @@ struct BlockDrawing: UnitDrawing {
             rectangles.append(rule.rectangle(scale: scale))
         }
         return rectangles
-    }
-
-    /// Returns the rectangles that draw the task boxes on some of the block's lines, with the
-    /// check mark of a checked box after it.
-    func taskBoxRectangles(lines range: Range<Int>) -> [TextRectangle] {
-        let start = taskBoxes.partitioningIndex { $0.line >= range.lowerBound }
-        let end = taskBoxes.partitioningIndex { $0.line >= range.upperBound }
-        return taskBoxes[start..<end].flatMap { box in
-            taskBoxStyle.rectangles(in: box.frame, isChecked: box.isChecked)
-        }
     }
 }
