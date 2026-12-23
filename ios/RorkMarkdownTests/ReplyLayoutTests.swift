@@ -641,6 +641,34 @@ func firstScreenLeavesLongParagraphToTheJob() async {
     #expect(reply.height == whole.height)
 }
 
+@MainActor
+@Test("Code scrolls as far as its widest line after the lines at its end get shorter or longer")
+func codeScrollsAsFarAsItsWidestLine() async throws {
+    let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
+    func code(lastLineLength: Int) -> TestDocument {
+        let lines = [String(repeating: "a", count: 100)] + Array(repeating: "let x = 1", count: 98)
+        return TestDocument([
+            .code(info: "swift", lines: lines + [String(repeating: "b", count: lastLineLength)])
+        ])
+    }
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(code(lastLineLength: 200), jobs: jobs)
+    await reply.laidOut()
+    try #require(reply.allUnits().count > 2)
+    for (step, length) in [60, 150, 120, 60, 200].enumerated() {
+        let changed = code(lastLineLength: length)
+        var changes = PatchChanges()
+        changes.changedBlocks[1] = step + 1
+        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        await reply.laidOut()
+        let fresh = unlaidOut(changed)
+        await fresh.laidOut()
+        let expected = try #require(fresh.cards(in: whole).first)
+        #expect(reply.cards(in: whole).first?.content == expected.content, "\(length)")
+    }
+}
+
 /// A reply with a code block between two paragraphs.
 private let codeBetweenParagraphs = TestDocument([
     .paragraph([.text("Opening paragraph.")]),
