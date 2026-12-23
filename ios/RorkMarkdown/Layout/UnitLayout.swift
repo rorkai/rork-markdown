@@ -46,6 +46,9 @@ package protocol UnitLayout: AnyObject {
     /// The offsets in ``text`` of the headings that the core laid out, in the order of the text.
     var headings: [Range<Int>] { get }
 
+    /// The places in ``text`` where another list item starts, in the order of the text.
+    var listItems: [ListItemSpan] { get }
+
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
     var lines: [LaidOutLine] { get }

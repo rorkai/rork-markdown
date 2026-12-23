@@ -114,6 +114,8 @@ package final class BlockLayout: UnitLayout {
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
 
+    package let listItems: [ListItemSpan]
+
     package let inkCanLeaveItsLine = false
 
     /// About how many bytes of memory the layout keeps.
@@ -400,6 +402,7 @@ package final class BlockLayout: UnitLayout {
         let string = text.string
         self.text = string.string
         thematicBreakParagraphs = text.thematicBreakParagraphs
+        listItems = text.listItems
         textLength = string.length
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []

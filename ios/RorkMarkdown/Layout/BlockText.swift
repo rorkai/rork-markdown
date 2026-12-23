@@ -48,6 +48,19 @@ struct TaskBoxSpan {
     var isChecked: Bool
 }
 
+/// Where the text of another list item starts.
+///
+/// Text that goes on in an item after a nested list has a span of its own, and so has text that
+/// follows a list in a quote.
+package struct ListItemSpan: Equatable, Sendable {
+    /// The UTF-16 offset of the first character, which is that of the marker if the item has one
+    /// there.
+    package var location: Int
+
+    /// Whether the task that starts here is done, or `nil` for any other text.
+    package var isChecked: Bool?
+}
+
 /// A formula that the core typesets from its text.
 struct FormulaSpan {
     /// The UTF-16 range in ``BlockText/string`` of the formula's text.
@@ -127,6 +140,12 @@ package struct BlockText {
 
     /// The UTF-16 ranges in ``string`` of the headings, in the order of the text.
     private(set) var headings: [NSRange] = []
+
+    /// The places where the text of another list item starts, in the order of the text.
+    private(set) var listItems: [ListItemSpan] = []
+
+    /// The record of the list item that the last paragraph lies in, or `nil` outside lists.
+    private var latestListItem: Int?
 
     /// The formulas that the core typesets, in the order of the text, or no formulas when TextKit
     /// 2 lays out the text, which then shows their source.
@@ -426,6 +445,9 @@ package struct BlockText {
     private struct Context {
         var text: TextStyle
         var listLevel = 0
+
+        /// The record of the innermost list item around the block, or `nil` outside lists.
+        var listItem: Int?
         var isQuoted = false
 
         /// The distance in points from the block's leading edge to the text.
@@ -675,6 +697,7 @@ package struct BlockText {
                 itemContext.outerMarkers = context.outerMarkers + [outer]
             }
             itemContext.listLevel += 1
+            itemContext.listItem = item
             itemContext.indent = min(context.indent + gutter, maximumIndent)
             itemContext.gutter = markerGutter
             itemContext.markerStart = max(
@@ -1052,6 +1075,14 @@ package struct BlockText {
         let spacingBefore = start == 0 ? 0 : context.spacingBefore
         if start == 0 {
             leadingSpacing = context.spacingBefore
+        }
+        if context.listItem != latestListItem {
+            latestListItem = context.listItem
+            var isChecked: Bool?
+            if case let .task(isDone) = context.marker {
+                isChecked = isDone
+            }
+            listItems.append(ListItemSpan(location: start, isChecked: isChecked))
         }
         let markerStart = context.marker == nil ? indent : context.markerStart
         let outerMarkers = fittingOuterMarkers(context.outerMarkers, before: markerStart)

@@ -168,6 +168,8 @@ package final class TableRowLayout: UnitLayout {
     package let text: String
     package let textLength: Int
     package let thematicBreakParagraphs: Set<Int> = []
+
+    package let listItems: [ListItemSpan] = []
     package let lines: [LaidOutLine]
     package let links: [LinkArea]
     package let drawingBounds: CGRect
