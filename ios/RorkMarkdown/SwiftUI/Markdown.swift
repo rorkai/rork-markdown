@@ -74,7 +74,9 @@ import UIKit
 /// If a scroll view encloses the view and shows the end of its content, it keeps showing the end
 /// as the reply grows, until the reader scrolls. Otherwise the view scrolls it by the distance
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays
-/// where it is. If the host sets the content offset itself, turn this off with
+/// where it is. A `UITableView` sets its content offset itself, so there the view only keeps
+/// showing the end, and only once the reader or the app has scrolled to it. If the host sets the
+/// content offset itself, turn this off with
 /// ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
 public struct Markdown: View {
     private let content: MarkdownContent

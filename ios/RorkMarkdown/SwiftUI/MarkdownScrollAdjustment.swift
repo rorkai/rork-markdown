@@ -10,6 +10,11 @@ extension View {
     /// other's moves. Following the end is then the host's job, and so is keeping text in place
     /// that the reader has selected.
     ///
+    /// In a `UITableView`, the Markdown views only follow the end, once the reader or your app has
+    /// scrolled to it. A chat that is too short to scroll therefore stays at its top as a reply
+    /// grows past the bottom edge. In all other cases the views leave the content offset to the
+    /// table view, which sets it as its rows change their heights.
+    ///
     /// ```swift
     /// cell.contentConfiguration = UIHostingConfiguration {
     ///     Markdown(message.text, isComplete: !message.isWriting)

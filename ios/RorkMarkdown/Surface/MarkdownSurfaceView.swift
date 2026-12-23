@@ -864,6 +864,14 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// Whether the view sets the offset of the enclosing scroll view after a change of the reply.
+    private var movesOffset: Bool {
+        guard keepsVisibleContentInPlace, let scrollView, let readerPlace else {
+            return false
+        }
+        return readerPlace.movesOffset(of: scrollView, isHeld: isHeld(scrollView))
+    }
+
     /// Returns whether the reader holds the scroll view, by dragging it, by a deceleration that
     /// has not ended or by a selection in one of its Markdown views.
     private func isHeld(_ scrollView: UIScrollView) -> Bool {
@@ -1056,7 +1064,7 @@ package final class MarkdownSurfaceView: UIView {
         reply.anchorOwner = self
         reply.ensureLayout(
             in: heights,
-            followsAnchor: onAnchorShift != nil || (keepsVisibleContentInPlace && scrollView != nil)
+            followsAnchor: onAnchorShift != nil || movesOffset
         )
     }
 
@@ -1360,7 +1368,7 @@ package final class MarkdownSurfaceView: UIView {
     /// the reply's latest height and the shown one.
     private func latestVisibleRect(of reply: ReplyLayout) -> CGRect {
         var visible = visibleRect()
-        if let shift = pendingShift, let scrollView, let readerPlace {
+        if movesOffset, let shift = pendingShift, let scrollView, let readerPlace {
             let target = readerPlace.target(
                 in: scrollView,
                 shift: shift,
@@ -1380,7 +1388,7 @@ package final class MarkdownSurfaceView: UIView {
     /// the place. The anchor then stays on the text at the place, so that changes move the place
     /// with that text.
     private func readerPlaceBelowTop(of reply: ReplyLayout) -> CGFloat {
-        guard keepsVisibleContentInPlace, let scrollView, let readerPlace else {
+        guard movesOffset, let scrollView, let readerPlace else {
             return 0
         }
         return readerPlace.distanceBelowTarget(
@@ -4866,6 +4874,19 @@ private final class ReaderPlace {
         observedOffset = current
     }
 
+    /// Returns whether the Markdown views set the offset of the scroll view after their changes.
+    ///
+    /// A table view moves its own offset as the estimated heights of its rows become exact, so the
+    /// views move it only for a reader who follows the end.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroll view.
+    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
+    /// - Returns: `true` for every scroll view that is not a table view.
+    func movesOffset(of scrollView: UIScrollView, isHeld: Bool) -> Bool {
+        !(scrollView is UITableView) || (followsEnd && !isHeld)
+    }
+
     /// Returns the content offset that the Markdown views scroll to after their changes.
     ///
     /// - Parameters:
@@ -4913,12 +4934,19 @@ private final class ReaderPlace {
 
     /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
     ///
+    /// If ``movesOffset(of:isHeld:)`` returns `false`, the place only takes the current offset.
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - shift: The distance that the changes moved the text at the anchor.
     ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
     func scroll(_ scrollView: UIScrollView, by shift: CGFloat, isHeld: Bool) {
         takeUnobservedScroll(in: scrollView)
+        guard movesOffset(of: scrollView, isHeld: isHeld) else {
+            offset = scrollView.contentOffset.y
+            followsEnd = false
+            return
+        }
         let target = target(in: scrollView, shift: shift, growth: 0, isHeld: isHeld)
         followsEnd = followsEnd && !isHeld
         offset = followsEnd ? target : offset + shift
@@ -4930,9 +4958,16 @@ private final class ReaderPlace {
         scrollView.contentOffset.y = target
     }
 
+    /// Takes the place from the scroll view, and follows the end if the scroll view is there.
+    ///
+    /// A table view at its top does not count as being at its end, because its estimated rows can
+    /// be too short to fill it when it opens. Both checks allow for a point, because UIKit rounds
+    /// the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         offset = scrollView.contentOffset.y
-        followsEnd = abs(offset - Self.end(of: scrollView, growth: 0)) <= 1
+        let isAtEnd = abs(offset - Self.end(of: scrollView, growth: 0)) <= 1
+        let isAtTop = offset <= 1 - scrollView.adjustedContentInset.top
+        followsEnd = isAtEnd && !(isAtTop && scrollView is UITableView)
         takesNextChange = false
     }
 
