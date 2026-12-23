@@ -12,7 +12,8 @@ extension View {
     /// text joins the blocks with empty lines, and list markers and numbers stay in it. The
     /// pasteboard holds it as HTML too, so an app that pastes formatted text keeps headings, lists,
     /// tables and bold text. A link keeps its address when it opens a web page, a mail or a phone
-    /// call. An image is its alternative text in both forms.
+    /// call. In both forms an image is its alternative text, and the box of a task is the character
+    /// ☑ or ☐.
     ///
     /// Words from inside one paragraph, heading or table cell keep only their own formatting, so
     /// that they paste into a line. Text without any formatting is copied as plain text only.

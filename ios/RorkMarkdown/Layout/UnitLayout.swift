@@ -43,11 +43,19 @@ package protocol UnitLayout: AnyObject {
     /// Such a paragraph is a zero-width space, which stands for text that the reader does not see.
     var thematicBreakParagraphs: Set<Int> { get }
 
+    /// The boxes of the tasks in ``text``, in the order of the text.
+    ///
+    /// The text has only a tab in the place of a box.
+    var tasks: [TaskBoxSpan] { get }
+
     /// The offsets in ``text`` of the headings, in the order of the text.
     var headings: [Range<Int>] { get }
 
-    /// The places in ``text`` where another list item starts, in the order of the text.
-    var listItems: [ListItemSpan] { get }
+    /// The offsets in ``text`` where the text of another list item starts, in the order of the text.
+    ///
+    /// Text that goes on in an item after a nested list starts there anew, and so does text that
+    /// follows a list in a quote.
+    var listItemStarts: [Int] { get }
 
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
@@ -450,7 +458,8 @@ extension UnitLayout {
     /// Returns the part of ``text`` in a range as a reader copies it.
     ///
     /// It leaves out the ``thematicBreakParagraphs`` and the line breaks that set them apart. Each
-    /// formula that the range touches is its source, and each image its alternative text.
+    /// formula that the range touches is its source, and each image its alternative text. The box of
+    /// a task is the character that ``TaskBoxSpan`` gives for it.
     ///
     /// - Parameter range: Offsets in UTF-16 code units, from 0 to ``textLength``.
     /// - Returns: The text, or `nil` if the range holds nothing but thematic breaks.
@@ -475,9 +484,23 @@ extension UnitLayout {
             : paragraphs.map { copiedText(in: $0, of: characters) }.joined(separator: "\n")
     }
 
+    /// Returns the part of a layout's text in a range with the character of each task's box before
+    /// the tab in its place.
+    private func copiedText(in range: Range<Int>, of characters: NSString) -> String {
+        var text = ""
+        var start = range.lowerBound
+        let first = tasks.partitioningIndex { $0.location >= range.lowerBound }
+        for task in tasks[first...].prefix(while: { $0.location < range.upperBound }) {
+            text += describedText(in: start..<task.location, of: characters)
+            text += TaskBoxSpan.character(isChecked: task.isChecked)
+            start = task.location
+        }
+        return text + describedText(in: start..<range.upperBound, of: characters)
+    }
+
     /// Returns the part of a layout's text in a range with each formula as its source and each image
     /// as its alternative text.
-    private func copiedText(in range: Range<Int>, of characters: NSString) -> String {
+    private func describedText(in range: Range<Int>, of characters: NSString) -> String {
         var text = ""
         var end = range.lowerBound
         for formula in formulas(in: range) {

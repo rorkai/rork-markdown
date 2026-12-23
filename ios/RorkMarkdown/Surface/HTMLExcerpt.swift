@@ -116,7 +116,7 @@ struct HTMLExcerpt {
         case .item:
             let blocks = selectedChildren(of: index)
             let isText = blocks.first.map { records[$0].kind == .paragraph } ?? false
-            return (isText ? content(of: blocks[0]) : "")
+            return box(ofItem: record) + (isText ? content(of: blocks[0]) : "")
                 + blocks.dropFirst(isText ? 1 : 0).map { html(of: $0) }.joined()
         case .row:
             let tag = record.flags & 1 != 0 ? "th" : "td"
@@ -124,6 +124,18 @@ struct HTMLExcerpt {
         default:
             return selectedChildren(of: index).map { html(of: $0) }.joined()
         }
+    }
+
+    /// Returns the box of a task before the item's text, or an empty string for another item.
+    ///
+    /// An item whose text is selected only in part has its box too, as every other item then has its
+    /// bullet or number.
+    ///
+    /// The box is a character, because a text view on iOS 27.2 drops the `<input>` of a form when it
+    /// pastes HTML (2026-12-23).
+    private func box(ofItem item: PatchRecord) -> String {
+        item.flags & 1 != 0
+            ? TaskBoxSpan.character(isChecked: item.flags & 2 != 0) + " " : ""
     }
 
     private func tags(of index: Int) -> (opening: String, closing: String) {

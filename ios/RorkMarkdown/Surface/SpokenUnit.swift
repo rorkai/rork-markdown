@@ -67,14 +67,15 @@ final class SpokenUnit {
     var hasFormulas: Bool { !text.formulas.isEmpty }
 
     /// Whether the unit holds a task, which says whether it is done.
-    var hasTasks: Bool { listItems.contains { $0.isChecked != nil } }
+    var hasTasks: Bool { !tasks.isEmpty }
 
     /// The ``PlacedUnit/serial`` of the layout that the elements read.
     private var serial: UInt64
     private var text: SpokenText
     private var characters: NSString
     private var headings: [Range<Int>] = []
-    private var listItems: [ListItemSpan] = []
+    private var tasks: [TaskBoxSpan] = []
+    private var listItemStarts: [Int] = []
     private var language: FormulaAccessibility.Language?
     private var textElements: [SpokenUnitElement] = []
     private var linkNames: [LinkName] = []
@@ -137,7 +138,8 @@ final class SpokenUnit {
         serial = unit.serial
         text = SpokenText(layout)
         characters = layout.text as NSString
-        listItems = layout.listItems
+        tasks = layout.tasks
+        listItemStarts = layout.listItemStarts
         headings = unit.isHeading && layout.headings.isEmpty ? [0..<text.length] : layout.headings
         let plainText = layout.textBesideFormulas
         ownWords =
@@ -226,7 +228,9 @@ final class SpokenUnit {
 
     /// Returns the headings, the formulas outside them and the runs of text between them, in order.
     ///
-    /// A run ends where another list item starts.
+    /// A run ends where another list item starts. The first part of a task says whether it is done. A
+    /// task that starts with a nested list has its box beside the first item there, which says so
+    /// unless it is a task itself.
     ///
     /// In a unit with formulas or images, a run of only spaces, bullets and the punctuation of a
     /// sentence, such as the period after a formula, is no part, because it would be a stop where
@@ -236,14 +240,14 @@ final class SpokenUnit {
         var parts: [Part] = []
         var headings = headings[...]
         var formulas = text.formulas[...]
+        var tasks = tasks[...]
         var start = 0
-        var isChecked: Bool?
-        for item in listItems {
-            appendParts(of: start..<item.location, isChecked: isChecked)
-            start = item.location
-            isChecked = item.isChecked
+        for end in listItemStarts + [text.length] {
+            let task = tasks.prefix { $0.location < end }.last
+            tasks = tasks.drop { $0.location < end }
+            appendParts(of: start..<end, isChecked: task?.isChecked)
+            start = end
         }
-        appendParts(of: start..<text.length, isChecked: isChecked)
         return parts
 
         func appendParts(of section: Range<Int>, isChecked: Bool?) {

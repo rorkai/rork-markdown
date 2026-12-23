@@ -41,24 +41,15 @@ struct ThematicBreakSpan {
 }
 
 /// The box of a task in a list, which the layout draws in place of a bullet.
-struct TaskBoxSpan {
+package struct TaskBoxSpan: Sendable {
     /// The UTF-16 offset in ``BlockText/string`` of the tab that holds the box's place.
-    var location: Int
-
-    var isChecked: Bool
-}
-
-/// Where the text of another list item starts.
-///
-/// Text that goes on in an item after a nested list has a span of its own, and so has text that
-/// follows a list in a quote.
-package struct ListItemSpan: Equatable, Sendable {
-    /// The UTF-16 offset of the first character, which is that of the marker if the item has one
-    /// there.
     package var location: Int
 
-    /// Whether the task that starts here is done, or `nil` for any other text.
-    package var isChecked: Bool?
+    package var isChecked: Bool
+
+    /// Returns the character that stands for a box in a copy, where other items have their bullet
+    /// or number.
+    static func character(isChecked: Bool) -> String { isChecked ? "\u{2611}" : "\u{2610}" }
 }
 
 /// A formula that the core typesets from its text.
@@ -141,8 +132,9 @@ package struct BlockText {
     /// The UTF-16 ranges in ``string`` of the headings, in the order of the text.
     private(set) var headings: [NSRange] = []
 
-    /// The places where the text of another list item starts, in the order of the text.
-    private(set) var listItems: [ListItemSpan] = []
+    /// The UTF-16 offsets in ``string`` where the text of another list item starts, in the order of
+    /// the text.
+    private(set) var listItemStarts: [Int] = []
 
     /// The record of the list item that the last paragraph lies in, or `nil` outside lists.
     private var latestListItem: Int?
@@ -1148,11 +1140,7 @@ package struct BlockText {
         }
         if context.listItem != latestListItem {
             latestListItem = context.listItem
-            var isChecked: Bool?
-            if case let .task(isDone) = context.marker {
-                isChecked = isDone
-            }
-            listItems.append(ListItemSpan(location: start, isChecked: isChecked))
+            listItemStarts.append(start)
         }
         let markerStart = context.marker == nil ? indent : context.markerStart
         let outerMarkers = fittingOuterMarkers(context.outerMarkers, before: markerStart)

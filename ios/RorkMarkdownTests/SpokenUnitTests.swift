@@ -101,6 +101,8 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
 
           Leave early
         - [ ] Unpack
+        - [x]
+          - Leave
 
         > 1. One
         >
@@ -116,12 +118,12 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
     #expect(
         elements.map(\.accessibilityLabel) == [
             "Pack", "Tent", "◦\tStove", "Leave early", "Unpack",
-            "1.\tOne", "Below",
+            "◦\tLeave", "1.\tOne", "Below",
         ]
     )
     #expect(
         elements.map(\.accessibilityValue) == [
-            "checked", "not checked", nil, nil, "not checked", nil, nil,
+            "checked", "not checked", nil, nil, "not checked", "checked", nil, nil,
         ]
     )
     #expect(elements.last?.accessibilityTraits == .header)

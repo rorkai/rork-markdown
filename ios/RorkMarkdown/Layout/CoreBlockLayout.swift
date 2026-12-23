@@ -78,9 +78,11 @@ package final class CoreBlockLayout: UnitLayout {
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
 
+    package let tasks: [TaskBoxSpan]
+
     package let headings: [Range<Int>]
 
-    package let listItems: [ListItemSpan]
+    package let listItemStarts: [Int]
 
     package let inkCanLeaveItsLine = true
 
@@ -333,8 +335,9 @@ package final class CoreBlockLayout: UnitLayout {
         let string = blockText.string
         text = string.string
         thematicBreakParagraphs = blockText.thematicBreakParagraphs
+        tasks = blockText.taskBoxes
         headings = blockText.headings.map { $0.location..<NSMaxRange($0) }
-        listItems = blockText.listItems
+        listItemStarts = blockText.listItemStarts
         textLength = string.length
         guard !text.utf16.contains(0x0B) else {
             return nil
