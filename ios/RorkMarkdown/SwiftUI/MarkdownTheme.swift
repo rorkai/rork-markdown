@@ -18,6 +18,7 @@ struct MarkdownStyleInputs: Equatable {
     var codeBlockStyle: MarkdownCodeBlockStyleBox?
     var mathBlockStyle: MarkdownMathBlockStyleBox?
     var tableStyle: MarkdownTableStyleBox?
+    var thematicBreakStyle: MarkdownThematicBreakStyleBox?
     var layoutDirection: LayoutDirection
 
     init(_ environment: EnvironmentValues) {
@@ -32,6 +33,7 @@ struct MarkdownStyleInputs: Equatable {
         codeBlockStyle = environment.markdownCodeBlockStyle
         mathBlockStyle = environment.markdownMathBlockStyle
         tableStyle = environment.markdownTableStyle
+        thematicBreakStyle = environment.markdownThematicBreakStyle
         layoutDirection = environment.layoutDirection
     }
 
@@ -42,7 +44,9 @@ struct MarkdownStyleInputs: Equatable {
             && lhs.blockSpacing == rhs.blockSpacing && lhs.textAttributes == rhs.textAttributes
             && lhs.headingStyle === rhs.headingStyle && lhs.codeBlockStyle === rhs.codeBlockStyle
             && lhs.mathBlockStyle === rhs.mathBlockStyle
-            && lhs.tableStyle === rhs.tableStyle && lhs.layoutDirection == rhs.layoutDirection
+            && lhs.tableStyle === rhs.tableStyle
+            && lhs.thematicBreakStyle === rhs.thematicBreakStyle
+            && lhs.layoutDirection == rhs.layoutDirection
     }
 }
 
@@ -67,6 +71,7 @@ struct MarkdownStyleInputs: Equatable {
     var codeBlock: MarkdownBlock
     var mathBlock: MarkdownBlock
     var table: MarkdownTable
+    var thematicBreak: MarkdownBlock
     var layoutDirection: LayoutDirection
 
     /// The default look of headings at levels 1 to 6.
@@ -84,12 +89,7 @@ struct MarkdownStyleInputs: Equatable {
         for dynamicTypeSize: DynamicTypeSize,
         legibilityWeight: LegibilityWeight?
     ) -> MarkdownBlock {
-        let traits = UITraitCollection { traits in
-            traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
-            if let legibilityWeight {
-                traits.legibilityWeight = UILegibilityWeight(legibilityWeight)
-            }
-        }
+        let traits = traits(for: dynamicTypeSize, legibilityWeight: legibilityWeight)
         let font = LayoutStyle.codeFont(for: traits)
         let insets = LayoutStyle.codeBlockInsets
         let card = LayoutStyle.codeBlockCard
@@ -125,6 +125,31 @@ struct MarkdownStyleInputs: Equatable {
             cellBottomPadding: standard.cellPadding.bottom,
             cellTrailingPadding: standard.cellPadding.right
         )
+    }
+
+    /// Returns the default look of thematic breaks at a text size, which is the look that
+    /// ``LayoutStyle/standard(for:)`` gives them.
+    @MainActor
+    static func defaultThematicBreak(for dynamicTypeSize: DynamicTypeSize) -> MarkdownBlock {
+        let traits = traits(for: dynamicTypeSize, legibilityWeight: nil)
+        let insets = LayoutStyle.thematicBreakInsets(for: traits)
+        return MarkdownBlock()
+            .foregroundStyle(Color(uiColor: LayoutStyle.standardThematicBreakColor))
+            .padding(.top, insets.top)
+            .padding(.bottom, insets.bottom)
+    }
+
+    @MainActor
+    private static func traits(
+        for dynamicTypeSize: DynamicTypeSize,
+        legibilityWeight: LegibilityWeight?
+    ) -> UITraitCollection {
+        UITraitCollection { traits in
+            traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
+            if let legibilityWeight {
+                traits.legibilityWeight = UILegibilityWeight(legibilityWeight)
+            }
+        }
     }
 
     /// Creates the theme that a ``Markdown`` view uses in an environment.
@@ -173,6 +198,11 @@ struct MarkdownStyleInputs: Equatable {
             inputs.tableStyle?.makeBody(
                 configuration: MarkdownTableStyleConfiguration(content: Self.defaultTable)
             ) ?? Self.defaultTable
+        let rule = Self.defaultThematicBreak(for: inputs.dynamicTypeSize)
+        thematicBreak =
+            inputs.thematicBreakStyle?.makeBody(
+                configuration: MarkdownThematicBreakStyleConfiguration(content: rule)
+            ) ?? rule
     }
 
     /// Returns the layout style of the theme.
@@ -181,12 +211,7 @@ struct MarkdownStyleInputs: Equatable {
     /// reply again without a new layout.
     @MainActor
     func layoutStyle() -> LayoutStyle {
-        let traits = UITraitCollection { traits in
-            traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
-            if let legibilityWeight {
-                traits.legibilityWeight = UILegibilityWeight(legibilityWeight)
-            }
-        }
+        let traits = Self.traits(for: dynamicTypeSize, legibilityWeight: legibilityWeight)
         var style = LayoutStyle.standard(for: traits)
         let text = textAttributes[.text]?.swiftUI
         let bodyColor = text?.foregroundColor.map { UIColor($0) } ?? style.body.color
@@ -227,6 +252,12 @@ struct MarkdownStyleInputs: Equatable {
         style.mathBlockBackground = mathBlock.background
         style.mathBlockSpacing = mathBlock.spacingBelow.map { max(0, $0) }
         style.table = tableStyle(over: style.body)
+        if let color = thematicBreak.foregroundColor {
+            style.thematicBreakColor = UIColor(color)
+        }
+        style.thematicBreakPadding = thematicBreak.padding(in: layoutDirection)
+        style.thematicBreakBackground = thematicBreak.background
+        style.thematicBreakSpacing = thematicBreak.spacingBelow.map { max(0, $0) }
         style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
         style.link = inlineStyle(.link, over: style.link)
         style.inlineMath = inlineStyle(.math, over: style.inlineMath)

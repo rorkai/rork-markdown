@@ -1259,6 +1259,38 @@ struct StripTests {
         #expect(hosted.surface.countStaleVisibleStrips() == 0)
     }
 
+    @Test(
+        "A narrower view in a scroll view that gets shorter waits for all the strips on screen"
+    )
+    func narrowerViewInAShorterScrollViewWaitsForTheStripsOnScreen() async throws {
+        try await loadStripRenderer()
+        let paragraphs = (1...12).map { "Paragraph \($0). " + LayoutSamples.latin }
+        let hosted = try await HostedSurface(
+            text: paragraphs.joined(separator: "\n\n"),
+            drawsTextWithMetal: true
+        )
+        let frames = hosted.surface.stripFrames
+        let height = hosted.scrollView.frame.height
+        try #require(!frames.isEmpty)
+        await withHeldStrips {
+            let animation = CABasicAnimation(keyPath: "bounds.size")
+            animation.duration = 60
+            hosted.scrollView.layer.add(animation, forKey: "resize")
+            hosted.scrollView.frame.size.height = height / 4
+            hosted.surface.frame.size.width -= 40
+            hosted.surface.layoutIfNeeded()
+            await hosted.document.layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.tileCount == 0)
+        }
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(hosted.surface.stripFrames != frames)
+        #expect(hosted.surface.stripFrames.values.map(\.maxY).max() ?? 0 >= height)
+        #expect(hosted.tileCount == 0)
+    }
+
     @Test("A view that turns Metal on while its text outruns the layout jobs draws strips")
     func viewDrawsStripsWhileItsTextWaitsForLayout() async throws {
         try await loadStripRenderer()

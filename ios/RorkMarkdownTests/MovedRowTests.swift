@@ -61,9 +61,9 @@ private struct DistantCell {
     let surface: MarkdownSurfaceView
     let document: ReplyDocument
 
-    init(adjustsScroll: Bool) async throws {
+    init(adjustsScroll: Bool, name: String = "Line") async throws {
         document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-        document.update(text: text("Line", lineCount: 200), isComplete: true)
+        document.update(text: text(name, lineCount: 200), isComplete: true)
         await document.layout.laidOut()
         window = try makeWindow()
         window.frame = window.frame.insetBy(dx: 0, dy: 100)
@@ -94,9 +94,22 @@ private struct DistantCell {
         await mainRunLoopSleeps(times: 2)
     }
 
-    /// Ends the animation of ``moveCell(to:left:isAnimated:)`` and waits until the view has seen that.
+    /// Gives the scroll view a new height with an animation of a minute, and waits until the view
+    /// has seen the change.
+    func resizeScrollView(to height: CGFloat) async {
+        let animation = CABasicAnimation(keyPath: "bounds.size")
+        animation.fromValue = scrollView.layer.bounds.size
+        animation.duration = 60
+        scrollView.layer.add(animation, forKey: "resize")
+        scrollView.frame.size.height = height
+        CATransaction.flush()
+        await mainRunLoopSleeps(times: 2)
+    }
+
+    /// Ends the animations of the cell and the scroll view and waits until the view has seen that.
     func endAnimation() async {
         cell.layer.removeAllAnimations()
+        scrollView.layer.removeAllAnimations()
         CATransaction.flush()
         await mainRunLoopSleeps(times: 2)
     }
@@ -180,6 +193,131 @@ func rowThatSlidesOffTheScreenKeepsItsText() async throws {
 
     #expect(!shown.isEmpty)
     #expect(shown.isSubset(of: drawnFrames(of: distant.surface)))
+}
+
+@MainActor
+@Test(
+    "A scroll view that an animation makes shorter keeps its text until the animation ends",
+    arguments: [true, false]
+)
+func shorterScrollViewKeepsItsTextUntilTheAnimationEnds(adjustsScroll: Bool) async throws {
+    let distant = try await DistantCell(adjustsScroll: adjustsScroll)
+    let height = distant.scrollView.frame.height
+    distant.scrollView.contentSize.height = distant.cell.frame.height
+    await distant.moveCell(to: 0)
+    let shown = drawnFrames(of: distant.surface)
+    await distant.resizeScrollView(to: height / 4)
+    distant.surface.setNeedsLayout()
+    CATransaction.flush()
+    let shownDuringAnimation = drawnFrames(of: distant.surface)
+    let visibleHeight = distant.document.layout.visibleHeight
+    await distant.endAnimation()
+
+    #expect(!shown.isEmpty)
+    #expect(shown.isSubset(of: shownDuringAnimation))
+    #expect(abs(visibleHeight - height / 4) < 1)
+    #expect(!shown.isSubset(of: drawnFrames(of: distant.surface)))
+}
+
+@MainActor
+@Test("A scroll view that shrinks again before it has finished growing keeps its text")
+func scrollViewThatShrinksWhileItGrowsKeepsItsText() async throws {
+    let distant = try await DistantCell(adjustsScroll: true)
+    let height = distant.scrollView.frame.height
+    distant.scrollView.contentSize.height = distant.cell.frame.height
+    distant.scrollView.frame.size.height = height / 4
+    await distant.moveCell(to: 0)
+    await distant.resizeScrollView(to: height)
+    await distant.resizeScrollView(to: height / 4)
+
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test(
+    "A scroll view that jumps while an animation makes it shorter shows the text at the new place"
+)
+func shorterScrollViewShowsTheTextItJumpsTo() async throws {
+    let distant = try await DistantCell(adjustsScroll: true)
+    distant.scrollView.contentSize.height = distant.cell.frame.height
+    await distant.moveCell(to: 0)
+    await distant.resizeScrollView(to: distant.scrollView.frame.height / 4)
+    distant.scrollView.contentOffset.y = 3_000
+    CATransaction.flush()
+
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test("A jump while an animation makes the scroll view shorter lays out all the text on screen")
+func shorterScrollViewLaysOutTheTextItJumpsTo() async throws {
+    let distant = try await DistantCell(adjustsScroll: false)
+    let jobs = HeldJobs()
+    let document = TestDocument((0..<200).map { .paragraph([.text("Line \($0)")]) })
+    let reply = unlaidOut(document, jobs: jobs)
+    reply.synchronousBudget = .zero
+    distant.surface.reply = reply
+    distant.surface.frame.size.height = reply.height
+    distant.scrollView.contentSize.height = reply.height
+    await distant.moveCell(to: 0)
+    let height = distant.scrollView.frame.height
+    await distant.resizeScrollView(to: height / 4)
+    distant.scrollView.contentOffset.y = 3_000
+    CATransaction.flush()
+
+    let top = distant.surface.convert(CGPoint.zero, from: distant.window).y
+    #expect(!reply.needsLayout(in: top..<top + height))
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test("A row that moves into the part that an animation has yet to cover shows its text there")
+func rowMovingIntoAShrinkingScrollViewShowsItsText() async throws {
+    let distant = try await DistantCell(adjustsScroll: false)
+    let height = distant.scrollView.frame.height
+    await distant.moveCell(to: 3 * height)
+    await distant.resizeScrollView(to: height / 4)
+    await distant.moveCell(to: height / 2)
+
+    #expect(!drawnFrames(of: distant.surface).isEmpty)
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test("A cell that still slides away keeps its text when the scroll view has its new size")
+func slidingCellKeepsItsTextWhenTheScrollViewIsResized() async throws {
+    let distant = try await DistantCell(adjustsScroll: true)
+    distant.scrollView.contentSize.height = distant.cell.frame.height
+    await distant.moveCell(to: 0)
+    let shown = drawnFrames(of: distant.surface)
+    await distant.resizeScrollView(to: distant.scrollView.frame.height / 4)
+    await distant.moveCell(to: -3_000, isAnimated: true)
+    distant.scrollView.layer.removeAllAnimations()
+    CATransaction.flush()
+    await mainRunLoopSleeps(times: 2)
+
+    #expect(!shown.isEmpty)
+    #expect(shown.isSubset(of: drawnFrames(of: distant.surface)))
+}
+
+@MainActor
+@Test("A scroll view that an animation makes shorter and wider shows the text around the reader")
+func widerScrollViewShowsTheTextAroundTheReader() async throws {
+    let paragraph = String(repeating: "The gauge was clean at the visit. ", count: 10)
+    let distant = try await DistantCell(adjustsScroll: true, name: paragraph)
+    distant.scrollView.contentSize.height = distant.cell.frame.height
+    await distant.moveCell(to: 0)
+    distant.scrollView.contentOffset.y = 3_000
+    CATransaction.flush()
+    await distant.resizeScrollView(to: distant.scrollView.frame.height / 4)
+    distant.surface.frame.size.width *= 2
+    distant.surface.layoutIfNeeded()
+    await distant.document.layout.laidOut()
+    distant.surface.frame.size.height = distant.surface.intrinsicContentSize.height
+    CATransaction.flush()
+
+    #expect(distant.scrollView.contentOffset.y < 2_000)
+    #expect(showsTextOnScreen(distant.surface))
 }
 
 @MainActor
