@@ -2446,10 +2446,8 @@ package final class MarkdownSurfaceView: UIView {
         return (pixels - CGFloat(index) * StripCache.stripHeight * scale) / scale
     }
 
-    /// Returns whether no layout job replaces a unit that a strip draws, on a card or not.
-    ///
-    /// The method looks only at those units, so a block that the strip does not draw can still
-    /// wait for its layout, and so can the units of a block after the ones that the strip draws.
+    /// Returns whether the reply still shows every unit that a strip draws, on a card or not, in
+    /// the current style.
     private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
         plan.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
             && plan.cards.allSatisfy { card in
