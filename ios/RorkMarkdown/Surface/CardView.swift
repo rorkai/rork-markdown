@@ -77,6 +77,9 @@ package final class CardView: UIView, UIScrollViewDelegate {
     private var symbolSize: CGFloat = 0
     private var isConfiguring = false
 
+    /// Whether ``scrollByPage(_:)`` scrolls the content.
+    private var isScrollingByPage = false
+
     /// What the row with the language was last placed for, so that a card that only grows while
     /// its block streams leaves the row alone.
     private var headerLayout: HeaderLayout?
@@ -265,8 +268,51 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Stops the scrolling and shows the start of the content, without telling the surface.
     func scrollToStart() {
         isConfiguring = true
+        isScrollingByPage = false
         scrollView.setContentOffset(CGPoint(x: unscrolledOffset, y: 0), animated: false)
         isConfiguring = false
+    }
+
+    /// Scrolls the content sideways by the width of the card for a swipe with three fingers, and
+    /// tells VoiceOver which page of the content shows once the scroll ends.
+    ///
+    /// - Parameter direction: Where the fingers move, which is where the content moves.
+    /// - Returns: Whether the content scrolls, as ``pageOffset(_:)`` decides.
+    func scrollByPage(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard let offset = pageOffset(direction) else {
+            return false
+        }
+        isScrollingByPage = true
+        scrollView.setContentOffset(CGPoint(x: offset, y: 0), animated: true)
+        return true
+    }
+
+    /// Returns the horizontal content offset of the scroll view that a swipe with three fingers
+    /// goes to, or `nil` for a swipe up or down and at the end of the content.
+    ///
+    /// A scroll view that VoiceOver scrolls itself moves by its width too (iOS 27.2, 2026-12-22).
+    func pageOffset(_ direction: UIAccessibilityScrollDirection) -> CGFloat? {
+        let page = scrollView.bounds.width
+        let start = scrollView.contentOffset.x
+        let end = scrollView.contentSize.width - page
+        switch direction {
+        case .left where end - start >= 1: return min(start + page, end)
+        case .right where start >= 1: return max(start - page, 0)
+        default: return nil
+        }
+    }
+
+    /// Which part of the content shows, in the words that VoiceOver has for the pages of a page
+    /// control in the reader's language, or `nil` while no assistive technology runs.
+    private var pageStatus: String? {
+        let page = scrollView.bounds.width
+        func pages(in width: CGFloat) -> Int {
+            Int(((width - 1) / page).rounded(.up))
+        }
+        let control = UIPageControl()
+        control.numberOfPages = pages(in: scrollView.contentSize.width)
+        control.currentPage = pages(in: scrollView.contentOffset.x)
+        return control.accessibilityValue
     }
 
     /// Resolves the card's colors again with new traits.
@@ -333,6 +379,10 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         onScrollStateChange?()
+        if isScrollingByPage {
+            isScrollingByPage = false
+            UIAccessibility.post(notification: .pageScrolled, argument: pageStatus)
+        }
     }
 
     private func configureHeader(
