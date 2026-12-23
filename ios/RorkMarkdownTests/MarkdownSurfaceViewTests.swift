@@ -206,6 +206,55 @@ func linkWithoutAddress(laysOutTextWithCore: Bool) async throws {
     #expect(document.layout.link(at: CGPoint(x: 5, y: 10))?.destination == "https://example.com")
 }
 
+private let longWord = String(repeating: "wide", count: 40)
+
+@MainActor
+@Test(
+    "A sideways scroll from VoiceOver pages the card of its element up to the ends of the content",
+    arguments: [
+        "```\n\(longWord)\n```",
+        ["| wide column ", "| --- ", "| cell "]
+            .map { String(repeating: $0, count: 20) }.joined(separator: "|\n"),
+        "$$\(longWord)$$",
+        "A fraction $\\frac{\(longWord)}{2}$",
+    ]
+)
+func voiceOverPagesACard(text: String) async throws {
+    let hosted = try await HostedSurface(
+        text: text,
+        drawsTextWithMetal: false,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all
+    )
+    let card = try #require(hosted.surface.cards.first)
+    let page = card.scrollView.bounds.width
+    let end = card.scrollView.contentSize.width - page
+    try #require(end > page)
+    let element = try #require(
+        hosted.surface.accessibilityElements?.last as? UIAccessibilityElement
+    )
+
+    #expect(card.pageOffset(.left) == page)
+    #expect(!element.accessibilityScroll(.right))
+    #expect(!element.accessibilityScroll(.up))
+    #expect(!element.accessibilityScroll(.down))
+    #expect(!card.scrollView.isScrollAnimating)
+    #expect(element.accessibilityScroll(.left))
+    #expect(card.scrollView.isScrollAnimating != UIAccessibility.isReduceMotionEnabled)
+
+    card.scrollView.setContentOffset(CGPoint(x: 10, y: 0), animated: false)
+    #expect(card.pageOffset(.left) == page)
+    #expect(card.pageOffset(.right) == 0)
+    card.scrollView.setContentOffset(CGPoint(x: end - 10, y: 0), animated: false)
+    #expect(card.pageOffset(.left) == end)
+    card.scrollView.setContentOffset(CGPoint(x: end, y: 0), animated: false)
+    #expect(!element.accessibilityScroll(.left))
+    #expect(!card.scrollView.isScrollAnimating)
+    let previous = try #require(card.pageOffset(.right))
+    #expect(abs(previous.remainder(dividingBy: page)) < 0.01)
+    #expect(element.accessibilityScroll(.right))
+}
+
 @MainActor
 private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceView {
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
