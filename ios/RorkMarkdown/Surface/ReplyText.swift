@@ -341,12 +341,16 @@ extension ReplyLayout {
     /// its TeX with the delimiters of the source. A unit that the range only touches at its edge
     /// adds nothing, and neither does a thematic break.
     ///
+    /// The cells of a table row are joined by tabs. In a table outside lists and quotes, a line break
+    /// inside a cell becomes a space when the range holds more than that cell, because a spreadsheet
+    /// starts a new row at each line break.
+    ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
     package func copiedText(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
-        var parts: [(unit: ReplyUnitID, text: String)] = []
+        var parts: [(unit: PlacedUnit, range: Range<Int>, text: String)] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             if let text = unit.layout.copiedText(in: range) {
-                parts.append((unit.id, text))
+                parts.append((unit, range, text))
             }
             return true
         }
@@ -359,9 +363,16 @@ extension ReplyLayout {
         var text = ""
         for (index, part) in parts.enumerated() {
             if index > 0 {
-                text += parts[index - 1].unit.isInSameBlock(as: part.unit) ? "\n" : "\n\n"
+                let above = parts[index - 1].unit.id
+                text += above.isInSameBlock(as: part.unit.id) ? "\n" : "\n\n"
             }
-            text += part.text
+            if let row = part.unit.layout as? TableRowLayout,
+                parts.count > 1 || row.spansCells(part.range)
+            {
+                text += part.text.replacing("\u{2028}", with: " ")
+            } else {
+                text += part.text
+            }
         }
         return String(
             String.UnicodeScalarView(

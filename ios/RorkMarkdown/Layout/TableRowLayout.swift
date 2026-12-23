@@ -432,6 +432,11 @@ package final class TableRowLayout: UnitLayout {
         return next > 0 ? cells[next - 1] : cells.first
     }
 
+    /// Returns whether a range of ``text`` reaches from one cell into another.
+    func spansCells(_ range: Range<Int>) -> Bool {
+        cell(at: range.lowerBound)?.start != cell(at: range.upperBound)?.start
+    }
+
     private func cell(ofLine line: Int) -> Cell? {
         let next = cells.partitioningIndex { $0.firstLine > line }
         return next > 0 ? cells[next - 1] : cells.first
