@@ -19,6 +19,8 @@ struct MarkdownStyleInputs: Equatable {
     var mathBlockStyle: MarkdownMathBlockStyleBox?
     var tableStyle: MarkdownTableStyleBox?
     var thematicBreakStyle: MarkdownThematicBreakStyleBox?
+    var listStyle: MarkdownListStyleBox?
+    var blockQuoteStyle: MarkdownBlockQuoteStyleBox?
     var layoutDirection: LayoutDirection
 
     init(_ environment: EnvironmentValues) {
@@ -34,6 +36,8 @@ struct MarkdownStyleInputs: Equatable {
         mathBlockStyle = environment.markdownMathBlockStyle
         tableStyle = environment.markdownTableStyle
         thematicBreakStyle = environment.markdownThematicBreakStyle
+        listStyle = environment.markdownListStyle
+        blockQuoteStyle = environment.markdownBlockQuoteStyle
         layoutDirection = environment.layoutDirection
     }
 
@@ -46,6 +50,7 @@ struct MarkdownStyleInputs: Equatable {
             && lhs.mathBlockStyle === rhs.mathBlockStyle
             && lhs.tableStyle === rhs.tableStyle
             && lhs.thematicBreakStyle === rhs.thematicBreakStyle
+            && lhs.listStyle === rhs.listStyle && lhs.blockQuoteStyle === rhs.blockQuoteStyle
             && lhs.layoutDirection == rhs.layoutDirection
     }
 }
@@ -72,6 +77,14 @@ struct MarkdownStyleInputs: Equatable {
     var mathBlock: MarkdownBlock
     var table: MarkdownTable
     var thematicBreak: MarkdownBlock
+
+    /// The looks of bulleted lists at each level.
+    var bulletedLists: [MarkdownList]
+
+    /// The looks of ordered lists at each level.
+    var orderedLists: [MarkdownList]
+
+    var blockQuote: MarkdownBlockQuote
     var layoutDirection: LayoutDirection
 
     /// The default look of headings at levels 1 to 6.
@@ -203,6 +216,22 @@ struct MarkdownStyleInputs: Equatable {
             inputs.thematicBreakStyle?.makeBody(
                 configuration: MarkdownThematicBreakStyleConfiguration(content: rule)
             ) ?? rule
+        func lists(isOrdered: Bool) -> [MarkdownList] {
+            (1...ListStyles.levelCount).map { level in
+                let configuration = MarkdownListStyleConfiguration(
+                    content: MarkdownList(),
+                    level: level,
+                    isOrdered: isOrdered
+                )
+                return inputs.listStyle?.makeBody(configuration: configuration) ?? MarkdownList()
+            }
+        }
+        bulletedLists = lists(isOrdered: false)
+        orderedLists = lists(isOrdered: true)
+        blockQuote =
+            inputs.blockQuoteStyle?.makeBody(
+                configuration: MarkdownBlockQuoteStyleConfiguration(content: MarkdownBlockQuote())
+            ) ?? MarkdownBlockQuote()
     }
 
     /// Returns the layout style of the theme.
@@ -258,6 +287,11 @@ struct MarkdownStyleInputs: Equatable {
         style.thematicBreakPadding = thematicBreak.padding(in: layoutDirection)
         style.thematicBreakBackground = thematicBreak.background
         style.thematicBreakSpacing = thematicBreak.spacingBelow.map { max(0, $0) }
+        for (index, (bulleted, ordered)) in zip(bulletedLists, orderedLists).enumerated() {
+            bulleted.apply(to: &style.lists[level: index + 1, isOrdered: false])
+            ordered.apply(to: &style.lists[level: index + 1, isOrdered: true])
+        }
+        apply(blockQuote, to: &style)
         style.codeSpan = inlineStyle(.codeSpan, over: style.codeSpan)
         style.link = inlineStyle(.link, over: style.link)
         style.inlineMath = inlineStyle(.math, over: style.inlineMath)
@@ -303,6 +337,23 @@ struct MarkdownStyleInputs: Equatable {
         style.headerFont = table.headerFont.map(uiFont)
         style.headerColor = table.headerForegroundColor.map { UIColor($0) }
         return style
+    }
+
+    /// Sets the look of quotes in a layout style.
+    private func apply(_ quote: MarkdownBlockQuote, to style: inout LayoutStyle) {
+        style.quoteFont = quote.font.map(uiFont)
+        if let color = quote.foregroundColor {
+            style.quoteTextColor = UIColor(color)
+        }
+        style.quoteLineHeight = quote.lineHeight.map(LineHeightRule.init)
+        if let width = quote.indentationWidth {
+            style.quoteIndent = max(0, width)
+        }
+        if let border = quote.leadingBorder {
+            style.quoteRuleColor = UIColor(border.color)
+            style.quoteRuleWidth = max(0, border.width)
+        }
+        style.quoteParagraphSpacing = quote.paragraphSpacing.map { max(0, $0) }
     }
 
     private func uiFont(_ font: Font) -> UIFont {

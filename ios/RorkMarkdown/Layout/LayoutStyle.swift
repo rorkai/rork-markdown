@@ -336,7 +336,7 @@ package struct LayoutStyle: Sendable {
     package var mathBlock: InlineStyle
 
     /// The space in points between two paragraphs inside one block, such as the items of a loose
-    /// list.
+    /// list, unless the style of the list or the quote sets its own.
     package var paragraphSpacing: CGFloat
 
     /// The space in points between two blocks of the reply, which their padding adds to.
@@ -375,22 +375,15 @@ package struct LayoutStyle: Sendable {
     /// of the reply, or `nil` for code blocks without one.
     package var codeHeader: CodeHeaderStyle?
 
-    /// How far in points each level of a list moves its text from the leading edge.
-    ///
-    /// An ordered list moves its text further when the widest number with as many digits as its
-    /// last number needs the room, as ``ListMarkers`` finds it, or when its last number needs
-    /// more.
-    package var listIndent: CGFloat
+    /// The distance in points between the tab stops of text that is not code.
+    package var tabInterval: CGFloat
 
-    /// The smallest space in points between a list number and the text of its item.
-    package var markerSpacing: CGFloat
-
-    /// The color of list bullets and numbers.
-    package var markerColor: UIColor
-
-    package var taskBox: TaskBoxStyle
+    /// The look of the lists at each level.
+    package var lists: ListStyles
 
     /// How far in points each level of a quote moves its text from the leading edge.
+    ///
+    /// A quote moves its text at least as far as its rule is wide.
     package var quoteIndent: CGFloat
 
     /// The width in points of the rule along the leading edge of a quote.
@@ -403,8 +396,17 @@ package struct LayoutStyle: Sendable {
 
     package var thematicBreakColor: UIColor
 
+    /// The font of text inside a quote, or `nil` for the font of the text around the quote.
+    package var quoteFont: UIFont?
+
     /// The color of text inside a quote.
     package var quoteTextColor: UIColor
+
+    /// The line height of text inside a quote, or `nil` for that of the text around the quote.
+    package var quoteLineHeight: LineHeightRule?
+
+    /// The space in points between two blocks inside a quote, or `nil` for ``paragraphSpacing``.
+    package var quoteParagraphSpacing: CGFloat?
 
     /// The Dynamic Type size of the text, which a renderer of images reads.
     package var dynamicTypeSize = DynamicTypeSize.large
@@ -446,10 +448,8 @@ package struct LayoutStyle: Sendable {
         mathBlockBackground: BlockBackground?,
         thematicBreakBackground: BlockBackground?,
         codeHeader: CodeHeaderStyle?,
-        listIndent: CGFloat,
-        markerSpacing: CGFloat,
-        markerColor: UIColor,
-        taskBox: TaskBoxStyle,
+        tabInterval: CGFloat,
+        lists: ListStyles,
         quoteIndent: CGFloat,
         quoteRuleWidth: CGFloat,
         quoteRuleColor: UIColor,
@@ -480,10 +480,8 @@ package struct LayoutStyle: Sendable {
         self.mathBlockBackground = mathBlockBackground
         self.thematicBreakBackground = thematicBreakBackground
         self.codeHeader = codeHeader
-        self.listIndent = listIndent
-        self.markerSpacing = markerSpacing
-        self.markerColor = markerColor
-        self.taskBox = taskBox
+        self.tabInterval = tabInterval
+        self.lists = lists
         self.quoteIndent = quoteIndent
         self.quoteRuleWidth = quoteRuleWidth
         self.quoteRuleColor = quoteRuleColor
@@ -524,60 +522,6 @@ package struct LayoutStyle: Sendable {
             height: thematicBreakHeight
         )
         return TextRectangle(kind: .rule, frame: frame, color: thematicBreakColor)
-    }
-
-    /// Returns the marker of a list item that draws as a shape.
-    ///
-    /// A bullet has the center that the marker's font gives the disc's character, as
-    /// ``Bullet/discBounds(in:)`` returns it. In a paragraph that runs right to left, the center is
-    /// as far from the right edge of the character.
-    ///
-    /// - Parameters:
-    ///   - span: The marker.
-    ///   - character: The left and right edges of the tab or the character that holds the marker,
-    ///     in the block's coordinates.
-    ///   - baseline: The line's baseline, in the block's coordinates.
-    ///   - line: The index of the marker's line.
-    ///   - isRightToLeft: Whether the line's paragraph runs right to left.
-    /// - Returns: The marker, in the block's coordinates.
-    func listMarker(
-        _ span: ListMarkerSpan,
-        at character: ClosedRange<CGFloat>,
-        baseline: CGFloat,
-        line: Int,
-        isRightToLeft: Bool
-    ) -> ListMarker {
-        switch span.kind {
-        case let .taskBox(isChecked):
-            let frame = taskBox.frame(
-                onTab: character,
-                baseline: baseline,
-                font: span.font,
-                isRightToLeft: isRightToLeft
-            )
-            return ListMarker(
-                frame: frame,
-                line: line,
-                rectangles: taskBox.rectangles(in: frame, isChecked: isChecked)
-            )
-        case let .bullet(bullet):
-            let bounds = Bullet.discBounds(in: span.font)
-            let size = max(bounds.width, bounds.height) * bullet.relativeWidth
-            let center =
-                isRightToLeft
-                ? character.upperBound - bounds.midX : character.lowerBound + bounds.midX
-            let frame = CGRect(
-                x: center - size / 2,
-                y: baseline - bounds.midY - size / 2,
-                width: size,
-                height: size
-            )
-            return ListMarker(
-                frame: frame,
-                line: line,
-                rectangles: [TextRectangle(kind: .bullet(bullet), frame: frame, color: markerColor)]
-            )
-        }
     }
 
     /// Returns the style of a heading level, where levels outside 1 to 6 take the nearest one.
@@ -731,15 +675,20 @@ package struct LayoutStyle: Sendable {
             mathBlockBackground: nil,
             thematicBreakBackground: nil,
             codeHeader: codeHeader,
-            listIndent: indent(22),
-            markerSpacing: scaled(6),
-            markerColor: .secondaryLabel,
-            taskBox: TaskBoxStyle(
-                side: scaled(15),
-                cornerRadius: scaled(4),
-                borderColor: .secondaryLabel,
-                fillColor: .label,
-                checkColor: .systemBackground
+            tabInterval: indent(22),
+            lists: ListStyles(
+                repeating: ListLevelStyle(
+                    indent: indent(22),
+                    markerSpacing: scaled(6),
+                    markerColor: .secondaryLabel,
+                    taskBox: TaskBoxStyle(
+                        side: scaled(15),
+                        cornerRadius: scaled(4),
+                        borderColor: .secondaryLabel,
+                        fillColor: .label,
+                        checkColor: .systemBackground
+                    )
+                )
             ),
             quoteIndent: indent(14),
             quoteRuleWidth: 3,

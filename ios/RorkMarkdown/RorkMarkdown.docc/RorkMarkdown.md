@@ -36,8 +36,11 @@ To change how headings, code blocks and thematic breaks look, write a ``Markdown
 ``MarkdownCodeBlockStyle`` or a ``MarkdownThematicBreakStyle``. A block style can set a font, a
 color, the space around the block and a background box with a border, and a code block style can
 hide the row with the language. A ``MarkdownTableStyle`` sets the look of the text, the background
-and the border of tables. It also sets how much space each cell leaves around its text. To color or
-underline text inside the blocks, such as links and code spans, pass text attributes for a
+and the border of tables. It also sets how much space each cell leaves around its text.
+
+A ``MarkdownListStyle`` sets the indent, the markers and the spacing of lists at each level, and a
+``MarkdownBlockQuoteStyle`` sets the text, the indent and the line of quotes. To color or underline
+text inside the blocks, such as links and code spans, pass text attributes for a
 ``MarkdownInlineElement``. Set the space between blocks with `markdownBlockSpacing(_:)`.
 
 TeX math is typeset in place. The view reads formulas between `$…$` or `\(…\)` in a line of text,
@@ -87,6 +90,12 @@ list items, and strikethrough and links for bare URLs and email addresses.
 - ``MarkdownThematicBreakStyle``
 - ``MarkdownThematicBreakStyleConfiguration``
 - ``MarkdownBlock``
+- ``MarkdownListStyle``
+- ``MarkdownListStyleConfiguration``
+- ``MarkdownList``
+- ``MarkdownBlockQuoteStyle``
+- ``MarkdownBlockQuoteStyleConfiguration``
+- ``MarkdownBlockQuote``
 - ``MarkdownTableStyle``
 - ``MarkdownTableStyleConfiguration``
 - ``MarkdownTable``

@@ -587,7 +587,7 @@ let listMarkerSamples: [LayoutSample] = [
                                 .paragraph([.text("Pack for the trip")]),
                                 .list(
                                     TestList(items: [
-                                        (true, [.paragraph([.text("Passport and tickets")])]),
+                                        (true, [.paragraph([.text("Maps and tickets")])]),
                                         (false, [.paragraph([.text("A light coat")])]),
                                     ])
                                 ),

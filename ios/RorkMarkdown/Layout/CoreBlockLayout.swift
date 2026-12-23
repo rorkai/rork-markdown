@@ -1362,7 +1362,7 @@ package final class CoreBlockLayout: UnitLayout {
             else {
                 return nil
             }
-            return style.listMarker(
+            return marker.list.marker(
                 marker,
                 at: left...right,
                 baseline: lines[index].baseline,

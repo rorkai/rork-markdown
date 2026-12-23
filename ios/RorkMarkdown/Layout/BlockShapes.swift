@@ -30,13 +30,16 @@ struct BlockShapes: Sendable {
         rules.map(\.color) + listMarkers.flatMap { $0.rectangles.map(\.color) }
     }
 
-    /// Adds a rule.
+    /// Adds a rule, unless it is empty.
     ///
     /// - Parameters:
     ///   - rule: The rule, in the block's coordinates.
     ///   - lines: The indices of the lines that the rule lies beside or on.
     ///   - lineCount: The number of lines in the block.
     mutating func add(_ rule: TextRectangle, onLines lines: ClosedRange<Int>, of lineCount: Int) {
+        guard !rule.frame.isEmpty else {
+            return
+        }
         if rulesByLine.isEmpty {
             rulesByLine = Array(repeating: [], count: lineCount)
         }

@@ -1831,7 +1831,7 @@ package final class BlockLayout: UnitLayout {
             else {
                 return nil
             }
-            return style.listMarker(
+            return marker.list.marker(
                 marker,
                 at: segment.minX...segment.maxX,
                 baseline: lines[index].baseline,

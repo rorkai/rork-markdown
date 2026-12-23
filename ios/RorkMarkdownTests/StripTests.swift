@@ -724,9 +724,11 @@ struct StripTests {
         style.link.color = mainActorColor()
         style.link.isUnderlined = true
         style.inlineMath.color = mainActorColor()
-        style.taskBox.borderColor = mainActorColor()
-        style.taskBox.fillColor = mainActorColor()
-        style.taskBox.checkColor = mainActorColor()
+        style.lists.updateEach { list in
+            list.taskBox.borderColor = mainActorColor()
+            list.taskBox.fillColor = mainActorColor()
+            list.taskBox.checkColor = mainActorColor()
+        }
         style.quoteRuleColor = mainActorColor()
         style.quoteTextColor = mainActorColor()
         style.thematicBreakColor = mainActorColor()

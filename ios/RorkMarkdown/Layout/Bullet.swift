@@ -26,7 +26,8 @@ package enum Bullet: CaseIterable, Hashable, Sendable {
 
     /// The width of the shape as a multiple of the disc's.
     ///
-    /// A circle is wider than the disc by the area of its hole, as the circle of the system font is.
+    /// A circle is a tenth wider than the disc, as that of the system font is, which gives its line
+    /// room for the disc's area around the hole.
     package var relativeWidth: CGFloat {
         switch self {
         case .disc: 1
@@ -38,6 +39,26 @@ package enum Bullet: CaseIterable, Hashable, Sendable {
     /// The part of a circle's area that its line covers.
     package static var circleCoverage: CGFloat {
         1 / (Bullet.circle.relativeWidth * Bullet.circle.relativeWidth)
+    }
+
+    /// Returns where the shape lies, from the origin of the bullet's character on the baseline with
+    /// the y axis pointing up.
+    ///
+    /// Without a size, the shape has the center of the font's own bullet. With one, it starts at the
+    /// origin, as a task's box starts where its tab does.
+    ///
+    /// - Parameters:
+    ///   - size: The width of a disc in points, or `nil` for that of the font's own bullet.
+    ///   - disc: Where the font of the marker draws its own bullet, as ``discBounds(in:)`` gives it.
+    /// - Returns: The bounds of the shape, in points.
+    package func bounds(size: CGFloat?, disc: CGRect) -> CGRect {
+        let width = (size ?? max(disc.width, disc.height)) * relativeWidth
+        return CGRect(
+            x: size == nil ? disc.midX - width / 2 : 0,
+            y: disc.midY - width / 2,
+            width: width,
+            height: width
+        )
     }
 
     /// Returns where a font draws its bullet character, from the character's origin on the
