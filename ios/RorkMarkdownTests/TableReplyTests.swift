@@ -539,3 +539,25 @@ func scrollUpLaysOutAFewWideRows() throws {
     #expect(added > 0)
     #expect(added * columnCount <= 256)
 }
+
+@MainActor
+@Test(
+    "A copied table row stays on one line, and a copied cell keeps its lines",
+    arguments: [
+        ("care.\u{2028}It costs twice", "care.\nIt costs twice"),
+        (
+            "care.\u{2028}It costs twice as much\t80 €\nReg",
+            "care. It costs twice as much\t80 €\nReg"
+        ),
+    ]
+)
+func copiedRowStaysOnOneLine(selection: String, copy: String) async throws {
+    let reply = await laidOut(gauges, engine: .core)
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    let range = (reply.text(from: start, to: end) as NSString).range(of: selection)
+    try #require(range.location != NSNotFound)
+    let lower = try #require(reply.position(start, movedBy: range.location))
+    let upper = try #require(reply.position(lower, movedBy: range.length))
+    #expect(reply.copiedText(from: lower, to: upper) == copy)
+}
