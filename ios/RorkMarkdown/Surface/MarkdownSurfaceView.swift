@@ -159,6 +159,15 @@ package final class MarkdownSurfaceView: UIView {
     /// index if it holds the strip that the index needs there.
     private var pendingStripLayers: [Int: StripLayer] = [:]
 
+    /// The plans of the strips near the visible area, by the strips' indices.
+    ///
+    /// The view made each plan from ``stripPlanInputs``. It is `nil` for a strip past the reply's
+    /// end.
+    private var stripPlans: [Int: StripPlan?] = [:]
+
+    /// What the plans in ``stripPlans`` were made from, or `nil` before the first one.
+    private var stripPlanInputs: StripPlanInputs?
+
     /// The reply, width and appearance that ``stripLayers`` draw.
     private var stripGeometry: StripKey?
 
@@ -1266,19 +1275,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         var isReady = true
         var colors = ResolvedColors(traits: traits)
-        let cards = cardDrawing
+        dropOutdatedStripPlans(of: reply, geometry: geometry)
         for index in indices {
-            guard
-                let plan = Self.stripPlan(
-                    of: reply,
-                    index: index,
-                    width: width,
-                    scale: scale,
-                    traits: traitCollection,
-                    cards: cards
-                ),
-                !plan.isEmpty
-            else {
+            guard let plan = stripPlan(at: index, of: reply), !plan.isEmpty else {
                 continue
             }
             var key = geometry
@@ -2153,19 +2152,12 @@ package final class MarkdownSurfaceView: UIView {
             traits: traitCollection
         )
         var plans: [(index: Int, plan: StripPlan)] = []
-        let cards = cardDrawing
+        dropOutdatedStripPlans(of: reply, geometry: geometry)
+        for index in stripPlans.keys where !indices.contains(index) {
+            stripPlans[index] = nil
+        }
         for index in Self.visibleFirst(indices, visible: visibleIndices) {
-            guard
-                let plan = Self.stripPlan(
-                    of: reply,
-                    index: index,
-                    width: bounds.width,
-                    scale: scale,
-                    traits: traitCollection,
-                    cards: cards
-                ),
-                !plan.isEmpty
-            else {
+            guard let plan = stripPlan(at: index, of: reply), !plan.isEmpty else {
                 if wantedStripSignatures.removeValue(forKey: index) != nil {
                     stopWaiting(forStripAt: index)
                 }
@@ -2455,6 +2447,8 @@ package final class MarkdownSurfaceView: UIView {
         cardsKeepingTiles.removeAll()
         cardScrolls.removeAll()
         wantedStripSignatures.removeAll()
+        stripPlans.removeAll()
+        stripPlanInputs = nil
         stripGeometry = nil
         drawsWithStrips = false
         lastScroll = nil
@@ -2670,13 +2664,70 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// What strips draw of the cards, beyond what the reply's layout gives.
-    private struct CardDrawing {
+    private struct CardDrawing: Equatable {
         /// The offsets at which strips draw the content of each card, by the ids of the cards, or
         /// none for an unscrolled card.
         var cardOffsets: [CardID: CGFloat] = [:]
 
         /// The cards that strips leave out whole, because tiles draw them.
         var cardsKeepingTiles: Set<CardID> = []
+    }
+
+    /// Everything that the plan of a strip depends on, apart from the strip's index.
+    private struct StripPlanInputs: Equatable {
+        /// The reply, the view's width and its appearance.
+        var geometry: StripKey
+
+        /// The reply's ``ReplyLayout/revision``, which grows with every change of its layout except
+        /// a new width.
+        var revision: UInt64
+
+        /// The reply's ``ReplyLayout/width``, which sets the frames of its cards at once, before
+        /// the text is laid out again.
+        var replyWidth: CGFloat
+
+        /// What the strips draw of the cards.
+        var cards: CardDrawing
+    }
+
+    /// Drops the plans in ``stripPlans`` if the reply's layout, the view or its cards changed since
+    /// the view made them.
+    private func dropOutdatedStripPlans(of reply: ReplyLayout, geometry: StripKey) {
+        let inputs = StripPlanInputs(
+            geometry: geometry,
+            revision: reply.revision,
+            replyWidth: reply.width,
+            cards: cardDrawing
+        )
+        guard inputs != stripPlanInputs else {
+            return
+        }
+        stripPlans.removeAll(keepingCapacity: true)
+        stripPlanInputs = inputs
+    }
+
+    /// Returns what a strip of the reply's latest layout draws, or `nil` past the reply's end.
+    ///
+    /// Every frame of a scroll and every strip that finishes asks for the plans again. The view
+    /// therefore keeps the plan of a strip near the visible area until an input changes. Call
+    /// ``dropOutdatedStripPlans(of:geometry:)`` first.
+    private func stripPlan(at index: Int, of reply: ReplyLayout) -> StripPlan? {
+        guard let inputs = stripPlanInputs else {
+            return nil
+        }
+        if let plan = stripPlans[index] {
+            return plan
+        }
+        let plan = Self.stripPlan(
+            of: reply,
+            index: index,
+            width: inputs.geometry.width,
+            scale: inputs.geometry.scale,
+            traits: traitCollection,
+            cards: inputs.cards
+        )
+        stripPlans.updateValue(plan, forKey: index)
+        return plan
     }
 
     /// What the view's strips draw of its cards now.
@@ -3536,12 +3587,15 @@ package final class MarkdownSurfaceView: UIView {
                 showedCard = showedCard || cardViews[placed.id] == nil
                 let card = cardViews[placed.id] ?? makeCard(for: placed.id)
                 card.showsCopied = copyConfirmations[placed.id.block] != nil
-                cardOffsets[placed.id] = card.configure(
+                let offset = card.configure(
                     placed,
                     frame: frame,
                     contentOffset: cardOffsets[placed.id] ?? 0,
                     traits: traitCollection
                 )
+                if offset != cardOffsets[placed.id] ?? 0 {
+                    cardOffsets[placed.id] = offset
+                }
             }
         }
         for (id, card) in cardViews where !needed.contains(id) {
