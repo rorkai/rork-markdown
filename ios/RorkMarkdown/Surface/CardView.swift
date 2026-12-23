@@ -77,6 +77,9 @@ package final class CardView: UIView, UIScrollViewDelegate {
     private var symbolSize: CGFloat = 0
     private var isConfiguring = false
 
+    /// Whether ``scrollByPage(_:)`` scrolls the content.
+    private var isScrollingByPage = false
+
     /// What the row with the language was last placed for, so that a card that only grows while
     /// its block streams leaves the row alone.
     private var headerLayout: HeaderLayout?
@@ -265,8 +268,68 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Stops the scrolling and shows the start of the content, without telling the surface.
     func scrollToStart() {
         isConfiguring = true
+        isScrollingByPage = false
         scrollView.setContentOffset(CGPoint(x: unscrolledOffset, y: 0), animated: false)
         isConfiguring = false
+    }
+
+    /// Scrolls the content sideways to its next or previous page for a swipe with three fingers,
+    /// and tells VoiceOver which page shows once the scroll ends.
+    ///
+    /// - Parameter direction: Where the fingers move, which is where the content moves.
+    /// - Returns: Whether the content scrolls, as ``pageOffset(_:)`` decides.
+    func scrollByPage(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard let offset = pageOffset(direction) else {
+            return false
+        }
+        isScrollingByPage = true
+        let isAnimated = !UIAccessibility.isReduceMotionEnabled
+        scrollView.setContentOffset(CGPoint(x: offset, y: 0), animated: isAnimated)
+        if !isAnimated {
+            scrollViewDidEndScrollingAnimation(scrollView)
+        }
+        return true
+    }
+
+    /// Returns the horizontal content offset of the scroll view that a swipe with three fingers
+    /// goes to, or `nil` for a swipe up or down and at the end of the content.
+    ///
+    /// The swipe goes to the start of the nearest page, so two swipes never stop on the same one.
+    func pageOffset(_ direction: UIAccessibilityScrollDirection) -> CGFloat? {
+        let offset = scrollView.contentOffset.x
+        switch direction {
+        case .left: return pageOffsets.filter { $0 > offset + 1 }.min()
+        case .right: return pageOffsets.filter { $0 < offset - 1 }.max()
+        default: return nil
+        }
+    }
+
+    /// The horizontal content offsets of the scroll view at which the pages of the content start,
+    /// in reading order.
+    ///
+    /// Each page is as wide as the card, as in a scroll view that VoiceOver scrolls itself
+    /// (iOS 27.2, 2026-12-22). The last page ends with the content, so it can repeat a part of the
+    /// page before it. In a right-to-left table the first page is on the right.
+    private var pageOffsets: [CGFloat] {
+        let page = scrollView.bounds.width
+        let largest = scrollView.contentSize.width - page
+        guard page > 0, largest > 1 else {
+            return [0]
+        }
+        let distances = stride(from: 0, to: largest - 1, by: page) + [largest]
+        return unscrolledOffset > largest / 2 ? distances.map { largest - $0 } : distances
+    }
+
+    /// Which page of the content shows, in the words that VoiceOver has for the pages of a page
+    /// control in the reader's language, or `nil` while no assistive technology runs.
+    private var pageStatus: String? {
+        let offset = scrollView.contentOffset.x
+        let pages = pageOffsets
+        let control = UIPageControl()
+        control.numberOfPages = pages.count
+        control.currentPage =
+            pages.indices.min { abs(pages[$0] - offset) < abs(pages[$1] - offset) } ?? 0
+        return control.accessibilityValue
     }
 
     /// Resolves the card's colors again with new traits.
@@ -333,6 +396,10 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         onScrollStateChange?()
+        if isScrollingByPage {
+            isScrollingByPage = false
+            UIAccessibility.post(notification: .pageScrolled, argument: pageStatus)
+        }
     }
 
     private func configureHeader(

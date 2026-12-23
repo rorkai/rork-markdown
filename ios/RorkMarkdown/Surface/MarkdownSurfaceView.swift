@@ -116,8 +116,17 @@ package final class MarkdownSurfaceView: UIView {
     /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule. The view
     /// scrolls in the layout pass that gives it the reply's new height, so the text stays where
     /// it is in every frame. Turn this on when the host sizes the view to its intrinsic height,
-    /// as SwiftUI does.
-    package var keepsVisibleContentInPlace = false
+    /// as SwiftUI does, unless the host sets the content offset itself.
+    package var keepsVisibleContentInPlace = false {
+        didSet {
+            guard keepsVisibleContentInPlace != oldValue else {
+                return
+            }
+            pendingShift = nil
+            updateReaderPlace()
+            updateAnchor()
+        }
+    }
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes and the cards of
     /// code blocks with Metal.
@@ -405,7 +414,11 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
-    /// The reader's place in the enclosing scroll view, which every Markdown view in it shares.
+    /// The reader's place in the enclosing scroll view, or `nil` while
+    /// ``keepsVisibleContentInPlace`` is off.
+    ///
+    /// The views in one scroll view that have it on share the place. It ends with the last of
+    /// them, so a view that turns it on again never scrolls to where the reader was before.
     private var readerPlace: ReaderPlace?
 
     /// The reply's ``ReplyLayout/resets`` when the view last saw a change of it.
@@ -1617,12 +1630,8 @@ package final class MarkdownSurfaceView: UIView {
         if enclosing !== scrollView {
             pendingShift = nil
         }
-        readerPlace?.remove(self)
         scrollView = enclosing
-        readerPlace = enclosing.map(ReaderPlace.shared(by:))
-        if let enclosing {
-            readerPlace?.add(self, in: enclosing, observesTouches: keepsVisibleContentInPlace)
-        }
+        updateReaderPlace()
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
             [weak self] scrollView, change in
             let isPrior = change.isPrior
@@ -1652,6 +1661,19 @@ package final class MarkdownSurfaceView: UIView {
                 self.setNeedsLayout()
             }
         }
+    }
+
+    /// Joins the reader's place of the enclosing scroll view if ``keepsVisibleContentInPlace`` is
+    /// on, and leaves the place that the view shared before.
+    private func updateReaderPlace() {
+        readerPlace?.remove(self)
+        guard keepsVisibleContentInPlace, let scrollView else {
+            readerPlace = nil
+            return
+        }
+        let place = ReaderPlace.shared(by: scrollView)
+        place.add(self, in: scrollView)
+        readerPlace = place
     }
 
     /// Returns the visible part of the view, or the whole view when no scroll view encloses it.
@@ -4008,10 +4030,10 @@ package final class MarkdownSurfaceView: UIView {
                 continue
             }
             words = Self.words(of: unit) ?? words
-            let element = UIAccessibilityElement(accessibilityContainer: self)
+            let element = CardContentElement(accessibilityContainer: self)
             element.accessibilityLabel = text
             element.accessibilityTraits = unit.isHeading ? .header : .staticText
-            element.accessibilityFrameInContainerSpace = accessibilityFrame(of: unit)
+            element.setFrame(accessibilityFrame(of: unit), cards: self.cards(of: unit))
             elements.append(element)
             for link in unit.layout.links where !link.frames.isEmpty {
                 let element = LinkElement(accessibilityContainer: self)
@@ -4049,6 +4071,22 @@ package final class MarkdownSurfaceView: UIView {
             width: bounds.width,
             height: extent.upperBound - extent.lowerBound
         )
+    }
+
+    /// Returns the card that a unit lies on, or the cards of the wide formulas in it.
+    func cards(of unit: PlacedUnit) -> [CardID] {
+        if let card = unit.card {
+            return [card]
+        }
+        return unit.layout.formulaCards.map { CardID(block: unit.id.block, formulaPiece: $0.id) }
+    }
+
+    /// Scrolls the content of a card sideways as ``CardView/scrollByPage(_:)`` does.
+    ///
+    /// - Returns: Whether the content scrolls, which it does not on a card far from the visible
+    ///   area, because the card has no view there.
+    func scrollCard(_ card: CardID, byPage direction: UIAccessibilityScrollDirection) -> Bool {
+        cardViews[card]?.scrollByPage(direction) ?? false
     }
 
     /// Returns rectangles of a unit in the view's coordinates, each with the card that it lies on.
@@ -4146,23 +4184,17 @@ package final class MarkdownSurfaceView: UIView {
         let origin = card.frame.origin
         var elements: [Any] = []
         if let language = card.language {
-            let name = UIAccessibilityElement(accessibilityContainer: self)
+            let name = CardContentElement(accessibilityContainer: self)
             name.accessibilityLabel = language
             name.accessibilityTraits = .staticText
-            name.accessibilityFrameInContainerSpace = frames.label.offsetBy(
-                dx: origin.x,
-                dy: origin.y
-            )
+            name.setFrame(frames.label.offsetBy(dx: origin.x, dy: origin.y), cards: [card.id])
             elements.append(name)
         }
         let id = card.id.block
         let button = CopyCodeElement(accessibilityContainer: self)
         button.accessibilityTraits = .button
         button.accessibilityHint = "Copies the complete source to the clipboard"
-        button.accessibilityFrameInContainerSpace = frames.button.offsetBy(
-            dx: origin.x,
-            dy: origin.y
-        )
+        button.setFrame(frames.button.offsetBy(dx: origin.x, dy: origin.y), cards: [card.id])
         button.showsCopied = { [weak self] in
             self?.showsCopied(id) ?? false
         }
@@ -4177,7 +4209,7 @@ package final class MarkdownSurfaceView: UIView {
 /// A VoiceOver element for the copy button of a code block.
 ///
 /// Activating the element copies the block's code.
-private final class CopyCodeElement: UIAccessibilityElement {
+private final class CopyCodeElement: CardContentElement {
     var showsCopied: () -> Bool = { false }
     var copy: (() -> Void)?
 
@@ -4194,7 +4226,9 @@ private final class CopyCodeElement: UIAccessibilityElement {
     }
 }
 
-/// A VoiceOver element for a part of the text, which can lie on cards that scroll sideways.
+/// A VoiceOver element for a part of the reply, which can lie on cards that scroll sideways.
+///
+/// A swipe left or right with three fingers scrolls the element's card.
 package class CardContentElement: UIAccessibilityElement {
     /// A rectangle that the part covers.
     struct Area {
@@ -4205,20 +4239,49 @@ package class CardContentElement: UIAccessibilityElement {
         var card: CardInterior?
     }
 
-    /// The rectangles that the part covers.
+    /// The rectangles that the part covers, or none for an element that keeps its place while its
+    /// card scrolls.
     private(set) var areas: [Area] = []
+
+    /// The cards that a swipe with three fingers can scroll.
+    private(set) var cards: [CardID] = []
 
     /// The view that shows the part.
     var surface: MarkdownSurfaceView? {
         accessibilityContainer as? MarkdownSurfaceView
     }
 
-    /// Sets the rectangles that the part covers, and the frame in the container's space that holds
-    /// them while no card is scrolled.
+    /// Places the element on the rectangles that the part covers, which move with their cards.
     func setAreas(_ areas: [Area]) {
         self.areas = areas
+        cards = areas.compactMap(\.card?.id).reduce(into: []) { cards, card in
+            if !cards.contains(card) {
+                cards.append(card)
+            }
+        }
         let frame = areas.reduce(CGRect.null) { $0.union($1.rect) }
         accessibilityFrameInContainerSpace = frame.isNull ? .zero : frame
+    }
+
+    /// Places the element on a frame in the container's coordinates, which stays while the cards
+    /// that the element reads scroll.
+    func setFrame(_ frame: CGRect, cards: [CardID]) {
+        areas = []
+        self.cards = cards
+        accessibilityFrameInContainerSpace = frame
+    }
+
+    /// Scrolls the first of the element's cards whose content goes on in the direction.
+    ///
+    /// The answer is `false` for a swipe up or down and at the end of the content, so that UIKit
+    /// goes on to the scroll view that shows the reply.
+    package override func accessibilityScroll(
+        _ direction: UIAccessibilityScrollDirection
+    ) -> Bool {
+        guard let surface else {
+            return false
+        }
+        return cards.contains { surface.scrollCard($0, byPage: direction) }
     }
 
     /// Where the part shows on the screen.
@@ -4455,7 +4518,7 @@ final class BackgroundLayer: CALayer {
     }
 }
 
-/// The reader's place in one scroll view, which every Markdown view in it shares.
+/// The reader's place in one scroll view, which the Markdown views that may scroll it share.
 ///
 /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule that the views
 /// follow with it.
@@ -4488,7 +4551,7 @@ private final class ReaderPlace {
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
 
-    /// The Markdown views in the scroll view.
+    /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
 
     private static let places = NSMapTable<UIScrollView, ReaderPlace>.weakToWeakObjects()
@@ -4510,14 +4573,10 @@ private final class ReaderPlace {
     ///
     /// - Parameters:
     ///   - view: The Markdown view.
-    ///   - scrollView: The scroll view that encloses `view`.
-    ///   - observesTouches: Whether the place learns from then on when a touch lands in
-    ///     `scrollView`, which a view that keeps the visible content in place needs.
-    func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView, observesTouches: Bool) {
+    ///   - scrollView: The scroll view that encloses `view`, which tells the place from then on
+    ///     when a touch lands in it.
+    func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView) {
         views.add(view)
-        guard observesTouches else {
-            return
-        }
         let recognizers = scrollView.gestureRecognizers ?? []
         let recognizer =
             recognizers.lazy.compactMap({ $0 as? TouchDownRecognizer }).first

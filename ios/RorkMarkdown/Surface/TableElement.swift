@@ -276,6 +276,8 @@ package class TablePartElement: CardContentElement {
         table?.link(of: part)
     }
 
+    override var cards: [CardID] { areas.compactMap(\.card?.id) }
+
     override var areas: [Area] {
         guard let surface, let row else {
             return []

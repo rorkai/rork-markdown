@@ -68,7 +68,8 @@ import UIKit
 /// If a scroll view encloses the view and shows the end of its content, it keeps showing the end
 /// as the reply grows, until the reader scrolls. Otherwise the view scrolls it by the distance
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays
-/// where it is.
+/// where it is. If the host sets the content offset itself, turn this off with
+/// ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
 public struct Markdown: View {
     private let content: MarkdownContent
 
@@ -200,7 +201,6 @@ private struct MarkdownSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MarkdownSurfaceView {
         let view = MarkdownSurfaceView(frame: .zero)
-        view.keepsVisibleContentInPlace = true
         view.onOpenLink = { [weak coordinator = context.coordinator] destination in
             coordinator?.open(destination)
         }
@@ -208,6 +208,7 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
+        view.keepsVisibleContentInPlace = !context.environment.markdownDisablesScrollAdjustment
         let document = context.coordinator.update(content, environment: context.environment)
         view.setsReplyWidth = !context.coordinator.showsHostDocument
         if view.reply !== document.layout {
