@@ -71,6 +71,18 @@ private struct TableSample {
         )
     }
 
+    func estimate(showing shown: [Int]) -> TableLayout? {
+        TableLayout(
+            units: units.sharedUnits(from: 0, to: .max),
+            earlier: nil,
+            width: width,
+            style: style,
+            showing: shown,
+            maximumRowLength: 2_048,
+            layOut: layOut
+        )
+    }
+
     func layouts() throws -> (columns: TableColumns, rows: [TableRowLayout]) {
         let table = try table()
         return (table.measured.columns, (0..<units.count).map { table.row($0) })
@@ -583,4 +595,31 @@ func manyColumnsKeepTheirText(engine: TextEngine) throws {
         let left = columns.textEdge(ofColumn: column)
         #expect(line.bounds.maxX <= left + columns.widths[column] + 1)
     }
+}
+
+@Test(
+    "An estimate of the columns counts the longest text of rows that do not show",
+    arguments: TextEngine.allCases
+)
+func estimateCountsLongestText(engine: TextEngine) throws {
+    let rows = (0..<200).map { row in
+        let domain = row == 150 ? "the-longest-name-of-all.example.com" : "example.com"
+        return "| \(domain) | \(sentence) \(row) | \(sentence) |"
+    }
+    let markdown = (["| Domain | Notes | More |", "| --- | --- | --- |"] + rows)
+        .joined(separator: "\n")
+    let sample = try TableSample(markdown, engine: engine)
+    let estimate = try #require(sample.estimate(showing: Array(0..<20)))
+    #expect(!estimate.fitsEveryRow)
+    #expect(estimate.measured.columns == (try sample.table().measured.columns))
+}
+
+@Test("An estimate leaves room in a column whose only text it did not compare")
+func estimateKeepsEmptyColumnsOpen() throws {
+    let rows = (0..<2_100).map { "| \($0) | \($0 == 2_090 ? "Hail" : "") | Dry |" }
+    let markdown = (["| No | | Rain |", "| --- | --- | --- |"] + rows).joined(separator: "\n")
+    let sample = try TableSample(markdown, engine: .core)
+    let estimate = try #require(sample.estimate(showing: Array(0..<20)))
+    let em = TextSize.standard.style.tableText.font.pointSize
+    #expect(estimate.measured.columns.widths.allSatisfy { $0 >= em })
 }

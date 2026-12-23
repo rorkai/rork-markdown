@@ -26,6 +26,11 @@ package struct MeasuredTable: Sendable {
     /// The width of the reply in points that the columns were fitted to.
     package let width: CGFloat
 
+    /// Whether the columns were fitted to only some of the rows.
+    ///
+    /// A row can then be taller in them than it ends up.
+    package let isEstimate: Bool
+
     /// Records that a row and every row after it changed.
     package mutating func discardRows(from row: Int) {
         currentRowCount = min(currentRowCount, row)
@@ -34,52 +39,98 @@ package struct MeasuredTable: Sendable {
     fileprivate init(
         rows: [TableRowMeasures],
         narrowerRows: [Int: TableRowMeasures],
+        currentRowCount: Int,
         columns: TableColumns,
-        width: CGFloat
+        width: CGFloat,
+        isEstimate: Bool
     ) {
         self.rows = rows
         self.narrowerRows = narrowerRows
-        currentRowCount = rows.count
+        self.currentRowCount = currentRowCount
         self.columns = columns
         self.width = width
+        self.isEstimate = isEstimate
     }
 }
 
 /// The layout of a table's rows in columns that fit the text of all of them.
+///
+/// The widths of the columns depend on the text of every row. A view that has to show the first
+/// rows of a long table at once cannot wait for that, so this layout can also estimate the columns
+/// from a few rows, as
+/// ``init(units:earlier:width:style:showing:maximumRowLength:while:layOut:)`` describes.
 package struct TableLayout {
     /// The measures and the columns that the rows lie in.
     package let measured: MeasuredTable
+
+    /// Whether the columns fit the text of every row, instead of an estimate from some rows.
+    package var fitsEveryRow: Bool {
+        !measured.isEstimate
+    }
 
     /// The most rows that a frame lays out at once, which is at least 1.
     ///
     /// Without a limit, the many cells of a wide table could stall the frame.
     package var largestFrameRowCount: Int {
-        max(1, Self.largestCellCount / max(1, measured.columns.widths.count))
+        max(1, Self.largestSample / max(1, measured.columns.widths.count))
     }
 
-    /// The most cells that a layout with a limited length of source measures, and the most that a
-    /// frame lays out.
+    /// The most cells that a layout measures when it can estimate the columns instead, and the most
+    /// that a frame lays out.
     ///
-    /// The parser fills short rows with empty cells, so a table can have many more cells than its
-    /// source suggests. Measuring 3,010 cells took 60 to 70 ms on an Apple M5 Max (2026-12-22).
-    private static let largestCellCount = 256
+    /// The four rows at the top and the longest texts count too. A screen of an iPhone shows about 20
+    /// rows, so an estimate of up to 9 columns has room for every row that shows, unless their
+    /// source is too long.
+    private static let largestSample = 256
+
+    /// The number of rows at the top that an estimate measures first.
+    ///
+    /// The header row and the start of the table decide on which side the first column lies.
+    private static let sampledTopRowCount = 4
+
+    /// The most cells that an estimate measures in each column because their text is the longest.
+    ///
+    /// The length counts half ems, so the longest text by that count need not be the widest one.
+    private static let longestTextCount = 4
+
+    /// The most rows whose cells an estimate compares by the length of their text.
+    private static let comparedRowCount = 2_048
+
+    /// The most records of those rows that an estimate reads.
+    ///
+    /// One row can hold any number of links and emphasized words. An estimate passes over a row
+    /// that would exceed the limit.
+    private static let comparedRecordCount = 65_536
 
     private let units: ArraySlice<LayoutUnit>
+    private let pointSize: CGFloat
     private let style: TableStyle
     private let layOut: TableRow.CellLayout
 
-    /// The rows that this layout measured, which follow the rows with earlier measures.
-    private let measuredRows: [TableRow]
+    /// The rows with cells that this layout laid out already, by their index in the table.
+    private var measuredRows: [Int: TableRow]
 
     /// Measures the rows of a table that have no measures yet and fits the columns to all rows.
     ///
     /// At a new width, the columns fit the text of the rows as if the table had never been wider.
     ///
-    /// The time grows with the text of the rows to measure and with the number of all cells. With a
-    /// `maximumRowLength`, the result is `nil` when one of those rows holds more source, when all of
-    /// them hold more than twice as much or when they have more than ``largestCellCount`` cells. It
-    /// is also `nil` when the header row alone has more cells, even if every row has measures, and
-    /// when `shouldContinue` returns `false` before a row.
+    /// The time grows with the text of the rows to measure and with the number of all cells.
+    ///
+    /// With a `maximumRowLength`, a table with too much to measure gets an estimate of its columns
+    /// instead. That is a table with a longer row to measure, with more than twice as much source
+    /// in all of them or with more than ``largestSample`` cells. An estimate in `earlier` stays, so
+    /// that new rows lie in line with those that show already. Otherwise the layout measures the
+    /// rows at the top, the rows that show and the cells with the longest text in each column.
+    /// ``fitsEveryRow`` is then `false`. If the table has too many rows to look at, each column is at
+    /// least 1 em wide, because a row that the estimate passed over can hold text in a column that
+    /// seemed empty.
+    ///
+    /// The result is `nil` when an estimate needs a header row that holds more source than
+    /// `maximumRowLength` or more than half as many cells as ``largestSample``. A table that
+    /// needs an estimate also gives `nil` when `shown` is `nil`. With a `maximumRowLength`, a header
+    /// row of more than ``largestSample`` cells makes the result `nil`, even if every row has
+    /// measures. For a table that needs no estimate, it is `nil` when `shouldContinue` returns
+    /// `false` before a row.
     ///
     /// - Parameters:
     ///   - units: Every unit of the table, each of which holds one row.
@@ -87,89 +138,257 @@ package struct TableLayout {
     ///     measure every row.
     ///   - width: The width of the reply in points.
     ///   - style: The style of the text.
-    ///   - maximumRowLength: The most UTF-16 code units of source in a row to measure.
-    ///   - shouldContinue: Whether to go on. The layout asks before it measures each row.
+    ///   - shown: The rows that show, the most important first, or `nil` to get no estimate.
+    ///   - maximumRowLength: The most UTF-16 code units of source in a row to measure, or `nil` to
+    ///     measure every row however long that takes.
+    ///   - shouldContinue: Whether to go on. The layout asks before it measures each row, unless it
+    ///     estimates the columns.
     ///   - layOut: Lays out the text of a cell.
     package init?(
         units: ArraySlice<LayoutUnit>,
         earlier: MeasuredTable?,
         width: CGFloat,
         style: LayoutStyle,
-        maximumRowLength: Int = .max,
+        showing shown: [Int]? = nil,
+        maximumRowLength: Int? = nil,
         while shouldContinue: () -> Bool = { true },
         layOut: @escaping TableRow.CellLayout
     ) {
         self.units = units
+        pointSize = style.tableText.font.pointSize
         self.style = style.table
         self.layOut = layOut
-        if maximumRowLength != .max, let header = units.first,
-            Self.cellCount(of: header) > Self.largestCellCount
-        {
+        let columnCount = units.first.map(Self.cellCount) ?? 0
+        if maximumRowLength != nil, columnCount > Self.largestSample {
             return nil
         }
         let known = min(earlier?.currentRowCount ?? 0, units.count)
-        if let earlier, known == units.count, known == earlier.rows.count, width == earlier.width {
+        if let earlier, !earlier.isEstimate, known == units.count, known == earlier.rows.count,
+            width == earlier.width
+        {
             measured = earlier
-            measuredRows = []
+            measuredRows = [:]
             return
         }
-        if maximumRowLength != .max {
-            var length = 0
-            var cellCount = 0
-            for unit in units.dropFirst(known) {
-                length += unit.sourceLength
-                cellCount += Self.cellCount(of: unit)
-                guard unit.sourceLength <= maximumRowLength, length <= 2 * maximumRowLength,
-                    cellCount <= Self.largestCellCount
-                else {
-                    return nil
-                }
+        var estimateLength: Int?
+        if let maximumRowLength,
+            (units.count - known) * columnCount > Self.largestSample
+                || Self.holdsTooMuch(units.dropFirst(known), maximumRowLength: maximumRowLength)
+        {
+            guard shown != nil, let header = units.first, header.sourceLength <= maximumRowLength,
+                columnCount <= Self.largestSample / 2
+            else {
+                return nil
             }
+            if let earlier, earlier.isEstimate, width == earlier.width,
+                earlier.columns.widths.count == columnCount
+            {
+                measured = earlier
+                measuredRows = [:]
+                return
+            }
+            estimateLength = maximumRowLength
         }
         let isResized = earlier.map { $0.width != width } ?? false
         var narrowerRows = (earlier?.narrowerRows ?? [:]).filter { $0.key < known }
-        var rows = Array((earlier?.rows ?? []).prefix(known))
+        var measures = Array((earlier?.rows ?? []).prefix(known))
         if isResized {
-            for (index, measures) in narrowerRows {
-                rows[index] = measures
+            for (index, narrower) in narrowerRows {
+                measures[index] = narrower
             }
             narrowerRows = [:]
         }
-        rows.reserveCapacity(units.count)
-        var measuredRows: [TableRow] = []
-        measuredRows.reserveCapacity(units.count - known)
-        for unit in units.dropFirst(known) {
-            guard shouldContinue() else {
-                return nil
+        var measuredRows: [Int: TableRow] = [:]
+        func measure(_ index: Int) -> TableRowMeasures {
+            var row = TableRow(unit: units[units.startIndex + index], layOut: layOut)
+            var rowMeasures = row.measure()
+            if let earlier, !isResized, index < earlier.rows.count {
+                let current = rowMeasures
+                rowMeasures.widen(to: earlier.rows[index])
+                narrowerRows[index] = rowMeasures == current ? nil : current
             }
-            var row = TableRow(unit: unit, layOut: layOut)
-            var measures = row.measure()
-            if let earlier, !isResized, rows.count < earlier.rows.count {
-                let current = measures
-                measures.widen(to: earlier.rows[rows.count])
-                narrowerRows[rows.count] = measures == current ? nil : current
+            measuredRows[index] = row
+            return rowMeasures
+        }
+        if let estimateLength {
+            let (sample, comparesEveryRow) = Self.sample(
+                of: units,
+                after: known,
+                showing: shown ?? [],
+                columnCount: columnCount,
+                maximumRowLength: estimateLength
+            )
+            let halfEm = pointSize / 2
+            var remainingLength = 2 * estimateLength
+            var fitted =
+                measures
+                + sample.map { row, textLengths in
+                    guard let textLengths else {
+                        return measure(row)
+                    }
+                    var cells = [TableCellMeasures](
+                        repeating: TableCellMeasures(text: 0, word: 0),
+                        count: columnCount
+                    )
+                    let unit = TableRow(unit: units[units.startIndex + row], layOut: layOut)
+                    for (column, length) in textLengths.sorted(by: { $0.key < $1.key }) {
+                        let estimate = CGFloat(length) * halfEm
+                        let sourceLength = unit.sourceLength(ofColumn: column)
+                        guard estimate <= 2 * width,
+                            sourceLength <= min(estimateLength, remainingLength)
+                        else {
+                            cells[column] = TableCellMeasures(text: estimate, word: 0)
+                            continue
+                        }
+                        remainingLength -= sourceLength
+                        cells[column] = unit.measures(ofColumn: column)
+                    }
+                    return TableRowMeasures(cells: cells)
+                }
+            if !comparesEveryRow {
+                let em = TableCellMeasures(text: 2 * halfEm, word: 0)
+                fitted.append(TableRowMeasures(cells: Array(repeating: em, count: columnCount)))
             }
-            measuredRows.append(row)
-            rows.append(measures)
+            measured = MeasuredTable(
+                rows: isResized ? measures : earlier?.rows ?? [],
+                narrowerRows: narrowerRows,
+                currentRowCount: known,
+                columns: Self.columns(fitting: fitted, width: width, style: style),
+                width: width,
+                isEstimate: true
+            )
+        } else {
+            measures.reserveCapacity(units.count)
+            for index in known..<units.count {
+                guard shouldContinue() else {
+                    return nil
+                }
+                measures.append(measure(index))
+            }
+            measured = MeasuredTable(
+                rows: measures,
+                narrowerRows: narrowerRows,
+                currentRowCount: units.count,
+                columns: Self.columns(fitting: measures, width: width, style: style),
+                width: width,
+                isEstimate: false
+            )
         }
         self.measuredRows = measuredRows
-        let columns = TableColumns(
+    }
+
+    private static func columns(
+        fitting rows: [TableRowMeasures],
+        width: CGFloat,
+        style: LayoutStyle
+    ) -> TableColumns {
+        TableColumns(
             fitting: rows,
             width: width,
             pointSize: style.tableText.font.pointSize,
             padding: style.table.cellPadding
         )
-        measured = MeasuredTable(
-            rows: rows,
-            narrowerRows: narrowerRows,
-            columns: columns,
-            width: width
-        )
+    }
+
+    /// Returns whether a row holds more UTF-16 code units of source than the most for one row, or
+    /// all rows more than twice as many.
+    private static func holdsTooMuch(
+        _ units: ArraySlice<LayoutUnit>,
+        maximumRowLength: Int
+    ) -> Bool {
+        var total = 0
+        return units.contains { unit in
+            total += unit.sourceLength
+            return unit.sourceLength > maximumRowLength || total > 2 * maximumRowLength
+        }
     }
 
     /// Returns how many cells a row has.
     private static func cellCount(of unit: LayoutUnit) -> Int {
         unit.block.records.count { $0.kind == .cell }
+    }
+
+    /// Chooses the cells that an estimate of the columns measures, at most ``largestSample``.
+    ///
+    /// - Returns: The rows in the order of the table. Those at the top and those that show come
+    ///   whole, as far as the longest texts leave room. Every other row comes with the columns in
+    ///   which its text is one of the longest, and the length of each such text in half ems. The
+    ///   second value is `false` when the limits kept the choice from comparing every row.
+    private static func sample(
+        of units: ArraySlice<LayoutUnit>,
+        after known: Int,
+        showing shown: [Int],
+        columnCount: Int,
+        maximumRowLength: Int
+    ) -> (rows: [(row: Int, textLengths: [Int: Int]?)], comparesEveryRow: Bool) {
+        var whole: Set<Int> = []
+        var length = 0
+        let cellCount = largestSample / max(1, columnCount)
+        let count = min(longestTextCount, max(1, cellCount / 2))
+        let rowLimit = max(1, cellCount - count)
+        for index in Array(0..<sampledTopRowCount) + shown
+        where (known..<units.count).contains(index) && !whole.contains(index) {
+            let source = units[units.startIndex + index].sourceLength
+            if whole.count < rowLimit, source <= maximumRowLength,
+                length + source <= 2 * maximumRowLength
+            {
+                length += source
+                whole.insert(index)
+            }
+        }
+        var longest = [[(row: Int, length: Int)]](repeating: [], count: columnCount)
+        let first = max(known, min(shown.min() ?? 0, units.count - comparedRowCount))
+        var comparesEveryRow = first == known && units.count - first <= comparedRowCount
+        var recordCount = 0
+        for index in first..<min(units.count, first + comparedRowCount)
+        where !whole.contains(index) {
+            let unit = units[units.startIndex + index]
+            guard recordCount + unit.block.records.count <= comparedRecordCount else {
+                comparesEveryRow = false
+                continue
+            }
+            recordCount += unit.block.records.count
+            let lengths = TableRow.textLengths(ofCellsIn: unit)
+            for (column, length) in lengths.prefix(columnCount).enumerated()
+            where length > (longest[column].count < count ? 0 : longest[column][count - 1].length) {
+                let position = longest[column].firstIndex { $0.length < length }
+                longest[column].insert((index, length), at: position ?? longest[column].count)
+                longest[column].removeLast(max(0, longest[column].count - count))
+            }
+        }
+        var single: [Int: [Int: Int]] = [:]
+        for (column, texts) in longest.enumerated() {
+            for text in texts {
+                single[text.row, default: [:]][column] = text.length
+            }
+        }
+        let rows = whole.map { ($0, nil) } + single.map { ($0.key, $0.value) }
+        return (rows.sorted { $0.0 < $1.0 }, comparesEveryRow)
+    }
+
+    /// Returns whether the columns have room for all the text of a row.
+    ///
+    /// A column can hold only narrow letters in the rows that an estimate measured. A wide character
+    /// in another row would then lie over the next column.
+    ///
+    /// - Parameter index: The index of the row in the table, from 0 for the header row.
+    /// - Returns: `false` if an estimated column narrower than 2 em cannot hold the row's text on
+    ///   one line.
+    package mutating func hasRoom(forRow index: Int) -> Bool {
+        guard measured.isEstimate else {
+            return true
+        }
+        let widths = measured.columns.widths
+        let narrow = widths.indices.filter { widths[$0] < 2 * pointSize }
+        guard !narrow.isEmpty else {
+            return true
+        }
+        var row =
+            measuredRows[index]
+            ?? TableRow(unit: units[units.startIndex + index], layOut: layOut)
+        let hasRoom = narrow.allSatisfy { row.unwrappedWidth(ofColumn: $0) <= widths[$0] }
+        measuredRows[index] = row
+        return hasRoom
     }
 
     /// Lays out one row.
@@ -179,14 +398,12 @@ package struct TableLayout {
     ///   - minimumHeight: The least height of the row in points.
     /// - Returns: The row in the columns of ``measured``.
     package func row(_ index: Int, minimumHeight: CGFloat = 0) -> TableRowLayout {
-        let first = units.count - measuredRows.count
         let row =
-            index < first
-            ? TableRow(unit: units[units.startIndex + index], layOut: layOut)
-            : measuredRows[index - first]
+            measuredRows[index]
+            ?? TableRow(unit: units[units.startIndex + index], layOut: layOut)
         return row.layout(
             in: measured.columns,
-            measures: measured.rows[index],
+            measures: index < measured.currentRowCount ? measured.rows[index] : nil,
             style: style,
             minimumHeight: minimumHeight
         )
