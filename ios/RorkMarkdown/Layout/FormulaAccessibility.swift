@@ -151,8 +151,8 @@ package struct FormulaAccessibility: Sendable {
     /// Reads the accessibility of a formula.
     ///
     /// - Parameters:
-    ///   - content: The formula's TeX, without its delimiters and, for an inline formula, without
-    ///     the U+2066 and U+2069 around it in the paragraph's text.
+    ///   - content: The formula's TeX, without its delimiters and without the U+2066 and U+2069
+    ///     that can lie around it in the paragraph's text.
     ///   - isDisplay: Whether the formula is a display formula rather than an inline one.
     ///   - isClosed: Whether the formula's closing delimiter has arrived.
     ///   - showsSource: Whether the formula's display list lays it out as its source, which

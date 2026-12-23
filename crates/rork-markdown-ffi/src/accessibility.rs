@@ -425,15 +425,15 @@ impl Writer {
 
 /// Reads the accessibility tree and the spoken form of one formula from its TeX.
 ///
-/// `source` holds the formula's content as UTF-8, without its delimiters and, for an inline
-/// formula, without the U+2066 and U+2069 around it in the paragraph's text. `display` is true for
-/// a display formula and `closed` once the formula's closing delimiter has arrived, as in the
-/// formula's `RmdFormula`. A formula past one of the limits that the math crate checks while it
-/// parses, such as the length of the source or the depth of its groups, lays out as its source, so
-/// its tree is a row of one text node and its spoken form one text token, each holding the whole
-/// source. A display list can show a formula as its source for other reasons,
-/// such as its `shows_source`, and this call still reads such a formula's tree, so the host gives
-/// each formula that `rmd_display_list_formulas_shown_as_source` names that row of text itself.
+/// `source` holds the formula's content as UTF-8, without its delimiters and without the U+2066 and
+/// U+2069 that can lie around it in the paragraph's text. `display` is true for a display formula
+/// and `closed` once the formula's closing delimiter has arrived, as in the formula's `RmdFormula`.
+/// A formula past one of the limits that the math crate checks while it parses, such as the length
+/// of the source or the depth of its groups, lays out as its source, so its tree is a row of one
+/// text node and its spoken form one text token, each holding the whole source. A display list can
+/// show a formula as its source for other reasons, such as its `shows_source`, and this call still
+/// reads such a formula's tree, so the host gives each formula that
+/// `rmd_display_list_formulas_shown_as_source` names that row of text itself.
 ///
 /// On `RMD_OK`, `*out_accessibility` holds an object that the caller owns and frees with
 /// `rmd_formula_accessibility_free`. The call returns `RMD_INVALID_ARGUMENT` when
