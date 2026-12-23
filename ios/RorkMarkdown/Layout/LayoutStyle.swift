@@ -255,62 +255,64 @@ package struct TableStyle: Sendable {
 /// that copies its code.
 ///
 /// The row sits inside the top padding of the block, so ``LayoutStyle/codeBlockPadding`` includes
-/// its ``height``.
+/// its ``height``. The name and the button's symbol lie in the middle of the row.
 package struct CodeHeaderStyle: Equatable, Sendable {
-    /// The font of the language's name.
+    /// The line along the bottom of the row, between it and the code.
+    package struct Border: Equatable, Sendable {
+        /// The color of the line, which may be dynamic.
+        package var color: UIColor
+
+        /// The height of the line in points, or `nil` for one pixel.
+        package var width: CGFloat?
+
+        /// Creates the look of a line.
+        package init(color: UIColor, width: CGFloat? = nil) {
+            self.color = color
+            self.width = width
+        }
+    }
+
+    /// The font of the language's name, whose size the row and the button's symbol follow.
     package var font: UIFont
 
     /// The color of the language's name and of the copy button, which may be dynamic.
     package var color: UIColor
 
-    /// The space in points between the top of the block and the row.
-    package var topSpacing: CGFloat
-
-    /// The height in points of the row, which holds the name and the button.
-    package var rowHeight: CGFloat
-
-    /// The space in points between the row and the top padding of the code.
-    package var bottomSpacing: CGFloat
-
-    /// The length in points of the side of the copy button's square.
-    package var buttonSide: CGFloat
-
-    /// The size in points of the copy button's symbol.
-    package var symbolSize: CGFloat
+    /// The line at the bottom of the row, or `nil` for a row without one.
+    ///
+    /// It lies inside the row, so its width does not change the ``height``.
+    package var border: Border?
 
     /// Whether the name sits at the right edge and the button at the left edge, as in a
     /// right-to-left layout.
-    package var isRightToLeft: Bool
+    package var isRightToLeft = false
 
-    /// The height in points of the row with the space above and below it.
+    /// The height in points of the row.
     package var height: CGFloat {
-        topSpacing + rowHeight + bottomSpacing
+        font.lineHeight.rounded(.up) + 20
     }
 
-    /// Creates the look of the row for a font, with a row tall enough for the font's line and for
-    /// the button.
+    /// The distance in points from the top of the row to the baseline of the language's name.
+    package var baseline: CGFloat {
+        (height - font.lineHeight) / 2 + font.ascender
+    }
+
+    /// The point size of the copy button's symbol, which is about 15 points wide next to a name of
+    /// 13 points.
+    package var symbolSize: CGFloat {
+        (font.pointSize * 11 / 13).rounded()
+    }
+
+    /// Creates the look of the row.
     ///
     /// - Parameters:
     ///   - font: The font of the language's name.
     ///   - color: The color of the name and of the button.
-    ///   - symbolSize: The size in points of the button's symbol.
-    ///   - buttonSide: The length in points of the side of the button's square.
-    ///   - isRightToLeft: Whether the name sits at the right edge.
-    package init(
-        font: UIFont,
-        color: UIColor,
-        symbolSize: CGFloat,
-        buttonSide: CGFloat,
-        isRightToLeft: Bool = false
-    ) {
+    ///   - border: The line at the bottom of the row, or `nil` for a row without one.
+    package init(font: UIFont, color: UIColor, border: Border? = nil) {
         self.font = font
         self.color = color
-        topSpacing = 12
-        bottomSpacing = 2
-        self.buttonSide = buttonSide
-        self.symbolSize = symbolSize
-        rowHeight = max(buttonSide, font.lineHeight.rounded(.up))
-        self.isRightToLeft = isRightToLeft
+        self.border = border
     }
 }
 
@@ -678,12 +680,10 @@ package struct LayoutStyle: Sendable {
             (.headline, .semibold), (.subheadline, .semibold), (.footnote, .semibold),
         ]
         let codeFont = Self.codeFont(for: traits)
-        let headerMetrics = UIFontMetrics(forTextStyle: .subheadline)
         let codeHeader = CodeHeaderStyle(
-            font: font(.subheadline, weight: .medium),
+            font: font(.footnote, weight: .medium),
             color: Self.codeHeaderColor,
-            symbolSize: headerMetrics.scaledValue(for: 17, compatibleWith: traits).rounded(),
-            buttonSide: headerMetrics.scaledValue(for: 32, compatibleWith: traits).rounded()
+            border: CodeHeaderStyle.Border(color: .separator)
         )
         var codeBlockPadding = Self.codeBlockInsets
         codeBlockPadding.top += codeHeader.height

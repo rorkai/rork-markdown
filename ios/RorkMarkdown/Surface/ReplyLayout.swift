@@ -264,6 +264,11 @@ package struct PlacedCard {
     /// The language that the info string of a code block names, or `nil` if it names none.
     package let language: String?
 
+    /// Whether the card shows code.
+    ///
+    /// It is `false` until the first line of the code is laid out.
+    package let hasCode: Bool
+
     /// The style of the block's layout, which the card's header and colors take.
     package let style: LayoutStyle
 
@@ -275,6 +280,11 @@ package struct PlacedCard {
     /// The look of the row with the language and the copy button, which only code blocks have.
     package var header: CodeHeaderStyle? {
         kind == .code ? style.codeHeader : nil
+    }
+
+    /// The name to show for the ``language``, as ``CodeLanguageName`` gives it.
+    package var languageName: String? {
+        language.map(CodeLanguageName.name(for:))
     }
 }
 
@@ -2286,6 +2296,8 @@ package final class ReplyLayout {
                         ),
                         content: content(of: entry),
                         language: entry.plan.codeLanguage,
+                        hasCode: kind == .code && entry.firstUnitIndex == 0
+                            && (entry.units.first?.shown.block.records.count ?? 0) > 1,
                         style: styleReference(of: entry).style
                     )
                 )
@@ -2317,6 +2329,7 @@ package final class ReplyLayout {
                         frame: card.frame.offsetBy(dx: 0, dy: top),
                         content: card.content,
                         language: nil,
+                        hasCode: false,
                         style: styleReference(of: entry).style
                     )
                 )
@@ -3272,9 +3285,7 @@ package final class ReplyLayout {
         let style = styleReference(of: card).style
         let baseline: CGFloat
         if let header = style.codeHeader, card.plan.rootKind == .code {
-            baseline =
-                header.topSpacing + (header.rowHeight - header.font.lineHeight) / 2
-                + header.font.ascender
+            baseline = header.baseline
         } else if let line = card.units.first?.layout.lines.first {
             baseline = padding(of: card).top + line.baseline
         } else {

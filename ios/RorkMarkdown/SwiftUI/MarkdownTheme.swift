@@ -73,7 +73,7 @@ struct MarkdownStyleInputs: Equatable {
     var blockSpacing: CGFloat?
     var textAttributes: [MarkdownInlineElement: AttributeContainer]
     var headings: [MarkdownBlock]
-    var codeBlock: MarkdownBlock
+    var codeBlock: MarkdownCodeBlock
     var mathBlock: MarkdownBlock
     var table: MarkdownTable
     var thematicBreak: MarkdownBlock
@@ -96,17 +96,19 @@ struct MarkdownStyleInputs: Equatable {
     /// Returns the default look of code blocks at a text size and legibility weight.
     ///
     /// It is the look that ``LayoutStyle/standard(for:)`` gives code blocks, in SwiftUI values, so
-    /// that a code block style changes it the way it changes any block.
+    /// that a code block style changes it the way it changes any block. The row with the language has
+    /// no value here, and ``layoutStyle()`` keeps its default look for what the style leaves open.
     @MainActor
     static func defaultCodeBlock(
         for dynamicTypeSize: DynamicTypeSize,
         legibilityWeight: LegibilityWeight?
-    ) -> MarkdownBlock {
+    ) -> MarkdownCodeBlock {
         let traits = traits(for: dynamicTypeSize, legibilityWeight: legibilityWeight)
         let font = LayoutStyle.codeFont(for: traits)
         let insets = LayoutStyle.codeBlockInsets
         let card = LayoutStyle.codeBlockCard
-        return MarkdownBlock(font: Font(font as CTFont))
+        return MarkdownCodeBlock()
+            .font(Font(font as CTFont))
             .foregroundStyle(Color(uiColor: LayoutStyle.codeTextColor))
             .lineHeight(.exact(points: LayoutStyle.codeLineDistance(for: font)))
             .padding(.top, insets.top)
@@ -261,18 +263,12 @@ struct MarkdownStyleInputs: Equatable {
         style.headingPadding = headings.map { $0.padding(in: layoutDirection) }
         style.headingBackgrounds = headings.map(\.background)
         style.headingSpacing = headings.map { $0.spacingBelow.map { max(0, $0) } }
-        style.code = textStyle(codeBlock)
-        var codeBlockPadding = codeBlock.padding(in: layoutDirection)
-        if codeBlock.headerVisibility != .hidden, var header = style.codeHeader {
-            header.isRightToLeft = layoutDirection == .rightToLeft
-            codeBlockPadding.top += header.height
-            style.codeHeader = header
-        } else {
-            style.codeHeader = nil
-        }
-        style.codeBlockPadding = codeBlockPadding
-        style.codeBlockBackground = codeBlock.background
-        style.codeBlockSpacing = codeBlock.spacingBelow.map { max(0, $0) }
+        style.code = textStyle(codeBlock.block)
+        style.codeHeader = codeHeader(over: style.codeHeader)
+        style.codeBlockPadding = codeBlock.block.padding(in: layoutDirection)
+        style.codeBlockPadding.top += style.codeHeader?.height ?? 0
+        style.codeBlockBackground = codeBlock.block.background
+        style.codeBlockSpacing = codeBlock.block.spacingBelow.map { max(0, $0) }
         style.mathBlock = InlineStyle(
             font: mathBlock.font.map(uiFont),
             color: mathBlock.foregroundColor.map { UIColor($0) }
@@ -299,6 +295,29 @@ struct MarkdownStyleInputs: Equatable {
             style.blockSpacing = max(0, blockSpacing)
         }
         return style
+    }
+
+    /// Returns the look of the row at the top of code blocks.
+    ///
+    /// - Parameter standard: The look that applies where the code block style sets nothing.
+    /// - Returns: The look, or `nil` if the style hides the row.
+    private func codeHeader(over standard: CodeHeaderStyle?) -> CodeHeaderStyle? {
+        guard codeBlock.headerVisibility != .hidden, var header = standard else {
+            return nil
+        }
+        if let font = codeBlock.headerFont {
+            header.font = uiFont(font)
+        }
+        if let color = codeBlock.headerForegroundColor {
+            header.color = UIColor(color)
+        }
+        if let border = codeBlock.headerBorder {
+            header.border =
+                border.width > 0
+                ? CodeHeaderStyle.Border(color: UIColor(border.color), width: border.width) : nil
+        }
+        header.isRightToLeft = layoutDirection == .rightToLeft
+        return header
     }
 
     /// Returns the look of tables, whose text takes what the table style leaves open from the text

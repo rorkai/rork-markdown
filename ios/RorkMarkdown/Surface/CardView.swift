@@ -3,7 +3,8 @@ package import UIKit
 /// The card of a code block, of a table, or of a formula that is wider than its line, whose content
 /// scrolls sideways when it is wider than the card.
 ///
-/// The card of a code block has a row above the code that names its language and copies it.
+/// The card of a code block has a row above the code that names its language and copies it. A line
+/// lies between the row and the code.
 ///
 /// While the ``MarkdownSurfaceView`` draws the card in tiles, as it does throughout a sideways
 /// scroll, it adds the tiles of the card's lines to ``contentView``, so the content scrolls
@@ -73,12 +74,16 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     private let languageLabel = UILabel()
     private let copyButton = UIButton(type: .system)
+    private let headerBorder = UIView()
     private var card: BlockBackground?
     private var symbolSize: CGFloat = 0
     private var isConfiguring = false
 
     /// Whether ``scrollByPage(_:)`` scrolls the content.
     private var isScrollingByPage = false
+
+    /// The part of the card whose touches the copy button takes.
+    private var copyTouchArea = CGRect.zero
 
     /// What the row with the language was last placed for, so that a card that only grows while
     /// its block streams leaves the row alone.
@@ -127,6 +132,8 @@ package final class CardView: UIView, UIScrollViewDelegate {
         }
         languageLabel.lineBreakMode = .byTruncatingTail
         addSubview(languageLabel)
+        headerBorder.isUserInteractionEnabled = false
+        addSubview(headerBorder)
         copyButton.addAction(
             UIAction { [weak self] _ in
                 self?.onCopy?()
@@ -144,38 +151,44 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Returns where the language's name and the copy button sit in a card, in the card's
     /// coordinates.
     ///
+    /// The symbol of the button ends where the lines of the code do. The touches that the button
+    /// takes land beside it too, up to the edge of the card, but not below the row, where they
+    /// select code.
+    ///
     /// - Parameters:
     ///   - width: The width of the card in points.
     ///   - style: The style of the reply.
-    /// - Returns: The frames, or `nil` if code blocks have no row with the language.
+    /// - Returns: The frames of the name and of the button and the area of its touches, or `nil` if
+    ///   code blocks have no row with the language.
     package static func headerFrames(
         width: CGFloat,
         style: LayoutStyle
-    ) -> (label: CGRect, button: CGRect)? {
+    ) -> (label: CGRect, button: CGRect, touchArea: CGRect)? {
         guard let header = style.codeHeader else {
             return nil
         }
         let padding = style.codeBlockPadding
-        let side = header.buttonSide
-        let buttonY = header.topSpacing + (header.rowHeight - side) / 2
-        let labelWidth = max(0, width - padding.left - padding.right - side - 8)
-        let labelY = header.topSpacing
-        if header.isRightToLeft {
-            return (
-                CGRect(
-                    x: width - padding.right - labelWidth,
-                    y: labelY,
-                    width: labelWidth,
-                    height: header.rowHeight
-                ),
-                CGRect(x: padding.left, y: buttonY, width: side, height: side)
+        let isRightToLeft = header.isRightToLeft
+        let trailing = isRightToLeft ? padding.left : padding.right
+        let touchWidth = max(smallestTouchWidth, trailing + 2 * header.symbolSize)
+        let touchStart = max(0, width - touchWidth)
+        func frame(from start: CGFloat, to end: CGFloat) -> CGRect {
+            CGRect(
+                x: isRightToLeft ? width - end : start,
+                y: 0,
+                width: max(0, end - start),
+                height: header.height
             )
         }
         return (
-            CGRect(x: padding.left, y: labelY, width: labelWidth, height: header.rowHeight),
-            CGRect(x: width - padding.right - side, y: buttonY, width: side, height: side)
+            label: frame(from: isRightToLeft ? padding.right : padding.left, to: touchStart),
+            button: frame(from: touchStart, to: width - trailing),
+            touchArea: frame(from: touchStart, to: width)
         )
     }
+
+    /// The least width in points of the area whose touches the copy button takes.
+    private static let smallestTouchWidth: CGFloat = 44
 
     /// Places the card and its content.
     ///
@@ -209,7 +222,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
             layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
             updateColors(traits: traits)
         }
-        let headerHeight = configureHeader(block, width: frame.width)
+        let headerHeight = configureHeader(block, width: frame.width, scale: traits.displayScale)
         let scrollFrame = CGRect(
             x: 0,
             y: headerHeight,
@@ -360,14 +373,15 @@ package final class CardView: UIView, UIScrollViewDelegate {
         UINotificationFeedbackGenerator(view: copyButton).notificationOccurred(.success)
     }
 
-    /// Returns the copy button for a touch on it, and `nil` for a touch elsewhere, so that the
-    /// touch reaches the surface.
+    /// Returns the copy button for a touch on it or beside it, and `nil` for a touch elsewhere, so
+    /// that the touch reaches the surface.
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let view = super.hitTest(point, with: event)
-        guard let view, view === copyButton || view.isDescendant(of: copyButton) else {
+        guard !copyButton.isHidden, copyTouchArea.contains(point),
+            super.hitTest(point, with: event) != nil
+        else {
             return nil
         }
-        return view
+        return copyButton
     }
 
     /// Tells the surface where the reader scrolled the content, but not when the view itself moves
@@ -403,13 +417,17 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     private func configureHeader(
         _ block: PlacedCard,
-        width: CGFloat
+        width: CGFloat,
+        scale: CGFloat
     ) -> CGFloat {
         let layout = HeaderLayout(
             language: block.language,
+            hasCode: block.hasCode,
             width: width,
+            scale: scale,
             header: block.header,
-            padding: block.style.codeBlockPadding
+            padding: block.style.codeBlockPadding,
+            cardBorderWidth: block.background?.borderWidth ?? 0
         )
         guard layout != headerLayout else {
             return block.header?.height ?? 0
@@ -420,17 +438,31 @@ package final class CardView: UIView, UIScrollViewDelegate {
         else {
             languageLabel.isHidden = true
             copyButton.isHidden = true
+            headerBorder.isHidden = true
             return 0
         }
         languageLabel.isHidden = false
         copyButton.isHidden = false
-        languageLabel.text = block.language
+        languageLabel.text = block.languageName
         languageLabel.font = header.font
         languageLabel.textColor = header.color
         languageLabel.textAlignment = header.isRightToLeft ? .right : .left
         languageLabel.frame = frames.label
         copyButton.tintColor = header.color
+        copyButton.contentHorizontalAlignment = header.isRightToLeft ? .left : .right
         copyButton.frame = frames.button
+        copyTouchArea = frames.touchArea
+        headerBorder.isHidden = header.border == nil || !block.hasCode
+        if let border = header.border {
+            let height = border.width ?? 1 / max(1, scale)
+            headerBorder.backgroundColor = border.color
+            headerBorder.frame = CGRect(
+                x: layout.cardBorderWidth,
+                y: header.height - height,
+                width: max(0, width - 2 * layout.cardBorderWidth),
+                height: height
+            )
+        }
         if symbolSize != header.symbolSize {
             symbolSize = header.symbolSize
             updateCopyButton()
@@ -520,12 +552,18 @@ package final class CardScrollView: UIScrollView {
 /// The inputs that place the row with the language in a card.
 private struct HeaderLayout: Equatable {
     var language: String?
+    var hasCode: Bool
     var width: CGFloat
+    var scale: CGFloat
     var header: CodeHeaderStyle?
     var padding: BlockPadding
+    var cardBorderWidth: CGFloat
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        guard lhs.width == rhs.width, lhs.header == rhs.header, lhs.padding == rhs.padding else {
+        guard lhs.width == rhs.width, lhs.scale == rhs.scale, lhs.hasCode == rhs.hasCode,
+            lhs.header == rhs.header, lhs.padding == rhs.padding,
+            lhs.cardBorderWidth == rhs.cardBorderWidth
+        else {
             return false
         }
         switch (lhs.language, rhs.language) {

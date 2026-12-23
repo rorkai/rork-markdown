@@ -162,10 +162,10 @@ func poolOfReleasedWindowBuildsNoSpareCard() throws {
 
 @MainActor
 @Test("A view starts loading the copy symbols of its reply's code blocks when it gets the reply")
-func viewLoadsCopySymbolsWithItsReply() {
-    let size: CGFloat = 13.75
+func viewLoadsCopySymbolsWithItsReply() throws {
     var style = TextSize.standard.style
-    style.codeHeader?.symbolSize = size
+    style.codeHeader?.font = .systemFont(ofSize: 91)
+    let size = try #require(style.codeHeader?.symbolSize)
     let document = ReplyDocument(width: LayoutSample.width, style: style)
     let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
     #expect(!CardView.hasSymbols(pointSize: size))

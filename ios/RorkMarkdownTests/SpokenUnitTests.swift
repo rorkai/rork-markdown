@@ -33,7 +33,7 @@ func elementsStayWhileTextStreamsIn() async throws {
     let before = elements(of: hosted.surface)
     #expect(
         before.map(\.accessibilityLabel) == [
-            "Help", "See the guide.", "the guide", "swift", copyLabel, "let a = 1", "Then solve",
+            "Help", "See the guide.", "the guide", "Swift", copyLabel, "let a = 1", "Then solve",
         ]
     )
     #expect(before[0].accessibilityTraits == .header)
@@ -46,7 +46,7 @@ func elementsStayWhileTextStreamsIn() async throws {
     let after = elements(of: hosted.surface)
     #expect(
         after.map(\.accessibilityLabel) == [
-            "Help", "See the guide.", "the guide", "swift", copyLabel, "let a = 1",
+            "Help", "See the guide.", "the guide", "Swift", copyLabel, "let a = 1",
             "Then solve for", "x", "by hand", "by hand",
         ]
     )
@@ -75,15 +75,15 @@ func elementsStayWhileCodeInAListStreamsIn() async throws {
     var known: [UIAccessibilityElement] = []
     for (index, expected) in [
         ["1.\tOpen the file"],
-        ["1.\tOpen the file", "swift", copyLabel, "let a = 1"],
-        ["1.\tOpen the file", "swift", copyLabel, "let a = 1\nlet b = 2"],
+        ["1.\tOpen the file", "Swift", copyLabel, "let a = 1"],
+        ["1.\tOpen the file", "Swift", copyLabel, "let a = 1\nlet b = 2"],
         [
-            "1.\tOpen the file", "swift", copyLabel, "let a = 1\nlet b = 2", "Save it", "2.",
-            "sh", copyLabel, "make",
+            "1.\tOpen the file", "Swift", copyLabel, "let a = 1\nlet b = 2", "Save it", "2.",
+            "Shell", copyLabel, "make",
         ],
         [
-            "1.\tOpen the file", "swift", copyLabel, "let a = 1\nlet b = 2", "Save it", "2.",
-            "sh", copyLabel, "make", "3.\tDone",
+            "1.\tOpen the file", "Swift", copyLabel, "let a = 1\nlet b = 2", "Save it", "2.",
+            "Shell", copyLabel, "make", "3.\tDone",
         ],
     ].enumerated() {
         hosted.document.update(text: steps[...index].joined(), isComplete: false)

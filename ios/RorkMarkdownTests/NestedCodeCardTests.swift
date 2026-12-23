@@ -498,11 +498,11 @@ func voiceOverReadsNumbersBesideCards() async throws {
     }
     #expect(
         await labels(of: "1. ```swift\n   a\n   ```\n2. Text")
-            == ["1.", "swift", copyLabel, "a", "2.\tText"]
+            == ["1.", "Swift", copyLabel, "a", "2.\tText"]
     )
     #expect(
         await labels(of: "- ```swift\n  a\n  ```\n- Text")
-            == ["swift", copyLabel, "a", "\u{2022}\tText"]
+            == ["Swift", copyLabel, "a", "\u{2022}\tText"]
     )
 }
 
