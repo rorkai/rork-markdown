@@ -612,6 +612,16 @@ func plainTextTailEstimateCountsLineEndings() async {
 }
 
 @MainActor
+@Test("A paragraph of short lines is estimated near its height while its blocks are unknown")
+func shortLineEstimateNearHeight() async {
+    let text = (1...30).map { "Line \($0) of a long poem" }.joined(separator: "\n")
+    let reply = await laidOutAtOnce(TestDocument([.paragraph([.text(text)])]))
+    let height = reply.height
+    reply.waitForBlocks(of: text)
+    #expect(abs(reply.height - height) < height / 10, "\(reply.height) for \(height)")
+}
+
+@MainActor
 @Test("A first screen leaves a paragraph too long to lay out within a frame to the next job")
 func firstScreenLeavesLongParagraphToTheJob() async {
     let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)

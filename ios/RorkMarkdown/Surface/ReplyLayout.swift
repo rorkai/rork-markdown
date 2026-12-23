@@ -1715,7 +1715,7 @@ package final class ReplyLayout {
             pointSize: font.pointSize
         )
         let spacing = CGFloat(max(0, counts.paragraphs - 1)) * style.blockSpacing
-        let paragraphSpacing = CGFloat(counts.lines) * style.paragraphSpacing
+        let paragraphSpacing = CGFloat(counts.paragraphs) * style.paragraphSpacing
         return (lines * font.lineHeight + paragraphSpacing + spacing).rounded(.up)
     }
 
