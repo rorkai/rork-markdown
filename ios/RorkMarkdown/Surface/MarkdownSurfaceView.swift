@@ -568,6 +568,10 @@ package final class MarkdownSurfaceView: UIView {
     /// main thread, so the observer runs on the main actor.
     private var contentSizeObservation: NSKeyValueObservation?
 
+    /// The visible part of the view in its latest layout pass, or `nil` before the first pass since
+    /// the view changed windows.
+    private var latestPassArea: CGRect?
+
     private struct TileKey: Hashable {
         var serial: UInt64
 
@@ -703,6 +707,12 @@ package final class MarkdownSurfaceView: UIView {
             setParentOfHostingControllers(pageController)
         }
         observeScrollView()
+        latestPassArea = nil
+        if window == nil || scrollView == nil {
+            ViewMoveObserver.main.remove(self)
+        } else {
+            ViewMoveObserver.main.add(self)
+        }
         setNeedsLayout()
         addTextInteractionAtNextFrame()
     }
@@ -731,6 +741,7 @@ package final class MarkdownSurfaceView: UIView {
         if !waitedForStrips {
             performPendingScroll()
         }
+        latestPassArea = visibleRect()
         layOutVisibleArea()
         updateStripWait()
         if stripWaitStart != nil {
@@ -753,6 +764,78 @@ package final class MarkdownSurfaceView: UIView {
         if window != nil {
             setParentOfHostingControllers(pageController)
             reply?.didDraw()
+            layer.setNeedsDisplay()
+        }
+    }
+
+    /// Lays the view out again if a view around it moved it after its latest layout pass.
+    ///
+    /// Core Animation displays the layers of a commit after it has laid out every view, so the
+    /// commit already shows the text at the place where the view ended up. Each layout pass marks
+    /// the layer for display. The layer itself draws nothing.
+    package override func display(_ layer: CALayer) {
+        if needsLayoutAfterMove() {
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
+    }
+
+    /// Returns whether the view needs a layout pass because it moved after its latest one.
+    ///
+    /// UIKit lays the view out when its own size changes, but not when a view around it moves. A
+    /// cell that takes a new height in steps can move the view by more than a screen, for example.
+    /// A view that is more than half a screen away from the visible area before and after a move
+    /// needs no pass, and the move then only updates the reply's anchor.
+    ///
+    /// While an animation shows the move, the reader still sees the part that was visible before,
+    /// and a pass can drop text there that is not visible at the new place. The view then needs the
+    /// pass only once the animation ends.
+    func needsLayoutAfterMove() -> Bool {
+        let visible = visibleRect()
+        guard let latestPassArea, visible != latestPassArea else {
+            return false
+        }
+        let isNear = [latestPassArea, visible].contains {
+            $0.insetBy(dx: 0, dy: -$0.height / 2).intersects(bounds)
+        }
+        guard isNear else {
+            self.latestPassArea = visible
+            if reply?.anchorOwner === self {
+                updateAnchor()
+            }
+            return false
+        }
+        let shown = latestPassArea.intersection(bounds)
+        return shown.isEmpty || visible.contains(shown) || !isMovedByAnimation
+    }
+
+    /// Whether an animation moves the view inside the enclosing scroll view.
+    ///
+    /// An animation of the scroll view itself, such as that of a page that slides in, moves the
+    /// view and the visible area together.
+    private var isMovedByAnimation: Bool {
+        var current: CALayer? = layer
+        while let layer = current, layer !== scrollView?.layer {
+            let animations = (layer.animationKeys() ?? []).compactMap(layer.animation(forKey:))
+            if animations.contains(where: Self.moves) {
+                return true
+            }
+            current = layer.superlayer
+        }
+        return false
+    }
+
+    /// Returns whether an animation changes the place of the layer that has it or of the layers
+    /// inside that one.
+    private static func moves(_ animation: CAAnimation) -> Bool {
+        if let group = animation as? CAAnimationGroup {
+            return group.animations?.contains(where: moves) ?? false
+        }
+        guard let keyPath = (animation as? CAPropertyAnimation)?.keyPath else {
+            return false
+        }
+        return ["position", "bounds", "transform", "sublayerTransform"].contains {
+            keyPath.hasPrefix($0)
         }
     }
 
