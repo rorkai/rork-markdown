@@ -5,7 +5,7 @@ public import SwiftUI
 /// An app that shows code in replies can color it by its syntax. A highlighter receives the
 /// text of one code block with the language that its fence names, and returns the runs of the
 /// text that get a color of their own. Text outside every run keeps the color of the code block
-/// style. Code blocks inside a list or a quote are not colored.
+/// style.
 ///
 /// A Markdown view calls ``highlights(for:)`` off the main actor. While a reply streams, the view
 /// calls it each time a line of a code block ends, with the text of the block's finished lines,

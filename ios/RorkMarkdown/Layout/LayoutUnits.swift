@@ -1,5 +1,5 @@
-/// The parts of a block that lay out on their own, so that a block that grows at its end is laid
-/// out again only from the part that changed.
+/// The parts of a block, or of a piece of one, that lay out on their own, so that a block that
+/// grows at its end is laid out again only from the part that changed.
 ///
 /// A list splits into its items, a table into its rows, and code and HTML into runs of whole lines,
 /// as does a display formula that is too long to typeset. Every other block is one unit. Each unit
@@ -57,12 +57,17 @@ package struct LayoutUnits: Sendable {
             flags = root.flags
             values = root.values
             strings = root.strings
-            if root.kind == .list, root.flags & 1 != 0 {
-                let first = Int(root.values.first ?? 1)
-                markerDigits = String(first + max(0, childCount - 1)).count
+            if root.kind == .list, root.isOrderedList {
+                markerDigits = root.markerDigits(itemCount: childCount)
             }
         }
     }
+
+    /// The piece of the block that the units belong to, or `nil` for a whole block.
+    package private(set) var piece: BlockPiece?
+
+    /// The lists and quotes around a card, outermost first, which set where the card starts.
+    package private(set) var cardContainers: [CardContainer] = []
 
     /// The number of units, which is at least 1.
     package var count: Int {
@@ -93,9 +98,11 @@ package struct LayoutUnits: Sendable {
     ///
     /// - Parameters:
     ///   - block: The block to split.
+    ///   - piece: The piece of the block to split, or `nil` for the whole block.
     ///   - source: The reply's source as UTF-16 code units, which tells where each line of code
     ///     ends.
-    package init(of block: PatchBlock, source: [UInt16]) {
+    package init(of block: PatchBlock, piece: BlockPiece? = nil, source: [UInt16]) {
+        self.piece = piece
         build(block, source: source, fromUnit: 0)
         sumCounts(from: 0)
     }
@@ -110,14 +117,19 @@ package struct LayoutUnits: Sendable {
     ///
     /// - Parameters:
     ///   - block: The block after the change.
+    ///   - piece: The piece of the block that the units belong to after the change, or `nil` for
+    ///     the whole block.
     ///   - source: The reply's source as UTF-16 code units after the change.
-    ///   - record: The index of the block's first changed record.
+    ///   - record: The index of the first record of the block from which the units change, as
+    ///     ``BlockPiece/firstChange(in:since:changedFrom:)`` finds it for a piece.
     /// - Returns: The index of the first unit that changed, or 0 when every unit changed.
     package mutating func update(
         to block: PatchBlock,
+        piece: BlockPiece? = nil,
         source: [UInt16],
         fromRecord record: Int
     ) -> Int {
+        self.piece = piece
         var first = 0
         if record > 0, units.first?.children != nil {
             first = unit(holding: record - 1)
@@ -205,6 +217,28 @@ package struct LayoutUnits: Sendable {
         return units[range].filter(\.hasImages)
     }
 
+    /// Returns where the search for code blocks inside the block goes on after a change.
+    ///
+    /// The units before the one that holds the last unchanged record have no code block on a card
+    /// among their records, or the block would have split there.
+    ///
+    /// - Parameter record: The index in the block of the last record that stayed as it was.
+    /// - Returns: The start of the unit that holds the record.
+    package func searchStart(holding record: Int) -> BlockPiece.SearchStart {
+        let index = unit(holding: record)
+        if index > 0, rootKind == .list, let children = units[index].children {
+            return BlockPiece.SearchStart(
+                record: units[index].firstRecord,
+                containers: [
+                    BlockPiece.Container(record: 0, position: children.positions.lowerBound)
+                ]
+            )
+        }
+        return piece.map {
+            BlockPiece.SearchStart(record: $0.records.lowerBound, containers: $0.containers)
+        } ?? BlockPiece.SearchStart()
+    }
+
     /// Builds the units from an index to the end and returns the index of the first unit it
     /// built.
     ///
@@ -213,27 +247,52 @@ package struct LayoutUnits: Sendable {
     /// every unit.
     @discardableResult
     private mutating func build(_ block: PatchBlock, source: [UInt16], fromUnit first: Int) -> Int {
-        guard let root = block.records.first else {
+        let rootIndex = piece?.content == .card ? piece?.records.lowerBound ?? 0 : 0
+        guard block.records.indices.contains(rootIndex) else {
             shared = Shared(root: nil, childCount: 0)
-            units = [LayoutUnit(wholeBlock: block, source: source)]
+            units = [LayoutUnit(of: block, records: 0..<0, sourceEnd: 0, source: source)]
             return 0
         }
-        let end = min(Int(root.size), block.records.count)
-        let keptChildren = first > 0 ? units[first - 1].children?.positions.upperBound ?? 0 : 0
+        let root = block.records[rootIndex]
+        let rootEnd = min(rootIndex + Int(root.size), block.records.count)
+        let end = min(rootEnd, piece?.records.upperBound ?? rootEnd)
+        let sourceEnd = end < rootEnd ? block.records[end].start : root.end
+        let containers = piece?.content == .card ? [] : piece?.containers ?? []
+        var keptChildren = containers.first?.position ?? 0
+        var position = containers.isEmpty ? rootIndex + 1 : piece?.records.lowerBound ?? 1
+        var childStart = containers.dropFirst().first?.record ?? position
+        if first > 0 {
+            keptChildren = units[first - 1].children?.positions.upperBound ?? 0
+            position = units[first].firstRecord
+            childStart = position
+        }
         var childIndexes: [Int] = []
-        var position = first > 0 ? units[first].firstRecord : 1
         while position < end {
             childIndexes.append(position)
-            position += max(1, Int(block.records[position].size))
+            position = childStart + max(1, Int(block.records[childStart].size))
+            childStart = position
         }
-        let childCount = keptChildren + childIndexes.count
+        let rootList = piece?.numberedLists.first { $0.record == rootIndex }
+        let childCount = max(rootList?.itemCount ?? 0, keptChildren + childIndexes.count)
         let shared = Shared(root: root, childCount: childCount)
         if first > 0, shared != self.shared {
             return build(block, source: source, fromUnit: 0)
         }
         self.shared = shared
+        cardContainers =
+            piece?.content == .card
+            ? piece?.containers.compactMap { container in
+                CardContainer(
+                    block.records[container.record],
+                    at: container.record,
+                    itemCount: piece?.numberedLists
+                        .first { $0.record == container.record }?.itemCount ?? 0
+                )
+            } ?? [] : []
         let starts: [Int]
         switch root.kind {
+        case .list where piece?.content == .marker:
+            starts = []
         case .list, .table:
             starts = Array(childIndexes.indices)
         case .math where root.end - root.start <= Self.maximumFormulaLength:
@@ -244,25 +303,42 @@ package struct LayoutUnits: Sendable {
             starts = []
         }
         guard !childIndexes.isEmpty, !starts.isEmpty else {
-            units = [LayoutUnit(wholeBlock: block, source: source)]
+            if first > 0 {
+                units.removeSubrange(first...)
+                return first
+            }
+            units = [
+                LayoutUnit(
+                    of: block,
+                    containers: containers,
+                    records: piece?.records ?? block.records.indices,
+                    sourceEnd: sourceEnd,
+                    source: source,
+                    piece: piece
+                )
+            ]
             return 0
         }
         units.removeSubrange(first...)
         for (index, start) in starts.enumerated() {
             let next = index + 1 < starts.count ? starts[index + 1] : childIndexes.count
             let isLast = next == childIndexes.count
+            let startsInContainers = first == 0 && index == 0 && !containers.isEmpty
             units.append(
                 LayoutUnit(
-                    root: root,
-                    records: childIndexes[start]..<(isLast ? end : childIndexes[next]),
                     of: block,
-                    sourceEnd: isLast ? root.end : block.records[childIndexes[next]].start,
+                    containers: startsInContainers
+                        ? containers
+                        : [BlockPiece.Container(record: rootIndex, position: keptChildren + start)],
+                    records: childIndexes[start]..<(isLast ? end : childIndexes[next]),
+                    sourceEnd: isLast ? sourceEnd : block.records[childIndexes[next]].start,
                     source: source,
                     children: UnitChildren(
                         positions: (keptChildren + start)..<(keptChildren + next),
                         firstRecord: 1,
                         count: childCount
-                    )
+                    ),
+                    piece: piece
                 )
             )
         }
@@ -334,11 +410,23 @@ package struct LayoutUnit: Sendable {
     /// The source of the unit's records.
     package let source: SourceSpan
 
-    /// The root's children that the unit covers, or `nil` when the unit is the whole block.
+    /// The root's children that the unit covers, or `nil` when the unit is the whole block or a
+    /// piece that does not split into its root's children.
     package let children: UnitChildren?
+
+    /// What the unit lacks of the lists, items and quotes around it that a card splits.
+    package let cuts: UnitCuts
 
     /// The index of the unit's first record in the whole block.
     let firstRecord: Int
+
+    /// The records that hold the unit's own ones and that other units can share, outermost first.
+    let containers: [BlockPiece.Container]
+
+    /// The records of the lists, items and quotes around a card, which ``block`` lacks.
+    ///
+    /// Their sizes cover only the unit.
+    let cardContainers: [PatchRecord]
 
     /// The length of the source that the unit covers, in UTF-16 code units.
     let sourceLength: Int
@@ -359,67 +447,97 @@ package struct LayoutUnit: Sendable {
     /// Whether the unit holds an image outside the cells of a table at the root.
     let hasImages: Bool
 
-    init(wholeBlock block: PatchBlock, source: [UInt16]) {
-        let root = block.records.first
-        let range = Int(root?.start ?? 0)..<Int(root?.end ?? 0)
-        let records = Self.copy(block.records[...])
-        self.block = PatchBlock(id: block.id, records: records)
-        self.source = SourceSpan(copying: range, of: source)
-        children = nil
-        firstRecord = 0
-        sourceLength = range.count
-        retainedBytes = 2 * range.count + Self.byteCount(of: records)
-        (halfEms, paragraphs, lineBreaks) = Self.textCounts(
-            of: block.records[...],
-            rootKind: root?.kind
-        )
-        hasImages = Self.hasImages(records)
-    }
-
+    /// Copies the records of a unit and the source that they cover.
+    ///
+    /// - Parameters:
+    ///   - block: The block that holds the unit.
+    ///   - containers: The records around the unit's own records, outermost first, or none when the
+    ///     unit's records start with the root.
+    ///   - records: The indexes in the block of the unit's own records.
+    ///   - sourceEnd: The offset in the source where the unit ends.
+    ///   - source: The reply's source as UTF-16 code units.
+    ///   - children: The root's children that the unit covers, or `nil` for all of them.
+    ///   - piece: The piece of the block that holds the unit, or `nil` when the block is whole.
     init(
-        root: PatchRecord,
-        records: Range<Int>,
         of block: PatchBlock,
+        containers: [BlockPiece.Container] = [],
+        records: Range<Int>,
         sourceEnd: UInt32,
         source: [UInt16],
-        children: UnitChildren
+        children: UnitChildren? = nil,
+        piece: BlockPiece? = nil
     ) {
-        let start = Int(block.records[records.lowerBound].start)
+        let start = records.isEmpty ? 0 : Int(block.records[records.lowerBound].start)
         let range = start..<max(start, Int(sourceEnd))
-        var unitRoot = root
-        unitRoot.size = UInt32(1 + records.count)
-        unitRoot.start = UInt32(range.lowerBound)
-        unitRoot.end = UInt32(range.upperBound)
-        let unitRecords = Self.copy(block.records[records], after: unitRoot)
+        var unitRecords: [PatchRecord] = []
+        unitRecords.reserveCapacity(containers.count + records.count)
+        for (position, container) in containers.enumerated() {
+            var record = block.records[container.record]
+            let end = min(container.record + Int(record.size), records.upperBound)
+            record.size = UInt32(containers.count - position + end - records.lowerBound)
+            record.start = UInt32(range.lowerBound)
+            record.end = UInt32(range.upperBound)
+            unitRecords.append(record)
+        }
+        unitRecords.append(contentsOf: block.records[records])
+        let isPart = piece.map { $0.content != .card } ?? false
+        var cuts: [Int: UnitChildren] = [:]
+        if let piece, isPart {
+            if records.lowerBound == piece.records.lowerBound {
+                for (index, container) in containers.enumerated() {
+                    let list = piece.numberedLists.first { $0.record == container.record }
+                    cuts[index] = UnitChildren(
+                        positions: container.position..<Int.max,
+                        firstRecord: index + 1,
+                        count: list?.itemCount ?? 0
+                    )
+                }
+            }
+            for list in piece.numberedLists where records.contains(list.record) {
+                let index = containers.count + list.record - records.lowerBound
+                cuts[index] = UnitChildren(
+                    positions: 0..<Int.max,
+                    firstRecord: index + 1,
+                    count: list.itemCount
+                )
+            }
+        }
         self.block = PatchBlock(id: block.id, records: unitRecords)
         self.source = SourceSpan(copying: range, of: source)
         self.children = children
+        var openQuotes: Set<Int> = []
+        if let piece, records.upperBound == piece.records.upperBound {
+            for quote in piece.openQuotes {
+                let container = containers.firstIndex { $0.record == quote }
+                openQuotes.insert(container ?? containers.count + quote - records.lowerBound)
+            }
+        }
+        self.cuts = UnitCuts(
+            containers: cuts,
+            openQuotes: openQuotes,
+            isMarker: piece?.content == .marker,
+            isRightToLeft: piece?.isRightToLeft ?? false
+        )
         firstRecord = records.lowerBound
+        let outer = piece?.content == .card ? piece?.containers ?? [] : []
+        self.containers = outer + containers
+        cardContainers = outer.enumerated().map { [count = unitRecords.count] depth, container in
+            var record = block.records[container.record]
+            record.size = UInt32(outer.count - depth + count)
+            return record
+        }
         sourceLength = range.count
-        retainedBytes = 2 * range.count + Self.byteCount(of: unitRecords)
+        retainedBytes =
+            2 * range.count + Self.byteCount(of: unitRecords) + Self.byteCount(of: cardContainers)
         (halfEms, paragraphs, lineBreaks) = Self.textCounts(
             of: block.records[records],
-            rootKind: root.kind
+            rootKind: unitRecords.first?.kind
         )
         hasImages = Self.hasImages(unitRecords)
     }
 
     private static func hasImages(_ records: [PatchRecord]) -> Bool {
         records.first?.kind != .table && records.contains { $0.kind == .image }
-    }
-
-    /// Copies records into a new array that shares no storage with the block they come from.
-    private static func copy(
-        _ records: ArraySlice<PatchRecord>,
-        after root: PatchRecord? = nil
-    ) -> [PatchRecord] {
-        var copy: [PatchRecord] = []
-        copy.reserveCapacity(records.count + 1)
-        if let root {
-            copy.append(root)
-        }
-        copy.append(contentsOf: records)
-        return copy
     }
 
     private static func byteCount(of records: [PatchRecord]) -> Int {
@@ -474,4 +592,74 @@ package struct UnitChildren: Equatable, Sendable {
     /// It sets the width of an ordered list's markers. When the largest marker gains or loses a
     /// digit, every unit is built again.
     package var count: Int
+}
+
+/// What a unit lacks of the lists, items and quotes that a card splits.
+package struct UnitCuts: Equatable, Sendable {
+    /// The children that the unit has of each container that it holds in part, by the index of the
+    /// container's record in the unit.
+    ///
+    /// An item among them started above the card, so the unit draws no marker for it.
+    var containers: [Int: UnitChildren] = [:]
+
+    /// The quotes that go on below the end of the unit, by the indexes of their records in the
+    /// unit.
+    ///
+    /// Their rules reach the bottom of the unit, where the rules beside the card start.
+    var openQuotes: Set<Int> = []
+
+    /// Whether the unit holds only the markers of the items that start with the card beside it.
+    var isMarker = false
+
+    /// Whether markers beside a card lie on its right, because the text around it runs right to
+    /// left.
+    var isRightToLeft = false
+
+    /// Creates the cuts of a unit that holds every container whole.
+    package init() {}
+
+    init(
+        containers: [Int: UnitChildren],
+        openQuotes: Set<Int>,
+        isMarker: Bool,
+        isRightToLeft: Bool
+    ) {
+        self.containers = containers
+        self.openQuotes = openQuotes
+        self.isMarker = isMarker
+        self.isRightToLeft = isRightToLeft
+    }
+}
+
+/// A list or a quote around a card, as far as it sets how far the card starts from the edge of the
+/// reply.
+package enum CardContainer: Equatable, Sendable {
+    /// A quote with the index of its record in the block.
+    case quote(record: Int)
+    case unorderedList
+
+    /// An ordered list with the number of its last item and the text that follows each number.
+    case orderedList(lastNumber: String, delimiter: String)
+
+    /// Returns the container of a record, or `nil` for an item, whose list moves its text.
+    ///
+    /// - Parameters:
+    ///   - record: The record.
+    ///   - index: The index of the record in the block.
+    ///   - itemCount: The number of items in the whole list, which counts only for an ordered one.
+    init?(_ record: PatchRecord, at index: Int, itemCount: Int) {
+        switch record.kind {
+        case .quote:
+            self = .quote(record: index)
+        case .list where record.isOrderedList:
+            self = .orderedList(
+                lastNumber: String(record.lastNumber(itemCount: itemCount)),
+                delimiter: record.markerDelimiter
+            )
+        case .list:
+            self = .unorderedList
+        default:
+            return nil
+        }
+    }
 }
