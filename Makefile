@@ -46,6 +46,8 @@ NEIGHBOR_LIBRARY := release/librork_markdown_neighbor.a
 LINK_CHECK_BUNDLE := com.example.RorkMarkdownLinkCheck
 LINK_CHECK_OUTCOME := tmp/link-check.txt
 LINK_CHECK_LOG := process == "RorkMarkdownLinkCheck" OR (eventMessage CONTAINS "RorkMarkdownLinkCheck" AND (category IN {"process", "Process", "ProcessWorkspace", "Watchdog"} OR process == "launchd_sim" OR eventMessage CONTAINS "termination"))
+RELEASE_VERSION ?= 0.1.0
+RELEASE_ARCHIVE := .build/release/CRorkMarkdown.xcframework.zip
 SPEC := .build/spec/commonmark-0.31.2.txt
 SPEC_URL := https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
 SPEC_SHA256 := 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
@@ -128,7 +130,7 @@ SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics shaders test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics shaders test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -190,6 +192,14 @@ docs: xcframework
 
 xcframework:
 	ios/CRorkMarkdown/build-xcframework.sh
+
+release-archive: xcframework
+	mkdir -p $(dir $(RELEASE_ARCHIVE))
+	rm -f $(RELEASE_ARCHIVE)
+	ditto -c -k --norsrc --noextattr --noacl --keepParent $(XCFRAMEWORK) $(RELEASE_ARCHIVE)
+
+check-release: release-archive
+	scripts/check-release.sh "$(RELEASE_VERSION)" $(RELEASE_ARCHIVE) $(SIMULATOR)
 
 shaders:
 	ios/Shaders/build-glyph-shaders.sh
