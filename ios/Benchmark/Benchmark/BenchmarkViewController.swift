@@ -62,6 +62,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The time between opening a reply and the end of the run.
     private static let secondsAfterOpening: CFTimeInterval = 3
 
+    /// The timestamp of the first frame after the last message streamed all of its text, or `nil`
+    /// while it streams.
+    private var streamEndTime: CFTimeInterval?
+
+    /// The time in seconds that a run of `stream-math` or `stream-math-limits` measures after the
+    /// last update, in which the last formulas lay out and draw.
+    private static let secondsAfterMath: CFTimeInterval = 0.5
+
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
@@ -415,6 +423,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
+        streamEndTime = nil
         fling = nil
         reversalGoal = 1
         lastPreparation = nil
@@ -525,8 +534,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         guard streams else {
             return
         }
-        updateTimer = Timer(timeInterval: Scenario.updateInterval, repeats: true) {
-            [weak self] _ in
+        let delay = scenarios[current].kind.readsMath ? Self.warmUp : 0
+        updateTimer = Timer(
+            fire: Date(timeIntervalSinceNow: delay + Scenario.updateInterval),
+            interval: Scenario.updateInterval,
+            repeats: true
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else {
                     return
@@ -697,7 +710,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             if abs(collectionView.contentOffset.y - bottom) > 0.5 {
                 collectionView.contentOffset.y = bottom
             }
-            if messages.last?.isComplete ?? true || elapsed > scenario.seconds + 1 {
+            if messages.last?.isComplete ?? true, streamEndTime == nil {
+                streamEndTime = link.timestamp
+            }
+            let rest = scenario.kind.readsMath ? Self.secondsAfterMath : 0
+            let isOver = streamEndTime.map { link.timestamp - $0 >= rest } ?? false
+            if isOver || elapsed > scenario.seconds + 1 {
                 finish()
             }
             return
@@ -1390,7 +1408,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 cardLines: scenario.kind == .cardSideways || scenario.kind == .scrollCards
                     ? scenario.cardLines : nil,
                 renderer: scenario.renderer?.rawValue,
-                typesetsMath: scenario.kind.readsMath ? scenario.typesetsMath : nil,
+                typesetsMath: scenario.kind.readsMath
+                    ? scenario.typesetsMath && ReplyLayout.laysOutTextWithCoreByDefault : nil,
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,

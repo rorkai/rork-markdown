@@ -96,7 +96,7 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 | `stream-scripts` | Streams Japanese and Burmese paragraphs |
 | `stream-table` | Streams a table of 50 rows and 8 columns |
 | `stream-math` | Streams a reply of 5,700 characters with 150 formulas after 20 short messages, through the core parser. Its formulas, list items and paragraphs are about as many and as long as those of a real reply that is full of math |
-| `stream-math-limits` | Streams a paragraph with 50 formulas in its text and then an alignment of 8,192 characters, the longest formula that typesets, the same way |
+| `stream-math-limits` | Streams a paragraph with 50 formulas in its text and then an alignment with as many rows as fit into 8,192 characters, the length of the longest formula that typesets, the same way |
 | `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second, after laying them out in the background |
 | `scroll-transcript-cold` | Scrolls through the same messages while they lay out in the background, and lays out the first screen of each row that the collection view prefetches |
 | `scroll-up-transcript` | Opens 200 messages at their end while they lay out in the background, and scrolls up toward the top at 2,400 points per second. Every 16th reply is a list of six Japanese paragraphs of 1,000 to 2,000 characters. The rows keep the text at the top of the screen in place |
@@ -120,7 +120,7 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 
 From its first drag on, `card-sideways` also counts the frames that showed the code wrong. In a frame that is behind, the code shows at another offset than the card's scroll view has. An uncovered frame leaves part of the code blank, and a doubled one shows some of it twice. The result also gives the frames in which tiles drew the code, and the footprint when the first drag started and at its peak.
 
-Each result of a scenario that draws gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run.
+Each result of a scenario that draws gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run. In `stream-math` and `stream-math-limits` the reply starts to stream only then, and measuring goes on for half a second after its last update, so the result covers every formula.
 
 The busy time comes twice, as wall time and as the CPU time of the main thread, and each comes with the number of busy periods longer than 8.3 ms, one frame at 120 Hz. On a loaded Mac the simulator's main thread waits for a CPU, so wall time grows with the load while CPU time does not. Report both, with the machine's load average.
 
