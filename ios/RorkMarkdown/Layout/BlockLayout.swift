@@ -171,24 +171,12 @@ package final class BlockLayout: UnitLayout {
     private var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
     private var lineParagraphs: [LineParagraph] = []
 
-    /// The rules beside quotes and those that draw thematic breaks.
-    private var placedRules: [TextRectangle] = []
+    /// The rules and task boxes beside the text.
+    private var shapes = BlockShapes()
 
-    /// The indices in ``placedRules`` of the rules on each line, or no entries without any rule.
-    private var rulesByLine: [[Int]] = []
-    private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
-
-    /// The glyph runs, text backgrounds, strikethroughs and underlines of each line, by line,
-    /// after ``prepareGlyphRuns()`` found that the block draws from runs.
-    private var preparedLines: [LineDrawing]?
-
-    /// The glyph runs, text backgrounds, strikethroughs and underlines of one line, in the block's
-    /// coordinates.
-    private struct LineDrawing {
-        var runs: [GlyphRun]
-        var backgrounds: [TextRectangle]
-        var decorations: TextDecorations?
-    }
+    /// The glyph runs, text backgrounds, strikethroughs and underlines of each line with the
+    /// ``shapes`` beside them, after ``prepareGlyphRuns()`` found that the block draws from runs.
+    private var preparedDrawing: PreparedBlockDrawing?
 
     /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` hold everything that
     /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the block as TextKit does.
@@ -256,7 +244,7 @@ package final class BlockLayout: UnitLayout {
     /// an underline as a run, and each glyph that an underline keeps to break around as a glyph.
     /// It also counts the size in memory of each underline rectangle at each of the three scales.
     package func prepareGlyphRuns() {
-        guard preparedLines == nil else {
+        guard preparedDrawing == nil else {
             return
         }
         guard !hasTextThatRunsMiss() else {
@@ -265,7 +253,7 @@ package final class BlockLayout: UnitLayout {
         }
         let hasRightToLeftText = hasRightToLeftText
         var typesetters = CoreTextTypesetters()
-        var drawings: [LineDrawing] = []
+        var drawings: [PreparedBlockDrawing.Line] = []
         drawings.reserveCapacity(lineFragments.count)
         var glyphCount = 0
         var runCount = 0
@@ -274,7 +262,7 @@ package final class BlockLayout: UnitLayout {
         for position in lineFragments.indices {
             guard let (coreTextLine, origin) = coreTextLine(at: position, using: &typesetters)
             else {
-                drawings.append(LineDrawing(runs: [], backgrounds: []))
+                drawings.append(PreparedBlockDrawing.Line(runs: [], backgrounds: []))
                 continue
             }
             let (fragment, index) = lineFragments[position]
@@ -298,7 +286,7 @@ package final class BlockLayout: UnitLayout {
             runCount += runs.count + (decorations?.segmentCount ?? 0)
             rectangleCount += decorations?.preparedRectangleCount ?? 0
             drawings.append(
-                LineDrawing(
+                PreparedBlockDrawing.Line(
                     runs: runs,
                     backgrounds: Self.backgrounds(of: coreTextLine, at: origin, in: string),
                     decorations: decorations
@@ -306,7 +294,7 @@ package final class BlockLayout: UnitLayout {
             )
         }
         isDrawableFromRuns = true
-        preparedLines = drawings
+        preparedDrawing = PreparedBlockDrawing(lines: drawings, shapes: shapes)
         measuredInk = measureInk()
         retainedBytes +=
             18 * glyphCount + 320 * runCount + MemoryLayout<TextRectangle>.stride * rectangleCount
@@ -314,15 +302,15 @@ package final class BlockLayout: UnitLayout {
 
     private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
-        if let preparedLines {
-            for drawing in preparedLines {
-                Self.add(drawing, to: &ink)
+        if let preparedDrawing {
+            for line in preparedDrawing.lines {
+                Self.add(line, to: &ink)
             }
         } else {
             let hasStruckOrUnderlinedText = hasStruckText || hasUnderlinedText
             forEachCoreTextLine(lines: lineFragments.indices) { line, origin, string in
                 Self.add(
-                    LineDrawing(
+                    PreparedBlockDrawing.Line(
                         runs: Self.glyphRuns(of: line, at: origin),
                         backgrounds: Self.backgrounds(of: line, at: origin, in: string),
                         decorations: hasStruckOrUnderlinedText
@@ -332,22 +320,22 @@ package final class BlockLayout: UnitLayout {
                 )
             }
         }
-        for rule in placedRules {
+        for rule in shapes.rules {
             ink.add(rule.frame.minX...rule.frame.maxX)
         }
-        for box in taskBoxes {
+        for box in shapes.taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
         }
         return (ink.drawnExtent, ink.largestGlyphs)
     }
 
     /// Adds the glyphs, backgrounds and decorations of a line to an extent of ink.
-    private static func add(_ drawing: LineDrawing, to ink: inout HorizontalInk) {
-        ink.add(drawing.runs)
-        for background in drawing.backgrounds {
+    private static func add(_ line: PreparedBlockDrawing.Line, to ink: inout HorizontalInk) {
+        ink.add(line.runs)
+        for background in line.backgrounds {
             ink.add(background.frame.minX...background.frame.maxX)
         }
-        if let decorations = drawing.decorations?.horizontalExtent {
+        if let decorations = line.decorations?.horizontalExtent {
             ink.add(decorations)
         }
     }
@@ -443,7 +431,7 @@ package final class BlockLayout: UnitLayout {
         measure(inkChecked: inkChecked)
         leadingSpacing = text.leadingSpacing + firstParagraphLineSpacing
         placeDecorations(text)
-        if let ink = verticalInkExtent, let rules = placedRules.map(\.frame.maxY).max() {
+        if let ink = verticalInkExtent, let rules = shapes.rules.map(\.frame.maxY).max() {
             verticalInkExtent = ink.lowerBound...max(ink.upperBound, rules)
         }
         links = findLinks(in: string)
@@ -775,8 +763,8 @@ package final class BlockLayout: UnitLayout {
         drawDecorations(
             in: context,
             for: traits,
-            rules: Array(placedRules.indices),
-            boxes: taskBoxes.indices,
+            rules: Array(shapes.rules.indices),
+            boxes: shapes.taskBoxes.indices,
             between: 0,
             and: height
         )
@@ -819,15 +807,11 @@ package final class BlockLayout: UnitLayout {
         }
         let top = Self.pixelAligned(top(ofLines: range), in: context)
         let bottom = Self.pixelAligned(bottom(ofLines: range), in: context)
-        var rules: Set<Int> = []
-        for line in range where line < rulesByLine.count {
-            rules.formUnion(rulesByLine[line])
-        }
         drawDecorations(
             in: context,
             for: traits,
-            rules: rules.sorted(),
-            boxes: taskBoxIndices(lines: first..<last + 1),
+            rules: shapes.ruleIndices(lines: first..<last + 1),
+            boxes: shapes.taskBoxIndices(lines: first..<last + 1),
             between: top,
             and: bottom
         )
@@ -846,8 +830,8 @@ package final class BlockLayout: UnitLayout {
     /// - Returns: The runs in the order of the lines and of Core Text's runs on each line, with
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
-        if let preparedLines {
-            return range.clamped(to: preparedLines.indices).flatMap { preparedLines[$0].runs }
+        if let preparedDrawing {
+            return preparedDrawing.glyphRuns(lines: range)
         }
         var runs: [GlyphRun] = []
         forEachCoreTextLine(lines: range) { line, origin, _ in
@@ -913,13 +897,11 @@ package final class BlockLayout: UnitLayout {
     ///   underlines. Then the rules, then the task boxes, with the check mark of a checked box
     ///   after it. All are in the block's coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
+        if let preparedDrawing {
+            return preparedDrawing.rectangles(lines: range, scale: scale)
+        }
         var rectangles: [TextRectangle] = []
-        if let preparedLines {
-            for line in range.clamped(to: preparedLines.indices) {
-                rectangles += preparedLines[line].backgrounds
-                rectangles += preparedLines[line].decorations?.rectangles(scale: scale) ?? []
-            }
-        } else if hasBackgrounds || hasStruckText || hasUnderlinedText {
+        if hasBackgrounds || hasStruckText || hasUnderlinedText {
             let hasStruckOrUnderlinedText = hasStruckText || hasUnderlinedText
             forEachCoreTextLine(lines: range) { line, origin, string in
                 rectangles += Self.backgrounds(of: line, at: origin, in: string)
@@ -930,31 +912,10 @@ package final class BlockLayout: UnitLayout {
                 }
             }
         }
-        var rules: Set<Int> = []
-        for line in range.clamped(to: rulesByLine.indices) {
-            rules.formUnion(rulesByLine[line])
-        }
-        for index in rules.sorted() {
-            rectangles.append(placedRules[index])
-        }
-        for index in taskBoxIndices(lines: range) {
-            rectangles += taskBoxRectangles(index)
-        }
-        return rectangles
+        return rectangles + shapes.rectangles(lines: range)
     }
 
-    /// Returns the indices in ``taskBoxes`` of the boxes on some of the block's lines.
-    private func taskBoxIndices(lines range: Range<Int>) -> Range<Int> {
-        let start = taskBoxes.partitioningIndex { $0.line >= range.lowerBound }
-        let end = taskBoxes.partitioningIndex { $0.line >= range.upperBound }
-        return start..<end
-    }
-
-    /// Returns the rectangles that draw a task box, which are its box and, if it is checked, its
-    /// check mark.
-    private func taskBoxRectangles(_ index: Int) -> [TextRectangle] {
-        style.taskBox.rectangles(in: taskBoxes[index].frame, isChecked: taskBoxes[index].isChecked)
-    }
+    package var drawing: (any UnitDrawing)? { preparedDrawing }
 
     /// Returns the backgrounds of the text on a Core Text line.
     ///
@@ -1383,19 +1344,19 @@ package final class BlockLayout: UnitLayout {
         and bottom: CGFloat
     ) {
         for index in rules {
-            let rule = placedRules[index].frame
+            let rule = shapes.rules[index].frame
             let visible = rule.intersection(
                 CGRect(x: rule.minX, y: top, width: rule.width, height: bottom - top)
             )
             if !visible.isEmpty {
                 context.setFillColor(
-                    placedRules[index].color.resolvedColor(with: traits).cgColor
+                    shapes.rules[index].color.resolvedColor(with: traits).cgColor
                 )
                 context.fill(visible)
             }
         }
         for index in boxes {
-            for rectangle in taskBoxRectangles(index) {
+            for rectangle in shapes.taskBoxes[index].rectangles {
                 rectangle.kind.drawTaskBox(
                     in: rectangle.frame,
                     color: rectangle.color.resolvedColor(with: traits).cgColor,
@@ -1810,17 +1771,13 @@ package final class BlockLayout: UnitLayout {
     /// paragraphs run in both directions draws its rule in parts, one beside each run of lines
     /// that share a direction.
     private func placeDecorations(_ text: BlockText) {
-        placedRules = []
-        rulesByLine = []
+        shapes = BlockShapes()
         for quote in text.quotes {
             guard quote.range.length > 0,
                 let first = line(containing: quote.range.location),
                 let last = line(containing: NSMaxRange(quote.range) - 1)
             else {
                 continue
-            }
-            if rulesByLine.isEmpty {
-                rulesByLine = Array(repeating: [], count: lines.count)
             }
             var start = first
             for end in first...last {
@@ -1835,11 +1792,10 @@ package final class BlockLayout: UnitLayout {
                     width: style.quoteRuleWidth,
                     height: lines[end].bounds.maxY - top
                 )
-                for index in start...end {
-                    rulesByLine[index].append(placedRules.count)
-                }
-                placedRules.append(
-                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor)
+                shapes.add(
+                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor),
+                    onLines: start...end,
+                    of: lines.count
                 )
                 start = end + 1
             }
@@ -1850,21 +1806,19 @@ package final class BlockLayout: UnitLayout {
             else {
                 continue
             }
-            if rulesByLine.isEmpty {
-                rulesByLine = Array(repeating: [], count: lines.count)
-            }
-            rulesByLine[index].append(placedRules.count)
-            placedRules.append(
+            shapes.add(
                 style.rule(
                     of: thematicBreak,
                     after: segment.minX...segment.maxX,
                     baseline: lines[index].baseline,
                     width: width,
                     isRightToLeft: lineParagraphs[index].isRightToLeft
-                )
+                ),
+                onLines: index...index,
+                of: lines.count
             )
         }
-        taskBoxes = text.taskBoxes.compactMap { task in
+        shapes.taskBoxes = text.taskBoxes.compactMap { task in
             guard let index = line(containing: task.location),
                 let segment = segmentFrame(of: task.location, onLine: index)
             else {
@@ -1882,7 +1836,12 @@ package final class BlockLayout: UnitLayout {
                 font: font,
                 isRightToLeft: lineParagraphs[index].isRightToLeft
             )
-            return (frame, task.isChecked, index)
+            return TaskBox(
+                frame: frame,
+                isChecked: task.isChecked,
+                line: index,
+                style: style.taskBox
+            )
         }
     }
 
