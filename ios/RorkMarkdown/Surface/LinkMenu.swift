@@ -1,0 +1,279 @@
+import LinkPresentation
+import UIKit
+
+/// The menu that a long press or a right click on a link of a ``MarkdownSurfaceView`` opens.
+///
+/// It has the entries that UIKit gives the same link in a text view, in the same order (iOS 27.2,
+/// 2026-12-23). Only a phone number differs. It gets the entries of any other address, without the
+/// ones that call the number or add it to the contacts.
+///
+/// A web page has a preview if the view's ``MarkdownSurfaceView/showsLinkPreviews`` is on. Every
+/// other menu has the address as its title, and so does the compact menu of a right click, where
+/// UIKit shows no preview.
+///
+/// The menu keeps nothing about a link once it closes. The link travels as the identifier of the
+/// menu's configuration instead.
+@MainActor
+final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
+    /// The number of characters that the title shows of an address, unless its host needs more.
+    private static let titleLength = 60
+
+    /// The gesture recognizers that UIKit adds to the view for the menu.
+    private(set) var gestureRecognizers: Set<UIGestureRecognizer> = []
+
+    private weak var surface: MarkdownSurfaceView?
+
+    /// Adds the menu to a view.
+    init(on surface: MarkdownSurfaceView) {
+        self.surface = surface
+        super.init()
+        let others = surface.gestureRecognizers ?? []
+        surface.addInteraction(UIContextMenuInteraction(delegate: self))
+        gestureRecognizers = Set(surface.gestureRecognizers ?? []).subtracting(others)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let link = surface?.shownLink(at: location) else {
+            return nil
+        }
+        let isCompact = interaction.menuAppearance == .compact
+        let previewProvider = isCompact ? nil : previewProvider(for: link.url)
+        return UIContextMenuConfiguration(
+            identifier: link,
+            previewProvider: previewProvider
+        ) { [weak self] _ in
+            self?.makeMenu(for: link, showsPage: previewProvider != nil)
+        }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        (identifier as? ShownLink).flatMap(makePreview)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        guard let link = identifier as? ShownLink, let line = link.frames.first,
+            let current = surface?.shownLink(at: CGPoint(x: line.midX, y: line.midY)),
+            current.destination == link.destination, current.frames == link.frames
+        else {
+            return nil
+        }
+        return makePreview(of: link)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+        animator: any UIContextMenuInteractionCommitAnimating
+    ) {
+        guard let link = configuration.identifier as? ShownLink else {
+            return
+        }
+        animator.addCompletion { [weak surface] in
+            surface?.onOpenLink?(link.destination)
+        }
+    }
+
+    /// Returns what makes the preview of a web page, or `nil` for a menu without a preview.
+    ///
+    /// The page loads as soon as the preview exists, so there is none unless the app asks for it.
+    func previewProvider(for url: URL) -> UIContextMenuContentPreviewProvider? {
+        guard let surface, surface.showsLinkPreviews, Self.isWebPage(url) else {
+            return nil
+        }
+        return { SafariServicesLoader.makeViewController(for: url) }
+    }
+
+    private static func isWebPage(_ url: URL) -> Bool {
+        ["http", "https"].contains(url.scheme?.lowercased())
+    }
+
+    /// Returns the address as the title of a menu shows it.
+    ///
+    /// The end of a long address is cut off, but no part of its host, so that the reader always
+    /// sees where the link goes. A user name and a password stand before the host and could push
+    /// it out of the title, so a long address shows neither.
+    static func title(for url: URL) -> String {
+        let address = url.absoluteString
+        guard address.count > titleLength else {
+            return address
+        }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: true)
+        components?.percentEncodedUser = nil
+        components?.percentEncodedPassword = nil
+        let shown = components?.string ?? address
+        let hostEnd = components?.rangeOfHost?.upperBound ?? shown.startIndex
+        let end = shown.index(shown.startIndex, offsetBy: titleLength, limitedBy: shown.endIndex)
+        guard let end, max(end, hostEnd) < shown.endIndex else {
+            return shown
+        }
+        return shown[..<max(end, hostEnd)] + "…"
+    }
+
+    /// Returns the menu of a link, whose title is the address unless the menu shows the page.
+    ///
+    /// The share sheet of a menu without the page loads nothing either. Given a plain `URL`, it
+    /// would load the page for its title and its icon before the reader picks where to send it.
+    private func makeMenu(for link: ShownLink, showsPage: Bool) -> UIMenu {
+        let url = link.url
+        let title = Self.title(for: url)
+        let isWebPage = Self.isWebPage(url)
+        let open = UIAction(
+            title: isWebPage ? "Open Link" : "Open",
+            image: UIImage(systemName: "safari")
+        ) { [weak surface] _ in
+            surface?.onOpenLink?(link.destination)
+        }
+        let read = UIAction(
+            title: "Add to Reading List",
+            image: UIImage(systemName: "eyeglasses")
+        ) { _ in
+            let list = SafariServicesLoader.readingList()
+            try? list?.addItem(with: url, title: nil, previewText: nil)
+        }
+        let copy = UIAction(
+            title: isWebPage ? "Copy Link" : "Copy",
+            image: UIImage(systemName: "link")
+        ) { _ in
+            UIPasteboard.general.url = url
+        }
+        let share = UIAction(
+            title: "Share…",
+            image: UIImage(systemName: "square.and.arrow.up")
+        ) { [weak self] _ in
+            self?.share(showsPage ? url : SharedAddress(url, title: title), from: link)
+        }
+        return UIMenu(
+            title: showsPage ? "" : title,
+            children: isWebPage ? [open, read, copy, share] : [open, copy, share]
+        )
+    }
+
+    private func share(_ item: Any, from link: ShownLink) {
+        guard let surface else {
+            return
+        }
+        let controller = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        controller.popoverPresentationController?.sourceView = surface
+        controller.popoverPresentationController?.sourceRect = link.bounds
+        surface.nearestController?.present(controller, animated: true)
+    }
+
+    /// Returns a copy of the link's lines as they show on the screen, which UIKit lifts above the
+    /// text while the menu is open.
+    ///
+    /// Each line is a copy of its own, so that the words beside the link stay behind.
+    private func makePreview(of link: ShownLink) -> UITargetedPreview? {
+        guard let surface, surface.window != nil else {
+            return nil
+        }
+        let bounds = link.bounds
+        let copy = UIView(frame: CGRect(origin: .zero, size: bounds.size))
+        let frames = link.frames.map { $0.offsetBy(dx: -bounds.minX, dy: -bounds.minY) }
+        for (line, frame) in zip(link.frames, frames) {
+            guard
+                let view = surface.resizableSnapshotView(
+                    from: line,
+                    afterScreenUpdates: false,
+                    withCapInsets: .zero
+                )
+            else {
+                return nil
+            }
+            view.frame = frame
+            copy.addSubview(view)
+        }
+        return UITargetedPreview(
+            view: copy,
+            parameters: UIPreviewParameters(textLineRects: frames.map { NSValue(cgRect: $0) }),
+            target: UIPreviewTarget(
+                container: surface,
+                center: CGPoint(x: bounds.midX, y: bounds.midY)
+            )
+        )
+    }
+}
+
+/// A link that can have a menu, where the reader sees it.
+final class ShownLink: NSObject, NSCopying {
+    /// The destination, as the reply spells it.
+    let destination: String
+
+    /// The address that the destination names.
+    let url: URL
+
+    /// The rectangles that the link's text covers in the visible part of the view, without the
+    /// parts that a card hides beside itself.
+    let frames: [CGRect]
+
+    /// The rectangle that holds the ``frames``.
+    var bounds: CGRect {
+        frames.reduce(.null) { $0.union($1) }
+    }
+
+    /// Creates a link from the rectangles that the reader sees.
+    ///
+    /// The result is `nil` if the destination is not an address, which a tap does not open either,
+    /// or if the reader sees none of the link.
+    init?(destination: String, frames: [CGRect]) {
+        guard let url = URL(string: destination), !frames.isEmpty else {
+            return nil
+        }
+        self.destination = destination
+        self.url = url
+        self.frames = frames
+    }
+
+    func copy(with zone: NSZone? = nil) -> Any {
+        self
+    }
+}
+
+/// An address that shows itself in the share sheet, so that the sheet loads nothing.
+private final class SharedAddress: NSObject, UIActivityItemSource {
+    private let url: URL
+    private let title: String
+
+    /// The address as other apps receive it.
+    ///
+    /// The address of a file is text, because a share sheet would attach the file.
+    private var item: Any {
+        url.isFileURL ? url.absoluteString : url
+    }
+
+    init(_ url: URL, title: String) {
+        self.url = url
+        self.title = title
+    }
+
+    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any {
+        item
+    }
+
+    func activityViewController(
+        _ controller: UIActivityViewController,
+        itemForActivityType activityType: UIActivity.ActivityType?
+    ) -> Any? {
+        item
+    }
+
+    func activityViewControllerLinkMetadata(
+        _ controller: UIActivityViewController
+    ) -> LPLinkMetadata? {
+        let metadata = LPLinkMetadata()
+        metadata.originalURL = item as? URL
+        metadata.url = item as? URL
+        metadata.title = title
+        return metadata
+    }
+}
