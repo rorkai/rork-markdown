@@ -143,19 +143,21 @@ func tableElementsOfAnotherReplyAreEmpty() async throws {
     #expect(opened.isEmpty)
 }
 
+/// Shows a reply of which only the last 100 points are laid out until its jobs run.
 @MainActor
-@Test("The last rows of a table have the names of its columns before the rows above are laid out")
-func headersComeWithTheLastRows() async throws {
-    let header = "| Gauge | [Price](https://example.com) | `Notes` and **more** | |"
-    let rows = (1...40).map { "| Row \($0) | \($0) € | Dry | None |" }
+private func replyAtItsEnd(
+    _ text: String
+) -> (reply: ReplyLayout, surface: MarkdownSurfaceView, jobs: HeldJobs) {
     let jobs = HeldJobs()
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all,
         schedule: jobs.schedule
     )
     document.update(
-        text: ([header, "| --- | --: | --- | --- |"] + rows).joined(separator: "\n"),
+        text: text,
         isComplete: true
     )
     let reply = document.layout
@@ -165,19 +167,33 @@ func headersComeWithTheLastRows() async throws {
     )
     surface.reply = reply
     reply.ensureLayout(in: (reply.height - 100)..<reply.height)
+    return (reply, surface, jobs)
+}
+
+@MainActor
+@Test("The last rows of a table have the names of its columns before the rows above are laid out")
+func headersComeWithTheLastRows() async throws {
+    let header =
+        "| Gauge | [Price](https://example.com) | `Notes` and **more** | Speed $v^2$ "
+        + "| ![Force](https://example.com/force.png) $F$ | |"
+    let rows = (1...40).map { "| Row \($0) | \($0) € | Dry | Slow | None | None |" }
+    let text = ([header, "| --- | --: | --- | --- | --- | --- |"] + rows).joined(separator: "\n")
+    let (reply, surface, jobs) = replyAtItsEnd(text)
     let table = try #require(surface.accessibilityElements?.first as? TableElement)
     #expect(table.accessibilityDataTableCellElement(forRow: 40, column: 0) != nil)
     #expect(table.accessibilityDataTableCellElement(forRow: 0, column: 0) == nil)
-    let headers = (0..<5).map {
+    let headers = (0..<7).map {
         table.accessibilityHeaderElements(forColumn: $0)?.first as? TableCellElement
     }
-    let names = ["Gauge", "Price", "Notes and more", "", nil]
+    let names = [
+        "Gauge", "Price", "Notes and more", "Speed v superscript 2 baseline", "Force $F$", "", nil,
+    ]
     #expect(headers.map { $0?.accessibilityLabel } == names)
 
     jobs.isHolding = false
     jobs.startNext()
     await reply.laidOut()
-    for column in 0..<4 {
+    for column in 0..<6 {
         let cell = table.accessibilityDataTableCellElement(forRow: 0, column: column)
         #expect(cell != nil && cell === headers[column])
     }
@@ -185,13 +201,58 @@ func headersComeWithTheLastRows() async throws {
 }
 
 @MainActor
-@Test("An empty cell of a table with one column has no text")
-func emptyCellOfOneColumnHasNoText() async throws {
+@Test("The formulas of a reply without text take the language of table rows that show later")
+func laterRowsTellTheLanguage() async throws {
+    let rows = (1...40).map { "| \($0) |" }
+    let text =
+        ["| Длина и ширина комнаты |", "| --- |"] + rows + ["", "| cm |", "| --- |", "| $x$ |"]
+    let (reply, surface, jobs) = replyAtItsEnd(text.joined(separator: "\n"))
+    func language() -> String? {
+        let table = surface.accessibilityElements?.last as? TableElement
+        let cell = table?.accessibilityDataTableCellElement(forRow: 1, column: 0)
+        return (cell as? TableCellElement)?.accessibilityLanguage
+    }
+    #expect(language() == "en")
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    #expect(language() == "ru")
+}
+
+@MainActor
+@Test("A silent link in a cell reads as its destination, and an invisible one has no element")
+func silentLinksOfATable() async throws {
     let hosted = try await HostedSurface(
-        text: "| Notes |\n| --- |\n| |",
+        text: """
+            | Name | Page |
+            | --- | --- |
+            | Hidden | [\u{200B}](https://example.com/1) |
+            | Space | [$\\quad$](https://example.com/2) |
+            """,
+        drawsTextWithMetal: false,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all
+    )
+    let table = try table(of: hosted)
+    let labels = (0..<table.accessibilityElementCount()).map {
+        (table.accessibilityElement(at: $0) as? UIAccessibilityElement)?.accessibilityLabel
+    }
+    #expect(labels == ["Name", "Page", "Hidden", "", "Space", "https://example.com/2"])
+}
+
+@MainActor
+@Test(
+    "An empty cell of a table with one column has no text",
+    arguments: ["", "[\u{200B}](https://example.com)"]
+)
+func emptyCellOfOneColumnHasNoText(cell: String) async throws {
+    let hosted = try await HostedSurface(
+        text: "| Notes |\n| --- |\n| \(cell) |",
         drawsTextWithMetal: false
     )
-    let cell = try table(of: hosted).accessibilityDataTableCellElement(forRow: 1, column: 0)
+    let table = try table(of: hosted)
+    #expect(table.accessibilityElementCount() == 2)
+    let cell = table.accessibilityDataTableCellElement(forRow: 1, column: 0)
     #expect((cell as? TableCellElement)?.accessibilityLabel == "")
 }
 

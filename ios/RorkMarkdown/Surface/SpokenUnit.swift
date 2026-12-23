@@ -8,10 +8,10 @@ import UIKit
 /// layout that the reply replaces goes even if VoiceOver never asks for elements again.
 @MainActor
 final class SpokenUnit {
-    /// The text of a unit beside its formulas, which tells the language that formulas read in.
+    /// The text of some units beside their formulas, which tells the language that formulas read in.
     struct Words {
-        /// The ``PlacedUnit/serial`` of the unit.
-        var serial: UInt64
+        /// The ``PlacedUnit/serial`` of each unit.
+        var serials: [UInt64]
         var text: String
     }
 
@@ -21,15 +21,14 @@ final class SpokenUnit {
     /// The unit's own words, or those of a unit near it when it has none.
     var words: Words {
         didSet {
-            if words.serial != oldValue.serial {
+            if words.serials != oldValue.serials {
                 language = nil
                 elements = nil
             }
         }
     }
 
-    private let formulas: [LaidOutFormula]
-    private let images: [LaidOutImage]
+    private let text: SpokenText
     private let headings: [Range<Int>]
     private let characters: NSString
     private var language: FormulaAccessibility.Language?
@@ -37,13 +36,12 @@ final class SpokenUnit {
 
     /// Creates what VoiceOver reads for a unit whose layout holds a formula or an image.
     init(_ unit: PlacedUnit) {
-        formulas = unit.layout.formulas
-        images = unit.layout.images
+        text = SpokenText(unit.layout)
         headings = unit.layout.headings
         characters = unit.layout.text as NSString
-        let text = unit.layout.textBesideFormulas
-        ownWords = Self.hasWords(text) ? text : nil
-        words = Words(serial: unit.serial, text: ownWords ?? "")
+        let plainText = unit.layout.textBesideFormulas
+        ownWords = Self.hasWords(plainText) ? plainText : nil
+        words = Words(serials: [unit.serial], text: ownWords ?? "")
     }
 
     /// Returns whether a text has words, which tell its language.
@@ -112,36 +110,15 @@ final class SpokenUnit {
         return elements + links
     }
 
-    /// Returns the text of a range with each formula in words and each image as its alternative
-    /// text, with a space where the words of a formula would run into a word beside them.
-    func text(in range: Range<Int>) -> String {
-        var text = ""
-        func append(_ part: String) {
-            if let last = text.last, let first = part.first,
-                last.isLetter || last.isNumber, first.isLetter || first.isNumber
-            {
-                text += " "
-            }
-            text += part
-        }
-        var end = range.lowerBound
-        for formula in formulas.touching(range) {
-            append(describedText(in: end..<max(end, formula.range.lowerBound)))
-            append(label(of: formula))
-            end = formula.range.upperBound
-        }
-        append(describedText(in: end..<max(end, range.upperBound)))
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func describedText(in range: Range<Int>) -> String {
-        images.describedText(in: range, of: characters)
+    /// Returns what VoiceOver reads for a range of the unit's text.
+    func words(in range: Range<Int>) -> String {
+        text.words(in: range, formulaLanguage: formulaLanguage)
     }
 
     /// Returns the language of the words of a formula, or `nil` for a range that is not one formula,
     /// whose language VoiceOver tells.
     func language(of range: Range<Int>) -> String? {
-        formulas.touching(range).first?.range == range ? formulaLanguage().rawValue : nil
+        text.isFormula(range) ? formulaLanguage().rawValue : nil
     }
 
     private func formulaLanguage() -> FormulaAccessibility.Language {
@@ -161,13 +138,14 @@ final class SpokenUnit {
         var parts: [(range: Range<Int>, isHeading: Bool)] = []
         var end = 0
         func append(_ range: Range<Int>, isHeading: Bool = false) {
-            if let range = run(in: range) ?? (isHeading && !text(in: range).isEmpty ? range : nil) {
+            if let range = run(in: range) ?? (isHeading && !words(in: range).isEmpty ? range : nil)
+            {
                 parts.append((range, isHeading))
             }
             end = range.upperBound
         }
         var headings = headings[...]
-        for formula in formulas {
+        for formula in text.formulas {
             while let heading = headings.first, heading.lowerBound <= formula.range.lowerBound {
                 append(end..<heading.lowerBound)
                 append(heading, isHeading: true)
@@ -209,17 +187,6 @@ final class SpokenUnit {
         .union(
             CharacterSet(charactersIn: "•◦▪\u{FE0E}.,;:!?…()[]\"'“”‘’«»。、，；：！？（）「」\u{200B}\u{FFFC}")
         )
-
-    private func label(of formula: LaidOutFormula) -> String {
-        let content = formula.content(in: characters)
-        let accessibility = try? FormulaAccessibility(
-            content: content,
-            isDisplay: formula.isDisplay,
-            isClosed: formula.isClosed,
-            showsSource: formula.showsSource
-        )
-        return accessibility?.label(in: formulaLanguage()) ?? content
-    }
 }
 
 /// A VoiceOver element for a part of a unit with formulas or images.
@@ -246,10 +213,10 @@ final class SpokenUnitElement: CardContentElement {
     let frames: [CGRect]?
 
     private lazy var label: String? = {
-        guard let text = spoken?.text(in: range), !text.isEmpty else {
+        guard let words = spoken?.words(in: range), !words.isEmpty else {
             return destination
         }
-        return text
+        return words
     }()
 
     /// Creates an element.

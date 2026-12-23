@@ -3008,21 +3008,27 @@ package final class ReplyLayout {
         positions[Key(id: id)].map { entries[$0].plan.count } ?? 0
     }
 
-    /// Returns the text of a cell in the first row of a table, which may not be laid out.
+    /// Returns what VoiceOver reads for a cell in the first row of a table, which may not be laid
+    /// out.
     ///
     /// - Parameters:
     ///   - column: The index of the cell's column.
     ///   - id: The id of any row of the table.
-    /// - Returns: The text, as ``TableRowLayout/text(ofColumn:)`` gives it once the row is laid out,
-    ///   or `nil` if the row has no such cell or the reply removed or replaced the table.
-    func headerText(ofColumn column: Int, inTableWithRow id: ReplyUnitID) -> String? {
+    /// - Returns: The text of the cell, or `nil` if the row has no such cell or the reply removed or
+    ///   replaced the table.
+    func headerText(ofColumn column: Int, inTableWithRow id: ReplyUnitID) -> SpokenText? {
         guard let index = entryIndex(of: id),
             let header = entries[index].plan.sharedUnits(from: 0, to: 1).first
         else {
             return nil
         }
         let style = styleReference(of: entries[index]).style
-        return TableRow.text(ofColumn: column, in: header, style: style)
+        return TableRow.spokenText(
+            ofColumn: column,
+            in: header,
+            style: style,
+            fonts: laysOutTextWithCore ? .shared : nil
+        )
     }
 
     /// Finds out how far the card of a code block or a table scrolls to show a rectangle of its
@@ -4669,6 +4675,22 @@ package final class ReplyLayout {
         .strikethrough, .codeSpan, .link, .thematicBreak, .math, .inlineMath, .row, .cell,
     ]
 
+    private nonisolated static func isCell(_ block: PatchBlock) -> Bool {
+        block.records.first?.kind == .row
+    }
+
+    /// Returns whether a unit or a table cell holds only what the core can lay out.
+    nonisolated static func hasCoreText(_ block: PatchBlock, source: SourceSpan) -> Bool {
+        let isCell = isCell(block)
+        return block.records.allSatisfy { record in
+            switch record.kind {
+            case .inlineHTML: isCell && BlockText.isLineBreak(record, in: source)
+            case .image: !isCell
+            default: coreRecordKinds.contains(record.kind)
+            }
+        }
+    }
+
     /// Lays out a unit or a table cell with the core, or returns `nil` when TextKit 2 lays it out,
     /// as ``laysOutTextWithCore`` describes.
     private nonisolated static func coreLayout(
@@ -4681,15 +4703,7 @@ package final class ReplyLayout {
         imageRenderer: ImageRenderer? = nil,
         wrapsLines: Bool = true
     ) -> CoreBlockLayout? {
-        let isCell = block.records.first?.kind == .row
-        let isCoreText = block.records.allSatisfy { record in
-            switch record.kind {
-            case .inlineHTML: isCell && BlockText.isLineBreak(record, in: source)
-            case .image: !isCell
-            default: coreRecordKinds.contains(record.kind)
-            }
-        }
-        guard isCoreText, let fonts = CoreFontState.shared,
+        guard hasCoreText(block, source: source), let fonts = CoreFontState.shared,
             let layout = try? CoreBlockLayout(
                 block: block,
                 source: source,
@@ -4702,7 +4716,7 @@ package final class ReplyLayout {
                 imageRenderer: imageRenderer
             ),
             !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
-            !layout.drawsMissingGlyph, !isCell || layout.formulaCards.isEmpty
+            !layout.drawsMissingGlyph, !isCell(block) || layout.formulaCards.isEmpty
         else {
             return nil
         }
