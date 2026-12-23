@@ -74,18 +74,34 @@ fn wide_columns_share_what_narrow_ones_leave() {
 fn a_table_with_too_many_columns_is_wider_than_the_reply() {
     let cells = cells(
         4,
-        &[(300.0, 40.0), (300.0, 170.0), (300.0, 40.0), (20.0, 20.0)],
+        &[(300.0, 40.0), (320.0, 290.0), (250.0, 40.0), (20.0, 20.0)],
     );
     assert_eq!(
         column_widths(&cells, 4, &PHONE),
-        Ok(vec![136.0, 170.0, 136.0, 24.0])
+        Ok(vec![272.0, 290.0, 256.0, 24.0])
     );
+}
+
+#[test]
+fn a_wide_column_leaves_a_part_of_the_next_one_in_view() {
+    let cells = cells(3, &[(900.0, 40.0); 3]);
+    for (point_size, width) in [(17.0, 272.0), (23.0, 277.0), (27.0, 265.0), (40.0, 320.0)] {
+        let metrics = TableMetrics {
+            point_size,
+            ..PHONE
+        };
+        assert_eq!(
+            column_widths(&cells, 3, &metrics),
+            Ok(vec![width; 3]),
+            "at {point_size} points"
+        );
+    }
 }
 
 #[test]
 fn two_columns_fit_side_by_side_in_larger_text() {
     let cells = cells(2, &[(900.0, 40.0); 4]);
-    for (point_size, width) in [(17.0, 161.0), (23.0, 161.0), (26.0, 161.0), (27.0, 216.0)] {
+    for (point_size, width) in [(17.0, 161.0), (23.0, 161.0), (26.0, 161.0)] {
         let metrics = TableMetrics {
             point_size,
             ..PHONE
@@ -171,10 +187,10 @@ fn a_long_word_makes_a_column_no_wider_than_the_reply() {
 #[test]
 fn a_long_word_counts_only_before_its_column_wraps() {
     let header = [(30.0, 30.0), (30.0, 30.0)];
-    let long_word = [(200.0, 200.0), (30.0, 30.0)];
+    let long_word = [(180.0, 180.0), (30.0, 30.0)];
     let sentences = [(500.0, 30.0), (500.0, 30.0)];
     let before = cells(2, &[header, long_word, sentences].concat());
-    assert_eq!(column_widths(&before, 2, &PHONE), Ok(vec![200.0, 136.0]));
+    assert_eq!(column_widths(&before, 2, &PHONE), Ok(vec![180.0, 142.0]));
     let after = cells(2, &[header, sentences, long_word].concat());
     assert_eq!(column_widths(&after, 2, &PHONE), Ok(vec![161.0, 161.0]));
 }
@@ -198,7 +214,16 @@ fn a_cell_that_fits_a_column_narrower_than_its_steps_does_not_wrap() {
 }
 
 #[test]
-fn a_column_that_wraps_never_widens_while_the_table_arrives() {
+fn equal_columns_take_the_same_long_word_after_the_table_starts_to_scroll() {
+    let header = [(200.0, 40.0), (200.0, 40.0), (10.0, 10.0)];
+    let words = [137.0, 136.0, 50.0, 320.0, 320.0].map(|width| (width, width));
+    let cells = cells(3, &[&header[..], &words].concat());
+    let widths = column_widths(&cells, 3, &PHONE).unwrap_or_default();
+    assert_eq!(widths, [320.0, 320.0, 56.0]);
+}
+
+#[test]
+fn columns_change_once_when_the_table_starts_to_scroll() {
     let mut state = 7_u32;
     let mut random = move |below: u16| {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -206,6 +231,7 @@ fn a_column_that_wraps_never_widens_while_the_table_arrives() {
         f32::from(u16::from_le_bytes([low, high]) % below)
     };
     let mut wrapped = 0;
+    let mut started_to_scroll = 0;
     for table in 0..150 {
         let columns = 1 + table % 6;
         let longest = [60, 200, 900][table % 3];
@@ -221,6 +247,12 @@ fn a_column_that_wraps_never_widens_while_the_table_arrives() {
             })
             .collect();
         let mut cells = cells(columns, &header);
+        let scrolls = |widths: &[f32]| {
+            let padding = widths.iter().map(|_| metrics.cell_padding);
+            widths.iter().copied().chain(padding).sum::<f32>() > metrics.width + 0.01
+        };
+        let em = metrics.point_size;
+        let limit = (16.0 * em).min(metrics.width - metrics.cell_padding - 3.0 * em);
         let mut widths = column_widths(&cells, columns, &metrics).unwrap_or_default();
         for index in columns..columns * 8 {
             let text = random(longest);
@@ -236,12 +268,27 @@ fn a_column_that_wraps_never_widens_while_the_table_arrives() {
                 let word = text.min(word);
                 cells[index] = CellWidths { column, text, word };
                 let next = column_widths(&cells, columns, &metrics).unwrap_or_default();
+                started_to_scroll += usize::from(!scrolls(&widths) && scrolls(&next));
                 for column in 0..columns {
                     let mut shown = shown.iter().filter(|cell| cell.column == column);
                     if shown.any(|cell| cell.text > widths[column]) {
                         wrapped += 1;
                         assert!(
-                            next[column] <= widths[column] + 0.01,
+                            next[column] <= widths[column] + 0.01
+                                || !scrolls(&widths) && scrolls(&next),
+                            "column {column} of table {table} went from {widths:?} to {next:?}"
+                        );
+                    }
+                    if scrolls(&widths) {
+                        assert!(
+                            next[column] >= widths[column],
+                            "column {column} of table {table} went from {widths:?} to {next:?}"
+                        );
+                    }
+                    let mut arrived = cells.iter().filter(|cell| cell.column == column);
+                    if scrolls(&next) && arrived.any(|cell| cell.text > next[column]) {
+                        assert!(
+                            next[column] >= limit - 0.01,
                             "column {column} of table {table} went from {widths:?} to {next:?}"
                         );
                     }
@@ -251,6 +298,10 @@ fn a_column_that_wraps_never_widens_while_the_table_arrives() {
         }
     }
     assert!(wrapped > 10_000, "only {wrapped} columns wrapped");
+    assert!(
+        started_to_scroll > 20,
+        "only {started_to_scroll} tables started to scroll"
+    );
 }
 
 #[test]
