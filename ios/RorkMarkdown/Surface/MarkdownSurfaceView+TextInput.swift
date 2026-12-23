@@ -59,10 +59,18 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// The bounds of the view, which let a finger take a selection handle by its round end above
     /// the first line or below the last one.
     ///
-    /// UIKit puts a round end that lies outside this rectangle on top of the views around the
-    /// view. Without the rectangle it compares the round end with the bounds of the enclosing
-    /// scroll view, and the touch then goes to another view (iOS 26.5 and 27.2, 2026-12-23).
-    package var unobscuredContentRect: CGRect {
+    /// UIKit puts a round end that crosses an edge of this rectangle on top of the views around the
+    /// view. Without the rectangle it uses the bounds of the enclosing scroll view, and a touch
+    /// outside the view then goes to another view.
+    ///
+    /// The rectangle is not only the visible part of the view, because UIKit reads it only when the
+    /// selection updates, and a scroll of the page does not update the selection. In a view taller
+    /// than the screen, the edit menu and the loupe show in the same places as without the
+    /// rectangle (iOS 26.5 and 27.2, 2026-12-23).
+    ///
+    /// The attribute lets UIKit find the property in a build with an SDK older than iOS 26.4, whose
+    /// `UITextInput` does not declare it.
+    @objc package var unobscuredContentRect: CGRect {
         bounds
     }
 
@@ -408,7 +416,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     ///
     /// The view asks twice more at the next frame and lays out the handles in between. UIKit
     /// decides during an update which round ends of the handles go on top of other views, and it
-    /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23).
+    /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23). While the
+    /// view waits for the strips of a new layout, it leaves the handles at the text that it shows.
     func updateSelectionDisplay() {
         selectionDisplay?.setNeedsSelectionUpdate()
         guard selection != nil, !waitsToUpdateHandles else {
@@ -421,7 +430,9 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
                 return
             }
             waitsToUpdateHandles = false
-            guard selection != nil, let display = selectionDisplay else {
+            guard selection != nil, stripWaitStart == nil, window != nil,
+                let display = selectionDisplay
+            else {
                 return
             }
             display.layoutManagedSubviews()

@@ -217,7 +217,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// When the view started to show an earlier layout while the strips of the reply's latest one
     /// draw, or `nil` once the view has chosen to show the latest layout.
-    private var stripWaitStart: CFTimeInterval?
+    private(set) var stripWaitStart: CFTimeInterval?
 
     /// When the view first asked for the strips of the reply's latest layout during a wait for
     /// strips, or `nil` before then.
