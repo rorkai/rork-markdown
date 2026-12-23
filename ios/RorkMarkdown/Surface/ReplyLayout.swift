@@ -1339,7 +1339,14 @@ package final class ReplyLayout {
         let shownHeights: [CGFloat]
         let firstShownRow: Int
 
-        func minimumHeight(ofRow row: Int) -> CGFloat {
+        /// Returns the least height of a row in new columns.
+        ///
+        /// It is 0 when the table starts to scroll. Its columns then widen once and the cells need
+        /// fewer lines, so the earlier heights would leave blank space below them.
+        func minimumHeight(ofRow row: Int, in columns: TableColumns) -> CGFloat {
+            if let measured, columns.scrolls, !measured.columns.scrolls {
+                return 0
+            }
             let position = row - firstShownRow
             return shownHeights.indices.contains(position) ? shownHeights[position] : 0
         }
@@ -4522,7 +4529,8 @@ package final class ReplyLayout {
         style: LayoutStyle
     ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
         if let table {
-            let height = work.table?.minimumHeight(ofRow: index) ?? 0
+            let height =
+                work.table?.minimumHeight(ofRow: index, in: table.measured.columns) ?? 0
             let row = table.row(index, minimumHeight: height)
             if work.preparesDrawing {
                 row.prepareForDrawing(preparesGlyphRuns: work.preparesGlyphRuns)
