@@ -248,8 +248,8 @@ package final class ReplyDocument {
         let consumer: PatchConsumer
         let changes: PatchChanges
 
-        /// The layout units of each of the consumer's blocks.
-        let plans: [LayoutUnits]
+        /// The layout units of the consumer's blocks.
+        let plan: ReplyPlan
     }
 
     @concurrent
@@ -278,16 +278,15 @@ package final class ReplyDocument {
             }
         }
         let source = consumer.source
-        let plans =
-            parser == nil || consumer.showsPlainText
-            ? [] : consumer.blocks.map { LayoutUnits(of: $0, source: source) }
+        let showsBlocks = parser != nil && !consumer.showsPlainText
+        let plan = ReplyPlan(blocks: showsBlocks ? consumer.blocks : [], source: source)
         return ParsedText(
             text: text,
             isComplete: isComplete,
             parser: parser,
             consumer: consumer,
             changes: changes,
-            plans: plans
+            plan: plan
         )
     }
 
@@ -300,7 +299,7 @@ package final class ReplyDocument {
         consumer = parsed.consumer
         text = parsed.text
         isComplete = parsed.isComplete
-        showModel(parsed.changes, plans: parsed.plans)
+        showModel(parsed.changes, plan: parsed.plan)
         releaseParsedBlocks()
         let latest = textAfterParse
         textAfterParse = nil
@@ -387,9 +386,9 @@ package final class ReplyDocument {
     ///
     /// - Parameters:
     ///   - changes: The changes that the patches made.
-    ///   - plans: The layout units of each of the consumer's blocks, made off the main actor, or
-    ///     `nil` to make them here.
-    private func showModel(_ changes: PatchChanges, plans: [LayoutUnits]? = nil) {
+    ///   - plan: The layout units of the consumer's blocks, made off the main actor, or `nil` to
+    ///     make them here.
+    private func showModel(_ changes: PatchChanges, plan: ReplyPlan? = nil) {
         var changes = changes
         guard parser != nil, !consumer.showsPlainText else {
             changes.isFullReplacement = changes.isFullReplacement || !showsOnlyPlainText
@@ -416,7 +415,7 @@ package final class ReplyDocument {
             source: consumer.source,
             plainTextFrom: consumer.plainTextFrom,
             isComplete: isComplete,
-            plans: plans
+            plan: plan
         )
     }
 

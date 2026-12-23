@@ -269,7 +269,7 @@ extension ReplyLayout {
     /// Returns the unit and the index of the laid-out line above or below a line of a unit.
     ///
     /// The result is `nil` if no line is there. The closure gives the horizontal place of the caret
-    /// in a unit.
+    /// in a unit. Markers beside a card are not a line of their own.
     private func line(
         besideLine line: Int,
         of unit: PlacedUnit,
@@ -281,7 +281,9 @@ extension ReplyLayout {
         }
         var neighbor = below ? self.unit(after: unit.id) : self.unit(before: unit.id)
         while let candidate = neighbor {
-            if let line = candidate.layout.line(enteredFromAbove: below, at: x(candidate)) {
+            if !candidate.isMarker,
+                let line = candidate.layout.line(enteredFromAbove: below, at: x(candidate))
+            {
                 return (candidate, line)
             }
             neighbor = below ? self.unit(after: candidate.id) : self.unit(before: candidate.id)
@@ -336,7 +338,8 @@ extension ReplyLayout {
 
     /// Returns the text between two positions in the form that a reader copies.
     ///
-    /// Units of one block are joined by a line break and blocks by an empty line. A line break
+    /// Units of one block are joined by a line break and blocks by an empty line. Markers beside a
+    /// card share a line with the start of the code, as in the text of any other item. A line break
     /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A formula gives
     /// its TeX with the delimiters of the source. A unit that the range only touches at its edge
     /// adds nothing, and neither does a thematic break.
@@ -363,8 +366,14 @@ extension ReplyLayout {
         var text = ""
         for (index, part) in parts.enumerated() {
             if index > 0 {
-                let above = parts[index - 1].unit.id
-                text += above.isInSameBlock(as: part.unit.id) ? "\n" : "\n\n"
+                let above = parts[index - 1].unit
+                if !above.id.isInSameBlock(as: part.unit.id) {
+                    text += "\n\n"
+                } else if !above.isMarker
+                    || !ReplyBlocks.isPart(part.unit.id.block, rightAfter: above.id.block)
+                {
+                    text += "\n"
+                }
             }
             if let row = part.unit.layout as? TableRowLayout,
                 parts.count > 1 || row.spansCells(part.range)
@@ -486,7 +495,7 @@ extension ReplyLayout {
         to point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> ReplyTextPosition? {
-        guard let unit = unit(nearestTo: point.y) else {
+        guard let unit = unit(nearestTo: point) else {
             return nil
         }
         let local = local(point, in: unit, scrolledBy: offsets)
@@ -508,7 +517,7 @@ extension ReplyLayout {
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
-        guard let unit = unit(nearestTo: point.y) else {
+        guard let unit = unit(nearestTo: point) else {
             return nil
         }
         let local = local(point, in: unit, scrolledBy: offsets)
@@ -852,15 +861,18 @@ extension ReplyLayout {
         _ = body(unit, lower..<max(lower, last.offset), true)
     }
 
-    /// Returns the laid-out unit nearest to a height in the reply.
+    /// Returns the laid-out unit nearest to the height of a point in the reply.
     ///
     /// A unit reaches as far as its box and its ink. Of two units that both reach the height, the
-    /// one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to wins.
-    private func unit(nearestTo y: CGFloat) -> PlacedUnit? {
+    /// one that ``PlacedUnit/upperUnitHolds(_:upper:lower:)`` gives it to wins. Markers beside a
+    /// card win over the code only outside the card.
+    private func unit(nearestTo point: CGPoint) -> PlacedUnit? {
+        let y = point.y
         var reach: CGFloat = 64
         while true {
             var nearest: PlacedUnit?
-            for unit in units(drawingIn: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach)) {
+            for unit in units(drawingIn: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach))
+            where !isOnCard(beside: unit, at: point.x) {
                 guard let best = nearest else {
                     nearest = unit
                     continue
@@ -868,7 +880,7 @@ extension ReplyLayout {
                 let distance = Self.distance(from: y, to: unit)
                 let bestDistance = Self.distance(from: y, to: best)
                 if distance < bestDistance
-                    || (distance == 0 && bestDistance == 0
+                    || (distance == 0 && bestDistance == 0 && !best.isMarker
                         && !PlacedUnit.upperUnitHolds(y, upper: best, lower: unit))
                 {
                     nearest = unit
