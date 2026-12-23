@@ -82,7 +82,7 @@ struct StreamingReplyView: View {
 }
 ```
 
-- The view shows CommonMark with the tables, task lists and strikethrough of GitHub Flavored Markdown, and it typesets TeX math.
+- The view shows CommonMark with the tables, task lists and strikethrough of GitHub Flavored Markdown, and it typesets [the math of TeX](ios/RorkMarkdown/RorkMarkdown.docc/ShowingMath.md).
 - Code blocks have the name of their language and a copy button, and a highlighter that you write colors the code.
 - The reader can select and copy the text, open or share a link from its menu, and listen to the reply with VoiceOver.
 - Styles change the look of each kind of block, and your own views can draw images and code blocks.
