@@ -66,7 +66,7 @@ package struct LayoutUnits: Sendable {
     /// The piece of the block that the units belong to, or `nil` for a whole block.
     package private(set) var piece: BlockPiece?
 
-    /// The lists and quotes around a card, outermost first, which set where the card starts.
+    /// The list items and quotes around a card, outermost first, which set where the card starts.
     package private(set) var cardContainers: [CardContainer] = []
 
     /// The number of units, which is at least 1.
@@ -280,15 +280,9 @@ package struct LayoutUnits: Sendable {
         }
         self.shared = shared
         cardContainers =
-            piece?.content == .card
-            ? piece?.containers.compactMap { container in
-                CardContainer(
-                    block.records[container.record],
-                    at: container.record,
-                    itemCount: piece?.numberedLists
-                        .first { $0.record == container.record }?.itemCount ?? 0
-                )
-            } ?? [] : []
+            piece.map {
+                $0.content == .card ? CardContainer.containers(ofCard: $0, in: block.records) : []
+            } ?? []
         let starts: [Int]
         switch root.kind {
         case .list where piece?.content == .marker:
@@ -631,35 +625,57 @@ package struct UnitCuts: Equatable, Sendable {
     }
 }
 
-/// A list or a quote around a card, as far as it sets how far the card starts from the edge of the
-/// reply.
+/// A list item or a quote around a card, as far as it sets how far the card starts from the edge of
+/// the reply.
 package enum CardContainer: Equatable, Sendable {
     /// A quote with the index of its record in the block.
     case quote(record: Int)
-    case unorderedList
 
-    /// An ordered list with the number of its last item and the text that follows each number.
-    case orderedList(lastNumber: String, delimiter: String)
+    /// An item with the numbers of its list, which are `nil` for a list without them.
+    case item(numbers: ListNumbers?, isTask: Bool)
 
-    /// Returns the container of a record, or `nil` for an item, whose list moves its text.
+    /// Returns the items and quotes around a card, outermost first.
     ///
     /// - Parameters:
-    ///   - record: The record.
-    ///   - index: The index of the record in the block.
-    ///   - itemCount: The number of items in the whole list, which counts only for an ordered one.
-    init?(_ record: PatchRecord, at index: Int, itemCount: Int) {
-        switch record.kind {
-        case .quote:
-            self = .quote(record: index)
-        case .list where record.isOrderedList:
-            self = .orderedList(
-                lastNumber: String(record.lastNumber(itemCount: itemCount)),
-                delimiter: record.markerDelimiter
-            )
-        case .list:
-            self = .unorderedList
-        default:
-            return nil
+    ///   - piece: The card.
+    ///   - records: The records of the block that holds the card.
+    /// - Returns: The containers, where each item stands for its list too.
+    static func containers(
+        ofCard piece: BlockPiece,
+        in records: [PatchRecord]
+    ) -> [CardContainer] {
+        var numbers: ListNumbers?
+        return piece.containers.compactMap { container in
+            let record = records[container.record]
+            switch record.kind {
+            case .quote:
+                return .quote(record: container.record)
+            case .list:
+                let list = piece.numberedLists.first { $0.record == container.record }
+                numbers =
+                    record.isOrderedList
+                    ? ListNumbers(of: record, itemCount: list?.itemCount ?? 0) : nil
+                return nil
+            case .item:
+                return .item(numbers: numbers, isTask: record.flags & 1 != 0)
+            default:
+                return nil
+            }
         }
+    }
+}
+
+/// The numbers of an ordered list, as far as they set how far the list moves its text.
+package struct ListNumbers: Equatable, Sendable {
+    /// The number of the last item.
+    var last: String
+
+    /// The text that follows each number.
+    var delimiter: String
+
+    /// Creates the numbers of an ordered list with a number of items.
+    init(of list: PatchRecord, itemCount: Int) {
+        last = String(list.lastNumber(itemCount: itemCount))
+        delimiter = list.markerDelimiter
     }
 }

@@ -1,7 +1,7 @@
 import Synchronization
 package import UIKit
 
-/// The widths of the markers that size the gutters of ordered lists in a layout style's fonts.
+/// The widths of the markers that size the gutters of lists in a layout style's fonts.
 ///
 /// An ordered list's gutter fits the widest marker of as many digits as its last number. Unless
 /// the font changes the shape of a digit by the digits around it, the gutter then changes only
@@ -33,7 +33,15 @@ package final class ListMarkers: Sendable {
     /// 999,999,999 reaches 10 digits with its second item.
     package static let maximumDigits = 10
 
+    private struct BulletKey: Hashable, Sendable {
+        var font: UIFont
+        var bullet: Bullet
+        var isMeasuredByCore: Bool
+    }
+
     private let markers = Mutex<[Key: Markers]>([:])
+    private let bulletWidths = Mutex<[BulletKey: CGFloat]>([:])
+    private let discs = Mutex<[UIFont: CGRect]>([:])
 
     /// Creates an empty set of markers.
     package init() {}
@@ -110,6 +118,53 @@ package final class ListMarkers: Sendable {
             markers[key] = entry
         }
         return (widest, last)
+    }
+
+    /// Returns where a font draws its own bullet, which the set keeps for each font.
+    ///
+    /// - Parameter font: The font of the marker.
+    /// - Returns: The bounds that ``Bullet/discBounds(in:)`` gives.
+    package func discBounds(in font: UIFont) -> CGRect {
+        discs.withLock { discs in
+            if let disc = discs[font] {
+                return disc
+            }
+            if discs.count >= Self.capacity {
+                discs = [:]
+            }
+            let disc = Bullet.discBounds(in: font)
+            discs[font] = disc
+            return disc
+        }
+    }
+
+    /// Returns the width of a bullet's character, which the set keeps for each font.
+    ///
+    /// - Parameters:
+    ///   - bullet: The bullet.
+    ///   - font: The font of the item's text.
+    ///   - isMeasuredByCore: Whether `measure` lays out text with the core.
+    ///   - measure: Returns the width of a line of text in the font that markers have beside text in
+    ///     `font`.
+    /// - Returns: The width in points.
+    package func width(
+        of bullet: Bullet,
+        in font: UIFont,
+        isMeasuredByCore: Bool,
+        measure: (String) -> CGFloat
+    ) -> CGFloat {
+        let key = BulletKey(font: font, bullet: bullet, isMeasuredByCore: isMeasuredByCore)
+        if let width = bulletWidths.withLock({ $0[key] }) {
+            return width
+        }
+        let width = measure(bullet.character)
+        bulletWidths.withLock { widths in
+            if widths.count >= Self.capacity {
+                widths = [:]
+            }
+            widths[key] = width
+        }
+        return width
     }
 
     /// Returns the widest number of each count of digits from 1 to ``maximumDigits``, or `nil`

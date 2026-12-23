@@ -2138,6 +2138,9 @@ package final class ReplyLayout {
         }
         let insets = shownCardInsets(of: entry)
         let style = styleReference(of: entry).style
+        guard style.quoteRuleWidth > 0 else {
+            return []
+        }
         let width = entry.units.isEmpty ? width : entry.unitsWidth ?? width
         let above = indexAbove(index).map { entries[$0] }
         let below = entries[(index + 1)...].first { !$0.isMarker }

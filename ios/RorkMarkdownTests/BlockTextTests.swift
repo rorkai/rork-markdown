@@ -73,7 +73,8 @@ func itemMarkerBeforeNestedList(marker: (task: Bool?, text: String), isQuoted: B
     )
     #expect(paragraph.firstLineHeadIndent == 0, "The item's marker sits in the quote.")
     let quoteIndent = isQuoted ? style.quoteIndent : 0
-    #expect(paragraph.tabStops.first?.location == style.listIndent + quoteIndent)
+    let listIndent = style.lists[level: 1, isOrdered: false].indent
+    #expect(paragraph.tabStops.first?.location == listIndent + quoteIndent)
 }
 
 @Test(
@@ -98,7 +99,8 @@ func itemMarkerBeforeQuote(isNested: Bool) throws {
         text.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
     )
     let markers = [paragraph.firstLineHeadIndent] + paragraph.tabStops.dropLast().map(\.location)
-    #expect(markers.last == (isNested ? style.listIndent : 0), "\(markers)")
+    let listIndent = style.lists[level: 1, isOrdered: false].indent
+    #expect(markers.last == (isNested ? listIndent : 0), "\(markers)")
 }
 
 @Test("Every three-digit last number indents an ordered list as far, so streamed items line up")
@@ -164,7 +166,7 @@ func orderedListIndentFitsTheLastMarker() throws {
         )
         let width = CGFloat(CTLineGetTypographicBounds(markerLine, nil, nil, nil))
         #expect(
-            width + style.markerSpacing <= paragraph.headIndent,
+            width + style.lists[level: 1, isOrdered: true].markerSpacing <= paragraph.headIndent,
             "\(text.substring(with: line))"
         )
         start = NSMaxRange(line)
@@ -217,13 +219,14 @@ func outerMarkersKeepTheirGutterAndFont() throws {
         deep.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
     )
     let columns = [paragraph.firstLineHeadIndent] + paragraph.tabStops.map(\.location)
+    let listIndent = style.lists[level: 1, isOrdered: false].indent
     #expect(
-        zip(columns, columns.dropFirst()).allSatisfy { $1 - $0 >= style.listIndent },
+        zip(columns, columns.dropFirst()).allSatisfy { $1 - $0 >= listIndent },
         "\(columns)"
     )
     #expect(columns.last == paragraph.headIndent, "\(columns)")
     var thirds = style
-    thirds.listIndent = 74 / 3
+    thirds.lists.updateEach { $0.indent = 74 / 3 }
     let bullet = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("a")])])]))
     let nested = TestBlock.list(TestList(items: [(nil, [bullet])]))
     let exact = blockText(
@@ -240,7 +243,10 @@ func outerMarkersKeepTheirGutterAndFont() throws {
         style: arial,
         width: LayoutSample.width
     )
-    #expect(fallback.string.string == "•\t◦\t•\ta", "Arial draws the square in a wider font.")
+    #expect(
+        fallback.string.string == "•\t◦\t▪\u{FE0E}\t•\ta",
+        "The square keeps its place, although Arial draws it in a wider font."
+    )
     let heading = TestBlock.list(TestList(items: [(nil, [.heading(1, [.text("Hello")])])]))
     let ordered = blockText(
         of: [.list(TestList(isOrdered: true, items: [(nil, [heading])]))],
