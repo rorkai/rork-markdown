@@ -22,6 +22,9 @@ final class FrameMeter: NSObject {
         var busyPeriodsOverOneFrameAt120Hertz: Int
         var busyPeriodsOverOneFrameAt120HertzOfCPU: Int
 
+        /// The CPU time that all threads of the process took while the run measured.
+        var processCPUMilliseconds: Double
+
         /// The median CPU time of the main thread for one streamed update, or `nil` when the run
         /// streams nothing.
         var medianUpdateCPUMilliseconds: Double?
@@ -41,6 +44,7 @@ final class FrameMeter: NSObject {
     private var observers: [CFRunLoopObserver] = []
     private var warmUpEnds: CFTimeInterval = 0
     private var measuringSince: CFTimeInterval?
+    private var processCPUSince: UInt64 = 0
     private var lastTimestamp: CFTimeInterval?
     private var lastFrameEnd: CFTimeInterval = 0
     private var frames = 0
@@ -95,6 +99,9 @@ final class FrameMeter: NSObject {
         observers = []
         let seconds = max(0.001, lastFrameEnd - (measuringSince ?? lastFrameEnd))
         let updates = updateCPUTimes.sorted()
+        let processCPU =
+            measuringSince == nil
+            ? 0 : clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - processCPUSince
         return Result(
             seconds: seconds,
             frames: frames,
@@ -105,6 +112,7 @@ final class FrameMeter: NSObject {
             longestBusyCPUMilliseconds: longestBusyCPU * 1_000,
             busyPeriodsOverOneFrameAt120Hertz: busyOverBudget,
             busyPeriodsOverOneFrameAt120HertzOfCPU: busyCPUOverBudget,
+            processCPUMilliseconds: Double(processCPU) / 1_000_000,
             medianUpdateCPUMilliseconds: updates.isEmpty ? nil : updates[updates.count / 2] * 1_000,
             longestUpdateCPUMilliseconds: updates.last.map { $0 * 1_000 }
         )
@@ -131,6 +139,7 @@ final class FrameMeter: NSObject {
         }
         guard measuringSince != nil, let last = lastTimestamp else {
             measuringSince = now
+            processCPUSince = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
             return
         }
         let frame = link.targetTimestamp - link.timestamp

@@ -8,6 +8,11 @@ final class Message {
     private var stream: StreamedDocument?
     private var source: [UInt16] = []
     private var markdownDocument: MarkdownDocument?
+
+    /// The Markdown text that the core parser reads for the message, or `nil` for a message of
+    /// parsed blocks.
+    private var markdown: MarkdownSource?
+
     private let highlighter: BenchmarkHighlighter?
 
     /// The renderers that draw the message's code blocks, which the message's layout takes when
@@ -67,6 +72,36 @@ final class Message {
         }
     }
 
+    /// Creates a message that the core parser reads from Markdown text.
+    ///
+    /// - Parameters:
+    ///   - markdown: The message's whole text.
+    ///   - mathDelimiters: The delimiters that the parser reads as math.
+    ///   - streams: Whether the message starts empty and streams its text.
+    init(markdown: String, mathDelimiters: MarkdownMathDelimiters, streams: Bool) {
+        document = TestDocument([])
+        highlighter = nil
+        let source = Array(markdown.utf16)
+        self.markdown = MarkdownSource(
+            source: source,
+            mathDelimiters: mathDelimiters,
+            length: streams ? 0 : source.count
+        )
+    }
+
+    /// Markdown text that shows up to an offset.
+    private struct MarkdownSource {
+        let source: [UInt16]
+        let mathDelimiters: MarkdownMathDelimiters
+
+        /// The UTF-16 offset up to which the message shows the text.
+        var length: Int
+
+        var isComplete: Bool {
+            length == source.count
+        }
+    }
+
     private func countCodeLineEnds(in range: Range<Int>) -> Int {
         guard let codeStart else {
             return 0
@@ -106,7 +141,7 @@ final class Message {
 
     /// Whether the message has streamed all of its text.
     var isComplete: Bool {
-        stream?.isComplete ?? true
+        markdown?.isComplete ?? stream?.isComplete ?? true
     }
 
     /// The message's document, or `nil` until ``document(width:theme:)`` creates it.
@@ -116,12 +151,27 @@ final class Message {
 
     /// Returns the message's document at a width, creating it with the text shown so far.
     ///
-    /// The document takes the message's parsed blocks straight into its layout, so the benchmark
-    /// measures layout and drawing without the parser.
+    /// The document of a message of parsed blocks takes them straight into its layout, so the
+    /// benchmark measures layout and drawing without the parser.
     func document(width: CGFloat, theme: MarkdownTheme) -> MarkdownDocument {
         if let markdownDocument {
             markdownDocument.width = width
             return markdownDocument
+        }
+        if let markdown {
+            let document = MarkdownDocument(
+                theme: theme,
+                width: width,
+                text: String(decoding: markdown.source[..<markdown.length], as: UTF16.self),
+                mathDelimiters: markdown.mathDelimiters
+            )
+            document.reply.layout.codeBlockRenderers = renderers
+            document.reply.layout.setImageRenderer(imageRenderer)
+            if markdown.isComplete {
+                document.finish()
+            }
+            markdownDocument = document
+            return document
         }
         let document = MarkdownDocument(theme: theme, width: width)
         let reply = document.reply.layout
@@ -153,6 +203,10 @@ final class Message {
 
     /// Shows the next part of a streaming message.
     func streamNextUpdate() {
+        guard markdown == nil else {
+            appendNextMarkdown()
+            return
+        }
         guard let start = stream?.length,
             let changes = stream?.reveal(upTo: start + Scenario.unitsPerUpdate),
             let end = stream?.length
@@ -172,6 +226,25 @@ final class Message {
             plainTextFrom: nil,
             isComplete: isComplete
         )
+    }
+
+    /// Adds the next part of the Markdown text to the message's document, and ends the document
+    /// with the last part.
+    private func appendNextMarkdown() {
+        guard var markdown, !markdown.isComplete else {
+            return
+        }
+        let end = TextMessage.boundary(
+            in: markdown.source,
+            near: markdown.length + Scenario.unitsPerUpdate
+        )
+        let added = String(decoding: markdown.source[markdown.length..<end], as: UTF16.self)
+        markdown.length = end
+        self.markdown = markdown
+        markdownDocument?.append(added)
+        if markdown.isComplete {
+            markdownDocument?.finish()
+        }
     }
 
     /// Shows another text in place of the finished text that the message shows.
