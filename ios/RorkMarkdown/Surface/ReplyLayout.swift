@@ -342,6 +342,7 @@ package final class ReplyLayout {
         private let rowPadding: CGFloat
         private let letterHeight: CGFloat
         private let dynamicTypeSize: DynamicTypeSize
+        private let thematicBreakHeight: CGFloat
 
         init(_ style: LayoutStyle) {
             codeLineDistance = BlockText.lineDistance(of: style.code)
@@ -354,6 +355,7 @@ package final class ReplyLayout {
             let reach = BlockText.reach(of: style.body.font)
             letterHeight = reach.ascent + reach.descent
             dynamicTypeSize = style.dynamicTypeSize
+            thematicBreakHeight = style.thematicBreakHeight
         }
 
         /// Estimates the height of some units of a block in the style.
@@ -375,6 +377,9 @@ package final class ReplyLayout {
         ) -> CGFloat {
             guard !units.isEmpty else {
                 return 0
+            }
+            if plan.rootKind == .thematicBreak {
+                return thematicBreakHeight.rounded(.up)
             }
             let (halfEms, paragraphs, lineBreaks) = plan.textCounts(ofUnits: units)
             if plan.rootKind == .code {

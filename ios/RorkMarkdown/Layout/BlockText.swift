@@ -631,13 +631,17 @@ package struct BlockText {
         case .row:
             appendCell(ofRow: index, context: context)
         case .thematicBreak:
-            appendParagraph(context: context) { _ in }
+            var line = context
+            if index == 0 {
+                line.text = style.thematicBreakLine
+            }
+            appendParagraph(context: line) { _ in }
             thematicBreaks.append(
                 ThematicBreakSpan(
                     location: string.length - 1,
-                    inset: context.indent,
-                    trailingInset: context.trailingIndent,
-                    font: context.text.font
+                    inset: line.indent,
+                    trailingInset: line.trailingIndent,
+                    font: line.text.font
                 )
             )
         default:
