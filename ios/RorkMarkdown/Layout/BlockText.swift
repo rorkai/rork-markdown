@@ -20,6 +20,9 @@ struct QuoteSpan {
 
     /// The distance in points from the block's leading edge to the quote's rule.
     var inset: CGFloat
+
+    /// Whether the quote goes on below the text, so that its rule reaches the bottom of the unit.
+    var isOpen: Bool
 }
 
 /// A thematic break, which the layout draws as a rule on a line without other text than the markers
@@ -217,6 +220,9 @@ package struct BlockText {
     /// The root's children to build, or `nil` for all of them.
     private let rootChildren: UnitChildren?
 
+    /// What the text leaves out of the lists, items and quotes that a card splits.
+    private let cuts: UnitCuts
+
     /// The colors of the lines of a code block at the root.
     private let codeColors: CodeColors
 
@@ -258,6 +264,10 @@ package struct BlockText {
     ///   - children: The positions among the root's children to build, such as the items of a list
     ///     from the third one on, or `nil` for the whole block. Only lists, tables, code, math and
     ///     HTML build part of their children. Items keep their numbers and markers.
+    ///   - cuts: What the block lacks of the lists, items and quotes that a card splits. An item
+    ///     that starts above the card gets no marker, and the numbers go on from there.
+    ///   - inset: The space in points between the left edge of the reply and the block's padding,
+    ///     which a code block inside a list or a quote has.
     ///   - codeColors: The colors of the lines of a code block at the root. Code inside a list or
     ///     a quote keeps the color of the code style.
     ///   - firstCodeLine: The index in the whole code block of the first line to build.
@@ -278,6 +288,8 @@ package struct BlockText {
         style: LayoutStyle,
         width: CGFloat,
         children: UnitChildren? = nil,
+        cuts: UnitCuts = UnitCuts(),
+        inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         fonts: CoreFontState? = nil,
@@ -291,6 +303,7 @@ package struct BlockText {
         styleReference = StyleReference(style)
         maximumIndent = max(0, width / 2)
         rootChildren = children
+        self.cuts = cuts
         self.codeColors = codeColors
         self.firstCodeLine = firstCodeLine
         self.fonts = fonts
@@ -298,10 +311,11 @@ package struct BlockText {
         self.imageRenderer = fonts == nil ? nil : imageRenderer
         self.width = width
         if let root = records.first {
-            let padding = style.blockPadding.value(
+            var padding = style.blockPadding.value(
                 kind: root.kind,
                 headingLevel: root.kind == .heading ? Int(root.values.first ?? 1) : nil
             )
+            padding.left += inset
             self.padding = padding
             var context = Context(text: style.body, tabInterval: style.tabInterval)
             context.indent = padding.left
@@ -330,6 +344,9 @@ package struct BlockText {
         }
         alignRunsToClusters()
         alignRecordsToClusters()
+        if cuts.isMarker, cuts.isRightToLeft {
+            runMarkersRightToLeft()
+        }
         directThematicBreaks()
     }
 
@@ -364,6 +381,21 @@ package struct BlockText {
             )
         }
         return mirrored
+    }
+
+    /// Runs the markers beside a card right to left, which have no letter that would give them the
+    /// direction of the text around the card.
+    private mutating func runMarkersRightToLeft() {
+        let whole = NSRange(location: 0, length: string.length)
+        string.enumerateAttribute(.paragraphStyle, in: whole) { style, range, _ in
+            if let style = style as? NSParagraphStyle {
+                string.addAttribute(
+                    .paragraphStyle,
+                    value: rightToLeftStyle(of: style),
+                    range: range
+                )
+            }
+        }
     }
 
     /// Runs thematic breaks right to left where the text around them does, so that their rules
@@ -424,7 +456,20 @@ package struct BlockText {
     /// isolates belongs to right-to-left text, or `nil` without one.
     static func runsRightToLeft(_ paragraph: String) -> Bool? {
         var openIsolates = 0
-        for scalar in paragraph.unicodeScalars {
+        return runsRightToLeft(paragraph, openIsolates: &openIsolates)
+    }
+
+    /// Finds the direction of a paragraph from its next part, as ``runsRightToLeft(_:)`` does from
+    /// all of it.
+    ///
+    /// - Parameters:
+    ///   - part: The next part of the paragraph.
+    ///   - openIsolates: The number of isolates that the parts before opened and did not close. The
+    ///     call counts those of this part too.
+    /// - Returns: Whether the first letter or directional mark of the part outside directional
+    ///   isolates belongs to right-to-left text, or `nil` without one.
+    static func runsRightToLeft(_ part: String, openIsolates: inout Int) -> Bool? {
+        for scalar in part.unicodeScalars {
             switch scalar {
             case "\u{2066}"..."\u{2068}": openIsolates += 1
             case "\u{2069}": openIsolates = max(0, openIsolates - 1)
@@ -572,6 +617,32 @@ package struct BlockText {
             case number(String)
             case bullet(Bullet)
             case task(isChecked: Bool)
+
+            /// Returns the shape that the marker draws as, or `nil` for a number.
+            ///
+            /// - Parameters:
+            ///   - list: The look of the item's list.
+            ///   - font: The font of the marker, whose own bullet gives a bullet its place.
+            ///   - markers: The places of the bullets in the layout style's fonts.
+            /// - Returns: The box of a task or the bullet with its bounds.
+            func shape(
+                in list: ListLevelStyle,
+                font: UIFont,
+                markers: ListMarkers
+            ) -> ListMarkerSpan.Kind? {
+                switch self {
+                case .number:
+                    return nil
+                case let .task(isChecked):
+                    return .taskBox(isChecked: isChecked)
+                case let .bullet(bullet):
+                    let disc = markers.discBounds(in: font)
+                    return .bullet(
+                        bullet,
+                        bounds: bullet.bounds(size: list.bulletSize, disc: disc)
+                    )
+                }
+            }
         }
 
         let kind: Kind
@@ -726,10 +797,14 @@ package struct BlockText {
         if isFirst {
             appendParagraph(context: inner) { _ in }
         }
+        guard !cuts.isMarker else {
+            return
+        }
         quotes.append(
             QuoteSpan(
                 range: NSRange(location: start, length: string.length - start),
-                inset: inset
+                inset: inset,
+                isOpen: cuts.openQuotes.contains(index)
             )
         )
     }
@@ -738,10 +813,7 @@ package struct BlockText {
     private func quotedContext(in context: Context) -> Context {
         var inner = context
         inner.isQuoted = true
-        inner.indent = min(
-            context.indent + max(style.quoteIndent, style.quoteRuleWidth),
-            maximumIndent
-        )
+        inner.indent = min(context.indent + style.quoteTextIndent, maximumIndent)
         inner.text = TextStyle(
             font: style.quoteFont ?? context.text.font,
             color: style.quoteTextColor,
@@ -757,26 +829,20 @@ package struct BlockText {
 
     /// Appends the items of a list.
     private mutating func appendList(at index: Int, context: Context) {
-        let record = records[index]
-        let isOrdered = record.flags & 1 != 0
-        let isLoose = record.flags & 2 != 0
-        let first = Int(record.values.first ?? 1)
-        let delimiter = record.values.count > 1 && record.values[1] == 0x29 ? ")" : "."
+        let list = records[index]
+        let isLoose = list.flags & 2 != 0
         let items = builtChildren(of: index)
         let level = context.listLevel + 1
-        let list = style.lists[level: level, isOrdered: isOrdered]
-        let spacing = isLoose ? list.paragraphSpacing ?? style.paragraphSpacing : 0
-        var gutter = Gutter(text: list.indent, marker: list.indent)
-        if isOrdered {
-            gutter = Self.gutter(
-                of: list,
-                lastNumber: String(first + max(0, childCount(of: index) - 1)),
-                delimiter: delimiter,
-                font: context.text.font,
-                markers: style.listMarkers,
-                fonts: gutterFonts
-            )
-        }
+        let look = style.lists[level: level, isOrdered: list.isOrderedList]
+        let spacing = isLoose ? look.paragraphSpacing ?? style.paragraphSpacing : 0
+        let gutter = Self.gutter(
+            of: look,
+            numbers: list.isOrderedList
+                ? ListNumbers(of: list, itemCount: childCount(of: index)) : nil,
+            font: context.text.font,
+            markers: style.listMarkers,
+            fonts: gutterFonts
+        )
         for (position, item) in items {
             let start = nextParagraphStart
             defer {
@@ -793,28 +859,26 @@ package struct BlockText {
                 )
                 itemContext.outerMarkers = context.outerMarkers + [outer]
             }
-            var itemGutter = gutter
             let marker: Marker.Kind
             if records[item].flags & 1 != 0 {
                 marker = .task(isChecked: records[item].flags & 2 != 0)
-            } else if isOrdered {
-                marker = .number("\(first + position)\(delimiter)")
+            } else if list.isOrderedList {
+                marker = .number(
+                    "\(list.lastNumber(itemCount: position + 1))\(list.markerDelimiter)"
+                )
             } else {
                 marker = .bullet(Bullet(level: level))
             }
-            if let shape = shape(of: marker, in: list, font: context.text.font) {
-                itemGutter.widen(
-                    to: Self.room(
-                        for: shape,
-                        in: list,
-                        font: context.text.font,
-                        markers: style.listMarkers,
-                        fonts: gutterFonts
-                    )
-                )
-            }
+            let itemGutter = gutter.fitting(
+                marker,
+                in: look,
+                font: context.text.font,
+                markers: style.listMarkers,
+                fonts: gutterFonts
+            )
             itemContext.listLevel = level
-            itemContext.marker = Marker(kind: marker, list: list)
+            itemContext.marker =
+                cuts.containers[item] == nil ? Marker(kind: marker, list: look) : nil
             itemContext.indent = min(context.indent + itemGutter.text, maximumIndent)
             itemContext.gutter = itemGutter.marker
             itemContext.markerStart = max(
@@ -840,29 +904,6 @@ package struct BlockText {
         }
     }
 
-    /// Returns the shape of a marker, or `nil` for a number.
-    ///
-    /// - Parameters:
-    ///   - marker: The marker.
-    ///   - list: The look of the item's list.
-    ///   - font: The font of the marker, whose own bullet gives a bullet its place.
-    /// - Returns: The box of a task or the bullet with its bounds.
-    private func shape(
-        of marker: Marker.Kind,
-        in list: ListLevelStyle,
-        font: UIFont
-    ) -> ListMarkerSpan.Kind? {
-        switch marker {
-        case .number:
-            return nil
-        case let .task(isChecked):
-            return .taskBox(isChecked: isChecked)
-        case let .bullet(bullet):
-            let disc = style.listMarkers.discBounds(in: font)
-            return .bullet(bullet, bounds: bullet.bounds(size: list.bulletSize, disc: disc))
-        }
-    }
-
     /// How far a list moves the text of an item, in points.
     private struct Gutter {
         /// The distance from the edge of the text around the list to the text of the item.
@@ -874,46 +915,74 @@ package struct BlockText {
         /// needs, which leaves more room for the markers of enclosing items.
         var marker: CGFloat
 
-        /// Makes room for a marker that needs more.
-        mutating func widen(to room: CGFloat) {
-            text = max(text, room)
-            marker = max(marker, room)
+        /// Returns the gutter with room for a marker that draws as a shape.
+        ///
+        /// A number has its room already, because the gutter of its list fits every number.
+        ///
+        /// - Parameters:
+        ///   - marker: The marker of an item.
+        ///   - list: The look of the item's list.
+        ///   - font: The font of the text around the list.
+        ///   - markers: The widths of the markers in the layout style's fonts.
+        ///   - fonts: The core's font state that measures the marker together with Core Text, or
+        ///     `nil` to measure it with Core Text alone.
+        /// - Returns: The gutter of the item.
+        func fitting(
+            _ marker: Marker.Kind,
+            in list: ListLevelStyle,
+            font: UIFont,
+            markers: ListMarkers,
+            fonts: CoreFontState?
+        ) -> Gutter {
+            guard let shape = marker.shape(in: list, font: font, markers: markers) else {
+                return self
+            }
+            let room = BlockText.room(
+                for: shape,
+                in: list,
+                font: font,
+                markers: markers,
+                fonts: fonts
+            )
+            return Gutter(text: max(text, room), marker: max(self.marker, room))
         }
     }
 
-    /// Returns how far an ordered list moves the text of its items.
+    /// Returns how far a list moves the text of its items, before the room of an item's bullet or
+    /// box.
     ///
-    /// The list moves it as far as the widest marker with as many digits as its last number needs,
-    /// so that streamed items line up. Its markers need only the room of its last marker.
+    /// An ordered list moves it as far as the widest marker with as many digits as its last number
+    /// needs, so that streamed items line up. Its markers need only the room of its last marker.
     ///
     /// - Parameters:
     ///   - list: The look of the list.
-    ///   - lastNumber: The number of the last item.
-    ///   - delimiter: The text that follows each number.
+    ///   - numbers: The numbers of an ordered list, or `nil` for a list without them.
     ///   - font: The font of the text around the list.
     ///   - markers: The widths of the markers in the layout style's fonts.
     ///   - fonts: The core's font state that measures the numbers together with Core Text, or `nil`
     ///     to measure them with Core Text alone.
-    /// - Returns: The gutter of the list's numbered items.
+    /// - Returns: The gutter of the list.
     private static func gutter(
         of list: ListLevelStyle,
-        lastNumber: String,
-        delimiter: String,
+        numbers: ListNumbers?,
         font: UIFont,
         markers: ListMarkers,
         fonts: CoreFontState?
     ) -> Gutter {
+        guard let numbers else {
+            return Gutter(text: list.indent, marker: list.indent)
+        }
         let font = monospacedDigits(font)
         var widths = markers.widths(
-            lastNumber: lastNumber,
-            delimiter: delimiter,
+            lastNumber: numbers.last,
+            delimiter: numbers.delimiter,
             in: font,
             isMeasuredByCore: false
         ) { glyphPositions(of: $0, font: font, in: nil) }
         if let fonts {
             let core = markers.widths(
-                lastNumber: lastNumber,
-                delimiter: delimiter,
+                lastNumber: numbers.last,
+                delimiter: numbers.delimiter,
                 in: font,
                 isMeasuredByCore: true
             ) { glyphPositions(of: $0, font: font, in: fonts) }
@@ -973,6 +1042,82 @@ package struct BlockText {
             width = max(width, core)
         }
         return max(room, Self.room(for: width, spacing: 0))
+    }
+
+    /// Where a card inside lists and quotes lies, and where the rules of the quotes around it do.
+    struct CardInsets: Equatable, Sendable {
+        /// The distance in points to the card from the edge of the reply where the lines of its
+        /// lists and quotes start.
+        var leading: CGFloat = 0
+
+        /// The distances in points from that edge to the rule of each quote, by the index of the
+        /// quote's record in the block.
+        var quoteRules: [Int: CGFloat] = [:]
+
+        /// Whether that edge is the right one, because the text around the card runs right to left.
+        var isRightToLeft = false
+
+        /// The space in points between the left edge of the reply and the card.
+        var left: CGFloat { isRightToLeft ? 0 : leading }
+
+        /// The space in points between the card and the right edge of the reply.
+        var right: CGFloat { isRightToLeft ? leading : 0 }
+    }
+
+    /// Finds where a card inside lists and quotes starts, which is where the text of the innermost
+    /// of them starts.
+    ///
+    /// - Parameters:
+    ///   - containers: The list items and quotes around the card, outermost first.
+    ///   - isRightToLeft: Whether the text around the card runs right to left.
+    ///   - style: The spacing of the lists and quotes.
+    ///   - width: The width of the reply in points. The card takes at least half of it.
+    ///   - gutterFonts: The core's font state that measures the numbers of lists together with Core
+    ///     Text, as the text of the same lists measures them.
+    /// - Returns: The space beside the card, and where the rules of the quotes lie.
+    static func insets(
+        ofCardIn containers: [CardContainer],
+        isRightToLeft: Bool,
+        style: LayoutStyle,
+        width: CGFloat,
+        gutterFonts: CoreFontState?
+    ) -> CardInsets {
+        var insets = CardInsets(isRightToLeft: isRightToLeft)
+        var font = style.body.font
+        var level = 0
+        for container in containers {
+            let indent: CGFloat
+            switch container {
+            case let .quote(record):
+                insets.quoteRules[record] = insets.leading
+                indent = style.quoteTextIndent
+                font = style.quoteFont ?? font
+            case let .item(numbers, isTask):
+                level += 1
+                let list = style.lists[level: level, isOrdered: numbers != nil]
+                let gutter = gutter(
+                    of: list,
+                    numbers: numbers,
+                    font: font,
+                    markers: style.listMarkers,
+                    fonts: gutterFonts
+                )
+                let marker =
+                    isTask
+                    ? Marker.Kind.task(isChecked: false)
+                    : numbers.map { .number($0.last) } ?? .bullet(Bullet(level: level))
+                indent =
+                    gutter.fitting(
+                        marker,
+                        in: list,
+                        font: font,
+                        markers: style.listMarkers,
+                        fonts: gutterFonts
+                    ).text
+            }
+            insets.leading = min(insets.leading + indent, max(0, width / 2))
+        }
+        return insets
     }
 
     /// Returns whether the core typesets a display formula, which it does for a paragraph that
@@ -1262,7 +1407,12 @@ package struct BlockText {
         case .task:
             characters = "\t"
         }
-        if let shape = shape(of: marker.kind, in: marker.list, font: text.font) {
+        let shape = marker.kind.shape(
+            in: marker.list,
+            font: text.font,
+            markers: style.listMarkers
+        )
+        if let shape {
             listMarkers.append(
                 ListMarkerSpan(
                     range: string.length..<(string.length + max(1, characters.utf16.count - 1)),
@@ -1674,26 +1824,30 @@ package struct BlockText {
     /// A unit of the root reads only its own children, so laying out a long block unit by unit
     /// takes time that grows with the block, not with its square.
     private func builtChildren(of index: Int) -> [(position: Int, record: Int)] {
-        guard index == 0, let unit = rootChildren else {
+        guard let unit = unitChildren(of: index) else {
             return children(of: index).enumerated().map {
                 (position: $0.offset, record: $0.element)
             }
         }
         var built: [(position: Int, record: Int)] = []
-        let end = min(Int(records[0].size), records.count)
+        let end = min(index + Int(records[index].size), records.count)
+        var position = unit.positions.lowerBound
         var record = unit.firstRecord
-        for position in unit.positions where record < end {
+        while position < unit.positions.upperBound, record < end {
             built.append((position: position, record: record))
+            position += 1
             record += max(1, Int(records[record].size))
         }
         return built
     }
 
     private func childCount(of index: Int) -> Int {
-        guard index == 0, let unit = rootChildren else {
-            return children(of: index).count
-        }
-        return unit.count
+        unitChildren(of: index)?.count ?? children(of: index).count
+    }
+
+    /// Returns which children of a record this text builds, or `nil` for all of them.
+    private func unitChildren(of index: Int) -> UnitChildren? {
+        (index == 0 ? rootChildren : nil) ?? cuts.containers[index]
     }
 
     /// Returns the positions of a record's children in ``records``.

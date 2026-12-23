@@ -4,6 +4,24 @@ import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
 
+/// Lays out a reply in the style of an environment.
+@MainActor
+private func laidOutReply(
+    of text: String,
+    in environment: EnvironmentValues,
+    width: CGFloat = LayoutSample.width,
+    engine: TextEngine
+) async -> ReplyLayout {
+    let document = ReplyDocument(
+        width: width,
+        style: MarkdownTheme(environment: environment).layoutStyle(),
+        laysOutTextWithCore: engine.laysOutTextWithCore
+    )
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    return document.layout
+}
+
 /// Returns the units of a reply laid out in the style of an environment.
 @MainActor
 private func units(
@@ -12,14 +30,8 @@ private func units(
     width: CGFloat = LayoutSample.width,
     engine: TextEngine
 ) async -> [PlacedUnit] {
-    let document = ReplyDocument(
-        width: width,
-        style: MarkdownTheme(environment: environment).layoutStyle(),
-        laysOutTextWithCore: engine.laysOutTextWithCore
-    )
-    document.update(text: text, isComplete: true)
-    await document.layout.laidOut()
-    let units = document.layout.allUnits()
+    let reply = await laidOutReply(of: text, in: environment, width: width, engine: engine)
+    let units = reply.allUnits()
     #expect(units.allSatisfy { ($0.layout is CoreBlockLayout) == engine.laysOutTextWithCore })
     return units
 }
@@ -239,4 +251,59 @@ func blockQuoteStylePlacesTheLine(
     #expect(rules.joined().allSatisfy { $0.frame.width == lengths.border })
     #expect(rules[0][0].frame.minX == 0)
     #expect(rules[1][0].frame.maxX == LayoutSample.width)
+}
+
+@MainActor
+@Test(
+    "A code card, the marker and the line beside it follow the styles of the lists and quotes",
+    arguments: [
+        "- Text\n\n  ```\n  a\n  ```",
+        "- [ ] Text\n\n  ```\n  a\n  ```\n\n  Text",
+        "- [x] Text\n  ```\n  a\n  ```\n  - ```\n    b\n    ```",
+        "998. One\n999. Text\n\n     ```\n     a\n     ```\n\n     Text\n1000. Two",
+        "1. One\n   - ```\n     a\n     ```\n     Text",
+        "> Text\n>\n> ```\n> a\n> ```\n>\n> Text",
+        "- > 1. Text\n  >\n  >    ```\n  >    a\n  >    ```\n  >\n  >    Text",
+    ],
+    TextEngine.allCases
+)
+func codeCardFollowsTheStylesAroundIt(text: String, engine: TextEngine) async throws {
+    var environment = EnvironmentValues()
+    environment.markdownListStyle = MarkdownListStyleBox(ChatListStyle())
+    environment.markdownBlockQuoteStyle = MarkdownBlockQuoteStyleBox(
+        ChatQuoteStyle(width: 21, borderWidth: 5)
+    )
+    let reply = await laidOutReply(of: text, in: environment, engine: engine)
+    let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
+    let card = try #require(reply.cards(in: area).first).frame
+    var rules = reply.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }
+        .map { TextRectangle(kind: .rule, frame: $0.frame, color: $0.background.color) }
+    #expect(rules.count == (text.contains("> ```") || text.contains(">    ```") ? 1 : 0))
+    for unit in reply.allUnits() where unit.card == nil {
+        if unit.layout.text.contains("Text") {
+            let start = try unit.layout.start(of: "Text")
+            #expect(abs(start - card.minX) < 0.01, "\(start) above or below \(card)")
+        }
+        for shape in unit.layout.shapes {
+            switch shape.kind {
+            case .rule:
+                var rule = shape
+                rule.frame.origin.y += unit.top
+                rules.append(rule)
+            case let .bullet(bullet):
+                #expect(abs(shape.frame.width - 6.3 * bullet.relativeWidth) < 0.01)
+                #expect(shape.color == UIColor(.red))
+            case .checkMark:
+                #expect(shape.color == .systemBackground)
+            default:
+                #expect(shape.color == UIColor(text.contains("[x]") ? .green : .red))
+            }
+        }
+    }
+    rules.sort { $0.frame.minY < $1.frame.minY }
+    for (rule, next) in zip(rules, rules.dropFirst()) {
+        #expect(rule.frame.maxY == next.frame.minY)
+    }
+    #expect(rules.allSatisfy { $0.color == UIColor(.red) && $0.frame.width == 5 })
+    #expect(Set(rules.map(\.frame.minX)).count <= 1)
 }

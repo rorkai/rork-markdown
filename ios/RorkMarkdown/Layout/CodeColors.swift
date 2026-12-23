@@ -234,7 +234,7 @@ extension LayoutUnits {
         }
         let index = unit(holding: record)
         let unit = self[index]
-        let firstChild = unit.children == nil ? 1 : unit.firstRecord
+        let firstChild = unit.children == nil ? unit.firstRecord + 1 : unit.firstRecord
         var line = index * Self.linesPerUnit
         for (offset, child) in unit.block.records.dropFirst().enumerated() {
             guard firstChild + offset < record else {

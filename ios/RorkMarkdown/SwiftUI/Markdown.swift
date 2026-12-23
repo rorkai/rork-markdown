@@ -38,8 +38,8 @@ import UIKit
 /// The view typesets TeX math between the delimiters that
 /// ``SwiftUICore/View/markdownMathDelimiters(_:)`` sets, which are all of them by default. A
 /// display formula that starts a list item shows its source. So does a formula whose paragraph,
-/// quote or list item also holds HTML, a table or a block of code, and one whose table cell also
-/// holds an image or HTML other than a `<br>`.
+/// quote or list item also holds HTML or a table, and one whose table cell also holds an image or
+/// HTML other than a `<br>`.
 ///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
@@ -170,7 +170,7 @@ public struct Markdown: View {
     /// view, as the swash of a script font can. Text on a card does not, because the card cuts
     /// its ink off.
     ///
-    /// The built-in card of a code block or a table at the top level of the reply draws with
+    /// The built-in card of a code block or of a table at the top level of the reply draws with
     /// Metal, with its code or its cells, and draws in tiles while the reader scrolls it sideways.
     /// The whole card always draws in tiles if any of the following is true:
     ///

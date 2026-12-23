@@ -173,7 +173,9 @@ package struct BlockBackground: Equatable, Sendable {
     }
 }
 
-/// The values that a style gives the blocks at the root of the reply, by the kind of the block.
+/// The values that a style gives the blocks that the reply stacks, by the kind of the block.
+///
+/// They are the blocks at the root of the reply and the code blocks inside lists and quotes.
 struct BlockValues<Value: Sendable>: Sendable {
     /// The values of headings of levels 1 to 6, in that order.
     var headings: [Value]
@@ -371,8 +373,8 @@ package struct LayoutStyle: Sendable {
     package var mathBlockBackground: BlockBackground?
     package var thematicBreakBackground: BlockBackground?
 
-    /// The row with the language and the copy button at the top of each code block at the root
-    /// of the reply, or `nil` for code blocks without one.
+    /// The row with the language and the copy button at the top of each code block, or `nil` for
+    /// code blocks without one.
     package var codeHeader: CodeHeaderStyle?
 
     /// The distance in points between the tab stops of text that is not code.
@@ -532,6 +534,11 @@ package struct LayoutStyle: Sendable {
         return headings[min(max(level, 1), headings.count) - 1]
     }
 
+    /// How far in points a quote moves its text, which is at least as far as its rule is wide.
+    var quoteTextIndent: CGFloat {
+        max(quoteIndent, quoteRuleWidth)
+    }
+
     /// The style of the text in the rows of a table below its header row.
     var tableText: TextStyle {
         table.text ?? body
@@ -550,7 +557,7 @@ package struct LayoutStyle: Sendable {
         )
     }
 
-    /// The padding of the blocks at the root of the reply, which headings, code blocks, display
+    /// The padding of the blocks that the reply stacks, which headings, code blocks, display
     /// formulas and thematic breaks have.
     var blockPadding: BlockValues<BlockPadding> {
         BlockValues(
@@ -563,7 +570,7 @@ package struct LayoutStyle: Sendable {
         )
     }
 
-    /// The space in points below the blocks at the root of the reply.
+    /// The space in points below the blocks that the reply stacks.
     var spacingBelow: BlockValues<CGFloat> {
         BlockValues(
             headings: headingSpacing.map { $0 ?? blockSpacing },
@@ -575,7 +582,7 @@ package struct LayoutStyle: Sendable {
         )
     }
 
-    /// The backgrounds of the blocks at the root of the reply, where `nil` draws none.
+    /// The backgrounds of the blocks that the reply stacks, where `nil` draws none.
     ///
     /// Headings, code blocks, display formulas and thematic breaks can have one.
     var blockBackground: BlockValues<BlockBackground?> {
@@ -592,8 +599,8 @@ package struct LayoutStyle: Sendable {
     /// Returns the system's text styles at the content size of a trait collection, in the
     /// system's dynamic colors.
     ///
-    /// Code blocks at the root of the reply sit on a card with a row at its top that shows the
-    /// language and a copy button. The card and the code have colors of their own for light and
+    /// Code blocks sit on a card with a row at its top that shows the language and a copy button.
+    /// The card and the code have colors of their own for light and
     /// dark appearance.
     ///
     /// Lengths grow with the text size. Indents stop at twice their default length, so that a

@@ -11,15 +11,16 @@ public import UIKit
 /// whole code and shows the result in place of the built-in block.
 ///
 /// The view calls ``makeBody(code:)`` once for each block and measures the result once for each
-/// width it lays the reply out at. It proposes the reply's width and no height, so the result
-/// takes its ideal height. Give a view without one, such as a chart, a frame with a height. A view
-/// whose height changes later, such as after it loads something, keeps the height of its first
-/// measurement, so give it a fixed size while it loads. The view draws in a layer of its own, so
-/// its updates never lay out the rest of the reply. It spans the reply's width, without the
-/// padding, card or header of the code block style.
+/// width it lays the reply out at. It proposes the width of the built-in block's card and no
+/// height, so the result takes its ideal height. Give a view without one, such as a chart, a frame
+/// with a height. A view whose height changes later, such as after it loads something, keeps the
+/// height of its first measurement, so give it a fixed size while it loads. The view draws in a
+/// layer of its own, so its updates never lay out the rest of the reply. It takes the place of the
+/// card, without the padding, background or header of the code block style.
 ///
-/// Only code blocks at the top level of the reply take a renderer. The reader's selection skips
-/// the block, and VoiceOver reads what the view's own elements describe.
+/// The card spans the width of the reply. Inside a list or a quote, it starts where the text
+/// around it does. The reader's selection skips the block, and VoiceOver reads what the view's
+/// own elements describe.
 ///
 /// A view compares renderers with `==` and makes its blocks' views again only when the renderer
 /// changes. If several Markdown views share a renderer, give it the same value each time, so that
@@ -154,10 +155,10 @@ extension MarkdownStreamingCodeBlockRenderer {
 ///
 /// A renderer of this kind suits a long block that streams into a view that keeps its own text
 /// storage, as the built-in block does. The Markdown view calls ``makeUIView(language:)`` when a
-/// block comes near the visible area, then ``append(_:to:)`` with the block's code so far and
-/// again with each piece that arrives, at most once in each frame. After each call, it measures
-/// the view with `sizeThatFits(_:)` at the reply's width and gives the view the height that the
-/// result asks for. Both calls run on the main actor once in a frame, so keep their time
+/// block comes near the visible area, then ``append(_:to:)`` with the block's code so far and again
+/// with each piece that arrives, at most once in each frame. After each call, it measures the view
+/// with `sizeThatFits(_:)` at the width of the built-in block's card and gives the view the height
+/// that the result asks for. Both calls run on the main actor once in a frame, so keep their time
 /// independent of the length of the block. Lay out only the new lines in ``append(_:to:)``, and
 /// compute the result of `sizeThatFits(_:)` from heights you already know. A `UITextView` with scrolling turned
 /// off lays out all of its text when it is measured, so it slows down as the block grows.

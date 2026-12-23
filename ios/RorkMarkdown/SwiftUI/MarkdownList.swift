@@ -97,7 +97,8 @@ public struct MarkdownList: Hashable, Sendable {
     ///
     /// A list is loose when an empty line separates two of its items or two paragraphs of one item.
     /// The space then separates all its items and the paragraphs inside them. The items of any other
-    /// list have no space between them.
+    /// list have no space between them. A code block in a list keeps the space around it that
+    /// `markdownBlockSpacing(_:)` and the style of code blocks set.
     ///
     /// - Parameter spacing: The space in points.
     /// - Returns: A copy of the list with the space.
