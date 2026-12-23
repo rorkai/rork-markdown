@@ -82,16 +82,26 @@ package final class TableRowLayout: UnitLayout {
             rect.offsetBy(dx: origin.x + shifts[line], dy: origin.y)
         }
 
-        /// Returns a rectangle on a line of the cell's layout in the coordinates of the row, cut off
-        /// at the edges of the column's text.
+        /// Returns the caret at an offset of the cell's text in the coordinates of the row, which
+        /// can lie past the edges of the column.
+        func caretRect(at offset: Int) -> CGRect {
+            placed(layout.caretRect(at: offset), onLine: layout.line(ofCaretAt: offset) ?? 0)
+        }
+
+        /// Returns a horizontal place in the row, moved to the nearer edge of the column's text when
+        /// it lies outside.
         ///
-        /// White space at the end of a line can reach past them, because a column aligns only the
-        /// text before it.
-        func placedInColumn(_ rect: CGRect, onLine line: Int) -> CGRect {
-            let placed = placed(rect, onLine: line)
-            let left = min(max(origin.x, placed.minX), origin.x + width)
-            let right = max(left, min(origin.x + width, placed.maxX))
-            return CGRect(x: left, y: placed.minY, width: right - left, height: placed.height)
+        /// White space at the end of a line can reach past the edges, because a column aligns only
+        /// the text before it.
+        func movedIntoColumn(_ x: CGFloat) -> CGFloat {
+            min(max(origin.x, x), origin.x + width)
+        }
+
+        /// Returns a rectangle of the row, cut off at the edges of the column's text.
+        func cutOffAtColumn(_ rect: CGRect) -> CGRect {
+            let left = movedIntoColumn(rect.minX)
+            let right = max(left, movedIntoColumn(rect.maxX))
+            return CGRect(x: left, y: rect.minY, width: right - left, height: rect.height)
         }
 
         /// Returns a rectangle that a selection of a range of the cell's text covers, in the
@@ -102,7 +112,7 @@ package final class TableRowLayout: UnitLayout {
         /// so its own rectangles can end before that side.
         func placed(selection rect: CGRect, isRightToLeft: Bool, of range: Range<Int>) -> CGRect {
             let line = line(at: rect.midY)
-            var placed = placedInColumn(rect, onLine: line)
+            var placed = cutOffAtColumn(placed(rect, onLine: line))
             guard line + 1 < layout.lines.count,
                 goesOn(range, afterLineBefore: layout.start(ofLine: line + 1))
             else {
@@ -131,6 +141,69 @@ package final class TableRowLayout: UnitLayout {
             return text[text.index(text.startIndex, offsetBy: start - 1)] == 0x2028
         }
 
+        /// Calls a closure with some of the cell's lines, split where lines beside each other move by
+        /// different distances.
+        ///
+        /// The closure gets the indices of the lines and the place in the row of the layout's
+        /// top-left corner for those lines.
+        func forEachPart(
+            lines: Range<Int>,
+            _ body: (_ lines: Range<Int>, _ origin: CGPoint) -> Void
+        ) {
+            var start = lines.lowerBound
+            while start < lines.upperBound {
+                let shift = shifts[start]
+                let end = lines[start...].first { shifts[$0] != shift } ?? lines.upperBound
+                body(start..<end, CGPoint(x: origin.x + shift, y: origin.y))
+                start = end
+            }
+        }
+
+        /// Returns the glyphs of some of the cell's lines in the coordinates of the row.
+        func glyphRuns(lines: Range<Int>) -> [GlyphRun] {
+            var runs: [GlyphRun] = []
+            forEachPart(lines: lines) { lines, origin in
+                runs += layout.glyphRuns(lines: lines).map {
+                    $0.offsetBy(dx: origin.x, dy: origin.y)
+                }
+            }
+            return runs
+        }
+
+        /// Returns the rectangles of some of the cell's lines in the coordinates of the row, where
+        /// the background of text ends at the edges of the column's text.
+        func rectangles(lines: Range<Int>, scale: CGFloat) -> [TextRectangle] {
+            var rectangles: [TextRectangle] = []
+            forEachPart(lines: lines) { lines, origin in
+                rectangles += layout.rectangles(lines: lines, scale: scale).map { rectangle in
+                    var rectangle = rectangle
+                    rectangle.frame = rectangle.frame.offsetBy(dx: origin.x, dy: origin.y)
+                    if rectangle.kind == .background {
+                        rectangle.frame = cutOffAtColumn(rectangle.frame)
+                    }
+                    return rectangle
+                }
+            }
+            return rectangles
+        }
+
+        /// Returns those of some lines that have a background that reaches past an edge of the
+        /// column's text.
+        func linesWithCutBackgrounds(among lines: RangeSet<Int>) -> RangeSet<Int> {
+            var found = RangeSet<Int>()
+            for run in lines.ranges {
+                for rectangle in layout.rectangles(lines: run, scale: 1)
+                where rectangle.kind == .background {
+                    let line = line(at: rectangle.frame.midY)
+                    let frame = placed(rectangle.frame, onLine: line)
+                    if frame.minX < origin.x || frame.maxX > origin.x + width {
+                        found.insert(contentsOf: line..<line + 1)
+                    }
+                }
+            }
+            return found
+        }
+
         /// The horizontal extent of the cell's ink in the row.
         ///
         /// The layout knows the extent of all lines together. The ink of one line reaches at most
@@ -151,6 +224,10 @@ package final class TableRowLayout: UnitLayout {
     }
 
     private let cells: [Cell]
+
+    /// The lines that ``linesDrawnFromGlyphs(among:of:)`` looked at in each cell from TextKit 2, and
+    /// those that it found, by the first line of the cell.
+    private var cutLines: [Int: (checked: RangeSet<Int>, found: RangeSet<Int>)] = [:]
 
     /// The color behind the cells, or `nil` for none.
     private let background: UIColor?
@@ -267,7 +344,7 @@ package final class TableRowLayout: UnitLayout {
                 link.range =
                     (cell.start + link.range.lowerBound)..<(cell.start + link.range.upperBound)
                 link.frames = link.frames.map {
-                    cell.placedInColumn($0, onLine: cell.line(at: $0.midY))
+                    cell.cutOffAtColumn(cell.placed($0, onLine: cell.line(at: $0.midY)))
                 }
                 return link
             }
@@ -315,11 +392,9 @@ package final class TableRowLayout: UnitLayout {
             )
         }
         let start = columns.isRightToLeft ? columns.widths.count - 1 : 0
-        for column in columns.widths.indices where column != start {
+        for column in columns.columns(startingBetween: left - borderWidth, and: right)
+        where column != start {
             let x = columns.textEdge(ofColumn: column) - columns.padding.left
-            guard x < right, x + borderWidth > left else {
-                continue
-            }
             shapes.append(
                 TextRectangle(
                     kind: .rule,
@@ -402,7 +477,41 @@ package final class TableRowLayout: UnitLayout {
             } else if preparesGlyphRuns, let layout = cell.layout as? BlockLayout {
                 layout.prepareGlyphRuns()
             }
+            _ = linesDrawnFromGlyphs(among: RangeSet(cell.layout.lines.indices), of: cell)
         }
+    }
+
+    /// Returns those of some lines of a cell that draw from their glyphs and their cut rectangles.
+    ///
+    /// A cell from the core always draws that way. TextKit 2 draws a background together with its
+    /// text, so in its cells only the lines with a background that reaches past the column do. The
+    /// row looks at each of those lines once. The background stays whole in a cell that cannot draw
+    /// from glyph runs.
+    private func linesDrawnFromGlyphs(
+        among lines: RangeSet<Int>,
+        of cell: Cell
+    ) -> RangeSet<Int> {
+        guard let layout = cell.layout as? BlockLayout else {
+            return lines
+        }
+        guard layout.hasBackgrounds else {
+            return RangeSet()
+        }
+        var known = cutLines[cell.firstLine] ?? (checked: RangeSet(), found: RangeSet())
+        let unknown = lines.subtracting(known.checked)
+        if !unknown.isEmpty {
+            let found = cell.linesWithCutBackgrounds(among: unknown)
+            known.checked.formUnion(unknown)
+            known.found.formUnion(found)
+            if !found.isEmpty {
+                layout.prepareGlyphRuns()
+                if !layout.isDrawableFromRuns {
+                    known = (checked: RangeSet(layout.lines.indices), found: RangeSet())
+                }
+            }
+            cutLines[cell.firstLine] = known
+        }
+        return known.found.intersection(lines)
     }
 
     package var isDrawableFromRuns: Bool {
@@ -450,47 +559,22 @@ package final class TableRowLayout: UnitLayout {
         return cells.indices.contains(column) ? cells[column] : nil
     }
 
-    /// Calls a closure with each cell that has lines in a range, and with those lines in the
-    /// indices of the cell.
+    /// Calls a closure with each cell that has some of the lines, and with a run of these lines in
+    /// the indices of the cell.
     private func forEachCell(
-        lines range: Range<Int>,
+        lines: RangeSet<Int>,
         _ body: (_ cell: Cell, _ lines: Range<Int>) -> Void
     ) {
-        for cell in cells {
-            let lines = cell.local(lines: range)
-            if !lines.isEmpty {
-                body(cell, lines)
-            }
-        }
-    }
-
-    /// Calls a closure with the lines of each cell in a range, split where lines beside each other
-    /// move by different distances.
-    ///
-    /// The closure gets the indices of the lines in the cell and the place in the row of the
-    /// layout's top-left corner for those lines. It gets no lines of a cell that draws nothing
-    /// between the two edges.
-    private func forEachPart(
-        lines range: Range<Int>,
-        from left: CGFloat = -.infinity,
-        to right: CGFloat = .infinity,
-        _ body: (_ layout: any UnitLayout, _ lines: Range<Int>, _ origin: CGPoint) -> Void
-    ) {
-        forEachCell(lines: range) { cell, lines in
-            let bounds = cell.drawingBounds
-            guard bounds.minX < right, bounds.maxX > left else {
-                return
-            }
-            var start = lines.lowerBound
-            while start < lines.upperBound {
-                let shift = cell.shifts[start]
-                let end = lines[start...].first { cell.shifts[$0] != shift } ?? lines.upperBound
-                body(
-                    cell.layout,
-                    start..<end,
-                    CGPoint(x: cell.origin.x + shift, y: cell.origin.y)
-                )
-                start = end
+        for range in lines.ranges {
+            let next = cells.partitioningIndex { $0.firstLine > range.lowerBound }
+            for cell in cells[max(0, next - 1)...] {
+                guard cell.firstLine < range.upperBound else {
+                    break
+                }
+                let lines = cell.local(lines: range)
+                if !lines.isEmpty {
+                    body(cell, lines)
+                }
             }
         }
     }
@@ -499,26 +583,27 @@ package final class TableRowLayout: UnitLayout {
 
     package func bottom(ofLines range: Range<Int>) -> CGFloat { height }
 
-    /// Returns the run of lines from the first to the last whose text draws into a band of heights,
-    /// with the row's top at a height.
+    /// Returns the lines of each cell whose text draws into a band of heights, with the row's top at
+    /// a height.
     ///
-    /// The run can hold lines that lie outside the band, because the lines of one cell follow those
-    /// of the cell before it. A band that meets the row but none of its text gets the first line,
-    /// so that the row draws its background and its lines there.
-    package func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
-    {
-        var found: Range<Int>?
+    /// A band that meets the row but none of its text gets the first line, so that the row draws
+    /// its background and its lines there.
+    package func lineIndices(
+        drawingIn heights: Range<CGFloat>,
+        placedAt top: CGFloat
+    ) -> RangeSet<Int> {
+        var found = RangeSet<Int>()
         for cell in cells {
             let lines = cell.layout.lineIndices(drawingIn: heights, placedAt: top + cell.origin.y)
-            if !lines.isEmpty {
-                let start = found?.lowerBound ?? cell.firstLine + lines.lowerBound
-                found = start..<(cell.firstLine + lines.upperBound)
+            for run in lines.ranges {
+                let start = cell.firstLine + run.lowerBound
+                found.insert(contentsOf: start..<start + run.count)
             }
         }
-        if found == nil, top < heights.upperBound, top + height > heights.lowerBound {
-            return 0..<min(1, lines.count)
+        if found.isEmpty, top < heights.upperBound, top + height > heights.lowerBound {
+            found.insert(contentsOf: 0..<min(1, lines.count))
         }
-        return found ?? 0..<0
+        return found
     }
 
     /// Returns the offset of the caret position nearest to a point, in the column nearest to it.
@@ -526,7 +611,39 @@ package final class TableRowLayout: UnitLayout {
         guard let cell = cell(nearestTo: point.x) else {
             return 0
         }
-        return cell.start + min(cell.length, cell.layout.offset(closestTo: cell.local(point)))
+        let local = cell.local(point)
+        let offset = min(cell.length, cell.layout.offset(closestTo: local))
+        let line = cell.line(at: local.y)
+        return self.offset(offset, orLastOffsetOnLine: line, of: cell, closestTo: point.x)
+    }
+
+    /// Returns an offset of a cell in the row's text, or the last one on its line when
+    /// ``caretRect(at:)`` moves the caret there to the edge of the column and so closer to a
+    /// horizontal place.
+    ///
+    /// The end of a line that wraps is also the start of the next line, where its caret stands. Such
+    /// an offset stays as it is.
+    private func offset(
+        _ offset: Int,
+        orLastOffsetOnLine line: Int,
+        of cell: Cell,
+        closestTo x: CGFloat
+    ) -> Int {
+        let caret = cell.movedIntoColumn(cell.caretRect(at: offset).midX)
+        let edges = [cell.origin.x, cell.origin.x + cell.width].filter {
+            abs($0 - x) < abs(caret - x)
+        }
+        guard !edges.isEmpty, cell.layout.line(ofCaretAt: offset) == line else {
+            return cell.start + offset
+        }
+        var last = cell.length
+        if line + 1 < cell.layout.lines.count {
+            last = min(last, cell.layout.start(ofLine: line + 1))
+            last = cell.layout.characterRange(containing: max(0, last - 1)).lowerBound
+        }
+        let lastCaret = cell.caretRect(at: last).midX
+        let edge = cell.movedIntoColumn(lastCaret)
+        return cell.start + (edge != lastCaret && edges.contains(edge) ? last : offset)
     }
 
     package func start(ofLine line: Int) -> Int {
@@ -545,7 +662,12 @@ package final class TableRowLayout: UnitLayout {
             closestTo: x - cell.origin.x - cell.shifts[line],
             onLine: line
         )
-        return cell.start + min(cell.length, offset)
+        return self.offset(
+            min(cell.length, offset),
+            orLastOffsetOnLine: line,
+            of: cell,
+            closestTo: x
+        )
     }
 
     /// Returns the line above or below a line in the same cell, so that a caret that leaves the
@@ -568,15 +690,15 @@ package final class TableRowLayout: UnitLayout {
         return cell.firstLine + line
     }
 
+    /// Returns the caret at an offset, which stays in the column of its cell.
+    ///
+    /// After white space that reaches past the column's edge, the caret stands at that edge.
     package func caretRect(at offset: Int) -> CGRect {
         guard let cell = cell(at: offset) else {
             return CGRect(x: 0, y: 0, width: 2, height: height)
         }
-        let offset = min(max(0, offset - cell.start), cell.length)
-        return cell.placed(
-            cell.layout.caretRect(at: offset),
-            onLine: cell.layout.line(ofCaretAt: offset) ?? 0
-        )
+        let caret = cell.caretRect(at: min(max(0, offset - cell.start), cell.length))
+        return caret.offsetBy(dx: cell.movedIntoColumn(caret.midX) - caret.midX, dy: 0)
     }
 
     package func heights(ofLine line: Int) -> Range<CGFloat> {
@@ -699,32 +821,57 @@ package final class TableRowLayout: UnitLayout {
             }
         }
         drawShapes(.background)
-        forEachPart(lines: range, from: area.minX, to: area.maxX) { layout, lines, origin in
-            context.saveGState()
-            context.translateBy(x: origin.x, y: origin.y)
-            layout.draw(lines: lines, in: context, for: traits)
-            context.restoreGState()
+        let transform = context.userSpaceToDeviceSpaceTransform
+        let scale = (transform.a * transform.a + transform.b * transform.b).squareRoot()
+        let heights = area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
+        for cell in cells {
+            let bounds = cell.drawingBounds
+            guard bounds.minX < area.maxX, bounds.maxX > area.minX else {
+                continue
+            }
+            let drawn = cell.layout.lineIndices(drawingIn: heights, placedAt: cell.origin.y)
+                .intersection(RangeSet(cell.local(lines: range)))
+            let fromGlyphs = linesDrawnFromGlyphs(among: drawn, of: cell)
+            let parts = Array(fromGlyphs.ranges) + drawn.subtracting(fromGlyphs).ranges
+            for lines in parts.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                if fromGlyphs.contains(lines.lowerBound) {
+                    let runs = cell.glyphRuns(lines: lines)
+                    let rectangles = cell.rectangles(lines: lines, scale: scale)
+                    traits.performAsCurrent {
+                        GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
+                    }
+                } else {
+                    cell.forEachPart(lines: lines) { lines, origin in
+                        context.saveGState()
+                        context.translateBy(x: origin.x, y: origin.y)
+                        cell.layout.draw(lines: lines, in: context, for: traits)
+                        context.restoreGState()
+                    }
+                }
+            }
         }
         drawShapes(.rule)
     }
 
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
         var runs: [GlyphRun] = []
-        forEachPart(lines: range) { layout, lines, origin in
-            runs += layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+        forEachCell(lines: RangeSet(range)) { cell, lines in
+            runs += cell.glyphRuns(lines: lines)
         }
         return runs
     }
 
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        var rectangles =
-            range.overlaps(lines.indices) ? shapes(from: -.infinity, to: .infinity) : []
-        forEachPart(lines: range) { layout, lines, origin in
-            rectangles += layout.rectangles(lines: lines, scale: scale).map { rectangle in
-                var rectangle = rectangle
-                rectangle.frame = rectangle.frame.offsetBy(dx: origin.x, dy: origin.y)
-                return rectangle
-            }
+        rectangles(lines: RangeSet(range), scale: scale)
+    }
+
+    package func rectangles(lines drawn: RangeSet<Int>, scale: CGFloat) -> [TextRectangle] {
+        guard !drawn.intersection(RangeSet(lines.indices)).isEmpty else {
+            return []
+        }
+        var rectangles = shapes(from: -.infinity, to: .infinity)
+        forEachCell(lines: drawn) { cell, lines in
+            rectangles += cell.rectangles(lines: lines, scale: scale)
         }
         return rectangles
     }

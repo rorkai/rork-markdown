@@ -1972,9 +1972,9 @@ package final class MarkdownSurfaceView: UIView {
         let reach = CGRect(
             x: 0,
             y: reply.stripOrigin + CGFloat(indices.lowerBound) * StripCache.stripHeight
-                - Self.stripReach,
+                - ReplyLayout.lineReach,
             width: bounds.width,
-            height: CGFloat(indices.count) * StripCache.stripHeight + 2 * Self.stripReach
+            height: CGFloat(indices.count) * StripCache.stripHeight + 2 * ReplyLayout.lineReach
         )
         cardsKeepingTiles = Self.cardsKeepingTiles(
             in: reach,
@@ -2424,10 +2424,6 @@ package final class MarkdownSurfaceView: UIView {
         return (pixels - CGFloat(index) * StripCache.stripHeight * scale) / scale
     }
 
-    /// How far a line's box may lie outside a strip for the strip to draw the line, in points,
-    /// because a line's ink can reach past its box.
-    private static let stripReach: CGFloat = 48
-
     /// Returns whether no layout job replaces a unit that a strip draws, on a card or not.
     ///
     /// The method looks only at those units, so a block that the strip does not draw can still
@@ -2464,7 +2460,7 @@ package final class MarkdownSurfaceView: UIView {
 
         /// Each unit outside cards that the strip draws, with the lines that it draws and
         /// the distance from the strip's top to the unit's top.
-        var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]
+        var units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
 
         /// Each card that the strip draws over its units.
         var cards: [PlannedCard]
@@ -2492,7 +2488,7 @@ package final class MarkdownSurfaceView: UIView {
 
         /// Each unit of the content that the strip draws, with the lines that it draws and the
         /// distance from the strip's top to the unit's top.
-        var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]
+        var units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
     }
 
     /// What strips draw of the cards, beyond what the reply's layout gives.
@@ -2539,10 +2535,10 @@ package final class MarkdownSurfaceView: UIView {
         guard height > 0, start + height > 0 else {
             return nil
         }
-        let reach = stripReach
+        let reach = ReplyLayout.lineReach
         let area = CGRect(x: 0, y: start - reach, width: width, height: height + 2 * reach)
-        var units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)] = []
-        var cardUnits: [CardID: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]] = [:]
+        var units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)] = []
+        var cardUnits: [CardID: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]] = [:]
         var cardsLeftOut = drawing.cardsKeepingTiles
         for unit in reply.units(drawingIn: area) {
             if let id = unit.card {
@@ -2606,14 +2602,16 @@ package final class MarkdownSurfaceView: UIView {
             )
         }
         func stripUnits(
-            _ units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)]
+            _ units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
         ) -> [StripUnit] {
-            units.map {
-                StripUnit(
-                    serial: $0.unit.serial,
-                    top: $0.offset,
-                    heights: $0.offset + $0.unit.layout.top(ofLines: $0.lines)..<$0.offset
-                        + $0.unit.layout.bottom(ofLines: $0.lines)
+            units.map { unit, lines, offset in
+                let first = lines.ranges.first?.lowerBound ?? 0
+                let run = first..<(lines.ranges.last?.upperBound ?? first)
+                return StripUnit(
+                    serial: unit.serial,
+                    top: offset,
+                    heights: offset + unit.layout.top(ofLines: run)..<offset
+                        + unit.layout.bottom(ofLines: run)
                 )
             }
         }
@@ -2700,7 +2698,7 @@ package final class MarkdownSurfaceView: UIView {
     ///   - scale: The number of pixels in a point.
     /// - Returns: The runs and rectangles of the content, moved into the drawn area.
     private static func cardContent(
-        of units: [(unit: PlacedUnit, lines: Range<Int>, offset: CGFloat)],
+        of units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)],
         movedBy dx: CGFloat,
         in columns: Range<CGFloat>,
         scale: CGFloat

@@ -865,7 +865,10 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
                     }
                     let found = layout.lineIndices(drawingIn: band, placedAt: unitTop)
                     if let first = drawing.first, let last = drawing.last {
-                        #expect(found == first..<last + 1, "\(name) at \(unitTop) in \(band)")
+                        #expect(
+                            found == RangeSet(first..<last + 1),
+                            "\(name) at \(unitTop) in \(band)"
+                        )
                     } else {
                         #expect(found.isEmpty, "\(name) at \(unitTop) in \(band)")
                     }

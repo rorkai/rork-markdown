@@ -223,6 +223,26 @@ package struct TableColumns: Equatable, Sendable {
         textEdges[column]
     }
 
+    /// Returns the columns whose left edges, with the padding of their cells, lie between two
+    /// horizontal places.
+    ///
+    /// - Parameters:
+    ///   - left: The distance in points from the left edge of the reply to the first place.
+    ///   - right: The distance to the second place, which does not lie left of the first.
+    /// - Returns: The columns in the order of the source, without one that starts at a place itself.
+    package func columns(startingBetween left: CGFloat, and right: CGFloat) -> Range<Int> {
+        let left = left + padding.left
+        let right = right + padding.left
+        let columns = textEdges.indices
+        let first = columns.partitioningIndex {
+            isRightToLeft ? textEdges[$0] < right : textEdges[$0] > left
+        }
+        let end = columns.partitioningIndex {
+            isRightToLeft ? textEdges[$0] <= left : textEdges[$0] >= right
+        }
+        return first..<max(first, end)
+    }
+
     /// Returns the column nearest to a horizontal place.
     ///
     /// - Parameters:
