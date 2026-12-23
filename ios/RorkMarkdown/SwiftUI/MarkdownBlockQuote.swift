@@ -88,8 +88,8 @@ public struct MarkdownBlockQuote: Hashable, Sendable {
 
     /// Returns the quote with a space between the paragraphs and the other blocks inside it.
     ///
-    /// Only a code block keeps the space around it that `markdownBlockSpacing(_:)` and the style of
-    /// code blocks set.
+    /// Only code blocks and tables keep the space around them that `markdownBlockSpacing(_:)` and
+    /// their own styles set.
     ///
     /// - Parameter spacing: The space in points.
     /// - Returns: A copy of the quote with the space.

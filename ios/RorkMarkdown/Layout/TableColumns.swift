@@ -126,6 +126,46 @@ package struct TableRowMeasures: Equatable, Sendable {
     }
 }
 
+/// The part of the reply's width that a table can take.
+package struct TableRoom: Equatable, Sendable {
+    /// The distance in points from the left edge of the reply to the left edge of the room.
+    package let left: CGFloat
+
+    /// The distance in points from the left edge of the reply to the right edge of the room.
+    package let right: CGFloat
+
+    /// Whether a table that is narrower than the room lies at its right edge.
+    ///
+    /// It is `nil` when the direction of the table decides, as at the root of the reply.
+    package let isFilledFromRight: Bool?
+
+    /// The width of the room in points.
+    package var width: CGFloat { right - left }
+
+    /// Creates the room beside the text of lists and quotes.
+    ///
+    /// - Parameters:
+    ///   - left: The distance in points from the left edge of the reply to the left edge of the
+    ///     room.
+    ///   - right: The distance to the right edge of the room, which is not smaller than `left`.
+    ///   - isFilledFromRight: Whether a table that is narrower than the room lies at its right
+    ///     edge.
+    package init(left: CGFloat, right: CGFloat, isFilledFromRight: Bool) {
+        self.left = left
+        self.right = right
+        self.isFilledFromRight = isFilledFromRight
+    }
+
+    /// Creates the room of a table at the root of the reply, which is the whole reply.
+    ///
+    /// - Parameter width: The width of the reply in points.
+    package init(width: CGFloat) {
+        left = 0
+        right = width
+        isFilledFromRight = nil
+    }
+}
+
 /// Where the columns of a table lie, and how wide the text of their cells is.
 ///
 /// Columns count from 0 in the order of the source. In a right-to-left table the first column is
@@ -143,11 +183,11 @@ package struct TableColumns: Equatable, Sendable {
     /// Where the columns lie with the padding of their cells, in points from the left edge of the
     /// reply.
     ///
-    /// Columns that are wider than the reply together go on past its right edge, or past its left
+    /// Columns that are wider together than their room go on past its right edge, or past its left
     /// edge in a right-to-left table.
     package let extent: Range<CGFloat>
 
-    /// Whether the columns are wider than the reply together, so that the table scrolls sideways.
+    /// Whether the columns are wider together than their room, so that the table scrolls sideways.
     package let scrolls: Bool
 
     /// The distances in points from the left edge of the reply to the text of each column.
@@ -162,8 +202,9 @@ package struct TableColumns: Equatable, Sendable {
 
     /// Places columns side by side.
     ///
-    /// The columns start at the left edge of the reply, or at its right edge in a right-to-left
-    /// table. Each column's text starts at a whole point, so that the edges of the columns stay
+    /// Columns that are wider than their room start at its left edge, or at its right edge in a
+    /// right-to-left table. Narrower columns lie at the edge that ``TableRoom/isFilledFromRight``
+    /// names. Each column's text starts at a whole point, so that the edges of the columns stay
     /// sharp. That point lies at the exact place or left of it, because a point to the right could
     /// push the text of the last column under the border. When the padding is too small for such a
     /// step to the left, a column starts right where its own padding or the text beside it ends.
@@ -172,24 +213,25 @@ package struct TableColumns: Equatable, Sendable {
     ///   - widths: The widths in points of the text of each column.
     ///   - padding: The space between the edges of a cell and its text.
     ///   - isRightToLeft: Whether the first column is the rightmost one.
-    ///   - width: The width of the reply in points.
+    ///   - room: The part of the reply's width that the columns can take.
     package init(
         widths: [CGFloat],
         padding: BlockPadding,
         isRightToLeft: Bool,
-        width: CGFloat
+        room: TableRoom
     ) {
         self.padding = padding
         self.isRightToLeft = isRightToLeft
         let sides = padding.left + padding.right
         let total = widths.reduce(0) { $0 + $1 + sides }
-        scrolls = total > width + Self.tolerance
+        scrolls = total > room.width + Self.tolerance
         let whole = (total - Self.tolerance).rounded(.up)
-        let size = max(0, total <= width + Self.tolerance ? min(whole, width) : whole)
-        extent = isRightToLeft ? (width - size)..<width : 0..<size
+        let size = max(0, scrolls ? whole : min(whole, room.width))
+        let isAtRight = scrolls ? isRightToLeft : room.isFilledFromRight ?? isRightToLeft
+        extent = isAtRight ? (room.right - size)..<room.right : room.left..<(room.left + size)
         self.widths = widths
         var edges = [CGFloat](repeating: 0, count: widths.count)
-        var edge = (isRightToLeft ? width - total : 0) + padding.left + Self.tolerance
+        var edge = (isAtRight ? room.right - total : room.left) + padding.left + Self.tolerance
         var end = extent.lowerBound + padding.left
         for position in widths.indices {
             let column = isRightToLeft ? widths.count - 1 - position : position
@@ -203,21 +245,21 @@ package struct TableColumns: Equatable, Sendable {
     /// Sets the widths of a table's columns from the text of its cells, with the core's rules.
     ///
     /// The columns run from right to left when the first letter of the table belongs to
-    /// right-to-left text. When the core fails, the columns share the width of the reply equally,
-    /// but none is narrower than a part of a formula that no line can break.
+    /// right-to-left text. When the core fails, the columns share their room equally, but none is
+    /// narrower than a part of a formula that no line can break.
     ///
-    /// When some text has to wrap and the padding leaves less than 6 em beside it, the columns fit a
-    /// wider reply. They then keep room for text, and the table scrolls.
+    /// When some text has to wrap and the padding leaves less than 6 em beside it, the columns fit
+    /// more room than they have. They then keep space for text, and the table scrolls.
     ///
     /// - Parameters:
     ///   - rows: The measures of the cells of each row, with the header row first and one cell for
     ///     each column in it. A later row can hold fewer cells.
-    ///   - width: The width of the reply in points.
+    ///   - room: The part of the reply's width that the columns can take.
     ///   - pointSize: The point size of the table's text.
     ///   - padding: The space between the edges of a cell and its text.
     package init(
         fitting rows: [TableRowMeasures],
-        width: CGFloat,
+        room: TableRoom,
         pointSize: CGFloat,
         padding: BlockPadding
     ) {
@@ -241,21 +283,22 @@ package struct TableColumns: Equatable, Sendable {
             }
         }
         let sides = padding.left + padding.right
-        let fits = texts.reduce(0) { $0 + $1 + sides } <= width + Self.tolerance
-        let room = fits ? width : max(width, sides + Self.leastTextWidth * pointSize)
+        let fits = texts.reduce(0) { $0 + $1 + sides } <= room.width + Self.tolerance
+        let least = fits ? 0 : sides + Self.leastTextWidth * pointSize
+        let fittedWidth = max(room.width, least)
         let metrics = RmdTableMetrics(
-            width: Float(room + Self.tolerance / 2),
+            width: Float(fittedWidth + Self.tolerance / 2),
             point_size: Float(pointSize),
             cell_padding: Float(sides)
         )
         var fitted = [Float](repeating: 0, count: count)
         let status = rmd_table_column_widths(cells, cells.count, count, metrics, &fitted)
-        let equal = max(0, room / CGFloat(max(1, count)) - sides)
+        let equal = max(0, fittedWidth / CGFloat(max(1, count)) - sides)
         self.init(
             widths: status == RMD_OK ? fitted.map { CGFloat($0) } : pieces.map { max($0, equal) },
             padding: padding,
             isRightToLeft: rows.lazy.compactMap(\.isRightToLeft).first ?? false,
-            width: width
+            room: room
         )
     }
 

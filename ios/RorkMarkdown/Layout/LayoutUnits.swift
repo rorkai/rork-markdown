@@ -69,6 +69,17 @@ package struct LayoutUnits: Sendable {
     /// The list items and quotes around a card, outermost first, which set where the card starts.
     package private(set) var cardContainers: [CardContainer] = []
 
+    /// Returns whether a list item around the card is inside a quote around the card, which the
+    /// index of its record names.
+    func holdsItem(inQuote quote: Int) -> Bool {
+        let inner = cardContainers.drop { container in
+            if case .quote(quote) = container { false } else { true }
+        }
+        return inner.contains { container in
+            if case .item = container { true } else { false }
+        }
+    }
+
     /// The number of units, which is at least 1.
     package var count: Int {
         units.count
@@ -217,10 +228,10 @@ package struct LayoutUnits: Sendable {
         return units[range].filter(\.hasImages)
     }
 
-    /// Returns where the search for code blocks inside the block goes on after a change.
+    /// Returns where the search for code blocks and tables inside the block goes on after a change.
     ///
-    /// The units before the one that holds the last unchanged record have no code block on a card
-    /// among their records, or the block would have split there.
+    /// The units before the one that holds the last unchanged record have no card among their
+    /// records, or the block would have split there.
     ///
     /// - Parameter record: The index in the block of the last record that stayed as it was.
     /// - Returns: The start of the unit that holds the record.
@@ -438,7 +449,7 @@ package struct LayoutUnit: Sendable {
     /// The number of line breaks in the unit's text, hard or soft, with a CRLF as one.
     let lineBreaks: Int
 
-    /// Whether the unit holds an image outside the cells of a table at the root.
+    /// Whether the unit holds an image outside the cells of a table.
     let hasImages: Bool
 
     /// Copies the records of a unit and the source that they cover.

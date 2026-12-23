@@ -259,19 +259,26 @@ func emptyCellOfOneColumnHasNoText(cell: String) async throws {
 @MainActor
 @Test(
     "A cell that VoiceOver moves to scrolls into its table, and its frame follows the scroll",
-    arguments: [false, true]
+    arguments: [false, true],
+    [nil, "Text", "מחיר"]
 )
-func focusedCellScrollsIntoItsTable(isRightToLeft: Bool) async throws {
+func focusedCellScrollsIntoItsTable(isRightToLeft: Bool, item: String?) async throws {
     let word = isRightToLeft ? "מחירים" : "Prices"
     let row = "|" + String(repeating: " \(word) |", count: 8)
     let separator = "|" + String(repeating: " --- |", count: 8)
     let hosted = try await HostedSurface(
-        text: [row, separator, row].joined(separator: "\n"),
+        text: item.map { "- \($0)\n\n  \(row)\n  \(separator)\n  \(row)" }
+            ?? [row, separator, row].joined(separator: "\n"),
         drawsTextWithMetal: false
     )
-    let table = try table(of: hosted)
+    let table = try #require(
+        hosted.surface.accessibilityElements?.lazy.compactMap { $0 as? TableElement }.first
+    )
     let card = try #require(cards(of: hosted.surface).first)
-    let shown = UIAccessibility.convertToScreenCoordinates(card.bounds, in: card)
+    let shown = UIAccessibility.convertToScreenCoordinates(
+        card.convert(card.bounds, to: hosted.surface),
+        in: hosted.surface
+    )
     func cell(_ column: Int) throws -> TableCellElement {
         try #require(
             table.accessibilityDataTableCellElement(forRow: 1, column: column) as? TableCellElement

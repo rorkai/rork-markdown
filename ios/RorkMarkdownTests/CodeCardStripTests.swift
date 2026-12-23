@@ -299,7 +299,8 @@ extension StripTests {
     )
     func stripsDrawTablesLikeTiles(scale: CGFloat, appearance: UIUserInterfaceStyle) async throws {
         try await loadStripRenderer()
-        for text in [narrowTable, rightToLeftTable] {
+        let nestedTable = "> 1. " + rightToLeftTable.replacing("\n", with: "\n>    ")
+        for text in [narrowTable, rightToLeftTable, nestedTable] {
             let strips = try await HostedSurface(
                 text: text,
                 drawsTextWithMetal: true,

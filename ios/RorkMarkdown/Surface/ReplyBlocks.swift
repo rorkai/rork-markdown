@@ -1,7 +1,7 @@
 /// The blocks of a reply as the parts that its layout stacks from top to bottom.
 ///
-/// A list or a quote with code blocks inside gives a part for each of its pieces, as ``BlockPiece``
-/// describes. Every other block is one part.
+/// A list or a quote with code blocks or tables inside gives a part for each of its pieces, as
+/// ``BlockPiece`` describes. Every other block is one part.
 struct ReplyBlocks {
     private struct Place {
         var id: UInt64
@@ -100,7 +100,8 @@ struct ReplyBlocks {
     private static let blockBits: UInt64 = 40
 }
 
-/// The pieces of each block of a reply that splits at a code block inside a list or a quote.
+/// The pieces of each block of a reply that splits at a code block or a table inside a list or a
+/// quote.
 struct SplitBlocks: Sendable {
     private var pieces: [UInt64: [BlockPiece]] = [:]
 

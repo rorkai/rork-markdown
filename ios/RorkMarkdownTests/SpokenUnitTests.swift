@@ -97,6 +97,49 @@ func elementsStayWhileCodeInAListStreamsIn() async throws {
 }
 
 @MainActor
+@Test("The elements of a list stay while tables in it stream in and split the list")
+func elementsStayWhileTablesInAListStreamIn() async throws {
+    let steps = [
+        "1. Open the lid", "\n\n   | Day | Rain |\n   | --- | --- |\n   | One | 4",
+        ".2 |\n   | Two | 5 |", "\n\n   Save it\n2. Day | Rain\n",
+        "   --- | ---\n   Six | 7", "\n3. Done",
+    ]
+    let hosted = try await HostedSurface(
+        text: steps[0],
+        drawsTextWithMetal: false,
+        isComplete: false,
+        laysOutTextWithCore: true
+    )
+    var known: [UIAccessibilityElement] = []
+    var cell: NSObject?
+    for (index, expected) in [
+        ["1.\tOpen the lid"],
+        ["1.\tOpen the lid", "2 rows"],
+        ["1.\tOpen the lid", "3 rows"],
+        ["1.\tOpen the lid", "3 rows", "Save it", "2.\tDay | Rain"],
+        ["1.\tOpen the lid", "3 rows", "Save it", "2.", "2 rows"],
+        ["1.\tOpen the lid", "3 rows", "Save it", "2.", "2 rows", "3.\tDone"],
+    ].enumerated() {
+        hosted.document.update(text: steps[...index].joined(), isComplete: false)
+        await hosted.document.layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        let elements = elements(of: hosted.surface)
+        let shown = elements.map { element in
+            (element as? TableElement).map { "\($0.accessibilityRowCount()) rows" }
+                ?? element.accessibilityLabel
+        }
+        #expect(shown == expected)
+        #expect(zip(known, elements).allSatisfy { $0 === $1 })
+        known = elements
+        let table = elements.lazy.compactMap { $0 as? TableElement }.first
+        let latest = table?.accessibilityDataTableCellElement(forRow: 1, column: 1) as? NSObject
+        #expect(cell == nil || latest === cell)
+        cell = latest
+    }
+    #expect((cell as? TableCellElement)?.accessibilityLabel == "4.2")
+}
+
+@MainActor
 @Test("A link keeps its element when a definition turns text before it into a link")
 func linkStaysWhenAnEarlierLinkArrives() async throws {
     let start = "See [this][ref] or [the guide](https://example.com/1)."
