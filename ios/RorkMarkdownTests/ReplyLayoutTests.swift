@@ -655,13 +655,15 @@ func codeScrollsAsFarAsItsWidestLine() async throws {
     jobs.isHolding = false
     let reply = unlaidOut(code(lastLineLength: 200), jobs: jobs)
     await reply.laidOut()
-    try #require(reply.allUnits().count > 2)
-    for (step, length) in [60, 150, 120, 60, 200].enumerated() {
+    let unchanged = reply.allUnits().dropLast().map(\.serial)
+    try #require(unchanged.count > 1)
+    for length in [60, 80, 150, 120, 200] {
         let changed = code(lastLineLength: length)
         var changes = PatchChanges()
-        changes.changedBlocks[1] = step + 1
+        changes.changedBlocks[1] = changed.blocks[0].records.count - 1
         reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
         await reply.laidOut()
+        #expect(reply.allUnits().dropLast().map(\.serial) == unchanged)
         let fresh = unlaidOut(changed)
         await fresh.laidOut()
         let expected = try #require(fresh.cards(in: whole).first)

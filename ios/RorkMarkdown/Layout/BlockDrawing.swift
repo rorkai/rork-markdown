@@ -37,11 +37,11 @@ struct BlockDrawing: UnitDrawing {
     /// The parts of formulas that scroll on cards of their own, in the order of their lines.
     var formulaCards: [FormulaCard] = []
 
-    /// The ``colors`` of a block whose text has many pieces, or `nil` for any other block.
+    /// The ``colors`` of a block with many lines or pieces of text, or `nil` for any other block.
     ///
-    /// Every strip of the block asks for the colors on the main actor, and highlighted code has
-    /// hundreds of pieces to look through. Most blocks have one or two, and an array for each of
-    /// them would only take memory.
+    /// Every strip of the block asks for the colors on the main actor, and a long block has
+    /// hundreds of lines and pieces to look through. Most blocks have a few, and an array for each
+    /// of them would only take memory.
     private var storedColors: [UIColor]?
 
     /// One paragraph of the block's text and the core's layout of it.
@@ -104,9 +104,10 @@ struct BlockDrawing: UnitDrawing {
 
     var colors: [UIColor] { storedColors ?? findColors() }
 
-    /// Stores ``colors`` if the block's text has many pieces, once everything else is in place.
+    /// Stores ``colors`` if the block has many lines or pieces of text, once everything else is in
+    /// place.
     mutating func storeColors() {
-        if textColors.count > 8 {
+        if textColors.count > 8 || lineParts.count > 32 {
             storedColors = findColors()
         }
     }

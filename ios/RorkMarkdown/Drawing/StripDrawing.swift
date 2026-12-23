@@ -4,7 +4,8 @@ package import UIKit
 ///
 /// The view creates it on the main actor, where it takes only references to what the units draw.
 /// ``content()`` then copies the glyphs, which takes longer than a frame allows the main thread when
-/// a long reply streams in.
+/// a long reply streams in. The glyphs of a unit without a ``UnitLayout/drawing`` are the
+/// exception, because the view copies them at once.
 package struct StripDrawing: Sendable {
     /// Some lines of a unit, with the place of the unit in the strip.
     package struct Unit: Sendable {
@@ -144,6 +145,9 @@ package struct StripDrawing: Sendable {
     /// the color that they replace.
     private let resolvedColors: [ObjectIdentifier: UIColor]
 
+    /// The resolved colors that all strips share.
+    @MainActor private static var recentColors = ResolvedColors()
+
     /// Describes a strip and resolves its dynamic colors with `traits`.
     ///
     /// A dynamic color's provider can be isolated to the main actor, so the colors resolve here
@@ -181,12 +185,7 @@ package struct StripDrawing: Sendable {
                 found.insert(contentsOf: unit.colors)
             }
         }
-        resolvedColors = Dictionary(
-            uniqueKeysWithValues: found.colors.map { color in
-                let resolved = UIColor(cgColor: color.resolvedColor(with: traits).cgColor)
-                return (ObjectIdentifier(color), resolved)
-            }
-        )
+        resolvedColors = Self.recentColors.resolve(found.colors, with: traits)
     }
 
     /// Returns the band of heights in a unit that a strip draws, from the unit's top.
