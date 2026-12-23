@@ -62,6 +62,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The time between opening a reply and the end of the run.
     private static let secondsAfterOpening: CFTimeInterval = 3
 
+    /// The timestamp of the first frame after the last message streamed all of its text, or `nil`
+    /// while it streams.
+    private var streamEndTime: CFTimeInterval?
+
+    /// The time in seconds that a run of `stream-math` or `stream-math-limits` measures after the
+    /// last update, in which the last formulas lay out and draw.
+    private static let secondsAfterMath: CFTimeInterval = 0.5
+
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
@@ -415,6 +423,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
+        streamEndTime = nil
         fling = nil
         reversalGoal = 1
         lastPreparation = nil
@@ -525,8 +534,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         guard streams else {
             return
         }
-        updateTimer = Timer(timeInterval: Scenario.updateInterval, repeats: true) {
-            [weak self] _ in
+        let delay = scenarios[current].kind.readsMath ? Self.warmUp : 0
+        updateTimer = Timer(
+            fire: Date(timeIntervalSinceNow: delay + Scenario.updateInterval),
+            interval: Scenario.updateInterval,
+            repeats: true
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else {
                     return
@@ -548,6 +561,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func messages(for scenario: Scenario) -> [Message] {
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         highlighter = scenario.highlightsCode ? BenchmarkHighlighter() : nil
+        let mathDelimiters: MarkdownMathDelimiters = scenario.typesetsMath ? .all : []
         func earlier() -> [Message] {
             BenchmarkDocuments.transcript(messages: 20).map(Message.init)
         }
@@ -584,6 +598,25 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
         case .streamTable:
             return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
+        case .streamMath, .streamMathLimits:
+            let reply =
+                scenario.kind == .streamMath
+                ? BenchmarkDocuments.mathReply() : BenchmarkDocuments.mathAtLimits()
+            return earlier() + [
+                Message(markdown: reply, mathDelimiters: mathDelimiters, streams: true)
+            ]
+        case .scrollMath:
+            return [
+                Message(
+                    markdown: BenchmarkDocuments.mathDocument(),
+                    mathDelimiters: mathDelimiters,
+                    streams: false
+                )
+            ]
+        case .scrollMathChat:
+            return BenchmarkDocuments.mathChat().map {
+                Message(markdown: $0, mathDelimiters: mathDelimiters, streams: false)
+            }
         case .scrollTranscript, .scrollTranscriptCold, .flingTranscript, .darkModeTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
         case .scrollUpTranscript:
@@ -681,7 +714,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             if abs(collectionView.contentOffset.y - bottom) > 0.5 {
                 collectionView.contentOffset.y = bottom
             }
-            if messages.last?.isComplete ?? true || elapsed > scenario.seconds + 1 {
+            if messages.last?.isComplete ?? true, streamEndTime == nil {
+                streamEndTime = link.timestamp
+                updateTimer?.invalidate()
+            }
+            let rest = scenario.kind.readsMath ? Self.secondsAfterMath : 0
+            let isOver = streamEndTime.map { link.timestamp - $0 >= rest } ?? false
+            if isOver || elapsed > scenario.seconds + 1 {
                 finish()
             }
             return
@@ -1374,6 +1413,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 cardLines: scenario.kind == .cardSideways || scenario.kind == .scrollCards
                     ? scenario.cardLines : nil,
                 renderer: scenario.renderer?.rawValue,
+                typesetsMath: scenario.kind.readsMath
+                    ? scenario.typesetsMath && ReplyLayout.laysOutTextWithCoreByDefault : nil,
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
@@ -1417,6 +1458,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
         var renderer: String?
+
+        /// Whether the run typeset the formulas of its reply, or `nil` when the reply holds none.
+        var typesetsMath: Bool?
 
         /// The length of the last message's selection when the run ended.
         ///
@@ -1954,7 +1998,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The largest footprint since the process launched.
         var peakMegabytes: Double
 
-        /// Reads the ledger, or returns `nil` if `task_info` fails.
+        /// The bytes that `malloc` has handed out, which leave out tiles, strips and code.
+        var heapBytes: Int
+
+        /// Reads the ledger and the heap, or returns `nil` if `task_info` fails.
         init?() {
             var info = task_vm_info_data_t()
             var count = mach_msg_type_number_t(
@@ -1970,6 +2017,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             megabytes = Double(info.phys_footprint) / 1_048_576
             peakMegabytes = Double(info.ledger_phys_footprint_peak) / 1_048_576
+            var heap = malloc_statistics_t()
+            malloc_zone_statistics(nil, &heap)
+            heapBytes = heap.size_in_use
         }
     }
 
