@@ -107,7 +107,7 @@ func fittingTableStaysInsideItsReply(
     let measures = sample.texts.map { TableCellMeasures(text: $0, word: $0) }
     let columns = TableColumns(
         fitting: [TableRowMeasures(cells: measures, isRightToLeft: isRightToLeft)],
-        width: sample.width,
+        room: TableRoom(width: sample.width),
         pointSize: 53,
         padding: BlockPadding(top: 8, left: sample.padding, bottom: 8, right: sample.padding)
     )
@@ -132,7 +132,7 @@ func columnsAtFractionsStayApart(
     let padding = BlockPadding(top: 1, left: sample.padding, bottom: 1, right: sample.padding)
     let columns = TableColumns(
         fitting: [TableRowMeasures(cells: cells, isRightToLeft: isRightToLeft)],
-        width: sample.width,
+        room: TableRoom(width: sample.width),
         pointSize: sample.pointSize,
         padding: padding
     )

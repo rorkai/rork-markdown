@@ -59,12 +59,15 @@ private struct TableSample {
         )
     }
 
-    func table(after earlier: MeasuredTable? = nil) throws -> TableLayout {
+    func table(
+        after earlier: MeasuredTable? = nil,
+        in room: TableRoom? = nil
+    ) throws -> TableLayout {
         try #require(
             TableLayout(
                 units: units.sharedUnits(from: 0, to: .max),
                 earlier: earlier,
-                width: width,
+                room: room ?? TableRoom(width: width),
                 style: style,
                 layOut: layOut
             )
@@ -75,7 +78,7 @@ private struct TableSample {
         TableLayout(
             units: units.sharedUnits(from: 0, to: .max),
             earlier: nil,
-            width: width,
+            room: TableRoom(width: width),
             style: style,
             showing: shown,
             maximumRowLength: 2_048,
@@ -503,7 +506,7 @@ func measuresTellWhenACellWraps(engine: TextEngine) throws {
                         widths: widths,
                         padding: .zero,
                         isRightToLeft: false,
-                        width: 370
+                        room: TableRoom(width: 370)
                     )
                     let lines = row.layout(
                         in: columns,
@@ -549,6 +552,9 @@ func growingTableKeepsItsMeasures() throws {
     var earlier = try TableSample(header + link.dropLast(3), engine: .textKit).table().measured
     earlier.discardRows(from: 2)
     let sample = try TableSample(header + link, engine: .textKit)
+    let mirrored = TableRoom(left: 0, right: sample.width, isFilledFromRight: true)
+    let moved = try sample.table(after: earlier, in: mirrored).measured
+    #expect(moved.rows[2].cells[1].text == earlier.rows[2].cells[1].text)
     let grown = try sample.table(after: earlier).measured
     let direct = try sample.table().measured
     #expect(grown.rows.prefix(2) == direct.rows.prefix(2))
@@ -571,7 +577,7 @@ func tableWithTooMuchToMeasureWaits() throws {
         let table = TableLayout(
             units: sample.units.sharedUnits(from: 0, to: .max),
             earlier: nil,
-            width: sample.width,
+            room: TableRoom(width: sample.width),
             style: sample.style,
             maximumRowLength: 2_048,
             layOut: sample.layOut

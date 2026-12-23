@@ -78,14 +78,28 @@ final class SpokenUnit {
     private var listItemStarts: [Int] = []
     private var language: FormulaAccessibility.Language?
     private var textElements: [SpokenUnitElement] = []
+
+    /// The element of the first part that the latest layout no longer has.
+    private var spareElement: SpokenUnitElement?
     private var linkNames: [LinkName] = []
     private var linkElements: [LinkName: SpokenUnitElement] = [:]
 
     /// Creates what VoiceOver reads for a unit in a view.
-    init(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
+    ///
+    /// - Parameters:
+    ///   - unit: The unit.
+    ///   - view: The view that shows the unit.
+    ///   - earlier: The unit that held the first part of this one before, or `nil` for a unit whose
+    ///     text is new. The element of that part moves to this unit.
+    init(_ unit: PlacedUnit, in view: MarkdownSurfaceView, splitFrom earlier: SpokenUnit? = nil) {
         serial = unit.serial
         text = SpokenText(unit.layout)
         characters = unit.layout.text as NSString
+        if let element = earlier?.spareElement {
+            earlier?.spareElement = nil
+            element.move(to: self)
+            textElements = [element]
+        }
         read(unit, in: view)
     }
 
@@ -145,6 +159,7 @@ final class SpokenUnit {
         ownWords =
             Self.hasWords(plainText) ? Words(serials: [unit.serial], text: plainText) : nil
         let parts = parts()
+        spareElement = textElements.dropFirst(parts.count).first
         textElements.dropFirst(parts.count).forEach { $0.retire() }
         textElements =
             textElements.prefix(parts.count)
@@ -193,7 +208,10 @@ final class SpokenUnit {
                 return .rectangles(rectangles.removeFirst())
             }
             let first = line(holding: part.range.lowerBound, in: layout)
-            let last = line(holding: part.range.upperBound - 1, in: layout)
+            let last = line(
+                holding: max(part.range.lowerBound, part.range.upperBound - 1),
+                in: layout
+            )
             let top = layout.heights(ofLine: first).lowerBound
             return .lines(top..<max(top, layout.heights(ofLine: last).upperBound))
         }
@@ -228,9 +246,9 @@ final class SpokenUnit {
 
     /// Returns the headings, the formulas outside them and the runs of text between them, in order.
     ///
-    /// A run ends where another list item starts. The first part of a task says whether it is done. A
-    /// task that starts with a nested list has its box beside the first item there, which says so
-    /// unless it is a task itself.
+    /// A run ends where another list item starts. The first part of a task says whether it is done,
+    /// and a task without text has an empty part for that. A task that starts with a nested list
+    /// has its box beside the first item there, which says so unless it is a task itself.
     ///
     /// In a unit with formulas or images, a run of only spaces, bullets and the punctuation of a
     /// sentence, such as the period after a formula, is no part, because it would be a stop where
@@ -289,6 +307,9 @@ final class SpokenUnit {
             }
             appendHeadings(upTo: section.upperBound)
             appendText(upTo: section.upperBound, fillsLines: true)
+            if isChecked != nil, first == parts.count {
+                parts.append(Part(range: section.lowerBound..<section.lowerBound, fillsLines: true))
+            }
             if first < parts.count {
                 parts[first].isChecked = isChecked
             }
@@ -377,6 +398,11 @@ final class SpokenUnitElement: CardContentElement {
         self.destination = destination
         accessibilityTraits = traits
         label = nil
+    }
+
+    /// Makes the element read a part of another unit.
+    func move(to spoken: SpokenUnit) {
+        self.spoken = spoken
     }
 
     /// Lets go of the unit, because its text no longer has the part.

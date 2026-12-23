@@ -28,9 +28,9 @@ never shorter than the natural height of its fonts, so a smaller line height tha
 effect.
 
 Code blocks show their language and a button that copies the code, and their long lines scroll
-sideways. The card of a code block inside a list or a quote starts where the text around it does
-and ends at the edge of the view. Tables at the top level fit their columns to the text of the
-cells, and a table that is wider than the view scrolls sideways.
+sideways. Tables fit their columns to the text of the cells, and a table that is wider than the
+view scrolls sideways. Inside a list or a quote, the card of a code block and a table start where
+the text around them does, and neither goes past the edge of the view.
 
 To change how headings, code blocks and thematic breaks look, write a ``MarkdownHeadingStyle``, a
 ``MarkdownCodeBlockStyle`` or a ``MarkdownThematicBreakStyle``. A block style can set a font, a

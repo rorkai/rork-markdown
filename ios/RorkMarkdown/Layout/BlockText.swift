@@ -146,7 +146,7 @@ struct AttachmentSpan {
 
 /// The text of one block as TextKit lays it out, with what the layout draws around the text.
 ///
-/// Each paragraph, heading, code line and table row of the block becomes one paragraph of
+/// Each paragraph, heading, code line and table cell of the block becomes one paragraph of
 /// ``string``, and so does each paragraph inside a list item or a quote. A line break inside a
 /// paragraph becomes U+2028, so it breaks the line without ending the paragraph.
 package struct BlockText {
@@ -273,8 +273,8 @@ package struct BlockText {
     ///     indenting at half of it, so deeply nested text still has room. A heading or a code
     ///     block at the root wraps inside the left and right space of its padding.
     ///   - children: The positions among the root's children to build, such as the items of a list
-    ///     from the third one on, or `nil` for the whole block. Only lists, tables, code, math and
-    ///     HTML build part of their children. Items keep their numbers and markers.
+    ///     from the third one on, or `nil` for the whole block. Only lists, code, math and HTML
+    ///     build part of their children. Items keep their numbers and markers.
     ///   - cuts: What the block lacks of the lists, items and quotes that a card splits. An item
     ///     that starts above the card gets no marker, and the numbers go on from there.
     ///   - inset: The space in points between the left edge of the reply and the block's padding,
@@ -765,8 +765,6 @@ package struct BlockText {
             appendLines(at: index, context: code)
         case .html:
             appendLines(at: index, context: context)
-        case .table:
-            appendTable(at: index, context: context)
         case .row:
             appendCell(ofRow: index, context: context)
         case .thematicBreak:
@@ -828,11 +826,7 @@ package struct BlockText {
         var inner = context
         inner.isQuoted = true
         inner.indent = min(context.indent + style.quoteTextIndent, maximumIndent)
-        inner.text = TextStyle(
-            font: style.quoteFont ?? context.text.font,
-            color: style.quoteTextColor,
-            lineHeight: style.quoteLineHeight ?? context.text.lineHeight
-        )
+        inner.text = style.quotedText(in: context.text)
         return inner
     }
 
@@ -1379,35 +1373,6 @@ package struct BlockText {
             text.string.deleteCharacters(
                 in: NSRange(location: text.string.length - breaks, length: breaks)
             )
-        }
-    }
-
-    private mutating func appendTable(at index: Int, context: Context) {
-        var row = context
-        for (_, rowIndex) in builtChildren(of: index) {
-            let isHeader = records[rowIndex].flags & 1 != 0
-            let start = nextParagraphStart
-            appendParagraph(context: row) { text in
-                var isFirst = true
-                for cell in text.children(of: rowIndex) {
-                    if !isFirst {
-                        text.string.append(
-                            NSAttributedString(
-                                string: "\t",
-                                attributes: text.runAttributes(Inline(), row.text)
-                            )
-                        )
-                    }
-                    let start = text.string.length
-                    text.appendInlines(of: cell, inline: Inline(isBold: isHeader), style: row.text)
-                    text.locate(cell, from: start)
-                    isFirst = false
-                }
-            }
-            locate(rowIndex, from: start)
-            row.marker = nil
-            row.outerMarkers = []
-            row.spacingBefore = 0
         }
     }
 

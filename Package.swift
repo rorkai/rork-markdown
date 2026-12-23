@@ -10,6 +10,7 @@ let swiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "rork-markdown",
+    defaultLocalization: "en",
     platforms: [.iOS(.v26)],
     products: [
         .library(name: "RorkMarkdown", targets: ["RorkMarkdown"])
@@ -23,6 +24,7 @@ let package = Package(
             name: "RorkMarkdown",
             dependencies: ["CRorkMarkdown"],
             path: "ios/RorkMarkdown",
+            resources: [.process("Localizable.xcstrings")],
             swiftSettings: swiftSettings
         ),
         .testTarget(

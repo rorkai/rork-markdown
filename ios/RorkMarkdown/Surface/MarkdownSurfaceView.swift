@@ -4305,9 +4305,10 @@ package final class MarkdownSurfaceView: UIView {
     /// for each table.
     ///
     /// Each heading and each item of a list in a unit has an element, and so has each formula and
-    /// each run of text between two of them. The elements stay while the reply has the unit, so that
-    /// VoiceOver keeps its place while text streams in. An image that a renderer draws is part of
-    /// the text around it, as its alternative text, and has an element of its own after the links of
+    /// each run of text between two of them. The elements stay while the reply has the unit, so
+    /// that VoiceOver keeps its place while text streams in. The number of an item whose text turns
+    /// into a table keeps the element of the item. An image that a renderer draws is part of the
+    /// text around it, as its alternative text, and has an element of its own after the links of
     /// the unit, so that VoiceOver reaches a button in the renderer's view.
     package override var accessibilityElements: [Any]? {
         get {
@@ -4355,6 +4356,7 @@ package final class MarkdownSurfaceView: UIView {
         var lastCard: CardID?
         let units = reply.allUnits()
         var words = Self.openingWords(of: units)
+        var knownUnits = self.spokenUnits
         var spokenUnits: [ReplyUnitID: SpokenUnit] = [:]
         var tableElements: [CardID: TableElement] = [:]
         var hasTasks = false
@@ -4382,10 +4384,16 @@ package final class MarkdownSurfaceView: UIView {
             if let id = unit.card, startsCard, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
-            guard !unit.isMarker || Self.isRead(marker: unit.layout.text) else {
+            guard !unit.isMarker || Self.isRead(marker: unit.layout) else {
                 continue
             }
-            let spoken = self.spokenUnits[unit.id] ?? SpokenUnit(unit, in: self)
+            if unit.isMarker, knownUnits[unit.id] == nil, index > 0 {
+                let above = units[index - 1].id
+                knownUnits[unit.id] =
+                    knownUnits[above.next]
+                    ?? spokenUnits[above].map { SpokenUnit(unit, in: self, splitFrom: $0) }
+            }
+            let spoken = knownUnits[unit.id] ?? SpokenUnit(unit, in: self)
             spoken.update(unit, in: self)
             spokenUnits[unit.id] = spoken
             if unit.card == nil || spoken.hasFormulas {
@@ -4400,7 +4408,10 @@ package final class MarkdownSurfaceView: UIView {
         }
         self.spokenUnits = spokenUnits
         self.tableElements = tableElements
-        taskWords = hasTasks ? Self.firstWords(of: units.lazy.filter { $0.card == nil }) : nil
+        taskWords =
+            hasTasks
+            ? Self.firstWords(of: units.lazy.filter { $0.card == nil })
+                ?? Self.openingWords(of: units) : nil
         codeHeaders = codeHeaders.filter { cards[$0.key] != nil }
         appendCustomBlocks(above: .infinity)
         return elements
@@ -4452,11 +4463,13 @@ package final class MarkdownSurfaceView: UIView {
             ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
     }
 
-    /// Returns whether VoiceOver reads the markers beside a card, which it does for a number.
+    /// Returns whether VoiceOver reads the markers beside a card, which it does for a number and
+    /// for a task.
     ///
-    /// A bullet alone would only stop the reader before the code.
-    private static func isRead(marker text: String) -> Bool {
-        text.unicodeScalars.contains { $0.properties.numericType != nil }
+    /// A bullet alone would only stop the reader before the card.
+    private static func isRead(marker: any UnitLayout) -> Bool {
+        !marker.tasks.isEmpty
+            || marker.text.unicodeScalars.contains { $0.properties.numericType != nil }
     }
 
     private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
@@ -4615,7 +4628,6 @@ package final class MarkdownSurfaceView: UIView {
         language.accessibilityTraits = .staticText
         let button = CopyCodeElement(accessibilityContainer: self)
         button.accessibilityTraits = .button
-        button.accessibilityHint = "Copies the complete source to the clipboard"
         button.showsCopied = { [weak self] in
             self?.showsCopied(card.block) ?? false
         }
@@ -4635,7 +4647,9 @@ private final class CopyCodeElement: CardContentElement {
 
     override var accessibilityLabel: String? {
         get {
-            showsCopied() ? "Code copied" : "Copy code"
+            showsCopied()
+                ? String(localized: "Copied", bundle: #bundle)
+                : String(localized: "Copy", bundle: #bundle)
         }
         set {}
     }

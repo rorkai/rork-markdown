@@ -412,6 +412,25 @@ func displayFormulaLeavesTheMarkerOfItsItemAlone() async throws {
 }
 
 @MainActor
+@Test(
+    "A display formula below a table in the same list item is a paragraph of its own",
+    arguments: ["1. ", "- 1. ", "- Text\n\n  "]
+)
+func formulaBelowANestedTable(start: String) async throws {
+    let indent = String(repeating: " ", count: start == "1. " ? 3 : start == "- 1. " ? 5 : 2)
+    let formula = "x = 1 \\tag{2}"
+    let text =
+        start
+        + ["| Day |", "| --- |", "| One |", "", "$$\(formula)$$"].joined(separator: "\n" + indent)
+    let document = mathDocument()
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let below = try #require(units(of: document).last)
+    #expect(below.card == nil && below.layout.text == formula)
+    #expect(below.layout.formulas.map(\.showsSource) == [false])
+}
+
+@MainActor
 @Test("A display formula with a tag that starts a list item shows its source")
 func taggedDisplayFormulaOfAListItemShowsItsSource() async throws {
     let source = "$$x = 1 \\tag{2}$$"
