@@ -247,8 +247,8 @@ final class SpokenUnit {
     /// Returns the headings, the formulas outside them and the runs of text between them, in order.
     ///
     /// A run ends where another list item starts. The first part of a task says whether it is done,
-    /// and a task without text has an empty part for that. A task that starts with a nested list has
-    /// its box beside the first item there, which says so unless it is a task itself.
+    /// and a task without text has an empty part for that. A task that starts with a nested list
+    /// has its box beside the first item there, which says so unless it is a task itself.
     ///
     /// In a unit with formulas or images, a run of only spaces, bullets and the punctuation of a
     /// sentence, such as the period after a formula, is no part, because it would be a stop where

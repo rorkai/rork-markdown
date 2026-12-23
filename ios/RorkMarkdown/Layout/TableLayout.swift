@@ -57,8 +57,8 @@ package struct MeasuredTable: Sendable {
 ///
 /// The widths of the columns depend on the text of every row. A view that has to show the first
 /// rows of a long table at once cannot wait for that, so this layout can also estimate the columns
-/// from a few rows, as
-/// ``init(units:earlier:room:style:showing:maximumRowLength:while:layOut:)`` describes.
+/// from a few rows, as ``init(units:earlier:room:style:showing:maximumRowLength:while:layOut:)``
+/// describes.
 package struct TableLayout {
     /// The measures and the columns that the rows lie in.
     package let measured: MeasuredTable

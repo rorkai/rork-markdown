@@ -246,11 +246,12 @@ package struct PlacedCard {
     /// The part of the reply that the card covers, in points from the top-left corner of the
     /// reply.
     ///
-    /// The card of a code block or a display formula is as wide as the reply. The card of a table is
-    /// as wide as its columns, and at most as wide as the reply. Inside a list or a quote, the card
-    /// of a code block or a table starts where the text around it does and has only the width that
-    /// is left there. The card of a part of a formula is as wide as the line that holds it. Where a formula has no background, its card starts
-    /// left of its line to hold the ink of a glyph that reaches past the line's edge.
+    /// The card of a code block or a display formula is as wide as the reply. The card of a table
+    /// is as wide as its columns, and at most as wide as the reply. Inside a list or a quote, the
+    /// card of a code block or a table starts where the text around it does and has only the width
+    /// that is left there. The card of a part of a formula is as wide as the line that holds it.
+    /// Where a formula has no background, its card starts left of its line to hold the ink of a
+    /// glyph that reaches past the line's edge.
     package let frame: CGRect
 
     /// Where the content lies before the reader scrolls it sideways, in points from the left edge
@@ -1037,8 +1038,8 @@ package final class ReplyLayout {
         var estimate: CGFloat = 0
         var top: CGFloat = 0
 
-        /// The distance in points from the top of the card to the end of the markers beside it, or 0
-        /// for a block without them.
+        /// The distance in points from the top of the card to the end of the markers beside it, or
+        /// 0 for a block without them.
         var markerHeight: CGFloat = 0
 
         /// The colors that the code highlighter gave the lines of a code block.
@@ -1787,13 +1788,10 @@ package final class ReplyLayout {
                 if let index = positions[Key(id: id)] {
                     entries[index].partAbove = Key(id: above)
                 }
-                if let index = positions[Key(id: above)], entries[index].laidOutRevision == nil {
-                    entries[index].firstShownRevision = entries[index].revision + 1
-                }
             }
             for id in parts.replaced {
                 if let index = positions[Key(id: id)] {
-                    forgetLayout(at: index)
+                    dropUnits(at: index)
                     firstMoved = min(firstMoved, index)
                 }
             }
@@ -1818,6 +1816,11 @@ package final class ReplyLayout {
                     )
                     if framesInk(entries[index]) != framedInk {
                         firstMoved = min(firstMoved, index)
+                    }
+                }
+                for id in parts.replaced.union(parts.partsAbove.values) {
+                    if let index = positions[Key(id: id)], entries[index].laidOutRevision == nil {
+                        entries[index].firstShownRevision = entries[index].revision
                     }
                 }
             } else {
@@ -2196,9 +2199,9 @@ package final class ReplyLayout {
     ///
     /// The text above and below the card draws the rules beside itself. A rule beside the card
     /// therefore starts at the bottom of the block above when that belongs to the quote too, and
-    /// goes on to the text below. A card below draws the space between the two. Without such a block
-    /// above, the rule starts at the markers beside the card if they are inside the quote and start
-    /// higher than the card.
+    /// goes on to the text below. A card below draws the space between the two. Without such a
+    /// block above, the rule starts at the markers beside the card if they are inside the quote and
+    /// start higher than the card.
     private func quoteRules(besideCardAt index: Int) -> [PlacedBackground] {
         let entry = entries[index]
         guard entry.height > 0, let piece = entry.plan.piece, piece.content == .card else {
@@ -2778,8 +2781,8 @@ package final class ReplyLayout {
         /// or into a card, or the other way round.
         var replaced: Set<UInt64> = []
 
-        /// The ids of the changed parts of text above new parts of the same block, by the ids of the
-        /// new parts.
+        /// The ids of the changed parts above new parts of the same block, by the ids of the new
+        /// parts.
         var partsAbove: [UInt64: UInt64] = [:]
     }
 
@@ -2842,12 +2845,12 @@ package final class ReplyLayout {
                     changed[part] = 0
                     above = nil
                 } else {
-                    above = part
                     changed[part] = BlockPiece.firstChange(
                         in: latest?[piece],
                         since: earlier?[piece],
                         changedFrom: record
                     )
+                    above = changed[part] == nil ? nil : part
                 }
             }
         }
@@ -3258,8 +3261,8 @@ package final class ReplyLayout {
     /// baseline is that of the card's first line.
     ///
     /// That line is the name of the language, or the first line of code when the card has no row
-    /// with the language. Beside a table, it is the first line of the header row. Beside a renderer's
-    /// view, the markers start at the top of the view.
+    /// with the language. Beside a table, it is the first line of the header row. Beside a
+    /// renderer's view, the markers start at the top of the view.
     private func markerOffset(at index: Int) -> CGFloat {
         guard let marker = entries[index].units.first?.layout.lines.first,
             let card = entries[safe: index + 1], !card.isCustom
@@ -3283,8 +3286,8 @@ package final class ReplyLayout {
     /// Returns the top of a block that follows the block above it in the style of its layout.
     ///
     /// The block moves down by whole points where ink would reach into the ink above it, as
-    /// ``inkClearance(above:at:)`` describes. Markers beside a card start at the top of the card. If
-    /// their baseline puts them above it, the card moves down to leave room for them.
+    /// ``inkClearance(above:at:)`` describes. Markers beside a card start at the top of the card.
+    /// If their baseline puts them above it, the card moves down to leave room for them.
     private func placedTop(at index: Int) -> CGFloat {
         if entries[index].isMarker, index + 1 < entries.count {
             let card = entries[index + 1]
@@ -3717,9 +3720,9 @@ package final class ReplyLayout {
     /// Returns whether the visible area shows units of a block that are not laid out and so have
     /// only an estimated height.
     ///
-    /// A block that is not laid out at all counts only if its estimated height is more than zero.
-    /// A block that a patch adds after the first layout has no height until a job lays it out,
-    /// unless it takes the place of text that showed.
+    /// A block that is not laid out at all counts only if its estimated height is more than zero. A
+    /// block that a patch adds after the first layout has no height until a job lays it out, unless
+    /// it takes the place of text that showed.
     private func showsEstimate(_ entry: Entry, in visible: Range<CGFloat>) -> Bool {
         guard !entry.isCustom else {
             return false
@@ -3737,8 +3740,8 @@ package final class ReplyLayout {
 
     /// Returns whether a part that is not laid out can hold text that the part above it still shows.
     ///
-    /// The part above shows its earlier text until a job lays it out again, and the job lays out the
-    /// new part too. A frame before that would show the text twice.
+    /// The part above shows its earlier text until a job lays it out again, and the job lays out
+    /// the new part too. A frame before that would show the text twice.
     private func takesTextFromAbove(at index: Int) -> Bool {
         guard entries[index].laidOutRevision == nil, let above = entries[index].partAbove,
             let source = positions[above].map({ entries[$0] })
@@ -4533,8 +4536,8 @@ package final class ReplyLayout {
     ///
     /// The rows keep their heights only while the table grows or moves to the other side of the
     /// reply. A new width or style, or a text that replaces the reply, lays them out as if they had
-    /// never been shown. Rows in
-    /// estimated columns keep no height either, because they can be too tall.
+    /// never been shown. Rows in estimated columns keep no height either, because they can be too
+    /// tall.
     private func tableWork(
         of entry: Entry,
         cardInsets: BlockText.CardInsets,
@@ -5803,16 +5806,10 @@ extension ReplyLayout {
         return true
     }
 
-    /// Lets go of the layout of a part that turns into something else, before the part takes its new
-    /// records.
+    /// Lets go of a block's laid-out units once a renderer's view shows the block in their place, or
+    /// before a part of a list or a quote turns from text into markers or a card, or back.
     ///
-    /// The part keeps its version, so that VoiceOver keeps its place in it.
-    private func forgetLayout(at index: Int) {
-        dropUnits(at: index)
-        entries[index].firstShownRevision = entries[index].revision + 1
-    }
-
-    /// Lets go of a block's laid-out units once a renderer's view shows the block in their place.
+    /// The block keeps its version, so that VoiceOver keeps its place in it.
     private func dropUnits(at index: Int) {
         pending[entries[index].key] = nil
         let dropped = entries[index].units

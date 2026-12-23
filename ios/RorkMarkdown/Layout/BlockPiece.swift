@@ -62,8 +62,8 @@ package struct BlockPiece: Sendable {
     /// leaves free and that its markers lie on.
     ///
     /// It is that of the nearest paragraph with a letter above the card in the block, or below it
-    /// when none lies above. In a block without such a paragraph, it is that of the first header row
-    /// with a letter. It is `nil` when no text gives a direction, and in a piece of text.
+    /// when none lies above. In a block without such a paragraph, it is that of the first header
+    /// row with a letter. It is `nil` when no text gives a direction, and in a piece of text.
     package var isRightToLeft: Bool?
 
     /// Whether no paragraph with a letter lies above a card, so that text below it can still
@@ -452,8 +452,9 @@ private struct CardSearch {
     /// Returns whether the first letter of the text under a record belongs to right-to-left text,
     /// or `nil` without a letter.
     ///
-    /// A `<br>` in a row of a table breaks the line there, so its letters do not count. Each cell of
-    /// a row is a paragraph of its own, so an isolate that a cell leaves open ends with the cell.
+    /// A `<br>` in a row of a table breaks the line there, so its letters do not count. Each cell
+    /// of a row is a paragraph of its own, so an isolate that a cell leaves open ends with the
+    /// cell.
     private func direction(ofTextUnder index: Int) -> Bool? {
         let end = min(index + Int(records[index].size), records.count)
         var openIsolates = 0

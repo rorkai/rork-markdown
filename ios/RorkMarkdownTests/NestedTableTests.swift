@@ -322,6 +322,26 @@ func lateFirstLayoutDoesNotShowBesideItsTable() async {
 }
 
 @MainActor
+@Test("A table whose first layout runs while text arrives below it shows after that layout")
+func tableShowsWhenTextArrivesDuringItsFirstLayout() async {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let table = "> | Day |\n> | --- |\n>\n"
+    document.update(text: table, isComplete: false)
+    jobs.startNext()
+    document.update(text: table + "> After\n", isComplete: false)
+    jobs.isHolding = false
+    jobs.startNext()
+    await document.layout.laidOut()
+    #expect(parts(of: document.layout).map(\.text) == ["Day", "After"])
+}
+
+@MainActor
 @Test(
     "The header row decides the side of the marker in a list that holds only a table",
     arguments: ["1", "1<br>2", "1<br\(String(repeating: " ", count: 20))>2", "\u{2066}1"]

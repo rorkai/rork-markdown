@@ -4258,10 +4258,10 @@ package final class MarkdownSurfaceView: UIView {
     /// for each table.
     ///
     /// Each heading and each item of a list in a unit has an element, and so has each formula and
-    /// each run of text between two of them. The elements stay while the reply has the unit, so that
-    /// VoiceOver keeps its place while text streams in. The number of an item whose text turns into
-    /// a table keeps the element of the item. An image that a renderer draws is part of
-    /// the text around it, as its alternative text, and has an element of its own after the links of
+    /// each run of text between two of them. The elements stay while the reply has the unit, so
+    /// that VoiceOver keeps its place while text streams in. The number of an item whose text turns
+    /// into a table keeps the element of the item. An image that a renderer draws is part of the
+    /// text around it, as its alternative text, and has an element of its own after the links of
     /// the unit, so that VoiceOver reaches a button in the renderer's view.
     package override var accessibilityElements: [Any]? {
         get {
@@ -4416,8 +4416,8 @@ package final class MarkdownSurfaceView: UIView {
             ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
     }
 
-    /// Returns whether VoiceOver reads the markers beside a card, which it does for a number and for
-    /// a task.
+    /// Returns whether VoiceOver reads the markers beside a card, which it does for a number and
+    /// for a task.
     ///
     /// A bullet alone would only stop the reader before the card.
     private static func isRead(marker: any UnitLayout) -> Bool {
