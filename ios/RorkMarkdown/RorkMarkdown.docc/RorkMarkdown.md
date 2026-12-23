@@ -28,12 +28,17 @@ never shorter than the natural height of its fonts, so a smaller line height tha
 effect.
 
 Code blocks at the top level show their language and a button that copies the code, and their
-long lines scroll sideways. Code blocks inside lists and quotes wrap their lines. To change how
-headings and code blocks look, write a ``MarkdownHeadingStyle`` or a ``MarkdownCodeBlockStyle``.
-A block style can set a font, a color, padding and a background box with a border, and a code
-block style can hide the row with the language. To color or underline text inside the blocks,
-such as links and code spans, pass text attributes for a ``MarkdownInlineElement``. Set the
-space between blocks with `markdownBlockSpacing(_:)`.
+long lines scroll sideways. Code blocks inside lists and quotes wrap their lines. Tables at the
+top level fit their columns to the text of the cells, and a table that is wider than the view
+scrolls sideways.
+
+To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
+``MarkdownCodeBlockStyle``. A block style can set a font, a color, padding and a background box
+with a border, and a code block style can hide the row with the language. A
+``MarkdownTableStyle`` sets the look of the text, the background and the border of tables. It
+also sets how much space each cell leaves around its text. To color or underline text inside the
+blocks, such as links and code spans, pass text attributes for a ``MarkdownInlineElement``. Set
+the space between blocks with `markdownBlockSpacing(_:)`.
 
 TeX math is typeset in place. The view reads formulas between `$…$` or `\(…\)` in a line of text,
 between `$$…$$` or `\[…\]` on lines of their own, and in fenced code blocks whose info string is
@@ -45,6 +50,10 @@ shows its source for now.
 
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
+
+A Markdown view moves the scroll view around it so that the reader keeps following the end of a
+growing reply, or keeps the text in place that they read. If your app sets the content offset
+itself, turn this off with `markdownScrollAdjustmentDisabled(_:)`.
 
 To color code by its syntax, pass a ``MarkdownCodeHighlighter`` to
 `markdownCodeHighlighter(_:)`. The view calls it off the main actor as the lines of a code block
@@ -76,6 +85,9 @@ list items, and strikethrough and links for bare URLs and email addresses.
 - ``MarkdownCodeBlockStyle``
 - ``MarkdownCodeBlockStyleConfiguration``
 - ``MarkdownBlock``
+- ``MarkdownTableStyle``
+- ``MarkdownTableStyleConfiguration``
+- ``MarkdownTable``
 
 ### Showing Math
 

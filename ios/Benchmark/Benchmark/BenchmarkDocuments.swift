@@ -284,6 +284,23 @@ enum BenchmarkDocuments {
         }
     }
 
+    /// Returns a conversation whose replies each show ten photos with a paragraph above each.
+    static func imageTranscript(messages: Int = 12) -> [TestDocument] {
+        (0..<messages).map { index in
+            guard !index.isMultiple(of: 2) else {
+                return TestDocument([.paragraph([.text(sentence(index) + " Show the photos?")])])
+            }
+            return TestDocument(
+                BenchmarkImageRenderer.addresses.enumerated().flatMap { photo, address in
+                    [
+                        TestBlock.paragraph(inlines(index + photo)),
+                        .paragraph([.image(address, "Photo \(photo + 1)")]),
+                    ]
+                }
+            )
+        }
+    }
+
     /// Returns the first 40 messages of ``transcript(messages:)`` with a long reply of six parts
     /// after the 14th and the 28th.
     static func reversalTranscript() -> [TestDocument] {

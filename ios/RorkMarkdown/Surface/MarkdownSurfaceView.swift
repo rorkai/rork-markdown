@@ -115,8 +115,17 @@ package final class MarkdownSurfaceView: UIView {
     /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule. The view
     /// scrolls in the layout pass that gives it the reply's new height, so the text stays where
     /// it is in every frame. Turn this on when the host sizes the view to its intrinsic height,
-    /// as SwiftUI does.
-    package var keepsVisibleContentInPlace = false
+    /// as SwiftUI does, unless the host sets the content offset itself.
+    package var keepsVisibleContentInPlace = false {
+        didSet {
+            guard keepsVisibleContentInPlace != oldValue else {
+                return
+            }
+            pendingShift = nil
+            updateReaderPlace()
+            updateAnchor()
+        }
+    }
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes and the cards of
     /// code blocks with Metal.
@@ -404,7 +413,11 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
-    /// The reader's place in the enclosing scroll view, which every Markdown view in it shares.
+    /// The reader's place in the enclosing scroll view, or `nil` while
+    /// ``keepsVisibleContentInPlace`` is off.
+    ///
+    /// The views in one scroll view that have it on share the place. It ends with the last of
+    /// them, so a view that turns it on again never scrolls to where the reader was before.
     private var readerPlace: ReaderPlace?
 
     /// The reply's ``ReplyLayout/resets`` when the view last saw a change of it.
@@ -1612,12 +1625,8 @@ package final class MarkdownSurfaceView: UIView {
         if enclosing !== scrollView {
             pendingShift = nil
         }
-        readerPlace?.remove(self)
         scrollView = enclosing
-        readerPlace = enclosing.map(ReaderPlace.shared(by:))
-        if let enclosing {
-            readerPlace?.add(self, in: enclosing, observesTouches: keepsVisibleContentInPlace)
-        }
+        updateReaderPlace()
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
             [weak self] scrollView, change in
             let isPrior = change.isPrior
@@ -1647,6 +1656,19 @@ package final class MarkdownSurfaceView: UIView {
                 self.setNeedsLayout()
             }
         }
+    }
+
+    /// Joins the reader's place of the enclosing scroll view if ``keepsVisibleContentInPlace`` is
+    /// on, and leaves the place that the view shared before.
+    private func updateReaderPlace() {
+        readerPlace?.remove(self)
+        guard keepsVisibleContentInPlace, let scrollView else {
+            readerPlace = nil
+            return
+        }
+        let place = ReaderPlace.shared(by: scrollView)
+        place.add(self, in: scrollView)
+        readerPlace = place
     }
 
     /// Returns the visible part of the view, or the whole view when no scroll view encloses it.
@@ -4442,7 +4464,7 @@ final class BackgroundLayer: CALayer {
     }
 }
 
-/// The reader's place in one scroll view, which every Markdown view in it shares.
+/// The reader's place in one scroll view, which the Markdown views that may scroll it share.
 ///
 /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule that the views
 /// follow with it.
@@ -4475,7 +4497,7 @@ private final class ReaderPlace {
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
 
-    /// The Markdown views in the scroll view.
+    /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
 
     private static let places = NSMapTable<UIScrollView, ReaderPlace>.weakToWeakObjects()
@@ -4497,14 +4519,10 @@ private final class ReaderPlace {
     ///
     /// - Parameters:
     ///   - view: The Markdown view.
-    ///   - scrollView: The scroll view that encloses `view`.
-    ///   - observesTouches: Whether the place learns from then on when a touch lands in
-    ///     `scrollView`, which a view that keeps the visible content in place needs.
-    func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView, observesTouches: Bool) {
+    ///   - scrollView: The scroll view that encloses `view`, which tells the place from then on
+    ///     when a touch lands in it.
+    func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView) {
         views.add(view)
-        guard observesTouches else {
-            return
-        }
         let recognizers = scrollView.gestureRecognizers ?? []
         let recognizer =
             recognizers.lazy.compactMap({ $0 as? TouchDownRecognizer }).first
