@@ -152,7 +152,7 @@ func longCodeBlockLaysOutItsVisibleEnd() async throws {
     document.layout.ensureLayout(in: visible)
     let first = try #require(document.layout.allUnits().first)
     #expect(first.top <= visible.lowerBound)
-    #expect(first.top > visible.lowerBound - 400)
+    #expect(first.top + first.layout.height > visible.lowerBound)
 }
 
 @MainActor
