@@ -196,12 +196,12 @@ func tableSelectionTakesInWholeFormulas() async throws {
 @MainActor
 @Test("An open formula too deep to typeset shows its source in its cell and is named by its row")
 func deepFormulaInACellShowsItsSource() async throws {
-    let start = "| A | B |\n| --- | --- |\n| $x$ | "
+    let start = "| 🧭 | B |\n| --- | --- |\n| $x$ | "
     let deep = "\\(" + String(repeating: "{", count: 200) + "x"
     let reply = await mathReply(start + deep, isComplete: false)
     let row = try #require(rows(of: reply).last)
     #expect(row.formulas.map(\.showsSource) == [false, true])
-    #expect(row.openFormulasShownAsSource == [UInt32(start.utf8.count)])
+    #expect(row.openFormulasShownAsSource == [UInt32(start.utf16.count)])
 }
 
 @MainActor
@@ -232,30 +232,31 @@ func cellsReadTheirFormulasAsSource() async throws {
     #expect(links.map(\.accessibilityLabel) == ["$x^2$", "the $z$ page"])
 }
 
-@MainActor
-@Test("Strips draw the formulas of a table as its tiles do")
-func stripsDrawTableFormulasLikeTiles() async throws {
-    try await loadStripRenderer()
-    let text = """
-        | Quantity | How to get it |
-        | --- | --: |
-        | Speed $v$ | $\(momentum)$ |
-        | Side **c** | The root $\\sqrt{a^2 + b^2}$ of both squares, so $5$ for $3$ and $4$ |
-        """
-    func hosted(drawsTextWithMetal: Bool) async throws -> HostedSurface {
-        try await HostedSurface(
-            text: text,
-            drawsTextWithMetal: drawsTextWithMetal,
-            laysOutTextWithCore: true,
-            mathDelimiters: .all
-        )
+extension StripTests {
+    @Test("Strips draw the formulas of a table as its tiles do")
+    func stripsDrawTableFormulasLikeTiles() async throws {
+        try await loadStripRenderer()
+        let text = """
+            | Quantity | How to get it |
+            | --- | --: |
+            | Speed $v$ | $\(momentum)$ |
+            | Side **c** | The root $\\sqrt{a^2 + b^2}$ of both squares, so $5$ for $3$ and $4$ |
+            """
+        func hosted(drawsTextWithMetal: Bool) async throws -> HostedSurface {
+            try await HostedSurface(
+                text: text,
+                drawsTextWithMetal: drawsTextWithMetal,
+                laysOutTextWithCore: true,
+                mathDelimiters: .all
+            )
+        }
+        let tiles = try await hosted(drawsTextWithMetal: false)
+        let strips = try await hosted(drawsTextWithMetal: true)
+        #expect(!strips.surface.stripFrames.isEmpty)
+        #expect(strips.tileCount == 0)
+        let expected = tiles.renderedPixels()
+        let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
+        #expect(ink > 5_000)
+        #expect(differentPixels(strips.renderedPixels(), expected) == 0)
     }
-    let tiles = try await hosted(drawsTextWithMetal: false)
-    let strips = try await hosted(drawsTextWithMetal: true)
-    #expect(!strips.surface.stripFrames.isEmpty)
-    #expect(strips.tileCount == 0)
-    let expected = tiles.renderedPixels()
-    let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
-    #expect(ink > 5_000)
-    #expect(differentPixels(strips.renderedPixels(), expected) == 0)
 }
