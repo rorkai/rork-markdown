@@ -53,7 +53,7 @@ private let finishedText = """
 
 /// What a host changes in a reply that has ended.
 enum ChangeAfterEnd: CaseIterable {
-    case append, longerText, otherText, width, style, highlighter, imageRenderer
+    case append, longerText, otherText, width, textSize, theme, highlighter, imageRenderer
 
     /// The text of the reply after the change.
     var text: String {
@@ -62,7 +62,7 @@ enum ChangeAfterEnd: CaseIterable {
             finishedText + "\n\nOne more $y$"
         case .otherText:
             "Another reply with $z$\n\n- One"
-        case .width, .style, .highlighter, .imageRenderer:
+        case .width, .textSize, .theme, .highlighter, .imageRenderer:
             finishedText
         }
     }
@@ -74,8 +74,12 @@ enum ChangeAfterEnd: CaseIterable {
             break
         case .width:
             layout.setWidth(LayoutSample.width / 2)
-        case .style:
+        case .textSize:
             layout.setStyle(TextSize.largest.style)
+        case .theme:
+            var style = TextSize.standard.style
+            style.body = style.code
+            layout.setStyle(style)
         case .highlighter:
             layout.codeHighlighter = CodeHighlighter(PrefixHighlighter())
         case .imageRenderer:
