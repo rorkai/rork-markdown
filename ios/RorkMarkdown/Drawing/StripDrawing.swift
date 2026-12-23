@@ -113,8 +113,9 @@ package struct StripDrawing: Sendable {
         /// code block.
         package var contentArea: CGRect
 
-        /// The coverage of the card's background, content and border.
-        package var mask: CardMask
+        /// What the mask with the coverage of the card's background, content and border is drawn
+        /// for.
+        package var maskKey: CardMask.Key
 
         /// The color of the card's background, which may be dynamic.
         package var background: UIColor
@@ -214,7 +215,7 @@ package struct StripDrawing: Sendable {
                 return StripContent.Card(
                     frame: card.frame,
                     contentArea: card.contentArea,
-                    mask: card.mask,
+                    mask: CardMask.mask(for: card.maskKey),
                     background: resolved(card.background),
                     border: resolved(card.border),
                     runs: content.runs,

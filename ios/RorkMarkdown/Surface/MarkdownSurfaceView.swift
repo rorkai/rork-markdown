@@ -2695,7 +2695,7 @@ package final class MarkdownSurfaceView: UIView {
                 StripDrawing.Card(
                     frame: card.frame,
                     contentArea: card.contentArea,
-                    mask: cardMask(of: card.block, frame: card.frame, scale: scale),
+                    maskKey: cardMaskKey(of: card.block, frame: card.frame, scale: scale),
                     background: card.block.background?.color ?? .clear,
                     border: card.block.background?.borderColor ?? .clear,
                     contentOffset: card.contentOffset,
@@ -2737,14 +2737,15 @@ package final class MarkdownSurfaceView: UIView {
             && longest <= StripRenderer.maximumPixelWidth
     }
 
-    /// Returns the coverage of a card's background, content and border at a frame.
-    private static func cardMask(
+    /// Returns what the mask with the coverage of a card's background, content and border at a
+    /// frame is drawn for.
+    private static func cardMaskKey(
         of block: PlacedCard,
         frame: CGRect,
         scale: CGFloat
-    ) -> CardMask {
+    ) -> CardMask.Key {
         let background = block.background
-        return CardMask.mask(
+        return CardMask.key(
             cornerRadius: background?.cornerRadius ?? 0,
             borderWidth: background?.borderWidth ?? 0,
             scale: scale,
