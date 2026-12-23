@@ -4218,7 +4218,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         var lastCard: CardID?
         let units = reply.allUnits()
-        var words: SpokenUnit.Words?
+        var words = Self.openingWords(of: units)
         var spokenUnits: [UInt64: SpokenUnit] = [:]
         var tableElements: [CardID: TableElement] = [:]
         for (index, unit) in units.enumerated() {
@@ -4229,10 +4229,13 @@ package final class MarkdownSurfaceView: UIView {
                     appendCustomBlocks(above: unit.top)
                     let end = units[index...].firstIndex { $0.card != id } ?? units.endIndex
                     let rows = units[index..<end]
-                    words = rows.reversed().lazy.compactMap(Self.words(of:)).first ?? words
                     let known = self.tableElements[id].flatMap { $0.holds(unit) ? $0 : nil }
                     let table = known ?? TableElement(surface: self)
-                    table.update(rows: rows, rowCount: reply.unitCount(ofBlock: id.block))
+                    table.update(
+                        rows: rows,
+                        rowCount: reply.unitCount(ofBlock: id.block),
+                        words: words
+                    )
                     tableElements[id] = table
                     elements.append(table)
                 }
@@ -4246,13 +4249,9 @@ package final class MarkdownSurfaceView: UIView {
                 let spoken = self.spokenUnits[unit.serial] ?? SpokenUnit(unit)
                 spokenUnits[unit.serial] = spoken
                 if let text = spoken.ownWords {
-                    words = SpokenUnit.Words(serial: unit.serial, text: text)
+                    words = SpokenUnit.Words(serials: [unit.serial], text: text)
                 }
-                let nearest =
-                    words ?? units[index...].lazy.compactMap(Self.words(of:)).first
-                    ?? SpokenUnit.Words(serial: unit.serial, text: "")
-                words = nearest
-                spoken.words = nearest
+                spoken.words = words ?? SpokenUnit.Words(serials: [unit.serial], text: "")
                 elements += spoken.elements(
                     of: unit,
                     in: self,
@@ -4269,7 +4268,9 @@ package final class MarkdownSurfaceView: UIView {
             guard !text.isEmpty else {
                 continue
             }
-            words = Self.words(of: unit) ?? words
+            if unit.card == nil {
+                words = Self.words(of: unit) ?? words
+            }
             let element = CardContentElement(accessibilityContainer: self)
             element.accessibilityLabel = text
             element.accessibilityTraits = unit.isHeading ? .header : .staticText
@@ -4293,14 +4294,33 @@ package final class MarkdownSurfaceView: UIView {
         return elements
     }
 
-    /// Returns the words of a unit beside its formulas, or `nil` for code and for a unit without
-    /// words.
-    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
-        guard unit.card == nil || unit.layout is TableRowLayout else {
+    /// Returns the words that tell the language of a formula with no words above it, or `nil` for a
+    /// reply without words.
+    ///
+    /// They are the first words outside code and tables. In a reply without such words, they are
+    /// those of its first 32 table rows together, because one row often has too few of them to tell
+    /// a language. The limit keeps an update of a long table of numbers fast.
+    private static func openingWords(of units: [PlacedUnit]) -> SpokenUnit.Words? {
+        let text = units.lazy.filter { $0.card == nil }.compactMap(words(of:)).first
+        if let text {
+            return text
+        }
+        let firstRows = units.lazy.filter { $0.layout is TableRowLayout }.prefix(32)
+        let rowWords = Array(firstRows.compactMap(words(of:)))
+        guard !rowWords.isEmpty else {
             return nil
         }
+        return SpokenUnit.Words(
+            serials: rowWords.flatMap(\.serials),
+            text: rowWords.map(\.text).joined(separator: "\n")
+        )
+    }
+
+    /// Returns the words of a unit beside its formulas, or `nil` for a unit without words.
+    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
         let text = unit.layout.textBesideFormulas
-        return SpokenUnit.hasWords(text) ? SpokenUnit.Words(serial: unit.serial, text: text) : nil
+        return SpokenUnit.hasWords(text)
+            ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
     }
 
     private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
