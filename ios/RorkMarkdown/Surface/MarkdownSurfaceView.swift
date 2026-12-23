@@ -4581,7 +4581,6 @@ package final class MarkdownSurfaceView: UIView {
         language.accessibilityTraits = .staticText
         let button = CopyCodeElement(accessibilityContainer: self)
         button.accessibilityTraits = .button
-        button.accessibilityHint = "Copies the complete source to the clipboard"
         button.showsCopied = { [weak self] in
             self?.showsCopied(card.block) ?? false
         }
@@ -4601,7 +4600,9 @@ private final class CopyCodeElement: CardContentElement {
 
     override var accessibilityLabel: String? {
         get {
-            showsCopied() ? "Code copied" : "Copy code"
+            showsCopied()
+                ? String(localized: "Copied", bundle: #bundle)
+                : String(localized: "Copy", bundle: #bundle)
         }
         set {}
     }

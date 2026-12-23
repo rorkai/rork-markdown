@@ -30,6 +30,10 @@ import UIKit
 /// `openURL` action. The preview and the other entries take the address from the text, even if that
 /// action opens another one for it.
 ///
+/// The menu is in the language of your app, and so is what VoiceOver reads for the copy button of a
+/// code block. If the library does not have that language, iOS picks another one the way it does for
+/// its own menus. It takes the next language of the reader that the library has, or English.
+///
 /// The parser reads block structure, such as headings, lists and code blocks, and the inline
 /// syntax of CommonMark, such as emphasis, links and code spans. The view loads no images. An
 /// image shows its alternative text, or a view of your own if you pass a renderer to
