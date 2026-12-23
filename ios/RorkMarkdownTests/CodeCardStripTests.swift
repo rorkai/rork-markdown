@@ -484,11 +484,15 @@ extension StripTests {
         let frame = try #require(unit.layout.links.first?.frames.first)
         let point = CGPoint(x: frame.midX, y: unit.top + frame.midY)
         let frames = hosted.surface.stripFrames
-        hosted.document.update(text: narrowTable + " It has more text now.", isComplete: false)
-        await layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        try #require(hosted.surface.stripFrames == frames)
-        #expect(hosted.surface.link(at: point)?.destination == "https://example.com")
+        let longer = narrowTable + String(repeating: " It has more text now.", count: 8)
+        try await withHeldStrips {
+            hosted.document.update(text: longer, isComplete: false)
+            await layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            try #require(layout.shownHeight < layout.height)
+            try #require(hosted.surface.stripFrames == frames)
+            #expect(hosted.surface.link(at: point)?.destination == "https://example.com")
+        }
     }
 
     @Test("A right-to-left table that a reader touches keeps its place when the view gets wider")
