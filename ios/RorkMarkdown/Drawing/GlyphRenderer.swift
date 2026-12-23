@@ -89,7 +89,7 @@ package struct GlyphRun: Sendable {
     }
 }
 
-/// A rectangle that a renderer fills, or draws a task box in, with glyph runs.
+/// A rectangle that a renderer fills, or draws a list item's marker in, with glyph runs.
 package struct TextRectangle: Sendable {
     /// What a rectangle stands for, which decides what it draws and whether it draws below or
     /// above the glyphs.
@@ -119,6 +119,9 @@ package struct TextRectangle: Sendable {
         /// The check mark of a checked task list item, which draws above the item's box and
         /// inside the box's rectangle.
         case checkMark
+
+        /// The bullet of a list item, which draws above the glyphs and inside the rectangle.
+        case bullet(Bullet)
     }
 
     /// What the rectangle draws.
@@ -145,19 +148,20 @@ package struct TextRectangle: Sendable {
 }
 
 extension TextRectangle.Kind {
-    /// Draws a task box or a check mark into a rectangle with Core Graphics, as a block's tiles
-    /// draw it, and draws nothing for a rectangle that only fills.
+    /// Draws a task box, a check mark or a bullet into a rectangle with Core Graphics, as a block's
+    /// tiles draw it, and draws nothing for a rectangle that only fills.
     ///
     /// A corner radius larger than half the rectangle's width draws as half its width. The check
     /// mark is an eighth of the box's width wide, and at least 1.5 points, with round caps and
-    /// joins.
+    /// joins. A bullet fills the rectangle, and the hole of a circle leaves
+    /// ``Bullet/circleCoverage`` of the circle's area.
     ///
     /// - Parameters:
     ///   - frame: The rectangle, in the context's user space.
     ///   - color: The color to draw in.
     ///   - context: The context to draw into, with its y axis pointing down. Its graphics state is
     ///     the same after the call.
-    package func drawTaskBox(in frame: CGRect, color: CGColor, context: CGContext) {
+    package func drawMarker(in frame: CGRect, color: CGColor, context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
         switch self {
@@ -203,6 +207,17 @@ extension TextRectangle.Kind {
             context.setLineCap(.round)
             context.setLineJoin(.round)
             context.strokePath()
+        case .bullet(.disc):
+            context.setFillColor(color)
+            context.fillEllipse(in: frame)
+        case .bullet(.circle):
+            let line = frame.width * (1 - (1 - Bullet.circleCoverage).squareRoot()) / 2
+            context.setStrokeColor(color)
+            context.setLineWidth(line)
+            context.strokeEllipse(in: frame.insetBy(dx: line / 2, dy: line / 2))
+        case .bullet(.square):
+            context.setFillColor(color)
+            context.fill(frame)
         }
     }
 }
@@ -256,11 +271,10 @@ package struct GlyphMask {
 
 /// Draws glyph runs and rectangles with Metal from a glyph atlas.
 ///
-/// The renderer draws backgrounds first, then glyphs in the order of their runs, then rules, task
-/// boxes and check marks in the order of their rectangles. It makes one draw call for each stretch
-/// of quads that sample up to four atlas pages, and one for each stretch of filled rectangles. A
-/// task box and a check mark draw as coverage from the atlas, in their rectangle's color. Each
-/// call to
+/// The renderer draws backgrounds first, then glyphs in the order of their runs, then every other
+/// rectangle in the order of the array. It makes one draw call for each stretch of quads that
+/// sample up to four atlas pages, and one for each stretch of filled rectangles. Task boxes, check
+/// marks and bullets draw as coverage from the atlas, in their rectangle's color. Each call to
 /// ``render(_:rectangles:mask:viewportSize:scale:commandBuffer:turn:renderCommandEncoder:)`` is one
 /// frame of the atlas.
 /// The command buffer keeps the renderer, the pages the frame samples and its vertex buffer alive
@@ -437,8 +451,8 @@ package final class GlyphRenderer {
                 }
                 context.setFillColor(color)
                 context.fill(frame)
-            case .uncheckedTaskBox, .checkedTaskBox, .checkMark:
-                rectangle.kind.drawTaskBox(in: rectangle.frame, color: color, context: context)
+            case .uncheckedTaskBox, .checkedTaskBox, .checkMark, .bullet:
+                rectangle.kind.drawMarker(in: rectangle.frame, color: color, context: context)
             }
         }
     }
@@ -465,8 +479,8 @@ package final class GlyphRenderer {
     /// over any other earlier glyph. Glyphs of other fonts, of different runs, and color glyphs
     /// draw over the glyphs before them, as Core Graphics draws them. A rectangle's edge that
     /// falls inside a pixel covers that pixel in proportion to its area, as Core Graphics fills
-    /// it. A glyph or a task box that the atlas cannot hold, such as one whose bitmap would not
-    /// fit within ``GlyphRasterizer/maximumSide`` and ``GlyphRasterizer/maximumByteCount``, is not
+    /// it. A glyph, a task box or a bullet that the atlas cannot hold, such as one whose bitmap
+    /// would not fit within ``GlyphRasterizer/maximumSide`` and ``GlyphRasterizer/maximumByteCount``, is not
     /// drawn. Dynamic colors resolve with the current trait collection, so call this method
     /// inside `performAsCurrent(_:)` of the traits to draw with.
     ///
@@ -476,8 +490,8 @@ package final class GlyphRenderer {
     /// - A cull mode of `none` and a triangle fill mode of `fill`.
     /// - A depth and stencil state that passes every fragment and writes neither value.
     /// - Its pipeline and vertex buffers at indexes 0 and 1.
-    /// - If it draws glyphs, task boxes or check marks, atlas pages at fragment texture indexes 0
-    ///   to 3 and a fragment buffer at index 0.
+    /// - If it draws glyphs, task boxes or bullets, atlas pages at fragment texture indexes 0 to 3
+    ///   and a fragment buffer at index 0.
     /// - If it draws through a mask, the mask's image at fragment texture index 4 and the mask's
     ///   frame and channel at fragment buffer index 1.
     ///
@@ -503,9 +517,9 @@ package final class GlyphRenderer {
     ///   - renderCommandEncoder: The encoder of a render pass whose attachments have the
     ///     renderer's pixel formats and sample count.
     /// - Returns: Whether the renderer encoded everything that it had to draw. It returns false
-    ///   if ``draws(atScale:)`` returns false for `scale`, if the atlas could not give a glyph or
-    ///   a task box a place, or if Metal could not create a vertex buffer, and then encodes
-    ///   nothing.
+    ///   if ``draws(atScale:)`` returns false for `scale`, if the atlas could not give a glyph, a
+    ///   task box or a bullet a place, or if Metal could not create a vertex buffer, and then
+    ///   encodes nothing.
     @discardableResult
     package func render(
         _ runs: [GlyphRun],
@@ -735,8 +749,8 @@ package final class GlyphRenderer {
     /// the array.
     ///
     /// The quad of a background or a rule covers every pixel that the rectangle touches, with the
-    /// rectangle's edges in pixels as its texture frame. The quad of a task box or a check mark
-    /// samples its coverage from the atlas.
+    /// rectangle's edges in pixels as its texture frame. The quad of a task box, a check mark or a
+    /// bullet samples its coverage from the atlas.
     private func appendQuads(
         of rectangles: [TextRectangle],
         belowGlyphs: Bool,
@@ -778,9 +792,9 @@ package final class GlyphRenderer {
                     to: &batches,
                     overlaps: &overlaps
                 )
-            case .uncheckedTaskBox, .checkedTaskBox, .checkMark:
+            case .uncheckedTaskBox, .checkedTaskBox, .checkMark, .bullet:
                 guard
-                    let (key, pixel) = Self.taskBoxKey(of: rectangle, scale: pixelsPerPoint),
+                    let (key, pixel) = Self.markerKey(of: rectangle, scale: pixelsPerPoint),
                     let entry = atlas.entry(for: key, in: frame),
                     let page = entry.page
                 else {
@@ -846,13 +860,13 @@ package final class GlyphRenderer {
         batches.append(batch)
     }
 
-    /// Returns the key of the bitmap of a task box or a check mark and the pixel that holds the
-    /// top-left corner of its rectangle, or `nil` for another rectangle or one too far from the
-    /// origin.
-    private static func taskBoxKey(
+    /// Returns the key of the bitmap of a task box, a check mark or a bullet and the pixel that
+    /// holds the top-left corner of its rectangle, or `nil` for another rectangle or one too far
+    /// from the origin.
+    private static func markerKey(
         of rectangle: TextRectangle,
         scale: UInt8
-    ) -> (key: TaskBoxKey, pixel: (x: Int, y: Int))? {
+    ) -> (key: ListMarkerKey, pixel: (x: Int, y: Int))? {
         let frame = rectangle.frame
         let left = frame.minX * CGFloat(scale)
         let top = frame.minY * CGFloat(scale)
@@ -860,7 +874,7 @@ package final class GlyphRenderer {
         let row = top.rounded(.down)
         let limit = GlyphRasterizer.coordinateLimit
         switch rectangle.kind {
-        case .uncheckedTaskBox, .checkedTaskBox, .checkMark:
+        case .uncheckedTaskBox, .checkedTaskBox, .checkMark, .bullet:
             break
         case .background, .rule, .strikethrough, .underline:
             return nil
@@ -870,7 +884,7 @@ package final class GlyphRenderer {
         else {
             return nil
         }
-        let key = TaskBoxKey(
+        let key = ListMarkerKey(
             kind: rectangle.kind,
             width: frame.width,
             height: frame.height,
@@ -1138,7 +1152,7 @@ package final class GlyphRenderer {
 /// Quads in draw order that either sample up to ``GlyphShaders/pagesPerDrawCall`` atlas pages or
 /// fill rectangles.
 private struct QuadBatch {
-    /// Whether the quads sample atlas pages, as glyphs, task boxes and check marks do.
+    /// Whether the quads sample atlas pages, as glyphs, task boxes and bullets do.
     var samplesPages: Bool
 
     /// The atlas pages that the quads sample, each at the fragment texture index of its place in

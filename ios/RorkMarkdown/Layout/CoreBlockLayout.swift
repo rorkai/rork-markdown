@@ -15,7 +15,7 @@ package import UIKit
 /// line's box where it touches no other ink, and the layout draws it there.
 ///
 /// The layout draws the glyphs of the core's runs, the backgrounds of text such as a code span's,
-/// the rules of quotes and thematic breaks, strikethroughs, underlines and task boxes as
+/// the rules of quotes and thematic breaks, strikethroughs, underlines, task boxes and bullets as
 /// ``BlockLayout`` draws them. It draws each glyph in one color, and
 /// ``changesStyleInsideGlyphs`` tells whether a glyph would need two. Carets, selections and hit
 /// tests come from the core's geometry of each paragraph, and each is as tall as its line, as in
@@ -863,7 +863,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// earlier paragraph, as the core grows lines inside a paragraph, and the lines below it move
     /// down by as much. A line also grows where the rectangles that it paints would reach into the
     /// ink of an earlier line, or its ink into the rectangles of one. Those are its backgrounds,
-    /// strikethroughs, underlines, task boxes and thematic breaks, which
+    /// strikethroughs, underlines, task boxes, bullets and thematic breaks, which
     /// ``paintedExtent(ofLine:)`` spans. A line whose ink has no height holds no glyphs and grows
     /// only for its rectangles.
     ///
@@ -1120,9 +1120,8 @@ package final class CoreBlockLayout: UnitLayout {
                     decorations(ofLine: $0, from: decorated, characters: characters)
                 }
             }
-            blockDrawing.shapes.taskBoxes = placeTaskBoxes(
-                blockText.taskBoxes,
-                in: string,
+            blockDrawing.shapes.listMarkers = placeListMarkers(
+                blockText.listMarkers,
                 characters: characters
             )
             placeThematicBreaks(blockText.thematicBreaks, characters: characters)
@@ -1344,35 +1343,31 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Places the task boxes on the tabs that hold them.
-    private func placeTaskBoxes(
-        _ spans: [TaskBoxSpan],
-        in string: NSAttributedString,
+    /// Places the task boxes and bullets on the characters that hold them.
+    private func placeListMarkers(
+        _ spans: [ListMarkerSpan],
         characters: NSString
-    ) -> [TaskBox] {
-        spans.compactMap { task in
-            guard let index = line(containing: task.location) else {
+    ) -> [ListMarker] {
+        spans.compactMap { marker in
+            guard let index = line(containing: marker.range.lowerBound) else {
                 return nil
             }
-            let tab = horizontalExtents(
-                of: task.location..<(task.location + 1),
+            let extents = horizontalExtents(
+                of: marker.range,
                 onLine: index,
                 characters: characters
             )
-            guard let left = tab.first?.lowerBound, let right = tab.map(\.upperBound).max() else {
+            guard let left = extents.first?.lowerBound,
+                let right = extents.map(\.upperBound).max()
+            else {
                 return nil
             }
-            let frame = style.taskBox.frame(
-                onTab: left...right,
+            return style.listMarker(
+                marker,
+                at: left...right,
                 baseline: lines[index].baseline,
-                font: string.attribute(.font, at: task.location, effectiveRange: nil) as? UIFont,
-                isRightToLeft: placements[index].isRightToLeft
-            )
-            return TaskBox(
-                frame: frame,
-                isChecked: task.isChecked,
                 line: index,
-                style: style.taskBox
+                isRightToLeft: placements[index].isRightToLeft
             )
         }
     }
@@ -1421,7 +1416,10 @@ package final class CoreBlockLayout: UnitLayout {
         for case let decorations? in lineDecorations {
             bytes += 320 * decorations.segmentCount + 18 * decorations.glyphCount
         }
-        bytes += MemoryLayout<TaskBox>.stride * shapes.taskBoxes.count
+        bytes += shapes.listMarkers.reduce(0) {
+            $0 + MemoryLayout<ListMarker>.stride
+                + MemoryLayout<TextRectangle>.stride * $1.rectangles.count
+        }
         bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
         bytes += formulaRules.values.reduce(0) { $0 + 80 * $1.count }
         bytes += MemoryLayout<FormulaCard>.stride * formulaCards.count
@@ -1631,12 +1629,13 @@ package final class CoreBlockLayout: UnitLayout {
         return false
     }
 
-    /// Returns the heights that the backgrounds, strikethroughs, underlines, task boxes and
-    /// thematic breaks of a line span at the scales that the layout prepares, or `nil` if the line
-    /// paints none of them.
+    /// Returns the heights that the backgrounds, strikethroughs, underlines, task boxes, bullets
+    /// and thematic breaks of a line span at the scales that the layout prepares, or `nil` if the
+    /// line paints none of them.
     private func paintedExtent(ofLine index: Int) -> ClosedRange<CGFloat>? {
         var frames = index < lineBackgrounds.count ? lineBackgrounds[index].map(\.frame) : []
-        frames += shapes.taskBoxes[shapes.taskBoxIndices(lines: index..<index + 1)].map(\.frame)
+        frames += shapes.listMarkers[shapes.listMarkerIndices(lines: index..<index + 1)]
+            .map(\.frame)
         if let rule = thematicBreakRules[index] {
             frames.append(rule.frame)
         }
@@ -2139,8 +2138,8 @@ package final class CoreBlockLayout: UnitLayout {
         for rule in shapes.rules {
             ink.add(rule.frame.minX...rule.frame.maxX)
         }
-        for box in shapes.taskBoxes {
-            ink.add(box.frame.minX...box.frame.maxX)
+        for marker in shapes.listMarkers {
+            ink.add(marker.frame.minX...marker.frame.maxX)
         }
         return (ink.drawnExtent, ink.largestGlyphs)
     }
@@ -2251,7 +2250,7 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
-    /// lines, the quote rules beside them and their task boxes.
+    /// lines, the quote rules beside them, and their task boxes and bullets.
     ///
     /// Strikethroughs and underlines sit on whole pixels from the baseline, as TextKit draws them
     /// on a display with `scale` pixels per point. A rule spans the lines of its quote, also
@@ -2262,8 +2261,9 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - scale: The pixels per point of the display that the rectangles draw on.
     /// - Returns: For each line in order, its backgrounds, then its strikethroughs, then its
     ///   underlines, then the rules of its formulas, but none of these for the lines of
-    ///   ``formulaCards``. Then the thematic breaks and quote bars, then the task boxes, with the
-    ///   check mark of a checked box after it. All are in the block's coordinates.
+    ///   ``formulaCards``. Then the thematic breaks and quote bars, then the task boxes and
+    ///   bullets, with the check mark of a checked box after it. All are in the block's
+    ///   coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
         rectangles(
             lines: RangeSet(range),
@@ -2285,8 +2285,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// Draws some of the block's lines with Core Graphics, with the parts of quote rules beside
     /// them.
     ///
-    /// The lines draw their glyph runs, backgrounds, strikethroughs, underlines and task boxes,
-    /// also where their ink reaches past their boxes. Strikethroughs and underlines sit on whole
+    /// The lines draw their glyph runs, backgrounds, strikethroughs, underlines, task boxes and
+    /// bullets, also where their ink reaches past their boxes. Strikethroughs and underlines sit on whole
     /// pixels of the context from the baseline. Where a quote rule goes on past `range`, it draws
     /// only beside the boxes of the lines in `range`, so the rules of consecutive runs of lines
     /// meet without overlapping pixels. At its own ends it draws whole, even where a line's box
@@ -2332,7 +2332,7 @@ package final class CoreBlockLayout: UnitLayout {
                 )
             }
         }
-        rectangles += shapes.taskBoxRectangles(lines: range)
+        rectangles += shapes.listMarkerRectangles(lines: range)
         let runs = glyphRuns(lines: RangeSet(range), drawingIn: heights)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)

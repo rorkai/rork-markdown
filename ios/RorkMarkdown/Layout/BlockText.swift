@@ -40,7 +40,29 @@ struct ThematicBreakSpan {
     var font: UIFont
 }
 
-/// The box of a task in a list, which the layout draws in place of a bullet.
+/// The marker of a list item that the layout draws as a shape.
+struct ListMarkerSpan {
+    enum Kind {
+        /// The box of a task, which a tab holds the place of.
+        case taskBox(isChecked: Bool)
+
+        /// A bullet, which the text holds as a character that draws nothing.
+        case bullet(Bullet)
+    }
+
+    /// The UTF-16 range in ``BlockText/string`` of the tab or the character.
+    var range: Range<Int>
+
+    /// The font of the item's text, which sizes and places the marker.
+    ///
+    /// The character can end up in another font, because the layout replaces the font of a
+    /// character that the font can't draw.
+    var font: UIFont
+
+    var kind: Kind
+}
+
+/// The box of a task in a list, as a copy of the text needs it.
 package struct TaskBoxSpan: Sendable {
     /// The UTF-16 offset in ``BlockText/string`` of the tab that holds the box's place.
     package var location: Int
@@ -127,7 +149,17 @@ package struct BlockText {
             thematicBreaks.map(\.location).filter { characters.character(at: $0) == 0x200B }
         )
     }
-    private(set) var taskBoxes: [TaskBoxSpan] = []
+    private(set) var listMarkers: [ListMarkerSpan] = []
+
+    /// The boxes among ``listMarkers``, in the order of the text.
+    var taskBoxes: [TaskBoxSpan] {
+        listMarkers.compactMap { marker in
+            guard case let .taskBox(isChecked) = marker.kind else {
+                return nil
+            }
+            return TaskBoxSpan(location: marker.range.lowerBound, isChecked: isChecked)
+        }
+    }
 
     /// The UTF-16 ranges in ``string`` of the headings, in the order of the text.
     private(set) var headings: [NSRange] = []
@@ -527,8 +559,18 @@ package struct BlockText {
     }
 
     private enum Marker {
-        case text(String)
+        case number(String)
+        case bullet(Bullet)
         case task(isChecked: Bool)
+
+        /// The characters before the tab, or `nil` for a task, whose tab has none before it.
+        var text: String? {
+            switch self {
+            case let .number(number): number
+            case let .bullet(bullet): bullet.character
+            case .task: nil
+            }
+        }
     }
 
     /// What the inline elements around a run of text change about it.
@@ -752,9 +794,9 @@ package struct BlockText {
             if records[item].flags & 1 != 0 {
                 itemContext.marker = .task(isChecked: records[item].flags & 2 != 0)
             } else if isOrdered {
-                itemContext.marker = .text("\(first + position)\(delimiter)")
+                itemContext.marker = .number("\(first + position)\(delimiter)")
             } else {
-                itemContext.marker = .text(Self.bullets[(itemContext.listLevel - 1) % 3])
+                itemContext.marker = .bullet(Bullet(level: itemContext.listLevel))
             }
             var isFirst = true
             for child in children(of: item) {
@@ -771,8 +813,6 @@ package struct BlockText {
             }
         }
     }
-
-    private static let bullets = ["•", "◦", "▪︎"]
 
     /// Returns whether the core typesets a display formula, which it does for a paragraph that
     /// holds nothing else.
@@ -1043,19 +1083,40 @@ package struct BlockText {
 
     /// Appends a list item's marker followed by a tab, or for a task, the tab that holds the
     /// place of its box.
+    ///
+    /// The layout draws a bullet as a shape, so its character is clear. The character stays in the
+    /// text for copying, the selection and VoiceOver.
     private mutating func appendMarker(_ marker: Marker, style text: TextStyle) {
-        switch marker {
-        case let .text(marker):
-            var attributes = runAttributes(Inline(), text)
+        var attributes = runAttributes(Inline(), text)
+        if marker.text != nil {
             attributes[.foregroundColor] = style.markerColor
             attributes[.font] = Self.monospacedDigits(text.font)
-            string.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
+        }
+        switch marker {
+        case .number:
+            break
+        case let .bullet(bullet):
+            let end = string.length + bullet.character.utf16.count
+            listMarkers.append(
+                ListMarkerSpan(
+                    range: string.length..<end,
+                    font: text.font,
+                    kind: .bullet(bullet)
+                )
+            )
+            attributes[.foregroundColor] = UIColor.clear
         case let .task(isChecked):
-            taskBoxes.append(TaskBoxSpan(location: string.length, isChecked: isChecked))
-            string.append(
-                NSAttributedString(string: "\t", attributes: runAttributes(Inline(), text))
+            listMarkers.append(
+                ListMarkerSpan(
+                    range: string.length..<(string.length + 1),
+                    font: text.font,
+                    kind: .taskBox(isChecked: isChecked)
+                )
             )
         }
+        string.append(
+            NSAttributedString(string: "\(marker.text ?? "")\t", attributes: attributes)
+        )
     }
 
     /// Returns the outer markers that have room on a first line before the marker that starts at
@@ -1083,7 +1144,7 @@ package struct BlockText {
         var next = start
         for outer in outerMarkers.reversed() {
             var width = outer.gutter
-            if case let .text(marker) = outer.marker {
+            if let marker = outer.marker.text {
                 let font = Self.monospacedDigits(outer.text.font)
                 width = max(
                     width,
