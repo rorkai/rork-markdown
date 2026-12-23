@@ -214,12 +214,17 @@ fn a_cell_that_fits_a_column_narrower_than_its_steps_does_not_wrap() {
 }
 
 #[test]
-fn equal_columns_take_the_same_long_word_after_the_table_starts_to_scroll() {
-    let header = [(200.0, 40.0), (200.0, 40.0), (10.0, 10.0)];
-    let words = [137.0, 136.0, 50.0, 320.0, 320.0].map(|width| (width, width));
-    let cells = cells(3, &[&header[..], &words].concat());
-    let widths = column_widths(&cells, 3, &PHONE).unwrap_or_default();
-    assert_eq!(widths, [320.0, 320.0, 56.0]);
+fn equal_columns_take_the_same_long_word_around_the_start_of_a_scroll() {
+    let widths = |header: [(f32, f32); 3], words: &[f32]| {
+        let words = words.iter().map(|&width| (width, width));
+        let cells = cells(3, &header.into_iter().chain(words).collect::<Vec<_>>());
+        column_widths(&cells, 3, &PHONE).unwrap_or_default()
+    };
+    let (long, short) = ((200.0, 40.0), (10.0, 10.0));
+    let before = widths([long, short, long], &[320.0, 50.0, 320.0]);
+    assert_eq!(before, [320.0, 56.0, 320.0]);
+    let after = widths([long, long, short], &[137.0, 136.0, 50.0, 320.0, 320.0]);
+    assert_eq!(after, [320.0, 320.0, 56.0]);
 }
 
 #[test]

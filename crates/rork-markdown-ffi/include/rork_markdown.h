@@ -2316,10 +2316,10 @@ RmdStatus rmd_word_ranges(const uint8_t *text,
  * While a table streams, its last cell gets wider and new cells follow it. That makes no column
  * wider while an earlier cell of the column wraps, as long as no measure gets smaller and the
  * `word` of the last cell stays as it is once more text follows the word. The one exception is the
- * cell that makes the table wider than `metrics.width`, which can widen every column once. A cell
- * that is back on one line after that counts as one that never wrapped. No column of such a table
- * gets narrower while more of it arrives. The widths depend only on the arguments, so a table that
- * streamed ends up with the widths that it has when it is laid out at once.
+ * cell that makes the table wider than `metrics.width`, which can change the width of every column
+ * once. A cell that is back on one line after that counts as one that never wrapped. No column of
+ * such a table gets narrower while more of it arrives. The widths depend only on the arguments, so
+ * a table that streamed ends up with the widths that it has when it is laid out at once.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when a measure is negative or not finite, when the
  * column of a cell is not below `column_count`, and when `cells` is null with a nonzero

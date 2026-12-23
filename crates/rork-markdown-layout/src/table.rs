@@ -19,9 +19,10 @@
 //! table makes no column wider while an earlier cell of the column wraps, because a wider column
 //! would put that cell back on fewer lines, and the table would get shorter while someone reads
 //! it. The one exception is the cell that makes the table wider than the reply. The columns then
-//! widen once, all together, because a table that scrolls and wraps all the same would cost its
-//! reader both. A cell that is back on one line after that counts as one that never wrapped. No
-//! column of a table that scrolls gets narrower.
+//! change once, all together, because a table that scrolls and wraps all the same would cost its
+//! reader both. The rules for a table that scrolls then hold for its earlier cells too, so a cell
+//! that is back on one line counts as one that never wrapped. No column of a table that scrolls
+//! gets narrower.
 //!
 //! So a word counts only when it starts its cell and no cell before it wraps in its column. The
 //! words of the header all count, because the header row arrives as a whole. A word that does not
@@ -157,12 +158,17 @@ pub fn column_widths(
         return Err(Error::InvalidColumn);
     }
     let mut table = Table::new(columns, metrics);
-    let (header, body) = cells.split_at(columns.min(cells.len()));
-    for cell in header {
-        table.add(*cell, true);
-    }
-    for cell in body {
-        table.add(*cell, false);
+    table.add_all(cells);
+    if table.scrolls() {
+        let mut scrolling = Table {
+            always_scrolls: true,
+            ..Table::new(columns, metrics)
+        };
+        scrolling.add_all(cells);
+        for (column, earlier) in scrolling.columns.iter_mut().zip(&table.columns) {
+            column.word = column.word.max(earlier.word);
+        }
+        table = scrolling;
     }
     Ok(table.widths().into_iter().map(narrow).collect())
 }
@@ -241,8 +247,7 @@ struct Column {
     text: f64,
     /// The width of the widest word that counts.
     word: f64,
-    /// Whether a cell is known to need more lines than its text has on its own while the table does
-    /// not scroll.
+    /// Whether a cell is known to need more lines than its text has on its own.
     wraps: bool,
 }
 
@@ -270,6 +275,9 @@ struct Table {
     widest_total: f64,
     /// The widths of the text of all columns together, in whole steps.
     text_total: f64,
+    /// Whether the columns take the widths of a table that scrolls from the first cell on, even
+    /// while the cells still fit.
+    always_scrolls: bool,
 }
 
 impl Table {
@@ -297,6 +305,14 @@ impl Table {
             least_total: 0.0,
             widest_total: 0.0,
             text_total: 0.0,
+            always_scrolls: false,
+        }
+    }
+
+    /// Takes in all cells of the table in reading order, with the header row first.
+    fn add_all(&mut self, cells: &[CellWidths]) {
+        for (index, cell) in cells.iter().enumerate() {
+            self.add(*cell, index < self.columns.len());
         }
     }
 
@@ -304,14 +320,13 @@ impl Table {
     /// cell of its column wraps.
     ///
     /// Whether one wraps matters only for a word that is wider than the column has to be already.
-    /// Later cells undo it only when they make the table scroll.
+    /// Later cells never undo it.
     fn add(&mut self, cell: CellWidths, is_header: bool) {
         let (text, word) = (f64::from(cell.text), f64::from(cell.word));
         let old = self.columns[cell.column];
         let mut new = old;
         if word > old.word.max(self.least) {
-            let wrapped = old.wraps && !self.scrolls();
-            new.wraps = wrapped || !is_header && self.wraps(old);
+            new.wraps = old.wraps || !is_header && self.wraps(old);
             if !new.wraps {
                 new.word = word;
             }
@@ -326,7 +341,7 @@ impl Table {
 
     /// Returns whether the table is wider than the reply even with the least widths.
     fn scrolls(&self) -> bool {
-        self.least_total > self.room
+        self.always_scrolls || self.least_total > self.room
     }
 
     /// Returns whether a cell of a column needs more lines than its text has on its own.
