@@ -41,11 +41,15 @@ struct ThematicBreakSpan {
 }
 
 /// The box of a task in a list, which the layout draws in place of a bullet.
-struct TaskBoxSpan {
+package struct TaskBoxSpan: Sendable {
     /// The UTF-16 offset in ``BlockText/string`` of the tab that holds the box's place.
-    var location: Int
+    package var location: Int
 
-    var isChecked: Bool
+    package var isChecked: Bool
+
+    /// Returns the character that stands for a box in a copy, where other items have their bullet
+    /// or number.
+    static func character(isChecked: Bool) -> String { isChecked ? "\u{2611}" : "\u{2610}" }
 }
 
 /// A formula that the core typesets from its text.
