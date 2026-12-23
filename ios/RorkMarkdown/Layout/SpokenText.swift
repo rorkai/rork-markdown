@@ -32,6 +32,7 @@ struct SpokenText {
                 opening: formula.delimiters.opening,
                 closing: formula.delimiters.closing,
                 isDisplay: formula.isDisplay,
+                isIsolated: formula.isIsolated,
                 isClosed: formula.isClosed,
                 showsSource: false
             )

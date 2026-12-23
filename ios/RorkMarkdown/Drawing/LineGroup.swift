@@ -182,9 +182,9 @@ package struct LineGroup: Sendable {
     /// line may break.
     ///
     /// An attachment is a box in which the host shows a picture or another view of its own. A
-    /// display formula is one piece on a line of its own. The piece's box, not its glyphs, gives
-    /// its caret positions and hit area, and the runs of a formula and their glyphs may overlap and
-    /// come in any order.
+    /// display formula is one piece, which has a line of its own unless it follows other text, such
+    /// as the marker of a list item. The piece's box, not its glyphs, gives its caret positions and
+    /// hit area, and the runs of a formula and their glyphs may overlap and come in any order.
     package struct Piece: Equatable, Sendable {
         /// The identity of the formula, which is the offset of its opening delimiter in the reply's
         /// source, in UTF-16 code units, or the identity that the host gave the attachment.

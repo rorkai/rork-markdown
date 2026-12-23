@@ -87,8 +87,8 @@ package struct TaskBoxSpan: Sendable {
 struct FormulaSpan {
     /// The UTF-16 range in ``BlockText/string`` of the formula's text.
     ///
-    /// An inline formula lies between U+2066 and U+2069, or runs from U+2066 to the end of its
-    /// paragraph while it is open. A display formula is a paragraph of its own.
+    /// An ``isIsolated`` formula lies between U+2066 and U+2069, or runs from U+2066 to the end of
+    /// its paragraph while it is open. Any other is a paragraph of its own.
     var range: NSRange
 
     /// The offset of the formula's opening delimiter in the reply's source, in UTF-16 code units.
@@ -102,6 +102,10 @@ struct FormulaSpan {
     var isClosed: Bool
 
     var isDisplay: Bool
+
+    /// Whether the formula lies between U+2066 and U+2069, as every inline formula and a display
+    /// formula after the marker of a list item do.
+    var isIsolated: Bool
 
     /// The font of the text around the formula, which gives the formula its size and sets the
     /// words of its `\text`.
@@ -749,7 +753,7 @@ package struct BlockText {
             appendQuote(at: index, context: context)
         case .list:
             appendList(at: index, context: context)
-        case .math where typesetsFormula(at: index, context: context):
+        case .math where typesetsFormula(at: index):
             appendDisplayFormula(at: index, context: context)
         case .code, .math:
             var code = context
@@ -1131,15 +1135,12 @@ package struct BlockText {
         return insets
     }
 
-    /// Returns whether the core typesets a display formula, which it does for a paragraph that
-    /// holds nothing else.
+    /// Returns whether the core typesets a display formula.
     ///
-    /// A formula that starts a list item shares its paragraph with the item's marker, and a
-    /// formula that splits into units is longer than the core typesets. Both show their source, as
+    /// A formula that splits into units is longer than the core typesets, so it shows its source, as
     /// every formula does when TextKit 2 lays out the text.
-    private func typesetsFormula(at index: Int, context: Context) -> Bool {
-        fonts != nil && context.marker == nil && context.outerMarkers.isEmpty
-            && (index > 0 || rootChildren == nil)
+    private func typesetsFormula(at index: Int) -> Bool {
+        fonts != nil && (index > 0 || rootChildren == nil)
     }
 
     /// Returns the color of a display formula, which is that of the text around it unless the style
@@ -1149,24 +1150,35 @@ package struct BlockText {
     }
 
     /// Appends a display formula as a paragraph of its own.
+    ///
+    /// One that starts a list item lies after the item's marker, on the same line while it fits
+    /// there. Its paragraph has the line height and the direction of an item that starts with an
+    /// inline formula.
     private mutating func appendDisplayFormula(at index: Int, context: Context) {
         let record = records[index]
-        var formula = context
-        formula.text = TextStyle(
+        let formula = TextStyle(
             font: style.mathBlock.font ?? context.text.font,
             color: mathBlockColor(in: context),
             lineHeight: .natural
         )
-        formula.isLeftToRight = true
+        let isIsolated = context.marker != nil || !context.outerMarkers.isEmpty
+        var paragraph = context
+        if !isIsolated {
+            paragraph.text = formula
+            paragraph.isLeftToRight = true
+        }
         let content = segmentText(of: index)
-        let source = Self.lines(of: content).drop { $0.allSatisfy(\.isWhitespace) }
+        var source = Self.lines(of: content).drop { $0.allSatisfy(\.isWhitespace) }
             .joined(separator: "\n")
-        appendParagraph(context: formula) { text in
+        if isIsolated, !source.isEmpty {
+            source = "\u{2066}" + source + (record.isOpenFormula ? "" : "\u{2069}")
+        }
+        appendParagraph(context: paragraph) { text in
             let start = text.string.length
             text.append(
                 source,
                 attributes: [
-                    .font: formula.text.font, .foregroundColor: formula.text.color,
+                    .font: formula.font, .foregroundColor: formula.color,
                 ]
             )
             let range = NSRange(location: start, length: text.string.length - start)
@@ -1180,7 +1192,8 @@ package struct BlockText {
                     delimiters: text.delimiters(ofFormulaAt: index, content: content),
                     isClosed: !record.isOpenFormula,
                     isDisplay: true,
-                    font: formula.text.font,
+                    isIsolated: isIsolated,
+                    font: formula.font,
                     sourceFont: text.style.code.font
                 )
             )
@@ -1670,6 +1683,7 @@ package struct BlockText {
                 delimiters: delimiters(ofFormulaAt: index, content: content),
                 isClosed: !record.isOpenFormula,
                 isDisplay: false,
+                isIsolated: true,
                 font: text.font,
                 sourceFont: style.codeSpan.font ?? text.font
             )

@@ -335,3 +335,94 @@ func codeFontGivesFormulasNoHeight() async throws {
     }
     #expect(heights[0] == heights[1])
 }
+
+/// Returns the layout of the first unit of a reply.
+@MainActor
+private func firstLayout(
+    of text: String,
+    isComplete: Bool = true
+) async throws -> CoreBlockLayout {
+    let document = mathDocument()
+    document.update(text: text, isComplete: isComplete)
+    await document.layout.laidOut()
+    return try #require(units(of: document).first?.layout as? CoreBlockLayout)
+}
+
+@MainActor
+@Test(
+    "A display formula that starts a list item lies beside the marker, in display style",
+    arguments: ["- ", "1. ", "- - ", "- > ", "> 1. "]
+)
+func displayFormulaStartsAListItem(marker: String) async throws {
+    let sum = "\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}"
+    let item = try await firstLayout(of: marker + "$$\(sum)$$")
+    let inline = try await firstLayout(of: marker + "$\(sum)$")
+    #expect(isTypeset(item))
+    #expect(item.lines.count == 1)
+    #expect(item.height > inline.height + 10)
+    let formula = try #require(item.formulas.first)
+    let start = try #require(inline.formulas.first).range.lowerBound
+    #expect(formula.range.lowerBound == start)
+    #expect(item.caretRect(at: start).minX == inline.caretRect(at: start).minX)
+    #expect(formula.source(in: item.text as NSString) == "$$\(sum)$$")
+
+    let source = marker + "$$" + sum + "$$"
+    for length in (marker.count + 3)..<source.count {
+        let open = try await firstLayout(of: String(source.prefix(length)), isComplete: false)
+        #expect(open.caretRect(at: start).minX == item.caretRect(at: start).minX)
+        #expect(open.openFormulasShownAsSource.isEmpty)
+    }
+}
+
+@MainActor
+@Test("A display formula too wide for its list item scrolls on the line below the marker")
+func wideDisplayFormulaOfAListItemScrolls() async throws {
+    let terms = (0..<20).map { "x_{\($0)}" }.joined(separator: " + ")
+    let layout = try await firstLayout(of: "- $$\(terms)$$\n- Next")
+    #expect(layout.formulas.map(\.showsSource) == [false])
+    #expect(layout.lines.count == 2)
+    #expect(layout.formulaCards.map(\.line) == [1])
+}
+
+@MainActor
+@Test("An empty display formula leaves only the marker of its list item")
+func emptyDisplayFormulaOfAListItemHoldsNothing() async throws {
+    let layout = try await firstLayout(of: "- $$\n  $$\n- Next")
+    #expect(layout.formulas.isEmpty)
+    #expect(layout.text == "\u{2022}\t")
+}
+
+@MainActor
+@Test("A large math font leaves the marker of a list item and its line alone")
+func displayFormulaLeavesTheMarkerOfItsItemAlone() async throws {
+    var style = TextSize.standard.style
+    style.mathBlock.font = .systemFont(ofSize: 60)
+    let document = mathDocument(style: style)
+    let terms = (0..<20).map { "x_{\($0)}" }.joined(separator: " + ")
+    document.update(text: "1. Text\n2. $$x$$\n3. $$\(terms)$$", isComplete: true)
+    await document.layout.laidOut()
+    let items = units(of: document).map(\.layout)
+    try #require(items.count == 3)
+    let starts = items[..<2].map { item in
+        item.caretRect(at: (item.text as NSString).range(of: "\t").location + 1).minX
+    }
+    #expect(starts[0] == starts[1])
+    #expect(items[2].lines.count == 2)
+    #expect(items[2].lines[0].bounds.height == items[0].lines[0].bounds.height)
+}
+
+@MainActor
+@Test("A display formula with a tag that starts a list item shows its source")
+func taggedDisplayFormulaOfAListItemShowsItsSource() async throws {
+    let source = "$$x = 1 \\tag{2}$$"
+    let layout = try await firstLayout(of: "1. \(source)")
+    #expect(layout.formulas.map(\.showsSource) == [true])
+    #expect(layout.formulas.first?.source(in: layout.text as NSString) == source)
+    let marker = try #require(layout.glyphRuns(lines: 0..<1).first)
+    #expect(marker.font != TextSize.standard.style.code.font)
+
+    let rows = try await firstLayout(of: "1. $$\n   x = 1\n   + 2 \\tag{2}\n   $$")
+    let text = rows.text as NSString
+    let starts = ["x", "+"].map { rows.caretRect(at: text.range(of: $0).location) }
+    #expect(starts[0].minX == starts[1].minX && starts[0].maxY <= starts[1].minY, "\(starts)")
+}

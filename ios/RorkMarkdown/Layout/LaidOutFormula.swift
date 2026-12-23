@@ -5,7 +5,7 @@ package import Foundation
 package struct LaidOutFormula: Equatable, Sendable {
     /// The UTF-16 offsets of the formula in ``UnitLayout/text``.
     ///
-    /// They take in the U+2066 before an inline formula and the U+2069 after a closed one.
+    /// They take in the U+2066 before an ``isIsolated`` formula and the U+2069 after a closed one.
     package var range: Range<Int>
 
     /// The delimiter before the formula in the reply's source, with the line break and the blank
@@ -20,6 +20,10 @@ package struct LaidOutFormula: Equatable, Sendable {
 
     package var isDisplay: Bool
 
+    /// Whether the formula lies between U+2066 and U+2069, as every inline formula and a display
+    /// formula after the marker of a list item do.
+    package var isIsolated: Bool
+
     /// Whether the formula's closing delimiter has arrived.
     package var isClosed: Bool
 
@@ -32,7 +36,7 @@ package struct LaidOutFormula: Equatable, Sendable {
     /// - Returns: The TeX, with a line feed at each of its line breaks.
     package func content(in text: NSString) -> String {
         var range = range
-        if !isDisplay, !range.isEmpty {
+        if isIsolated, !range.isEmpty {
             range = (range.lowerBound + 1)..<range.upperBound
             if isClosed, !range.isEmpty {
                 range = range.lowerBound..<(range.upperBound - 1)

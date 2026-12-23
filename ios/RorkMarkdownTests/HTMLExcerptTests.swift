@@ -103,6 +103,11 @@ private let samples = [
         gives: "<table><tr><td>$x$</td><td>1</td></tr></table>"
     ),
     HTMLSample(
+        "a display formula that starts a list item",
+        "- $$x^2$$\n- b",
+        gives: "<ul><li><p>$$x^2$$</p></li><li>b</li></ul>"
+    ),
+    HTMLSample(
         "a numbered list inside a list item",
         "- a\n  1. b\n  2. c",
         selecting: "1.\tb\n2.\tc",

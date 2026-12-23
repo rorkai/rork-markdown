@@ -43,7 +43,8 @@ func geometryFollowsEachScrolledFormula() async throws {
         let layout = unit.layout
         let formulas = layout.formulas
         try #require(formulas.count == 2 && layout.formulaCards.count == 2, comment)
-        #expect(shownCards().map(\.contentOffset) == offsets, comment)
+        #expect(shownCards().prefix(2).map(\.contentOffset) == offsets, comment)
+        #expect(shownCards().dropFirst(2).allSatisfy { $0.contentOffset == 0 }, comment)
         func position(_ offset: Int) throws -> UITextPosition {
             try #require(surface.position(from: surface.beginningOfDocument, offset: offset))
         }

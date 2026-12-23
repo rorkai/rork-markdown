@@ -22,7 +22,7 @@ use rork_markdown_math::Mode;
 /// 92 KB. A cache of 1 MB made no layout at a new width faster.
 const BOX_CACHE_LIMIT: usize = 1 << 18;
 
-/// The bytes of UTF-8 of U+2066 and of U+2069, which open and close an inline formula's isolate.
+/// The bytes of UTF-8 of U+2066 and of U+2069, which open and close the isolate of a formula.
 const ISOLATE_LENGTH: usize = 3;
 
 /// One formula of a paragraph, which the core reads from the paragraph's text and typesets.
@@ -30,10 +30,10 @@ const ISOLATE_LENGTH: usize = 3;
 #[repr(C)]
 pub struct RmdFormula {
     /// The byte offset in the paragraph's UTF-8 text where the formula starts. That is the offset
-    /// of its U+2066 for an inline formula, and 0 for a display formula.
+    /// of its U+2066, or 0 for a display formula that is the whole paragraph.
     pub start: u32,
-    /// The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
-    /// that has closed. An open inline formula and a display formula end at the end of the text or
+    /// The byte offset where the formula ends. That is the end of its U+2069 once it has closed. An
+    /// open formula and a display formula that is the whole paragraph end at the end of the text or
     /// before the separator that ends the paragraph there.
     pub end: u32,
     /// The formula's identity, which is the offset of its opening delimiter in the reply's source,
@@ -41,8 +41,11 @@ pub struct RmdFormula {
     pub identity: u32,
     /// Whether the formula's closing delimiter has arrived.
     pub closed: bool,
-    /// Whether the formula is a display formula, whose content is the whole paragraph, rather
-    /// than an inline formula between U+2066 and U+2069.
+    /// Whether the formula is a display formula rather than an inline one.
+    ///
+    /// A display formula that starts the text is the whole paragraph, without U+2066 and U+2069.
+    /// One after other text, such as the marker of a list item, lies between them as an inline
+    /// formula does.
     pub display: bool,
     /// Whether the formula lays out as its source without the core reading it, which a host asks
     /// for an open formula that `rmd_display_list_formulas_shown_as_source` named earlier in its
@@ -133,8 +136,8 @@ pub(super) struct Formulas<'a> {
 impl<'a> Formulas<'a> {
     /// Returns the formulas of `input` when each lies inside `text` as its kind asks, they come
     /// in order without overlapping, each lies inside one of `runs` unless it is empty, and a
-    /// display formula is the paragraph's only formula and spans all of its text but the separator
-    /// that ends it.
+    /// display formula that starts the text is the paragraph's only formula and spans all of its
+    /// text but the separator that ends it.
     ///
     /// It checks only that each formula lies inside a run, and the layout checks the runs.
     pub(super) fn new(
@@ -156,8 +159,8 @@ impl<'a> Formulas<'a> {
             let source = text.get(range.clone())?;
             let ends_text = matches!(&text[range.end..], "" | "\n" | "\r" | "\r\n" | "\u{2029}");
             let valid = range.start >= end
-                && if formula.display {
-                    list.len() == 1 && range.start == 0 && ends_text
+                && if Self::fills_paragraph(formula) {
+                    list.len() == 1 && ends_text
                 } else {
                     source.starts_with('\u{2066}')
                         && if formula.closed {
@@ -211,10 +214,16 @@ impl<'a> Formulas<'a> {
         .all(|font| usize::from(font) < count)
     }
 
-    /// Returns the content of `formula` in `text`, without the isolates of an inline formula.
+    /// Returns whether `formula` is a display formula that is the whole paragraph rather than one
+    /// between U+2066 and U+2069.
+    pub(super) fn fills_paragraph(formula: &RmdFormula) -> bool {
+        formula.display && formula.start == 0
+    }
+
+    /// Returns the content of `formula` in `text`, without its U+2066 and U+2069.
     pub(super) fn content<'t>(formula: &RmdFormula, text: &'t str) -> &'t str {
         let (start, end) = (formula.start as usize, formula.end as usize);
-        if formula.display {
+        if Self::fills_paragraph(formula) {
             return &text[start..end];
         }
         let closing = if formula.closed { ISOLATE_LENGTH } else { 0 };
