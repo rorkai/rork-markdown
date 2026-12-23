@@ -280,7 +280,7 @@ struct MarkdownStyleInputs: Equatable {
         style.mathBlockPadding = mathBlock.padding(in: layoutDirection)
         style.mathBlockBackground = mathBlock.background
         style.mathBlockSpacing = mathBlock.spacingBelow.map { max(0, $0) }
-        style.table = tableStyle(over: style.body)
+        style.table = tableStyle()
         if let color = thematicBreak.foregroundColor {
             style.thematicBreakColor = UIColor(color)
         }
@@ -301,13 +301,13 @@ struct MarkdownStyleInputs: Equatable {
         return style
     }
 
-    /// Returns the look of tables, whose text takes what the table style leaves open from the style
-    /// of paragraphs.
+    /// Returns the look of tables, whose text takes what the table style leaves open from the text
+    /// around the table.
     ///
     /// The least padding is the width of the border rounded up to whole points. The text of each
     /// column starts at a whole point, so less padding could put a line over the text or two lines
     /// around an empty column in the same place.
-    private func tableStyle(over body: TextStyle) -> TableStyle {
+    private func tableStyle() -> TableStyle {
         let border = max(0, table.borderWidth)
         let leastPadding = border.rounded(.up)
         let leading = max(leastPadding, table.cellLeadingPadding)
@@ -329,11 +329,9 @@ struct MarkdownStyleInputs: Equatable {
             headerBackground: UIColor(table.headerBackgroundColor)
         )
         style.spacingBelow = table.spacingBelow.map { max(0, $0) }
-        style.text = TextStyle(
-            font: table.font.map(uiFont) ?? body.font,
-            color: table.foregroundColor.map { UIColor($0) } ?? body.color,
-            lineHeight: table.lineHeight.map(LineHeightRule.init) ?? body.lineHeight
-        )
+        style.font = table.font.map(uiFont)
+        style.color = table.foregroundColor.map { UIColor($0) }
+        style.lineHeight = table.lineHeight.map(LineHeightRule.init)
         style.headerFont = table.headerFont.map(uiFont)
         style.headerColor = table.headerForegroundColor.map { UIColor($0) }
         return style

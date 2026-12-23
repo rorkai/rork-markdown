@@ -1,13 +1,13 @@
 /// A part of a list or a quote that the reply stacks as a block of its own.
 ///
-/// A code block inside a list or a quote sits on a card, as one at the root of the reply does. The
-/// list or the quote therefore splits at each of its code blocks into the text above the card, the
+/// A code block or a table inside a list or a quote sits on a card, as one at the root of the reply
+/// does. The list or the quote therefore splits at each of them into the text above the card, the
 /// card and the text below it. The pieces follow each other in document order, and the reply lays
 /// out, estimates and scrolls each of them apart.
 package struct BlockPiece: Sendable {
     /// What a piece holds.
     package enum Content: Equatable, Sendable {
-        /// The text of lists and quotes, without any code block on a card.
+        /// The text of lists and quotes, without any code block or table on a card.
         case text
 
         /// The markers of the list items whose first content is the card in the next piece.
@@ -15,7 +15,7 @@ package struct BlockPiece: Sendable {
         /// The reply places the markers beside the card instead of above it.
         case marker
 
-        /// A code block on a card.
+        /// A code block or a table on a card.
         case card
     }
 
@@ -62,8 +62,8 @@ package struct BlockPiece: Sendable {
     /// leaves free and that its markers lie on.
     ///
     /// It is that of the nearest paragraph with a letter above the card in the block, or below it
-    /// when none lies above. It is `nil` when the block has no such paragraph, and in a piece of
-    /// text.
+    /// when none lies above. In a block without such a paragraph, it is that of the first header row
+    /// with a letter. It is `nil` when no text gives a direction, and in a piece of text.
     package var isRightToLeft: Bool?
 
     /// Whether no paragraph with a letter lies above a card, so that text below it can still
@@ -131,7 +131,7 @@ package struct BlockPiece: Sendable {
 }
 
 extension BlockPiece {
-    /// The place in a block from which a search for its code blocks goes on.
+    /// The place in a block from which a search for its cards goes on.
     package struct SearchStart {
         /// The index of the first record to look at.
         var record = 0
@@ -140,10 +140,10 @@ extension BlockPiece {
         var containers: [Container] = []
     }
 
-    /// Splits a block at the code blocks inside its lists and quotes.
+    /// Splits a block at the code blocks and tables inside its lists and quotes.
     ///
     /// The time this takes grows with the lists, items, quotes, paragraphs and other blocks in the
-    /// block, but not with the text in them.
+    /// block, but not with the text in them or the rows of a table.
     ///
     /// - Parameters:
     ///   - block: The block to split.
@@ -153,7 +153,7 @@ extension BlockPiece {
         guard splits(block) else {
             return nil
         }
-        var search = CodeSearch(
+        var search = CardSearch(
             block: block,
             source: source,
             keeping: [],
@@ -189,7 +189,7 @@ extension BlockPiece {
             earlier.map {
                 SearchStart(record: $0[index].records.lowerBound, containers: $0[index].containers)
             } ?? SearchStart()
-        var search = CodeSearch(
+        var search = CardSearch(
             block: block,
             source: source,
             keeping: earlier?[..<index] ?? [],
@@ -205,8 +205,9 @@ extension BlockPiece {
     }
 }
 
-/// Finds the code blocks inside the lists and quotes of a block and splits the block at them.
-private struct CodeSearch {
+/// Finds the code blocks and tables inside the lists and quotes of a block and splits the block at
+/// them.
+private struct CardSearch {
     /// A list, an item or a quote whose children the search looks at.
     private struct OpenContainer {
         var record: Int
@@ -269,11 +270,12 @@ private struct CodeSearch {
                 start.containers = containers
             }
             let size = max(1, Int(records[index].size))
+            let holdsCards = !open.isEmpty && records[index].depth < BlockText.maximumDepth
             switch records[index].kind {
             case .list, .item, .quote:
                 open.append(OpenContainer(record: index, end: index + size, position: -1))
                 index += 1
-            case .code where !open.isEmpty && records[index].depth < BlockText.maximumDepth:
+            case .code where holdsCards, .table where holdsCards:
                 appendCard(index..<min(index + size, end))
                 index += size
                 start = BlockPiece.SearchStart(record: index)
@@ -299,22 +301,22 @@ private struct CodeSearch {
         open.map { BlockPiece.Container(record: $0.record, position: $0.position) }
     }
 
-    /// Appends the text above a code block, the markers beside it and its card.
+    /// Appends the text above a code block or a table, the markers beside it and its card.
     ///
-    /// The markers are those of the containers that start right before the code block, with nothing
+    /// The markers are those of the containers that start right before the card, with nothing
     /// between them. Such containers have no text above the card.
-    private mutating func appendCard(_ code: Range<Int>) {
+    private mutating func appendCard(_ card: Range<Int>) {
         var outerCount = open.count
         while outerCount > 0 {
             let container = open[outerCount - 1].record
             guard container >= start.record,
-                container == code.lowerBound - (open.count - outerCount + 1)
+                container == card.lowerBound - (open.count - outerCount + 1)
             else {
                 break
             }
             outerCount -= 1
         }
-        let firstMarker = outerCount < open.count ? open[outerCount].record : code.lowerBound
+        let firstMarker = outerCount < open.count ? open[outerCount].record : card.lowerBound
         if start.record < firstMarker {
             append(
                 .text,
@@ -328,11 +330,11 @@ private struct CodeSearch {
         if open[outerCount...].contains(where: { records[$0.record].kind == .item }) {
             append(
                 .marker,
-                records: firstMarker..<code.lowerBound,
+                records: firstMarker..<card.lowerBound,
                 containers: Array(containers[..<outerCount])
             )
         }
-        append(.card, records: code, containers: containers)
+        append(.card, records: card, containers: containers)
     }
 
     private mutating func append(
@@ -415,7 +417,9 @@ private struct CodeSearch {
         guard undirected > 0 else {
             return
         }
-        let below = direction(ofTextIn: found[undirected - 1].records.upperBound..<end)
+        let below =
+            direction(ofTextIn: found[undirected - 1].records.upperBound..<end)
+            ?? directionOfHeaderRows(in: found[..<undirected])
         for index in 0..<undirected where found[index].followsTextBelow {
             found[index].isRightToLeft = below
         }
@@ -424,25 +428,47 @@ private struct CodeSearch {
     /// Returns whether the first of some paragraphs and headings with a letter runs right to left,
     /// or `nil` when none has a letter.
     private func direction(ofTextIn records: some Sequence<Int>) -> Bool? {
-        for index in records {
-            if let direction = direction(ofParagraphAt: index) {
+        for index in records
+        where self.records[index].kind == .paragraph || self.records[index].kind == .heading {
+            if let direction = direction(ofTextUnder: index) {
                 return direction
             }
         }
         return nil
     }
 
-    /// Returns whether the first letter of a paragraph or a heading belongs to right-to-left text,
-    /// or `nil` for another record and without a letter.
-    private func direction(ofParagraphAt index: Int) -> Bool? {
-        guard records[index].kind == .paragraph || records[index].kind == .heading else {
-            return nil
+    /// Returns whether the first header row with a letter in some tables runs right to left, or
+    /// `nil` when none has a letter.
+    private func directionOfHeaderRows(in pieces: ArraySlice<BlockPiece>) -> Bool? {
+        for table in pieces.lazy.map(\.records)
+        where records[table.lowerBound].kind == .table && table.count > 1 {
+            if let direction = direction(ofTextUnder: table.lowerBound + 1) {
+                return direction
+            }
         }
+        return nil
+    }
+
+    /// Returns whether the first letter of the text under a record belongs to right-to-left text,
+    /// or `nil` without a letter.
+    ///
+    /// A `<br>` in a row of a table breaks the line there, so its letters do not count. Each cell of
+    /// a row is a paragraph of its own, so an isolate that a cell leaves open ends with the cell.
+    private func direction(ofTextUnder index: Int) -> Bool? {
         let end = min(index + Int(records[index].size), records.count)
         var openIsolates = 0
-        for record in records[index..<end] {
+        var position = index
+        while position < end {
+            let record = records[position]
+            position += 1
             var text = ""
             switch record.kind {
+            case .inlineHTML where records[index].kind == .row && isLineBreak(record):
+                position += max(1, Int(record.size)) - 1
+                continue
+            case .cell:
+                openIsolates = 0
+                continue
             case .text:
                 let end = min(Int(record.end), source.count)
                 text = String(decoding: source[min(Int(record.start), end)..<end], as: UTF16.self)
@@ -456,6 +482,12 @@ private struct CodeSearch {
             }
         }
         return nil
+    }
+
+    /// Returns whether inline HTML is a `<br>` tag.
+    private func isLineBreak(_ html: PatchRecord) -> Bool {
+        let range = Int(html.start)..<Int(html.end)
+        return BlockText.isLineBreak(html, in: SourceSpan(copying: range, of: source))
     }
 }
 

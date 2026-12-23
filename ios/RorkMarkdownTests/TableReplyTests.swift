@@ -541,9 +541,15 @@ func scrollUpLaysOutAFewWideRows() throws {
 }
 
 @MainActor
-@Test("Text that turns into a table leaves no gap while the table waits for its layout")
-func tableKeepsThePlaceOfItsText() async {
-    let text = "Text\n\nDay | Rain\n--- | ---\nOne | 4.2"
+@Test(
+    "Text that turns into a table leaves no gap while the table waits for its layout",
+    arguments: [
+        "Text\n\nDay | Rain\n--- | ---\nOne | 4.2",
+        "Text\n\n- Day | Rain\n  --- | ---\n  One | 4.2",
+        "Text\n\n- | Day | Rain |\n  | --- | --- |\n  | One | 4.2 |",
+    ]
+)
+func tableKeepsThePlaceOfItsText(text: String) async {
     let document = document(engine: .core)
     document.update(text: "Text", isComplete: false)
     await document.layout.laidOut()

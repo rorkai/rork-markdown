@@ -339,14 +339,14 @@ extension ReplyLayout {
     /// Returns the text between two positions in the form that a reader copies.
     ///
     /// Units of one block are joined by a line break and blocks by an empty line. Markers beside a
-    /// card share a line with the start of the code, as in the text of any other item. A line break
+    /// card share a line with the start of the code or the header row, as in the text of any other item. A line break
     /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A formula gives
     /// its TeX with the delimiters of the source. A unit that the range only touches at its edge
     /// adds nothing, and neither does a thematic break.
     ///
-    /// The cells of a table row are joined by tabs. In a table outside lists and quotes, a line break
-    /// inside a cell becomes a space when the range holds more than that cell, because a spreadsheet
-    /// starts a new row at each line break.
+    /// The cells of a table row are joined by tabs. A line break inside a cell becomes a space when
+    /// the range holds more than that cell, because a spreadsheet starts a new row at each line
+    /// break.
     ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
     package func copiedText(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {

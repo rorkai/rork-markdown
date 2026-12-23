@@ -24,7 +24,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 ## What readers see today
 
-On iOS, a reply typesets its formulas by default, and they select, copy and read aloud as this design describes. Three kinds of formula show their source. One is a display formula with a `\tag` that starts a list item. The second is a formula whose paragraph, quote or list item also holds HTML or a table. The third is a formula whose table cell also holds an image or HTML other than a `<br>`. Of the 4,255 replies with math in the [measurement of 2026-12-20](#how-the-replies-were-measured), at most 1 holds the second kind (2026-12-22). The web and Android do not draw math yet. A caller of the parser turns it on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
+On iOS, a reply typesets its formulas by default, and they select, copy and read aloud as this design describes. Three kinds of formula show their source. One is a display formula with a `\tag` that starts a list item. The second is a formula whose paragraph, quote or list item also holds HTML, unless a code block or a table lies between the two. The third is a formula whose table cell also holds an image or HTML other than a `<br>`. Of the 4,255 replies with math in the [measurement of 2026-12-20](#how-the-replies-were-measured), at most 1 holds the second kind (2026-12-22). The web and Android do not draw math yet. A caller of the parser turns it on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
 
 With math off, a formula reads as ordinary Markdown, so `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 

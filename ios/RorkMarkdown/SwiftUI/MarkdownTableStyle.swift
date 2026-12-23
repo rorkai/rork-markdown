@@ -7,8 +7,11 @@ public import SwiftUI
 /// every update of its text.
 ///
 /// The columns of a table take their widths from the text of its cells, and long text wraps. When
-/// the columns are wider than the reply together, the reader scrolls the table sideways. Tables
-/// inside lists and quotes have neither columns nor a style yet.
+/// the columns are wider than the reply together, the reader scrolls the table sideways.
+///
+/// The style applies to tables inside lists and quotes too. Such a table starts where the text
+/// around it does, and the room for its columns is at least half of the reply's width. In a quote,
+/// its text has the font, the color and the line height of the quote where the style sets none.
 ///
 /// The header row takes the bold face of the table's font, unless ``MarkdownTable/headerFont(_:)``
 /// gives it a font of its own. The space in a cell is never narrower than the lines of the table,
