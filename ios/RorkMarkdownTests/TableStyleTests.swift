@@ -94,8 +94,9 @@ func cellsKeepRoomForTheirText() async throws {
 
 @Test(
     "A table whose text fits beside wide padding does not get wider than its reply",
-    arguments: [([110, 150], 12, 310), ([100, 100, 100], 10 / 3, 320)]
-        as [(texts: [CGFloat], padding: CGFloat, width: CGFloat)]
+    arguments: [
+        ([110, 150], 12, 310), ([100, 100, 100], 10 / 3, 320), ([100, 100, 100], 4 / 3, 308),
+    ] as [(texts: [CGFloat], padding: CGFloat, width: CGFloat)]
 )
 func fittingTableStaysInsideItsReply(
     sample: (texts: [CGFloat], padding: CGFloat, width: CGFloat)
@@ -109,6 +110,19 @@ func fittingTableStaysInsideItsReply(
     )
     #expect(columns.extent.upperBound <= sample.width)
     #expect(zip(columns.widths, sample.texts).allSatisfy { $0 >= $1 - 0.01 })
+}
+
+@Test("Columns that share a reply unevenly keep their text off the line at its edge")
+func wrappedColumnsStayInsideTheBorder() {
+    let cell = TableCellMeasures(text: 900, word: 40)
+    let columns = TableColumns(
+        fitting: [TableRowMeasures(cells: [cell, cell])],
+        width: 311,
+        pointSize: 17,
+        padding: BlockPadding(top: 1, left: 1, bottom: 1, right: 1)
+    )
+    #expect(columns.extent == 0..<311)
+    #expect(columns.textEdge(ofColumn: 1) + columns.widths[1] <= 310)
 }
 
 @MainActor

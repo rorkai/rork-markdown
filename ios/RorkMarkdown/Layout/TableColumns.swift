@@ -138,7 +138,8 @@ package struct TableColumns: Equatable, Sendable {
     ///
     /// The columns start at the left edge of the reply, or at its right edge in a right-to-left
     /// table. Each column's text starts at a whole point, so that the edges of the columns stay
-    /// sharp.
+    /// sharp. That point lies at the exact place or left of it, because a point to the right could
+    /// push the text of the last column under the border.
     ///
     /// - Parameters:
     ///   - widths: The widths in points of the text of each column.
@@ -160,13 +161,13 @@ package struct TableColumns: Equatable, Sendable {
         let size = max(0, total <= width + Self.tolerance ? min(whole, width) : whole)
         extent = isRightToLeft ? (width - size)..<width : 0..<size
         var edges: [CGFloat] = []
-        var edge = isRightToLeft ? width : 0
+        var edge = (isRightToLeft ? width : 0) + padding.left + Self.tolerance
         for width in widths {
             if isRightToLeft {
                 edge -= width + sides
-                edges.append((edge + padding.left).rounded())
+                edges.append(edge.rounded(.down))
             } else {
-                edges.append((edge + padding.left).rounded())
+                edges.append(edge.rounded(.down))
                 edge += width + sides
             }
         }
@@ -211,7 +212,10 @@ package struct TableColumns: Equatable, Sendable {
         }
         let sides = padding.left + padding.right
         let fits = texts.reduce(0) { $0 + $1 + sides } <= width + Self.tolerance
-        let room = fits ? width : max(width, sides + Self.leastTextWidth * pointSize)
+        let room =
+            fits
+            ? width + Self.tolerance / 2
+            : max(width, sides + Self.leastTextWidth * pointSize)
         let metrics = RmdTableMetrics(
             width: Float(room),
             point_size: Float(pointSize),
