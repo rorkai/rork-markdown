@@ -240,14 +240,18 @@ func voiceOverPagesACard(text: String) async throws {
     #expect(!element.accessibilityScroll(.down))
     #expect(!card.scrollView.isScrollAnimating)
     #expect(element.accessibilityScroll(.left))
-    #expect(card.scrollView.isScrollAnimating)
+    #expect(card.scrollView.isScrollAnimating != UIAccessibility.isReduceMotionEnabled)
 
+    card.scrollView.setContentOffset(CGPoint(x: 10, y: 0), animated: false)
+    #expect(card.pageOffset(.left) == page)
+    #expect(card.pageOffset(.right) == 0)
     card.scrollView.setContentOffset(CGPoint(x: end - 10, y: 0), animated: false)
     #expect(card.pageOffset(.left) == end)
-    #expect(card.pageOffset(.right) == end - 10 - page)
     card.scrollView.setContentOffset(CGPoint(x: end, y: 0), animated: false)
     #expect(!element.accessibilityScroll(.left))
     #expect(!card.scrollView.isScrollAnimating)
+    let previous = try #require(card.pageOffset(.right))
+    #expect(abs(previous.remainder(dividingBy: page)) < 0.01)
     #expect(element.accessibilityScroll(.right))
 }
 

@@ -294,31 +294,41 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Returns the horizontal content offset of the scroll view that a swipe with three fingers
     /// goes to, or `nil` for a swipe up or down and at the end of the content.
     ///
-    /// A scroll view that VoiceOver scrolls itself moves by its width too (iOS 27.2, 2026-12-22).
+    /// The swipe goes to the start of the nearest page, so two swipes never stop on the same one.
     func pageOffset(_ direction: UIAccessibilityScrollDirection) -> CGFloat? {
-        let page = scrollView.bounds.width
-        let start = scrollView.contentOffset.x
-        let end = scrollView.contentSize.width - page
+        let offset = scrollView.contentOffset.x
         switch direction {
-        case .left where end - start > 1: return min(start + page, end)
-        case .right where start > 1: return max(start - page, 0)
+        case .left: return pageOffsets.filter { $0 > offset + 1 }.min()
+        case .right: return pageOffsets.filter { $0 < offset - 1 }.max()
         default: return nil
         }
     }
 
+    /// The horizontal content offsets of the scroll view at which the pages of the content start,
+    /// in reading order.
+    ///
+    /// Each page is as wide as the card, as in a scroll view that VoiceOver scrolls itself
+    /// (iOS 27.2, 2026-12-22). The last page ends with the content, so it can repeat a part of the
+    /// page before it. In a right-to-left table the first page is on the right.
+    private var pageOffsets: [CGFloat] {
+        let page = scrollView.bounds.width
+        let largest = scrollView.contentSize.width - page
+        guard page > 0, largest > 1 else {
+            return [0]
+        }
+        let distances = stride(from: 0, to: largest - 1, by: page) + [largest]
+        return unscrolledOffset > largest / 2 ? distances.map { largest - $0 } : distances
+    }
+
     /// Which page of the content shows, in the words that VoiceOver has for the pages of a page
     /// control in the reader's language, or `nil` while no assistive technology runs.
-    ///
-    /// The pages count from where the content starts, which is on the right in a right-to-left
-    /// table.
     private var pageStatus: String? {
-        let page = scrollView.bounds.width
-        func pages(in width: CGFloat) -> Int {
-            Int(((width - 1) / page).rounded(.up))
-        }
+        let offset = scrollView.contentOffset.x
+        let pages = pageOffsets
         let control = UIPageControl()
-        control.numberOfPages = pages(in: scrollView.contentSize.width)
-        control.currentPage = pages(in: abs(contentOffset))
+        control.numberOfPages = pages.count
+        control.currentPage =
+            pages.indices.min { abs(pages[$0] - offset) < abs(pages[$1] - offset) } ?? 0
         return control.accessibilityValue
     }
 
