@@ -687,7 +687,7 @@ enum CoreBenchmark {
 }
 
 /// Returns the bytes of a file that the app carries.
-private func resource(_ name: String, extension: String, subdirectory: String? = nil) -> [UInt8] {
+func resource(_ name: String, extension: String, subdirectory: String? = nil) -> [UInt8] {
     guard
         let url = Bundle.main.url(
             forResource: name,

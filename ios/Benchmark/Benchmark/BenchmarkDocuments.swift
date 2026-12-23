@@ -93,6 +93,48 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
+    /// The Markdown source of a reply with 150 formulas, 135 of them in its text.
+    ///
+    /// Its formulas, list items and paragraphs are about as many and as long as those of the
+    /// Claude attempt with the most formulas in s1K, one of the datasets of `docs/Math.md`.
+    static func mathReply() -> String {
+        String(decoding: resource("math-reply", extension: "txt"), as: UTF8.self)
+    }
+
+    /// The Markdown source of the `math` document in `fixtures/documents`.
+    static func mathDocument() -> String {
+        String(
+            decoding: resource("math", extension: "md", subdirectory: "documents"),
+            as: UTF8.self
+        )
+    }
+
+    /// The Markdown source of a paragraph with 50 formulas in its text, followed by an alignment
+    /// with as many rows as fit into a formula.
+    static func mathAtLimits() -> String {
+        let sentences = (1...50).map {
+            "Step \($0) takes $t_{\($0)} = \\frac{\($0)}{\($0 + 1)}$ of the time."
+        }
+        var alignment = "\n\\begin{aligned}\n"
+        let end = "\\end{aligned}\n"
+        var row = 1
+        while true {
+            let next =
+                "S_{\(row)} &= \\sum_{i=1}^{\(row)} i = "
+                + "\\frac{\(row)(\(row) + 1)}{2} = \(row * (row + 1) / 2) \\\\\n"
+            guard alignment.utf16.count + next.utf16.count + end.utf16.count <= longestFormula
+            else {
+                break
+            }
+            alignment += next
+            row += 1
+        }
+        return sentences.joined(separator: " ") + "\n\n$$" + alignment + end + "$$\n"
+    }
+
+    /// The length in UTF-16 code units of the longest formula that typesets.
+    private static let longestFormula = 8_192
+
     /// The Markdown source of release notes of about `length` UTF-8 bytes.
     ///
     /// Each section has a heading and a paragraph with struck text and bare links. A table of 12

@@ -548,6 +548,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func messages(for scenario: Scenario) -> [Message] {
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         highlighter = scenario.highlightsCode ? BenchmarkHighlighter() : nil
+        let mathDelimiters: MarkdownMathDelimiters = scenario.typesetsMath ? .all : []
         func earlier() -> [Message] {
             BenchmarkDocuments.transcript(messages: 20).map(Message.init)
         }
@@ -584,6 +585,21 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
         case .streamTable:
             return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
+        case .streamMath, .streamMathLimits:
+            let reply =
+                scenario.kind == .streamMath
+                ? BenchmarkDocuments.mathReply() : BenchmarkDocuments.mathAtLimits()
+            return earlier() + [
+                Message(markdown: reply, mathDelimiters: mathDelimiters, streams: true)
+            ]
+        case .scrollMath:
+            return [
+                Message(
+                    markdown: BenchmarkDocuments.mathDocument(),
+                    mathDelimiters: mathDelimiters,
+                    streams: false
+                )
+            ]
         case .scrollTranscript, .scrollTranscriptCold, .flingTranscript, .darkModeTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
         case .scrollUpTranscript:
@@ -1374,6 +1390,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 cardLines: scenario.kind == .cardSideways || scenario.kind == .scrollCards
                     ? scenario.cardLines : nil,
                 renderer: scenario.renderer?.rawValue,
+                typesetsMath: scenario.kind.readsMath ? scenario.typesetsMath : nil,
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
@@ -1417,6 +1434,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
         var renderer: String?
+
+        /// Whether the run typeset the formulas of its reply, or `nil` when the reply holds none.
+        var typesetsMath: Bool?
 
         /// The length of the last message's selection when the run ended.
         ///
