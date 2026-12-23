@@ -258,8 +258,9 @@ package struct PlacedCard {
     /// The language that the info string of a code block names, or `nil` if it names none.
     package let language: String?
 
-    /// Whether the block is a code block that shows code, which one has not whose opening fence just
-    /// arrived.
+    /// Whether the card shows code.
+    ///
+    /// It is `false` until the first line of the code is laid out.
     package let hasCode: Bool
 
     /// The style of the block's layout, which the card's header and colors take.
@@ -2223,8 +2224,8 @@ package final class ReplyLayout {
                         ),
                         content: content(of: entry),
                         language: entry.plan.codeLanguage,
-                        hasCode: kind == .code
-                            && (entry.units.first?.shown ?? entry.plan[0]).block.records.count > 1,
+                        hasCode: kind == .code && entry.firstUnitIndex == 0
+                            && (entry.units.first?.shown.block.records.count ?? 0) > 1,
                         style: styleReference(of: entry).style
                     )
                 )
