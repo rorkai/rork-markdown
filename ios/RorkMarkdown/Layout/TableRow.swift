@@ -39,12 +39,37 @@ package struct TableRow {
     package init(unit: LayoutUnit, layOut: @escaping CellLayout) {
         source = unit.source
         self.layOut = layOut
+        (cells, isHeader) = Self.cells(of: unit)
+    }
+
+    /// Builds the text of a cell without laying out its row.
+    ///
+    /// - Parameters:
+    ///   - column: The index of the cell's column.
+    ///   - unit: A unit of a table, which holds the table's record and one row.
+    ///   - style: The look of the text.
+    /// - Returns: The text, as ``TableRowLayout/text(ofColumn:)`` gives it for the row's layout, or
+    ///   `nil` if the row has no such cell.
+    package static func text(
+        ofColumn column: Int,
+        in unit: LayoutUnit,
+        style: LayoutStyle
+    ) -> String? {
+        let cells = cells(of: unit).cells
+        guard cells.indices.contains(column) else {
+            return nil
+        }
+        let block = cells[column].block
+        let text = BlockText(block: block, source: unit.source, style: style, width: 0)
+        return TableRowLayout.shownText(of: text.string.string)
+    }
+
+    private static func cells(of unit: LayoutUnit) -> (cells: [Cell], isHeader: Bool) {
         let records = unit.block.records
         guard let row = records.firstIndex(where: { $0.kind == .row }) else {
-            isHeader = false
-            return
+            return ([], false)
         }
-        isHeader = records[row].flags & 1 != 0
+        var cells: [Cell] = []
         let end = min(records.count, row + max(1, Int(records[row].size)))
         var position = row + 1
         while position < end {
@@ -71,6 +96,7 @@ package struct TableRow {
             )
             position = next
         }
+        return (cells, records[row].flags & 1 != 0)
     }
 
     /// Lays out each cell on lines that do not wrap and returns the widths of its text.

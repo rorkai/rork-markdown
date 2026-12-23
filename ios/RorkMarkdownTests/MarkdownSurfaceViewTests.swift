@@ -230,8 +230,9 @@ func voiceOverPagesACard(text: String) async throws {
     let page = card.scrollView.bounds.width
     let end = card.scrollView.contentSize.width - page
     try #require(end > page)
+    let last = hosted.surface.accessibilityElements?.last
     let element = try #require(
-        hosted.surface.accessibilityElements?.last as? UIAccessibilityElement
+        ((last as? TableElement)?.accessibilityElement(at: 0) ?? last) as? UIAccessibilityElement
     )
 
     #expect(card.pageOffset(.left) == page)
