@@ -113,6 +113,13 @@ private let samples = [
         "3. ```\n   a\n   ```\n4.\n5. b",
         gives: "<ol start=\"3\"><li><pre><code>a</code></pre></li><li></li><li>b</li></ol>"
     ),
+    HTMLSample(
+        "tasks from the text of the first one",
+        "- [x] **a**\n- [ ] b\n  1. [ ] c\n- d",
+        selecting: "a\n\tb\n\tc\n•\td",
+        gives: "<ul><li>\u{2611} <strong>a</strong></li>"
+            + "<li>\u{2610} b<ol><li>\u{2610} c</li></ol></li><li>d</li></ul>"
+    ),
     HTMLSample("text without formatting", "# One\n\nTwo", selecting: "wo", gives: nil),
     HTMLSample("the number of a list item", "12. **one**", selecting: "12", gives: nil),
     HTMLSample(

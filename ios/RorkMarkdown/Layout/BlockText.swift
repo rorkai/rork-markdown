@@ -62,6 +62,18 @@ struct ListMarkerSpan {
     var kind: Kind
 }
 
+/// The box of a task in a list, as a copy of the text needs it.
+package struct TaskBoxSpan: Sendable {
+    /// The UTF-16 offset in ``BlockText/string`` of the tab that holds the box's place.
+    package var location: Int
+
+    package var isChecked: Bool
+
+    /// Returns the character that stands for a box in a copy, where other items have their bullet
+    /// or number.
+    static func character(isChecked: Bool) -> String { isChecked ? "\u{2611}" : "\u{2610}" }
+}
+
 /// A formula that the core typesets from its text.
 struct FormulaSpan {
     /// The UTF-16 range in ``BlockText/string`` of the formula's text.
@@ -138,6 +150,16 @@ package struct BlockText {
         )
     }
     private(set) var listMarkers: [ListMarkerSpan] = []
+
+    /// The boxes among ``listMarkers``, in the order of the text.
+    var taskBoxes: [TaskBoxSpan] {
+        listMarkers.compactMap { marker in
+            guard case let .taskBox(isChecked) = marker.kind else {
+                return nil
+            }
+            return TaskBoxSpan(location: marker.range.lowerBound, isChecked: isChecked)
+        }
+    }
 
     /// The UTF-16 ranges in ``string`` of the headings, in the order of the text.
     private(set) var headings: [NSRange] = []
@@ -651,13 +673,17 @@ package struct BlockText {
         case .row:
             appendCell(ofRow: index, context: context)
         case .thematicBreak:
-            appendParagraph(context: context) { _ in }
+            var line = context
+            if index == 0 {
+                line.text = style.thematicBreakLine
+            }
+            appendParagraph(context: line) { _ in }
             thematicBreaks.append(
                 ThematicBreakSpan(
                     location: string.length - 1,
-                    inset: context.indent,
-                    trailingInset: context.trailingIndent,
-                    font: context.text.font
+                    inset: line.indent,
+                    trailingInset: line.trailingIndent,
+                    font: line.text.font
                 )
             )
         default:

@@ -184,6 +184,7 @@ struct BlockValues<Value: Sendable>: Sendable {
     var mathBlock: Value
 
     var table: Value
+    var thematicBreak: Value
 
     /// The value of every other block, and of headings without a value of their own.
     var other: Value
@@ -204,6 +205,7 @@ struct BlockValues<Value: Sendable>: Sendable {
         case .code: codeBlock
         case .math: mathBlock
         case .table: table
+        case .thematicBreak: thematicBreak
         default: other
         }
     }
@@ -350,11 +352,15 @@ package struct LayoutStyle: Sendable {
     /// The space in points below display formulas, or `nil` for ``blockSpacing``.
     package var mathBlockSpacing: CGFloat?
 
+    /// The space in points below thematic breaks, or `nil` for ``blockSpacing``.
+    package var thematicBreakSpacing: CGFloat?
+
     /// The padding of headings of levels 1 to 6, in that order.
     package var headingPadding: [BlockPadding]
 
     package var codeBlockPadding: BlockPadding
     package var mathBlockPadding: BlockPadding
+    package var thematicBreakPadding: BlockPadding
 
     package var table: TableStyle
 
@@ -363,6 +369,7 @@ package struct LayoutStyle: Sendable {
 
     package var codeBlockBackground: BlockBackground?
     package var mathBlockBackground: BlockBackground?
+    package var thematicBreakBackground: BlockBackground?
 
     /// The row with the language and the copy button at the top of each code block at the root
     /// of the reply, or `nil` for code blocks without one.
@@ -428,13 +435,16 @@ package struct LayoutStyle: Sendable {
         headingSpacing: [CGFloat?],
         codeBlockSpacing: CGFloat?,
         mathBlockSpacing: CGFloat?,
+        thematicBreakSpacing: CGFloat?,
         headingPadding: [BlockPadding],
         codeBlockPadding: BlockPadding,
         mathBlockPadding: BlockPadding,
+        thematicBreakPadding: BlockPadding,
         table: TableStyle,
         headingBackgrounds: [BlockBackground?],
         codeBlockBackground: BlockBackground?,
         mathBlockBackground: BlockBackground?,
+        thematicBreakBackground: BlockBackground?,
         codeHeader: CodeHeaderStyle?,
         listIndent: CGFloat,
         markerSpacing: CGFloat,
@@ -459,13 +469,16 @@ package struct LayoutStyle: Sendable {
         self.headingSpacing = headingSpacing
         self.codeBlockSpacing = codeBlockSpacing
         self.mathBlockSpacing = mathBlockSpacing
+        self.thematicBreakSpacing = thematicBreakSpacing
         self.headingPadding = headingPadding
         self.codeBlockPadding = codeBlockPadding
         self.mathBlockPadding = mathBlockPadding
+        self.thematicBreakPadding = thematicBreakPadding
         self.table = table
         self.headingBackgrounds = headingBackgrounds
         self.codeBlockBackground = codeBlockBackground
         self.mathBlockBackground = mathBlockBackground
+        self.thematicBreakBackground = thematicBreakBackground
         self.codeHeader = codeHeader
         self.listIndent = listIndent
         self.markerSpacing = markerSpacing
@@ -580,14 +593,28 @@ package struct LayoutStyle: Sendable {
         table.text ?? body
     }
 
-    /// The padding of the blocks at the root of the reply, which headings, code blocks and display
-    /// formulas have.
+    /// The style of the empty line that holds the rule of a thematic break at the root of the
+    /// reply.
+    ///
+    /// The line is as tall as the rule, so that the padding of the break is all the space around
+    /// the rule. The font is half that tall, because a line is never shorter than its font.
+    var thematicBreakLine: TextStyle {
+        TextStyle(
+            font: .systemFont(ofSize: thematicBreakHeight / 2),
+            color: body.color,
+            lineHeight: .exact(points: thematicBreakHeight)
+        )
+    }
+
+    /// The padding of the blocks at the root of the reply, which headings, code blocks, display
+    /// formulas and thematic breaks have.
     var blockPadding: BlockValues<BlockPadding> {
         BlockValues(
             headings: headingPadding,
             codeBlock: codeBlockPadding,
             mathBlock: mathBlockPadding,
             table: .zero,
+            thematicBreak: thematicBreakPadding,
             other: .zero
         )
     }
@@ -599,19 +626,21 @@ package struct LayoutStyle: Sendable {
             codeBlock: codeBlockSpacing ?? blockSpacing,
             mathBlock: mathBlockSpacing ?? blockSpacing,
             table: table.spacingBelow ?? blockSpacing,
+            thematicBreak: thematicBreakSpacing ?? blockSpacing,
             other: blockSpacing
         )
     }
 
     /// The backgrounds of the blocks at the root of the reply, where `nil` draws none.
     ///
-    /// Headings, code blocks and display formulas can have one.
+    /// Headings, code blocks, display formulas and thematic breaks can have one.
     var blockBackground: BlockValues<BlockBackground?> {
         BlockValues(
             headings: headingBackgrounds,
             codeBlock: codeBlockBackground,
             mathBlock: mathBlockBackground,
             table: nil,
+            thematicBreak: thematicBreakBackground,
             other: nil
         )
     }
@@ -691,13 +720,16 @@ package struct LayoutStyle: Sendable {
             headingSpacing: Array(repeating: nil, count: headingStyles.count),
             codeBlockSpacing: nil,
             mathBlockSpacing: nil,
+            thematicBreakSpacing: nil,
             headingPadding: Array(repeating: .zero, count: headingStyles.count),
             codeBlockPadding: codeBlockPadding,
             mathBlockPadding: Self.mathBlockInsets,
+            thematicBreakPadding: Self.thematicBreakInsets(for: traits),
             table: Self.standardTable,
             headingBackgrounds: Array(repeating: nil, count: headingStyles.count),
             codeBlockBackground: Self.codeBlockCard,
             mathBlockBackground: nil,
+            thematicBreakBackground: nil,
             codeHeader: codeHeader,
             listIndent: indent(22),
             markerSpacing: scaled(6),
@@ -713,7 +745,7 @@ package struct LayoutStyle: Sendable {
             quoteRuleWidth: 3,
             quoteRuleColor: .separator,
             thematicBreakHeight: 1,
-            thematicBreakColor: .separator,
+            thematicBreakColor: Self.standardThematicBreakColor,
             quoteTextColor: .secondaryLabel
         )
         style.dynamicTypeSize = DynamicTypeSize(traits.preferredContentSizeCategory) ?? .large
@@ -791,6 +823,19 @@ extension LayoutStyle {
 
     /// The space in points between the edges of a display formula's block and the formula.
     package static let mathBlockInsets = BlockPadding(top: 4, bottom: 4)
+
+    /// The color of the rule that draws a thematic break.
+    package static let standardThematicBreakColor = UIColor.separator
+
+    /// Returns the space between the edges of a thematic break and its rule, which is about the
+    /// space that a line of the body text would have around the rule.
+    ///
+    /// - Parameter traits: The traits whose content size the space follows.
+    /// - Returns: The space, which is 10 points above and below at the standard size.
+    package static func thematicBreakInsets(for traits: UITraitCollection) -> BlockPadding {
+        let inset = UIFontMetrics(forTextStyle: .body).scaledValue(for: 10, compatibleWith: traits)
+        return BlockPadding(top: inset, bottom: inset)
+    }
 
     /// The card that code blocks draw behind their code.
     package static let codeBlockCard = BlockBackground(
