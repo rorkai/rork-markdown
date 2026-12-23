@@ -503,7 +503,7 @@ struct StripTests {
                 of: reply,
                 signature: signature,
                 in: cache,
-                content: { emptyStrip(width: 100, height: signature.height, scale: 2) }
+                drawing: { emptyStrip(width: 100, height: signature.height, scale: 2) }
             ) { image in
                 heights.append(image?.frame.height ?? 0)
             }
@@ -551,7 +551,7 @@ struct StripTests {
                 of: reply,
                 signature: signature,
                 in: cache,
-                content: { emptyStrip(width: 100, height: 128, scale: 1) }
+                drawing: { emptyStrip(width: 100, height: 128, scale: 1) }
             )
             await cache.rendersFinished()
             count += 1
@@ -588,7 +588,7 @@ struct StripTests {
                 of: reply,
                 signature: signature,
                 in: cache,
-                content: { emptyStrip(width: 100, height: 128, scale: 2) }
+                drawing: { emptyStrip(width: 100, height: 128, scale: 2) }
             )
         }
         func state(of image: StripImage) -> IOSurfacePurgeabilityState {
@@ -642,7 +642,7 @@ struct StripTests {
                 ),
                 of: reply,
                 signature: signature,
-                content: { emptyStrip(width: 100 + CGFloat(index), height: 128, scale: 2) },
+                drawing: { emptyStrip(width: 100 + CGFloat(index), height: 128, scale: 2) },
                 owner: completion == nil ? nil : ObjectIdentifier(document),
                 completion: completion
             )
@@ -666,57 +666,128 @@ struct StripTests {
         #expect(cache.statistics.stripsRendered == 7)
     }
 
-    @Test("A dynamic color whose provider belongs to the main actor draws in a strip")
-    func mainActorColorDrawsInAStrip() async throws {
-        try await loadStripRenderer()
-        let cache = StripCache()
-        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
-        let reply = document.layout
-        let font = UIFont.systemFont(ofSize: 17)
-        var character: UniChar = 65
-        var glyph: CGGlyph = 0
-        #expect(CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1))
-        let color = UIColor { traits in
-            MainActor.assertIsolated()
-            return traits.userInterfaceStyle == .dark ? .white : .black
-        }
-        let run = GlyphRun(
-            font: font,
-            glyphs: [glyph],
-            positions: [CGPoint(x: 10, y: 40)],
-            color: color
-        )
-        let signature = StripSignature(
-            units: [StripUnit(serial: 1, top: 0, heights: 0..<20)],
-            height: 128
-        )
-        let key = StripKey(
-            reply: ObjectIdentifier(reply),
-            width: 100,
-            scale: 2,
-            style: .light,
-            contrast: .normal,
-            level: .base,
-            index: 0
-        )
-        requestShownStrip(
-            key,
-            of: reply,
-            signature: signature,
-            in: cache,
-            content: {
-                StripContent(
-                    runs: [run],
-                    rectangles: [],
-                    width: 100,
-                    height: 128,
-                    scale: 2,
-                    traits: UITraitCollection(userInterfaceStyle: .light)
-                )
+    @Test("The strips of a pass resolve a color once, and the next pass resolves it again")
+    func stripsOfAPassResolveAColorOnce() throws {
+        var resolutions = 0
+        var theme = UIColor.black
+        var style = TextSize.standard.style
+        style.body.color = UIColor { _ in
+            MainActor.assumeIsolated {
+                resolutions += 1
+                return theme
             }
+        }
+        let sample = LayoutSample(name: "paragraph", document: .paragraph(LayoutSamples.latin))
+        let layout = try #require(sample.layouts(style: style).first)
+        layout.prepareGlyphRuns()
+        resolutions = 0
+        for (pass, color) in [UIColor.black, .white].enumerated() {
+            theme = color
+            var colors = ResolvedColors(traits: UITraitCollection(userInterfaceStyle: .light))
+            for _ in 0..<3 {
+                let strip = StripDrawing(
+                    units: [
+                        .init(
+                            lines: RangeSet(0..<1),
+                            of: layout,
+                            top: 0,
+                            stripHeight: 128,
+                            scale: 1
+                        )
+                    ],
+                    width: LayoutSample.width,
+                    height: 128,
+                    scale: 1,
+                    colors: &colors
+                )
+                var white: CGFloat = 0.5
+                strip.content().runs.first?.color.getWhite(&white, alpha: nil)
+                #expect(white == CGFloat(pass))
+            }
+            #expect(resolutions == pass + 1)
+        }
+    }
+
+    @Test("Dynamic colors whose providers belong to the main actor draw in strips")
+    func mainActorColorsDrawInStrips() async throws {
+        try await loadStripRenderer()
+        func mainActorColor() -> UIColor {
+            UIColor { traits in
+                MainActor.assertIsolated()
+                return traits.userInterfaceStyle == .dark ? .white : .black
+            }
+        }
+        var style = TextSize.standard.style
+        style.body.color = mainActorColor()
+        style.codeSpan.color = mainActorColor()
+        style.codeSpan.background = mainActorColor()
+        style.link.color = mainActorColor()
+        style.link.isUnderlined = true
+        style.inlineMath.color = mainActorColor()
+        style.taskBox.borderColor = mainActorColor()
+        style.taskBox.fillColor = mainActorColor()
+        style.taskBox.checkColor = mainActorColor()
+        style.quoteRuleColor = mainActorColor()
+        style.quoteTextColor = mainActorColor()
+        style.thematicBreakColor = mainActorColor()
+        style.table.headerColor = mainActorColor()
+        style.table.headerBackground = mainActorColor()
+        style.table.card.borderColor = mainActorColor()
+        let hosted = try await HostedSurface(
+            text: """
+                A `span`, ~~struck~~ text, a [link](https://example.com) and \\(\\frac{1}{2}\\).
+
+                - [ ] Open
+                - [x] Done
+
+                > Quoted
+
+                ---
+
+                | One | Two |
+                | --- | --- |
+                | `a` | b |
+                """,
+            drawsTextWithMetal: true,
+            style: style,
+            laysOutTextWithCore: true,
+            mathDelimiters: .all
         )
+        #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.tileCount == 0)
+    }
+
+    @Test("A strip draws the lines that it was asked for after a later change replaces them")
+    func waitingStripDrawsTheLinesItWasAskedFor() async throws {
+        try await loadStripRenderer()
+        let hosted = try await HostedSurface(
+            text: "One",
+            drawsTextWithMetal: true,
+            isComplete: false,
+            laysOutTextWithCore: true
+        )
+        let layout = hosted.document.layout
+        let cache = StripCache.shared
+        let drawStrip = cache.drawStrip
+        let strips = HeldStrips()
+        var drawnGlyphs: [Int] = []
+        cache.drawStrip = { drawing in
+            let image = await strips.draw(drawing)
+            drawnGlyphs.append(image?.content.runs.reduce(0) { $0 + $1.glyphs.count } ?? 0)
+            return image
+        }
+        defer {
+            cache.drawStrip = drawStrip
+        }
+        for text in ["One two", "One two three"] {
+            hosted.document.update(text: text, isComplete: false)
+            await layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            await strips.started(atLeast: 1)
+        }
+        strips.finishAll()
         await cache.rendersFinished()
-        #expect(cache.contains(key, of: reply, signature: signature))
+        #expect(drawnGlyphs == [7, 13])
     }
 
     @Test("Strips that draw at the same time get different serials")
@@ -746,7 +817,7 @@ struct StripTests {
                 of: reply,
                 signature: signature,
                 in: cache,
-                content: { emptyStrip(width: 100, height: 128, scale: 2) }
+                drawing: { emptyStrip(width: 100, height: 128, scale: 2) }
             )
         }
         await cache.rendersFinished()
@@ -1605,7 +1676,7 @@ struct StripTests {
 ///   - reply: The reply that `key` names.
 ///   - signature: What the strip has to draw.
 ///   - cache: The cache to ask.
-///   - content: Builds the strip's content.
+///   - drawing: Describes what the strip draws.
 ///   - completion: Called with the strip once it draws, or with `nil` if it fails.
 @MainActor
 private func requestShownStrip(
@@ -1613,14 +1684,14 @@ private func requestShownStrip(
     of reply: ReplyLayout,
     signature: StripSignature,
     in cache: StripCache,
-    content: () -> StripContent,
+    drawing: () -> StripDrawing,
     completion: @escaping (StripImage?) -> Void = { _ in }
 ) {
     cache.request(
         key,
         of: reply,
         signature: signature,
-        content: content,
+        drawing: drawing,
         owner: ObjectIdentifier(cache)
     ) { image, _ in
         if let image {
@@ -1631,15 +1702,9 @@ private func requestShownStrip(
 }
 
 @MainActor
-private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripContent {
-    StripContent(
-        runs: [],
-        rectangles: [],
-        width: width,
-        height: height,
-        scale: scale,
-        traits: UITraitCollection(userInterfaceStyle: .light)
-    )
+private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripDrawing {
+    var colors = ResolvedColors(traits: UITraitCollection(userInterfaceStyle: .light))
+    return StripDrawing(units: [], width: width, height: height, scale: scale, colors: &colors)
 }
 
 /// Draws the strips of a test's cache with the shared renderer, each only once the test lets it
@@ -1655,10 +1720,10 @@ private final class HeldStrips {
 
     /// Records a strip that the cache starts, waits until the test lets it finish, and draws it.
     ///
-    /// - Parameter content: What the strip draws.
+    /// - Parameter drawing: What the strip draws.
     /// - Returns: The strip, or `nil` if the renderer fails.
-    func draw(_ content: StripContent) async -> StripImage? {
-        startedWidths.append(content.width)
+    func draw(_ drawing: StripDrawing) async -> StripImage? {
+        startedWidths.append(drawing.width)
         let ready = startWaiters.filter { $0.count <= startedWidths.count }
         startWaiters.removeAll { $0.count <= startedWidths.count }
         for waiter in ready {
@@ -1667,7 +1732,7 @@ private final class HeldStrips {
         if !isFinishingAll {
             await withCheckedContinuation { held.append($0) }
         }
-        return await StripRenderer.shared?.render(content)
+        return await StripRenderer.shared?.render(drawing)
     }
 
     /// Returns once the cache has started at least a number of strips.

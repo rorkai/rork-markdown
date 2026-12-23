@@ -299,6 +299,159 @@ func negativeWidthHasCards() async {
     #expect(document.layout.cards(in: area).map(\.frame.width) == [0, 0])
 }
 
+/// A table of four short columns and many rows, in which a cell deep inside is the widest one of
+/// its column although cells with narrower letters are longer.
+private let longTable: String = {
+    let rows = (1...500).map { row in
+        let name =
+            switch row {
+            case 300: "WWWWWWWWWW"
+            case 201...205: "iiiiiiiiiiii"
+            default: "Row \(row)"
+            }
+        return "| \(row) | \(name) | \(row * 7) mm | yes |"
+    }
+    return (["| No | Name | Rain | Dry |", "| --: | --- | --: | --- |"] + rows)
+        .joined(separator: "\n")
+}()
+
+@MainActor
+@Test(
+    "The first frame of a long table shows rows before a job measures the others",
+    arguments: [false, true]
+)
+func longTableShowsRowsAtOnce(startsAtTheEnd: Bool) async throws {
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: .max
+    )
+    let reply = document.layout
+    reply.synchronousBudget = .zero
+    document.update(text: longTable, isComplete: true)
+    reply.visibleHeight = 600
+    let top = startsAtTheEnd ? reply.height - 600 : 0
+    reply.ensureLayout(in: top..<top + 600)
+    let first = rows(of: reply)
+    #expect(first.count > 10 && first.count < 40)
+    #expect((first.last?.row.text.hasPrefix("500") ?? false) == startsAtTheEnd)
+    let estimate = try #require(first.first?.row.columns)
+    #expect(first.allSatisfy { $0.row.columns == estimate })
+
+    reply.ensureLayout(in: (top - 300)..<(top + 900))
+    let more = rows(of: reply)
+    #expect(more.count > first.count)
+    #expect(more.allSatisfy { $0.row.columns == estimate })
+
+    jobs.isHolding = false
+    jobs.start(at: 0)
+    await reply.laidOut()
+    let final = rows(of: reply)
+    let expected = rows(of: await laidOut(longTable, engine: .core))
+    try #require(final.count == 501)
+    #expect(final.map(\.row.columns) == expected.map(\.row.columns))
+    #expect(final[0].row.columns != estimate)
+    #expect(final.map(\.top) == expected.map(\.top))
+}
+
+@MainActor
+@Test("Rows that a first frame laid out too tall get their final height from the job")
+func estimatedRowsKeepNoHeight() async throws {
+    let source = (1...300).map { row in
+        let name =
+            switch row {
+            case 100: "Several short words that wrap"
+            case 201...204: String(repeating: "Lilli", count: 9)
+            default: "Row \(row)"
+            }
+        let note = String(repeating: "A note on several lines. ", count: 1 + row % 5)
+        return "| \(name) | \(note) |"
+    }
+    let table = (["| Name | Notes |", "| --- | --- |"] + source).joined(separator: "\n")
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: 440,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: .max
+    )
+    let whole = ReplyDocument(width: 440, style: TextSize.standard.style)
+    whole.update(text: table, isComplete: true)
+    await whole.layout.laidOut()
+    let expected = rows(of: whole.layout)
+    let reply = document.layout
+    reply.synchronousBudget = .zero
+    document.update(text: table, isComplete: true)
+    reply.ensureLayout(in: 0..<600)
+    #expect(zip(rows(of: reply), expected).contains { $0.row.height > $1.row.height })
+    jobs.isHolding = false
+    jobs.start(at: 0)
+    await reply.laidOut()
+    #expect(rows(of: reply).map(\.row.height) == expected.map(\.row.height))
+}
+
+@MainActor
+@Test("Text does not run out of a column that an estimate made too narrow for it")
+func narrowColumnsGetNoTextBeforeTheJob() async throws {
+    let table =
+        (["| Day | | Rain |", "| --- | --- | --- |"]
+        + (1...300).map { "| \($0) | \($0 > 38 ? "🌻" : "iii") | Dry |" })
+        .joined(separator: "\n")
+    var style = TextSize.standard.style
+    style.table.cellPadding = BlockPadding(top: 1, left: 12, bottom: 1, right: 12)
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        schedule: jobs.schedule,
+        largeTextLength: .max
+    )
+    let reply = document.layout
+    reply.synchronousBudget = .zero
+    document.update(text: table, isComplete: true)
+    reply.ensureLayout(in: 0..<300)
+    reply.ensureLayout(in: 0..<1_500)
+    let narrow = try #require(rows(of: reply).last?.row.columns.widths[1])
+    #expect(reply.allUnits().last?.id.index == 38)
+    jobs.isHolding = false
+    while jobs.isHoldingAJob {
+        jobs.startNext()
+    }
+    await reply.laidOut()
+    #expect(rows(of: reply).count == 301)
+    #expect((rows(of: reply).last?.row.columns.widths[1] ?? 0) > narrow)
+}
+
+@MainActor
+@Test("A table that gets long before its first job keeps the rows that show")
+func growingTableKeepsTheRowsThatShow() async throws {
+    func table(rows: Int) -> String {
+        (["| Day | Note |", "| --- | --- |"] + (1...rows).map { "| \($0) | Dry |" })
+            .joined(separator: "\n")
+    }
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule,
+        largeTextLength: .max
+    )
+    let reply = document.layout
+    reply.synchronousBudget = .zero
+    document.update(text: table(rows: 30), isComplete: false)
+    reply.ensureLayout(in: 0..<300)
+    let shown = rows(of: reply).map(\.row.text)
+    #expect(shown.count < 31)
+    jobs.start(at: 0)
+    document.update(text: table(rows: 300), isComplete: false)
+    reply.ensureLayout(in: 80..<680)
+    #expect(rows(of: reply).map(\.row.text) == shown)
+    await jobs.held()
+    #expect(rows(of: reply).count == 31)
+}
+
 @MainActor
 @Test("A frame lays out only a few rows of a table with many columns")
 func frameLaysOutAFewWideRows() async throws {
@@ -329,4 +482,34 @@ func frameLaysOutAFewWideRows() async throws {
     }
     await reply.laidOut()
     #expect(rows(of: reply).count == 31)
+}
+
+@MainActor
+@Test("A scroll up in a long table lays out no more rows at once than any other frame")
+func scrollUpLaysOutAFewWideRows() throws {
+    func line(_ cell: String) -> String {
+        "|" + String(repeating: " \(cell) |", count: 64)
+    }
+    let table = ([line("a"), line("---")] + Array(repeating: line("b"), count: 150))
+        .joined(separator: "\n")
+    let jobs = HeldJobs()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        schedule: jobs.schedule
+    )
+    let reply = document.layout
+    document.update(text: table, isComplete: true)
+    let top = reply.height / 2
+    reply.anchor = top
+    for _ in 0..<8 {
+        reply.ensureLayout(in: top..<(top + 800), followsAnchor: true)
+    }
+    let shown = rows(of: reply).count
+    let columnCount = try #require(rows(of: reply).first?.row.columns.widths.count)
+    reply.anchor = top - 300
+    reply.ensureLayout(in: (top - 300)..<(top + 500), followsAnchor: true)
+    let added = rows(of: reply).count - shown
+    #expect(added > 0)
+    #expect(added * columnCount <= 256)
 }

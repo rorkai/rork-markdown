@@ -493,6 +493,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 TextMessage(id: 0, document: BenchmarkDocuments.transcript(messages: 1)[0])
             ]
             replyToOpen = TextMessage(id: 1, text: BenchmarkDocuments.releaseNotes())
+        case .openLongTableSwiftUI:
+            textMessages = [
+                TextMessage(id: 0, document: BenchmarkDocuments.transcript(messages: 1)[0])
+            ]
+            replyToOpen = TextMessage(
+                id: 1,
+                document: BenchmarkDocuments.longTableReply(columns: scenario.tableColumns)
+            )
         default:
             let reply = BenchmarkDocuments.longReply()
             textMessages =
@@ -570,8 +578,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             let reply = BenchmarkDocuments.longReply()
             return earlier()
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
-        case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI, .coreAppends, .coreFormulas,
-            .coreLayout:
+        case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI, .openLongTableSwiftUI,
+            .coreAppends, .coreFormulas, .coreLayout:
             return []
         case .streamCode:
             return earlier() + [
@@ -617,6 +625,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return BenchmarkDocuments.mathChat().map {
                 Message(markdown: $0, mathDelimiters: mathDelimiters, streams: false)
             }
+        case .streamLongTable:
+            let reply = BenchmarkDocuments.longTableReply(columns: scenario.tableColumns)
+            return earlier()
+                + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
         case .scrollTranscript, .scrollTranscriptCold, .flingTranscript, .darkModeTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
         case .scrollUpTranscript:
@@ -625,6 +637,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return BenchmarkDocuments.reversalTranscript().map(Message.init)
         case .scrollLong, .restyleLong, .resizeLong:
             return [Message(BenchmarkDocuments.longReply())]
+        case .scrollLongTable:
+            return [
+                Message(BenchmarkDocuments.longTableReply(columns: scenario.tableColumns))
+            ]
         case .scrollParagraph:
             return [Message(BenchmarkDocuments.longParagraph())]
         case .relayoutMarkers:
@@ -1414,6 +1430,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 codeLines: scenario.kind == .streamCode ? scenario.codeLines : nil,
                 cardLines: scenario.kind == .cardSideways || scenario.kind == .scrollCards
                     ? scenario.cardLines : nil,
+                tableColumns: scenario.kind.showsLongTable ? scenario.tableColumns : nil,
                 renderer: scenario.renderer?.rawValue,
                 typesetsMath: scenario.kind.readsMath
                     ? scenario.typesetsMath && ReplyLayout.laysOutTextWithCoreByDefault : nil,
@@ -1458,6 +1475,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The number of lines in each code card of `card-sideways` and `scroll-cards`, or `nil`
         /// for another scenario.
         var cardLines: Int?
+
+        /// The number of columns in the table of 1,000 rows, or `nil` for a scenario without it.
+        var tableColumns: Int?
 
         /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
         var renderer: String?

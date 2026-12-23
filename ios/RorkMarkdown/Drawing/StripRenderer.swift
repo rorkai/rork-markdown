@@ -21,7 +21,7 @@ package struct StripContent: Sendable {
     /// The number of pixels in a point.
     package var scale: CGFloat
 
-    /// The traits that resolve dynamic colors.
+    /// The traits that the colors were resolved with.
     package var traits: UITraitCollection
 
     /// The cards that the strip draws over its runs and rectangles, from the top.
@@ -88,10 +88,7 @@ package struct StripContent: Sendable {
         }
     }
 
-    /// Creates the content of a strip and resolves its dynamic colors with `traits`.
-    ///
-    /// A dynamic color's provider can be isolated to the main actor, so the colors resolve here
-    /// and the render queue never calls a provider.
+    /// Creates the content of a strip.
     ///
     /// - Parameters:
     ///   - runs: The runs, in points from the view's left edge and the strip's top.
@@ -100,8 +97,8 @@ package struct StripContent: Sendable {
     ///   - width: The view's width in points.
     ///   - height: The strip's height in points, a whole number of pixels.
     ///   - scale: The number of pixels in a point.
-    ///   - traits: The traits that resolve dynamic colors.
-    @MainActor package init(
+    ///   - traits: The traits that the colors were resolved with.
+    package init(
         runs: [GlyphRun],
         rectangles: [TextRectangle],
         cards: [Card] = [],
@@ -110,43 +107,13 @@ package struct StripContent: Sendable {
         scale: CGFloat,
         traits: UITraitCollection
     ) {
-        self.runs = Self.resolve(runs, with: traits)
-        self.rectangles = Self.resolve(rectangles, with: traits)
-        self.cards = cards.map { card in
-            var card = card
-            card.background = Self.resolve(card.background, with: traits)
-            card.border = Self.resolve(card.border, with: traits)
-            card.runs = Self.resolve(card.runs, with: traits)
-            card.rectangles = Self.resolve(card.rectangles, with: traits)
-            return card
-        }
+        self.runs = runs
+        self.rectangles = rectangles
+        self.cards = cards
         self.width = width
         self.height = height
         self.scale = scale
         self.traits = traits
-    }
-
-    private static func resolve(_ color: UIColor, with traits: UITraitCollection) -> UIColor {
-        UIColor(cgColor: color.resolvedColor(with: traits).cgColor)
-    }
-
-    private static func resolve(_ runs: [GlyphRun], with traits: UITraitCollection) -> [GlyphRun] {
-        runs.map { run in
-            var run = run
-            run.color = resolve(run.color, with: traits)
-            return run
-        }
-    }
-
-    private static func resolve(
-        _ rectangles: [TextRectangle],
-        with traits: UITraitCollection
-    ) -> [TextRectangle] {
-        rectangles.map { rectangle in
-            var rectangle = rectangle
-            rectangle.color = resolve(rectangle.color, with: traits)
-            return rectangle
-        }
     }
 }
 
@@ -340,6 +307,14 @@ package final class StripRenderer {
             )
         }
         return true
+    }
+
+    /// Collects what a strip draws, draws it and returns once the GPU finishes it.
+    ///
+    /// - Parameter drawing: What the strip draws.
+    /// - Returns: The strip, or `nil` if the renderer cannot draw it.
+    package func render(_ drawing: StripDrawing) async -> StripImage? {
+        await render(drawing.content())
     }
 
     /// Draws a strip and returns once the GPU finishes it.

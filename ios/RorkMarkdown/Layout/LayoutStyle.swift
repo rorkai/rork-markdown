@@ -121,6 +121,10 @@ package struct TaskBoxStyle: Sendable {
             TextRectangle(kind: .checkMark, frame: frame, color: checkColor),
         ]
     }
+
+    /// The colors of the rectangles that ``rectangles(in:isChecked:)`` returns for either kind of
+    /// task.
+    var colors: [UIColor] { [borderColor, fillColor, checkColor] }
 }
 
 /// The space in points that a block keeps between its edges and its text.

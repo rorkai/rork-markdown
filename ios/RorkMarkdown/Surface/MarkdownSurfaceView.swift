@@ -575,6 +575,10 @@ package final class MarkdownSurfaceView: UIView {
     /// main thread, so the observer runs on the main actor.
     private var contentSizeObservation: NSKeyValueObservation?
 
+    /// The visible part of the view in its latest layout pass, or `nil` before the first pass since
+    /// the view changed windows.
+    private var latestPassArea: CGRect?
+
     private struct TileKey: Hashable {
         var serial: UInt64
 
@@ -710,6 +714,12 @@ package final class MarkdownSurfaceView: UIView {
             setParentOfHostingControllers(pageController)
         }
         observeScrollView()
+        latestPassArea = nil
+        if window == nil || scrollView == nil {
+            ViewMoveObserver.main.remove(self)
+        } else {
+            ViewMoveObserver.main.add(self)
+        }
         setNeedsLayout()
         addTextInteractionAtNextFrame()
     }
@@ -738,6 +748,7 @@ package final class MarkdownSurfaceView: UIView {
         if !waitedForStrips {
             performPendingScroll()
         }
+        latestPassArea = visibleRect()
         layOutVisibleArea()
         updateStripWait()
         if stripWaitStart != nil {
@@ -760,6 +771,78 @@ package final class MarkdownSurfaceView: UIView {
         if window != nil {
             setParentOfHostingControllers(pageController)
             reply?.didDraw()
+            layer.setNeedsDisplay()
+        }
+    }
+
+    /// Lays the view out again if a view around it moved it after its latest layout pass.
+    ///
+    /// Core Animation displays the layers of a commit after it has laid out every view, so the
+    /// commit already shows the text at the place where the view ended up. Each layout pass marks
+    /// the layer for display. The layer itself draws nothing.
+    package override func display(_ layer: CALayer) {
+        if needsLayoutAfterMove() {
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
+    }
+
+    /// Returns whether the view needs a layout pass because it moved after its latest one.
+    ///
+    /// UIKit lays the view out when its own size changes, but not when a view around it moves. A
+    /// cell that takes a new height in steps can move the view by more than a screen, for example.
+    /// A view that is more than half a screen away from the visible area before and after a move
+    /// needs no pass, and the move then only updates the reply's anchor.
+    ///
+    /// While an animation shows the move, the reader still sees the part that was visible before,
+    /// and a pass can drop text there that is not visible at the new place. The view then needs the
+    /// pass only once the animation ends.
+    func needsLayoutAfterMove() -> Bool {
+        let visible = visibleRect()
+        guard let latestPassArea, visible != latestPassArea else {
+            return false
+        }
+        let isNear = [latestPassArea, visible].contains {
+            $0.insetBy(dx: 0, dy: -$0.height / 2).intersects(bounds)
+        }
+        guard isNear else {
+            self.latestPassArea = visible
+            if reply?.anchorOwner === self {
+                updateAnchor()
+            }
+            return false
+        }
+        let shown = latestPassArea.intersection(bounds)
+        return shown.isEmpty || visible.contains(shown) || !isMovedByAnimation
+    }
+
+    /// Whether an animation moves the view inside the enclosing scroll view.
+    ///
+    /// An animation of the scroll view itself, such as that of a page that slides in, moves the
+    /// view and the visible area together.
+    private var isMovedByAnimation: Bool {
+        var current: CALayer? = layer
+        while let layer = current, layer !== scrollView?.layer {
+            let animations = (layer.animationKeys() ?? []).compactMap(layer.animation(forKey:))
+            if animations.contains(where: Self.moves) {
+                return true
+            }
+            current = layer.superlayer
+        }
+        return false
+    }
+
+    /// Returns whether an animation changes the place of the layer that has it or of the layers
+    /// inside that one.
+    private static func moves(_ animation: CAAnimation) -> Bool {
+        if let group = animation as? CAAnimationGroup {
+            return group.animations?.contains(where: moves) ?? false
+        }
+        guard let keyPath = (animation as? CAPropertyAnimation)?.keyPath else {
+            return false
+        }
+        return ["position", "bounds", "transform", "sublayerTransform"].contains {
+            keyPath.hasPrefix($0)
         }
     }
 
@@ -1182,6 +1265,7 @@ package final class MarkdownSurfaceView: UIView {
             pendingStripLayers[index] = nil
         }
         var isReady = true
+        var colors = ResolvedColors(traits: traits)
         let cards = cardDrawing
         for index in indices {
             guard
@@ -1224,8 +1308,8 @@ package final class MarkdownSurfaceView: UIView {
                 key,
                 of: reply,
                 signature: plan.signature,
-                content: {
-                    Self.stripContent(of: plan, width: width, scale: scale, traits: traits)
+                drawing: {
+                    Self.stripDrawing(of: plan, width: width, scale: scale, colors: &colors)
                 },
                 owner: ObjectIdentifier(self)
             ) { [weak self, weak reply] image, signature in
@@ -2099,6 +2183,7 @@ package final class MarkdownSurfaceView: UIView {
         var hasVisibleStrip = false
         var notReady: Set<Int> = []
         let coveredCards = cardsCoveredByTiles
+        var colors = ResolvedColors(traits: traitCollection)
         for (index, plan) in plans {
             wantedStripSignatures[index] = plan.signature
             let isVisible = visibleIndices.contains(index)
@@ -2122,7 +2207,14 @@ package final class MarkdownSurfaceView: UIView {
                 ) {
                     showStrip(image, key: key, plan: plan, at: index)
                 } else {
-                    requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
+                    requestStrip(
+                        key,
+                        of: reply,
+                        plan: plan,
+                        at: index,
+                        scale: scale,
+                        colors: &colors
+                    )
                 }
                 continue
             }
@@ -2150,7 +2242,7 @@ package final class MarkdownSurfaceView: UIView {
             else {
                 continue
             }
-            requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
+            requestStrip(key, of: reply, plan: plan, at: index, scale: scale, colors: &colors)
         }
         removePendingStrips()
         for (index, strip) in stripLayers where !indices.contains(index) {
@@ -2234,22 +2326,23 @@ package final class MarkdownSurfaceView: UIView {
     ///   - plan: What the strip draws.
     ///   - index: The strip's index from ``ReplyLayout/stripOrigin``.
     ///   - scale: The number of pixels in a point.
+    ///   - colors: The colors that the strips of the same pass share.
     private func requestStrip(
         _ key: StripKey,
         of reply: ReplyLayout,
         plan: StripPlan,
         at index: Int,
-        scale: CGFloat
+        scale: CGFloat,
+        colors: inout ResolvedColors
     ) {
         let width = bounds.width
-        let traits = traitCollection
         let geometry = stripGeometry
         StripCache.shared.request(
             key,
             of: reply,
             signature: plan.signature,
-            content: {
-                Self.stripContent(of: plan, width: width, scale: scale, traits: traits)
+            drawing: {
+                Self.stripDrawing(of: plan, width: width, scale: scale, colors: &colors)
             },
             owner: ObjectIdentifier(self)
         ) { [weak self, weak reply] image, signature in
@@ -2400,6 +2493,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         let geometry = stripKey(of: reply, width: width, traits: traits)
+        var colors = ResolvedColors(traits: traits)
         for index in stripIndices(from: range.lowerBound, to: range.upperBound, of: reply) {
             var key = geometry
             key.index = index
@@ -2420,7 +2514,7 @@ package final class MarkdownSurfaceView: UIView {
                 key,
                 of: reply,
                 signature: plan.signature,
-                content: { stripContent(of: plan, width: width, scale: scale, traits: traits) }
+                drawing: { stripDrawing(of: plan, width: width, scale: scale, colors: &colors) }
             )
             if startsRender {
                 StripCache.shared.notePrepared()
@@ -2723,105 +2817,45 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Returns what a strip draws, in the strip's coordinates.
-    private static func stripContent(
+    /// Returns what a strip draws.
+    private static func stripDrawing(
         of plan: StripPlan,
         width: CGFloat,
         scale: CGFloat,
-        traits: UITraitCollection
-    ) -> StripContent {
-        let reach = ReplyLayout.lineReach
-        let heights = -reach..<plan.signature.height + reach
-        var runs: [GlyphRun] = []
-        var rectangles: [TextRectangle] = []
-        for (unit, lines, offset) in plan.units {
-            let band = heights.lowerBound - offset..<heights.upperBound - offset
-            for run in unit.layout.glyphRuns(lines: lines, drawingIn: band) {
-                runs.append(run.offsetBy(dx: 0, dy: offset))
-            }
-            for var rectangle in unit.layout.rectangles(
-                lines: lines,
-                drawingIn: band,
-                scale: scale
-            ) {
-                rectangle.frame = rectangle.frame.offsetBy(dx: 0, dy: offset)
-                rectangles.append(rectangle)
+        colors: inout ResolvedColors
+    ) -> StripDrawing {
+        let height = plan.signature.height
+        func placed(
+            _ units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
+        ) -> [StripDrawing.Unit] {
+            units.map { unit, lines, offset in
+                StripDrawing.Unit(
+                    lines: lines,
+                    of: unit.layout,
+                    top: offset,
+                    stripHeight: height,
+                    scale: scale
+                )
             }
         }
-        let cards = plan.cards.map { card in
-            let background = card.block.background
-            let content = cardContent(
-                of: card.units,
-                movedBy: -card.contentOffset,
-                in: card.frame.minX..<card.frame.maxX,
-                drawingIn: heights,
-                scale: scale
-            )
-            return StripContent.Card(
-                frame: card.frame,
-                contentArea: card.contentArea,
-                mask: cardMask(of: card.block, frame: card.frame, scale: scale),
-                background: background?.color ?? .clear,
-                border: background?.borderColor ?? .clear,
-                runs: content.runs,
-                rectangles: content.rectangles
-            )
-        }
-        return StripContent(
-            runs: runs,
-            rectangles: rectangles,
-            cards: cards,
+        return StripDrawing(
+            units: placed(plan.units),
+            cards: plan.cards.map { card in
+                StripDrawing.Card(
+                    frame: card.frame,
+                    contentArea: card.contentArea,
+                    maskKey: cardMaskKey(of: card.block, frame: card.frame, scale: scale),
+                    background: card.block.background?.color ?? .clear,
+                    border: card.block.background?.borderColor ?? .clear,
+                    contentOffset: card.contentOffset,
+                    units: placed(card.units)
+                )
+            },
             width: width,
-            height: plan.signature.height,
+            height: height,
             scale: scale,
-            traits: traits
+            colors: &colors
         )
-    }
-
-    /// Returns the glyph runs and rectangles of a card's units moved sideways, without the
-    /// glyphs and rectangles that lie farther than ``StripRenderer/horizontalMargin`` from some
-    /// columns.
-    ///
-    /// - Parameters:
-    ///   - units: Each unit with the lines to draw and the distance from the drawn area's top to
-    ///     the unit's top.
-    ///   - dx: How far the content moves to the right from where it lies before a scroll.
-    ///   - columns: The horizontal range that shows the content, from the drawn area's left edge.
-    ///   - heights: The band of heights to draw, from the drawn area's top.
-    ///   - scale: The number of pixels in a point.
-    /// - Returns: The runs and rectangles of the content, moved into the drawn area.
-    private static func cardContent(
-        of units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)],
-        movedBy dx: CGFloat,
-        in columns: Range<CGFloat>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> (runs: [GlyphRun], rectangles: [TextRectangle]) {
-        let margin = StripRenderer.horizontalMargin
-        let reach = columns.lowerBound - margin..<columns.upperBound + margin
-        let unmoved = reach.lowerBound - dx..<reach.upperBound - dx
-        var runs: [GlyphRun] = []
-        var rectangles: [TextRectangle] = []
-        for (unit, lines, offset) in units {
-            let band = heights.lowerBound - offset..<heights.upperBound - offset
-            for run in unit.layout.glyphRuns(lines: lines, drawingIn: band) {
-                if let run = run.trimmingGlyphs(outside: unmoved)?.offsetBy(dx: dx, dy: offset) {
-                    runs.append(run)
-                }
-            }
-            for var rectangle in unit.layout.rectangles(
-                lines: lines,
-                drawingIn: band,
-                scale: scale
-            ) {
-                rectangle.frame = rectangle.frame.offsetBy(dx: dx, dy: offset)
-                if rectangle.frame.maxX > reach.lowerBound, rectangle.frame.minX < reach.upperBound
-                {
-                    rectangles.append(rectangle)
-                }
-            }
-        }
-        return (runs, rectangles)
     }
 
     /// Returns whether strips draw a card.
@@ -2852,14 +2886,15 @@ package final class MarkdownSurfaceView: UIView {
             && longest <= StripRenderer.maximumPixelWidth
     }
 
-    /// Returns the coverage of a card's background, content and border at a frame.
-    private static func cardMask(
+    /// Returns what the mask with the coverage of a card's background, content and border at a
+    /// frame is drawn for.
+    private static func cardMaskKey(
         of block: PlacedCard,
         frame: CGRect,
         scale: CGFloat
-    ) -> CardMask {
+    ) -> CardMask.Key {
         let background = block.background
-        return CardMask.mask(
+        return CardMask.key(
             cornerRadius: background?.cornerRadius ?? 0,
             borderWidth: background?.borderWidth ?? 0,
             scale: scale,
