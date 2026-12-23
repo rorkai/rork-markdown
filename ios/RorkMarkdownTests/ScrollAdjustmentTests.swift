@@ -71,7 +71,8 @@ private final class HostedChat {
         window.rootViewController = controller
         window.isHidden = false
         window.layoutIfNeeded()
-        scrollView = try #require(Self.descendants(of: controller.view).first)
+        let scrollViews: [UIScrollView] = Self.descendants(of: controller.view)
+        scrollView = try #require(scrollViews.first)
         scrollView.contentInsetAdjustmentBehavior = .never
         try await settle { self.surfaces.count == 2 && self.showsWholeReplies }
     }
@@ -110,10 +111,9 @@ private final class HostedChat {
         Self.descendants(of: scrollView)
     }
 
-    /// Lays the window out until a condition holds and every reply has its exact height, for at
-    /// most five seconds.
+    /// Lays the window out until a condition holds and every reply has its exact height.
     private func settle(until condition: () -> Bool) async throws {
-        for _ in 0..<500 {
+        for _ in 0..<1_000 {
             window.layoutIfNeeded()
             for surface in surfaces {
                 await surface.reply?.laidOut()
@@ -122,9 +122,9 @@ private final class HostedChat {
             if condition() {
                 return
             }
-            try await Task.sleep(for: .milliseconds(10))
+            await Task.yield()
         }
-        Issue.record("The scroll view never showed the change")
+        try #require(condition())
     }
 
     private static func view(_ content: Content) -> AnyView {
