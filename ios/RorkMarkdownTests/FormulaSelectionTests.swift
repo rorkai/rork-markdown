@@ -260,6 +260,7 @@ func voiceOverReadsFormulasInWords() async {
         > holds here.
 
         - $x$ is real
+        - $$y$$
 
         Пусть $a$ — положительное число.
 
@@ -280,13 +281,14 @@ func voiceOverReadsFormulasInWords() async {
             "see b",
             "c", "holds here.",
             "x", "is real",
+            "y",
             "Пусть", "а", "— положительное число.",
             "цэ",
         ]
     )
     #expect(
         elements.map(\.accessibilityLanguage) == [
-            nil, nil, "en", nil, "en", nil, "en", nil, "en", nil, nil, "ru", nil, "ru",
+            nil, nil, "en", nil, "en", nil, "en", nil, "en", nil, "en", nil, "ru", nil, "ru",
         ]
     )
     #expect(elements.first?.accessibilityTraits == .header)

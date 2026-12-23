@@ -345,6 +345,61 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     miri,
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
+fn a_display_formula_after_other_text_shares_its_line_or_takes_the_next() {
+    let _exclusive = exclusive();
+    let host = MathHost::new();
+    let sum = r"\sum_{k=1}^{n} k = \frac{n(n+1)}{2}";
+    let tab_stops = [RmdTabStop {
+        location: 20.0,
+        alignment: RMD_TAB_ALIGNMENT_LEFT,
+    }];
+    let lay_out = |content: &str, display: bool, width: f64| {
+        let text = format!("1.\t\u{2066}{content}\u{2069}");
+        let list = [RmdFormula {
+            display,
+            ..inline(3..text.len(), 7, true)
+        }];
+        let formulas = host.formulas(&list, true);
+        let style = RmdParagraphStyle {
+            width,
+            head_indent: 20.0,
+            tab_stops: tab_stops.as_ptr(),
+            tab_stop_count: tab_stops.len(),
+            ..STYLE
+        };
+        let groups = host
+            .lay_out_with_style(&text, Some(&formulas), &style)
+            .unwrap_or_default();
+        let lines = groups.iter().map(|group| group.lines.len()).sum::<usize>();
+        let pieces: Vec<_> = groups
+            .iter()
+            .flat_map(|group| group.pieces.iter().copied())
+            .collect();
+        (lines, pieces, host.shown_as_source(&text, &formulas))
+    };
+    let (lines, inline, _) = lay_out(sum, false, 1000.0);
+    assert_eq!((lines, inline.len()), (1, 2));
+    let (lines, pieces, shown_as_source) = lay_out(sum, true, 1000.0);
+    assert_eq!((lines, pieces.len()), (1, 1));
+    assert_eq!(shown_as_source, [0; 0]);
+    let display = &pieces[0];
+    assert!(display.height > inline[0].height + 5.0, "{display:?}");
+    let width = f64::from(display.right - display.left);
+    let (lines, pieces, _) = lay_out(sum, true, 20.0 + width);
+    assert_eq!((lines, pieces.len()), (1, 1));
+    assert!(!pieces[0].scrolls, "{pieces:?}");
+    let (lines, pieces, _) = lay_out(sum, true, 19.0 + width);
+    assert_eq!((lines, pieces.len()), (2, 1));
+    assert!(pieces[0].scrolls, "{pieces:?}");
+    let (_, pieces, shown_as_source) = lay_out(r"x = 1 \tag{2}", true, 1000.0);
+    assert_eq!((pieces.len(), shown_as_source), (0, vec![7]));
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
+)]
 fn attachments_lie_around_a_formula_and_never_inside_it() {
     let _exclusive = exclusive();
     let host = MathHost::new();
@@ -523,10 +578,13 @@ fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
         vec![inline(2..8, 2, true)],
         vec![inline(2..9, 2, false)],
         vec![inline(2..20, 2, true)],
-        vec![RmdFormula {
-            display: true,
-            ..second
-        }],
+        vec![
+            RmdFormula {
+                display: true,
+                ..inline(0..2, 0, true)
+            },
+            first,
+        ],
     ] {
         let formulas = host.formulas(&list, true);
         assert_eq!(

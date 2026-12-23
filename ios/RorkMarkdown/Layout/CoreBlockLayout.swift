@@ -471,7 +471,7 @@ package final class CoreBlockLayout: UnitLayout {
             formulas = formulas.dropFirst(paragraphFormulas.count)
             let paragraphAttachments = attachments.prefix { $0.location < NSMaxRange(range) }
             attachments = attachments.dropFirst(paragraphAttachments.count)
-            let paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
+            var paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
             if paragraphText.utf16.count(where: { $0 == 0x09 }) > Self.maximumTabsOnLine {
                 return false
             }
@@ -485,7 +485,7 @@ package final class CoreBlockLayout: UnitLayout {
             let (runs, coreFormulas, firstLayout) = try layOut(
                 range,
                 of: string,
-                text: paragraphText,
+                text: &paragraphText,
                 style: coreStyle,
                 formulas: paragraphFormulas,
                 attachments: coreAttachments,
@@ -521,6 +521,7 @@ package final class CoreBlockLayout: UnitLayout {
                         opening: formula.delimiters.opening,
                         closing: formula.delimiters.closing,
                         isDisplay: formula.isDisplay,
+                        isIsolated: formula.isIsolated,
                         isClosed: formula.isClosed,
                         showsSource: showsSource
                     )
@@ -643,7 +644,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameters:
     ///   - paragraph: The UTF-16 range of the paragraph in `string`.
     ///   - string: The block's text, which changes only in the fonts of formulas.
-    ///   - text: The text of the paragraph as the core takes it.
+    ///   - text: The text of the paragraph as the core takes it. When a display formula beside a
+    ///     marker shows its source, the text gets its U+2028 back, so that the lines after the first
+    ///     start where the item's text does.
     ///   - coreStyle: The style of the paragraph.
     ///   - formulas: The formulas of the paragraph.
     ///   - attachments: The attachments of the paragraph.
@@ -655,7 +658,7 @@ package final class CoreBlockLayout: UnitLayout {
     private func layOut(
         _ paragraph: NSRange,
         of string: NSMutableAttributedString,
-        text: String,
+        text: inout String,
         style coreStyle: CoreFontState.ParagraphStyle,
         formulas: ArraySlice<FormulaSpan>,
         attachments: [CoreFontState.Attachment],
@@ -665,6 +668,11 @@ package final class CoreBlockLayout: UnitLayout {
         [CoreFontState.StyleRun], CoreFontState.Formulas?, CoreDisplayList
     ) {
         while true {
+            if let formula = formulas.first, formula.isDisplay, formula.isIsolated,
+                shownAsSource.contains(formula.identity)
+            {
+                text = string.mutableString.substring(with: paragraph)
+            }
             let coreFormulas = try coreFormulas(
                 formulas,
                 in: text,
@@ -677,7 +685,7 @@ package final class CoreBlockLayout: UnitLayout {
                 string.addAttribute(
                     .font,
                     value: formula.sourceFont,
-                    range: formula.isDisplay ? paragraph : formula.range
+                    range: formula.isIsolated ? formula.range : paragraph
                 )
             }
             let runs = try styleRuns(of: paragraph, in: string, text: text, fonts: fonts)

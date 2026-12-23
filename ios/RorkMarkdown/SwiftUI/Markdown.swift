@@ -37,9 +37,10 @@ import UIKit
 ///
 /// The view typesets TeX math between the delimiters that
 /// ``SwiftUICore/View/markdownMathDelimiters(_:)`` sets, which are all of them by default. A
-/// display formula that starts a list item shows its source. So does a formula whose paragraph,
-/// quote or list item also holds HTML or a table, and one whose table cell also holds an image or
-/// HTML other than a `<br>`.
+/// display formula that starts a list item lies beside the item's marker, or below it when it is
+/// wider than the room there. One with a `\tag` shows its source there. So does a formula whose
+/// paragraph, quote or list item also holds HTML or a table, and one whose table cell also holds an
+/// image or HTML other than a `<br>`.
 ///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a

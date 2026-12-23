@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 21u
+#define RMD_ABI_VERSION 22u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -552,12 +552,12 @@ typedef struct {
 typedef struct {
   /**
    * The byte offset in the paragraph's UTF-8 text where the formula starts. That is the offset
-   * of its U+2066 for an inline formula, and 0 for a display formula.
+   * of its U+2066, or 0 for a display formula that is the whole paragraph.
    */
   uint32_t start;
   /**
-   * The byte offset where the formula ends. That is the end of its U+2069 for an inline formula
-   * that has closed. An open inline formula and a display formula end at the end of the text or
+   * The byte offset where the formula ends. That is the end of its U+2069 once it has closed. An
+   * open formula and a display formula that is the whole paragraph end at the end of the text or
    * before the separator that ends the paragraph there.
    */
   uint32_t end;
@@ -571,8 +571,11 @@ typedef struct {
    */
   bool closed;
   /**
-   * Whether the formula is a display formula, whose content is the whole paragraph, rather
-   * than an inline formula between U+2066 and U+2069.
+   * Whether the formula is a display formula rather than an inline one.
+   *
+   * A display formula that starts the text is the whole paragraph, without U+2066 and U+2069.
+   * One after other text, such as the marker of a list item, lies between them as an inline
+   * formula does.
    */
   bool display;
   /**
@@ -1914,19 +1917,22 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * `formulas` is null for a paragraph without formulas. Otherwise it lists the paragraph's
  * formulas, which the core reads from the text and typesets in the math font that it names, at
  * that font's point size. An inline formula lies in the text as U+2066, its content and, once it
- * closes, U+2069, so that it is one left-to-right isolate. A display formula is the whole
- * paragraph, whose text is its content without isolates. The runs give the content the font
- * whose metrics its lines hold. A formula that typesets lays out as its pieces, which the display
- * list names by the formula's identity. Its glyphs take the `math` text style,
- * the glyphs that show source which could not be typeset take the `mathError` one, and its rules
- * take the color role that `formulas` names. A formula that cannot be typeset lays out its text
- * as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
- * formula past a limit of `docs/Math.md`, one that holds something that the core does not
- * typeset, such as a `\tag` on a row of a matrix, and one whose glyphs need a font at a point
- * size that `sized_font` does not give. A formula whose `shows_source` is set lays out as its
- * text too, without the core parsing it, looking up its box or typesetting it. A display formula
- * that shows its TeX lays out as a code block does, at an infinite width without the style's tail
- * indent, and its display list has that width.
+ * closes, U+2069, so that it is one left-to-right isolate. A display formula that starts the text
+ * is the whole paragraph, whose text is its content without isolates. One after other text, such
+ * as the marker of a list item, lies between U+2066 and U+2069 as an inline formula does. It
+ * typesets in display style as one piece on the line of that text, or on the next line when it is
+ * wider than the room there. The runs give the content the font whose metrics its lines hold. A
+ * formula that typesets lays out as its pieces, which the display list names by the formula's
+ * identity. Its glyphs take the `math` text style, the glyphs that show source which could not be
+ * typeset take the `mathError` one, and its rules take the color role that `formulas` names. A
+ * formula that cannot be typeset lays out its text as the rest of the paragraph does, so its TeX
+ * shows in the style of its runs. That holds for a formula past a limit of `docs/Math.md`, one
+ * that holds something that the core does not typeset, such as a `\tag` on a row of a matrix, and
+ * one whose glyphs need a font at a point size that `sized_font` does not give. It also holds for
+ * a display formula with a `\tag` after other text. A formula whose `shows_source` is set lays out
+ * as its text too, without the core parsing it, looking up its box or typesetting it. A display
+ * formula that is the whole paragraph and shows its TeX lays out as a code block does, at an
+ * infinite width without the style's tail indent, and its display list has that width.
  * `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
  *
  * `attachments` gives the box of each attachment, in the order of the text. Each one lies at a
@@ -1958,17 +1964,17 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
  * be null only with a count or length of 0, and the language has to be UTF-8. It returns the same
  * when the formulas are null with a nonzero count, come out of order, overlap or lie across two
- * runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed, and
- * when a display formula is not the only formula or does not start the text. It returns the same
- * when a display formula or an open inline formula leaves out text after it other than the
- * separator that ends the paragraph. It also returns it when the attachments come out of order,
- * one lies inside a formula or not at a U+FFFC, or a box has a size that is not finite, a negative
- * width or a depth below the negative of its height, and when `formulas` names a font that the
- * state does not hold or a math font without a `MATH` table. The call returns
- * `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
- * style puts a glyph or a line at a position that is not finite, which a point size that is
- * negative or not finite always does. A panic leaves `*out_display_list` null, and there is
- * nothing to free.
+ * runs, and when an inline formula or a display formula after other text does not start with
+ * U+2066 or ends without U+2069 once closed. It returns the same when a display formula that
+ * starts the text is not the only formula, and when that formula or an open one leaves out text
+ * after it other than the separator that ends the paragraph. It also returns it when the
+ * attachments come out of order, one lies inside a formula or not at a U+FFFC, or a box has a size
+ * that is not finite, a negative width or a depth below the negative of its height, and when
+ * `formulas` names a font that the state does not hold or a math font without a `MATH` table. The
+ * call returns `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a
+ * value of the style puts a glyph or a line at a position that is not finite, which a point size
+ * that is negative or not finite always does. A panic leaves `*out_display_list` null, and there
+ * is nothing to free.
  *
  * # Safety
  *

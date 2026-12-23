@@ -174,8 +174,9 @@ package final class CoreFontState: Sendable {
         /// The formula's range in the paragraph's UTF-8 text.
         ///
         /// An inline formula lies in the text as U+2066, its content and, once it closes,
-        /// U+2069, so its range starts at its U+2066 and ends after its U+2069. The range of an
-        /// open formula and that of a display formula, which is all of the text, end before the
+        /// U+2069, so its range starts at its U+2066 and ends after its U+2069. So does a display
+        /// formula after other text, and one that starts the text is all of it. The range of an
+        /// open formula and that of a display formula which is all of the text end before the
         /// separator that ends the paragraph.
         package var range: Range<Int>
 
