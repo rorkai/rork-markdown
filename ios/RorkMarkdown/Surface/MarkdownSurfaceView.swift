@@ -428,8 +428,8 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
-    /// The heights of the enclosing collection view cell and of the view before the changes of the
-    /// reply that wait for a new height, or `nil` before a reply has changed in a cell.
+    /// The heights of the enclosing collection view cell and of the view at the first change of the
+    /// reply since the cell took its height, or `nil` before a reply has changed in a cell.
     private var heightsBeforeGrowth: (cell: CGFloat, view: CGFloat)?
 
     /// The reader's place in the enclosing scroll view, or `nil` while
@@ -1100,7 +1100,7 @@ package final class MarkdownSurfaceView: UIView {
                 isHeld: isHeld(scrollView)
             )
             if scrollView is UICollectionView, let cell = enclosingCell,
-                pendingShift == nil || cell.bounds.height != heightsBeforeGrowth?.cell
+                cell.bounds.height != heightsBeforeGrowth?.cell
             {
                 heightsBeforeGrowth = (cell.bounds.height, bounds.height)
             }

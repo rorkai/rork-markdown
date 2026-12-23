@@ -37,6 +37,19 @@ func readerAtTheEndOfACollectionViewFollowsIt() async throws {
     }
 }
 
+@MainActor
+@Test("A reader inside a reply keeps their text if the reply changes twice before its row grows")
+func replyThatChangesTwiceBeforeItsRowGrowsKeepsTheText() async throws {
+    let list = try await ListWithReply()
+    list.view.contentOffset.y = list.end / 2
+    let offset = list.view.contentOffset.y
+
+    await list.changeView { $0.update(text: titled(41), isComplete: false) }
+    list.view.layoutIfNeeded()
+    await list.change { $0.update(text: titled(42), isComplete: false) }
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
 /// Returns text with a title and a number of short paragraphs.
 private func titled(_ count: Int) -> String {
     "# Title\n\n" + (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
@@ -95,14 +108,19 @@ private final class ListWithReply {
     /// above the visible area. It resizes the view, moves the offset by the growth, and then lets
     /// the content and the cell take the new height.
     func change(_ update: (ReplyDocument) -> Void) async {
-        update(document)
-        await document.layout.laidOut()
+        await changeView(update)
         let growth = document.layout.height - layout.itemSize.height
-        surface.frame.size.height += growth
         layout.itemSize.height += growth
         let context = UICollectionViewFlowLayoutInvalidationContext()
         context.contentOffsetAdjustment.y = growth
         layout.invalidateLayout(with: context)
         window.layoutIfNeeded()
+    }
+
+    /// Changes the reply and gives its view the new height, but not its row.
+    func changeView(_ update: (ReplyDocument) -> Void) async {
+        update(document)
+        await document.layout.laidOut()
+        surface.frame.size.height = document.layout.height
     }
 }
