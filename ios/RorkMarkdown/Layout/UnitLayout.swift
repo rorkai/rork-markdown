@@ -48,8 +48,14 @@ package protocol UnitLayout: AnyObject {
     /// The text has only a tab in the place of a box.
     var tasks: [TaskBoxSpan] { get }
 
-    /// The offsets in ``text`` of the headings that the core laid out, in the order of the text.
+    /// The offsets in ``text`` of the headings, in the order of the text.
     var headings: [Range<Int>] { get }
+
+    /// The offsets in ``text`` where the text of another list item starts, in the order of the text.
+    ///
+    /// Text that goes on in an item after a nested list starts there anew, and so does text that
+    /// follows a list in a quote.
+    var listItemStarts: [Int] { get }
 
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
@@ -407,10 +413,6 @@ extension UnitLayout {
         let end = text.index(after: index)
         let start = text.index(before: end)
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
-    }
-
-    package var headings: [Range<Int>] {
-        []
     }
 
     /// The formulas of a layout that has none.

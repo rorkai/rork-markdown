@@ -173,6 +173,13 @@ package struct BlockText {
     /// The UTF-16 ranges in ``string`` of the headings, in the order of the text.
     private(set) var headings: [NSRange] = []
 
+    /// The UTF-16 offsets in ``string`` where the text of another list item starts, in the order of
+    /// the text.
+    private(set) var listItemStarts: [Int] = []
+
+    /// The record of the list item that the last paragraph lies in, or `nil` outside lists.
+    private var latestListItem: Int?
+
     /// The formulas that the core typesets, in the order of the text, or no formulas when TextKit
     /// 2 lays out the text, which then shows their source.
     private(set) var formulas: [FormulaSpan] = []
@@ -549,6 +556,9 @@ package struct BlockText {
     private struct Context {
         var text: TextStyle
         var listLevel = 0
+
+        /// The record of the innermost list item around the block, or `nil` outside lists.
+        var listItem: Int?
         var isQuoted = false
 
         /// The distance in points from the block's leading edge to the text.
@@ -877,6 +887,7 @@ package struct BlockText {
                 fonts: gutterFonts
             )
             itemContext.listLevel = level
+            itemContext.listItem = item
             itemContext.marker =
                 cuts.containers[item] == nil ? Marker(kind: marker, list: look) : nil
             itemContext.indent = min(context.indent + itemGutter.text, maximumIndent)
@@ -1493,6 +1504,10 @@ package struct BlockText {
         let spacingBefore = start == 0 ? 0 : context.spacingBefore
         if start == 0 {
             leadingSpacing = context.spacingBefore
+        }
+        if context.listItem != latestListItem {
+            latestListItem = context.listItem
+            listItemStarts.append(start)
         }
         let markerStart = context.marker == nil ? indent : context.markerStart
         let outerMarkers = fittingOuterMarkers(context.outerMarkers, before: markerStart)

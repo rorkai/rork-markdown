@@ -82,6 +82,8 @@ package final class CoreBlockLayout: UnitLayout {
 
     package let headings: [Range<Int>]
 
+    package let listItemStarts: [Int]
+
     package let inkCanLeaveItsLine = true
 
     /// The width in points of the widest line and the padding after it, which is at least
@@ -338,6 +340,7 @@ package final class CoreBlockLayout: UnitLayout {
         thematicBreakParagraphs = blockText.thematicBreakParagraphs
         tasks = blockText.taskBoxes
         headings = blockText.headings.map { $0.location..<NSMaxRange($0) }
+        listItemStarts = blockText.listItemStarts
         textLength = string.length
         guard !text.utf16.contains(0x0B) else {
             return nil
