@@ -266,7 +266,7 @@ package final class TableRowLayout: UnitLayout {
                 )
             }
         }
-        links = placed.flatMap { cell in
+        links = placed.filter { !Self.shownText(of: $0.layout.text).isEmpty }.flatMap { cell in
             cell.layout.links.map { link in
                 var link = link
                 link.range =
@@ -465,9 +465,18 @@ package final class TableRowLayout: UnitLayout {
 
     /// Returns the text of a cell with each formula as its source, which is empty for a cell
     /// without text.
-    package func text(ofColumn column: Int) -> String {
+    private func text(ofColumn column: Int) -> String {
         let layout = cells[column].layout
         return Self.shownText(of: layout.copiedText(in: 0..<layout.textLength) ?? "")
+    }
+
+    /// Returns the UTF-16 offsets of a cell in ``text``.
+    ///
+    /// The range of a cell without text is empty, or holds the zero-width space of the cell when it
+    /// is the only one of the row.
+    func textRange(ofColumn column: Int) -> Range<Int> {
+        let cell = cells[column]
+        return cell.start..<cell.start + cell.length
     }
 
     /// Returns what a reader sees of a cell's text, which is a zero-width space in a cell without

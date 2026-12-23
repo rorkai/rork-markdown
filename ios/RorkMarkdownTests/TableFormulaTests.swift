@@ -205,14 +205,18 @@ func deepFormulaInACellShowsItsSource() async throws {
 }
 
 @MainActor
-@Test("VoiceOver reads the TeX of a formula in a cell, and a link that fills its cell is the cell")
-func cellsReadTheirFormulasAsSource() async throws {
+@Test("VoiceOver reads the formulas of a table in words, in the language of the text near it")
+func cellsReadTheirFormulasInWords() async throws {
     let hosted = try await HostedSurface(
         text: """
-            | Law | Where |
+            $$c$$
+
+            | Энергия $E$ | $s$ |
             | --- | --- |
-            | Mean $\\bar{x}$ | [$x^2$](https://example.com/1) |
-            | $y$ | See [the $z$ page](https://example.com/2) |
+            | Сила $F = m a$ | [$x^2$](https://example.com/1) |
+            | $c$ | См. [страницу $z$](https://example.com/2) |
+
+            Вот величины, которые понадобятся для задачи.
             """,
         drawsTextWithMetal: false,
         laysOutTextWithCore: true,
@@ -225,11 +229,14 @@ func cellsReadTheirFormulasAsSource() async throws {
         .compactMap { table.accessibilityElement(at: $0) as? UIAccessibilityElement }
     #expect(
         elements.map(\.accessibilityLabel) == [
-            "Law", "Where", "Mean $\\bar{x}$", "$x^2$", "$y$", "See the $z$ page", "the $z$ page",
+            "Энергия заглавная е", "эс",
+            "Сила заглавная эф равно эм а", "икс верхний индекс 2 конец индекса",
+            "цэ", "См. страницу зэт", "страницу зэт",
         ]
     )
+    #expect(elements.map(\.accessibilityLanguage) == [nil, "ru", nil, "ru", "ru", nil, nil])
     let links = elements.filter { $0.accessibilityTraits.contains(.link) }
-    #expect(links.map(\.accessibilityLabel) == ["$x^2$", "the $z$ page"])
+    #expect(links == [elements[3], elements[6]])
 }
 
 extension StripTests {
