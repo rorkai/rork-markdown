@@ -1,4 +1,4 @@
-package import UIKit
+import UIKit
 
 /// Where a table row puts the lines of a cell.
 struct TableCellPlacement: Sendable {

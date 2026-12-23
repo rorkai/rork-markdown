@@ -1,5 +1,5 @@
 import CoreText
-package import UIKit
+import UIKit
 
 /// What a ``CoreBlockLayout`` draws, which any thread can read.
 ///

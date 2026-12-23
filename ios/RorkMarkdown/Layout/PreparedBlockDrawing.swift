@@ -1,4 +1,4 @@
-package import UIKit
+import UIKit
 
 /// What a ``BlockLayout`` draws once ``BlockLayout/prepareGlyphRuns()`` has read its glyphs from
 /// Core Text, which any thread can read.
