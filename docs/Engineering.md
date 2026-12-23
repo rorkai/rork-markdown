@@ -152,6 +152,15 @@ Every feature works with these settings, and a pull request that changes renderi
 - Light and dark appearance, switched while the view is on screen.
 - Selection and copy, which return the text the reader sees. A formula is the exception, because it copies as its TeX source with the delimiters of the reply.
 
+## Languages
+
+The commands of a link's menu and what VoiceOver reads for a copy button are in `ios/RorkMarkdown/Localizable.xcstrings`. Code reads them with `String(localized: "Copy Link", bundle: #bundle)`. iOS takes their language from the app and not from the phone, so an app that exists only in English keeps an English menu on a German phone, as it does for the system's own menus.
+
+- Use the word that iOS shows for the same command. The catalog has the words of iOS 27.2 (2026-12-23), where a code block's button reads "Copy" and then "Copied".
+- Add a language only if iOS has every word of the catalog in it. An app in any other language gets an English menu, which reads better than a menu in two languages.
+- A word that belongs to the reply, such as "checked" for a task, follows the reply's language and stays out of the catalog.
+- A regional variant with the same words as its language, such as Canadian French, needs no entry.
+
 ## Text correctness
 
 The renderer is correct for all the text people write, not only English. Every rendering change holds for these cases, and [Testing.md](Testing.md#test-categories) turns them into tests.
