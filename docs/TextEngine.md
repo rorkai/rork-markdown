@@ -512,8 +512,8 @@ VoiceOver reads a document through elements that the document owns and keeps. An
 A table is one container of UIKit's data table kind. It tells VoiceOver the row and the column of each cell and the header of each column, so VoiceOver can move by rows and by columns and name the column of a value. VoiceOver leaves this name out for the first cell that it reaches from the text around the table, and a table made only with UIKit sounds the same (iOS 27.0.1, 2026-12-23). The container makes the element of a cell when VoiceOver asks for it, because a table of 1,000 rows has thousands of cells. The links of a cell follow it as elements of their own, and a cell that holds only a link is that link. A reply that opens at its end can lay out the last rows of a long table before the first one, and the headers then take their names from the text of the first row. When VoiceOver moves to a cell that the table hides beside its card, the card scrolls there.
 
 - Headings are headers, links can be activated, and code reads as text.
-- Each list item is an element of its own, which today's surface does not provide yet.
-- A table is a data table whose cells are elements, which is also new.
+- Each list item is an element of its own, however deep the list nests. The element of a task says whether the task is done, in the language of the reply's first words, because a task of one word has too few of them to tell a language.
+- A table is a data table whose cells are elements.
 - Images read their alternative text, and the app's own views keep their own elements in reading order.
 - A swipe left or right with three fingers scrolls the card of the element that VoiceOver is on to its next or previous page, and VoiceOver says which page shows. Each page is as wide as the card, and the last one ends with the content. UIKit asks the element first, and passes a swipe that the element refuses on to the scroll view of the reply (iOS 27.2, 2026-12-22). So a swipe up or down still scrolls the reply, and at the end of the card UIKit tells VoiceOver that nothing scrolled.
 

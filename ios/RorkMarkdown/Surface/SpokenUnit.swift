@@ -1,11 +1,33 @@
 import UIKit
 
-/// What VoiceOver reads for a unit with formulas or images, with each formula in words and each
-/// image as its alternative text.
+/// Names a link of a text by what it opens.
 ///
-/// The view keeps it while the layout of the unit stays the same, so that text that streams in
-/// below does not find the frames of the unit's elements again. It does not hold the layout, so a
-/// layout that the reply replaces goes even if VoiceOver never asks for elements again.
+/// The place of a link in its text can change, because a definition at the end of a reply turns
+/// earlier text into a link.
+struct LinkName: Hashable {
+    let destination: String
+
+    /// The number of links before this one in the text that open the same destination.
+    let position: Int
+
+    /// Returns the names of the links of a text, which come in the order of the text.
+    static func names(of links: [LinkArea]) -> [LinkName] {
+        var positions: [String: Int] = [:]
+        return links.map { link in
+            let position = positions[link.destination, default: 0]
+            positions[link.destination] = position + 1
+            return LinkName(destination: link.destination, position: position)
+        }
+    }
+}
+
+/// What VoiceOver reads for a unit of text, with each formula in words and each image as its
+/// alternative text.
+///
+/// The view keeps it while the reply has the unit. Each new layout of the unit replaces what the
+/// elements read and where they lie, but not the elements, so that VoiceOver keeps its place while
+/// the text around it or the text itself changes. It does not hold the layout, so a layout that the
+/// reply replaces goes even if VoiceOver never asks for elements again.
 @MainActor
 final class SpokenUnit {
     /// The text of some units beside their formulas, which tells the language that formulas read in.
@@ -15,33 +37,56 @@ final class SpokenUnit {
         var text: String
     }
 
-    /// The unit's own words, or `nil` for a unit without words.
-    let ownWords: String?
+    /// A part of the unit's text that VoiceOver reads as one element.
+    private struct Part {
+        /// The UTF-16 offsets of the part in the text of the unit.
+        var range: Range<Int>
+        var isHeading = false
 
-    /// The unit's own words, or those of a unit near it when it has none.
-    var words: Words {
+        /// Whether the part shares none of its lines with a formula or with another part.
+        var fillsLines = false
+
+        /// Whether the task that the part starts is done, or `nil` for any other part.
+        var isChecked: Bool?
+    }
+
+    /// The unit's own words, or `nil` for a unit without words.
+    private(set) var ownWords: Words?
+
+    /// The unit's own words, or those of units near it when it has none, or `nil` in a reply without
+    /// words.
+    var words: Words? {
         didSet {
-            if words.serials != oldValue.serials {
-                language = nil
-                elements = nil
+            if words?.serials != oldValue?.serials {
+                forgetLabels()
             }
         }
     }
 
-    private let text: SpokenText
-    private let headings: [Range<Int>]
-    private let characters: NSString
-    private var language: FormulaAccessibility.Language?
-    private var elements: [SpokenUnitElement]?
+    /// Whether the unit holds a formula, which reads in the language of the words around it.
+    var hasFormulas: Bool { !text.formulas.isEmpty }
 
-    /// Creates what VoiceOver reads for a unit whose layout holds a formula or an image.
-    init(_ unit: PlacedUnit) {
+    /// Whether the unit holds a task, which says whether it is done.
+    var hasTasks: Bool { !tasks.isEmpty }
+
+    /// The ``PlacedUnit/serial`` of the layout that the elements read.
+    private var serial: UInt64
+    private var text: SpokenText
+    private var characters: NSString
+    private var headings: [Range<Int>] = []
+    private var tasks: [TaskBoxSpan] = []
+    private var listItemStarts: [Int] = []
+    private var language: FormulaAccessibility.Language?
+    private var textElements: [SpokenUnitElement] = []
+    private var linkNames: [LinkName] = []
+    private var linkElements: [LinkName: SpokenUnitElement] = [:]
+
+    /// Creates what VoiceOver reads for a unit in a view.
+    init(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
+        serial = unit.serial
         text = SpokenText(unit.layout)
-        headings = unit.layout.headings
         characters = unit.layout.text as NSString
-        let plainText = unit.layout.textBesideFormulas
-        ownWords = Self.hasWords(plainText) ? plainText : nil
-        words = Words(serials: [unit.serial], text: ownWords ?? "")
+        read(unit, in: view)
     }
 
     /// Returns whether a text has words, which tell its language.
@@ -49,65 +94,119 @@ final class SpokenUnit {
         text.unicodeScalars.contains { $0.properties.isAlphabetic }
     }
 
+    /// Takes the latest layout of the unit if it has changed.
+    func update(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
+        if unit.serial != serial {
+            read(unit, in: view)
+        }
+    }
+
     /// Returns the elements of the unit, placed where the unit lies in the view.
     ///
-    /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole.
+    /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole. The
+    /// text of a list item is one element up to a formula, a heading or a nested list in it.
     ///
     /// - Parameters:
     ///   - unit: The unit, as the latest layout places it.
     ///   - view: The view that shows the unit.
     ///   - frame: The area of the unit in the view, which an element of the whole unit covers.
-    ///   - openLink: Opens a link's destination.
-    /// - Returns: An element for each formula and for each run of text between two of them, and then
-    ///   one for each link.
+    /// - Returns: The elements of the text in its order, and then one for each link.
     func elements(
         of unit: PlacedUnit,
         in view: MarkdownSurfaceView,
-        frame: CGRect,
-        openLink: @escaping (String) -> Void
+        frame: CGRect
     ) -> [SpokenUnitElement] {
-        let elements = elements ?? makeElements(of: unit.layout, in: view, openLink: openLink)
-        self.elements = elements
+        let elements = textElements + linkNames.compactMap { linkElements[$0] }
         for element in elements {
-            if let frames = element.frames {
-                element.setAreas(view.areas(of: frames, in: unit))
-            } else {
+            switch element.place {
+            case .unit:
                 element.setFrame(frame, cards: view.cards(of: unit))
+            case let .lines(heights):
+                var lines = frame
+                lines.origin.y = unit.top + heights.lowerBound
+                lines.size.height = heights.upperBound - heights.lowerBound
+                element.setFrame(lines, cards: [])
+            case let .rectangles(rects):
+                element.setAreas(view.areas(of: rects, in: unit))
             }
         }
         return elements
     }
 
-    private func makeElements(
-        of layout: any UnitLayout,
-        in view: UIView,
-        openLink: @escaping (String) -> Void
-    ) -> [SpokenUnitElement] {
+    private func read(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
+        let layout = unit.layout
+        serial = unit.serial
+        text = SpokenText(layout)
+        characters = layout.text as NSString
+        tasks = layout.tasks
+        listItemStarts = layout.listItemStarts
+        headings = unit.isHeading && layout.headings.isEmpty ? [0..<text.length] : layout.headings
+        let plainText = layout.textBesideFormulas
+        ownWords =
+            Self.hasWords(plainText) ? Words(serials: [unit.serial], text: plainText) : nil
         let parts = parts()
-        let frames: [[CGRect]?] = parts.count == 1 ? [nil] : layout.frames(of: parts.map(\.range))
-        let elements = zip(parts, frames).map { part, frames in
-            let element = SpokenUnitElement(
-                in: view,
-                spoken: self,
-                range: part.range,
-                frames: frames
+        textElements.dropFirst(parts.count).forEach { $0.retire() }
+        textElements =
+            textElements.prefix(parts.count)
+            + (0..<max(0, parts.count - textElements.count)).map { _ in
+                SpokenUnitElement(in: view, spoken: self)
+            }
+        for (element, (part, place)) in zip(textElements, zip(parts, places(of: parts, in: layout)))
+        {
+            element.show(
+                part.range,
+                at: place,
+                traits: part.isHeading ? .header : .staticText,
+                isChecked: part.isChecked
             )
-            element.accessibilityTraits = part.isHeading ? .header : .staticText
-            return element
         }
-        let links = layout.links.filter { !$0.frames.isEmpty }.map { link in
-            let element = SpokenUnitElement(
-                in: view,
-                spoken: self,
-                range: link.range,
-                frames: link.frames
+        let links = layout.links.filter { !$0.frames.isEmpty }
+        linkNames = LinkName.names(of: links)
+        var linksThatAreGone = linkElements
+        linkElements = [:]
+        for (name, link) in zip(linkNames, links) {
+            let element =
+                linksThatAreGone.removeValue(forKey: name)
+                ?? SpokenUnitElement(in: view, spoken: self)
+            linkElements[name] = element
+            element.show(
+                link.range,
+                at: .rectangles(link.frames),
+                traits: .link,
+                destination: link.destination
             )
-            element.accessibilityTraits = .link
-            element.destination = link.destination
-            element.activate = { openLink(link.destination) }
-            return element
         }
-        return elements + links
+        linksThatAreGone.values.forEach { $0.retire() }
+    }
+
+    /// Returns where the parts of a layout's text lie.
+    ///
+    /// Only a part that shares a line needs its rectangles, which take the core far longer than the
+    /// heights of lines.
+    private func places(of parts: [Part], in layout: any UnitLayout) -> [SpokenUnitElement.Place] {
+        guard parts.count > 1 else {
+            return parts.map { _ in .unit }
+        }
+        var rectangles = layout.frames(of: parts.filter { !$0.fillsLines }.map(\.range))[...]
+        return parts.map { part in
+            guard part.fillsLines else {
+                return .rectangles(rectangles.removeFirst())
+            }
+            let first = line(holding: part.range.lowerBound, in: layout)
+            let last = line(holding: part.range.upperBound - 1, in: layout)
+            let top = layout.heights(ofLine: first).lowerBound
+            return .lines(top..<max(top, layout.heights(ofLine: last).upperBound))
+        }
+    }
+
+    private func line(holding offset: Int, in layout: any UnitLayout) -> Int {
+        max(0, layout.lines.indices.partitioningIndex { layout.start(ofLine: $0) > offset } - 1)
+    }
+
+    private func forgetLabels() {
+        language = nil
+        textElements.forEach { $0.forgetLabel() }
+        linkElements.values.forEach { $0.forgetLabel() }
     }
 
     /// Returns what VoiceOver reads for a range of the unit's text.
@@ -122,64 +221,95 @@ final class SpokenUnit {
     }
 
     private func formulaLanguage() -> FormulaAccessibility.Language {
-        let language = language ?? FormulaAccessibility.Language(of: words.text)
+        let language = language ?? FormulaAccessibility.Language(of: words?.text ?? "")
         self.language = language
         return language
     }
 
-    /// Returns the ranges of the headings, of the formulas outside them and of the runs of text
-    /// between them, in order.
+    /// Returns the headings, the formulas outside them and the runs of text between them, in order.
     ///
-    /// A run of only spaces, bullets and the punctuation of a sentence, such as the period after a
-    /// formula, has no range, because it would be a stop where VoiceOver says nothing of use. A run
-    /// of images has none either, because each image has an element of its own. A heading of only
-    /// images keeps its range, so that the rotor finds it.
-    private func parts() -> [(range: Range<Int>, isHeading: Bool)] {
-        var parts: [(range: Range<Int>, isHeading: Bool)] = []
-        var end = 0
-        func append(_ range: Range<Int>, isHeading: Bool = false) {
-            if let range = run(in: range) ?? (isHeading && !words(in: range).isEmpty ? range : nil)
-            {
-                parts.append((range, isHeading))
-            }
-            end = range.upperBound
-        }
+    /// A run ends where another list item starts. The first part of a task says whether it is done. A
+    /// task that starts with a nested list has its box beside the first item there, which says so
+    /// unless it is a task itself.
+    ///
+    /// In a unit with formulas or images, a run of only spaces, bullets and the punctuation of a
+    /// sentence, such as the period after a formula, is no part, because it would be a stop where
+    /// VoiceOver says nothing of use. A run of images is none either, because each image has an
+    /// element of its own. A heading of only images is a part, so that the rotor finds it.
+    private func parts() -> [Part] {
+        var parts: [Part] = []
         var headings = headings[...]
-        for formula in text.formulas {
-            while let heading = headings.first, heading.lowerBound <= formula.range.lowerBound {
-                append(end..<heading.lowerBound)
-                append(heading, isHeading: true)
-                headings.removeFirst()
-            }
-            guard formula.range.lowerBound >= end else {
-                continue
-            }
-            append(end..<formula.range.lowerBound)
-            parts.append((formula.range, false))
-            end = formula.range.upperBound
+        var formulas = text.formulas[...]
+        var tasks = tasks[...]
+        var start = 0
+        for end in listItemStarts + [text.length] {
+            let task = tasks.prefix { $0.location < end }.last
+            tasks = tasks.drop { $0.location < end }
+            appendParts(of: start..<end, isChecked: task?.isChecked)
+            start = end
         }
-        for heading in headings {
-            append(end..<heading.lowerBound)
-            append(heading, isHeading: true)
-        }
-        append(end..<characters.length)
         return parts
+
+        func appendParts(of section: Range<Int>, isChecked: Bool?) {
+            let first = parts.count
+            var end = section.lowerBound
+            var followsFormula = false
+            func appendText(upTo limit: Int, fillsLines: Bool) {
+                if let range = run(in: end..<max(end, limit)) {
+                    parts.append(Part(range: range, fillsLines: fillsLines && !followsFormula))
+                }
+                end = max(end, limit)
+            }
+            func appendHeadings(upTo limit: Int) {
+                while let heading = headings.first, heading.lowerBound <= limit,
+                    heading.lowerBound < section.upperBound
+                {
+                    headings.removeFirst()
+                    appendText(upTo: heading.lowerBound, fillsLines: true)
+                    if let range = run(in: heading)
+                        ?? (words(in: heading).isEmpty ? nil : heading)
+                    {
+                        let holdsFormula = !text.formulas.touching(heading).isEmpty
+                        parts.append(Part(range: range, isHeading: true, fillsLines: !holdsFormula))
+                    }
+                    end = heading.upperBound
+                    followsFormula = false
+                }
+            }
+            while let formula = formulas.first, formula.range.lowerBound < section.upperBound {
+                formulas.removeFirst()
+                appendHeadings(upTo: formula.range.lowerBound)
+                guard formula.range.lowerBound >= end else {
+                    continue
+                }
+                appendText(upTo: formula.range.lowerBound, fillsLines: false)
+                parts.append(Part(range: formula.range))
+                end = formula.range.upperBound
+                followsFormula = true
+            }
+            appendHeadings(upTo: section.upperBound)
+            appendText(upTo: section.upperBound, fillsLines: true)
+            if first < parts.count {
+                parts[first].isChecked = isChecked
+            }
+        }
     }
 
     /// Returns a range without the spaces at its ends, or `nil` if VoiceOver would say nothing for
     /// its text.
     private func run(in range: Range<Int>) -> Range<Int>? {
-        let spoken = Self.silentCharacters.inverted
-        let text = NSRange(range)
+        let visible = CharacterSet.whitespacesAndNewlines.inverted
+        let isPlainText = text.formulas.isEmpty && text.images.isEmpty
+        let spoken = isPlainText ? visible : Self.silentCharacters.inverted
+        let range = NSRange(range)
         guard
-            characters.rangeOfCharacter(from: spoken, options: [], range: text).location
+            characters.rangeOfCharacter(from: spoken, options: [], range: range).location
                 != NSNotFound
         else {
             return nil
         }
-        let visible = CharacterSet.whitespacesAndNewlines.inverted
-        let first = characters.rangeOfCharacter(from: visible, options: [], range: text)
-        let last = characters.rangeOfCharacter(from: visible, options: .backwards, range: text)
+        let first = characters.rangeOfCharacter(from: visible, options: [], range: range)
+        let last = characters.rangeOfCharacter(from: visible, options: .backwards, range: range)
         return first.lowerBound..<last.upperBound
     }
 
@@ -189,63 +319,114 @@ final class SpokenUnit {
         )
 }
 
-/// A VoiceOver element for a part of a unit with formulas or images.
+/// A VoiceOver element for a part of a unit's text or for a link in it.
 ///
 /// Its words come from the core when VoiceOver first asks for them, because a reply can hold many
-/// formulas.
+/// formulas. An element of a unit or a part that is gone reads nothing and opens nothing.
 final class SpokenUnitElement: CardContentElement {
-    /// Opens the link that the element stands for, or `nil` for text.
-    var activate: (() -> Void)?
+    /// Where a part lies in its unit.
+    enum Place {
+        /// The part is the whole text of the unit.
+        case unit
+
+        /// The part fills the lines between two distances in points from the top of the unit.
+        case lines(Range<CGFloat>)
+
+        /// The part covers these rectangles, one for each line, in the coordinates of the unit.
+        case rectangles([CGRect])
+    }
+
+    /// Where the part lies.
+    private(set) var place = Place.unit
 
     /// The destination of the link that the element stands for, or `nil` for text.
     ///
     /// VoiceOver reads it for a link without words, such as one around an image without
     /// alternative text.
-    var destination: String?
+    private var destination: String?
 
-    /// What VoiceOver reads for the unit, which holds the element while the view shows the unit.
+    /// What VoiceOver reads for the unit, which holds the element while the unit has the part.
     private weak var spoken: SpokenUnit?
 
-    private let range: Range<Int>
+    /// The UTF-16 offsets of the part in the text of the unit.
+    private var range = 0..<0
 
-    /// The rectangles that the part covers, one for each line, in the coordinates of the unit, or
-    /// `nil` for the whole unit.
-    let frames: [CGRect]?
+    /// Whether the task that the part starts is done, or `nil` for any other part.
+    private var isChecked: Bool?
 
-    private lazy var label: String? = {
-        guard let words = spoken?.words(in: range), !words.isEmpty else {
-            return destination
-        }
-        return words
-    }()
+    /// The words of the part once VoiceOver has asked for them.
+    private var label: String?
 
-    /// Creates an element.
-    ///
-    /// - Parameters:
-    ///   - view: The view that shows the unit.
-    ///   - spoken: What VoiceOver reads for the unit.
-    ///   - range: The UTF-16 offsets of the part in the text of the unit.
-    ///   - frames: The rectangles that the part covers in the coordinates of the unit, or `nil` for
-    ///     the whole unit.
-    init(in view: UIView, spoken: SpokenUnit, range: Range<Int>, frames: [CGRect]?) {
+    /// Creates an element of a unit that a view shows.
+    init(in view: MarkdownSurfaceView, spoken: SpokenUnit) {
         self.spoken = spoken
-        self.range = range
-        self.frames = frames
         super.init(accessibilityContainer: view)
     }
 
+    /// Gives the element the part of the unit's text that it reads.
+    func show(
+        _ range: Range<Int>,
+        at place: Place,
+        traits: UIAccessibilityTraits,
+        isChecked: Bool? = nil,
+        destination: String? = nil
+    ) {
+        self.range = range
+        self.place = place
+        self.isChecked = isChecked
+        self.destination = destination
+        accessibilityTraits = traits
+        label = nil
+    }
+
+    /// Lets go of the unit, because its text no longer has the part.
+    func retire() {
+        spoken = nil
+        label = nil
+    }
+
+    /// Asks for the words of the part again when VoiceOver next reads it.
+    func forgetLabel() {
+        label = nil
+    }
+
     override var accessibilityLabel: String? {
-        get { label }
+        get {
+            takeLatestText()
+            guard let spoken else {
+                return nil
+            }
+            if label == nil {
+                let words = spoken.words(in: range)
+                label = words.isEmpty ? destination : words
+            }
+            return label
+        }
+        set {}
+    }
+
+    override var accessibilityValue: String? {
+        get {
+            takeLatestText()
+            guard let isChecked, spoken != nil else {
+                return nil
+            }
+            return surface?.state(ofTaskThatIsDone: isChecked)
+        }
         set {}
     }
 
     override var accessibilityLanguage: String? {
-        get { spoken?.language(of: range) }
+        get {
+            takeLatestText()
+            return spoken?.language(of: range)
+        }
         set {}
     }
 
     override var accessibilityPath: UIBezierPath? {
         get {
+            takeLatestText()
             guard areas.count > 1,
                 let surface = accessibilityContainer as? MarkdownSurfaceView
             else {
@@ -261,7 +442,11 @@ final class SpokenUnitElement: CardContentElement {
     }
 
     override func accessibilityActivate() -> Bool {
-        activate?()
-        return activate != nil
+        takeLatestText()
+        guard let destination, spoken != nil, let surface else {
+            return false
+        }
+        surface.onOpenLink?(destination)
+        return true
     }
 }

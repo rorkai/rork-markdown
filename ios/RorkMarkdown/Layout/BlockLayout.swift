@@ -116,6 +116,10 @@ package final class BlockLayout: UnitLayout {
 
     package let tasks: [TaskBoxSpan]
 
+    package let headings: [Range<Int>]
+
+    package let listItemStarts: [Int]
+
     package let inkCanLeaveItsLine = false
 
     /// About how many bytes of memory the layout keeps.
@@ -409,6 +413,8 @@ package final class BlockLayout: UnitLayout {
         self.text = string.string
         thematicBreakParagraphs = text.thematicBreakParagraphs
         tasks = text.taskBoxes
+        headings = text.headings.map { $0.location..<NSMaxRange($0) }
+        listItemStarts = text.listItemStarts
         textLength = string.length
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []

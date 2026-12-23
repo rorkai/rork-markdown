@@ -7,7 +7,8 @@ struct SpokenText {
     /// The formulas in the order of the text.
     let formulas: [LaidOutFormula]
 
-    private let images: [LaidOutImage]
+    /// The images in the order of the text.
+    let images: [LaidOutImage]
 
     /// The length of the text in UTF-16 code units, where each formula that is typeset counts as
     /// its TeX between two directional isolates.

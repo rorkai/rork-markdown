@@ -243,23 +243,12 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
 
 /// Names a cell of a table or a link in one.
 private struct TablePart: Hashable {
-    /// Names a link of a cell by what it opens.
-    ///
-    /// The place of a link in its cell can change, because a definition at the end of a reply turns
-    /// earlier text into a link.
-    struct Link: Hashable {
-        let destination: String
-
-        /// The number of links before this one in the cell that open the same destination.
-        let position: Int
-    }
-
     /// The index of the row in the table.
     let row: Int
     let column: Int
 
     /// The link, or `nil` for the cell.
-    var link: Link?
+    var link: LinkName?
 
     /// Returns the cells of a row, each followed by its links.
     ///
@@ -273,13 +262,10 @@ private struct TablePart: Hashable {
             if let link = layout.link(fillingColumn: column) {
                 return [(cell, link)]
             }
-            var positions: [String: Int] = [:]
+            let links = layout.links(ofColumn: column)
             return [(cell, nil)]
-                + layout.links(ofColumn: column).map { link in
-                    let position = positions[link.destination, default: 0]
-                    positions[link.destination] = position + 1
-                    let name = Link(destination: link.destination, position: position)
-                    return (TablePart(row: row, column: column, link: name), link)
+                + zip(LinkName.names(of: links), links).map { name, link in
+                    (TablePart(row: row, column: column, link: name), link)
                 }
         }
     }
