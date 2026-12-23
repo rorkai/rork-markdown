@@ -36,6 +36,20 @@ package struct SourceSpan: Equatable, Sendable {
         return String(decoding: units[lower..<upper], as: UTF16.self)
     }
 
+    /// Returns the text of the segments among some records, in order.
+    func text(of records: ArraySlice<PatchRecord>) -> String {
+        records.reduce(into: "") { text, record in
+            switch record.kind {
+            case .text:
+                text += self.text(from: record.start, to: record.end)
+            case .replaced:
+                text += record.strings.first ?? ""
+            default:
+                break
+            }
+        }
+    }
+
     /// Returns the code unit just before an offset of the reply, or `nil` when the span does not
     /// hold it.
     func unit(before offset: UInt32) -> UInt16? {

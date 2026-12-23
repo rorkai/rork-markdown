@@ -29,6 +29,14 @@ struct Scenario {
         /// Streams a table of 50 rows and 8 columns.
         case streamTable = "stream-table"
 
+        /// Streams a reply with 150 formulas, most of them short and in its text, after 20 short
+        /// messages, through the core parser.
+        case streamMath = "stream-math"
+
+        /// Streams a paragraph with 50 formulas in its text and an alignment as long as a formula
+        /// can be, after 20 short messages, through the core parser.
+        case streamMathLimits = "stream-math-limits"
+
         /// Scrolls down and back up through a conversation of 200 finished messages, laid out
         /// in the background before scrolling starts, the way an app lays out a conversation as
         /// it loads.
@@ -67,6 +75,10 @@ struct Scenario {
 
         /// Scrolls down and back up through a finished 318 KB reply.
         case scrollLong = "scroll-long"
+
+        /// Scrolls down and back up through the finished `math` document of `fixtures/documents`,
+        /// which holds formulas in every paragraph.
+        case scrollMath = "scroll-math"
 
         /// Scrolls through the reply of `scroll-long` as that run does, and switches its text
         /// between two sizes every ``Scenario/restyleInterval``, so the reply lays out again while
@@ -148,6 +160,11 @@ struct Scenario {
         /// per second.
         case scrollCards = "scroll-cards"
 
+        /// Scrolls down and back up at 2,400 points per second through a conversation whose replies
+        /// each hold ten photos that the app draws, and first makes the views of ten photos to time
+        /// them.
+        case scrollImages = "scroll-images"
+
         /// Whether the run shows its messages in a SwiftUI scroll view, through the core parser.
         var showsSwiftUI: Bool {
             self == .streamLongSwiftUI || opensReply
@@ -156,6 +173,11 @@ struct Scenario {
         /// Whether the run measures the core alone, without views.
         var measuresCore: Bool {
             self == .coreAppends || self == .coreFormulas || self == .coreLayout
+        }
+
+        /// Whether the core parser reads the run's reply from text with formulas.
+        var readsMath: Bool {
+            self == .streamMath || self == .streamMathLimits || self == .scrollMath
         }
 
         /// Whether the run opens one finished reply instead of streaming or scrolling.
@@ -192,6 +214,10 @@ struct Scenario {
     /// Whether the run selects all the text of its last message once the message shows, the way
     /// a reader holds a selection while a reply streams.
     var selectsLastMessage = false
+
+    /// Whether the reply of a run that reads math typesets its formulas. `-math 0` turns it off,
+    /// so that the run shows what the same text costs as plain text.
+    var typesetsMath = true
 
     /// Whether the rows of `scroll-up-transcript` keep the text at the top of the screen in
     /// place. `-keep-place 0` turns it off, so that the run shows how far that text moves in a
@@ -291,7 +317,8 @@ struct Scenario {
     /// length of the code block of `stream-code`, `-card-lines 60` sets the length of the code
     /// cards of `card-sideways` and `scroll-cards`, and `-renderer streaming` draws code blocks
     /// with a renderer of the kind that ``RendererKind`` names. `-select 1` selects all the text
-    /// of the last message once it shows, and `-keep-place 0` lets the rows of
+    /// of the last message once it shows, `-math 0` turns math off in the reply of `stream-math`,
+    /// `stream-math-limits` and `scroll-math`, and `-keep-place 0` lets the rows of
     /// `scroll-up-transcript` move the text at the top of the screen. The SwiftUI transcript
     /// always draws the built-in block and holds no selection, so its runs have neither.
     static func parse(_ arguments: [String]) -> [Scenario] {
@@ -301,6 +328,7 @@ struct Scenario {
         var cardLines = 12
         var renderer: RendererKind?
         var selectsLastMessage = false
+        var typesetsMath = true
         var keepsReadingPlace = true
         var kinds = Kind.allCases
         var index = arguments.startIndex
@@ -318,6 +346,8 @@ struct Scenario {
                 renderer = RendererKind(rawValue: arguments[index + 1])
             case "-select":
                 selectsLastMessage = arguments[index + 1] == "1"
+            case "-math":
+                typesetsMath = arguments[index + 1] != "0"
             case "-keep-place":
                 keepsReadingPlace = arguments[index + 1] != "0"
             case "-scenario":
@@ -338,6 +368,7 @@ struct Scenario {
                 cardLines: cardLines,
                 renderer: $0.showsSwiftUI ? nil : renderer,
                 selectsLastMessage: !$0.showsSwiftUI && selectsLastMessage,
+                typesetsMath: typesetsMath,
                 keepsReadingPlace: keepsReadingPlace
             )
         }

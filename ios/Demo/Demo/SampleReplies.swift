@@ -226,6 +226,112 @@ enum SampleReplies {
         The file has one row for every five minutes.
         """
 
+    static let gaugeChoiceQuestion = "Which rain gauge should I buy?"
+
+    static let gaugeChoiceAnswer = """
+        A tipping bucket suits most gardens. The two common kinds differ in **upkeep**:
+
+        | Gauge | What to know before you buy it |
+        | --- | --- |
+        | Tipping bucket | Counts each tip of a small bucket, so it needs a level base and a clean \
+        funnel. See the [setup guide](https://example.com/setup). |
+        | Optical | Has no moving parts and hardly needs care.<br>It costs *twice* as much and \
+        reads ~~snow~~ hail as rain. |
+
+        Here is how close each one came to a manual gauge last week:
+
+        | Day | Bucket | Optical |
+        | :-- | --: | :-: |
+        | Monday | 4.2 mm | 4.4 mm |
+        | Wednesday | 12.5 mm | 11.9 mm |
+        | Thursday | 21.3 mm | 23.0 mm |
+
+        This is what the shops near you ask for them:
+
+        | Shop | Bucket | Optical | Spare funnel | Delivery | In stock |
+        | :-- | --: | --: | --: | :-- | :-: |
+        | Acme Garden | 40 € | 85 € | 6 € | 3 to 5 days | yes |
+        | Weather & Co. | 44 € | 79 € | 9 € | Tomorrow, if you order before noon | no |
+
+        Set `tip_volume` to 0.2 for the bucket, and compare it with a manual gauge once a month.
+        """
+
+    static let readingsQuestion = "How many readings do I need before I can trust the gauge?"
+
+    static let readingsAnswer = #"""
+        ## How many readings are enough
+
+        Each reading $x_i$ misses the true rain $\mu$ by a little. The average of $n$ readings is
+
+        $$
+        \bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i
+        $$
+
+        and its error shrinks with $\sqrt{n}$, so four times as many readings halve it.
+
+        ### Working it out
+
+        1. Find the spread $\sigma$ of the readings:
+
+           \[
+           \sigma = \sqrt{\frac{1}{n - 1} \sum_{i=1}^{n} (x_i - \bar{x})^2}
+           \]
+
+        2. Divide it by \(\sqrt{n}\) to get the error of the average.
+        3. Choose $n$ so that twice that error stays below the error $e$ that you accept.
+
+        > With $\sigma = 0.4$ mm and $e = 0.1$ mm, that takes
+        >
+        > $$n \ge \left(\frac{2\sigma}{e}\right)^2 = 64$$
+        >
+        > readings, a little over five hours at one reading every five minutes.
+
+        The true rain then lies within twice the error of the average about 95% of the time:
+
+        ```math
+        P\left(\bar{x} - \frac{2\sigma}{\sqrt{n}} \le \mu \le \bar{x} + \frac{2\sigma}{\sqrt{n}}\right)
+        = \frac{1}{\sqrt{2\pi}} \int_{-2}^{2} e^{-t^2/2}\,dt \approx 0.954
+        ```
+
+        ### Getting there sooner
+
+        A second gauge costs $45 and its bracket $12. Two gauges side by side divide the error by \#
+        $\sqrt{2}$ in the same time. The station keeps its readings in $HOME/rain, or in \#
+        $RAIN_DIR/readings if you set it.
+        """#
+
+    static let trailQuestion = "What will I see on the way to the lake?"
+
+    static let trailAnswer = """
+        The path starts in a **pine forest** ![pine tree](demo:tree.fill?1x1) and climbs for an \
+        hour. Look for the yellow signs ![arrow sign](demo:signpost.right.fill?1x1) at each fork.
+
+        ![The ridge above the forest](demo:mountain.2.fill?300x200)
+
+        You pass two places worth a stop:
+
+        - The old bridge, where the water is loudest in spring:
+
+          ![A stone bridge over a stream](demo:water.waves?400x200)
+
+        - A hut that sells tea ![cup of tea](demo:cup.and.saucer.fill?1x1) on weekends.
+
+        The hut keeps a map of the valley, which opens from its picture:
+
+        [![Map of the valley](demo:map.fill?300x150)](https://example.com/map)
+
+        This one was taken last winter:
+
+        ![The lake under ice](lake.jpg)
+
+        | Stop | Walking time |
+        | --- | --- |
+        | ![Bridge](demo:water.waves?1x1) | 40 min |
+        | Hut | 1 h 10 min |
+
+        Take a jacket ![jacket](demo:wind?1x1) even in July.
+        """
+
     static let arabicQuestion = "ما الذي أحتاجه لنزهة في نهاية الأسبوع؟"
 
     static let arabicAnswer = """
@@ -255,6 +361,11 @@ enum SampleReplies {
         let items = ["bread", "apples", "water"]
         print(items.count)
         ```
+
+        | الغرض | العدد | ملاحظات |
+        | --- | --: | --- |
+        | ماء | 4 | زجاجة لكل شخص، وزجاجة إضافية في الأيام الحارة |
+        | خبز | 2 | طازج من الصباح |
 
         اقرأ المزيد على [الموقع](https://example.com).
         """

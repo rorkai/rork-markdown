@@ -31,10 +31,14 @@ enum State {
     Start,
     Label {
         length: usize,
+        /// The spaces and tabs at the end of the label so far, which do not show yet.
+        spaces: u16,
         escaped: bool,
         blank: bool,
     },
-    Colon,
+    Colon {
+        length: usize,
+    },
     BeforeDestination {
         broken: bool,
     },
@@ -74,6 +78,18 @@ impl Definitions {
         self.state == State::Done
     }
 
+    /// Returns whether the text so far ends inside a label that holds more than `most` characters,
+    /// or right after its `]`, where only a `:` can still make it a definition.
+    ///
+    /// Spaces and tabs that end the text do not count, because they do not show yet.
+    pub fn ends_in_label_past(&self, most: usize) -> bool {
+        match self.state {
+            State::Label { length, spaces, .. } => length - usize::from(spaces) > most,
+            State::Colon { length } => length > most,
+            _ => false,
+        }
+    }
+
     /// Returns the number of lines from the paragraph's start that complete definitions hold.
     pub fn defined(&self) -> usize {
         self.defined
@@ -92,12 +108,9 @@ impl Definitions {
     /// Reads the line ending between the current line and the next one.
     pub fn line_break(&mut self) {
         self.state = match self.state {
-            State::Label {
-                length,
-                escaped: _,
-                blank,
-            } if length < LABEL_LIMIT => State::Label {
+            State::Label { length, blank, .. } if length < LABEL_LIMIT => State::Label {
                 length: length + 1,
+                spaces: 0,
                 escaped: false,
                 blank,
             },
@@ -145,28 +158,35 @@ impl Definitions {
         self.state = match self.state {
             State::Start if byte == b'[' => State::Label {
                 length: 0,
+                spaces: 0,
                 escaped: false,
                 blank: true,
             },
             State::Label {
                 length,
+                spaces,
                 escaped,
                 blank,
             } => {
-                let length = length + usize::from(byte & 0xC0 != 0x80);
+                let next = length + usize::from(byte & 0xC0 != 0x80);
                 if !escaped && byte == b']' {
-                    if blank { self.fail() } else { State::Colon }
-                } else if length > LABEL_LIMIT || (!escaped && byte == b'[') {
+                    if blank {
+                        self.fail()
+                    } else {
+                        State::Colon { length }
+                    }
+                } else if next > LABEL_LIMIT || (!escaped && byte == b'[') {
                     self.fail()
                 } else {
                     State::Label {
-                        length,
+                        length: next,
+                        spaces: if space { spaces + 1 } else { 0 },
                         escaped: !escaped && byte == b'\\',
                         blank: blank && space,
                     }
                 }
             }
-            State::Colon if byte == b':' => State::BeforeDestination { broken: false },
+            State::Colon { .. } if byte == b':' => State::BeforeDestination { broken: false },
             State::BeforeDestination { broken } if space => State::BeforeDestination { broken },
             State::BeforeDestination { .. } if byte == b'<' => State::Angle { escaped: false },
             State::BeforeDestination { .. } if !control => self.bare(0, byte),

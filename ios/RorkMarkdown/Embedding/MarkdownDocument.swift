@@ -47,9 +47,25 @@ public import CoreGraphics
     ///   - theme: The fonts, colors and spacing of the text.
     ///   - width: The width in points that the text wraps at.
     ///   - text: The Markdown text so far.
-    public init(theme: MarkdownTheme, width: CGFloat, text: String = "") {
+    ///   - mathDelimiters: The TeX delimiters that the document reads as math, where an empty set
+    ///     turns math off.
+    ///   - imageRenderer: The renderer that draws the images, or `nil` to show their alternative
+    ///     text.
+    public init(
+        theme: MarkdownTheme,
+        width: CGFloat,
+        text: String = "",
+        mathDelimiters: MarkdownMathDelimiters = .all,
+        imageRenderer: (any MarkdownImageRenderer)? = nil
+    ) {
         sharedStyle = SharedLayoutStyle.of(theme)
-        reply = ReplyDocument(width: width, style: sharedStyle.style)
+        reply = ReplyDocument(
+            width: width,
+            style: sharedStyle.style,
+            mathDelimiters: mathDelimiters
+        )
+        self.imageRenderer = imageRenderer
+        reply.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
         if !text.isEmpty {
             reply.update(text: text, isComplete: false)
         }
@@ -103,6 +119,17 @@ public import CoreGraphics
         }
     }
 
+    /// The renderer that draws the images, or `nil` to show their alternative text.
+    ///
+    /// Its ``MarkdownImageRenderer/size(of:in:)`` is part of the layout, so a view that shows the
+    /// document takes the renderer from here and not from its environment. Setting a renderer equal
+    /// to the current one does nothing. Any other renderer lays the blocks with images out again.
+    public var imageRenderer: (any MarkdownImageRenderer)? {
+        didSet {
+            reply.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
+        }
+    }
+
     /// The width in points that the text wraps at.
     ///
     /// A new width lays the whole text out again, and the height reports the new layout through
@@ -128,9 +155,11 @@ public import CoreGraphics
     ///
     /// The height is an estimate before the first layout and while blocks wait for layout work
     /// off the main thread. A long text that a parse off the main thread reads also keeps an
-    /// estimate until the parse ends. While a view waits for the strips of a change, the height
-    /// is that of the layout the view shows, and it changes once the view shows the new layout.
-    /// Each change of the height reports through ``layoutChangeHandler``.
+    /// estimate until the parse ends. Text after a single `$` that can still be a formula or a
+    /// price is hidden for at most 400 milliseconds, and the height leaves it out. While a view
+    /// waits for the strips of a change, the height is that of the layout the view shows, and it
+    /// changes once the view shows the new layout. Each change of the height reports through
+    /// ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
         reply.isHeightEstimated
     }
@@ -145,10 +174,11 @@ public import CoreGraphics
     /// nothing, and the row keeps the estimated height until the parse ends.
     ///
     /// A unit is a whole block, except that a list lays out by item, a table by row, and code and
-    /// HTML by runs of 32 lines. A quote of several paragraphs is one unit. If the Markdown of a
-    /// unit is longer than 2,048 UTF-16 code units, the call stops at that unit. The unit and the
-    /// rest of its block keep their estimated heights and show nothing until the layout off the
-    /// main thread reaches them.
+    /// HTML by runs of 32 lines. A quote of several paragraphs is one unit. If the
+    /// Markdown of a unit is longer than 2,048 UTF-16 code units, the call stops at that unit.
+    /// The unit and the rest of its block keep their estimated heights and show nothing until the
+    /// layout off the main thread reaches them. The same holds for a whole table if one of its rows
+    /// is that long, or if the table is longer than 4,096 code units or has more than 256 cells.
     ///
     /// Text that you append and a theme that you set after the row shows lay out off the main
     /// thread. The call does not wait for them, and ``layoutChangeHandler`` reports the heights

@@ -49,7 +49,7 @@ final class TextMessage: Identifiable {
         length = end
     }
 
-    private static func boundary(in source: [UInt16], near offset: Int) -> Int {
+    static func boundary(in source: [UInt16], near offset: Int) -> Int {
         let end = min(offset, source.count)
         return end < source.count && UTF16.isTrailSurrogate(source[end]) ? end + 1 : end
     }

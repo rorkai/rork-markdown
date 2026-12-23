@@ -4,22 +4,24 @@
 //! The fonts have 1,000 units to the em and are laid out at 10 points, so 100 units are a point.
 
 use std::collections::HashMap;
+use std::iter;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::display_list::{
-    FormulaPiece, LineGroup, LineGroupContents, MAX_GLYPHS, WritingDirection,
+    LineGroup, LineGroupContents, MAX_GLYPHS, Piece, WritingDirection,
 };
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{self, Font, TableData};
 use rork_markdown_layout::math::{self, FormulaLayout, MathGlyph, MathRule};
 use rork_markdown_layout::shape::{
-    FeatureSetting, FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
+    FontInstance, FontMatrix, FontMetrics, SegmentProperties, shape,
 };
 use rork_markdown_layout::typesetter::{
-    DisplayFormula, Error, InlineFormula, ParagraphLayout, ParagraphStyle, StyleRun, TabAlignment,
-    TabStop, Typesetter,
+    DisplayFormula, Error, InlineAttachment, InlineFormula, InlineObject, ParagraphStyle, StyleRun,
+    TabAlignment, TabStop, Typesetter,
 };
 use thread_time::thread_time;
 
@@ -325,49 +327,36 @@ fn lookups(feature: [u8; 4], lookup_type: u16, subtable: &[u8]) -> Vec<u8> {
 /// Returns a `GSUB` or `GPOS` table whose `feature`, for every script, applies the first of
 /// `lookups`, each a lookup type with its only subtable, which can name the others.
 fn lookup_list(feature: [u8; 4], lookups: &[(u16, &[u8])]) -> Vec<u8> {
-    layout_table(&[(feature, &[0])], lookups)
+    layout_table(&[(feature, 0)], lookups)
 }
 
-/// Returns a `GSUB` or `GPOS` table in which each of `features`, a tag and the indices of lookups
-/// in `lookups`, applies those lookups for every script. Each of `lookups` is a lookup type and its
-/// only subtable.
-fn layout_table(features: &[([u8; 4], &[u16])], lookups: &[(u16, &[u8])]) -> Vec<u8> {
-    let lookups: Vec<(u16, u16, &[u8])> = lookups
-        .iter()
-        .map(|&(lookup_type, subtable)| (lookup_type, 0, subtable))
-        .collect();
-    flagged_layout_table(features, &lookups)
-}
-
-/// Returns a table as [`layout_table`] does, from `lookups` that each give a lookup type, the
-/// lookup's flags and its only subtable.
-fn flagged_layout_table(features: &[([u8; 4], &[u16])], lookups: &[(u16, u16, &[u8])]) -> Vec<u8> {
+/// Returns a `GSUB` or `GPOS` table in which each of `features`, a tag and the index of a lookup in
+/// `lookups`, applies that lookup for every script. Each of `lookups` is a lookup type and its only
+/// subtable.
+fn layout_table(features: &[([u8; 4], u16)], lookups: &[(u16, &[u8])]) -> Vec<u8> {
     let feature_count = u16::try_from(features.len()).unwrap_or(0);
     let feature_indices: Vec<u8> = (0..feature_count).flat_map(u16::to_be_bytes).collect();
-    let mut feature_records = Vec::new();
-    let mut feature_tables = Vec::new();
-    let mut feature_end = 2 + 6 * feature_count;
-    for &(tag, indices) in features {
-        feature_records.extend(tag);
-        feature_records.extend(feature_end.to_be_bytes());
-        let lookup_count = u16::try_from(indices.len()).unwrap_or(0);
-        feature_tables.extend(
-            [0, lookup_count]
-                .into_iter()
-                .chain(indices.iter().copied())
-                .flat_map(u16::to_be_bytes),
-        );
-        feature_end += 4 + 2 * lookup_count;
-    }
+    let feature_records: Vec<u8> = features
+        .iter()
+        .zip(0_u16..)
+        .flat_map(|(&(tag, _), index)| {
+            tag.into_iter()
+                .chain((2 + 6 * feature_count + 6 * index).to_be_bytes())
+        })
+        .collect();
+    let feature_tables: Vec<u8> = features
+        .iter()
+        .flat_map(|&(_, lookup)| [0, 1, lookup].into_iter().flat_map(u16::to_be_bytes))
+        .collect();
     let count = u16::try_from(lookups.len()).unwrap_or(0);
     let mut offset = 2 + 2 * count;
     let mut offsets = Vec::new();
     let mut tables = Vec::new();
-    for &(lookup_type, flags, subtable) in lookups {
+    for &(lookup_type, subtable) in lookups {
         offsets.extend(offset.to_be_bytes());
         let table = bytes(&[
             &lookup_type.to_be_bytes(),
-            &flags.to_be_bytes(),
+            &0_u16.to_be_bytes(),
             &1_u16.to_be_bytes(),
             &8_u16.to_be_bytes(),
             subtable,
@@ -379,7 +368,7 @@ fn flagged_layout_table(features: &[([u8; 4], &[u16])], lookups: &[(u16, u16, &[
         &0x0001_0000_u32.to_be_bytes(),
         &10_u16.to_be_bytes(),
         &(28 + 2 * feature_count).to_be_bytes(),
-        &(28 + 2 * feature_count + feature_end).to_be_bytes(),
+        &(30 + 14 * feature_count).to_be_bytes(),
         &1_u16.to_be_bytes(),
         b"DFLT",
         &8_u16.to_be_bytes(),
@@ -425,19 +414,7 @@ fn attachment(mark: u16, base: u16, rise: i16) -> Vec<u8> {
 /// Returns a `GSUB` table whose `calt` feature replaces `first` with `replacement` when two
 /// `next` glyphs follow it.
 fn contextual(first: u16, next: u16, replacement: u16) -> Vec<u8> {
-    lookup_list(
-        *b"calt",
-        &[
-            (6, &before_two(first, next, 1)),
-            (1, &single(first, replacement)),
-        ],
-    )
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index `nested` to
-/// `first` when two `next` glyphs follow it.
-fn before_two(first: u16, next: u16, nested: u16) -> Vec<u8> {
-    bytes(&[
+    let chain = bytes(&[
         &3_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
@@ -447,58 +424,18 @@ fn before_two(first: u16, next: u16, nested: u16) -> Vec<u8> {
         &26_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
         &0_u16.to_be_bytes(),
-        &nested.to_be_bytes(),
+        &1_u16.to_be_bytes(),
         &coverage(first),
         &coverage(next),
-    ])
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index `nested` to
-/// `glyph` when the glyphs right before it, from the nearest one back, are each one of the glyphs
-/// of `before`, which are sorted.
-fn after(glyph: u16, before: &[&[u16]], nested: u16) -> Vec<u8> {
-    between(before, &[glyph], &[], nested)
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index `nested` to a
-/// glyph of `glyphs` when the glyphs right before it, from the nearest one back, are each one of
-/// the glyphs of `before`, and those right after it one of `following`. Each list is sorted.
-fn between(before: &[&[u16]], glyphs: &[u16], following: &[&[u16]], nested: u16) -> Vec<u8> {
-    let length = |count: usize| u16::try_from(count).unwrap_or(0);
-    let mut offset = length(16 + 2 * (before.len() + following.len()));
-    let mut table = vec![3];
-    let mut coverages = Vec::new();
-    for sets in [before, &[glyphs], following] {
-        table.push(length(sets.len()));
-        for set in sets {
-            table.push(offset);
-            offset += 4 + 2 * length(set.len());
-            coverages.extend([1, length(set.len())]);
-            coverages.extend(*set);
-        }
-    }
-    table.extend([1, 0, nested]);
-    table.extend(coverages);
-    table.into_iter().flat_map(u16::to_be_bytes).collect()
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at index 1 to `glyph`
-/// when `count` copies of `before` come right before it.
-fn after_copies(glyph: u16, before: u16, count: u16) -> Vec<u8> {
-    let before_at = 16 + 2 * count;
-    bytes(&[
-        &3_u16.to_be_bytes(),
-        &count.to_be_bytes(),
-        &before_at.to_be_bytes().repeat(usize::from(count)),
+    ]);
+    let single = bytes(&[
+        &2_u16.to_be_bytes(),
+        &8_u16.to_be_bytes(),
         &1_u16.to_be_bytes(),
-        &(before_at + 6).to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &coverage(before),
-        &coverage(glyph),
-    ])
+        &replacement.to_be_bytes(),
+        &coverage(first),
+    ]);
+    lookup_list(*b"calt", &[(6, &chain), (1, &single)])
 }
 
 /// Returns a `GSUB` table whose `ccmp` feature replaces `glyph` with `first` and `second`.
@@ -562,18 +499,12 @@ fn ligature(first: u16, second: u16, ligature: u16) -> Vec<u8> {
 /// Returns a `GSUB` table whose `liga` feature joins `first` and the glyph after it into a
 /// ligature, taking the first pair in `ligatures` of the glyph after it and its ligature.
 fn ligatures(first: u16, ligatures: &[(u16, u16)]) -> Vec<u8> {
-    lookups(*b"liga", 4, &ligature_subtable(first, ligatures))
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 4 that joins `first` and the glyph after it into
-/// a ligature, taking the first pair in `ligatures` of the glyph after it and its ligature.
-fn ligature_subtable(first: u16, ligatures: &[(u16, u16)]) -> Vec<u8> {
     let count = u16::try_from(ligatures.len()).unwrap_or(0);
     let offsets = (0..count).flat_map(|index| (2 + 2 * count + 6 * index).to_be_bytes());
     let entries = ligatures.iter().flat_map(|&(second, ligature)| {
         [ligature, 2, second].into_iter().flat_map(u16::to_be_bytes)
     });
-    bytes(&[
+    let subtable = bytes(&[
         &1_u16.to_be_bytes(),
         &(10 + 8 * count).to_be_bytes(),
         &1_u16.to_be_bytes(),
@@ -582,7 +513,20 @@ fn ligature_subtable(first: u16, ligatures: &[(u16, u16)]) -> Vec<u8> {
         &offsets.collect::<Vec<_>>(),
         &entries.collect::<Vec<_>>(),
         &coverage(first),
-    ])
+    ]);
+    lookups(*b"liga", 4, &subtable)
+}
+
+/// Returns a `GSUB` table whose `liga` feature joins `count` copies of `glyph` in a row into
+/// `ligature`.
+fn ligature_of_copies(glyph: u16, count: u16, ligature: u16) -> Vec<u8> {
+    let copies = iter::repeat_n(glyph, usize::from(count) - 1);
+    let subtable = [1, 14 + 2 * count, 1, 8, 1, 4, ligature, count]
+        .into_iter()
+        .chain(copies)
+        .flat_map(u16::to_be_bytes);
+    let subtable = bytes(&[&subtable.collect::<Vec<_>>(), &coverage(glyph)]);
+    lookups(*b"liga", 4, &subtable)
 }
 
 /// Returns a `GPOS` table whose `kern` feature adds `adjustment` to the advance of `first` before
@@ -1137,6 +1081,91 @@ fn a_word_wider_than_the_line_breaks_between_grapheme_clusters()
     Ok(())
 }
 
+/// A platform that breaks its text at the bars of a marked copy of it.
+struct MarkedBreaks(&'static str);
+
+impl BreakIterator for MarkedBreaks {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        assert_eq!(text, self.0.replace('|', ""));
+        let bars = self.0.match_indices('|').enumerate();
+        breaks.extend(bars.map(|(earlier, (offset, _))| offset - earlier));
+    }
+}
+
+/// Returns a font with the characters of the Burmese tests. Its letters are glyph 1 and the vowel
+/// sign U+102C is glyph 2, which each advance by 5 points. U+103A is glyph 3 and advances by
+/// nothing.
+fn burmese_font() -> TestFont {
+    TestFont::new(&[
+        ("ကခဂင", 500),
+        ("\u{102C}", 500),
+        ("\u{103A}", 0),
+        ("၁၂", 500),
+    ])
+}
+
+/// Returns the text range of every line of the Burmese text in `marked`, which a platform breaks at
+/// its bars, in the font [`burmese_font`].
+fn burmese_line_ranges(
+    marked: &'static str,
+    width: f64,
+) -> Result<Vec<(u32, u32)>, Box<dyn std::error::Error>> {
+    marked_line_ranges(marked, &burmese_font().instance()?, width)
+}
+
+/// Returns the text range of every line of the text in `marked`, which a platform breaks at its
+/// bars, in `font`.
+fn marked_line_ranges(
+    marked: &'static str,
+    font: &FontInstance,
+    width: f64,
+) -> Result<Vec<(u32, u32)>, Box<dyn std::error::Error>> {
+    let text = marked.replace('|', "");
+    let mut typesetter = Typesetter::new();
+    typesetter.set_break_iterator(Some(Arc::new(MarkedBreaks(marked))));
+    let mut groups = Vec::new();
+    let (runs, fonts, style) = (one_run(&text), [font.clone()], self::width(width));
+    typesetter.lay_out(&text, &runs, &[], &fonts, &style, &mut groups)?;
+    Ok(line_ranges(&groups))
+}
+
+#[test]
+fn a_composed_character_sequence_that_a_break_splits_fits_whole_before_the_line_ends_there()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ranges = burmese_line_ranges;
+    let killed = "ကခ|ဂင\u{103A}|က\u{102C}ခ|ဂင|ကခဂင";
+    assert_eq!(ranges(killed, 25.0)?[0], (0, 2));
+    assert_eq!(ranges(killed, 29.0)?[0], (0, 2));
+    assert_eq!(ranges(killed, 30.0)?[0], (0, 5));
+    let open = "ကခ|ဂင|က\u{102C}ခ|ဂင|ကခဂင";
+    assert_eq!(ranges(open, 20.0)?[0], (0, 4));
+    let kerned = burmese_font().table(*b"GPOS", kerning(3, 1, -100));
+    let kerned = kerned.instance()?;
+    assert_eq!(marked_line_ranges(killed, &kerned, 28.0)?[0], (0, 2));
+    assert_eq!(marked_line_ranges(killed, &kerned, 30.0)?[0], (0, 5));
+    Ok(())
+}
+
+#[test]
+fn a_line_that_breaks_inside_a_word_keeps_composed_character_sequences_whole()
+-> Result<(), Box<dyn std::error::Error>> {
+    let ranges = burmese_line_ranges;
+    let vowels = "က\u{102C}ခ\u{102C}ဂ\u{102C}";
+    assert_eq!(ranges(vowels, 17.0)?, [(0, 2), (2, 2), (4, 2)]);
+    let killed = "ကခ\u{103A}ဂင";
+    assert_eq!(ranges(killed, 12.0)?, [(0, 1), (1, 3), (4, 1)]);
+    assert_eq!(ranges(killed, 7.0)?, [(0, 1), (1, 3), (4, 1)]);
+    let joined = "ကခ\u{103A}\u{200D}ဂင";
+    assert_eq!(ranges(joined, 12.0)?, [(0, 1), (1, 4), (5, 1)]);
+    let numbers = "၁\u{102C}၂\u{103A}ဂ";
+    assert_eq!(ranges(numbers, 7.0)?, [(0, 2), (2, 2), (4, 1)]);
+    let separate = "က\u{200D}ခ\u{200D}ဂ";
+    assert_eq!(ranges(separate, 7.0)?, [(0, 2), (2, 2), (4, 1)]);
+    let split = "ကခ\u{103A}|ဂင";
+    assert_eq!(ranges(split, 7.0)?, [(0, 1), (1, 2), (3, 1), (4, 1)]);
+    Ok(())
+}
+
 #[test]
 fn a_line_breaks_between_a_space_and_a_mark_after_it() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("ab ", 500), ("\u{301}\u{200D}", 0)]).instance()?];
@@ -1511,6 +1540,18 @@ fn assert_linear(
     count: usize,
     text: fn(usize) -> String,
 ) -> Result<(), Error> {
+    assert_linear_with_breaks(None, fonts, width, count, text)
+}
+
+/// Checks the time that layout takes as [`assert_linear`] does, with the breaks that the platform
+/// finds.
+fn assert_linear_with_breaks(
+    break_iterator: Option<Arc<dyn BreakIterator>>,
+    fonts: &[FontInstance],
+    width: f64,
+    count: usize,
+    text: fn(usize) -> String,
+) -> Result<(), Error> {
     let style = ParagraphStyle {
         width,
         ..ParagraphStyle::default()
@@ -1524,6 +1565,8 @@ fn assert_linear(
     };
     let (small_text, large_text) = (text(count), text(10 * count));
     let (mut small_typesetter, mut large_typesetter) = (Typesetter::new(), Typesetter::new());
+    small_typesetter.set_break_iterator(break_iterator.clone());
+    large_typesetter.set_break_iterator(break_iterator);
     let (mut small, mut large) = (Duration::MAX, Duration::MAX);
     for _ in 0..3 {
         small = small.min(lay_out(&mut small_typesetter, &small_text)?);
@@ -1631,6 +1674,38 @@ fn layout_takes_time_linear_in_the_number_of_lines() -> Result<(), Box<dyn std::
     assert_linear(&joined, 20.0, 1_000, |count| {
         format!("W \u{200C}a{}\tb", "\u{200B}\u{200E}".repeat(count))
     })?;
+    Ok(())
+}
+
+/// A platform that finds a break before each Burmese letter.
+struct SyllableBreaks;
+
+impl BreakIterator for SyllableBreaks {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        breaks.extend(text.match_indices('က').skip(1).map(|(offset, _)| offset));
+    }
+}
+
+#[test]
+fn layout_takes_time_linear_in_the_length_of_composed_character_sequences()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("က", 500), ("\u{102C}", 500), ("\u{103A}", 0)]).instance()?];
+    for text in [
+        (|count| "က\u{103A}".repeat(count)) as fn(usize) -> String,
+        |count| format!("က\u{102C}\u{103A}{}", "က\u{103A}".repeat(count)),
+        |count| format!("က{}", "\u{102C}".repeat(count)),
+        |count| {
+            let group = format!("က{}\u{103A}", "\u{102C}".repeat(30));
+            format!("က\u{103A}{}", group.repeat(count / 10))
+        },
+    ] {
+        for break_iterator in [
+            None,
+            Some(Arc::new(SyllableBreaks) as Arc<dyn BreakIterator>),
+        ] {
+            assert_linear_with_breaks(break_iterator, &fonts, 12.0, 1_000, text)?;
+        }
+    }
     Ok(())
 }
 
@@ -2584,7 +2659,7 @@ fn marks_that_start_a_line_after_a_space_stay_in_place_when_the_font_attaches_on
     let groups = laid_out(text, &one_run(text), &attached, &width(40.0))?;
     assert_eq!(line_ranges(&groups), [(0, 6), (6, 10)]);
     let gpos = layout_table(
-        &[(*b"mark", &[0]), (*b"mkmk", &[1])],
+        &[(*b"mark", 0), (*b"mkmk", 1)],
         &[(4, &attachment(1, 4, 700)), (6, &attachment(2, 1, 500))],
     );
     let on_space = [font().table(*b"GPOS", gpos).instance()?];
@@ -5291,7 +5366,7 @@ fn a_stop_past_the_box_moves_no_tab_further_on_a_line_that_holds_a_formula()
     let layout = formula_of_glyphs(1);
     let glyph_fonts = vec![0; layout.glyphs.len()];
     let text = "aa\u{2066}x\u{2069}\t ";
-    let formulas = [inline_formula(2..9, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(2..9, &layout, &glyph_fonts)].map(InlineObject::Formula);
     for stop in [40.0, 48.0] {
         let stops = natural_stops(&[stop]);
         let style = ParagraphStyle {
@@ -7696,6 +7771,14 @@ fn a_line_that_cannot_end_inside_a_shaped_cluster_ends_between_grapheme_clusters
     ];
     let groups = laid_out(&text, &one_run(&text), &fonts, &width(3.0))?;
     assert_eq!(line_ranges(&groups), [(0, 16), (16, 4)]);
+    let text = "中".repeat(20);
+    let fonts = [TestFont::new(&[("中", 500), ("", 500)])
+        .table(*b"GSUB", ligature_of_copies(1, 20, 2))
+        .instance()?];
+    let groups = laid_out(&text, &one_run(&text), &fonts, &width(4.0))?;
+    let mut ranges: Vec<_> = (0..16).map(|start| (start, 1)).collect();
+    ranges.push((16, 4));
+    assert_eq!(line_ranges(&groups), ranges);
     Ok(())
 }
 
@@ -9195,7 +9278,7 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let layout = formula_of_glyphs(count);
     let glyph_fonts = vec![0; layout.glyphs.len()];
     let text = "a\u{2066}x\u{2069}";
-    let formulas = [inline_formula(1..8, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(1..8, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
     Typesetter::new().lay_out(
         text,
@@ -9205,14 +9288,11 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
         &ParagraphStyle::default(),
         &mut groups,
     )?;
-    let pieces: Vec<&FormulaPiece> = groups
-        .iter()
-        .flat_map(|group| &group.formula_pieces)
-        .collect();
+    let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
     let boxes: Vec<(u32, u32, u32, f32, f32, u32)> = pieces
         .iter()
         .map(|piece| {
-            let ranges = (piece.formula_id, piece.text_start, piece.text_length);
+            let ranges = (piece.object_id, piece.text_start, piece.text_length);
             (
                 ranges.0,
                 ranges.1,
@@ -9228,7 +9308,7 @@ fn a_formula_piece_longer_than_a_line_group_repeats_in_each_group()
     let piece_glyphs: usize = groups
         .iter()
         .flat_map(|group| {
-            group.formula_pieces.iter().flat_map(|piece| {
+            group.pieces.iter().flat_map(|piece| {
                 let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
                 group.runs[runs].iter().map(|run| run.glyph_count as usize)
             })
@@ -9323,14 +9403,195 @@ fn formulas_that_do_not_fit_the_text_or_their_layouts_are_rejected()
         ),
     ];
     for (formulas, expected) in cases {
+        let objects: Vec<_> = formulas.into_iter().map(InlineObject::Formula).collect();
         let mut groups = Vec::new();
         let laid_out = Typesetter::new().lay_out(
             text,
             &runs,
-            &formulas,
+            &objects,
             &fonts,
             &ParagraphStyle::default(),
             &mut groups,
+        );
+        assert_eq!(laid_out, expected);
+    }
+    Ok(())
+}
+
+/// Returns an attachment 20 points wide, 15 points high and 3 points deep at byte `offset`.
+fn inline_attachment(offset: u32, identity: u32) -> InlineAttachment {
+    InlineAttachment {
+        offset,
+        identity,
+        width: 20.0,
+        height: 15.0,
+        depth: 3.0,
+    }
+}
+
+#[test]
+fn an_attachment_lies_beside_a_formula_and_a_mark_after_it_stays_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{301}", 0)]).instance()?];
+    let layout = formula_of_glyphs(1);
+    let glyph_fonts = [0];
+    let text = "a\u{2066}x\u{2069}\u{FFFC}\u{301}a";
+    let objects = [
+        InlineObject::Formula(inline_formula(1..8, &layout, &glyph_fonts)),
+        InlineObject::Attachment(inline_attachment(8, 9)),
+    ];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &objects,
+        &fonts,
+        &ParagraphStyle::default(),
+        &mut groups,
+    )?;
+    let pieces: Vec<_> = groups[0]
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                piece.object_id,
+                piece.text_start..piece.text_start + piece.text_length,
+            )
+        })
+        .collect();
+    assert_eq!(pieces, [(7, 1..4), (9, 4..5)]);
+    let last = groups[0].runs.last().ok_or("no runs")?;
+    assert_eq!((last.x, last.text_start, last.text_length), (30.0, 5, 2));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_wider_than_its_line_takes_a_line_of_its_own()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500), ("\u{93E}", 500)]).instance()?];
+    let text = "a\u{FFFC}\u{93E}a";
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &one_run(text),
+        &[InlineObject::Attachment(inline_attachment(1, 0))],
+        &fonts,
+        &width(12.0),
+        &mut groups,
+    )?;
+    let lines: Vec<_> = groups[0]
+        .lines
+        .iter()
+        .map(|line| (line.text_start, line.left, line.right))
+        .collect();
+    assert_eq!(lines, [(0, 0.0, 5.0), (1, 0.0, 20.0), (2, 0.0, 10.0)]);
+    assert!(!groups[0].pieces[0].scrolls);
+    Ok(())
+}
+
+#[test]
+fn an_attachment_keeps_its_own_level_and_leaves_a_mark_after_it_its_own_font()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [
+        TestFont::new(&[("\u{5D0}", 500), ("\u{5D1}", 500), ("\u{600}", 500)]).instance()?,
+        TestFont::new(&[("\u{93E}", 500)]).instance()?,
+    ];
+    let text = "\u{5D0}\u{600}\u{FFFC}\u{93E}\u{5D1}";
+    let runs = [(0..7, 0), (7..10, 1), (10..12, 0)].map(|(range, font)| StyleRun {
+        range,
+        font,
+        style: font,
+    });
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        text,
+        &runs,
+        &[InlineObject::Attachment(inline_attachment(4, 0))],
+        &fonts,
+        &width(100.0),
+        &mut groups,
+    )?;
+    assert_eq!(groups[0].pieces[0].bidi_level, 1);
+    let mark = groups[0].runs.iter().find(|run| run.text_start == 3);
+    assert_eq!(mark.map(|run| (run.font, run.style)), Some((1, 1)));
+    assert!(groups[0].glyphs.iter().all(|glyph| glyph.id != 0));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_after_a_run_that_fills_a_line_group_lies_in_the_next_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let text = format!("{}\u{FFFC}a", "a".repeat(MAX_GLYPHS + 1));
+    let attachment = inline_attachment(u32::try_from(MAX_GLYPHS + 1)?, 0);
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out(
+        &text,
+        &one_run(&text),
+        &[InlineObject::Attachment(attachment)],
+        &fonts,
+        &width(f64::INFINITY),
+        &mut groups,
+    )?;
+    assert_eq!(line_ranges(&groups), [(0, 4096), (4096, 3)]);
+    assert_eq!((groups[0].pieces.len(), groups[1].pieces.len()), (0, 1));
+    Ok(())
+}
+
+#[test]
+fn an_attachment_that_no_box_can_show_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let valid = inline_attachment(1, 0);
+    let text = "a\u{FFFC}b";
+    let cases = [
+        (vec![valid], Ok(())),
+        (vec![valid, valid], Err(Error::InvalidAttachments)),
+        (
+            vec![inline_attachment(0, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![inline_attachment(2, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![inline_attachment(u32::MAX, 0)],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                width: -1.0,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                height: f32::INFINITY,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+        (
+            vec![InlineAttachment {
+                depth: -16.0,
+                ..valid
+            }],
+            Err(Error::InvalidAttachments),
+        ),
+    ];
+    for (attachments, expected) in cases {
+        let objects: Vec<_> = attachments
+            .into_iter()
+            .map(InlineObject::Attachment)
+            .collect();
+        let laid_out = Typesetter::new().lay_out(
+            text,
+            &one_run(text),
+            &objects,
+            &fonts,
+            &ParagraphStyle::default(),
+            &mut Vec::new(),
         );
         assert_eq!(laid_out, expected);
     }
@@ -9376,7 +9637,8 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
     let glyph_fonts = [0, 0, 0];
     let text = format!("א{}\u{2066}x+y\u{2069}", "\u{2067}".repeat(62));
     let start = u32::try_from(text.len() - 9)?;
-    let formulas = [inline_formula(start..start + 9, &layout, &glyph_fonts)];
+    let formulas =
+        [inline_formula(start..start + 9, &layout, &glyph_fonts)].map(InlineObject::Formula);
     for width in [f64::INFINITY, 10.0] {
         let mut groups = Vec::new();
         Typesetter::new().lay_out(
@@ -9390,17 +9652,14 @@ fn a_formula_inside_the_deepest_isolates_keeps_its_pieces_left_to_right()
             },
             &mut groups,
         )?;
-        let pieces: Vec<&FormulaPiece> = groups
-            .iter()
-            .flat_map(|group| &group.formula_pieces)
-            .collect();
+        let pieces: Vec<&Piece> = groups.iter().flat_map(|group| &group.pieces).collect();
         assert_eq!(pieces.len(), 2);
         if width.is_infinite() {
             assert!(pieces[0].right <= pieces[1].left);
         }
         for group in &groups {
             LineGroup::new(&group.to_bytes()?)?;
-            for piece in &group.formula_pieces {
+            for piece in &group.pieces {
                 let runs = piece.first_run as usize..(piece.first_run + piece.run_count) as usize;
                 assert!(group.runs[runs].iter().all(|run| run.bidi_level == 126));
             }
@@ -9416,7 +9675,7 @@ fn a_line_can_end_between_a_han_character_and_a_formula() -> Result<(), Box<dyn 
     let layout = formula_of_glyphs(2);
     let glyph_fonts = [0, 0];
     let text = "计算\u{2066}x\u{2069} 计算 计算";
-    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)];
+    let formulas = [inline_formula(6..13, &layout, &glyph_fonts)].map(InlineObject::Formula);
     let mut groups = Vec::new();
     Typesetter::new().lay_out(
         text,
@@ -9470,7 +9729,7 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
         let laid_out = Typesetter::new().lay_out(
             text,
             &one_run(text),
-            &[formula],
+            &[InlineObject::Formula(formula)],
             &fonts,
             &ParagraphStyle::default(),
             &mut groups,
@@ -9480,12 +9739,18 @@ fn an_open_formula_ends_the_text_and_its_source_can_end_with_u2069()
     Ok(())
 }
 
+fn whole(text: &str) -> Range<u32> {
+    0..u32::try_from(text.len()).unwrap_or(u32::MAX)
+}
+
 fn display_formula<'a>(
+    range: Range<u32>,
     closed: bool,
     layout: &'a FormulaLayout,
     fonts: &'a [u16],
 ) -> DisplayFormula<'a> {
     DisplayFormula {
+        range,
         closed,
         identity: 7,
         layout,
@@ -9517,7 +9782,7 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, &layout, &glyph_fonts),
+            &display_formula(whole(text), closed, &layout, &glyph_fonts),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9532,18 +9797,66 @@ fn a_display_formula_is_centered_once_it_closes_and_starts_at_the_start_edge_whi
         let [line] = group.lines.as_slice() else {
             panic!("{} lines", group.lines.len());
         };
-        let [piece] = group.formula_pieces.as_slice() else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let [piece] = group.pieces.as_slice() else {
+            panic!("{} pieces", group.pieces.len());
         };
         assert_eq!((line.text_start, line.text_length), (0, 4));
         assert_eq!((line.left, line.right), line_edges);
         assert_eq!((piece.text_start, piece.text_length), (0, 4));
-        assert_eq!(
-            (piece.formula_text_start, piece.formula_text_length),
-            (0, 4)
-        );
+        assert_eq!((piece.object_text_start, piece.object_text_length), (0, 4));
         assert_eq!((piece.left, piece.right, piece.scrolls), piece_box);
         assert_eq!(group.rectangles.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_formula_that_reaches_the_end_of_its_paragraph_leaves_out_the_separator()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[("a", 500)]).instance()?];
+    let layout = formula_of_glyphs(4);
+    let glyph_fonts = [0; 4];
+    let style = width(100.0);
+    for separator in ["\n", "\r", "\r\n", "\u{2029}"] {
+        let mut groups = Vec::new();
+        let text = format!("x\n+y{separator}");
+        Typesetter::new().lay_out_display(
+            &text,
+            &one_run(&text),
+            &display_formula(0..4, true, &layout, &glyph_fonts),
+            &fonts,
+            &style,
+            &mut groups,
+        )?;
+        let line = &groups[0].lines[0];
+        assert_eq!(line.text_length as usize, text.encode_utf16().count());
+        assert_eq!((line.left, line.right), (40.0, 60.0));
+        assert_eq!(groups[0].pieces[0].text_length, 4);
+
+        for content in ["x", "x\n"] {
+            let formula = format!("a\u{2066}{content}");
+            let open = InlineFormula {
+                closed: false,
+                ..inline_formula(1..u32::try_from(formula.len())?, &layout, &glyph_fonts)
+            };
+            let text = format!("{formula}{separator}");
+            let runs = one_run(&text);
+            Typesetter::new().lay_out(
+                &text,
+                &runs,
+                &[InlineObject::Formula(open)],
+                &fonts,
+                &style,
+                &mut groups,
+            )?;
+            assert_eq!(
+                groups.iter().map(|group| group.lines.len()).sum::<usize>(),
+                2
+            );
+            let piece = &groups[0].pieces[0];
+            assert_eq!(piece.text_length as usize, 1 + content.len());
+            assert_eq!(piece.object_text_length, piece.text_length);
+        }
     }
     Ok(())
 }
@@ -9620,7 +9933,7 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, layout, &glyph_fonts),
+            &display_formula(whole(text), closed, layout, &glyph_fonts),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9632,8 +9945,8 @@ fn a_display_formulas_tag_sits_at_the_right_edge_and_moves_below_when_the_line_h
         let [group] = groups.as_slice() else {
             panic!("{} line groups", groups.len());
         };
-        let [piece] = group.formula_pieces.as_slice() else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let [piece] = group.pieces.as_slice() else {
+            panic!("{} pieces", group.pieces.len());
         };
         let [run] = group.runs.as_slice() else {
             panic!("{} runs", group.runs.len());
@@ -9750,7 +10063,7 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
         Typesetter::new().lay_out_display(
             text,
             &one_run(text),
-            &display_formula(closed, &tagged_rows(centers, widths), &[0; 6]),
+            &display_formula(whole(text), closed, &tagged_rows(centers, widths), &[0; 6]),
             &fonts,
             &ParagraphStyle {
                 width,
@@ -9780,9 +10093,8 @@ fn the_tags_of_rows_sit_beside_them_or_move_below_and_push_the_next_rows_down()
             (tag, last_tag),
         ];
         assert_eq!(placed, expected, "{case:?} {centers}");
-        let ([rule], [piece]) = (group.rectangles.as_slice(), group.formula_pieces.as_slice())
-        else {
-            panic!("{} pieces", group.formula_pieces.len());
+        let ([rule], [piece]) = (group.rectangles.as_slice(), group.pieces.as_slice()) else {
+            panic!("{} pieces", group.pieces.len());
         };
         let rule = (rule.x, rule.y - group.lines[0].baseline);
         assert_eq!(rule, (lefts[2], 11.0 + shift));
@@ -9878,7 +10190,7 @@ fn display_formulas_without_text_have_no_lines_and_others_must_match_their_text(
             .lay_out_display(
                 text,
                 &runs,
-                &display_formula(true, layout, glyph_fonts),
+                &display_formula(whole(text), true, layout, glyph_fonts),
                 &fonts,
                 &ParagraphStyle::default(),
                 &mut groups,
@@ -10022,145 +10334,6 @@ fn a_line_that_ends_after_a_zero_width_space_or_an_undrawn_soft_hyphen_keeps_the
     Ok(())
 }
 
-/// A `SplitMix64` generator, so that a seed gives the same values on every run.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut value = self.0;
-        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        value ^ (value >> 31)
-    }
-
-    fn below(&mut self, bound: usize) -> usize {
-        usize::try_from(self.next() % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
-    }
-
-    fn chance(&mut self, percent: usize) -> bool {
-        self.below(100) < percent
-    }
-
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.below(items.len())]
-    }
-}
-
-/// The pieces that streamed paragraphs are made of. They hold ligatures and kerning pairs that a
-/// change can split, Arabic letters that join across a zero width space, a glyph that moves the
-/// pen back so that a later break fits again, and neutrals and brackets whose bidi levels the text
-/// after them decides. They also hold Thai words, which break only at spaces and punctuation
-/// because the analysis has no dictionary, marks and joiners, spaces, hyphens and separators that
-/// change where lines end, and a character that no font covers.
-const STREAMED_PIECES: &[&str] = &[
-    "a",
-    "v",
-    "av",
-    "va",
-    "v ",
-    "f",
-    "i",
-    "fi",
-    "ffi",
-    "x",
-    "y",
-    "xyy",
-    "word",
-    "lorem",
-    "ipsum",
-    "dolor",
-    " ",
-    " ",
-    " ",
-    " ",
-    "  ",
-    "\u{A0}",
-    "\u{AD}",
-    "\u{2028}",
-    "\n",
-    ".",
-    ",",
-    "(",
-    ")",
-    "[",
-    "]",
-    "!",
-    "-",
-    "12",
-    "3",
-    "\u{301}",
-    "e\u{301}",
-    "\u{200D}",
-    "a\u{200D}v",
-    "\u{200C}",
-    "שלום",
-    "עברית",
-    "א",
-    "(א)",
-    "\u{5B4}",
-    "مرحبا",
-    "ب",
-    "مب",
-    "حمبحم",
-    "مب\u{200B}ح",
-    "\u{200B}",
-    "\u{64E}",
-    "สวัสดี",
-    "ภาษาไทย",
-    "ครับ",
-    "ก",
-    "**",
-    "*",
-    "~",
-    "~~~~~~",
-    "\t",
-    "\u{201C}",
-    "\u{201D}",
-    " \u{201D}",
-    "中",
-    "中文",
-    "\u{E000}",
-];
-
-/// Returns a font with the characters of [`STREAMED_PIECES`] and `tables`, in which glyph 3 is
-/// the ligature of `f` and `i`, the one for `x` before `yy` and the final form of an Arabic
-/// letter, and glyph 18 is the one for `~`.
-fn streamed_font(tables: Vec<([u8; 4], Vec<u8>)>) -> Result<FontInstance, font::Error> {
-    let font = TestFont::new(&[
-        ("f", 300),
-        ("i", 250),
-        ("", 520),
-        ("a", 500),
-        ("v", 480),
-        ("x", 500),
-        ("y", 450),
-        ("bcdeghjklmnopqrstuwz", 500),
-        ("0123456789", 500),
-        (" \u{A0}\t", 250),
-        ("()[].,!-\u{2010}", 300),
-        ("אבגדהוזחטיכלמנסעפצקרשתם", 500),
-        ("ابحرم", 450),
-        ("กคดทบภยรวษสาไ", 500),
-        ("\u{301}\u{5B4}\u{64E}\u{E31}\u{E35}", 0),
-        ("\u{200B}\u{200C}\u{200D}\u{2066}\u{2069}", 0),
-        ("*", 400),
-        ("~", 500),
-        ("\u{201C}\u{201D}", 400),
-        ("中文", 1000),
-    ]);
-    tables
-        .into_iter()
-        .fold(font, |font, (tag, table)| font.table(tag, table))
-        .instance()
-}
-
-/// Returns a `GSUB` table whose `fina` feature replaces `glyph` with `replacement`, as an Arabic
-/// font gives a letter that joins only the letter before it its final form.
-fn final_form(glyph: u16, replacement: u16) -> Vec<u8> {
-    lookups(*b"fina", 1, &single(glyph, replacement))
-}
-
 /// Returns a subtable of a `GSUB` lookup of type 2 that replaces `glyph` with `replacements`.
 fn sequence(glyph: u16, replacements: &[u16]) -> Vec<u8> {
     let count = u16::try_from(replacements.len()).unwrap_or(0);
@@ -10177,669 +10350,6 @@ fn sequence(glyph: u16, replacements: &[u16]) -> Vec<u8> {
             .collect::<Vec<_>>(),
         &coverage(glyph),
     ])
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 3 that gives `glyph` the alternates
-/// `alternates`.
-fn alternates(glyph: u16, alternates: &[u16]) -> Vec<u8> {
-    let count = u16::try_from(alternates.len()).unwrap_or(0);
-    bytes(&[
-        &1_u16.to_be_bytes(),
-        &(10 + 2 * count).to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &8_u16.to_be_bytes(),
-        &count.to_be_bytes(),
-        &alternates
-            .iter()
-            .copied()
-            .flat_map(u16::to_be_bytes)
-            .collect::<Vec<_>>(),
-        &coverage(glyph),
-    ])
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 1 that replaces `glyph` with `replacement`.
-fn single(glyph: u16, replacement: u16) -> Vec<u8> {
-    bytes(&[
-        &2_u16.to_be_bytes(),
-        &8_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &replacement.to_be_bytes(),
-        &coverage(glyph),
-    ])
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 1 that replaces the first glyph of each pair of
-/// `replacements`, which are sorted by it, with the second.
-fn singles(replacements: &[(u16, u16)]) -> Vec<u8> {
-    let count = u16::try_from(replacements.len()).unwrap_or(0);
-    [2, 6 + 2 * count, count]
-        .into_iter()
-        .chain(replacements.iter().map(|&(_, replacement)| replacement))
-        .chain([1, count])
-        .chain(replacements.iter().map(|&(glyph, _)| glyph))
-        .flat_map(u16::to_be_bytes)
-        .collect()
-}
-
-/// Returns a `GSUB` table whose `calt` feature replaces each glyph of `replacements`, sorted by
-/// the glyph that they replace, with its replacement from the end of the text back when `next` or
-/// a replacement follows it, so that `next` after a row of those glyphs changes the whole row.
-fn cascading(replacements: &[(u16, u16)], next: u16) -> Vec<u8> {
-    lookups(*b"calt", 8, &reverse_chaining(replacements, next))
-}
-
-/// Returns the subtable of a `GSUB` lookup of type 8 that [`cascading`] describes.
-fn reverse_chaining(replacements: &[(u16, u16)], next: u16) -> Vec<u8> {
-    let count = u16::try_from(replacements.len()).unwrap_or(0);
-    let mut following: Vec<u16> = replacements
-        .iter()
-        .map(|&(_, replacement)| replacement)
-        .collect();
-    following.push(next);
-    following.sort_unstable();
-    following.dedup();
-    let words = |values: &mut dyn Iterator<Item = u16>| -> Vec<u8> {
-        values.flat_map(u16::to_be_bytes).collect()
-    };
-    bytes(&[
-        &1_u16.to_be_bytes(),
-        &(12 + 2 * count).to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &(16 + 4 * count).to_be_bytes(),
-        &count.to_be_bytes(),
-        &words(&mut replacements.iter().map(|&(_, replacement)| replacement)),
-        &1_u16.to_be_bytes(),
-        &count.to_be_bytes(),
-        &words(&mut replacements.iter().map(|&(glyph, _)| glyph)),
-        &1_u16.to_be_bytes(),
-        &u16::try_from(following.len()).unwrap_or(0).to_be_bytes(),
-        &words(&mut following.into_iter()),
-    ])
-}
-
-/// Returns a subtable of a `GSUB` lookup of type 6 that applies the lookup at `nested` to `first`
-/// when the eighth glyph after it is one of `last` and the seven before that are each one of
-/// `between`, where both lists are sorted.
-fn eighth_after(first: u16, between: &[u16], last: &[u16], nested: u16) -> Vec<u8> {
-    let between_at = 38_u16;
-    let last_at = between_at + 4 + 2 * u16::try_from(between.len()).unwrap_or(0);
-    let glyphs = |glyphs: &[u16]| -> Vec<u8> {
-        [1, u16::try_from(glyphs.len()).unwrap_or(0)]
-            .into_iter()
-            .chain(glyphs.iter().copied())
-            .flat_map(u16::to_be_bytes)
-            .collect()
-    };
-    bytes(&[
-        &3_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &32_u16.to_be_bytes(),
-        &8_u16.to_be_bytes(),
-        &between_at.to_be_bytes().repeat(7),
-        &last_at.to_be_bytes(),
-        &1_u16.to_be_bytes(),
-        &0_u16.to_be_bytes(),
-        &nested.to_be_bytes(),
-        &coverage(first),
-        &glyphs(between),
-        &glyphs(last),
-    ])
-}
-
-/// A version of a streamed paragraph.
-struct Version {
-    text: String,
-    runs: Vec<StyleRun>,
-    formulas: Vec<Range<u32>>,
-}
-
-/// Returns the versions of a paragraph that streams in, made of random pieces and, in some
-/// paragraphs, tabs and formulas, and cut into random chunks, with a version now and then that
-/// changes the text or style before the end, as the closing `**` of a strong span does, which the
-/// next version takes back.
-fn streamed_versions(random: &mut Random, fonts: &[u16]) -> Vec<Version> {
-    let mut text = String::new();
-    let mut formulas = Vec::new();
-    let length = 20 + random.below(1200);
-    let tabs_and_formulas = random.chance(30);
-    while text.len() < length {
-        let piece = *random.pick(STREAMED_PIECES);
-        if tabs_and_formulas && random.chance(3) {
-            let start = u32::try_from(text.len()).unwrap_or(0);
-            text.push_str("\u{2066}x\u{2069}");
-            formulas.push(start..u32::try_from(text.len()).unwrap_or(0));
-        } else if tabs_and_formulas || piece != "\t" {
-            text.push_str(piece);
-        }
-    }
-    let mut runs: Vec<StyleRun> = Vec::new();
-    for (offset, character) in text.char_indices() {
-        let offset = u32::try_from(offset).unwrap_or(0);
-        let end = offset + u32::try_from(character.len_utf8()).unwrap_or(0);
-        let splits = random.chance(if character == '\u{200B}' { 50 } else { 8 });
-        match runs.last_mut() {
-            Some(run) if !splits => run.range.end = end,
-            _ => runs.push(StyleRun {
-                range: offset..end,
-                font: *random.pick(fonts),
-                style: u16::try_from(random.below(3)).unwrap_or(0),
-            }),
-        }
-    }
-    let mut versions = Vec::new();
-    let mut cut = 0;
-    while cut < text.len() {
-        cut = text
-            .char_indices()
-            .map(|(offset, _)| offset)
-            .chain([text.len()])
-            .find(|&offset| offset > cut)
-            .unwrap_or(text.len());
-        for _ in 0..random.below(12) {
-            cut = text[cut..]
-                .char_indices()
-                .nth(1)
-                .map_or(text.len(), |(offset, _)| cut + offset);
-        }
-        let end = u32::try_from(cut).unwrap_or(0);
-        let prefix = Version {
-            text: text[..cut].to_owned(),
-            runs: runs
-                .iter()
-                .filter(|run| run.range.start < end)
-                .map(|run| StyleRun {
-                    range: run.range.start..run.range.end.min(end),
-                    ..run.clone()
-                })
-                .collect(),
-            formulas: formulas
-                .iter()
-                .filter(|formula| formula.end <= end)
-                .cloned()
-                .collect(),
-        };
-        if random.chance(15) {
-            versions.push(changed_before_the_end(random, &prefix));
-        }
-        versions.push(prefix);
-    }
-    versions
-}
-
-/// Returns `version` with `**` put in at a random character boundary outside its formulas, or
-/// with the style of the text from there on changed.
-fn changed_before_the_end(random: &mut Random, version: &Version) -> Version {
-    let boundaries: Vec<u32> = version
-        .text
-        .char_indices()
-        .map(|(offset, _)| u32::try_from(offset).unwrap_or(0))
-        .filter(|&offset| {
-            !version
-                .formulas
-                .iter()
-                .any(|formula| formula.start < offset && offset < formula.end)
-        })
-        .collect();
-    let at = *random.pick(&boundaries);
-    if random.chance(50) {
-        let runs = version
-            .runs
-            .iter()
-            .flat_map(|run| {
-                let split = at.clamp(run.range.start, run.range.end);
-                [
-                    StyleRun {
-                        range: run.range.start..split,
-                        ..run.clone()
-                    },
-                    StyleRun {
-                        range: split..run.range.end,
-                        style: 3,
-                        ..run.clone()
-                    },
-                ]
-            })
-            .filter(|run| !run.range.is_empty())
-            .collect();
-        return Version {
-            text: version.text.clone(),
-            runs,
-            formulas: version.formulas.clone(),
-        };
-    }
-    let mut text = version.text.clone();
-    text.insert_str(usize::try_from(at).unwrap_or(0), "**");
-    let shift = |offset: u32| if offset > at { offset + 2 } else { offset };
-    let runs = version
-        .runs
-        .iter()
-        .map(|run| StyleRun {
-            range: shift(run.range.start)..shift(run.range.end),
-            ..run.clone()
-        })
-        .collect();
-    let formulas = version
-        .formulas
-        .iter()
-        .map(|formula| {
-            let moved = if formula.start >= at { 2 } else { 0 };
-            formula.start + moved..formula.end + moved
-        })
-        .collect();
-    Version {
-        text,
-        runs,
-        formulas,
-    }
-}
-
-/// Returns where `actual` first differs from `expected`, or `None` when they are equal.
-fn first_group_difference(
-    actual: &[LineGroupContents],
-    expected: &[LineGroupContents],
-) -> Option<String> {
-    if actual == expected {
-        return None;
-    }
-    let index = actual
-        .iter()
-        .zip(expected)
-        .position(|(actual, expected)| actual != expected)
-        .unwrap_or(actual.len().min(expected.len()));
-    Some(format!(
-        "group {index} of {} against {}: {:?} against {:?}",
-        actual.len(),
-        expected.len(),
-        actual.get(index),
-        expected.get(index),
-    ))
-}
-
-/// Returns the fonts of streamed paragraphs, whose lookups form ligatures, kern, move the pen
-/// back, take final forms and change glyphs for the glyphs after or before them. The font at index
-/// 3 lacks the characters of most pieces, so that fallback has to find other fonts for them.
-fn streamed_fonts() -> Result<[FontInstance; 6], font::Error> {
-    Ok([
-        streamed_font(vec![
-            (*b"GSUB", ligature(1, 2, 3)),
-            (*b"GPOS", kerning(4, 5, -120)),
-        ])?,
-        streamed_font(vec![
-            (*b"GSUB", contextual(6, 7, 3)),
-            (*b"GPOS", moving(18, -1500)),
-            (*b"kern", legacy_kerning(5, 17, -90)),
-        ])?,
-        streamed_font(vec![
-            (*b"GSUB", final_form(13, 3)),
-            (*b"GPOS", kerning(5, 4, -60)),
-        ])?,
-        TestFont::new(&[
-            ("abcdefghijklmnopqrstuvwxyz*0123456789", 500),
-            (" ", 250),
-            ("~", 500),
-        ])
-        .table(*b"GPOS", moving(3, -1500))
-        .instance()?,
-        streamed_font(vec![
-            (*b"GSUB", cascading(&[(6, 3)], 7)),
-            (*b"GPOS", kerning(5, 6, -70)),
-        ])?,
-        streamed_font(vec![
-            (*b"GSUB", backtracking(6, 7, 8)),
-            (*b"GPOS", kerning(8, 4, -40)),
-        ])?,
-    ])
-}
-
-#[test]
-fn a_paragraph_laid_out_again_after_each_change_matches_its_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = streamed_fonts()?;
-    let layout = formula_of_glyphs(2);
-    let glyph_fonts = vec![0; layout.glyphs.len()];
-    let tab_stops = [TabStop {
-        location: 12.0,
-        alignment: TabAlignment::Left,
-    }];
-    let mut random = Random(0x5EED_0001);
-    for stream in 0..150 {
-        let falls_back = random.chance(40);
-        let style = ParagraphStyle {
-            width: *random.pick(&[18.0, 24.5, 33.3, 47.0, 80.0, 160.0]),
-            direction: *random.pick(&[
-                None,
-                Some(WritingDirection::LeftToRight),
-                Some(WritingDirection::RightToLeft),
-            ]),
-            first_line_head_indent: *random.pick(&[0.0, 3.0]),
-            head_indent: *random.pick(&[0.0, 1.5]),
-            tail_indent: *random.pick(&[0.0, -2.0]),
-            tab_stops: if random.chance(50) { &tab_stops } else { &[] },
-            line_spacing: *random.pick(&[0.0, 1.5]),
-            minimum_line_height: *random.pick(&[0.0, 14.0]),
-            ..ParagraphStyle::default()
-        };
-        let run_fonts: &[u16] = if falls_back {
-            &[3, 3, 1, 4, 5]
-        } else {
-            &[0, 1, 1, 2, 4, 5]
-        };
-        let mut paragraph = ParagraphLayout::new();
-        let cache = FallbackCache::new();
-        let mut provider = Provider::new(fonts.to_vec(), &[], &[2, 0, 1]);
-        for (number, version) in streamed_versions(&mut random, run_fonts).iter().enumerate() {
-            let formulas: Vec<InlineFormula<'_>> = version
-                .formulas
-                .iter()
-                .map(|range| inline_formula(range.clone(), &layout, &glyph_fonts))
-                .collect();
-            let (text, runs) = (version.text.as_str(), version.runs.as_slice());
-            let mut expected = Vec::new();
-            let (laid_out, fresh) = if falls_back {
-                (
-                    paragraph.lay_out_with_fallback(
-                        text,
-                        runs,
-                        &formulas,
-                        &mut provider,
-                        &cache,
-                        &style,
-                    ),
-                    Typesetter::new().lay_out_with_fallback(
-                        text,
-                        runs,
-                        &formulas,
-                        &mut provider,
-                        &cache,
-                        &style,
-                        &mut expected,
-                    ),
-                )
-            } else {
-                (
-                    paragraph.lay_out(text, runs, &formulas, &fonts, &style),
-                    Typesetter::new().lay_out(text, runs, &formulas, &fonts, &style, &mut expected),
-                )
-            };
-            let context = format!("stream {stream}, version {number}: {text:?} {runs:?} {style:?}");
-            assert_eq!(laid_out, fresh, "{context}");
-            if let Some(difference) = first_group_difference(paragraph.line_groups(), &expected) {
-                panic!("{context}: {difference}");
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_change_that_a_chain_of_lookups_carries_far_back_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let reverted = layout_table(
-        &[(*b"calt", &[0]), (*b"liga", &[1])],
-        &[
-            (8, &reverse_chaining(&[(4, 8), (6, 3)], 7)),
-            (1, &single(3, 6)),
-        ],
-    );
-    let mut steps = vec![(6, eighth_after(6, &[3, 6], &[3, 7], 14)); 12];
-    steps.extend([
-        (6, eighth_after(4, &[3, 6], &[3], 15)),
-        (1, single(3, 6)),
-        (1, single(6, 3)),
-        (1, single(4, 8)),
-    ]);
-    let steps: Vec<(u16, &[u8])> = steps
-        .iter()
-        .map(|(kind, subtable)| (*kind, subtable.as_slice()))
-        .collect();
-    let stepping = layout_table(&[(*b"calt", &(0..14).collect::<Vec<_>>())], &steps);
-    let fonts = [
-        streamed_font(vec![(*b"GSUB", cascading(&[(6, 3), (10, 9)], 7))])?,
-        streamed_font(vec![(*b"GSUB", backtracking(6, 7, 8))])?,
-        streamed_font(vec![(*b"GSUB", cascading(&[(10, 9), (12, 3)], 15))])?,
-        streamed_font(vec![(*b"GSUB", backtracking(12, 11, 13))])?,
-        streamed_font(vec![(*b"GSUB", reverted), (*b"GPOS", kerning(6, 6, -30))])?,
-        streamed_font(vec![(*b"GSUB", stepping), (*b"GPOS", kerning(6, 6, -30))])?,
-    ];
-    let texts = [
-        (
-            0,
-            format!("{}{}y ipsum", "lorem ipsum ".repeat(60), "x ".repeat(60)),
-        ),
-        (
-            2,
-            format!("{}{}\u{5B4} סוף", "שלום עולם ".repeat(60), "ש ".repeat(60)),
-        ),
-        (
-            0,
-            format!("{}{}y ipsum", "lorem ipsum ".repeat(60), "x".repeat(40)),
-        ),
-        (
-            0,
-            format!("{}{}y ipsum", "lorem ipsum ".repeat(60), "x".repeat(100)),
-        ),
-        (1, format!("lorem y{} ipsum", "x".repeat(400))),
-        (
-            2,
-            format!("{}{}\u{5B4} סוף", "שלום עולם ".repeat(60), "ש".repeat(40)),
-        ),
-        (
-            2,
-            format!("{}{}\u{5B4} סוף", "שלום עולם ".repeat(60), "ש".repeat(100)),
-        ),
-        (3, format!("שלום ({} סוף", "ש".repeat(400))),
-        (4, format!("lorem a{}y ipsum", "x".repeat(110))),
-        (5, format!("lorem a{}y ipsum", "x".repeat(103))),
-    ];
-    let mut random = Random(0x5EED_0002);
-    for (font, text) in &texts {
-        for style in [width(47.0), right_to_left(160.0)] {
-            let mut paragraph = ParagraphLayout::new();
-            let mut versions = Vec::new();
-            let mut cut = 0;
-            while cut < text.len() {
-                cut = text[cut..]
-                    .char_indices()
-                    .nth(1 + random.below(12))
-                    .map_or(text.len(), |(offset, _)| cut + offset);
-                versions.push(Version {
-                    text: text[..cut].to_owned(),
-                    runs: vec![StyleRun {
-                        range: 0..u32::try_from(cut)?,
-                        font: *font,
-                        style: 0,
-                    }],
-                    formulas: Vec::new(),
-                });
-            }
-            let last = versions.len() - 1;
-            for _ in 0..4 {
-                versions.push(changed_before_the_end(&mut random, &versions[last]));
-                versions.push(Version {
-                    text: versions[last].text.clone(),
-                    runs: versions[last].runs.clone(),
-                    formulas: Vec::new(),
-                });
-            }
-            for version in &versions {
-                let (text, runs) = (version.text.as_str(), version.runs.as_slice());
-                let mut expected = Vec::new();
-                Typesetter::new().lay_out(text, runs, &[], &fonts, &style, &mut expected)?;
-                paragraph.lay_out(text, runs, &[], &fonts, &style)?;
-                if let Some(difference) = first_group_difference(paragraph.line_groups(), &expected)
-                {
-                    panic!("font {font}, {text:?} {runs:?} {style:?}: {difference}");
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_leading_mark_that_text_after_a_change_moves_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [mark_and_hebrew()?];
-    for spaces in [6, 100] {
-        let start = format!("\u{591}{}", "\u{2007}".repeat(spaces));
-        let texts = [
-            format!("{start} "),
-            format!("{start}\u{5D0}"),
-            start.clone(),
-            format!("{start}\u{5D0}"),
-            format!("{start} "),
-        ];
-        for split in [None, Some(2)] {
-            for width in [6.0, 26.0, 56.0, 1000.0] {
-                let style = right_to_left(width);
-                let mut paragraph = ParagraphLayout::new();
-                for text in &texts {
-                    let mut runs = one_run(text);
-                    if let Some(split) = split {
-                        runs[0].range.end = split;
-                        runs.push(StyleRun {
-                            range: split..u32::try_from(text.len())?,
-                            font: 0,
-                            style: 1,
-                        });
-                    }
-                    let mut expected = Vec::new();
-                    Typesetter::new().lay_out(text, &runs, &[], &fonts, &style, &mut expected)?;
-                    paragraph.lay_out(text, &runs, &[], &fonts, &style)?;
-                    if let Some(difference) =
-                        first_group_difference(paragraph.line_groups(), &expected)
-                    {
-                        panic!("{text:?} {runs:?} {style:?}: {difference}");
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Lays out each of `texts` in one run of the first of `fonts` in one layout that lays out each
-/// again, and returns an error that says where that layout first differs from a fresh layout of
-/// the same text.
-fn check_each_layout_is_fresh(
-    fonts: &[FontInstance],
-    texts: &[String],
-    style: &ParagraphStyle<'_>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut paragraph = ParagraphLayout::new();
-    for text in texts {
-        let runs = one_run(text);
-        let mut expected = Vec::new();
-        Typesetter::new().lay_out(text, &runs, &[], fonts, style, &mut expected)?;
-        paragraph.lay_out(text, &runs, &[], fonts, style)?;
-        if let Some(difference) = first_group_difference(paragraph.line_groups(), &expected) {
-            return Err(format!("{text:?} {style:?}: {difference}").into());
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_change_that_a_lookup_reads_far_before_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let substitution = lookup_list(
-        *b"calt",
-        &[(6, &after_copies(7, 6, 68)), (1, &single(7, 3))],
-    );
-    let fonts = [streamed_font(vec![
-        (*b"GSUB", substitution),
-        (*b"GPOS", kerning(6, 18, -30)),
-    ])?];
-    let start = "x".repeat(130);
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}y")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_change_after_glyphs_that_a_lookup_skips_as_marks_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let classed = flagged_layout_table(
-        &[(*b"calt", &[0])],
-        &[(6, 8, &before_two(4, 7, 1)), (1, 0, &single(4, 3))],
-    );
-    let substituted = flagged_layout_table(
-        &[(*b"calt", &[0, 1])],
-        &[
-            (1, 0, &single(6, 8)),
-            (6, 8, &before_two(4, 7, 2)),
-            (1, 0, &single(4, 3)),
-        ],
-    );
-    let start = format!("a{}y", "x".repeat(100));
-    for (substitution, mark) in [(classed, 6), (substituted, 8)] {
-        let fonts = [streamed_font(vec![
-            (*b"GSUB", substitution),
-            (*b"GPOS", kerning(mark, 18, -30)),
-            (*b"GDEF", mark_glyph(mark)),
-        ])?];
-        check_each_layout_is_fresh(
-            &fonts,
-            &[start.clone(), format!("{start}y")],
-            &width(1000.0),
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
-fn a_change_in_a_slanted_font_lays_out_as_a_fresh_layout() -> Result<(), Box<dyn std::error::Error>>
-{
-    let fonts = [FontInstance {
-        matrix: FontMatrix {
-            c: 0.25,
-            ..FontMatrix::IDENTITY
-        },
-        ..streamed_font(vec![
-            (*b"GSUB", lookups(*b"kern", 1, &single(7, 3))),
-            (*b"GPOS", kerning(4, 5, -60)),
-        ])?
-    }];
-    let start = format!("av{}", "x".repeat(100));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}y")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_change_in_text_that_shaping_reverses_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [streamed_font(vec![(*b"GSUB", final_form(13, 3))])?];
-    let start = format!("\u{628}\u{202D}\u{627}{}", "1".repeat(105));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}\u{628}")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn layouts_can_be_shared_between_threads() {
-    fn shared<T: Send + Sync>() {}
-    shared::<Typesetter>();
-    shared::<ParagraphLayout>();
-}
-
-#[test]
-fn a_paragraph_layout_keeps_its_text_out_of_debug_output() -> Result<(), Box<dyn std::error::Error>>
-{
-    let fonts = [streamed_font(Vec::new())?];
-    let mut paragraph = ParagraphLayout::new();
-    paragraph.lay_out("hidden", &one_run("hidden"), &[], &fonts, &width(100.0))?;
-    assert!(!format!("{paragraph:?}").contains("hidden"));
-    Ok(())
 }
 
 #[test]
@@ -10875,358 +10385,6 @@ fn a_mark_that_the_font_does_not_attach_takes_the_same_offset_wherever_shaping_s
 }
 
 #[test]
-fn a_change_after_clusters_that_shaping_composes_into_marks_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let substitution = flagged_layout_table(
-        &[(*b"calt", &[0])],
-        &[(6, 8, &before_two(1, 2, 1)), (1, 0, &single(1, 7))],
-    );
-    let fonts = [TestFont::new(&[
-        ("a", 500),
-        ("y", 450),
-        ("e", 500),
-        ("\u{E9}", 500),
-        ("\u{301}", 0),
-        ("~", 500),
-        ("", 520),
-    ])
-    .table(*b"GSUB", substitution)
-    .table(*b"GPOS", kerning(4, 6, -30))
-    .table(*b"GDEF", mark_glyph(4))
-    .instance()?];
-    let start = format!("a{}y", "e\u{301}".repeat(100));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}y")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_change_after_characters_that_arabic_joining_passes_over_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [
-        TestFont::new(&[("\u{628}", 450), ("\u{FFF9}", 300), ("", 520)])
-            .table(*b"GSUB", lookups(*b"init", 1, &single(1, 3)))
-            .table(*b"GPOS", kerning(2, 2, -30))
-            .instance()?,
-    ];
-    let start = format!("\u{628}{}", "\u{FFF9}".repeat(100));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}\u{628}")],
-        &right_to_left(1000.0),
-    )
-}
-
-#[test]
-fn a_change_after_clusters_whose_letters_shaping_deletes_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let substitution = flagged_layout_table(
-        &[(*b"calt", &[0, 1])],
-        &[
-            (2, 0, &sequence(3, &[])),
-            (6, 8, &before_two(1, 2, 2)),
-            (1, 0, &single(1, 6)),
-        ],
-    );
-    let fonts = [TestFont::new(&[
-        ("a", 500),
-        ("y", 450),
-        ("x", 500),
-        ("\u{301}", 0),
-        ("~", 500),
-        ("", 520),
-    ])
-    .table(*b"GSUB", substitution)
-    .table(*b"GPOS", kerning(4, 5, -30))
-    .instance()?];
-    let start = format!("a{}y", "x\u{301}".repeat(100));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}y")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_change_after_marks_that_shaping_turns_into_other_glyphs_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let start = format!("a{}y", "x".repeat(300));
-    for (kind, replacement) in [
-        (1, single(3, 5)),
-        (2, sequence(3, &[5])),
-        (3, alternates(3, &[5])),
-        (4, ligature_subtable(3, &[(3, 5)])),
-    ] {
-        let substitution = flagged_layout_table(
-            &[(*b"calt", &[0, 1])],
-            &[
-                (6, 8, &before_two(1, 2, 2)),
-                (kind, 0, &replacement),
-                (1, 0, &single(1, 4)),
-            ],
-        );
-        let fonts = [
-            TestFont::new(&[("a", 500), ("y", 450), ("x", 500), ("", 520), ("~", 500)])
-                .table(*b"GSUB", substitution)
-                .table(*b"GDEF", mark_glyph(3))
-                .instance()?,
-        ];
-        check_each_layout_is_fresh(
-            &fonts,
-            &[start.clone(), format!("{start}y")],
-            &width(1000.0),
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
-fn a_change_after_joiners_that_shaping_turns_into_visible_glyphs_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let substitution = flagged_layout_table(
-        &[(*b"calt", &[0, 1])],
-        &[
-            (6, 8, &before_two(1, 2, 2)),
-            (1, 0, &single(5, 6)),
-            (1, 0, &single(1, 4)),
-        ],
-    );
-    let fonts = [TestFont::new(&[
-        ("a", 500),
-        ("y", 450),
-        ("x", 500),
-        ("", 520),
-        ("\u{200D}", 0),
-        ("~", 500),
-    ])
-    .table(*b"GSUB", substitution)
-    .table(*b"GDEF", mark_glyph(3))
-    .instance()?];
-    let start = format!("a{}y", "x\u{200D}".repeat(130));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}y")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_change_after_more_ignored_glyphs_than_shaping_marks_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    for applied in [&[0, 1, 2, 3][..], &[0, 1, 2, 3, 6]] {
-        let substitution = flagged_layout_table(
-            &[(*b"calt", applied)],
-            &[
-                (6, 8, &after(2, &[&[7], &[1]], 4)),
-                (6, 0, &after(2, &[&[4]], 4)),
-                (6, 0, &after(3, &[&[4]], 5)),
-                (1, 0, &single(4, 2)),
-                (1, 0, &single(2, 4)),
-                (1, 0, &single(3, 5)),
-                (2, 0, &sequence(7, &[7; 255])),
-            ],
-        );
-        let fonts = [TestFont::new(&[
-            ("y", 450),
-            ("x", 500),
-            ("a", 500),
-            ("", 520),
-            ("", 540),
-            ("\u{200B}\u{301}", 0),
-            ("w", 480),
-        ])
-        .table(*b"GSUB", substitution)
-        .table(*b"GPOS", kerning(2, 2, -30))
-        .instance()?];
-        for ignored in ["\u{200B}", "\u{301}"] {
-            let start = format!("y{}w{}", ignored.repeat(255), "x".repeat(100));
-            check_each_layout_is_fresh(
-                &fonts,
-                &[start.clone(), format!("{start}a")],
-                &width(1000.0),
-            )?;
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_change_after_marks_that_shaping_adds_and_deletes_again_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let marks = [&[7_u16][..], &[8; 256]].concat();
-    let substitution = flagged_layout_table(
-        &[(*b"calt", &[0, 1, 2, 3, 4])],
-        &[
-            (2, 0, &sequence(6, &marks)),
-            (6, 8, &after(2, &[&[4, 7]], 5)),
-            (6, 8, &after(3, &[&[4]], 6)),
-            (1, 0, &single(4, 2)),
-            (2, 0, &sequence(8, &[])),
-            (1, 0, &single(2, 4)),
-            (1, 0, &single(3, 5)),
-        ],
-    );
-    let fonts = [TestFont::new(&[
-        ("y", 450),
-        ("x", 500),
-        ("a", 500),
-        ("", 520),
-        ("", 540),
-        ("z", 500),
-        ("", 560),
-        ("", 0),
-    ])
-    .table(*b"GSUB", substitution)
-    .table(*b"GPOS", kerning(2, 2, -30))
-    .table(*b"GDEF", mark_glyph(8))
-    .instance()?];
-    let start = format!("yz{}", "x".repeat(100));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}a")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_change_in_a_font_that_picks_random_alternates_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [
-        TestFont::new(&[("x", 500), ("a", 500), ("", 520), ("", 540)])
-            .table(*b"GSUB", lookups(*b"rand", 3, &alternates(1, &[3, 4])))
-            .instance()?,
-    ];
-    let start = format!("x{}", "a".repeat(400));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}x")],
-        &width(10_000.0),
-    )
-}
-
-#[test]
-fn a_change_after_a_letter_that_shaping_stretches_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [TestFont::new(&[
-        ("\u{628}", 450),
-        ("\u{627}", 450),
-        ("", 100),
-        ("", 450),
-        ("", 100),
-    ])
-    .table(*b"GSUB", lookups(*b"stch", 2, &sequence(1, &[3, 4, 5])))
-    .instance()?];
-    let start = format!("\u{628}{}", "\u{627}".repeat(257));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}\u{627}")],
-        &right_to_left(10_000.0),
-    )
-}
-
-#[test]
-fn a_change_whose_glyphs_only_the_whole_text_has_room_for_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let gsub = flagged_layout_table(
-        &[(*b"ccmp", &[0, 1])],
-        &[
-            (2, 0, &sequence(2, &[3; 300])),
-            (2, 0, &sequence(3, &[4; 300])),
-        ],
-    );
-    let fonts = [TestFont::new(&[("a", 500), ("b", 500), ("", 1), ("", 1)])
-        .table(*b"GSUB", gsub)
-        .instance()?];
-    let start = "a".repeat(400);
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}b")],
-        &width(1_000_000.0),
-    )
-}
-
-#[test]
-fn a_change_after_hanging_characters_that_reach_the_end_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [TestFont::new(&[
-        ("ab", 500),
-        ("\u{A0} ", 250),
-        ("-\u{2010}", 300),
-        ("\u{AD}", 0),
-    ])
-    .table(*b"GPOS", kerning(1, 1, -30))
-    .instance()?];
-    let hanging = format!("a{}", "\u{A0}\u{AD}".repeat(19));
-    for after in ["a", "\n", " ", "\u{2007}"] {
-        let longer = format!("{hanging}{after}");
-        check_each_layout_is_fresh(
-            &fonts,
-            &[longer.clone(), hanging.clone(), longer],
-            &width(5.0),
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
-fn a_change_after_spaces_without_an_advance_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let widening = bytes(&[
-        &1_u16.to_be_bytes(),
-        &8_u16.to_be_bytes(),
-        &4_u16.to_be_bytes(),
-        &200_u16.to_be_bytes(),
-        &coverage(3),
-    ]);
-    let widened = lookup_list(
-        *b"kern",
-        &[(8, &after(3, &[&[2], &[1]], 1)), (1, &widening)],
-    );
-    let fonts = [
-        TestFont::new(&[("x", 500), ("y", 500), ("v", 500), ("a", 500), (" ", 0)])
-            .table(*b"GPOS", widened)
-            .instance()?,
-    ];
-    let start = format!("xyv{}", " ".repeat(66));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}\u{200C}a")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_fraction_slash_after_many_digits_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let fractions = lookup_list(
-        *b"frac",
-        &[(6, &after(2, &[&[1]], 1)), (3, &alternates(2, &[3, 4, 5]))],
-    );
-    let mut font = TestFont::new(&[
-        ("a", 500),
-        ("0123456789", 500),
-        ("b", 400),
-        ("c", 600),
-        ("d", 700),
-        ("\u{2044}", 300),
-    ])
-    .table(*b"GSUB", fractions)
-    .instance()?;
-    font.features = vec![FeatureSetting {
-        tag: *b"frac",
-        value: 2,
-    }];
-    let start = format!("a{}", "1".repeat(330));
-    check_each_layout_is_fresh(
-        &[font],
-        &[start.clone(), format!("{start}\u{2044}1")],
-        &width(10_000.0),
-    )
-}
-
-#[test]
 fn a_mark_that_shaping_splits_off_a_letter_keeps_its_kerning_beside_other_marks()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[
@@ -11239,8 +10397,7 @@ fn a_mark_that_shaping_splits_off_a_letter_keeps_its_kerning_beside_other_marks(
     .table(*b"GSUB", lookups(*b"ccmp", 2, &sequence(3, &[4, 2])))
     .table(*b"GPOS", kerning(1, 4, -200))
     .instance()?];
-    let texts = ["a\u{E9}b", "a\u{E9}bb\u{301}"].map(str::to_owned);
-    for text in &texts {
+    for text in ["a\u{E9}b", "a\u{E9}bb\u{301}"] {
         let mut groups = Vec::new();
         Typesetter::new().lay_out(
             text,
@@ -11253,187 +10410,5 @@ fn a_mark_that_shaping_splits_off_a_letter_keeps_its_kerning_beside_other_marks(
         let origins: Vec<f32> = groups[0].glyphs[..4].iter().map(|glyph| glyph.x).collect();
         assert_eq!(origins, [0.0, 3.0, 3.0, 8.0], "{text:?}");
     }
-    check_each_layout_is_fresh(&fonts, &texts, &width(100.0))
-}
-
-#[test]
-fn a_change_after_glyphs_that_a_chained_lookup_multiplies_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let multiplying = [1, 24, 2, 10, 20, 4, 7, 7, 7, 5, 1, 5, 1, 2, 2, 3]
-        .into_iter()
-        .flat_map(u16::to_be_bytes)
-        .collect::<Vec<_>>();
-    let substitution = flagged_layout_table(
-        &[(*b"calt", &[0, 1, 2])],
-        &[
-            (6, 0, &between(&[&[1, 5]], &[2, 3], &[], 3)),
-            (6, 0, &after(4, &[&[5]], 4)),
-            (1, 0, &single(5, 3)),
-            (2, 0, &multiplying),
-            (1, 0, &single(4, 6)),
-        ],
-    );
-    let fonts = [TestFont::new(&[
-        ("y", 500),
-        ("v", 500),
-        ("x", 500),
-        ("a", 500),
-        ("", 520),
-        ("", 480),
-        ("", 100),
-    ])
-    .table(*b"GSUB", substitution)
-    .table(*b"GPOS", kerning(3, 1, -30))
-    .instance()?];
-    let start = format!("yv{}", "x".repeat(130));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}a")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn an_append_after_one_that_marked_earlier_breaks_unsafe_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let before = [&[1, 2][..]; 64];
-    let mut following = [&[2][..]; 8];
-    following[7] = &[3];
-    let substitution = layout_table(
-        &[(*b"calt", &[0, 1, 2, 3])],
-        &[
-            (6, &between(&before, &[2], &following, 4)),
-            (6, &between(&[&[5, 7]], &[2, 3], &[], 4)),
-            (6, &after(4, &[&[5]], 5)),
-            (1, &singles(&[(5, 2), (7, 3)])),
-            (1, &singles(&[(2, 5), (3, 7)])),
-            (1, &single(4, 6)),
-        ],
-    );
-    let fonts = [TestFont::new(&[
-        ("v", 500),
-        ("x", 500),
-        ("y", 500),
-        ("a", 500),
-        ("", 510),
-        ("", 480),
-        ("", 520),
-    ])
-    .table(*b"GSUB", substitution)
-    .table(*b"GPOS", kerning(2, 2, -30))
-    .instance()?];
-    let start = format!("{}{}", "v".repeat(35), "x".repeat(65));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[
-            start.clone(),
-            format!("{start}yxxxx"),
-            format!("{start}yxxxxa"),
-        ],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn a_change_after_marks_that_mirroring_brings_lays_out_as_a_fresh_layout()
--> Result<(), Box<dyn std::error::Error>> {
-    let multiplying = sequence(6, &[6; 256]);
-    let joining = ligature_subtable(6, &[(6, 6)]);
-    let absorbing = ligature_subtable(1, &[(6, 1)]);
-    let (first, next) = (after(2, &[&[8], &[1]], 15), after(2, &[&[4]], 15));
-    let (read, restoring) = (after(3, &[&[4]], 16), single(4, 2));
-    let (pairing, keeping) = (after(2, &[&[2]], 17), single(2, 2));
-    let (replacing, reading) = (single(2, 4), single(3, 5));
-    let mut lookups: Vec<(u16, u16, &[u8])> = vec![
-        (2, 0, &multiplying),
-        (6, 8, &first),
-        (6, 0, &next),
-        (6, 0, &read),
-        (1, 0, &restoring),
-    ];
-    lookups.extend([(4, 0, &*joining); 8]);
-    lookups.extend([
-        (4, 0, &*absorbing),
-        (6, 0, &*pairing),
-        (1, 0, &*replacing),
-        (1, 0, &*reading),
-        (1, 0, &*keeping),
-    ]);
-    let fonts = [TestFont::new(&[
-        ("א", 450),
-        ("ג", 500),
-        ("ד", 500),
-        ("", 520),
-        ("", 540),
-        ("(", 300),
-        (")", 300),
-        ("ב", 480),
-    ])
-    .table(
-        *b"GSUB",
-        flagged_layout_table(&[(*b"calt", &(0..15).collect::<Vec<_>>())], &lookups),
-    )
-    .table(*b"GDEF", glyph_classes(1, &[1, 1, 1, 1, 1, 3, 1, 1]))
-    .instance()?];
-    let start = format!("א)ב{}", "ג".repeat(100));
-    check_each_layout_is_fresh(
-        &fonts,
-        &[start.clone(), format!("{start}ד")],
-        &width(1000.0),
-    )
-}
-
-#[test]
-fn an_emoji_appended_to_right_to_left_text_takes_a_color_font()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = vec![
-        TestFont::new(&[("אב⌚", 500), (" ", 250)]).instance()?,
-        TestFont::new(&[("⌚", 1000)])
-            .table(*b"COLR", color_layers(1))
-            .instance()?,
-    ];
-    let mut provider = Provider::new(fonts, &[("⌚", 1)], &[]);
-    let cache = FallbackCache::new();
-    let mut paragraph = ParagraphLayout::new();
-    for text in ["אב ", "אב ⌚"] {
-        paragraph.lay_out_with_fallback(
-            text,
-            &one_run(text),
-            &[],
-            &mut provider,
-            &cache,
-            &ParagraphStyle::default(),
-        )?;
-    }
-    let line_groups = paragraph.line_groups();
-    let fonts: Vec<_> = line_groups[0].runs.iter().map(|run| run.font).collect();
-    assert_eq!(fonts, [1, 0]);
-    Ok(())
-}
-
-#[test]
-fn an_append_asks_for_no_font_for_the_clusters_before_it() -> Result<(), Box<dyn std::error::Error>>
-{
-    let mut provider = Provider::new(fallback_fonts()?, &[], &[]);
-    let cache = FallbackCache::new();
-    let mut paragraph = ParagraphLayout::new();
-    let stacked = format!("a{} ", "\u{301}".repeat(32));
-    let mut text = format!("{}{}", stacked.repeat(3), "ab ".repeat(20));
-    let mut asked = Vec::new();
-    for appended in ["", "a", &stacked] {
-        text.push_str(appended);
-        provider.asked.clear();
-        paragraph.lay_out_with_fallback(
-            &text,
-            &one_run(&text),
-            &[],
-            &mut provider,
-            &cache,
-            &ParagraphStyle::default(),
-        )?;
-        asked.push(provider.asked.len());
-    }
-    assert_eq!(asked[1], 0);
-    assert_eq!(asked[2] * 3, asked[0]);
     Ok(())
 }

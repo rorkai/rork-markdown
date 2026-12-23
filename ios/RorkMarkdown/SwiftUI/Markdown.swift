@@ -25,8 +25,14 @@ import UIKit
 /// ``SwiftUICore/View/markdownTextSelection(_:)`` turns selection off.
 ///
 /// The parser reads block structure, such as headings, lists and code blocks, and the inline
-/// syntax of CommonMark, such as emphasis, links and code spans. The view does not load images
-/// yet, so an image shows its alternative text.
+/// syntax of CommonMark, such as emphasis, links and code spans. The view loads no images. An
+/// image shows its alternative text, or a view of your own if you pass a renderer to
+/// ``SwiftUICore/View/markdownImageRenderer(_:)``.
+///
+/// The view typesets TeX math between the delimiters that
+/// ``SwiftUICore/View/markdownMathDelimiters(_:)`` sets, which are all of them by default. A
+/// formula shows its source in a table cell, and so does a display formula that starts a list item
+/// and a formula whose paragraph, quote or list item also holds HTML, a table or a block of code.
 ///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
@@ -37,9 +43,10 @@ import UIKit
 /// of the text stays hidden until the next character arrives, which tells what it does.
 ///
 /// Text in brackets waits for the character after them, but for no more than 64 characters. At the
-/// start of a paragraph it can wait longer, because it may define a link. A link then shows its
-/// text while its address arrives, and the address stays hidden. Until the whole address is there,
-/// a tap on the link does nothing and VoiceOver reads it as plain text.
+/// start of a paragraph, a `:` after the brackets hides the text again for as long as it may define
+/// a link, as `[a]: b` does. A link shows its text while its address arrives, and the address stays
+/// hidden. Until the whole address is there, a tap on the link does nothing and VoiceOver reads it
+/// as plain text.
 ///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
@@ -49,7 +56,7 @@ import UIKit
 /// within a few milliseconds has its exact height in its first frame. A longer one lays out
 /// what is on screen first and estimates the rest, then swaps in the exact heights at once.
 ///
-/// A text of 16 KB or more that does not continue the text before it, such as a finished reply
+/// A text of 40 KB or more that does not continue the text before it, such as a finished reply
 /// that a conversation opens, is parsed away from the main thread. Until the parse ends, the
 /// view is as tall as an estimate from the width and the lines of the text. The
 /// blocks keep that height when they arrive, unless the spacing between them alone is taller,
@@ -61,7 +68,8 @@ import UIKit
 /// If a scroll view encloses the view and shows the end of its content, it keeps showing the end
 /// as the reply grows, until the reader scrolls. Otherwise the view scrolls it by the distance
 /// that a change moves the text at the top of the visible area, so the text the reader sees stays
-/// where it is.
+/// where it is. If the host sets the content offset itself, turn this off with
+/// ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
 public struct Markdown: View {
     private let content: MarkdownContent
 
@@ -78,12 +86,12 @@ public struct Markdown: View {
 
     /// Creates a view that shows a document that a host keeps.
     ///
-    /// The document's text, theme and width decide its layout, so the view ignores the font and
-    /// the styles of its environment and shows the text as the document laid it out. Give the view
-    /// the width that the document has. The environment's code highlighter, code block renderers,
-    /// selection setting and `openURL` action apply as they do for a view that takes text. The
-    /// views that show one document share its highlighter and renderers, so give them the same
-    /// ones.
+    /// The document's text, theme, width and image renderer decide its layout, so the view ignores
+    /// the font, the styles and the image renderer of its environment and shows the text as the
+    /// document laid it out. Give the view the width that the document has. The environment's code
+    /// highlighter, code block renderers, selection setting and `openURL` action apply as they do
+    /// for a view that takes text. The views that show one document share its highlighter and
+    /// renderers, so give them the same ones.
     ///
     /// - Parameter document: The document to show.
     @_spi(TextEngine) public init(_ document: MarkdownDocument) {
@@ -98,44 +106,36 @@ public struct Markdown: View {
     /// Whether the library's core, instead of TextKit, lays out the text of the Markdown views and
     /// documents created from now on.
     ///
-    /// The core lays out paragraphs, headings, quotes, list items and thematic breaks. A view's
-    /// lines, selection, links and VoiceOver elements then come from it. Views and documents that
-    /// exist keep the engine they started with, and a view that shows a ``MarkdownDocument`` uses
-    /// the document's. The default is `true`, and with `false` TextKit lays out everything.
+    /// The core lays out paragraphs, headings, quotes, list items, table cells and thematic breaks.
+    /// A view's lines, selection, links and VoiceOver elements then come from it. Views and
+    /// documents that exist keep the engine they started with, and a view that shows a
+    /// ``MarkdownDocument`` uses the document's. The default is `true`, and with `false` TextKit
+    /// lays out everything and math is off.
     ///
-    /// TextKit still lays out table rows, and each of the others that holds any of the following:
+    /// TextKit still lays out each of them that holds any of the following:
     ///
-    /// - An image, a code block or HTML.
-    /// - Text of a script that breaks into words by a dictionary, such as Thai.
+    /// - A code block or HTML other than a `<br>` in a table cell.
+    /// - A formula or an image in a table cell, or a table inside a list item or a quote.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
-    /// - A change of color, background, strikethrough, underline or link inside a glyph, such as
-    ///   a link that ends inside the ligature of `f[i](https://example.com)` in some fonts. A
-    ///   change inside a character, such as `~~a~~` followed by a combining accent, gives the
-    ///   whole character the style of its first part.
+    /// - A change of color, background, strikethrough, underline or link inside a ligature that
+    ///   the font does not require, such as a link that ends inside the ligature of
+    ///   `f[i](https://example.com)` in some fonts. A required ligature, such as that of an
+    ///   Arabic lam and alef, takes the color of its first letter instead, unless a background
+    ///   changes inside it or a vowel mark follows the change. A change inside a character, such
+    ///   as `~~a~~` followed by a combining accent, gives the whole character the style of its
+    ///   first part.
     /// - Struck text in a font whose x-height is not positive.
     /// - A mark that no font holds together with the letter before it, such as U+0332 after the
     ///   Devanagari letter ka, which TextKit draws from a second font.
+    ///
+    /// An image in text that TextKit lays out shows its alternative text, also with a renderer for
+    /// images.
     ///
     /// The switch lets you compare the two engines. Set it before you create the first Markdown view
     /// or document, for example in your app's initializer.
     @_spi(TextEngine) @MainActor public static var laysOutTextWithCore: Bool {
         get { ReplyLayout.laysOutTextWithCoreByDefault }
         set { ReplyLayout.laysOutTextWithCoreByDefault = newValue }
-    }
-
-    /// The TeX delimiters that Markdown views and documents created from now on read as math.
-    ///
-    /// The default is the empty set, which keeps math off, so that a formula reads as ordinary
-    /// Markdown. The core typesets formulas in paragraphs, headings, quotes and list items. A
-    /// formula shows its source in text that TextKit lays out, as ``laysOutTextWithCore``
-    /// describes, and where it starts a list item as a display formula. Math stays off while that
-    /// switch is `false`.
-    ///
-    /// Set it before you create the first Markdown view or document, for example in your app's
-    /// initializer.
-    @_spi(Math) @MainActor public static var mathDelimiters: MarkdownMathDelimiters {
-        get { ReplyDocument.mathDelimitersByDefault }
-        set { ReplyDocument.mathDelimitersByDefault = newValue }
     }
 
     /// Whether Markdown views created from now on draw their text with Metal.
@@ -158,14 +158,16 @@ public struct Markdown: View {
     /// - It is longer than 2,048 UTF-16 code units and lays out on the main thread.
     ///
     /// Either one also draws in tiles when its ink reaches more than 64 points past a side of the
-    /// view, as the swash of a script font can.
+    /// view, as the swash of a script font can. Text on a card does not, because the card cuts
+    /// its ink off.
     ///
-    /// The built-in card of a code block at the top level of the reply draws with Metal, with its
-    /// code, and draws in tiles while the reader scrolls its code sideways. A card always draws in
-    /// tiles if any of the following is true:
+    /// The built-in card of a code block or a table at the top level of the reply draws with
+    /// Metal, with its code or its cells, and draws in tiles while the reader scrolls it sideways.
+    /// The whole card always draws in tiles if any of the following is true:
     ///
-    /// - A part of its code near the screen draws in tiles by the list above.
-    /// - Its code is wider than the card, and the card's background is not opaque.
+    /// - A part of its text near the screen draws in tiles by the list above.
+    /// - Its content is wider than the card, and the card's background is not opaque. A table has
+    ///   no background by default.
     /// - Its corners need an image of more than 262,144 pixels, as a tall card with a corner
     ///   radius of 60 points at 3x does.
     ///
@@ -199,7 +201,6 @@ private struct MarkdownSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MarkdownSurfaceView {
         let view = MarkdownSurfaceView(frame: .zero)
-        view.keepsVisibleContentInPlace = true
         view.onOpenLink = { [weak coordinator = context.coordinator] destination in
             coordinator?.open(destination)
         }
@@ -207,13 +208,25 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MarkdownSurfaceView, context: Context) {
+        view.keepsVisibleContentInPlace = !context.environment.markdownDisablesScrollAdjustment
         let document = context.coordinator.update(content, environment: context.environment)
         view.setsReplyWidth = !context.coordinator.showsHostDocument
         if view.reply !== document.layout {
             view.reply = document.layout
         }
-        view.setRendererEnvironment(context.environment)
+        view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
+    }
+
+    /// Returns the environment that the views of renderers read.
+    ///
+    /// Those views build the elements that VoiceOver finds in them once their environment says that
+    /// an assistive technology is on. SwiftUI updates this view when one turns on only if the view
+    /// reads that value.
+    private static func rendererEnvironment(from values: EnvironmentValues) -> EnvironmentValues {
+        var environment = values
+        environment.accessibilityEnabled = values.accessibilityEnabled
+        return environment
     }
 
     func sizeThatFits(
@@ -237,6 +250,7 @@ private final class MarkdownSurfaceCoordinator {
     private(set) var document: ReplyDocument?
     private var inputs: MarkdownStyleInputs?
     private var style: SharedLayoutStyle?
+    private var mathDelimiters = MarkdownMathDelimiters()
     private var openURL: OpenURLAction?
 
     /// The document that a host keeps and the view shows, or `nil` when the view owns its reply.
@@ -286,12 +300,18 @@ private final class MarkdownSurfaceCoordinator {
     }
 
     /// Shows new text, after it lays the reply out again if the environment changed its style.
+    ///
+    /// A parser keeps its math delimiters for its whole life, so a new set starts a new reply.
     private func update(
         text: String,
         isComplete: Bool,
         environment: EnvironmentValues
     ) -> ReplyDocument {
         let inputs = MarkdownStyleInputs(environment)
+        if environment.markdownMathDelimiters != mathDelimiters {
+            mathDelimiters = environment.markdownMathDelimiters
+            self.document = nil
+        }
         let document: ReplyDocument
         if let current = self.document, inputs == self.inputs {
             document = current
@@ -307,13 +327,18 @@ private final class MarkdownSurfaceCoordinator {
                 document = current
             } else {
                 let style = SharedLayoutStyle.of(theme)
-                document = ReplyDocument(width: 0, style: style.style)
+                document = ReplyDocument(
+                    width: 0,
+                    style: style.style,
+                    mathDelimiters: mathDelimiters
+                )
                 self.document = document
                 self.style = style
             }
         }
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
+        document.layout.setImageRenderer(environment.markdownImageRenderer)
         document.update(text: text, isComplete: isComplete)
         return document
     }

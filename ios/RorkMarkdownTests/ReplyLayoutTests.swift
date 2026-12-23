@@ -647,10 +647,10 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
     jobs.isHolding = false
     let reply = unlaidOut(document, jobs: jobs)
     await reply.laidOut()
-    let card = try #require(reply.codeBlocks(in: whole).first)
+    let card = try #require(reply.cards(in: whole).first)
     jobs.isHolding = true
     reply.setStyle(TextSize.largest.style)
-    let waiting = try #require(reply.codeBlocks(in: whole).first)
+    let waiting = try #require(reply.cards(in: whole).first)
     #expect(waiting.frame == card.frame)
     #expect(waiting.style.codeHeader == card.style.codeHeader)
     jobs.isHolding = false
@@ -658,9 +658,9 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
     await reply.laidOut()
     let larger = unlaidOut(document, style: TextSize.largest.style)
     await larger.laidOut()
-    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+    let largerCard = try #require(larger.cards(in: whole).first)
     #expect(largerCard.frame != card.frame)
-    let restyled = try #require(reply.codeBlocks(in: whole).first)
+    let restyled = try #require(reply.cards(in: whole).first)
     #expect(restyled.frame == largerCard.frame)
     #expect(restyled.style.codeHeader == largerCard.style.codeHeader)
 }
@@ -674,9 +674,9 @@ func styleBeforeFirstLayoutPlacesCodeCardsInIt() async throws {
     reply.ensureLayout(in: 0..<2_000)
     let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
     await larger.laidOut()
-    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+    let largerCard = try #require(larger.cards(in: whole).first)
 
-    #expect(reply.codeBlocks(in: whole).first?.frame == largerCard.frame)
+    #expect(reply.cards(in: whole).first?.frame == largerCard.frame)
 }
 
 @MainActor
@@ -691,10 +691,10 @@ func blockLaidOutDuringAStyleChangeTakesItsPadding() async throws {
     reply.ensureLayout(in: 0..<2_000)
     let larger = unlaidOut(codeBetweenParagraphs, style: TextSize.largest.style)
     await larger.laidOut()
-    let code = try #require(reply.allUnits().first { $0.codeBlock != nil })
-    let largerCode = try #require(larger.allUnits().first { $0.codeBlock != nil })
-    let card = try #require(reply.codeBlocks(in: whole).first)
-    let largerCard = try #require(larger.codeBlocks(in: whole).first)
+    let code = try #require(reply.allUnits().first { $0.card != nil })
+    let largerCode = try #require(larger.allUnits().first { $0.card != nil })
+    let card = try #require(reply.cards(in: whole).first)
+    let largerCard = try #require(larger.cards(in: whole).first)
 
     #expect(code.layout.height == largerCode.layout.height)
     #expect(code.top - card.frame.minY == largerCode.top - largerCard.frame.minY)
@@ -1579,7 +1579,7 @@ func blocksBelowMoveWhenAStyleGrowsThePaddingOfABlockWithoutUnits() throws {
     let distance = paragraph.top - reply.anchor
     reply.setStyle(padded)
     let whole = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
-    let card = try #require(reply.codeBlocks(in: whole).first)
+    let card = try #require(reply.cards(in: whole).first)
     let moved = try #require(reply.allUnits().first { $0.id == paragraph.id })
 
     #expect(card.frame.maxY < moved.top)
@@ -2656,7 +2656,7 @@ func blockThatCannotBeLaidOutInANewStyleStaysInPlace() async throws {
     style.codeBlockPadding.top += 70
     reply.setStyle(style)
     reply.ensureLayout(in: 0..<2_000)
-    let card = try #require(reply.codeBlocks(in: whole).first)
+    let card = try #require(reply.cards(in: whole).first)
     let closing = try #require(reply.allUnits().last)
 
     #expect(card.frame.maxY <= closing.top)
@@ -2731,7 +2731,7 @@ func firstScreenAfterAStyleChangeLaysOutTextInView() async throws {
     reply.setStyle(style)
     reply.ensureLayout(in: (referenceUnits[1].top + 1)..<(referenceUnits[2].top + 1))
 
-    #expect(reply.allUnits().count { $0.codeBlock == nil } == 2)
+    #expect(reply.allUnits().count { $0.card == nil } == 2)
 }
 
 @MainActor

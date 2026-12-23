@@ -25,9 +25,6 @@ package final class ReplyDocument {
     /// The TeX delimiters that the parser reads as math.
     private let mathDelimiters: MarkdownMathDelimiters
 
-    /// The TeX delimiters that replies created later read as math.
-    package static var mathDelimitersByDefault: MarkdownMathDelimiters = []
-
     private var parser: CoreParser?
     private var consumer = PatchConsumer()
 
@@ -81,19 +78,19 @@ package final class ReplyDocument {
     ///   - nextFrame: Runs work at the start of the next frame, as ``ReplyLayout`` describes.
     ///   - largeTextLength: The length in UTF-8 bytes from which a text that the parser reads
     ///     whole parses off the main actor. Such an update took up to 0.1 ms per KB on an iPhone
-    ///     17 Pro (2026-12-14), so a shorter text than the default 16 KB leaves most of a frame
-    ///     for its first layout.
+    ///     17 Pro (2026-12-14), which makes about 4 ms for the default 40 KB. A view can show a
+    ///     shorter text in its first frame.
     package init(
         width: CGFloat,
         style: LayoutStyle,
         laysOutTextWithCore: Bool = ReplyLayout.laysOutTextWithCoreByDefault,
-        mathDelimiters: MarkdownMathDelimiters = ReplyDocument.mathDelimitersByDefault,
+        mathDelimiters: MarkdownMathDelimiters = .all,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
             try? await Task.sleep(for: duration)
         },
         nextFrame: @escaping ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) },
-        largeTextLength: Int = 16_384
+        largeTextLength: Int = 40_960
     ) {
         let mathDelimiters = laysOutTextWithCore ? mathDelimiters : []
         self.largeTextLength = largeTextLength
@@ -107,6 +104,9 @@ package final class ReplyDocument {
             pause: pause,
             nextFrame: nextFrame
         )
+        if !mathDelimiters.isEmpty {
+            style.formulaFonts.prepare(beside: style.body.font, of: style.faces)
+        }
         parser = try? CoreParser(mathDelimiters: mathDelimiters)
         if parser == nil {
             consumer.receiveNoSnapshot()

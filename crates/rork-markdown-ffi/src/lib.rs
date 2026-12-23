@@ -16,8 +16,9 @@
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
 //! functions are the exception, because they take ownership of the object that their argument
-//! points to. So are `rmd_font_state_add_font` and `rmd_font_state_set_fallback_provider`, which
-//! take ownership of the context of their source or provider, whatever status they return.
+//! points to. So are `rmd_font_state_add_font`, `rmd_font_state_set_fallback_provider` and
+//! `rmd_font_state_set_break_iterator`, which take ownership of the context of their source,
+//! provider or iterator, whatever status they return.
 //! An object that a call returns with `RMD_OK` belongs to the host, and the call's documentation
 //! names the function that frees it. The bytes that `rmd_buffer_bytes` and
 //! `rmd_display_list_line_group_bytes` return stay their object's, and so do the nodes, tokens
@@ -86,10 +87,11 @@ pub use accessibility::{
 pub use layout::{
     RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_TAB_ALIGNMENT_LEFT,
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
-    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdCascadeFontCallback, RmdCodePointRange,
-    RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature,
-    RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula,
-    RmdFormulas, RmdGraphemeEdges, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
+    RmdCascadeFontCallback, RmdCodePointRange, RmdCopyTableCallback, RmdDisplayList,
+    RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics,
+    RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas, RmdGraphemeEdges,
+    RmdLineBreaksCallback, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback,
     RmdSelectionRect, RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts,
     RmdTextPosition, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
     rmd_display_list_closest_position, rmd_display_list_create,
@@ -97,7 +99,8 @@ pub use layout::{
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
-    rmd_font_state_free, rmd_font_state_set_fallback_provider, rmd_grapheme_cluster_ends,
+    rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
+    rmd_grapheme_cluster_ends,
 };
 
 pub use table::{
@@ -147,7 +150,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 17_u32;
+pub const RMD_ABI_VERSION: u32 = 20_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -245,6 +248,7 @@ enum Function {
     FontStateCreate,
     FontStateAddFont,
     FontStateSetFallbackProvider,
+    FontStateSetBreakIterator,
     FontStateFree,
     GraphemeClusterEnds,
     DisplayListCreate,
@@ -900,6 +904,7 @@ impl Function {
             Self::FontStateCreate => "rmd_font_state_create",
             Self::FontStateAddFont => "rmd_font_state_add_font",
             Self::FontStateSetFallbackProvider => "rmd_font_state_set_fallback_provider",
+            Self::FontStateSetBreakIterator => "rmd_font_state_set_break_iterator",
             Self::FontStateFree => "rmd_font_state_free",
             Self::GraphemeClusterEnds => "rmd_grapheme_cluster_ends",
             Self::DisplayListCreate => "rmd_display_list_create",

@@ -33,10 +33,12 @@ rejected piece-decorations
 > 17.bin
 rejected piece-text
 > 18.bin
-rejected bounds
+rejected piece-text
 > 19.bin
 rejected bounds
 > 20.bin
 rejected bounds
 > 21.bin
+rejected bounds
+> 22.bin
 rejected bounds

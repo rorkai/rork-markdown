@@ -161,6 +161,69 @@ fn a_definition_stays_hidden_until_the_text_after_it_settles_it() {
     );
 }
 
+/// A paragraph that starts with a long text in brackets shows while the text could still be the
+/// label of a definition, and goes if it turns out to be one.
+#[test]
+fn a_long_text_in_brackets_shows_before_its_end_at_the_start_of_a_paragraph() {
+    let label = format!("[{}words", "word ".repeat(12));
+    assert_eq!(label.len(), 66);
+    let short = &label[..65];
+    for spaces in ["", " ", "   \t"] {
+        assert_eq!(parsed(&format!("{short}{spaces}"), false), "");
+    }
+    assert_eq!(visible(&streamed(&label)), label);
+    let two_lines = format!("{}\n{}", &label[..40], &label[41..]);
+    assert_eq!(visible(&streamed(&two_lines)), two_lines);
+
+    for (start, before) in [("", ""), ("> ", ""), ("- ", ""), ("- a\n\n  ", "a")] {
+        let mut parser = streamed(&format!("{start}{label}"));
+        assert_eq!(visible(&parser), format!("{before}{label}"));
+        let _ = parser.push(b"]");
+        assert_eq!(visible(&parser), format!("{before}{label}"));
+        let _ = parser.push(b": ");
+        assert_eq!(visible(&parser), before);
+        let _ = parser.push(b"/url");
+        assert_eq!(visible(&parser), before);
+        let _ = parser.push(b" and text");
+        assert_eq!(visible(&parser), format!("{before}{label}]: /url and text"));
+    }
+}
+
+/// A definition whose label showed for a while leaves its item as a short one does, so it counts
+/// as no block, which would make the list loose, and a task list marker may follow it.
+#[test]
+fn a_definition_that_showed_for_a_while_leaves_its_item_unchanged() {
+    let label = "word ".repeat(13);
+    for text in [
+        format!("- [{label}]: /url\n\n  b\n- c"),
+        format!("- b\n\n  [{label}]: /url\n- c"),
+        format!("- [{label}]: /url\n\n- c"),
+        format!("- [{label}] b\n\n  c"),
+        format!("- b\n\n  [{label}] c"),
+        format!("- [{label}]: /url\n  [x] c"),
+    ] {
+        let mut parser = Parser::new();
+        for byte in text.as_bytes() {
+            let _ = parser.push(&[*byte]);
+        }
+        let _ = parser.finish();
+        let short = finished(&text.replace(&label, "word"));
+        assert_eq!(list_flags(&parser), list_flags(&short), "{text:?}");
+    }
+}
+
+/// Returns the flags of each list and item.
+fn list_flags(parser: &Parser) -> Vec<(RecordKind, u16)> {
+    parser
+        .document()
+        .blocks
+        .iter()
+        .flat_map(|block| &block.records)
+        .filter(|record| matches!(record.kind, RecordKind::List | RecordKind::Item))
+        .map(|record| (record.kind, record.flags))
+        .collect()
+}
+
 #[test]
 fn what_only_the_next_line_decides_waits_for_that_line() {
     assert_eq!(
@@ -612,6 +675,9 @@ fn a_nul_reads_and_shows_as_the_replacement_character() {
         parsed("[a]: x\0y\nb\0\n", true),
         "block 1\n  paragraph 9..11\n    text 9..10 \"b\"\n    replaced 10..11 \"\u{FFFD}\"\n"
     );
+    let link = parsed("[b]: /\0\n[a]: x\0y '\0'\n\n[a]", true);
+    assert!(link.contains("\"x\u{FFFD}y\""), "{link}");
+    assert!(link.contains("\"\u{FFFD}\""), "{link}");
     assert_eq!(
         parsed("~~~a\0\n\0x\n", false),
         "block 1\n  code 0..9 flags=1 info=\"a\u{FFFD}\"\n    replaced 6..7 \"\u{FFFD}\"\n    text \

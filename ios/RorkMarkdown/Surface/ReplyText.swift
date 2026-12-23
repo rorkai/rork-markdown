@@ -217,22 +217,21 @@ extension ReplyLayout {
     ///
     /// The move counts the laid-out lines from the caret's line and lands on the last one, as
     /// ``UnitLayout/offset(closestTo:onLine:)`` finds the caret on it. A line that holds only part
-    /// of a character has no caret of its own, so a move down onto it lands after the character
-    /// and a move up lands before it. A caret in a code block at the root keeps its place past the
-    /// edge of the block's card, so a move from a part of a line that the card hides keeps its
-    /// column.
+    /// of a character has no caret of its own, so a move down onto it lands after the character and
+    /// a move up lands before it. A caret on a card keeps its place past the edge of the card, so a
+    /// move from a part of a line that the card hides keeps its column.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
     ///   - lines: The number of lines to move, which is negative to move up.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
     /// - Returns: The position, or `nil` if no line lies that far away or the reply removed or
     ///   replaced the block of `position`.
     package func position(
         _ position: ReplyTextPosition,
         movedByLines lines: Int,
-        scrolledBy offsets: [UInt64: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> ReplyTextPosition? {
         guard let start = resolve(position) else {
             return nil
@@ -243,8 +242,12 @@ extension ReplyLayout {
         let caret = start.unit.layout.caretRect(at: start.offset)
         var unit = start.unit
         var line = start.unit.layout.line(ofCaretAt: start.offset) ?? -1
+        let place = caret.midX - offset(ofLine: line, in: unit, scrolledBy: offsets)
         for _ in 0..<lines.magnitude {
-            guard let next = self.line(besideLine: line, of: unit, below: lines > 0) else {
+            let next = self.line(besideLine: line, of: unit, below: lines > 0) {
+                place + offset(of: $0.card, in: offsets)
+            }
+            guard let next else {
                 return nil
             }
             (unit, line) = next
@@ -252,7 +255,7 @@ extension ReplyLayout {
         guard unit.layout.lines.indices.contains(line) else {
             return nil
         }
-        let x = caret.midX - offset(of: start.unit, in: offsets) + offset(of: unit, in: offsets)
+        let x = place + offset(ofLine: line, in: unit, scrolledBy: offsets)
         let layout = unit.layout
         var found = layout.offset(closestTo: x, onLine: line)
         if lines < 0, found > 0,
@@ -263,22 +266,23 @@ extension ReplyLayout {
         return ReplyTextPosition(unit: unit.id, offset: found)
     }
 
-    /// Returns the unit and the index of the laid-out line above or below a line of a unit, or
-    /// `nil` if no line is there.
+    /// Returns the unit and the index of the laid-out line above or below a line of a unit.
+    ///
+    /// The result is `nil` if no line is there. The closure gives the horizontal place of the caret
+    /// in a unit.
     private func line(
         besideLine line: Int,
         of unit: PlacedUnit,
-        below: Bool
+        below: Bool,
+        x: (PlacedUnit) -> CGFloat
     ) -> (unit: PlacedUnit, line: Int)? {
-        let target = below ? line + 1 : line - 1
-        if unit.layout.lines.indices.contains(target) {
+        if let target = unit.layout.line(besideLine: line, below: below) {
             return (unit, target)
         }
         var neighbor = below ? self.unit(after: unit.id) : self.unit(before: unit.id)
         while let candidate = neighbor {
-            let count = candidate.layout.lines.count
-            if count > 0 {
-                return (candidate, below ? 0 : count - 1)
+            if let line = candidate.layout.line(enteredFromAbove: below, at: x(candidate)) {
+                return (candidate, line)
             }
             neighbor = below ? self.unit(after: candidate.id) : self.unit(before: candidate.id)
         }
@@ -333,14 +337,15 @@ extension ReplyLayout {
     /// Returns the text between two positions in the form that a reader copies.
     ///
     /// Units of one block are joined by a line break and blocks by an empty line. A line break
-    /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A unit that
-    /// the range only touches at its edge adds nothing, and neither does a thematic break.
+    /// inside a paragraph becomes a line feed, and zero-width spaces are left out. A formula gives
+    /// its TeX with the delimiters of the source. A unit that the range only touches at its edge
+    /// adds nothing, and neither does a thematic break.
     ///
     /// - Returns: The text, which is empty if `end` does not come after `start`.
     package func copiedText(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String {
         var parts: [(unit: ReplyUnitID, text: String)] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
-            if let text = unit.layout.textWithoutThematicBreaks(in: range) {
+            if let text = unit.layout.copiedText(in: range) {
                 parts.append((unit.id, text))
             }
             return true
@@ -371,18 +376,18 @@ extension ReplyLayout {
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the reply.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id. A missing block has an offset of 0.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id. A missing block has an offset of 0.
     /// - Returns: The position in the laid-out unit nearest to the point, or `nil` if no unit is
     ///   laid out.
     package func closestPosition(
         to point: CGPoint,
-        scrolledBy offsets: [UInt64: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> ReplyTextPosition? {
         guard let unit = unit(nearestTo: point.y) else {
             return nil
         }
-        let local = CGPoint(x: point.x + offset(of: unit, in: offsets), y: point.y - unit.top)
+        let local = local(point, in: unit, scrolledBy: offsets)
         return ReplyTextPosition(unit: unit.id, offset: unit.layout.offset(closestTo: local))
     }
 
@@ -393,18 +398,18 @@ extension ReplyLayout {
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the reply.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
     /// - Returns: The start and the end of the character, or `nil` if the nearest unit has no
     ///   text or no unit is laid out.
     package func character(
         at point: CGPoint,
-        scrolledBy offsets: [UInt64: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
         guard let unit = unit(nearestTo: point.y) else {
             return nil
         }
-        let local = CGPoint(x: point.x + offset(of: unit, in: offsets), y: point.y - unit.top)
+        let local = local(point, in: unit, scrolledBy: offsets)
         guard let range = unit.layout.characterRange(at: local) else {
             return nil
         }
@@ -412,6 +417,72 @@ extension ReplyLayout {
             ReplyTextPosition(unit: unit.id, offset: range.lowerBound),
             ReplyTextPosition(unit: unit.id, offset: range.upperBound)
         )
+    }
+
+    /// Returns the formula that a position lies in, or that starts or ends there.
+    ///
+    /// - Parameters:
+    ///   - position: A position.
+    ///   - isForward: Whether a formula that starts at the position counts, and not one that ends
+    ///     there.
+    /// - Returns: The start and the end of the formula, or `nil` without one and once the reply
+    ///   removed or replaced the unit's block.
+    package func formula(
+        at position: ReplyTextPosition,
+        isForward: Bool
+    ) -> (start: ReplyTextPosition, end: ReplyTextPosition)? {
+        guard let (unit, offset) = resolve(position) else {
+            return nil
+        }
+        let start = isForward ? offset : offset - 1
+        guard let range = unit.layout.formulas(in: start..<(start + 1)).first?.range else {
+            return nil
+        }
+        return (
+            ReplyTextPosition(unit: unit.id, offset: range.lowerBound),
+            ReplyTextPosition(unit: unit.id, offset: range.upperBound)
+        )
+    }
+
+    /// Returns the edge of the first formula that a move through the text comes to.
+    ///
+    /// - Parameters:
+    ///   - position: The position that the move starts from, outside the formulas.
+    ///   - limit: The position where the move ends, or `nil` for a move to the end of the reply or
+    ///     back to its start.
+    ///   - isForward: Whether the move goes forward.
+    /// - Returns: The start of a formula in a move forward and the end of one in a move backward,
+    ///   which can be `position` itself, or `nil` if the move passes no formula.
+    package func formulaEdge(
+        from position: ReplyTextPosition,
+        to limit: ReplyTextPosition?,
+        isForward: Bool
+    ) -> ReplyTextPosition? {
+        guard var (unit, offset) = resolve(position) else {
+            return nil
+        }
+        while true {
+            let formulas = unit.layout.formulas
+            let next = formulas.partitioningIndex {
+                isForward ? $0.range.lowerBound >= offset : $0.range.upperBound > offset
+            }
+            if isForward ? next < formulas.count : next > 0 {
+                let edge = ReplyTextPosition(
+                    unit: unit.id,
+                    offset: isForward
+                        ? formulas[next].range.lowerBound : formulas[next - 1].range.upperBound
+                )
+                let past: ComparisonResult = isForward ? .orderedDescending : .orderedAscending
+                return limit.map { compare(edge, $0) == past } == true ? nil : edge
+            }
+            guard unit.id != limit?.unit,
+                let neighbor = isForward ? self.unit(after: unit.id) : self.unit(before: unit.id)
+            else {
+                return nil
+            }
+            unit = neighbor
+            offset = isForward ? 0 : unit.layout.textLength
+        }
     }
 
     /// Returns a range whose ends lie between characters.
@@ -445,26 +516,30 @@ extension ReplyLayout {
 
     /// Returns the caret at a position.
     ///
-    /// A caret in a code block at the root stays inside the block's card, at the card's edge
-    /// when the block is scrolled past it.
+    /// A caret on a card stays inside the card, at its edge when the content is scrolled past it.
     ///
     /// - Parameters:
     ///   - position: The position of the caret.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
     /// - Returns: A rectangle in points from the top-left corner of the reply, or `nil` once the
     ///   reply removed or replaced the block of `position`.
     package func caretRect(
         at position: ReplyTextPosition,
-        scrolledBy offsets: [UInt64: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> CGRect? {
         guard let resolved = resolve(position) else {
             return nil
         }
         let unit = resolved.unit
+        let formulaCard =
+            unit.layout.formulaCards.isEmpty
+            ? nil
+            : unit.layout.line(ofCaretAt: resolved.offset)
+                .flatMap(unit.layout.formulaCard(onLine:))
         return visibleRect(
             unit.layout.caretRect(at: resolved.offset).offsetBy(dx: 0, dy: unit.top),
-            of: unit,
+            on: card(of: unit, formulaCard: formulaCard),
             scrolledBy: offsets
         )
     }
@@ -479,20 +554,20 @@ extension ReplyLayout {
 
     /// Returns the rectangles that a selection from one position to another covers.
     ///
-    /// A rectangle in a code block at the root stays inside the block's card. The part that the
-    /// block is scrolled past is cut off, down to no width at the card's edge.
+    /// A rectangle on a card stays inside the card. The part that the content is scrolled past is
+    /// cut off, down to no width at the card's edge.
     ///
     /// - Parameters:
     ///   - start: The start of the selection.
     ///   - end: The end of the selection.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
     /// - Returns: The rectangles in the order of the text, or none if `end` does not come after
     ///   `start`.
     package func selectionRects(
         from start: ReplyTextPosition,
         to end: ReplyTextPosition,
-        scrolledBy offsets: [UInt64: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> [ReplySelectionRect] {
         var rects: [ReplySelectionRect] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
@@ -508,8 +583,8 @@ extension ReplyLayout {
     ///
     /// The work grows with the lines in the area, not with the selection, so a view can show a
     /// long selection near its visible part at the cost of that part. Each rectangle in the area
-    /// is one that ``selectionRects(from:to:scrolledBy:)`` returns, so a rectangle in a code block
-    /// at the root stays inside the block's card.
+    /// is one that ``selectionRects(from:to:scrolledBy:)`` returns, so a rectangle on a card stays
+    /// inside the card.
     ///
     /// UIKit puts the handles of a selection at its first and last rectangles. When the area
     /// leaves out an end of the selection, a rectangle of no width at the caret of that end stands
@@ -520,15 +595,15 @@ extension ReplyLayout {
     ///   - start: The start of the selection.
     ///   - end: The end of the selection.
     ///   - area: The part of the reply in points from its top-left corner.
-    ///   - offsets: The horizontal content offset in points of each code block at the root, by
-    ///     the block's id.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
     /// - Returns: The rectangles in the order of the text, or an empty array when `end` does not
     ///   come after `start` or the reply no longer holds them.
     package func selectionRects(
         from start: ReplyTextPosition,
         to end: ReplyTextPosition,
         in area: CGRect,
-        scrolledBy offsets: [UInt64: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> [ReplySelectionRect] {
         guard compare(start, end) == .orderedAscending, let first = resolve(start),
             let last = resolve(end)
@@ -548,11 +623,14 @@ extension ReplyLayout {
             let lower = unit.id == first.unit.id ? first.offset : 0
             let upper = unit.id == last.unit.id ? max(lower, last.offset) : unit.layout.textLength
             let band = (area.minY - unit.top)..<(area.maxY - unit.top)
-            let shown = (lower..<upper).clamped(to: unit.layout.textRange(onLinesIn: band))
             let parts = unit.layout.selectionRects(in: lower..<upper, onLinesIn: band)
-            if !shown.isEmpty, !parts.isEmpty {
-                holdsStart = holdsStart || (unit.id == first.unit.id && shown.lowerBound == lower)
-                holdsEnd = unit.id == last.unit.id && shown.upperBound == upper
+            if !parts.isEmpty {
+                if unit.id == first.unit.id {
+                    holdsStart = unit.layout.holdsCharacter(at: lower, onLinesIn: band)
+                }
+                if unit.id == last.unit.id {
+                    holdsEnd = unit.layout.holdsCharacter(at: upper - 1, onLinesIn: band)
+                }
             }
             append(parts, of: unit, scrolledBy: offsets, to: &rects)
         }
@@ -576,9 +654,9 @@ extension ReplyLayout {
 
     /// Appends selection rectangles in a unit's coordinates to rectangles in the reply's.
     private func append(
-        _ parts: [(rect: CGRect, isRightToLeft: Bool)],
+        _ parts: [UnitSelectionRect],
         of unit: PlacedUnit,
-        scrolledBy offsets: [UInt64: CGFloat],
+        scrolledBy offsets: [CardID: CGFloat],
         to rects: inout [ReplySelectionRect]
     ) {
         for part in parts {
@@ -586,7 +664,7 @@ extension ReplyLayout {
                 ReplySelectionRect(
                     rect: visibleRect(
                         part.rect.offsetBy(dx: 0, dy: unit.top),
-                        of: unit,
+                        on: card(of: unit, formulaCard: part.formulaCard),
                         scrolledBy: offsets
                     ),
                     isRightToLeft: part.isRightToLeft
@@ -595,31 +673,51 @@ extension ReplyLayout {
         }
     }
 
-    /// Returns the horizontal content offset in points of a unit's code block, or 0 for a unit of
-    /// another block.
-    private func offset(of unit: PlacedUnit, in offsets: [UInt64: CGFloat]) -> CGFloat {
-        unit.codeBlock.flatMap { offsets[$0] } ?? 0
+    /// Returns the horizontal content offset in points of a card, or 0 without a card.
+    func offset(of card: CardID?, in offsets: [CardID: CGFloat]) -> CGFloat {
+        card.flatMap { offsets[$0] } ?? 0
     }
 
-    /// Moves a rectangle of a unit by its code block's scroll offset and cuts it to the inside of
-    /// the block's card, leaving other units' rectangles as they are.
+    /// Returns the horizontal content offset in points of the card that a line of a unit lies on,
+    /// or 0 for a line without one.
+    private func offset(
+        ofLine line: Int,
+        in unit: PlacedUnit,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> CGFloat {
+        let formulaCard = unit.layout.formulaCard(onLine: line)
+        return offset(of: card(of: unit, formulaCard: formulaCard)?.id, in: offsets)
+    }
+
+    /// Returns a point of the reply in a unit's coordinates, moved by the scroll offset of the card
+    /// that it falls on.
+    private func local(
+        _ point: CGPoint,
+        in unit: PlacedUnit,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> CGPoint {
+        let y = point.y - unit.top
+        let card = card(of: unit, formulaCard: unit.layout.formulaCard(at: y))
+        return CGPoint(x: point.x + offset(of: card?.id, in: offsets), y: y)
+    }
+
+    /// Moves a rectangle by the scroll offset of its card and cuts it to the inside of the card,
+    /// or returns it as it is without a card.
     ///
     /// A rectangle wholly outside the card keeps its height and gets no width at the card's
     /// nearest edge.
-    private func visibleRect(
+    func visibleRect(
         _ rect: CGRect,
-        of unit: PlacedUnit,
-        scrolledBy offsets: [UInt64: CGFloat]
+        on card: CardInterior?,
+        scrolledBy offsets: [CardID: CGFloat]
     ) -> CGRect {
-        guard let codeBlock = unit.codeBlock else {
+        guard let card else {
             return rect
         }
-        let moved = rect.offsetBy(dx: -offset(of: unit, in: offsets), dy: 0)
-        let inset = codeBlockBorderWidth(ofBlock: codeBlock)
-        let left = inset
-        let right = max(left, width - inset)
-        let minX = min(max(moved.minX, left), right)
-        let maxX = min(max(moved.maxX, left), right)
+        let moved = rect.offsetBy(dx: -(offsets[card.id] ?? 0), dy: 0)
+        let columns = card.columns
+        let minX = min(max(moved.minX, columns.lowerBound), columns.upperBound)
+        let maxX = min(max(moved.maxX, columns.lowerBound), columns.upperBound)
         return CGRect(x: minX, y: moved.minY, width: maxX - minX, height: moved.height)
     }
 

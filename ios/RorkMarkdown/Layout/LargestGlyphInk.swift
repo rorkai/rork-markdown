@@ -39,6 +39,14 @@ package struct LargestGlyphInk: Equatable, Sendable {
         }
     }
 
+    /// Adds the sizes of another layout's glyphs.
+    package mutating func formUnion(_ other: LargestGlyphInk) {
+        width = max(width, other.width)
+        height = max(height, other.height)
+        outlineArea = max(outlineArea, other.outlineArea)
+        colorArea = max(colorArea, other.colorArea)
+    }
+
     /// Returns whether a glyph atlas holds the bitmaps of all the glyphs at a scale.
     ///
     /// A glyph's bitmap is at most its ink at the scale with ``GlyphRasterizer/padding`` and a

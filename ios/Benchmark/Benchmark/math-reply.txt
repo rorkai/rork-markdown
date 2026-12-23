@@ -1,0 +1,140 @@
+# Finding the Fibonacci Numbers in the Powers of a Matrix
+
+I'll solve both parts of this problem.
+
+## Part (a)
+
+I'm asked to find a matrix $Q$ whose powers $Q^n$ hold the numbers $F_n$, where $F_0 = 0$, $F_1 = 1$ and $F_{n+1} = F_n + F_{n-1}$.
+
+Let me start with a matrix that adds:
+$$Q = \begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pmatrix}$$
+
+First, let's name its entries:
+- $a = 1$ and $b = 1$ in the first row
+- $c = 0$ and $d = 1$ in the second row
+- Since $c = 0$, every power $Q^n$ keeps $c = 0$
+
+Now let's look at the powers of this matrix. Each step adds the first row once more, so the entry $b$ grows by one:
+- $Q^1 = \begin{pmatrix} 1 & 1 \\ 0 & 1 \end{pmatrix}$
+- $Q^2 = \begin{pmatrix} 1 & 2 \\ 0 & 1 \end{pmatrix}$
+- $Q^3 = \begin{pmatrix} 1 & 3 \\ 0 & 1 \end{pmatrix}$
+- $Q^4 = \begin{pmatrix} 1 & 4 \\ 0 & 1 \end{pmatrix}$
+
+Comparing $b$ with the numbers that we want:
+- $Q^1$: Here $b = 1$ and $F_1 = 1$, so the entry fits
+- $Q^2$: Here $b = 2$ and $F_2 = 1$, so the entry is too large
+- $Q^3$: Here $b = 3$ and $F_3 = 0 + 1 + 1 = 2$, so it stays too large
+- $Q^4$: Here $b = 4$ and $F_4 = 1 + 2 = 3$, so it does not come back
+
+This matrix gives $b = n$, which isn't what we need.
+
+Let's try another approach with:
+$$Q = \begin{pmatrix} 1 & 1 \\ 1 & 1 \end{pmatrix}$$
+
+Computing the entries of $Q^2$:
+- $a = 1 \cdot 1 + 1 \cdot 1 = 2$
+- $b = 1 \cdot 1 + 1 \cdot 1 = 2$
+- Since $Q^2 = 2Q$, we have $Q^n = 2^{n-1}Q$
+
+The entries are $1, 2, 4, 8$ and so on, which grow faster than $F_n$. That's not right either.
+
+Let me try a matrix that only swaps the two numbers:
+$$Q = \begin{pmatrix} 0 & 1 \\ 1 & 0 \end{pmatrix}$$
+
+For this matrix:
+- $a = 0 \cdot 0 + 1 \cdot 1 = 1$
+- $b = 0 \cdot 1 + 1 \cdot 0 = 0$
+- So $Q^2 = I$, and the powers only switch between $Q$ and $I$
+
+A swap adds nothing, so the entries stay at $0$ and $1$.
+
+Let me work out what one step has to do. It takes the numbers $F_n$ and $F_{n-1}$ to the numbers $F_{n+1}$ and $F_n$:
+$$\begin{pmatrix} F_{n+1} \\ F_n \end{pmatrix} = \begin{pmatrix} a & b \\ c & d \end{pmatrix}\begin{pmatrix} F_n \\ F_{n-1} \end{pmatrix}$$
+
+Reading the two rows:
+- The first row says $F_{n+1} = aF_n + bF_{n-1}$, so $a = 1$ and $b = 1$
+- The second row says $F_n = cF_n + dF_{n-1}$, so $c = 1$ and $d = 0$
+
+So the matrix has to be:
+$$Q = \begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}$$
+
+Computing $Q^2$:
+$$Q^2 = \begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}\begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix} = \begin{pmatrix} 2 & 1 \\ 1 & 1 \end{pmatrix}$$
+
+Checking $Q^2$ against the numbers:
+- $a = 1 \cdot 1 + 1 \cdot 1 = 2 = F_3$
+- $b = 1 \cdot 1 + 1 \cdot 0 = 1 = F_2$
+- $d = 1 \cdot 1 + 0 \cdot 0 = 1 = F_1$
+
+Computing $Q^3$ from $Q^2$:
+$$Q^3 = \begin{pmatrix} 3 & 2 \\ 2 & 1 \end{pmatrix}$$
+
+For $Q^3$:
+- $a = 2 \cdot 1 + 1 \cdot 1 = 3 = F_4$
+- $b = 2 \cdot 1 + 1 \cdot 0 = 2 = F_3$
+- $d = 1 \cdot 1 + 1 \cdot 0 = 1 = F_2$
+
+The pattern so far is that $Q^n$ holds $F_{n+1}$, $F_n$ and $F_{n-1}$:
+$$Q^n = \begin{pmatrix} F_{n+1} & F_n \\ F_n & F_{n-1} \end{pmatrix}$$
+
+Let's test it on a larger power. Multiplying $Q^3$ by $Q^2$ gives:
+$$Q^5 = \begin{pmatrix} 8 & 5 \\ 5 & 3 \end{pmatrix}$$
+
+This matrix satisfies:
+- $a = 3 \cdot 2 + 2 \cdot 1 = 8$ and $F_6 = 8$
+- $b = 3 \cdot 1 + 2 \cdot 1 = 5$ and $F_5 = 5$
+- $d = 2 \cdot 1 + 1 \cdot 1 = 3$ and $F_4 = 3$
+
+Squaring $Q^5$ takes us to $n = 10$ in one step:
+$$Q^{10} = \begin{pmatrix} 89 & 55 \\ 55 & 34 \end{pmatrix}$$
+
+For this matrix:
+- $a = 8 \cdot 8 + 5 \cdot 5 = 89$ and $F_{11} = 89$
+- $b = 8 \cdot 5 + 5 \cdot 3 = 55$ and $F_{10} = 55$
+- $d = 5 \cdot 5 + 3 \cdot 3 = 34$ and $F_9 = 34$
+
+All entries fit, so the answer is:
+$$Q = \begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}$$
+
+## Part (b)
+
+Now I'll show that the pattern holds for every integer $n \geq 1$, and that $F_{n+1}F_{n-1} - F_n^2 = (-1)^n$.
+
+For $n = 1$, the entries are $F_2 = 1$, $F_1 = 1$ and $F_0 = 0$, which is $Q$ itself. Now suppose that the pattern holds for some $n \geq 1$. Then:
+$$Q^{n+1} = Q^nQ = \begin{pmatrix} F_{n+1} + F_n & F_{n+1} \\ F_n + F_{n-1} & F_n \end{pmatrix}$$
+
+The rule $F_{n+1} = F_n + F_{n-1}$ gives:
+- $F_{n+1} + F_n = F_{n+2}$ in the first row
+- $F_n + F_{n-1} = F_{n+1}$ in the second row
+
+So $Q^{n+1}$ has the same form, and the pattern holds for all $n \geq 1$.
+
+For the second claim, I'll use the determinant. Since $\det(Q) = 1 \cdot 0 - 1 \cdot 1 = -1$ and $\det(AB) = \det(A)\det(B)$, we have:
+$$\det(Q^n) = \det(Q)^n = (-1)^n$$
+
+The determinant of the pattern is $F_{n+1}F_{n-1} - F_n^2$, so the two sides agree. For example:
+- $n = 5$ gives $8 \cdot 3 - 5^2 = 24 - 25 = -1$
+- $n = 10$ gives $89 \cdot 34 - 55^2 = 3026 - 3025 = 1$
+
+The Cayley-Hamilton theorem gives the same powers in another way. The matrix satisfies $Q^2 - \text{tr}(Q)Q + \det(Q)I = 0$, and with $\text{tr}(Q) = 1$ and $\det(Q) = -1$ this means $Q^2 = Q + I$. Multiplying by $Q$ again and again gives:
+$$Q^n = F_nQ + F_{n-1}I$$
+
+Finally, $Q^{2n} = Q^nQ^n$ gives a fast way to compute large numbers:
+- $F_{2n} = F_n(F_{n+1} + F_{n-1})$
+- $F_{2n+1} = F_{n+1}^2 + F_n^2$
+
+With $n = 5$, this gives $F_{10} = 5 \cdot (8 + 3) = 55$ and $F_{11} = 8^2 + 5^2 = 89$, as above.
+
+The pattern even holds below $n = 0$, because $Q$ has an inverse:
+$$Q^{-1} = \begin{pmatrix} 0 & 1 \\ 1 & -1 \end{pmatrix}$$
+
+Checking the product $QQ^{-1}$:
+- $a = 1 \cdot 0 + 1 \cdot 1 = 1$
+- $b = 1 \cdot 1 + 1 \cdot (-1) = 0$
+- $d = 1 \cdot 1 + 0 \cdot (-1) = 1$
+
+So $QQ^{-1} = I$, and the pattern for $n = -1$ gives:
+- $F_0 = 0$ in the first row
+- $F_{-1} = 1$ and $F_{-2} = -1$ in the second row
+
+The rule still holds for them, because $F_{-1} + F_{-2} = 1 - 1 = 0 = F_0$. Therefore, $Q^n$ holds the numbers $F_{n+1}$, $F_n$ and $F_{n-1}$ for every integer $n$.

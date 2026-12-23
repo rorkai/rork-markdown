@@ -1389,7 +1389,7 @@ struct StripTests {
             drawsTextWithMetal: true,
             style: style
         )
-        let card = try #require(codeCards(of: hosted.surface).first)
+        let card = try #require(cards(of: hosted.surface).first)
         let frames = hosted.surface.stripFrames
         let inside = CGPoint(x: card.frame.maxX - 32, y: card.frame.maxY - 12)
         try #require(hosted.surface.traitCollection.userInterfaceStyle == .light)
@@ -1667,6 +1667,8 @@ struct HostedSurface {
     ///     ``BlockLayout/prepareGlyphRuns()`` before the surface shows it, as the reply's layout
     ///     does while ``MarkdownSurfaceView/drawsTextWithMetalByDefault`` is on.
     ///   - laysOutTextWithCore: The reply's ``ReplyLayout/laysOutTextWithCore``.
+    ///   - mathDelimiters: The TeX delimiters that the parser reads as math. Only the core typesets
+    ///     formulas.
     ///   - viewportHeight: The height of the scroll view that shows the surface, or `nil` for the
     ///     window's height.
     ///   - userInterfaceStyle: The window's appearance.
@@ -1681,6 +1683,7 @@ struct HostedSurface {
         scale: CGFloat? = nil,
         preparesGlyphRuns: Bool = false,
         laysOutTextWithCore: Bool = false,
+        mathDelimiters: MarkdownMathDelimiters = [],
         viewportHeight: CGFloat? = nil,
         userInterfaceStyle: UIUserInterfaceStyle = .light,
         jobs: HeldJobs? = nil
@@ -1698,13 +1701,15 @@ struct HostedSurface {
                     width: LayoutSample.width,
                     style: style,
                     laysOutTextWithCore: laysOutTextWithCore,
+                    mathDelimiters: mathDelimiters,
                     schedule: jobs.schedule
                 )
             } else {
                 ReplyDocument(
                     width: LayoutSample.width,
                     style: style,
-                    laysOutTextWithCore: laysOutTextWithCore
+                    laysOutTextWithCore: laysOutTextWithCore,
+                    mathDelimiters: mathDelimiters
                 )
             }
         document.update(text: text, isComplete: isComplete)
@@ -1871,10 +1876,10 @@ private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
     return pixels
 }
 
-/// Returns the cards of the code blocks that a surface shows, which are the shown subviews of
+/// Returns the cards that a surface shows, which are the shown subviews of
 /// its subviews in a reply without views of renderers.
 @MainActor
-func codeCards(of surface: MarkdownSurfaceView) -> [UIView] {
+func cards(of surface: MarkdownSurfaceView) -> [UIView] {
     surface.subviews.flatMap(\.subviews).filter { !$0.isHidden }
 }
 
