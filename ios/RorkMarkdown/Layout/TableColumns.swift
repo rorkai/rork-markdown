@@ -208,7 +208,8 @@ package struct TableColumns: Equatable, Sendable {
                     RmdCellWidths(
                         column: UInt32(column),
                         text: Float(cell.text),
-                        word: Float(cell.word)
+                        word: Float(cell.word),
+                        piece: 0
                     )
                 )
             }

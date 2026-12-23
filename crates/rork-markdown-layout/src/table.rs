@@ -1,7 +1,8 @@
 //! The widths of a table's columns, and the words of a cell that they depend on.
 //!
-//! A platform lays out each cell on lines that do not wrap, measures its text and its words, and
-//! gives the measures to [`column_widths`] in reading order. The widths follow four rules.
+//! A platform lays out each cell on lines that do not wrap, measures its text, its words and the
+//! pieces of its formulas, and gives the measures to [`column_widths`] in reading order. The widths
+//! follow five rules.
 //!
 //! - A table whose cells all fit on one line within the width of the reply takes just the width
 //!   that its text needs.
@@ -14,15 +15,22 @@
 //!   column then takes the width of its text up to 16 em before it wraps, so that the cells stay
 //!   short. The limit is lower in a narrow reply, where at least 3 em of the next column stay in
 //!   view beside such a column, but never below the least width.
+//! - A column is at least as wide as each piece of a formula in its cells, which no line can break.
+//!   A piece that is wider than the reply makes the table scroll, so that no cell has to cut the
+//!   formula off or scroll on its own.
 //!
 //! While a reply streams, its cells arrive in reading order. Text that arrives at the end of the
 //! table makes no column wider while an earlier cell of the column wraps, because a wider column
 //! would put that cell back on fewer lines, and the table would get shorter while someone reads
-//! it. The one exception is the cell that makes the table wider than the reply. The columns then
-//! change once, all together, because a table that scrolls and wraps all the same would cost its
-//! reader both. The rules for a table that scrolls then hold for its earlier cells too, so a cell
-//! that is back on one line counts as one that never wrapped. No column of a table that scrolls
-//! gets narrower.
+//! it. There are two exceptions.
+//!
+//! - The cell that makes the table wider than the reply changes the columns once, all together,
+//!   because a table that scrolls and wraps all the same would cost its reader both. The rules for
+//!   a table that scrolls then hold for its earlier cells too. No column of such a table gets
+//!   narrower.
+//! - A piece of a formula widens its column wherever it arrives, because it would not fit otherwise.
+//!
+//! A cell that is back on one line after either of them counts as one that never wrapped.
 //!
 //! So a word counts only when it starts its cell and no cell before it wraps in its column. The
 //! words of the header all count, because the header row arrives as a whole. A word that does not
@@ -76,6 +84,9 @@ pub struct CellWidths {
     /// counts too. The words are the ranges that [`word_ranges`] finds. The width is 0 for a cell
     /// without words.
     pub word: f32,
+    /// The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
+    /// piece is a part that no line can break, such as a fraction.
+    pub piece: f32,
 }
 
 /// The measures of a table that all its columns share, in points.
@@ -134,10 +145,10 @@ impl std::error::Error for Error {}
 ///
 /// let metrics = TableMetrics { width: 370.0, point_size: 17.0, cell_padding: 24.0 };
 /// let cells = [
-///     CellWidths { column: 0, text: 38.0, word: 38.0 },
-///     CellWidths { column: 1, text: 90.0, word: 90.0 },
-///     CellWidths { column: 0, text: 52.0, word: 52.0 },
-///     CellWidths { column: 1, text: 640.0, word: 31.0 },
+///     CellWidths { column: 0, text: 38.0, word: 38.0, piece: 0.0 },
+///     CellWidths { column: 1, text: 90.0, word: 90.0, piece: 0.0 },
+///     CellWidths { column: 0, text: 52.0, word: 52.0, piece: 0.0 },
+///     CellWidths { column: 1, text: 640.0, word: 31.0, piece: 0.0 },
 /// ];
 /// assert_eq!(column_widths(&cells, 2, &metrics)?, [56.0, 266.0]);
 /// # Ok::<(), rork_markdown_layout::table::Error>(())
@@ -148,9 +159,11 @@ pub fn column_widths(
     metrics: &TableMetrics,
 ) -> Result<Vec<f32>, Error> {
     let measures = [metrics.width, metrics.point_size, metrics.cell_padding];
-    let mut measures = measures
-        .into_iter()
-        .chain(cells.iter().flat_map(|cell| [cell.text, cell.word]));
+    let mut measures = measures.into_iter().chain(
+        cells
+            .iter()
+            .flat_map(|cell| [cell.text, cell.word, cell.piece]),
+    );
     if !measures.all(|measure| measure.is_finite() && measure >= 0.0) {
         return Err(Error::InvalidMeasure);
     }
@@ -247,6 +260,8 @@ struct Column {
     text: f64,
     /// The width of the widest word that counts.
     word: f64,
+    /// The width of the widest piece of a formula, which the column always has room for.
+    piece: f64,
     /// Whether a cell is known to need more lines than its text has on its own.
     wraps: bool,
 }
@@ -262,7 +277,8 @@ struct Table {
     room: f64,
     /// The least width of a column that wraps, unless a word needs more.
     least: f64,
-    /// The most that a column's least width can be, so that one column always fits the reply.
+    /// The most that a column's least width can be unless a piece of a formula needs more, so that
+    /// one column of text always fits the reply.
     most: f64,
     /// The most that a column of a table that scrolls takes for its text, unless a word needs more.
     scrolling: f64,
@@ -320,18 +336,22 @@ impl Table {
     /// cell of its column wraps.
     ///
     /// Whether one wraps matters only for a word that is wider than the column has to be already.
-    /// Later cells never undo it.
+    /// Later cells undo it only with a piece of a formula that is at least as wide as the widest
+    /// cell.
     fn add(&mut self, cell: CellWidths, is_header: bool) {
         let (text, word) = (f64::from(cell.text), f64::from(cell.word));
+        let piece = f64::from(cell.piece);
         let old = self.columns[cell.column];
         let mut new = old;
-        if word > old.word.max(self.least) {
+        if word > old.word.max(old.piece).max(self.least) {
             new.wraps = old.wraps || !is_header && self.wraps(old);
             if !new.wraps {
                 new.word = word;
             }
         }
-        new.widest = old.widest.max(text).max(word);
+        new.wraps &= piece < old.widest;
+        new.piece = old.piece.max(piece);
+        new.widest = old.widest.max(text).max(word).max(piece);
         new.text = stepped(new.widest);
         self.least_total += self.least_width(new) - self.least_width(old);
         self.widest_total += new.widest - old.widest;
@@ -358,7 +378,7 @@ impl Table {
     /// that a table never scrolls only because its columns take whole steps.
     fn least_width(&self, column: Column) -> f64 {
         let least = column.word.max(self.least);
-        column.widest.min(least).min(self.most)
+        column.widest.min(least).min(self.most).max(column.piece)
     }
 
     /// Returns the width of a column when the columns that wrap get `share` points each.
