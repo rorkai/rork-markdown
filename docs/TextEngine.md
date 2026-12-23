@@ -57,7 +57,7 @@ The price is that the library takes over what TextKit gives for free. That is ma
 
 ## What stays the same
 
-The public `Markdown` view and its styles keep their API. The parser, the block model, streaming and the patch format do not change. The platform still uses patches for the reply's text, links, custom blocks and accessibility. Glyph images still come from the platform's rasterizer, Core Text on iOS, so a glyph looks the same as it does in TextKit. Math keeps rendering as text until steps of its own change it, and an image shows its alternative text unless the app gives a renderer for images. A row of a table inside a list or a quote stays one paragraph with tab stops between its cells. The web build keeps its text in the DOM.
+The public `Markdown` view and its styles keep their API. The parser, the block model, streaming and the patch format do not change. The platform still uses patches for the reply's text, links, custom blocks and accessibility. Glyph images still come from the platform's rasterizer, Core Text on iOS, so a glyph looks the same as it does in TextKit. Math keeps rendering as text until steps of its own change it, and an image shows its alternative text unless the app gives a renderer for images. The web build keeps its text in the DOM.
 
 ## Layers
 
@@ -512,7 +512,7 @@ VoiceOver reads a document through elements that the document owns and keeps. An
 A table is one container of UIKit's data table kind. It tells VoiceOver the row and the column of each cell and the header of each column, so VoiceOver can move by rows and by columns and name the column of a value. VoiceOver leaves this name out for the first cell that it reaches from the text around the table, and a table made only with UIKit sounds the same (iOS 27.0.1, 2026-12-23). The container makes the element of a cell when VoiceOver asks for it, because a table of 1,000 rows has thousands of cells. The links of a cell follow it as elements of their own, and a cell that holds only a link is that link. A reply that opens at its end can lay out the last rows of a long table before the first one, and the headers then take their names from the text of the first row. When VoiceOver moves to a cell that the table hides beside its card, the card scrolls there.
 
 - Headings are headers, links can be activated, and code reads as text.
-- Each list item is an element of its own, however deep the list nests. The element of a task says whether the task is done, in the language of the reply's first words, because a task of one word has too few of them to tell a language.
+- Each list item is an element of its own, however deep the list nests. The element of a task says whether the task is done, in the language of the reply's first words, because a task of one word has too few of them to tell a language. When an item starts with a code block or a table, its number or its task has an element of its own before that. A bullet has none there.
 - A table is a data table whose cells are elements.
 - Images read their alternative text, and the app's own views keep their own elements in reading order.
 - A swipe left or right with three fingers scrolls the card of the element that VoiceOver is on to its next or previous page, and VoiceOver says which page shows. Each page is as wide as the card, and the last one ends with the content. UIKit asks the element first, and passes a swipe that the element refuses on to the scroll view of the reply (iOS 27.2, 2026-12-22). So a swipe up or down still scrolls the reply, and at the end of the card UIKit tells VoiceOver that nothing scrolled.
@@ -523,7 +523,7 @@ The selection tests run against both engines during the migration and compare ca
 
 ## Blocks that are not plain text
 
-A code block lays out without wrapping, as paragraphs that each hold a stretch of its lines, so a long block that streams lays out only its last stretch. Each cell of a table lays out as a paragraph of its own, in columns whose widths the core sets as [Table columns](#table-columns) describes. A table inside a list or a quote still shows each row as one paragraph with tab stops between its cells. An image is an attachment in its line when the app gives a renderer for images, and math keeps rendering as text until the steps in [Math.md](Math.md#steps) change it, as [Math](#math) describes. Code cards and the app's own views for code blocks are attachments, whose size the platform supplies. The core leaves room for them, and the platform places its views there.
+A code block lays out without wrapping, as paragraphs that each hold a stretch of its lines, so a long block that streams lays out only its last stretch. Each cell of a table lays out as a paragraph of its own, in columns whose widths the core sets as [Table columns](#table-columns) describes. A table inside a list or a quote fits its columns to the width that the list or the quote leaves. An image is an attachment in its line when the app gives a renderer for images, and math keeps rendering as text until the steps in [Math.md](Math.md#steps) change it, as [Math](#math) describes. Code cards and the app's own views for code blocks are attachments, whose size the platform supplies. The core leaves room for them, and the platform places its views there.
 
 ### Table columns
 

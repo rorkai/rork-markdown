@@ -1,7 +1,7 @@
 package import UIKit
 
-/// The card of a code block, of a table at the root of a reply, or of a formula that is wider than
-/// its line, whose content scrolls sideways when it is wider than the card.
+/// The card of a code block, of a table, or of a formula that is wider than its line, whose content
+/// scrolls sideways when it is wider than the card.
 ///
 /// The card of a code block has a row above the code that names its language and copies it. A line
 /// lies between the row and the code.
@@ -134,7 +134,6 @@ package final class CardView: UIView, UIScrollViewDelegate {
         addSubview(languageLabel)
         headerBorder.isUserInteractionEnabled = false
         addSubview(headerBorder)
-        copyButton.accessibilityHint = "Copies the complete source to the clipboard"
         copyButton.addAction(
             UIAction { [weak self] _ in
                 self?.onCopy?()
@@ -474,7 +473,6 @@ package final class CardView: UIView, UIScrollViewDelegate {
     private func updateCopyButton() {
         let symbols = Self.symbols(pointSize: symbolSize)
         copyButton.setImage(showsCopied ? symbols.copied : symbols.copy, for: .normal)
-        copyButton.accessibilityLabel = showsCopied ? "Code copied" : "Copy code"
     }
 
     /// The copy button's symbols at each point size that a card used or that loaded ahead.

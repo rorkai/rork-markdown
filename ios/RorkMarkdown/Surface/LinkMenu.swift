@@ -129,26 +129,30 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         let title = Self.title(for: url)
         let isWebPage = Self.isWebPage(url)
         let open = UIAction(
-            title: isWebPage ? "Open Link" : "Open",
+            title: isWebPage
+                ? String(localized: "Open Link", bundle: #bundle)
+                : String(localized: "Open", bundle: #bundle),
             image: UIImage(systemName: "safari")
         ) { [weak surface] _ in
             surface?.onOpenLink?(link.destination)
         }
         let read = UIAction(
-            title: "Add to Reading List",
+            title: String(localized: "Add to Reading List", bundle: #bundle),
             image: UIImage(systemName: "eyeglasses")
         ) { _ in
             let list = SafariServicesLoader.readingList()
             try? list?.addItem(with: url, title: nil, previewText: nil)
         }
         let copy = UIAction(
-            title: isWebPage ? "Copy Link" : "Copy",
+            title: isWebPage
+                ? String(localized: "Copy Link", bundle: #bundle)
+                : String(localized: "Copy", bundle: #bundle),
             image: UIImage(systemName: "link")
         ) { _ in
             UIPasteboard.general.url = url
         }
         let share = UIAction(
-            title: "Share…",
+            title: String(localized: "Share…", bundle: #bundle),
             image: UIImage(systemName: "square.and.arrow.up")
         ) { [weak self] _ in
             self?.share(showsPage ? url : SharedAddress(url, title: title), from: link)

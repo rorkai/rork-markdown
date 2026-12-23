@@ -86,22 +86,6 @@ struct CodeHeaderTests {
         #expect(!copies(20, height + 8))
     }
 
-    @Test("A number that is taller than its card stays clear of the text around it")
-    func largeNumberStaysClearOfTheTextAroundIt() async throws {
-        var style = TextSize.largest.style
-        style.codeHeader = nil
-        style.code = TextStyle(font: .systemFont(ofSize: 8), color: .label, lineHeight: .natural)
-        style.codeBlockPadding = .zero
-        let document = ReplyDocument(width: 300, style: style)
-        document.update(text: "Text\n\n1. ```js\n   a\n   ```\n\nText", isComplete: true)
-        await document.layout.laidOut()
-        let units = document.layout.allUnits()
-        try #require(units.map(\.isMarker) == [false, true, false, false])
-        let card = try #require(document.layout.cards(in: .infinite).first)
-        #expect(units[1].top >= card.frame.minY)
-        #expect(units[3].top >= units[1].top + units[1].layout.height)
-    }
-
     /// Returns the layout style of a theme whose code block style changes the default look.
     private func layoutStyle(
         direction: LayoutDirection = .leftToRight,

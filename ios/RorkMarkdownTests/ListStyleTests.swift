@@ -255,7 +255,7 @@ func blockQuoteStylePlacesTheLine(
 
 @MainActor
 @Test(
-    "A code card, the marker and the line beside it follow the styles of the lists and quotes",
+    "A code card or a table and what lies beside it follow the styles of the lists and quotes",
     arguments: [
         "- Text\n\n  ```\n  a\n  ```",
         "- [ ] Text\n\n  ```\n  a\n  ```\n\n  Text",
@@ -264,10 +264,12 @@ func blockQuoteStylePlacesTheLine(
         "1. One\n   - ```\n     a\n     ```\n     Text",
         "> Text\n>\n> ```\n> a\n> ```\n>\n> Text",
         "- > 1. Text\n  >\n  >    ```\n  >    a\n  >    ```\n  >\n  >    Text",
+        "1. | a |\n   | --- |\n   | b |\n\n   Text",
+        "- > Text\n  >\n  > | a |\n  > | --- |\n  > | b |\n  >\n  > Text",
     ],
     TextEngine.allCases
 )
-func codeCardFollowsTheStylesAroundIt(text: String, engine: TextEngine) async throws {
+func cardFollowsTheStylesAroundIt(text: String, engine: TextEngine) async throws {
     var environment = EnvironmentValues()
     environment.markdownListStyle = MarkdownListStyleBox(ChatListStyle())
     environment.markdownBlockQuoteStyle = MarkdownBlockQuoteStyleBox(
@@ -278,7 +280,7 @@ func codeCardFollowsTheStylesAroundIt(text: String, engine: TextEngine) async th
     let card = try #require(reply.cards(in: area).first).frame
     var rules = reply.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }
         .map { TextRectangle(kind: .rule, frame: $0.frame, color: $0.background.color) }
-    #expect(rules.count == (text.contains("> ```") || text.contains(">    ```") ? 1 : 0))
+    #expect(rules.count == (text.contains(">") ? 1 : 0))
     for unit in reply.allUnits() where unit.card == nil {
         if unit.layout.text.contains("Text") {
             let start = try unit.layout.start(of: "Text")

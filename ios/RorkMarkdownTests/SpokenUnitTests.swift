@@ -33,7 +33,7 @@ func elementsStayWhileTextStreamsIn() async throws {
     let before = elements(of: hosted.surface)
     #expect(
         before.map(\.accessibilityLabel) == [
-            "Help", "See the guide.", "the guide", "Swift", "Copy code", "let a = 1", "Then solve",
+            "Help", "See the guide.", "the guide", "Swift", copyLabel, "let a = 1", "Then solve",
         ]
     )
     #expect(before[0].accessibilityTraits == .header)
@@ -46,7 +46,7 @@ func elementsStayWhileTextStreamsIn() async throws {
     let after = elements(of: hosted.surface)
     #expect(
         after.map(\.accessibilityLabel) == [
-            "Help", "See the guide.", "the guide", "Swift", "Copy code", "let a = 1",
+            "Help", "See the guide.", "the guide", "Swift", copyLabel, "let a = 1",
             "Then solve for", "x", "by hand", "by hand",
         ]
     )
@@ -75,15 +75,15 @@ func elementsStayWhileCodeInAListStreamsIn() async throws {
     var known: [UIAccessibilityElement] = []
     for (index, expected) in [
         ["1.\tOpen the file"],
-        ["1.\tOpen the file", "Swift", "Copy code", "let a = 1"],
-        ["1.\tOpen the file", "Swift", "Copy code", "let a = 1\nlet b = 2"],
+        ["1.\tOpen the file", "Swift", copyLabel, "let a = 1"],
+        ["1.\tOpen the file", "Swift", copyLabel, "let a = 1\nlet b = 2"],
         [
-            "1.\tOpen the file", "Swift", "Copy code", "let a = 1\nlet b = 2", "Save it", "2.",
-            "Shell", "Copy code", "make",
+            "1.\tOpen the file", "Swift", copyLabel, "let a = 1\nlet b = 2", "Save it", "2.",
+            "Shell", copyLabel, "make",
         ],
         [
-            "1.\tOpen the file", "Swift", "Copy code", "let a = 1\nlet b = 2", "Save it", "2.",
-            "Shell", "Copy code", "make", "3.\tDone",
+            "1.\tOpen the file", "Swift", copyLabel, "let a = 1\nlet b = 2", "Save it", "2.",
+            "Shell", copyLabel, "make", "3.\tDone",
         ],
     ].enumerated() {
         hosted.document.update(text: steps[...index].joined(), isComplete: false)
@@ -94,6 +94,49 @@ func elementsStayWhileCodeInAListStreamsIn() async throws {
         #expect(zip(known, elements).allSatisfy { $0 === $1 })
         known = elements
     }
+}
+
+@MainActor
+@Test("The elements of a list stay while tables in it stream in and split the list")
+func elementsStayWhileTablesInAListStreamIn() async throws {
+    let steps = [
+        "1. Open the lid", "\n\n   | Day | Rain |\n   | --- | --- |\n   | One | 4",
+        ".2 |\n   | Two | 5 |", "\n\n   Save it\n2. Day | Rain\n",
+        "   --- | ---\n   Six | 7", "\n3. Done",
+    ]
+    let hosted = try await HostedSurface(
+        text: steps[0],
+        drawsTextWithMetal: false,
+        isComplete: false,
+        laysOutTextWithCore: true
+    )
+    var known: [UIAccessibilityElement] = []
+    var cell: NSObject?
+    for (index, expected) in [
+        ["1.\tOpen the lid"],
+        ["1.\tOpen the lid", "2 rows"],
+        ["1.\tOpen the lid", "3 rows"],
+        ["1.\tOpen the lid", "3 rows", "Save it", "2.\tDay | Rain"],
+        ["1.\tOpen the lid", "3 rows", "Save it", "2.", "2 rows"],
+        ["1.\tOpen the lid", "3 rows", "Save it", "2.", "2 rows", "3.\tDone"],
+    ].enumerated() {
+        hosted.document.update(text: steps[...index].joined(), isComplete: false)
+        await hosted.document.layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        let elements = elements(of: hosted.surface)
+        let shown = elements.map { element in
+            (element as? TableElement).map { "\($0.accessibilityRowCount()) rows" }
+                ?? element.accessibilityLabel
+        }
+        #expect(shown == expected)
+        #expect(zip(known, elements).allSatisfy { $0 === $1 })
+        known = elements
+        let table = elements.lazy.compactMap { $0 as? TableElement }.first
+        let latest = table?.accessibilityDataTableCellElement(forRow: 1, column: 1) as? NSObject
+        #expect(cell == nil || latest === cell)
+        cell = latest
+    }
+    #expect((cell as? TableCellElement)?.accessibilityLabel == "4.2")
 }
 
 @MainActor

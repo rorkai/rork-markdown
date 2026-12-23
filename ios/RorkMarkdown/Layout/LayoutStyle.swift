@@ -175,7 +175,8 @@ package struct BlockBackground: Equatable, Sendable {
 
 /// The values that a style gives the blocks that the reply stacks, by the kind of the block.
 ///
-/// They are the blocks at the root of the reply and the code blocks inside lists and quotes.
+/// They are the blocks at the root of the reply, and the code blocks and tables inside lists and
+/// quotes.
 struct BlockValues<Value: Sendable>: Sendable {
     /// The values of headings of levels 1 to 6, in that order.
     var headings: [Value]
@@ -213,10 +214,16 @@ struct BlockValues<Value: Sendable>: Sendable {
     }
 }
 
-/// The look of a table at the root of a reply.
+/// The look of a table.
 package struct TableStyle: Sendable {
-    /// The style of the text, or `nil` for the style of paragraphs.
-    package var text: TextStyle?
+    /// The font of the text, or `nil` for that of the text around the table.
+    package var font: UIFont?
+
+    /// The color of the text, or `nil` for that of the text around the table.
+    package var color: UIColor?
+
+    /// The line height of the text, or `nil` for that of the text around the table.
+    package var lineHeight: LineHeightRule?
 
     /// The font of the header row, or `nil` for the bold face of the font of the other rows.
     package var headerFont: UIFont?
@@ -236,7 +243,7 @@ package struct TableStyle: Sendable {
     /// The space in points below the table, or `nil` for ``LayoutStyle/blockSpacing``.
     package var spacingBelow: CGFloat?
 
-    /// Creates the look of a table whose text is that of paragraphs, with a bold header row.
+    /// Creates the look of a table whose text is that of the text around it, with a bold header row.
     package init(cellPadding: BlockPadding, card: BlockBackground, headerBackground: UIColor) {
         self.cellPadding = cellPadding
         self.card = card
@@ -542,8 +549,39 @@ package struct LayoutStyle: Sendable {
     }
 
     /// The style of the text in the rows of a table below its header row.
+    ///
+    /// It is that of paragraphs where the style of the table sets nothing. ``quotingTables()``
+    /// returns the style for a table inside a quote.
     var tableText: TextStyle {
-        table.text ?? body
+        TextStyle(
+            font: table.font ?? body.font,
+            color: table.color ?? body.color,
+            lineHeight: table.lineHeight ?? body.lineHeight
+        )
+    }
+
+    /// Returns the style of the text inside a quote.
+    ///
+    /// - Parameter text: The style of the text around the quote.
+    /// - Returns: The color of quotes, with the font and the line height of the text around the
+    ///   quote where the style of quotes sets none.
+    func quotedText(in text: TextStyle) -> TextStyle {
+        TextStyle(
+            font: quoteFont ?? text.font,
+            color: quoteTextColor,
+            lineHeight: quoteLineHeight ?? text.lineHeight
+        )
+    }
+
+    /// Returns the style for a table inside a quote, whose text looks like that of the quote where
+    /// the style of the table sets nothing.
+    func quotingTables() -> LayoutStyle {
+        let quote = quotedText(in: body)
+        var style = self
+        style.table.font = table.font ?? quote.font
+        style.table.color = table.color ?? quote.color
+        style.table.lineHeight = table.lineHeight ?? quote.lineHeight
+        return style
     }
 
     /// The style of the empty line that holds the rule of a thematic break at the root of the
