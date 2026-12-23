@@ -1,21 +1,20 @@
 import UIKit
 
-/// The box of a task list item.
-struct TaskBox: Sendable {
+/// The marker of a list item that draws as a shape, which is a task's box or a bullet.
+struct ListMarker: Sendable {
+    /// The frame of the marker in the block's coordinates.
     var frame: CGRect
-    var isChecked: Bool
 
-    /// The index of the box's line.
+    /// The index of the marker's line.
     var line: Int
 
-    var style: TaskBoxStyle
-
-    /// The rectangles that draw the box and, if its task is done, its check mark.
-    var rectangles: [TextRectangle] { style.rectangles(in: frame, isChecked: isChecked) }
+    /// The rectangles that draw the marker, which are a bullet, or a box and the check mark of a
+    /// done task.
+    var rectangles: [TextRectangle]
 }
 
-/// What a block draws beside its text, which are the rules of quotes and thematic breaks and the
-/// boxes of tasks.
+/// What a block draws beside its text, which are the rules of quotes and thematic breaks, the boxes
+/// of tasks and the bullets of lists.
 struct BlockShapes: Sendable {
     /// The rules beside quotes and those that draw thematic breaks.
     private(set) var rules: [TextRectangle] = []
@@ -23,11 +22,13 @@ struct BlockShapes: Sendable {
     /// The indices in ``rules`` of the rules on each line, or no entries without any rule.
     private(set) var rulesByLine: [[Int]] = []
 
-    /// The task boxes in the order of their lines.
-    var taskBoxes: [TaskBox] = []
+    /// The task boxes and bullets in the order of their lines.
+    var listMarkers: [ListMarker] = []
 
-    /// The colors of the rules and the task boxes.
-    var colors: [UIColor] { rules.map(\.color) + taskBoxes.flatMap(\.style.colors) }
+    /// The colors of the rules, the task boxes and the bullets.
+    var colors: [UIColor] {
+        rules.map(\.color) + listMarkers.flatMap { $0.rectangles.map(\.color) }
+    }
 
     /// Adds a rule.
     ///
@@ -55,21 +56,21 @@ struct BlockShapes: Sendable {
         return indices.sorted()
     }
 
-    /// Returns the indices in ``taskBoxes`` of the boxes on some of the block's lines.
-    func taskBoxIndices(lines range: Range<Int>) -> Range<Int> {
-        let start = taskBoxes.partitioningIndex { $0.line >= range.lowerBound }
-        let end = taskBoxes.partitioningIndex { $0.line >= range.upperBound }
+    /// Returns the indices in ``listMarkers`` of the markers on some of the block's lines.
+    func listMarkerIndices(lines range: Range<Int>) -> Range<Int> {
+        let start = listMarkers.partitioningIndex { $0.line >= range.lowerBound }
+        let end = listMarkers.partitioningIndex { $0.line >= range.upperBound }
         return start..<end
     }
 
-    /// Returns the rectangles that draw the task boxes on some of the block's lines, with the
-    /// check mark of a checked box after it.
-    func taskBoxRectangles(lines range: Range<Int>) -> [TextRectangle] {
-        taskBoxes[taskBoxIndices(lines: range)].flatMap(\.rectangles)
+    /// Returns the rectangles that draw the task boxes and bullets on some of the block's lines,
+    /// with the check mark of a checked box after it.
+    func listMarkerRectangles(lines range: Range<Int>) -> [TextRectangle] {
+        listMarkers[listMarkerIndices(lines: range)].flatMap(\.rectangles)
     }
 
-    /// Returns the rules on some of the block's lines, then the task boxes on them.
+    /// Returns the rules on some of the block's lines, then the task boxes and bullets on them.
     func rectangles(lines range: Range<Int>) -> [TextRectangle] {
-        ruleIndices(lines: range).map { rules[$0] } + taskBoxRectangles(lines: range)
+        ruleIndices(lines: range).map { rules[$0] } + listMarkerRectangles(lines: range)
     }
 }
