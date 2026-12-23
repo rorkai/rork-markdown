@@ -22,6 +22,9 @@ final class SpokenUnit {
         var range: Range<Int>
         var isHeading = false
 
+        /// Whether the part shares none of its lines with a formula or with another part.
+        var fillsLines = false
+
         /// Whether the task that the part starts is done, or `nil` for any other part.
         var isChecked: Bool?
     }
@@ -89,10 +92,16 @@ final class SpokenUnit {
     ) -> [SpokenUnitElement] {
         let elements = textElements + linkElements
         for element in elements {
-            if let frames = element.frames {
-                element.setAreas(view.areas(of: frames, in: unit))
-            } else {
+            switch element.place {
+            case .unit:
                 element.setFrame(frame, cards: view.cards(of: unit))
+            case let .lines(heights):
+                var lines = frame
+                lines.origin.y = unit.top + heights.lowerBound
+                lines.size.height = heights.upperBound - heights.lowerBound
+                element.setFrame(lines, cards: [])
+            case let .rectangles(rects):
+                element.setAreas(view.areas(of: rects, in: unit))
             }
         }
         return elements
@@ -111,12 +120,12 @@ final class SpokenUnit {
         ownWords = Self.hasWords(text) ? text : nil
         words = Words(serial: serial, text: ownWords ?? "")
         let parts = parts()
-        let frames: [[CGRect]?] = parts.count == 1 ? [nil] : layout.frames(of: parts.map(\.range))
         textElements = resized(textElements, to: parts.count, in: view)
-        for (element, (part, frames)) in zip(textElements, zip(parts, frames)) {
+        for (element, (part, place)) in zip(textElements, zip(parts, places(of: parts, in: layout)))
+        {
             element.show(
                 part.range,
-                frames: frames,
+                at: place,
                 traits: part.isHeading ? .header : .staticText,
                 isChecked: part.isChecked
             )
@@ -126,11 +135,34 @@ final class SpokenUnit {
         for (element, link) in zip(linkElements, links) {
             element.show(
                 link.range,
-                frames: link.frames,
+                at: .rectangles(link.frames),
                 traits: .link,
                 destination: link.destination
             )
         }
+    }
+
+    /// Returns where the parts of a layout's text lie.
+    ///
+    /// Only a part that shares a line needs its rectangles, which take the core far longer than the
+    /// heights of lines.
+    private func places(of parts: [Part], in layout: any UnitLayout) -> [SpokenUnitElement.Place] {
+        guard parts.count > 1 else {
+            return parts.map { _ in .unit }
+        }
+        var rectangles = layout.frames(of: parts.filter { !$0.fillsLines }.map(\.range))[...]
+        return parts.map { part in
+            guard part.fillsLines else {
+                return .rectangles(rectangles.removeFirst())
+            }
+            let first = line(holding: part.range.lowerBound, in: layout)
+            let last = line(holding: part.range.upperBound - 1, in: layout)
+            return .lines(layout.lines[first].bounds.minY..<layout.lines[last].bounds.maxY)
+        }
+    }
+
+    private func line(holding offset: Int, in layout: any UnitLayout) -> Int {
+        max(0, layout.lines.indices.partitioningIndex { layout.start(ofLine: $0) > offset } - 1)
     }
 
     /// Returns the first elements of a list and new ones after them up to a count.
@@ -226,21 +258,25 @@ final class SpokenUnit {
         func appendParts(of section: Range<Int>, isChecked: Bool?) {
             let first = parts.count
             var end = section.lowerBound
-            func append(_ range: Range<Int>, isHeading: Bool = false) {
-                if let range = run(in: range)
-                    ?? (isHeading && !text(in: range).isEmpty ? range : nil)
-                {
-                    parts.append(Part(range: range, isHeading: isHeading))
+            var followsFormula = false
+            func appendText(upTo limit: Int, fillsLines: Bool) {
+                if let range = run(in: end..<max(end, limit)) {
+                    parts.append(Part(range: range, fillsLines: fillsLines && !followsFormula))
                 }
-                end = range.upperBound
+                end = max(end, limit)
             }
             func appendHeadings(upTo limit: Int) {
                 while let heading = headings.first, heading.lowerBound <= limit,
                     heading.lowerBound < section.upperBound
                 {
-                    append(end..<heading.lowerBound)
-                    append(heading, isHeading: true)
                     headings.removeFirst()
+                    appendText(upTo: heading.lowerBound, fillsLines: true)
+                    if let range = run(in: heading) ?? (text(in: heading).isEmpty ? nil : heading) {
+                        let holdsFormula = !self.formulas.touching(heading).isEmpty
+                        parts.append(Part(range: range, isHeading: true, fillsLines: !holdsFormula))
+                    }
+                    end = heading.upperBound
+                    followsFormula = false
                 }
             }
             while let formula = formulas.first, formula.range.lowerBound < section.upperBound {
@@ -249,12 +285,13 @@ final class SpokenUnit {
                 guard formula.range.lowerBound >= end else {
                     continue
                 }
-                append(end..<formula.range.lowerBound)
+                appendText(upTo: formula.range.lowerBound, fillsLines: false)
                 parts.append(Part(range: formula.range))
                 end = formula.range.upperBound
+                followsFormula = true
             }
             appendHeadings(upTo: section.upperBound)
-            append(end..<max(end, section.upperBound))
+            appendText(upTo: section.upperBound, fillsLines: true)
             if first < parts.count {
                 parts[first].isChecked = isChecked
             }
@@ -301,9 +338,20 @@ final class SpokenUnit {
 /// Its words come from the core when VoiceOver first asks for them, because a reply can hold many
 /// formulas. An element of a unit or a part that is gone reads nothing and opens nothing.
 final class SpokenUnitElement: CardContentElement {
-    /// The rectangles that the part covers, one for each line, in the coordinates of the unit, or
-    /// `nil` for the whole unit.
-    private(set) var frames: [CGRect]?
+    /// Where a part lies in its unit.
+    enum Place {
+        /// The part is the whole text of the unit.
+        case unit
+
+        /// The part fills the lines between two distances in points from the top of the unit.
+        case lines(Range<CGFloat>)
+
+        /// The part covers these rectangles, one for each line, in the coordinates of the unit.
+        case rectangles([CGRect])
+    }
+
+    /// Where the part lies.
+    private(set) var place = Place.unit
 
     /// The destination of the link that the element stands for, or `nil` for text.
     ///
@@ -332,13 +380,13 @@ final class SpokenUnitElement: CardContentElement {
     /// Gives the element the part of the unit's text that it reads.
     func show(
         _ range: Range<Int>,
-        frames: [CGRect]?,
+        at place: Place,
         traits: UIAccessibilityTraits,
         isChecked: Bool? = nil,
         destination: String? = nil
     ) {
         self.range = range
-        self.frames = frames
+        self.place = place
         self.isChecked = isChecked
         self.destination = destination
         accessibilityTraits = traits
