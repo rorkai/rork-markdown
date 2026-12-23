@@ -61,7 +61,9 @@ struct PhotoRenderer: MarkdownImageRenderer {
 
 The Markdown view compares the new renderer with the old one. When they differ, it lays out the
 paragraphs with images again and keeps the text that the reader sees in place. The views of the
-images keep their state, so a picture that has loaded stays.
+images keep their state, so a picture that has loaded stays. If you write `==` yourself, for example
+to leave a closure out of the comparison, mark it `nonisolated`, as `size(of:in:)` is. Leave out only
+a closure that always does the same, because the view keeps the old renderer when the two are equal.
 
 While a reply streams, an image shows nothing until its whole address has arrived. Its box then
 appears at the size that your renderer gives.
@@ -109,6 +111,47 @@ that, return a smaller box for it.
 A button in your view takes its own taps. A tap on an image inside a link opens the link unless your
 view handles the tap. The reader can select an image together with the text around it, but no
 selection starts on one. A copied image is its alternative text.
+
+### Show a picture full screen
+
+Your view can present a sheet or a full-screen cover, with one limit. If the Markdown view is in the
+cell of a collection view or a table view that gets its content from a `UIHostingConfiguration`,
+SwiftUI shows an error symbol in place of a `NavigationStack` in that sheet or cover (iOS 26.5 and
+27.2, 2026-12-23). The reader then has no button that closes the cover. A view of a code block that you
+draw has the same limit.
+
+Let the page present the picture instead. Your view tells the page which picture was tapped, and the
+view that holds the collection view shows the cover:
+
+```swift
+@Observable
+final class PhotoPresenter {
+    var photo: OpenPhoto?
+}
+
+struct ConversationPage: View {
+    @State private var presenter = PhotoPresenter()
+
+    var body: some View {
+        ConversationList(presenter: presenter)
+            .fullScreenCover(item: $presenter.photo) { photo in
+                NavigationStack {
+                    PhotoPage(source: photo.source)
+                }
+            }
+    }
+}
+```
+
+The environment of the page does not reach the cells, so give the content of each cell the presenter
+with `environment(_:)`. The view of the picture reads it with `@Environment(PhotoPresenter.self)` and
+sets `photo` when the reader taps.
+
+### Keep the text of your view readable
+
+Your view reads the environment of the Markdown view, so its text takes the font and the line height
+that you set there. A line height in points that suits the reply can cut off a larger font. Undo it
+with `lineHeight(nil)` on a view that holds text of its own, such as a notice.
 
 ### Make your view accessible
 
