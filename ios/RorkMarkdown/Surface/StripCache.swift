@@ -373,8 +373,9 @@ package final class StripCache {
 
     /// Draws a strip's content, or returns `nil` if it fails.
     ///
-    /// The cache calls it on the main actor in the order that it starts strips.
-    private let drawStrip: @MainActor (StripContent) async -> StripImage?
+    /// The cache calls it on the main actor in the order that it starts strips. Views share one
+    /// cache, so a test that holds their strips replaces the closure for as long as it holds them.
+    package var drawStrip: @MainActor (StripContent) async -> StripImage?
 
     /// Creates an empty cache without a budget.
     ///

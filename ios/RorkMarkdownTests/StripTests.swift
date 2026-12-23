@@ -885,18 +885,20 @@ struct StripTests {
         try #require(hosted.tileCount == 0)
         var reportedHeights: [CGFloat] = []
         layout.onHeightChange = { reportedHeights.append($0) }
-        hosted.document.update(
-            text: "A first paragraph.\n\na \u{2066}isolate\u{2069} b\n\nA third.",
-            isComplete: false
-        )
-        await layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        #expect(layout.height > height)
-        #expect(layout.shownHeight == height)
-        #expect(reportedHeights.isEmpty)
-        #expect(hosted.surface.stripFrames == frames)
-        #expect(hosted.tileCount == 0)
-        #expect(hosted.surface.countStaleVisibleStrips() == 0)
+        try await withHeldStrips {
+            hosted.document.update(
+                text: "A first paragraph.\n\na \u{2066}isolate\u{2069} b\n\nA third.",
+                isComplete: false
+            )
+            await layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            #expect(layout.height > height)
+            #expect(layout.shownHeight == height)
+            #expect(reportedHeights.isEmpty)
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.tileCount == 0)
+            #expect(hosted.surface.countStaleVisibleStrips() == 0)
+        }
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(layout.shownHeight == layout.height)
@@ -920,11 +922,13 @@ struct StripTests {
         try #require(!frames.isEmpty)
         try #require(tiles >= 1)
         style.codeSpan.background = nil
-        hosted.document.layout.setStyle(style)
-        await hosted.document.layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames == frames)
-        #expect(hosted.tileCount == tiles)
+        try await withHeldStrips {
+            hosted.document.layout.setStyle(style)
+            await hosted.document.layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.tileCount == tiles)
+        }
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(!hosted.surface.stripFrames.isEmpty)
@@ -945,11 +949,16 @@ struct StripTests {
         let tiles = hosted.tileCount
         try #require(!frames.isEmpty)
         try #require(tiles >= 1)
-        hosted.document.update(text: text + "[\(label)]: https://example.com\n", isComplete: true)
-        await hosted.document.layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames == frames)
-        #expect(hosted.tileCount == tiles)
+        try await withHeldStrips {
+            hosted.document.update(
+                text: text + "[\(label)]: https://example.com\n",
+                isComplete: true
+            )
+            await hosted.document.layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.tileCount == tiles)
+        }
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(!hosted.surface.stripFrames.isEmpty)
@@ -974,21 +983,23 @@ struct StripTests {
         var now: CFTimeInterval = 0
         hosted.surface.currentTime = { now }
         hosted.surface.stripWaitLimit = 1_000
-        hosted.document.update(
-            text: text.replacingOccurrences(of: "one.example", with: "two.example"),
-            isComplete: true
-        )
-        await layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        try #require(hosted.surface.stripFrames == frames)
-        #expect(layout.link(at: point)?.destination == "https://two.example")
-        #expect(hosted.surface.link(at: point) == nil)
-        now = 1_000
-        hosted.scrollView.contentOffset.y = 1
-        #expect(hosted.surface.stripFrames == frames)
-        #expect(hosted.surface.link(at: point) == nil)
-        hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
+        try await withHeldStrips {
+            hosted.document.update(
+                text: text.replacingOccurrences(of: "one.example", with: "two.example"),
+                isComplete: true
+            )
+            await layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            try #require(hosted.surface.stripFrames == frames)
+            #expect(layout.link(at: point)?.destination == "https://two.example")
+            #expect(hosted.surface.link(at: point) == nil)
+            now = 1_000
+            hosted.scrollView.contentOffset.y = 1
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.surface.link(at: point) == nil)
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
+        }
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(hosted.surface.link(at: point)?.destination == "https://two.example")
@@ -1114,17 +1125,19 @@ struct StripTests {
         let limitEnds = StripCache.shared.statistics.stripWaitsEndedByLimit
         try #require(!frames.isEmpty)
         try #require(hosted.tileCount == 0)
-        hosted.document.update(text: "A first paragraph.\n\nand more", isComplete: false)
-        await hosted.document.layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames == frames)
-        #expect(hosted.tileCount == 0)
-        now = 1_000
-        hosted.surface.setNeedsLayout()
-        hosted.surface.layoutIfNeeded()
-        #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds + 1)
-        #expect(hosted.surface.stripFrames.isEmpty)
-        #expect(hosted.tileCount >= 1)
+        try await withHeldStrips {
+            hosted.document.update(text: "A first paragraph.\n\nand more", isComplete: false)
+            await hosted.document.layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.tileCount == 0)
+            now = 1_000
+            hosted.surface.setNeedsLayout()
+            hosted.surface.layoutIfNeeded()
+            #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds + 1)
+            #expect(hosted.surface.stripFrames.isEmpty)
+            #expect(hosted.tileCount >= 1)
+        }
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(!hosted.surface.stripFrames.isEmpty)
@@ -1149,19 +1162,21 @@ struct StripTests {
         let height = layout.height
         try #require(!frames.isEmpty)
         try #require(hosted.tileCount == 0)
-        hosted.surface.frame.size.width -= 40
-        hosted.surface.layoutIfNeeded()
-        now = 2_000
-        hosted.surface.setNeedsLayout()
-        hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames == frames)
-        #expect(hosted.tileCount == 0)
-        #expect(hosted.surface.clipsToBounds)
-        #expect(layout.shownHeight == height)
-        await layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames == frames)
-        #expect(hosted.tileCount == 0)
+        try await withHeldStrips {
+            hosted.surface.frame.size.width -= 40
+            hosted.surface.layoutIfNeeded()
+            now = 2_000
+            hosted.surface.setNeedsLayout()
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.tileCount == 0)
+            #expect(hosted.surface.clipsToBounds)
+            #expect(layout.shownHeight == height)
+            await layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.stripFrames == frames)
+            #expect(hosted.tileCount == 0)
+        }
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(layout.shownHeight == layout.height)
@@ -1233,28 +1248,30 @@ struct StripTests {
         while jobs.isHoldingAJob {
             jobs.startNext()
         }
-        hosted.document.update(text: text + "\n\n" + end, isComplete: false)
-        let observer = UIView()
-        await withCheckedContinuation { continuation in
-            var isWaiting = true
-            layout.addChangeObserver(observer) { _ in
-                if isWaiting {
-                    isWaiting = false
-                    continuation.resume()
+        try await withHeldStrips {
+            hosted.document.update(text: text + "\n\n" + end, isComplete: false)
+            let observer = UIView()
+            await withCheckedContinuation { continuation in
+                var isWaiting = true
+                layout.addChangeObserver(observer) { _ in
+                    if isWaiting {
+                        isWaiting = false
+                        continuation.resume()
+                    }
                 }
             }
+            layout.removeChangeObserver(observer)
+            try #require(jobs.isHoldingAJob)
+            try #require(layout.shownHeight == height)
+            now = 2_000
+            hosted.surface.setNeedsLayout()
+            hosted.surface.layoutIfNeeded()
+            #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds + 1)
+            #expect(layout.shownHeight == layout.height)
+            #expect(layout.height > height)
+            #expect(hosted.surface.stripFrames != frames)
+            #expect(!hosted.surface.clipsToBounds)
         }
-        layout.removeChangeObserver(observer)
-        try #require(jobs.isHoldingAJob)
-        try #require(layout.shownHeight == height)
-        now = 2_000
-        hosted.surface.setNeedsLayout()
-        hosted.surface.layoutIfNeeded()
-        #expect(StripCache.shared.statistics.stripWaitsEndedByLimit == limitEnds + 1)
-        #expect(layout.shownHeight == layout.height)
-        #expect(layout.height > height)
-        #expect(hosted.surface.stripFrames != frames)
-        #expect(!hosted.surface.clipsToBounds)
         jobs.isHolding = false
         while jobs.isHoldingAJob {
             jobs.startNext()
@@ -1310,25 +1327,27 @@ struct StripTests {
         let frames = hosted.surface.stripFrames
         let height = layout.height
         try #require(!frames.isEmpty)
-        hosted.document.update(
-            text: "A first paragraph.\n\nand a second one\n\nwith a third.",
-            isComplete: false
-        )
-        await layout.laidOut()
-        hosted.surface.layoutIfNeeded()
-        try #require(hosted.surface.stripFrames == frames)
-        try #require(layout.height > height)
-        try #require(layout.shownHeight == height)
-        now = 1_000
-        hosted.scrollView.contentOffset.y = 1
-        try #require(layout.shownHeight == layout.height)
-        hosted.surface.traitOverrides.userInterfaceStyle = .dark
-        hosted.surface.updateTraitsIfNeeded()
-        #expect(layout.shownHeight == layout.height)
-        #expect(hosted.surface.intrinsicContentSize.height >= layout.height)
-        hosted.surface.layoutIfNeeded()
-        #expect(hosted.surface.stripFrames != frames)
-        #expect(hosted.tileCount >= 1)
+        try await withHeldStrips {
+            hosted.document.update(
+                text: "A first paragraph.\n\nand a second one\n\nwith a third.",
+                isComplete: false
+            )
+            await layout.laidOut()
+            hosted.surface.layoutIfNeeded()
+            try #require(hosted.surface.stripFrames == frames)
+            try #require(layout.height > height)
+            try #require(layout.shownHeight == height)
+            now = 1_000
+            hosted.scrollView.contentOffset.y = 1
+            try #require(layout.shownHeight == layout.height)
+            hosted.surface.traitOverrides.userInterfaceStyle = .dark
+            hosted.surface.updateTraitsIfNeeded()
+            #expect(layout.shownHeight == layout.height)
+            #expect(hosted.surface.intrinsicContentSize.height >= layout.height)
+            hosted.surface.layoutIfNeeded()
+            #expect(hosted.surface.stripFrames != frames)
+            #expect(hosted.tileCount >= 1)
+        }
         await StripCache.shared.rendersFinished()
         hosted.surface.layoutIfNeeded()
         #expect(!hosted.surface.stripFrames.isEmpty)
@@ -1675,6 +1694,26 @@ private final class HeldStrips {
             continuation.resume()
         }
     }
+}
+
+/// Runs a part of a test in which no strip of the shared cache finishes, so that a view waits for
+/// its strips for as long as the test looks at it.
+///
+/// Without it, the strips can finish while the test waits for a layout job. The strips finish once
+/// the part ends or throws.
+///
+/// - Parameter body: The part of the test.
+@MainActor
+func withHeldStrips(_ body: @MainActor () async throws -> Void) async rethrows {
+    let cache = StripCache.shared
+    let drawStrip = cache.drawStrip
+    let strips = HeldStrips()
+    cache.drawStrip = { await strips.draw($0) }
+    defer {
+        cache.drawStrip = drawStrip
+        strips.finishAll()
+    }
+    try await body()
 }
 
 /// A surface in a scroll view as tall as a window, with all of its text laid out, so that no
