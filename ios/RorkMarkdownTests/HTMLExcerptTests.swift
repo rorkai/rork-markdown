@@ -113,6 +113,13 @@ private let samples = [
         "3. ```\n   a\n   ```\n4.\n5. b",
         gives: "<ol start=\"3\"><li><pre><code>a</code></pre></li><li></li><li>b</li></ol>"
     ),
+    HTMLSample(
+        "tasks from the text of the first one",
+        "- [x] **a**\n- [ ] b\n  1. [ ] c\n- d",
+        selecting: "a\n\tb\n\tc\n•\td",
+        gives: "<ul><li>\u{2611} <strong>a</strong></li>"
+            + "<li>\u{2610} b<ol><li>\u{2610} c</li></ol></li><li>d</li></ul>"
+    ),
     HTMLSample("text without formatting", "# One\n\nTwo", selecting: "wo", gives: nil),
     HTMLSample("the number of a list item", "12. **one**", selecting: "12", gives: nil),
     HTMLSample(
@@ -139,6 +146,18 @@ private let samples = [
         "1. a\n2. ```\n   c\n   ```\n   e\n3. f",
         selecting: "e\n3.\tf",
         gives: "<ol start=\"2\"><li>e</li><li>f</li></ol>"
+    ),
+    HTMLSample(
+        "tasks that code splits",
+        "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d",
+        gives: "<ul><li>\u{2611} a<pre><code>b</code></pre><p>c</p></li>"
+            + "<li>\u{2610} d</li></ul>"
+    ),
+    HTMLSample(
+        "tasks from the text below the code in the first one",
+        "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d",
+        selecting: "c\n\td",
+        gives: "<ul><li>\u{2611} c</li><li>\u{2610} d</li></ul>"
     ),
     HTMLSample(
         "code inside a list",

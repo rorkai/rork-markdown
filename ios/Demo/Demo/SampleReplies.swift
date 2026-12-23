@@ -42,6 +42,8 @@ enum SampleReplies {
         }
         ```
 
+        ---
+
         See the [mounting guide](https://example.com/guides/rain-gauge) for photos of each step.
         """
 

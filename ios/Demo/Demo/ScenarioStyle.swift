@@ -15,6 +15,7 @@ struct ScenarioStyle: ViewModifier {
                 .markdownHeadingStyle(CompactHeadingStyle())
                 .markdownCodeBlockStyle(TealCodeBlockStyle())
                 .markdownTableStyle(TealTableStyle())
+                .markdownThematicBreakStyle(OrangeThematicBreakStyle())
                 .markdownTextAttributes(
                     AttributeContainer()
                         .font(.callout.monospaced().weight(.medium))
@@ -42,7 +43,7 @@ struct ScenarioStyle: ViewModifier {
     }
 }
 
-/// Headings one step smaller than the default, in the accent color, with room above them.
+/// Headings one step smaller than the default, in indigo, with room above them and little below.
 struct CompactHeadingStyle: MarkdownHeadingStyle {
     func makeBody(configuration: Configuration) -> MarkdownBlock {
         let font: Font =
@@ -55,6 +56,7 @@ struct CompactHeadingStyle: MarkdownHeadingStyle {
             .font(font)
             .foregroundStyle(.indigo)
             .padding(.top, 6)
+            .blockSpacing(6)
     }
 }
 
@@ -82,5 +84,14 @@ struct TealTableStyle: MarkdownTableStyle {
             .border(.clear, width: 0)
             .cellPadding(.vertical, 6)
             .blockSpacing(20)
+    }
+}
+
+/// Orange thematic breaks with more space around them.
+struct OrangeThematicBreakStyle: MarkdownThematicBreakStyle {
+    func makeBody(configuration: Configuration) -> MarkdownBlock {
+        configuration.content
+            .foregroundStyle(.orange)
+            .contentMargins(.vertical, 16)
     }
 }

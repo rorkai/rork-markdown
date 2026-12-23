@@ -201,14 +201,14 @@ func coreLayout(
 }
 
 @Test(
-    "The core draws strikethroughs, underlines and task boxes as TextKit 2 draws them, where its lines match TextKit 2's"
+    "The core draws strikethroughs, underlines, task boxes and bullets as TextKit 2 draws them, where its lines match TextKit 2's"
 )
 func coreDrawsDecorationsLikeTextKit() throws {
     let size = TextSize.standard
     var style = size.style
     style.link.isUnderlined = true
     let samples =
-        try LayoutSamples.all().filter { $0.name == "task list" } + taskListSamples
+        try LayoutSamples.all().filter { $0.name == "task list" } + listMarkerSamples
         + textDecorationSamples
     let (matched, _) = try matchedBlocks(samples, style: style, fonts: CoreFontState())
     var checked = 0
@@ -229,6 +229,7 @@ func coreDrawsDecorationsLikeTextKit() throws {
             if case .uncheckedTaskBox = $0 { true } else { false }
         }
     )
+    #expect(Bullet.allCases.allSatisfy { kinds.contains(.bullet($0)) })
 }
 
 @Test("A block with an outline glyph from a font with color glyphs does not draw from runs")

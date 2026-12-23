@@ -337,6 +337,11 @@ func copiedListKeepsItsCode(engine: TextEngine) async throws {
             After
             """
     )
+    let tasks = await laidOutReply(
+        "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d",
+        engine: engine
+    ).layout
+    #expect(try copiedText(of: tasks) == "\u{2611}\ta\nb\nc\n\u{2610}\td")
 }
 
 @MainActor

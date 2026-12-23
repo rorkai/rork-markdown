@@ -1,6 +1,6 @@
 public import SwiftUI
 
-/// The look of one kind of block, such as a heading or a code block.
+/// The look of one kind of block, such as a heading, a code block or a thematic break.
 ///
 /// A block style receives the default look of its blocks as `configuration.content` and returns
 /// it with the changes it wants. A property that no style sets keeps the default. Headings take
@@ -102,6 +102,50 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// - Returns: A copy of the block with the added space.
     public func padding(_ length: CGFloat) -> MarkdownBlock {
         padding(.all, length)
+    }
+
+    /// Returns the block with a space of its own between its edges and its text, in place of the
+    /// space that it has there.
+    ///
+    /// Use it to set a space without knowing the default one, which `padding(_:_:)` adds to. The
+    /// space replaces padding that the block has from earlier modifiers too, and padding from later
+    /// modifiers adds to it. Edges that are not in `edges` keep their space. Only blocks at the top
+    /// level of the reply get the space, as with padding.
+    ///
+    /// ```swift
+    /// configuration.content
+    ///     .contentMargins(.horizontal, 12)
+    ///     .contentMargins(.vertical, 8)
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - edges: The edges that get the space.
+    ///   - length: The space in points.
+    /// - Returns: A copy of the block with the space.
+    public func contentMargins(_ edges: Edge.Set, _ length: CGFloat) -> MarkdownBlock {
+        var block = self
+        if edges.contains(.top) {
+            block.topPadding = length
+        }
+        if edges.contains(.leading) {
+            block.leadingPadding = length
+        }
+        if edges.contains(.bottom) {
+            block.bottomPadding = length
+        }
+        if edges.contains(.trailing) {
+            block.trailingPadding = length
+        }
+        return block
+    }
+
+    /// Returns the block with the same space of its own between each of its edges and its text, in
+    /// place of the space that it has there.
+    ///
+    /// - Parameter length: The space in points.
+    /// - Returns: A copy of the block with the space.
+    public func contentMargins(_ length: CGFloat) -> MarkdownBlock {
+        contentMargins(.all, length)
     }
 
     /// Returns the block with a box of a color behind its text and its padding.
