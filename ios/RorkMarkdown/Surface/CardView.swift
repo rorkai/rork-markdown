@@ -273,8 +273,8 @@ package final class CardView: UIView, UIScrollViewDelegate {
         isConfiguring = false
     }
 
-    /// Scrolls the content sideways by the width of the card for a swipe with three fingers, and
-    /// tells VoiceOver which page of the content shows once the scroll ends.
+    /// Scrolls the content sideways to its next or previous page for a swipe with three fingers,
+    /// and tells VoiceOver which page shows once the scroll ends.
     ///
     /// - Parameter direction: Where the fingers move, which is where the content moves.
     /// - Returns: Whether the content scrolls, as ``pageOffset(_:)`` decides.

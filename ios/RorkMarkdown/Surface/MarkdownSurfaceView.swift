@@ -4179,7 +4179,11 @@ class CardContentElement: UIAccessibilityElement {
     /// Places the element on the rectangles that the part covers, which move with their cards.
     func setAreas(_ areas: [Area]) {
         self.areas = areas
-        cards = areas.compactMap(\.card?.id)
+        cards = areas.compactMap(\.card?.id).reduce(into: []) { cards, card in
+            if !cards.contains(card) {
+                cards.append(card)
+            }
+        }
         let frame = areas.reduce(CGRect.null) { $0.union($1.rect) }
         accessibilityFrameInContainerSpace = frame.isNull ? .zero : frame
     }
