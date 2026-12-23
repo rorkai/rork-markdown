@@ -39,6 +39,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The device's thermal state and Low Power Mode when the current run started to measure.
     private var conditionsAtStart = DeviceConditions.Reading()
     private var layoutMilliseconds: Double?
+
+    /// How long the views of ten photos took to make before a run of `scroll-images`.
+    private var imageViews: ImageViewTimes?
     private var theme = MarkdownTheme(environment: EnvironmentValues())
 
     /// The run's rows that showed a height other than their document's exact height.
@@ -342,6 +345,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         let scenario = scenarios[current]
         theme = Self.theme(for: traitCollection)
         layoutMilliseconds = nil
+        imageViews = nil
         narrowing = 0
         relayouts = []
         if scenario.kind.measuresCore {
@@ -362,8 +366,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         let next = buildingDocuments { messages(for: scenario) }
         let renderers = scenario.renderer.map { [$0.makeRenderer()] } ?? []
+        let imageRenderer = buildingDocuments {
+            scenario.kind == .scrollImages ? ImageRenderer(BenchmarkImageRenderer()) : nil
+        }
         for message in next {
             message.renderers = renderers
+            message.imageRenderer = imageRenderer
         }
         guard scenario.kind.laysOutWhileMeasuring else {
             let layoutStart = CACurrentMediaTime()
@@ -375,6 +383,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     await message.laidOut()
                 }
                 layoutMilliseconds = (CACurrentMediaTime() - layoutStart) * 1000
+                if imageRenderer != nil {
+                    imageViews = buildingDocuments {
+                        next.last?.existingDocument.flatMap { ImageViewTimes(of: $0, in: view) }
+                    }
+                }
                 start(scenario, with: next)
             }
             return
@@ -486,11 +499,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// Runs a closure that builds test documents, and returns its result.
+    /// Runs a closure that builds test documents or photos, and returns its result.
     ///
-    /// The documents stand in for the output of a parser, and a host does not build them. The
-    /// time to first strips therefore leaves out the time that this function spends before a
-    /// surface first shows strips.
+    /// The documents stand in for the output of a parser and the photos for downloads, and a host
+    /// builds neither. The time to first strips therefore leaves out the time that this function
+    /// spends before a surface first shows strips.
     private func buildingDocuments<Result>(_ build: () -> Result) -> Result {
         let start = CACurrentMediaTime()
         let result = build()
@@ -585,6 +598,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return [Message(BenchmarkDocuments.markers())]
         case .cardSideways, .scrollCards:
             return BenchmarkDocuments.cardTranscript(lines: scenario.cardLines).map(Message.init)
+        case .scrollImages:
+            return BenchmarkDocuments.imageTranscript().map(Message.init)
         }
     }
 
@@ -1363,6 +1378,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
                 cards: cards,
+                imageViews: imageViews,
                 strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
                 footprint: footprint,
                 conditions: conditions,
@@ -1416,6 +1432,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// What the drags of `card-sideways` showed, or `nil` for another scenario.
         var cards: CardDrags?
+
+        /// How long the views of ten photos took to make, or `nil` for a scenario other than
+        /// `scroll-images`.
+        var imageViews: ImageViewTimes?
 
         /// The strips that the run rendered and showed, or `nil` when the run draws text in
         /// tiles.
@@ -1739,10 +1759,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// Returns the card of `card-sideways` with the most of it on screen, and the view that shows
     /// it, or `nil` while no card with code wider than itself is on screen.
-    private func findCard() -> (surface: MarkdownSurfaceView, card: CodeBlockView)? {
-        var best: (surface: MarkdownSurfaceView, card: CodeBlockView, height: CGFloat)?
+    private func findCard() -> (surface: MarkdownSurfaceView, card: CardView)? {
+        var best: (surface: MarkdownSurfaceView, card: CardView, height: CGFloat)?
         for surface in visibleSurfaces() {
-            for card in surface.codeCards where !card.isHidden {
+            for card in surface.cards where !card.isHidden {
                 let scroll = card.scrollView
                 guard scroll.contentSize.width > scroll.bounds.width else {
                     continue
@@ -1802,7 +1822,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
 
         private let surface: MarkdownSurfaceView
-        private let card: CodeBlockView
+        private let card: CardView
         private var drags = CardDrags()
         private var phase = Phase.resting(since: nil)
         private var direction: CGFloat = 1
@@ -1810,7 +1830,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         private var lastTime: CFTimeInterval?
         private var isCounting = false
 
-        init(surface: MarkdownSurfaceView, card: CodeBlockView) {
+        init(surface: MarkdownSurfaceView, card: CardView) {
             self.surface = surface
             self.card = card
         }
@@ -1911,7 +1931,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// Counts how the view shows the card's code in the commit that just ended, once the first
         /// drag started.
         func countCommit() {
-            guard isCounting, let state = surface.codeCardState(of: card) else {
+            guard isCounting, let state = surface.cardState(of: card) else {
                 return
             }
             drags.frames += 1

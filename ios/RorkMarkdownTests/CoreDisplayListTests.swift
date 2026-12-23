@@ -28,6 +28,8 @@ struct CaretSample: CustomTestStringConvertible, Sendable {
         CaretSample(name: "CJK", text: "日本語のテキストと한국어"),
         CaretSample(name: "Hangul jamo", text: "\u{1100}\u{1161}\u{11A8} and \u{1112}\u{1161}"),
         CaretSample(name: "Thai", text: "สวัสดีครับ ภาษาไทย"),
+        CaretSample(name: "Lao", text: "ສະບາຍດີ ແມ່ນ້ຳ"),
+        CaretSample(name: "Khmer", text: "សួស្តី ភ្លើង"),
         CaretSample(name: "Arabic", text: "السلام عليكم ورحمة الله", tolerance: 1),
         CaretSample(name: "Hebrew", text: "שלום עולם, מה שלומך?", tolerance: 1),
         CaretSample(name: "pointed Hebrew", text: "לֹו שָׁלוֹם", tolerance: 1),
@@ -43,6 +45,13 @@ struct CaretSample: CustomTestStringConvertible, Sendable {
         ),
         CaretSample(name: "numbers in Arabic", text: "العدد ١٢٣ والعدد 456 هنا", tolerance: 1),
     ]
+
+    /// Burmese, in which the core has more caret stops than TextKit 2.
+    ///
+    /// Vowel signs such as U+102C are grapheme clusters of their own. TextKit 2 gives such a sign
+    /// and its letter one caret, and the core puts a second one between them, where a `Character`
+    /// ends too (iOS 26.5 and 27.2 simulators, 2026-12-22).
+    static let burmese = CaretSample(name: "Burmese", text: "မင်္ဂလာပါ ကျေးဇူး")
 
     /// Every sample, also those whose emoji and Devanagari the core advances otherwise than Core
     /// Text.
@@ -116,7 +125,10 @@ private func textKitCarets(_ text: String) throws -> [TextKitCaret] {
     }
 }
 
-@Test("Each caret lies where TextKit 2 puts it", arguments: CaretSample.placedLikeCoreText)
+@Test(
+    "Each caret lies where TextKit 2 puts it",
+    arguments: CaretSample.placedLikeCoreText + [CaretSample.burmese]
+)
 func caretsLieWhereTextKitPutsThem(sample: CaretSample) throws {
     let displayList = try coreDisplayList(sample.text)
     let carets = try textKitCarets(sample.text)
@@ -157,7 +169,7 @@ func offsetsWithoutATextKitStopShareTheStartCaret(sample: CaretSample) throws {
 
 @Test(
     "The position nearest a caret at the middle of its line has that caret",
-    arguments: CaretSample.all
+    arguments: CaretSample.all + [CaretSample.burmese]
 )
 func closestPositionToACaretHasThatCaret(sample: CaretSample) throws {
     let displayList = try coreDisplayList(sample.text)
@@ -177,6 +189,7 @@ func closestPositionToACaretHasThatCaret(sample: CaretSample) throws {
 @Test(
     "The grapheme clusters of a line give every range on it the edges of its selection",
     arguments: CaretSample.all + [
+        CaretSample.burmese,
         CaretSample(name: "kerning", text: "AVAVA To. fi ffl"),
         CaretSample(name: "tabs and spaces", text: "a\tb  \tc   "),
         CaretSample(name: "line start inside a cluster", text: "abc \u{0301}d abc"),
@@ -288,7 +301,7 @@ func formulaTypesetsInTheMathFontAtItsScriptSize() throws {
     )
     #expect(try displayList.formulasShownAsSource().isEmpty)
     let group = try #require(displayList.lineGroups.first)
-    #expect(group.formulaPieceCount == 1)
+    #expect(group.pieceCount == 1)
     let sizes = (0..<group.runCount).compactMap { index in
         state.font(at: group.run(at: index).fontInstance).map(CTFontGetSize)
     }

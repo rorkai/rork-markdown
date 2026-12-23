@@ -19,7 +19,7 @@ For chat apps that show replies a few characters at a time.</p>
 
 Chat apps show an AI reply a few characters at a time. Rendering that text as native Markdown while it arrives is hard. Syntax arrives half-written, and text the reader has already seen must not jump as more lands. Code blocks can run to thousands of lines, and math has to be typeset.
 
-rork-markdown parses the text in one Rust core that reads each new piece as it arrives. Each platform then updates only the blocks that changed. On iOS, the core also lays out most of the text, and TextKit 2 lays out the rest, such as tables and code. On Android, the platform's own views do.
+rork-markdown parses the text in one Rust core that reads each new piece as it arrives. Each platform then updates only the blocks that changed. On iOS, the core also lays out most of the text, and TextKit 2 lays out the rest, such as code. On Android, the platform's own views do.
 
 ## Status
 
@@ -54,7 +54,9 @@ struct ReplyView: View {
 }
 ```
 
-The view takes its font and line height from the environment and follows Dynamic Type. Code blocks at the top level show their language and a copy button, and their long lines scroll sideways. Heading and code block styles, text attributes and block spacing change how a reply looks, and a code highlighter colors code blocks by their syntax as their lines arrive. An app can also draw a code block with a view of its own, such as a chart of the data the block holds. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task list items, and strikethrough and links for bare URLs and email addresses. The view does not load images yet, so an image shows its alternative text.
+The view takes its font and line height from the environment and follows Dynamic Type. Code blocks at the top level show their language and a copy button, and their long lines scroll sideways, as wide tables do. An app can style headings, code blocks and tables, and it can set the attributes of inline text and the spacing between blocks. A code highlighter colors code blocks by their syntax as their lines arrive. An app can also draw a code block with a view of its own, such as a chart of the data the block holds. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task list items, and strikethrough and links for bare URLs and email addresses. The view loads no image by itself. An app that gives it an image renderer shows each image in a view of its own, in a box whose size the app chooses before the image loads, so the text does not move when it arrives. Without a renderer, and in a table cell, an image shows its alternative text.
+
+TeX math is typeset in place, between `$…$` or `\(…\)` in a line, between `$$…$$` or `\[…\]` on lines of its own, and in fenced code blocks whose info string is `math`. A price such as `$5` stays text. `markdownMathDelimiters(_:)` picks the delimiters that count, and an empty set turns math off. A formula copies as its TeX source, and VoiceOver reads it in words. A formula in a table cell shows its source for now. [Math.md](docs/Math.md) lists the commands that typeset.
 
 ## What it's built for
 

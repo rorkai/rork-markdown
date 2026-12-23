@@ -23,7 +23,8 @@ enum PanicChecks {
         [abiVersion(), create()]
             + parserCalls.map { poisoningCall(named: $0.name, $0.call) }
             + [bufferBytes(), bufferFree(), lastError(), free()]
-            + [fontStateCreate(), fontStateAddFont(), fontStateSetFallbackProvider()]
+            + [fontStateCreate(), fontStateAddFont()]
+            + [fontStateSetFallbackProvider(), fontStateSetBreakIterator()]
             + [graphemeClusterEnds(), displayListCreate()]
             + [displayListLineGroupCount(), displayListLineGroupBytes()]
             + [displayListClosestPosition(), displayListCaretRect()]
@@ -321,6 +322,49 @@ enum PanicChecks {
         check.expect(
             rmd_font_state_free(&state) == RMD_OK && releases[0] == 1,
             "did not release the earlier provider once with the font state"
+        )
+        return check.result
+    }
+
+    private static func fontStateSetBreakIterator() -> PanicCheck {
+        var check = Expectations(export: "rmd_font_state_set_break_iterator")
+        var state = fontState()
+        guard state != nil else {
+            return check.failing("could not add a font before the check")
+        }
+        let releases = UnsafeMutablePointer<Int>.allocate(capacity: 2)
+        releases.initialize(repeating: 0, count: 2)
+        defer { releases.deallocate() }
+        func iterator(_ index: Int) -> RmdBreakIterator {
+            RmdBreakIterator(
+                context: UnsafeMutableRawPointer(releases + index),
+                line_breaks: nil,
+                release_context: { context in
+                    context?.assumingMemoryBound(to: Int.self).pointee += 1
+                }
+            )
+        }
+        var earlier = iterator(0)
+        guard rmd_font_state_set_break_iterator(state, &earlier) == RMD_OK else {
+            _ = rmd_font_state_free(&state)
+            return check.failing("rmd_font_state_set_break_iterator failed before the check")
+        }
+        var replacement = iterator(1)
+        let status = panicking(in: check.export) {
+            rmd_font_state_set_break_iterator(state, &replacement)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(releases[1] == 1, "released the iterator it panicked on \(releases[1]) times")
+        check.expect(releases[0] == 0, "released the iterator it had before the panic")
+        var displayList: OpaquePointer?
+        check.expect(
+            layOut(state, into: &displayList) == RMD_OK,
+            "left a font state that could not lay out"
+        )
+        _ = rmd_display_list_free(&displayList)
+        check.expect(
+            rmd_font_state_free(&state) == RMD_OK && releases[0] == 1,
+            "did not release the earlier iterator once with the font state"
         )
         return check.result
     }
@@ -711,6 +755,8 @@ enum PanicChecks {
             runs,
             runs.count,
             nil,
+            nil,
+            0,
             &style,
             &displayList
         )

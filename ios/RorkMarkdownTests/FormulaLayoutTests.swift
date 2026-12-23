@@ -1,5 +1,5 @@
 import CoreGraphics
-@_spi(Math) @testable import RorkMarkdown
+@testable import RorkMarkdown
 import Testing
 import UIKit
 

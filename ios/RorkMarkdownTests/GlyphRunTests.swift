@@ -865,7 +865,10 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
                     }
                     let found = layout.lineIndices(drawingIn: band, placedAt: unitTop)
                     if let first = drawing.first, let last = drawing.last {
-                        #expect(found == first..<last + 1, "\(name) at \(unitTop) in \(band)")
+                        #expect(
+                            found == RangeSet(first..<last + 1),
+                            "\(name) at \(unitTop) in \(band)"
+                        )
                     } else {
                         #expect(found.isEmpty, "\(name) at \(unitTop) in \(band)")
                     }
@@ -1003,6 +1006,16 @@ let drawingSamples: [LayoutSample] = {
         LayoutSample(
             name: "right-to-left code spans",
             document: TestDocument([.paragraph(hebrew)])
+        ),
+        LayoutSample(
+            name: "links inside Arabic ligatures",
+            document: TestDocument([
+                .paragraph([
+                    .text("اكتب ل"), .link("https://example.com", [.text("أحمد")]),
+                    .text(" عن "), .link("https://example.com", [.text("الأعمال ل")]),
+                    .text("إنجاز العمل اليوم."),
+                ])
+            ])
         ),
         LayoutSample(
             name: "right-to-left nested list",

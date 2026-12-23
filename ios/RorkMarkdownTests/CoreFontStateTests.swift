@@ -73,6 +73,11 @@ struct ShapingSample: CustomTestStringConvertible, Sendable {
                     "\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}"
             ),
             ShapingSample(
+                name: "the bold system font's Thai face",
+                font: { fallback(for: "\u{E01}", size: 17, weight: .bold) },
+                text: "\u{E44}\u{E1B}\u{E40}\u{E2D}\u{E32}\u{E02}\u{E2D}\u{E07}"
+            ),
+            ShapingSample(
                 name: "the system font with monospaced digits",
                 font: { UIFont.monospacedDigitSystemFont(ofSize: 17, weight: .regular) },
                 text: "Totals of 1,111.11 and 8,888.88 over 0123456789 days."
@@ -441,10 +446,15 @@ struct FeatureSample: CustomTestStringConvertible, Sendable {
     ]
 }
 
-/// Returns the font that Core Text picks after the system font at `size` points for `character`.
-private func fallback(for character: String, size: CGFloat) -> CTFont {
+/// Returns the font that Core Text picks after the system font at `size` points and `weight` for
+/// `character`.
+private func fallback(
+    for character: String,
+    size: CGFloat,
+    weight: UIFont.Weight = .regular
+) -> CTFont {
     CTFontCreateForString(
-        UIFont.systemFont(ofSize: size),
+        UIFont.systemFont(ofSize: size, weight: weight),
         character as CFString,
         CFRange(location: 0, length: (character as NSString).length)
     )
@@ -532,6 +542,74 @@ private func expectCoreShapesLikeCoreText(_ font: CTFont, _ text: String) throws
 )
 func providerShapesLikeCoreText(sample: ShapingSample) throws {
     try expectCoreShapesLikeCoreText(sample.font(), sample.text)
+}
+
+@Test(
+    "Layouts share a font state until it holds too many fonts and has served as many layouts",
+    arguments: [
+        (fonts: 4, kept: 12), (fonts: 5, kept: 4), (fonts: 16, kept: 12), (fonts: 17, kept: 0),
+    ]
+)
+func sharedFontStateMakesWayForANewOne(fonts: Int, kept: Int) throws {
+    let states = SharedFontStates(fontLimit: 4)
+    let state = try #require(states.stateForLayout())
+    for size in 0..<fonts {
+        _ = try state.add(UIFont.systemFont(ofSize: 12 + CGFloat(size)))
+    }
+    #expect((0..<12).prefix { _ in states.stateForLayout() === state }.count == kept)
+}
+
+@Test("Equal fonts of two font states share an identifier, although their hashes can differ")
+func equalFontsOfTwoStatesShareAnIdentifier() throws {
+    func fonts(of texts: [String]) throws -> [CTFont] {
+        let state = try CoreFontState()
+        for text in texts {
+            _ = try coreLayout(of: TestDocument([.paragraph([.text(text)])]), fonts: state)
+        }
+        return (0..<UInt16(state.fontCount)).compactMap { state.font(at: $0) }
+    }
+    let texts = ["漢字", "한국어", "→", "😀"]
+    let picked = try fonts(of: texts)
+    let listed = try fonts(of: ["A\u{E01EF}"] + texts)
+    let instances = FontInstances()
+    let identifiers = picked.map { instances.identifier(for: $0 as UIFont) }
+    var shared: [CTFont] = []
+    for font in listed {
+        for (other, identifier) in zip(picked, identifiers) where CFEqual(font, other) {
+            #expect(instances.identifier(for: font as UIFont) == identifier)
+            shared.append(font)
+        }
+    }
+    #expect(shared.contains { CTFontGetSymbolicTraits($0).contains(.traitColorGlyphs) })
+}
+
+@Test("A layout draws after the font state that it was built with is freed")
+func layoutOutlivesItsFontState() throws {
+    let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
+    let block = try #require(document.blocks.first)
+    func layOut(with fonts: CoreFontState) throws -> CoreBlockLayout {
+        try #require(
+            try CoreBlockLayout(
+                block: block,
+                source: SourceSpan(document.source),
+                style: TextSize.standard.style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+        )
+    }
+    func ink(of layout: CoreBlockLayout) -> InkCanvas {
+        InkCanvas(width: layout.width, height: layout.height) { context in
+            layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+        }
+    }
+    let kept = try CoreFontState()
+    var state: CoreFontState? = try CoreFontState()
+    weak let freed = state
+    let layout = try layOut(with: #require(state))
+    state = nil
+    #expect(freed == nil)
+    #expect(try ink(of: layout).differingPixels(from: ink(of: layOut(with: kept))) == 0)
 }
 
 @Test("A face created from the data of the emoji font's file shapes like Core Text")

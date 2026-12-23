@@ -22,7 +22,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rork_markdown_layout::analysis;
+use rork_markdown_layout::analysis::{self, BreakIterator};
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, TableData};
@@ -32,8 +32,8 @@ use rork_markdown_layout::geometry::{
 use rork_markdown_layout::math::{self, FormulaLayout, MathFont, TextFonts};
 use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::typesetter::{
-    self, DisplayFormula, InlineFormula, ParagraphStyle, StyleRun, TabAlignment, TabStop,
-    Typesetter,
+    self, DisplayFormula, InlineAttachment, InlineFormula, InlineObject, ParagraphStyle, StyleRun,
+    TabAlignment, TabStop, Typesetter,
 };
 use rork_markdown_math::Formula;
 
@@ -67,6 +67,7 @@ pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
     typesetters: Mutex<Vec<Typesetter>>,
     fallback_provider: Mutex<Option<Arc<Provider>>>,
+    break_iterator: Mutex<Option<Arc<HostBreakIterator>>>,
     math: MathState,
 }
 
@@ -410,6 +411,53 @@ pub struct RmdFallbackProvider {
     pub release_context: RmdReleaseCallback,
 }
 
+/// Finds where a line can start inside text of the scripts that are written without spaces between
+/// words, such as Thai, Lao, Khmer and Burmese.
+///
+/// `text` holds the `text_len` UTF-16 code units of one paragraph, which has at least one character
+/// of such a script, which UAX #14 gives the class SA, and can hold text of other scripts too.
+/// Other characters stand in for the source of an inline formula. It is not null-terminated.
+/// `out_breaks` points to `text_len` bytes of the core that it has set to 0, one for each code
+/// unit. The callback writes a value other than 0 for each code unit where a line can start. The
+/// core reads the breaks between two characters of the class SA and those right before and after a
+/// quotation mark. It finds every other break itself and passes over a break inside a grapheme
+/// cluster. The callback always finds the same breaks in the same text. The text and `out_breaks`
+/// are valid only during the call.
+pub type RmdLineBreaksCallback = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        text: *const u16,
+        text_len: usize,
+        out_breaks: *mut u8,
+    ),
+>;
+
+/// Finds line breaks that take a dictionary, which the core does not carry, usually with the
+/// platform's own break iterator, such as `CFStringTokenizer` on iOS.
+///
+/// The core calls `line_breaks` during `rmd_display_list_create`, on the thread that runs that
+/// call, once for each paragraph of its text that has a character of such a script. Layouts on
+/// several threads can call it at the same time, so it must be safe to call while it runs on
+/// another thread. It calls no function of the core on the state. It may be null, and the core
+/// then breaks such text only where UAX #14 lets it without a dictionary, such as after a space.
+///
+/// The core calls `release_context` exactly once, after the last call of `line_breaks` has
+/// returned. It runs on whichever thread ends the last use of the iterator, which is the thread
+/// that replaces or clears it with `rmd_font_state_set_break_iterator`, frees the state, or
+/// finishes the last layout that used it. It may run inside `rmd_font_state_free`, so it calls no
+/// function of the core on the state. The core never passes it a null context, so a null context
+/// is never released, and `release_context` may be null when there is nothing to release.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdBreakIterator {
+    /// What the callback finds breaks with, such as a retained object of the host.
+    pub context: *mut c_void,
+    /// Finds where a line can start inside a text.
+    pub line_breaks: RmdLineBreaksCallback,
+    /// Releases `context`.
+    pub release_context: RmdReleaseCallback,
+}
+
 /// The direction that a paragraph's lines take, which `NSWritingDirection` also names.
 pub type RmdWritingDirection = u32;
 
@@ -527,6 +575,43 @@ pub struct RmdStyleRun {
     pub style: u16,
 }
 
+/// A box that takes the place of a U+FFFC in a paragraph's text, where the host shows a picture or
+/// another view of its own, as `NSTextAttachment` does in TextKit.
+///
+/// The box sits on the baseline and follows the order of the text around it. A line can break
+/// before it and after it where UAX #14 lets a line break around U+FFFC, and each line grows to the
+/// height and depth of its boxes, rounded up to whole points. A box wider than its line takes a
+/// line of its own and reaches past the end of that line, so a host keeps its boxes as narrow as
+/// the lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdAttachment {
+    /// The byte offset of the attachment's U+FFFC in the paragraph's UTF-8 text.
+    pub start: u32,
+    /// The attachment's identity, which its piece in the display list keeps, so that the host can
+    /// tell which of its views belongs there.
+    pub identity: u32,
+    /// The width of the box in points, at least 0.
+    pub width: f32,
+    /// The height of the box above the baseline in points.
+    pub height: f32,
+    /// The depth of the box below the baseline in points, which can be negative but not below the
+    /// negative of the height.
+    pub depth: f32,
+}
+
+impl From<&RmdAttachment> for InlineAttachment {
+    fn from(attachment: &RmdAttachment) -> Self {
+        Self {
+            offset: attachment.start,
+            identity: attachment.identity,
+            width: attachment.width,
+            height: attachment.height,
+            depth: attachment.depth,
+        }
+    }
+}
+
 /// Which of the two caret positions of an offset a text position means, as TextKit's
 /// `NSTextSelection.Affinity` names them.
 ///
@@ -635,6 +720,7 @@ pub unsafe extern "C" fn rmd_font_state_create(
             fonts: Mutex::new(Arc::new(Vec::new())),
             typesetters: Mutex::new(Vec::new()),
             fallback_provider: Mutex::new(None),
+            break_iterator: Mutex::new(None),
             math: MathState::new(),
         });
         panic_if_selected(Function::FontStateCreate);
@@ -881,12 +967,55 @@ pub unsafe extern "C" fn rmd_font_state_set_fallback_provider(
     })
 }
 
+/// Gives a font state the iterator that finds line breaks inside text such as Thai, in place of any
+/// earlier iterator. A null `iterator` leaves the state without one.
+///
+/// The call takes ownership of `iterator->context` as soon as it begins, whatever status it
+/// returns, and the core calls `iterator->release_context` once it no longer needs the context.
+/// When the call fails, that happens before it returns. The earlier iterator's context is released
+/// once no layout uses it any longer, which is during the call when no layout is running. The call
+/// borrows `state` and `iterator` only while it runs. It returns `RMD_INVALID_ARGUMENT` when
+/// `state` is null. A panic leaves the earlier iterator in place, and the core still releases the
+/// new context once it no longer needs it.
+///
+/// # Safety
+///
+/// `state` is null or a font state from `rmd_font_state_create` that is not being freed.
+/// `iterator` is null or points to an iterator whose callback keeps the promises that
+/// `RmdBreakIterator` and `RmdLineBreaksCallback` describe, and which stays unchanged until the
+/// call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_font_state_set_break_iterator(
+    state: Option<&RmdFontState>,
+    iterator: Option<&RmdBreakIterator>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        // SAFETY: The caller guarantees that the iterator's callback keeps the promises that
+        // `RmdBreakIterator` describes, and the call owns its context from here on.
+        let iterator = iterator.map(|iterator| unsafe { HostBreakIterator::adopt(iterator) });
+        let Some(state) = state else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::FontStateSetBreakIterator);
+        let earlier = mem::replace(
+            &mut *state
+                .break_iterator
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            iterator.map(Arc::new),
+        );
+        drop(earlier);
+        RMD_OK
+    })
+}
+
 /// Destroys a font state and sets the caller's pointer to null.
 ///
 /// The call takes ownership of the font state that `*state` holds, and the pointer is invalid once
 /// the call begins, whatever status it returns. The core releases each font's tables and context
-/// through its source's callbacks during the call, and the fallback provider's context through
-/// its `release_context`. Display lists that the state laid out stay valid until they are freed.
+/// through its source's callbacks during the call, and the contexts of the fallback provider and
+/// the break iterator through their `release_context`. Display lists that the state laid out stay
+/// valid until they are freed.
 ///
 /// If `state` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null
 /// pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same cleared
@@ -919,13 +1048,14 @@ pub unsafe extern "C" fn rmd_font_state_free(state: Option<&mut *mut RmdFontStat
 
 /// Finds where the grapheme clusters of a text end, in UTF-16 code units.
 ///
-/// `text` holds UTF-8 text. Its clusters are the extended grapheme clusters of UAX #29 that
-/// `rmd_display_list_create` finds in text without inline formulas, so that call moves the end of a
-/// style run inside one of these clusters to where the cluster ends, counted in UTF-8 bytes. A host
-/// that ends its style runs, moves a caret or extends a selection by cluster uses them to agree
-/// with the core. Each end is an
-/// offset in UTF-16 code units from the start of the text, and they come in increasing order, so
-/// the last is the length of the text. Empty text has no clusters.
+/// `text` holds UTF-8 text. Its clusters are the extended grapheme clusters of UAX #29, except that
+/// a U+FFFC, which can stand for an attachment, is always a cluster of its own.
+/// `rmd_display_list_create` finds them in text without inline formulas, so that call moves the end
+/// of a style run inside one of these clusters to where the cluster ends, counted in UTF-8 bytes. A
+/// host that ends its style runs, moves a caret or extends a selection by cluster uses them to
+/// agree with the core. Each end is an offset in UTF-16 code units from the start of the text, and
+/// they come in increasing order, so the last is the length of the text. Empty text has no
+/// clusters.
 ///
 /// The call writes at most `capacity` ends to `out_ends` and sets `*out_count` to the number of
 /// clusters, which can exceed `capacity`. A caller whose array was too small calls again with a
@@ -997,7 +1127,7 @@ pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
 /// closes, U+2069, so that it is one left-to-right isolate. A display formula is the whole
 /// paragraph, whose text is its content without isolates. The runs give the content the font
 /// whose metrics its lines hold. A formula that typesets lays out as its pieces, which the display
-/// list's formula pieces name by the formula's identity. Its glyphs take the `math` text style,
+/// list names by the formula's identity. Its glyphs take the `math` text style,
 /// the glyphs that show source which could not be typeset take the `mathError` one, and its rules
 /// take the color role that `formulas` names. A formula that cannot be typeset lays out its text
 /// as the rest of the paragraph does, so its TeX shows in the style of its runs. That holds for a
@@ -1009,55 +1139,63 @@ pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
 /// indent, and its display list has that width.
 /// `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
 ///
+/// `attachments` gives the box of each attachment, in the order of the text. Each one lies at a
+/// U+FFFC of the text outside the formulas, and the display list holds its box as a piece with the
+/// attachment's identity. A U+FFFC that no attachment names lays out as any other character.
+///
 /// On `RMD_OK`, `*out_display_list` holds a display list that the caller owns and frees with
-/// `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas` and `style` only
-/// while it runs, and it keeps no pointer to them. The same holds for the formulas that `formulas`
-/// points to and the tab stops that `style` points to, which the caller owns. It may call the
-/// state's fallback provider, the `sized_font` of `formulas`, and the sources of the fonts that the
-/// runs and the formulas name or that the callbacks give. Text that a formula sets at a size other
-/// than its font's, as in a script or where the math font lacks a character, can also make it ask
-/// the source of each font in the state for its `trak` table, once for each font while the state
-/// lives, to find the tracking of that font at that size. The display list's glyph runs name the
-/// fonts that their text took, which `RmdFallbackProvider` describes. The core keeps the font that
-/// `sized_font` gives for each font and point size for as long as the state lives, so once it has
-/// an answer it does not ask about that font and size again, unless layouts on several threads ask
-/// at about the same time. It asks again after `sized_font` returns false, so a later call can give
-/// the font.
+/// `rmd_display_list_free`. The call borrows `state`, `text`, `runs`, `formulas`, `attachments` and
+/// `style` only while it runs, and it keeps no pointer to them. The same holds for the formulas
+/// that `formulas` points to and the tab stops that `style` points to, which the caller owns. It
+/// may call the state's fallback provider, the `sized_font` of `formulas`, and the sources of the
+/// fonts that the runs and the formulas name or that the callbacks give. Text that a formula sets
+/// at a size other than its font's, as in a script or where the math font lacks a character, can
+/// also make it ask the source of each font in the state for its `trak` table, once for each font
+/// while the state lives, to find the tracking of that font at that size. The display list's glyph
+/// runs name the fonts that their text took, which `RmdFallbackProvider` describes. The core keeps
+/// the font that `sized_font` gives for each font and point size for as long as the state lives, so
+/// once it has an answer it does not ask about that font and size again, unless layouts on several
+/// threads ask at about the same time. It asks again after `sized_font` returns false, so a later
+/// call can give the font.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `style` or `out_display_list` is null,
-/// when `text` or `runs` is null with a nonzero count, and when the text is not UTF-8 or is 4 GiB
-/// or longer. It returns the same when the runs leave a gap, end inside a character or name a font
-/// that the state does not hold, and when the style's direction is not one of the
-/// `RMD_WRITING_DIRECTION` values or its width is negative or not a number. It returns the same
-/// unless each indent and the location of each tab stop are finite, and unless the default tab
+/// when `text`, `runs` or `attachments` is null with a nonzero count, and when the text is not
+/// UTF-8 or is 4 GiB or longer. It returns the same when the runs leave a gap, end inside a
+/// character or name a font that the state does not hold, and when the style's direction is not one
+/// of the `RMD_WRITING_DIRECTION` values or its width is negative or not a number. It returns the
+/// same unless each indent and the location of each tab stop are finite, and unless the default tab
 /// interval, the minimum line height and the line spacing are finite and at least 0. Each tab stop
 /// also has to align as one of the `RMD_TAB_ALIGNMENT` values, the tab stops and the language can
 /// be null only with a count or length of 0, and the language has to be UTF-8. It returns the same
 /// when the formulas are null with a nonzero count, come out of order, overlap or lie across two
-/// runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed or
-/// before the end of the text while open, and when a display formula is not the only formula or
-/// does not span the whole text. It also returns it when `formulas` names a font that the state
-/// does not hold or a math font without a `MATH` table. The call returns `RMD_LAYOUT_FAILED` when
-/// a font cannot shape the text, or when a point size or a value of the style puts a glyph or a
-/// line at a position that is not finite, which a point size that is negative or not finite
-/// always does. A panic leaves `*out_display_list` null, and there is nothing to free.
+/// runs, when an inline formula does not start with U+2066 or ends without U+2069 once closed, and
+/// when a display formula is not the only formula or does not start the text. It returns the same
+/// when a display formula or an open inline formula leaves out text after it other than the
+/// separator that ends the paragraph. It also returns it when the attachments come out of order,
+/// one lies inside a formula or not at a U+FFFC, or a box has a size that is not finite, a negative
+/// width or a depth below the negative of its height, and when `formulas` names a font that the
+/// state does not hold or a math font without a `MATH` table. The call returns
+/// `RMD_LAYOUT_FAILED` when a font cannot shape the text, or when a point size or a value of the
+/// style puts a glyph or a line at a position that is not finite, which a point size that is
+/// negative or not finite always does. A panic leaves `*out_display_list` null, and there is
+/// nothing to free.
 ///
 /// # Safety
 ///
 /// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `text`
 /// points to `len` readable bytes unless `len` is 0, and `runs` points to `run_count` readable runs
-/// unless `run_count` is 0. `formulas` is null or points to readable formulas whose `formulas`
+/// unless `run_count` is 0. `attachments` points to `attachment_count` readable attachments unless
+/// `attachment_count` is 0. `formulas` is null or points to readable formulas whose `formulas`
 /// points to `formula_count` readable values unless `formula_count` is 0, and whose `sized_font`
 /// keeps the promises of `RmdSizedFontCallback` with its `context` until the call returns. It may
 /// run on any thread that lays out and at the same time on several threads. `style` is null or
 /// points to a readable style whose `tab_stops` points to `tab_stop_count` readable stops unless
 /// `tab_stop_count` is 0, and whose `language` points to `language_len` readable bytes unless
-/// `language_len` is 0. The text, the runs, the formulas, the style, its tab stops and its
-/// language stay unchanged until the call returns, also while the callbacks of a font source, of
-/// the fallback provider or of the formulas run.
-/// `out_display_list` is null or points to aligned storage for a pointer, which may be
-/// uninitialized and which nothing else reads or writes until the call returns, the callbacks
-/// included.
+/// `language_len` is 0. The text, the runs, the formulas, the attachments, the style, its tab stops
+/// and its language stay unchanged until the call returns, also while the callbacks of a font
+/// source, of the fallback provider or of the formulas run. `out_display_list` is null or points to
+/// aligned storage for a pointer, which may be uninitialized and which nothing else reads or writes
+/// until the call returns, the callbacks included.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_display_list_create(
     state: Option<&RmdFontState>,
@@ -1066,6 +1204,8 @@ pub unsafe extern "C" fn rmd_display_list_create(
     runs: *const RmdStyleRun,
     run_count: usize,
     formulas: Option<&RmdFormulas>,
+    attachments: *const RmdAttachment,
+    attachment_count: usize,
     style: Option<&RmdParagraphStyle>,
     out_display_list: Option<&mut MaybeUninit<*mut RmdDisplayList>>,
 ) -> RmdStatus {
@@ -1081,6 +1221,9 @@ pub unsafe extern "C" fn rmd_display_list_create(
         // SAFETY: The caller guarantees that `runs` points to `run_count` readable runs unless
         // `run_count` is 0, and `values` checks the null pointer.
         let runs = unsafe { values(runs, run_count) };
+        // SAFETY: The caller guarantees that `attachments` points to `attachment_count` readable
+        // attachments unless `attachment_count` is 0, and `values` checks the null pointer.
+        let attachments = unsafe { values(attachments, attachment_count) };
         // SAFETY: The caller guarantees that the style's `language` points to `language_len`
         // readable bytes unless `language_len` is 0, and `input` checks the null pointer.
         let language = unsafe { input(style.language, style.language_len) }
@@ -1110,8 +1253,10 @@ pub unsafe extern "C" fn rmd_display_list_create(
             RMD_WRITING_DIRECTION_NATURAL => Some(None),
             _ => None,
         };
-        let (Some(text), Some(runs), Some(direction), Some(tab_stops), Some(language)) =
-            (text, runs, direction, tab_stops, language)
+        let (Some(text), Some(runs), Some(attachments)) = (text, runs, attachments) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let (Some(direction), Some(tab_stops), Some(language)) = (direction, tab_stops, language)
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -1150,7 +1295,7 @@ pub unsafe extern "C" fn rmd_display_list_create(
             line_spacing: style.line_spacing,
             language: Some(language).filter(|language| !language.is_empty()),
         };
-        match state.lay_out(text, &runs, formulas.as_ref(), &style) {
+        match state.lay_out(text, &runs, (formulas.as_ref(), attachments), &style) {
             Ok(display_list) => {
                 *out_display_list = Box::into_raw(Box::new(display_list));
                 RMD_OK
@@ -1699,7 +1844,7 @@ impl RmdFontState {
         &self,
         text: &str,
         runs: &[StyleRun],
-        formulas: Option<&Formulas<'_>>,
+        (formulas, attachments): (Option<&Formulas<'_>>, &[RmdAttachment]),
         style: &ParagraphStyle,
     ) -> Result<RmdDisplayList, RmdStatus> {
         let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
@@ -1738,17 +1883,13 @@ impl RmdFontState {
         } else {
             *style
         };
-        let mut typesetter = self
-            .typesetters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop()
-            .unwrap_or_default();
+        let mut typesetter = self.typesetter();
         let mut contents = Vec::new();
         let laid_out = fonts.lay_out(
             &mut typesetter,
             (text, runs),
             formulas.map(|formulas| (formulas, typeset.as_slice())),
+            attachments,
             &style,
             &mut contents,
         );
@@ -1762,7 +1903,8 @@ impl RmdFontState {
             typesetter::Error::TextTooLong
             | typesetter::Error::InvalidRuns
             | typesetter::Error::InvalidStyle
-            | typesetter::Error::InvalidFormulas => RMD_INVALID_ARGUMENT,
+            | typesetter::Error::InvalidFormulas
+            | typesetter::Error::InvalidAttachments => RMD_INVALID_ARGUMENT,
             _ => RMD_LAYOUT_FAILED,
         })?;
         let line_groups = contents
@@ -1902,14 +2044,35 @@ impl RmdFontState {
         Ok(typeset)
     }
 
+    /// Returns a typesetter of the pool, or a new one when the pool is empty, with the state's
+    /// break iterator, or without one when the iterator has no callback.
+    fn typesetter(&self) -> Typesetter {
+        let mut typesetter = self
+            .typesetters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_default();
+        let break_iterator = self
+            .break_iterator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .filter(|iterator| iterator.line_breaks.is_some());
+        typesetter.set_break_iterator(break_iterator.map(|iterator| iterator as _));
+        typesetter
+    }
+
     /// Puts a typesetter that laid out `len` bytes back in the pool, or drops it, outside the
     /// lock, when the paragraph was longer than [`POOLED_TEXT_LIMIT`] or the pool is full. Each
     /// glyph and rule of a formula counts as a byte, since the typesetter stages each as it
-    /// stages the glyphs of text.
-    pub(crate) fn give_back(&self, typesetter: Typesetter, len: usize) {
+    /// stages the glyphs of text. A typesetter in the pool holds no break iterator, so that the
+    /// state alone decides when the iterator's context is released.
+    pub(crate) fn give_back(&self, mut typesetter: Typesetter, len: usize) {
         if len > POOLED_TEXT_LIMIT {
             return;
         }
+        typesetter.set_break_iterator(None);
         let mut pool = self
             .typesetters
             .lock()
@@ -2062,6 +2225,76 @@ impl Drop for Provider {
     }
 }
 
+/// A host's break iterator, which owns its context and releases it when it is dropped.
+///
+/// The state holds it in an [`Arc`], and a layout clones the `Arc` for as long as it runs, so the
+/// context is released once the state has replaced the iterator and no layout uses it.
+#[derive(Debug)]
+struct HostBreakIterator {
+    context: *mut c_void,
+    line_breaks: RmdLineBreaksCallback,
+    release_context: RmdReleaseCallback,
+}
+
+// SAFETY: `rmd_font_state_set_break_iterator` requires the iterator's callback to work from any
+// thread and at the same time on several threads, and its context to stay valid until
+// `release_context`.
+unsafe impl Send for HostBreakIterator {}
+
+// SAFETY: As above. The core never writes through the context, it only passes it to the callback.
+unsafe impl Sync for HostBreakIterator {}
+
+impl HostBreakIterator {
+    /// Takes ownership of a break iterator's context.
+    ///
+    /// # Safety
+    ///
+    /// The iterator's callback keeps the promises that `RmdBreakIterator` describes, and nothing
+    /// else releases its context.
+    unsafe fn adopt(iterator: &RmdBreakIterator) -> Self {
+        Self {
+            context: iterator.context,
+            line_breaks: iterator.line_breaks,
+            release_context: iterator.release_context,
+        }
+    }
+}
+
+impl BreakIterator for HostBreakIterator {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        let Some(callback) = self.line_breaks else {
+            return;
+        };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut starts = vec![0_u8; units.len()];
+        // SAFETY: `rmd_font_state_set_break_iterator` requires the callback to keep the promises
+        // of `RmdLineBreaksCallback`, and the context stays valid while the iterator lives. The
+        // text is readable and `starts` writable for the length given until the call returns.
+        unsafe {
+            callback(
+                self.context,
+                units.as_ptr(),
+                units.len(),
+                starts.as_mut_ptr(),
+            );
+        }
+        let mut unit = 0;
+        for (offset, character) in text.char_indices() {
+            if starts.get(unit).is_some_and(|&starts| starts != 0) {
+                breaks.push(offset);
+            }
+            unit += character.len_utf16();
+        }
+    }
+}
+
+impl Drop for HostBreakIterator {
+    fn drop(&mut self) {
+        // SAFETY: The iterator owns its context, and this is the only place that releases it.
+        unsafe { Source::release(self.release_context, self.context) };
+    }
+}
+
 /// The fonts of one layout with a host's fallback provider.
 ///
 /// The provider's callbacks can add fonts to the state, so the layout takes the state's fonts
@@ -2201,25 +2434,39 @@ impl LayoutFonts<'_> {
         }
     }
 
-    /// Lays out the paragraph `text` with its `runs` into `contents`, with each formula that
-    /// `formulas` typeset as its box and every other one as its text.
+    /// Lays out the paragraph `text` with its `runs` and `attachments` into `contents`, with each
+    /// formula that `formulas` typeset as its box and every other one as its text.
     fn lay_out(
         &mut self,
         typesetter: &mut Typesetter,
         (text, runs): (&str, &[StyleRun]),
         formulas: Option<(&Formulas<'_>, &[Option<Arc<Typeset>>])>,
+        attachments: &[RmdAttachment],
         style: &ParagraphStyle,
         contents: &mut Vec<rork_markdown_layout::display_list::LineGroupContents>,
     ) -> Result<(), typesetter::Error> {
         let fonts = self.refreshed();
-        let mut inline = Vec::new();
+        let mut objects = Vec::with_capacity(attachments.len());
+        let mut attachments = attachments.iter().peekable();
         if let Some((formulas, typeset)) = formulas {
             for (formula, typeset) in formulas.list.iter().zip(typeset) {
+                while let Some(attachment) =
+                    attachments.next_if(|attachment| attachment.start < formula.start)
+                {
+                    objects.push(InlineObject::Attachment(attachment.into()));
+                }
+                if attachments
+                    .peek()
+                    .is_some_and(|attachment| formula.display || attachment.start < formula.end)
+                {
+                    return Err(typesetter::Error::InvalidAttachments);
+                }
                 let Some(typeset) = typeset else {
                     continue;
                 };
                 if formula.display {
                     let display = DisplayFormula {
+                        range: formula.start..formula.end,
                         closed: formula.closed,
                         identity: formula.identity,
                         layout: &typeset.layout,
@@ -2231,7 +2478,7 @@ impl LayoutFonts<'_> {
                     return typesetter
                         .lay_out_display(text, runs, &display, &fonts, style, contents);
                 }
-                inline.push(InlineFormula {
+                objects.push(InlineObject::Formula(InlineFormula {
                     range: formula.start..formula.end,
                     closed: formula.closed,
                     identity: formula.identity,
@@ -2240,15 +2487,16 @@ impl LayoutFonts<'_> {
                     style: formulas.style,
                     error_style: formulas.error_style,
                     rule_color: formulas.rule_color,
-                });
+                }));
             }
         }
+        objects.extend(attachments.map(|attachment| InlineObject::Attachment(attachment.into())));
         match self {
-            Self::Fixed { .. } => typesetter.lay_out(text, runs, &inline, &fonts, style, contents),
+            Self::Fixed { .. } => typesetter.lay_out(text, runs, &objects, &fonts, style, contents),
             Self::Provider(provider) => {
                 let answers = &provider.provider.answers;
                 typesetter
-                    .lay_out_with_fallback(text, runs, &inline, provider, answers, style, contents)
+                    .lay_out_with_fallback(text, runs, &objects, provider, answers, style, contents)
             }
         }
     }

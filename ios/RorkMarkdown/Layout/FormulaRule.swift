@@ -70,7 +70,7 @@ struct FormulaRule {
     ///     glyph's origin with y pointing up.
     /// - Returns: The rules in the order of the piece.
     static func rules(
-        of piece: LineGroup.FormulaPiece,
+        of piece: LineGroup.Piece,
         in group: LineGroup,
         baseline: CGFloat,
         offset: CGFloat,
@@ -95,7 +95,7 @@ struct FormulaRule {
 
     /// Returns the ink of each glyph of a part of a formula in the group's coordinates.
     private static func glyphInk(
-        of piece: LineGroup.FormulaPiece,
+        of piece: LineGroup.Piece,
         in group: LineGroup,
         baseline: CGFloat,
         inkBounds: (CGGlyph, UInt16) -> CGRect

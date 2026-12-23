@@ -357,7 +357,7 @@ impl Reader<'_> {
                 }
                 b')' if depth == 0 => break,
                 b')' => depth -= 1,
-                0x00..=0x20 | 0x7F => break,
+                0x01..=0x20 | 0x7F => break,
                 _ => {}
             }
             self.at += 1;

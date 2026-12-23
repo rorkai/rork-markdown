@@ -1,9 +1,10 @@
 //! Analyzes paragraphs and checks each result of the analysis.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use rork_markdown_layout::analysis::{
-    Analysis, Analyzer, Error, LevelRun, ScriptRun, grapheme_cluster_ends,
+    Analysis, Analyzer, BreakIterator, Error, LevelRun, ScriptRun, grapheme_cluster_ends,
 };
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::display_list::WritingDirection::{LeftToRight, RightToLeft};
@@ -125,6 +126,84 @@ fn words_of_dictionary_scripts_have_no_opportunities_inside_them() {
     assert_eq!(offsets("สวัสดีครับ ทุกคน"), Ok(vec![(31, false)]));
     assert_eq!(offsets("ກຣາມ ລາວ"), Ok(vec![(13, false)]));
     assert_eq!(offsets("กา\u{e5a}กา"), Ok(vec![(9, false)]));
+}
+
+/// A platform that finds the breaks at the bars of one paragraph, and knows no other text.
+struct MarkedBreaks(&'static str);
+
+impl BreakIterator for MarkedBreaks {
+    fn line_breaks(&self, text: &str, breaks: &mut Vec<usize>) {
+        assert_eq!(text, self.0.replace('|', ""));
+        let bars = self.0.match_indices('|').enumerate();
+        breaks.extend(bars.map(|(earlier, (offset, _))| offset - earlier));
+    }
+}
+
+/// Returns the analysis of the paragraph in `marked` with a platform that breaks it at its bars.
+fn analyzed_with_breaks(marked: &'static str) -> Result<(String, Analysis), Error> {
+    let text = marked.replace('|', "");
+    let mut analyzer = Analyzer::new();
+    analyzer.set_break_iterator(Some(Arc::new(MarkedBreaks(marked))));
+    let mut analysis = Analysis::new();
+    analyzer.analyze(&text, None, &mut analysis)?;
+    Ok((text, analysis))
+}
+
+#[test]
+fn the_platform_breaks_dictionary_scripts_and_quotation_marks_beside_them() {
+    for (platform, expected) in [
+        ("ไป|กิน|ข้าว |กับ|เพื่อน", "ไป|กิน|ข้าว |กับ|เพื่อน"),
+        ("ไป|“กิน|ข้าว”|กับ|“abc”|นะ", "ไป|“กิน|ข้าว”|กับ|“abc”|นะ"),
+        ("ไปab|cd|กิน", "ไปabcdกิน"),
+        ("ไปab cdกิน", "ไปab |cdกิน"),
+        ("ก|ำ|ลั|ง|ท|ำ", "กำ|ลั|ง|ทำ"),
+    ] {
+        let (mut text, analysis) = analyzed_with_breaks(platform).expect("the text is short");
+        for opportunity in analysis.break_opportunities().iter().rev() {
+            text.insert(
+                usize::try_from(opportunity.offset).unwrap_or(usize::MAX),
+                '|',
+            );
+        }
+        assert_eq!(text, expected);
+    }
+}
+
+#[test]
+fn a_dictionary_word_takes_the_latin_letters_and_digits_beside_it() {
+    for (platform, expected) in [
+        ("ไป|กิน|ข้าว", "ไป|กิน|ข้าว"),
+        ("กา5|กา", "กา5กา"),
+        ("aกา|กา", "aกา|กา"),
+        ("กา|中|กา", "กา|中|กา"),
+        ("ก|ำ|ไป", "กำ|ไป"),
+        ("a\u{200B}|กา", "a|\u{200B}|กา"),
+    ] {
+        let (text, analysis) = analyzed_with_breaks(platform).expect("the text is short");
+        let mut words = String::new();
+        for (offset, character) in text.char_indices() {
+            if offset > 0 && analysis.is_word_boundary(u32::try_from(offset).unwrap_or(u32::MAX)) {
+                words.push('|');
+            }
+            words.push(character);
+        }
+        assert_eq!(words, expected);
+    }
+}
+
+#[test]
+fn the_platform_reads_only_paragraphs_with_dictionary_scripts() {
+    let mut analyzer = Analyzer::new();
+    analyzer.set_break_iterator(Some(Arc::new(MarkedBreaks("ไป|กิน\n"))));
+    let mut analysis = Analysis::new();
+    let result = analyzer.analyze("“go”中\nไปกิน\nand eat", None, &mut analysis);
+    assert_eq!(result, Ok(()));
+    let offsets: Vec<u32> = analysis
+        .break_opportunities()
+        .iter()
+        .map(|opportunity| opportunity.offset)
+        .collect();
+    assert_eq!(offsets, [12, 18, 28, 32]);
 }
 
 #[test]
@@ -267,6 +346,7 @@ fn grapheme_cluster_ends_are_the_boundaries_that_the_analysis_finds() {
         "\u{1100}\u{1161}\u{11A8}\u{AC00}",
         "a\r\nb\n\u{301}\u{2029}c\u{2028}\u{301}\r",
         "\u{202E}a\u{2068}b\u{2069}\u{202C}\t\u{17B6}",
+        "\u{600}\u{FFFC}\u{301}\u{FFFC}",
     ] {
         let analysis = analyzed(text, None).expect("the text is short");
         let length = u32::try_from(text.len()).expect("the text is short");

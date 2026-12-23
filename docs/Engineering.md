@@ -12,7 +12,7 @@ This document holds the standards that every change meets. It records what is se
 - The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The C header that cbindgen generates from the FFI crate is one exception, and it holds only declarations. The other is the Metal Shading Language source of the iOS renderer's shaders, which [Shaders](TextEngine.md#shaders) explains.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
-- The core lays out paragraphs, headings, quotes, lists and thematic breaks. TextKit 2 lays out what the core does not support yet, such as tables, code blocks and Thai text. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
+- The core lays out paragraphs, headings, quotes, lists, the cells of tables and thematic breaks. TextKit 2 lays out what the core does not support yet, such as code blocks, HTML tags and table cells with a formula or an image. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
 
 ## Safety
 
@@ -92,7 +92,7 @@ The C ABI of the FFI crate in `crates/rork-markdown-ffi` follows no outside guid
 The Swift package follows the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/), and it uses the names that SwiftUI, UIKit and TextKit already give the same thing.
 
 - A call site reads as a phrase. The first argument has no label when it completes the base name, as in `markdownCodeHighlighter(_:)`. A label names the role of an argument that the base name does not give, with a preposition when the argument completes a phrase, as in `highlights(for:)` and `append(_:to:)`, and with a noun otherwise, as in `border(_:width:)`.
-- A modifier of `MarkdownBlock` that SwiftUI also has keeps SwiftUI's name and argument labels, such as `padding(_:_:)`, `border(_:width:)` and `foregroundStyle(_:)`. A `View` modifier that only Markdown views read starts with `markdown`, even when SwiftUI has a similar one, as `markdownTextSelection(_:)` does next to `textSelection(_:)`.
+- A modifier of `MarkdownBlock` or `MarkdownTable` that SwiftUI also has keeps SwiftUI's name and argument labels, such as `padding(_:_:)`, `border(_:width:)` and `foregroundStyle(_:)`. A `View` modifier that only Markdown views read starts with `markdown`, even when SwiftUI has a similar one, as `markdownTextSelection(_:)` does next to `textSelection(_:)`.
 - A style is a protocol with `makeBody(configuration:)` and a `Configuration` type, and a modifier applies it, as `ButtonStyle` and `buttonStyle(_:)` do. A protocol that puts a UIKit view into a Markdown view follows `UIViewRepresentable`, with `UIViewType` and `makeUIView`.
 - A Boolean property reads as an assertion, such as `isComplete`. A setting that shows or hides a part of a block takes a `Visibility` in a modifier whose name ends in `Visibility`, as `toolbarVisibility(_:for:)` does.
 - A range of text is a `Range<String.Index>`. `NSRange` and UTF-16 offsets appear only where a UIKit protocol requires them.
@@ -122,7 +122,11 @@ There is no web package yet. When one comes, it is written in TypeScript and fol
 Language models stream about 300 to 530 characters per second, in updates about 80 ms apart (measured 2026-12). The renderer keeps up on the main thread while the reader scrolls, so these budgets apply to every change.
 
 - No main-thread stall is longer than one frame while text streams in or scrolls, which is 8.3 ms on a 120 Hz display.
-- The work for a streamed update grows with the size of the update, not the size of the document. The check of the `Markdown` view that new text starts with the previous text is an exception, which compares the previous text's bytes in about 6 µs per 300 KB on a Mac with an M5 Max (2026-12-12). An open formula is another, because an append can change all of it, so it lays out whole on each append. [Math.md's limits](Math.md#limits) bound that work at 8,192 UTF-16 code units of source. A formula past a limit lays out as text, and its appends follow this rule again. Closing a display formula that interrupted a paragraph or a table is a third, because the parser keeps that block open in case the formula falls back and then reads the formula's lines again once, as [Math.md's known gaps](Math.md#known-gaps) describe.
+- The work for a streamed update grows with the size of the update, not the size of the document, with these exceptions:
+  - The `Markdown` view checks that new text starts with the previous text. It compares the previous text's bytes in about 6 µs per 300 KB on a Mac with an M5 Max (2026-12-12).
+  - An append to an open paragraph lays out the whole paragraph, or the whole list item or quote that holds it, because [real ones are short](TextEngine.md#streaming).
+  - An append to an open formula parses and lays out the whole formula, because an append can change all of it. [Math.md's limits](Math.md#limits) bound that work at 8,192 UTF-16 code units of source, and a formula past a limit lays out as text.
+  - Closing a display formula that interrupted a paragraph or a table reads the formula's lines again once, because the parser keeps that block open in case the formula falls back, as [Math.md's known gaps](Math.md#known-gaps) describe.
 - Time and memory grow linearly with the input. Ten times the input takes about ten times as long.
 - Memory from an earlier render is released once a newer render replaces it.
 - On the shared benchmark documents, rork-markdown is never slower than the renderers the benchmark compares it with, measured the same way on the same device.
@@ -144,9 +148,9 @@ Every feature works with these settings, and a pull request that changes renderi
 
 - Dynamic Type at every size, from the smallest to the largest accessibility size. Text, line heights, spacing and images scale together.
 - VoiceOver. Headings are headings, links can be activated, lists and tables can be navigated, images read their alternative text, and code reads as text.
-- Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Animations such as fading in streamed text stop when Reduce Motion is on, and images keep their colors under Smart Invert.
+- Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Formulas keep their regular weight under Bold Text, because the system's math font has no bold face. Animations such as fading in streamed text stop when Reduce Motion is on, and images keep their colors under Smart Invert.
 - Light and dark appearance, switched while the view is on screen.
-- Selection and copy, which return the text the reader sees.
+- Selection and copy, which return the text the reader sees. A formula is the exception, because it copies as its TeX source with the delimiters of the reply.
 
 ## Text correctness
 

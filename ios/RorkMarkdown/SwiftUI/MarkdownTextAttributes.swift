@@ -32,7 +32,7 @@ public struct MarkdownInlineElement: Hashable, Sendable {
     ///
     /// By default it takes the color of the text around it. Only the foreground color has an
     /// effect on it, also in a quote or a link.
-    @_spi(Math) public static let math = MarkdownInlineElement(kind: .math)
+    public static let math = MarkdownInlineElement(kind: .math)
 }
 
 extension View {
