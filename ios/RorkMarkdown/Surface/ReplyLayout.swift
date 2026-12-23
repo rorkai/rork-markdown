@@ -1133,9 +1133,26 @@ package final class ReplyLayout {
             }
         }
 
-        /// Widens ``contentWidth`` to fit units that the block just added to its units.
-        mutating func measureContentWidth(including addedUnits: [Unit]) {
-            contentWidth = addedUnits.reduce(contentWidth) { max($0, $1.layout.contentWidth) }
+        /// Updates ``contentWidth`` after the block took new units.
+        ///
+        /// A block can have hundreds of units, so this looks at the others only if the widest one
+        /// is gone and no new unit is as wide.
+        ///
+        /// - Parameters:
+        ///   - addedUnits: The new units.
+        ///   - removedLayouts: The layouts of the units that the new ones replace.
+        mutating func measureContentWidth(
+            adding addedUnits: some Sequence<Unit>,
+            removing removedLayouts: [any UnitLayout]
+        ) {
+            let widestAdded = addedUnits.reduce(0) { max($0, $1.layout.contentWidth) }
+            if widestAdded < contentWidth,
+                removedLayouts.contains(where: { $0.contentWidth >= contentWidth })
+            {
+                measureContentWidth()
+            } else {
+                contentWidth = max(contentWidth, widestAdded)
+            }
         }
 
         /// Splits the changed block into units again and discards the estimated heights of the
@@ -2754,9 +2771,14 @@ package final class ReplyLayout {
         }
     }
 
-    /// Widens a block's content width and ``inkReach`` to units that it just added to its units.
-    private func measureUnits(at index: Int, including addedUnits: [Unit]) {
-        entries[index].measureContentWidth(including: addedUnits)
+    /// Updates a block's content width and widens ``inkReach`` after the block took new units, in
+    /// place of those with `removedLayouts`.
+    private func measureUnits(
+        at index: Int,
+        adding addedUnits: some Sequence<Unit>,
+        removing removedLayouts: [any UnitLayout] = []
+    ) {
+        entries[index].measureContentWidth(adding: addedUnits, removing: removedLayouts)
         for unit in addedUnits {
             include(unit.layout)
         }
@@ -3611,7 +3633,7 @@ package final class ReplyLayout {
         let end = result.firstUnit + result.units.count
         if extendsUnits {
             entries[index].units.append(contentsOf: units)
-            measureUnits(at: index, including: units)
+            measureUnits(at: index, adding: units)
         } else {
             let replaced = entries[index].units
             entries[index].units = units
@@ -3805,7 +3827,7 @@ package final class ReplyLayout {
         }
         if keepsUnits {
             entries[index].units.insert(contentsOf: units, at: 0)
-            measureUnits(at: index, including: units)
+            measureUnits(at: index, adding: units)
             entries[index].stackUnits(from: units.count)
         } else {
             let replaced = entries[index].units
@@ -4263,9 +4285,8 @@ package final class ReplyLayout {
             return result.units.map(\.layout)
         }
         let firstShown = kept - result.firstUnit
-        let dropped =
-            entries[index].units[kept...].map(\.layout)
-            + result.units.prefix(firstShown).map(\.layout)
+        let removed = entries[index].units[kept...].map(\.layout)
+        let dropped = removed + result.units.prefix(firstShown).map(\.layout)
         entries[index].units.removeSubrange(kept...)
         for unit in result.units.dropFirst(firstShown) {
             entries[index].units.append(
@@ -4274,7 +4295,7 @@ package final class ReplyLayout {
             nextSerial += 1
         }
         entries[index].stackUnits(from: max(1, kept))
-        measureUnits(at: index)
+        measureUnits(at: index, adding: entries[index].units[kept...], removing: removed)
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].keepTable(
