@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish from main, such as 0.1.0 or 0.1.0-beta.1
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - Makefile
+      - Package.swift
+      - ios/CRorkMarkdown/**
+      - ios/ReleaseCheck/**
+      - scripts/**
+      - .github/workflows/release.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ARCHIVE: .build/release/CRorkMarkdown.xcframework.zip
+  VERSION: ${{ inputs.version || '0.1.0' }}
+
+jobs:
+  build:
+    name: Build the xcframework
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      checksum: ${{ steps.checksum.outputs.checksum }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the version can be released from this commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/check-release-request.sh "$VERSION"
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Check that the notices match the crates
+        run: make check-notices
+      - name: Build and zip the xcframework
+        run: make release-archive
+      - name: Name the checksum of the zip
+        id: checksum
+        run: echo "checksum=$(shasum -a 256 "$ARCHIVE" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Keep the zip for the next jobs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ARCHIVE }}
+          key: release-${{ github.run_id }}-${{ steps.checksum.outputs.checksum }}
+
+  check:
+    name: Build an empty app with Xcode ${{ matrix.xcode }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            xcode: "26.6"
+            ios: "26.5"
+          - runner: xcode-27
+            xcode: "27.2"
+            ios: "27.2"
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Fetch the zip
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ARCHIVE }}
+          key: release-${{ github.run_id }}-${{ needs.build.outputs.checksum }}
+          fail-on-cache-miss: true
+      - name: Find the iPhone 17 simulator
+        uses: ./.github/actions/simulator
+        with:
+          ios: ${{ matrix.ios }}
+      - name: Build and launch an empty app that depends on the version
+        run: scripts/check-release.sh "$VERSION" "$ARCHIVE" "$SIMULATOR"
+
+  publish:
+    name: Publish the release
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'rorkai/rork-markdown'
+    needs: [build, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    env:
+      CHECKSUM: ${{ needs.build.outputs.checksum }}
+      GH_TOKEN: ${{ github.token }}
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Fetch the zip
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ARCHIVE }}
+          key: release-${{ github.run_id }}-${{ needs.build.outputs.checksum }}
+      - name: Publish the release
+        run: |
+          gh auth setup-git
+          scripts/publish-release.sh "$VERSION" "$ARCHIVE" "$CHECKSUM"

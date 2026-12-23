@@ -1,0 +1,251 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		87D1299664814049303F831E /* RorkMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 53869BA8F0EDA6B3A179D20C /* RorkMarkdown */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		C976CC425B5DBF4E01B5D891 /* RorkMarkdownReleaseCheck.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RorkMarkdownReleaseCheck.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		0CFFF15BD345E99013A24A93 /* ReleaseCheck */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ReleaseCheck; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA68A0A557FF3442A9890F87 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				87D1299664814049303F831E /* RorkMarkdown in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		C10085C35FA2289B2BCD6C25 = {
+			isa = PBXGroup;
+			children = (
+				0CFFF15BD345E99013A24A93 /* ReleaseCheck */,
+				8B3ABC4A5A14B619D5AB9309 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		8B3ABC4A5A14B619D5AB9309 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C976CC425B5DBF4E01B5D891 /* RorkMarkdownReleaseCheck.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A46D21EEC76F53B726767B6D /* RorkMarkdownReleaseCheck */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EF430F65AFB1D727175FDBC5 /* Build configuration list for PBXNativeTarget "RorkMarkdownReleaseCheck" */;
+			buildPhases = (
+				6028607C08FE1470F78DEF37 /* Sources */,
+				AA68A0A557FF3442A9890F87 /* Frameworks */,
+				C13EE78E5E3D1AD0476AE86F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0CFFF15BD345E99013A24A93 /* ReleaseCheck */,
+			);
+			name = RorkMarkdownReleaseCheck;
+			packageProductDependencies = (
+				53869BA8F0EDA6B3A179D20C /* RorkMarkdown */,
+			);
+			productName = RorkMarkdownReleaseCheck;
+			productReference = C976CC425B5DBF4E01B5D891 /* RorkMarkdownReleaseCheck.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8A417F130ADEA24521767916 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+			};
+			buildConfigurationList = A96B9D3B18BD21427EDA8EB1 /* Build configuration list for PBXProject "ReleaseCheck" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = C10085C35FA2289B2BCD6C25;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				52D31C2E78FC6FABE33307DA /* XCRemoteSwiftPackageReference "rork-markdown" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 8B3ABC4A5A14B619D5AB9309 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A46D21EEC76F53B726767B6D /* RorkMarkdownReleaseCheck */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C13EE78E5E3D1AD0476AE86F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		6028607C08FE1470F78DEF37 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		400D588C722B816346D7D517 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				OTHER_SWIFT_FLAGS = "-enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A22DC985D07EC7AA38522348 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				OTHER_SWIFT_FLAGS = "-enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		B26ABDCB88780A15809E6416 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.RorkMarkdownReleaseCheck;
+				PRODUCT_NAME = RorkMarkdownReleaseCheck;
+				SUPPORTS_MACCATALYST = YES;
+			};
+			name = Debug;
+		};
+		07E23FDA5B12BA6EBEF8505F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.RorkMarkdownReleaseCheck;
+				PRODUCT_NAME = RorkMarkdownReleaseCheck;
+				SUPPORTS_MACCATALYST = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A96B9D3B18BD21427EDA8EB1 /* Build configuration list for PBXProject "ReleaseCheck" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				400D588C722B816346D7D517 /* Debug */,
+				A22DC985D07EC7AA38522348 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EF430F65AFB1D727175FDBC5 /* Build configuration list for PBXNativeTarget "RorkMarkdownReleaseCheck" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B26ABDCB88780A15809E6416 /* Debug */,
+				07E23FDA5B12BA6EBEF8505F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		52D31C2E78FC6FABE33307DA /* XCRemoteSwiftPackageReference "rork-markdown" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/rorkai/rork-markdown";
+			requirement = {
+				kind = exactVersion;
+				version = 0.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		53869BA8F0EDA6B3A179D20C /* RorkMarkdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 52D31C2E78FC6FABE33307DA /* XCRemoteSwiftPackageReference "rork-markdown" */;
+			productName = RorkMarkdown;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 8A417F130ADEA24521767916 /* Project object */;
+}
