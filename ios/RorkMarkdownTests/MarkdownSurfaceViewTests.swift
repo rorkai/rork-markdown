@@ -257,6 +257,32 @@ func voiceOverPagesACard(text: String) async throws {
 }
 
 @MainActor
+@Test("VoiceOver touches a link on its text, also when the link runs over two lines")
+func activationPointIsOnTheLink() async throws {
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 200)
+    )
+    var linksOnTwoLines = 0
+    for count in 1...20 {
+        let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        let words = String(repeating: "word ", count: count)
+        document.update(text: words + "[one two](https://example.com)", isComplete: true)
+        await document.layout.laidOut()
+        surface.reply = document.layout
+        let link = try #require(
+            (surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+                .first { $0.accessibilityTraits.contains(.link) }
+        )
+        let origin = UIAccessibility.convertToScreenCoordinates(surface.bounds, in: surface).origin
+        let point = link.accessibilityActivationPoint
+        let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        #expect(surface.link(at: local) != nil)
+        linksOnTwoLines += document.layout.allUnits()[0].layout.links[0].frames.count - 1
+    }
+    #expect(linksOnTwoLines > 0)
+}
+
+@MainActor
 private func surfaceShowingCode(in window: UIWindow) async -> MarkdownSurfaceView {
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "```swift\nlet a = 1\n```", isComplete: true)

@@ -304,6 +304,16 @@ package class TablePartElement: CardContentElement {
         return surface.areas(of: frames, in: row.unit)
     }
 
+    /// The rectangles of the link, or of the whole cell if its text is not one link.
+    ///
+    /// A cell that is a link is as wide as its column, and its menu opens only on the link's text.
+    override var touchAreas: [Area] {
+        guard let surface, let row, let link else {
+            return areas
+        }
+        return surface.areas(of: link.frames, in: row.unit)
+    }
+
     package override var accessibilityLabel: String? {
         get {
             guard part.link == nil else {

@@ -49,7 +49,8 @@ attributes for ``MarkdownInlineElement/math`` to color the ones in a line. A for
 shows its source for now.
 
 The reader can select the text with a long press and copy it. Turn selection off with
-`markdownTextSelection(_:)`.
+`markdownTextSelection(_:)`. A long press on a link opens a menu that can open, copy and share it.
+Add a preview of web pages to that menu with `markdownLinkPreviews(_:)`.
 
 A Markdown view moves the scroll view around it so that the reader keeps following the end of a
 growing reply, or keeps the text in place that they read. If your app sets the content offset
@@ -98,6 +99,10 @@ list items, and strikethrough and links for bare URLs and email addresses.
 ### Styling Text
 
 - ``MarkdownInlineElement``
+
+### Previewing Links
+
+- ``MarkdownLinkPreviewBehavior``
 
 ### Coloring Code
 

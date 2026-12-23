@@ -11,7 +11,7 @@ extension View {
     /// menu, and the reader drags the handles to select more of the same view's text. The copied
     /// text joins the blocks with empty lines, and list markers and numbers stay in it. Turn
     /// selection off where a long press on the text should reach a gesture of an enclosing view,
-    /// such as a context menu.
+    /// such as a context menu. A long press on a link opens the link's own menu either way.
     ///
     /// A Markdown view that keeps a growing reply at the end of a scroll view stops doing so
     /// while the reader touches the scroll view or holds a selection in it, so the selected text
