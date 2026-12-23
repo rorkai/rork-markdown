@@ -88,6 +88,33 @@ An error description, a precondition message or a log line names what failed, th
 - Answer a review finding in one or two sentences. Say what you changed and in which commit, or why you did not change it.
 - Give estimates in stars, from ★ for a small change to ★★★★★ for the hardest. Never estimate in hours, days or weeks, because effort does not map to calendar time.
 
+## Issues
+
+An issue tells someone who has never read the code what goes wrong. One problem takes one or two short sentences that say what a person sees and when. Add a small example if the reader needs one to picture it, and a number only if it changes what to do about the problem.
+
+- Use words that someone who uses an app would use, not the names that the code gives its parts.
+- Describe a behavior by what it does, never by the number of the pull request that added it.
+- Keep related problems in one issue, as a list in its body with one item for each. When you find another one, edit that list instead of adding a comment, so the body alone says what is still wrong.
+- Take an item out of the list when its fix lands.
+
+The problems in these two examples are invented. The first one describes a quote that folds.
+
+> Stale ink survives the epoch bump in the fold arm. Since #412 the last unit keeps its serial, so 7 of 64 probes at two widths show one row of glyphs too many.
+
+The rewrite says what the reader of a reply sees, and leaves the cause to the pull request that fixes it.
+
+> When someone folds a long quote, its last line stays on the screen, on top of the text below, until they scroll.
+
+The second one is a comment on an issue that already lists problems with footnotes.
+
+> Update after the rerun. The late hint from the first table above also hits the marker path from #398, off by one unit in 3 of 40 runs, so the earlier conclusion needs a caveat.
+
+It becomes one more item of that list, and nobody has to read the thread to understand it.
+
+> - [ ] While a reply is still arriving, a tap on a footnote number can open the next footnote.
+
+[Issue #101](https://github.com/rorkai/rork-markdown/issues/101) has this form for a list of problems, and [issue #248](https://github.com/rorkai/rork-markdown/issues/248) for a single one.
+
 ## Documents
 
 Write a document only for what the code, its tests and its doc comments cannot hold. That is why a decision was made, a constraint set outside the repository, or an observation of an external tool or service. Date every observation, as in "(2026-12-09)", so a reader knows when to check it again. Say each thing once, in the document that owns it, and link to it from elsewhere. Plans, status reports and hand-off notes belong in issues and pull requests, not in documents.
