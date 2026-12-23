@@ -2279,12 +2279,43 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Returns: The runs in the order of the lines and of the core's runs on each line, with
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
-        range.clamped(to: lineParts.indices)
-            .filter { formulaCard(onLine: $0) == nil }
-            .flatMap(glyphRuns(onLine:))
+        glyphRuns(lines: RangeSet(range), drawingIn: Self.allHeights)
     }
 
-    private func glyphRuns(onLine index: Int) -> [GlyphRun] {
+    package func glyphRuns(
+        lines: RangeSet<Int>,
+        drawingIn heights: Range<CGFloat>
+    ) -> [GlyphRun] {
+        lines.ranges.flatMap { range in
+            range.clamped(to: lineParts.indices)
+                .filter { formulaCard(onLine: $0) == nil }
+                .flatMap { glyphRuns(onLine: $0, drawingIn: heights) }
+        }
+    }
+
+    /// The heights of everything that a block draws.
+    private static let allHeights = -CGFloat.infinity..<CGFloat.infinity
+
+    /// Returns the baselines on which the glyphs of a font can draw into a band of heights, or
+    /// `nil` if the font gives no bounding box for its glyphs.
+    private static func baselines(
+        of font: UIFont,
+        drawingIn heights: Range<CGFloat>
+    ) -> Range<CGFloat>? {
+        let box = CTFontGetBoundingBox(font as CTFont)
+        guard box.minY.isFinite, box.maxY.isFinite, box.minY <= box.maxY else {
+            return nil
+        }
+        return heights.lowerBound + box.minY..<heights.upperBound + box.maxY
+    }
+
+    /// Returns the glyphs of a line that can draw into a band of heights.
+    ///
+    /// The glyphs of a run without vertical offsets share the line's baseline, so they all stay.
+    private func glyphRuns(
+        onLine index: Int,
+        drawingIn heights: Range<CGFloat> = allHeights
+    ) -> [GlyphRun] {
         var runs: [GlyphRun] = []
         let placement = placements[index]
         var lineOrigin: CGPoint?
@@ -2302,18 +2333,24 @@ package final class CoreBlockLayout: UnitLayout {
                 let origin = lineOrigin ?? CGPoint(x: CGFloat(run.x), y: baseline)
                 lineOrigin = origin
                 let textStart = paragraph.start + run.textRange.lowerBound
+                let baselines =
+                    run.verticalOffsetIndices.isEmpty
+                    ? nil : Self.baselines(of: font, drawingIn: heights)
                 var glyphRun: GlyphRun?
                 for (order, glyphIndex) in run.glyphIndices.enumerated() {
-                    let glyph = group.glyph(at: glyphIndex)
-                    guard glyph.id != 0xFFFF else {
-                        continue
-                    }
                     let down =
                         run.verticalOffsetIndices.isEmpty
                         ? 0
                         : CGFloat(
                             group.verticalOffset(at: run.verticalOffsetIndices.lowerBound + order)
                         )
+                    if let baselines, !baselines.contains(baseline + down) {
+                        continue
+                    }
+                    let glyph = group.glyph(at: glyphIndex)
+                    guard glyph.id != 0xFFFF else {
+                        continue
+                    }
                     let color = color(at: textStart + Int(glyph.cluster))
                     if let current = glyphRun, current.color != color {
                         runs.append(current)
@@ -2356,7 +2393,23 @@ package final class CoreBlockLayout: UnitLayout {
     ///   ``formulaCards``. Then the thematic breaks and quote bars, then the task boxes, with the
     ///   check mark of a checked box after it. All are in the block's coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        var rectangles = textRectangles(lines: range, scale: scale)
+        rectangles(lines: range, drawingIn: Self.allHeights, scale: scale)
+    }
+
+    package func rectangles(
+        lines: RangeSet<Int>,
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle] {
+        lines.ranges.flatMap { rectangles(lines: $0, drawingIn: heights, scale: scale) }
+    }
+
+    private func rectangles(
+        lines range: Range<Int>,
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle] {
+        var rectangles = textRectangles(lines: range, drawingIn: heights, scale: scale)
         var rules: Set<Int> = []
         for line in range.clamped(to: rulesByLine.indices) {
             rules.formUnion(rulesByLine[line])
@@ -2368,14 +2421,23 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Returns the rectangles that move with the text of some of the block's lines, as
-    /// ``rectangles(lines:scale:)`` orders them, without those on the lines of ``formulaCards``.
-    private func textRectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
+    /// ``rectangles(lines:scale:)`` orders them, without those on the lines of ``formulaCards``
+    /// and without the rules of formulas that lie outside a band of heights.
+    private func textRectangles(
+        lines range: Range<Int>,
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle] {
         range.clamped(to: lines.indices)
             .filter { formulaCard(onLine: $0) == nil }
-            .flatMap { textRectangles(onLine: $0, scale: scale) }
+            .flatMap { textRectangles(onLine: $0, drawingIn: heights, scale: scale) }
     }
 
-    private func textRectangles(onLine line: Int, scale: CGFloat) -> [TextRectangle] {
+    private func textRectangles(
+        onLine line: Int,
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
         if lineBackgrounds.indices.contains(line) {
             rectangles += lineBackgrounds[line]
@@ -2383,7 +2445,11 @@ package final class CoreBlockLayout: UnitLayout {
         if lineDecorations.indices.contains(line) {
             rectangles += lineDecorations[line]?.rectangles(scale: scale) ?? []
         }
-        return rectangles + (formulaRules[line]?.map { $0.rectangle(scale: scale) } ?? [])
+        for rule in formulaRules[line] ?? []
+        where rule.frame.maxY > heights.lowerBound && rule.frame.minY < heights.upperBound {
+            rectangles.append(rule.rectangle(scale: scale))
+        }
+        return rectangles
     }
 
     /// Returns the rectangles that draw the task boxes on some of the block's lines, with the
@@ -2418,7 +2484,12 @@ package final class CoreBlockLayout: UnitLayout {
         }
         let top = Self.pixelAligned(boxTop(ofLines: range), in: context)
         let bottom = Self.pixelAligned(boxBottom(ofLines: range), in: context)
-        var rectangles = textRectangles(lines: range, scale: Self.scale(of: context))
+        let heights = Self.heightsDrawn(in: context)
+        var rectangles = textRectangles(
+            lines: range,
+            drawingIn: heights,
+            scale: Self.scale(of: context)
+        )
         var rules: Set<Int> = []
         for line in range.clamped(to: rulesByLine.indices) {
             rules.formUnion(rulesByLine[line])
@@ -2445,7 +2516,7 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         rectangles += taskBoxRectangles(lines: range)
-        let runs = glyphRuns(lines: range)
+        let runs = glyphRuns(lines: RangeSet(range), drawingIn: heights)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
         }
@@ -2463,11 +2534,25 @@ package final class CoreBlockLayout: UnitLayout {
         in context: CGContext,
         for traits: UITraitCollection
     ) {
-        let rectangles = textRectangles(onLine: card.line, scale: Self.scale(of: context))
-        let runs = glyphRuns(onLine: card.line)
+        let heights = Self.heightsDrawn(in: context)
+        let rectangles = textRectangles(
+            onLine: card.line,
+            drawingIn: heights,
+            scale: Self.scale(of: context)
+        )
+        let runs = glyphRuns(onLine: card.line, drawingIn: heights)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
         }
+    }
+
+    /// Returns the heights that a context draws, and ``ReplyLayout/lineReach`` more on either side.
+    private static func heightsDrawn(in context: CGContext) -> Range<CGFloat> {
+        let area = context.boundingBoxOfClipPath
+        guard !area.isNull else {
+            return 0..<0
+        }
+        return area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
     }
 
     /// Returns the pixels per point of a context.

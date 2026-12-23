@@ -302,6 +302,18 @@ package protocol UnitLayout: AnyObject {
     /// - Returns: The runs in the order of the lines.
     func glyphRuns(lines range: Range<Int>) -> [GlyphRun]
 
+    /// Returns the glyphs of some of the lines that can draw into a band of heights.
+    ///
+    /// A formula is one line, however tall it is. A layout can leave out its glyphs that the band
+    /// does not show, so that a strip or a tile does not draw the whole formula.
+    ///
+    /// - Parameters:
+    ///   - lines: The indices in ``lines``. Indices outside ``lines`` have no glyphs.
+    ///   - heights: The band in points from the top of the unit.
+    /// - Returns: The runs in the order of the lines, with every glyph whose ink reaches into the
+    ///   band. They can hold glyphs outside it too.
+    func glyphRuns(lines: RangeSet<Int>, drawingIn heights: Range<CGFloat>) -> [GlyphRun]
+
     /// Returns the rectangles of some of the lines, such as the backgrounds and underlines of
     /// their text.
     ///
@@ -320,12 +332,36 @@ package protocol UnitLayout: AnyObject {
     /// They are the ones that ``rectangles(lines:scale:)`` gives for each run of these lines. A
     /// rectangle that a table row draws behind or between its cells comes once.
     func rectangles(lines: RangeSet<Int>, scale: CGFloat) -> [TextRectangle]
+
+    /// Returns the rectangles of some of the lines that can draw into a band of heights.
+    ///
+    /// - Parameters:
+    ///   - lines: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
+    ///   - heights: The band in points from the top of the unit.
+    ///   - scale: The pixels per point of the display that the rectangles draw on.
+    /// - Returns: Every rectangle that reaches into the band, in the unit's coordinates. They can
+    ///   hold rectangles outside it too.
+    func rectangles(
+        lines: RangeSet<Int>,
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle]
 }
 
 extension UnitLayout {
-    /// Returns the glyphs of some of the lines, which need not follow each other.
-    package func glyphRuns(lines: RangeSet<Int>) -> [GlyphRun] {
+    package func glyphRuns(
+        lines: RangeSet<Int>,
+        drawingIn heights: Range<CGFloat>
+    ) -> [GlyphRun] {
         lines.ranges.flatMap { glyphRuns(lines: $0) }
+    }
+
+    package func rectangles(
+        lines: RangeSet<Int>,
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle] {
+        rectangles(lines: lines, scale: scale)
     }
 
     package func rectangles(lines: RangeSet<Int>, scale: CGFloat) -> [TextRectangle] {

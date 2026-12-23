@@ -2668,13 +2668,20 @@ package final class MarkdownSurfaceView: UIView {
         scale: CGFloat,
         traits: UITraitCollection
     ) -> StripContent {
+        let reach = ReplyLayout.lineReach
+        let heights = -reach..<plan.signature.height + reach
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
         for (unit, lines, offset) in plan.units {
-            for run in unit.layout.glyphRuns(lines: lines) {
+            let band = heights.lowerBound - offset..<heights.upperBound - offset
+            for run in unit.layout.glyphRuns(lines: lines, drawingIn: band) {
                 runs.append(run.offsetBy(dx: 0, dy: offset))
             }
-            for var rectangle in unit.layout.rectangles(lines: lines, scale: scale) {
+            for var rectangle in unit.layout.rectangles(
+                lines: lines,
+                drawingIn: band,
+                scale: scale
+            ) {
                 rectangle.frame = rectangle.frame.offsetBy(dx: 0, dy: offset)
                 rectangles.append(rectangle)
             }
@@ -2685,6 +2692,7 @@ package final class MarkdownSurfaceView: UIView {
                 of: card.units,
                 movedBy: -card.contentOffset,
                 in: card.frame.minX..<card.frame.maxX,
+                drawingIn: heights,
                 scale: scale
             )
             return StripContent.Card(
@@ -2717,12 +2725,14 @@ package final class MarkdownSurfaceView: UIView {
     ///     the unit's top.
     ///   - dx: How far the content moves to the right from where it lies before a scroll.
     ///   - columns: The horizontal range that shows the content, from the drawn area's left edge.
+    ///   - heights: The band of heights to draw, from the drawn area's top.
     ///   - scale: The number of pixels in a point.
     /// - Returns: The runs and rectangles of the content, moved into the drawn area.
     private static func cardContent(
         of units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)],
         movedBy dx: CGFloat,
         in columns: Range<CGFloat>,
+        drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> (runs: [GlyphRun], rectangles: [TextRectangle]) {
         let margin = StripRenderer.horizontalMargin
@@ -2731,12 +2741,17 @@ package final class MarkdownSurfaceView: UIView {
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
         for (unit, lines, offset) in units {
-            for run in unit.layout.glyphRuns(lines: lines) {
+            let band = heights.lowerBound - offset..<heights.upperBound - offset
+            for run in unit.layout.glyphRuns(lines: lines, drawingIn: band) {
                 if let run = run.trimmingGlyphs(outside: unmoved)?.offsetBy(dx: dx, dy: offset) {
                     runs.append(run)
                 }
             }
-            for var rectangle in unit.layout.rectangles(lines: lines, scale: scale) {
+            for var rectangle in unit.layout.rectangles(
+                lines: lines,
+                drawingIn: band,
+                scale: scale
+            ) {
                 rectangle.frame = rectangle.frame.offsetBy(dx: dx, dy: offset)
                 if rectangle.frame.maxX > reach.lowerBound, rectangle.frame.minX < reach.upperBound
                 {
