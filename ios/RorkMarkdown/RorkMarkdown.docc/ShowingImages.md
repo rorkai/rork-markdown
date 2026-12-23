@@ -109,8 +109,8 @@ that, return a smaller box for it.
 ### Handle taps
 
 A button in your view takes its own taps. A tap on an image inside a link opens the link unless your
-view handles the tap. The reader can select an image together with the text around it, but no
-selection starts on one. A copied image is its alternative text.
+view handles the tap, and a long press opens the link's menu. The reader can select an image together
+with the text around it, but no selection starts on one. A copied image is its alternative text.
 
 ### Show a picture full screen
 

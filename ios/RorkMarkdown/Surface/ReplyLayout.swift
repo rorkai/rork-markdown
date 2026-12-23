@@ -143,6 +143,19 @@ package struct PlacedImage {
     }
 }
 
+/// A link of a reply and the unit that holds it.
+package struct PlacedLink {
+    /// The link, with its rectangles in the coordinates of the unit.
+    package let link: LinkArea
+
+    package let unit: PlacedUnit
+
+    /// The destination, with its backslash escapes and character references resolved.
+    package var destination: String {
+        link.destination
+    }
+}
+
 /// Names a card of a reply across its layouts.
 package struct CardID: Hashable, Sendable {
     /// The id of the block at the root of the reply that holds the card.
@@ -2390,12 +2403,13 @@ package final class ReplyLayout {
     ///     distance is negative, by its id. A missing card has an offset of 0.
     ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
     ///     The method skips the links of a unit for which it returns `false`.
-    /// - Returns: The link whose text covers the point, or `nil` when no link does.
+    /// - Returns: The link whose text covers the point and the link's unit, or `nil` when no link
+    ///   does.
     package func link(
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:],
         where isShown: (PlacedUnit) -> Bool = { _ in true }
-    ) -> LinkArea? {
+    ) -> PlacedLink? {
         var owners: [PlacedUnit] = []
         for unit in units(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0))
         where isShown(unit) {
@@ -2420,7 +2434,7 @@ package final class ReplyLayout {
             if let link = owner.layout.links.first(where: { link in
                 link.frames.contains { $0.contains(local) }
             }) {
-                return link
+                return PlacedLink(link: link, unit: owner)
             }
         }
         return nil
