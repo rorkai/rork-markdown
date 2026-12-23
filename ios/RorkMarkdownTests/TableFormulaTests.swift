@@ -10,11 +10,16 @@ private func mathReply(
     _ text: String,
     width: CGFloat = LayoutSample.width,
     size: TextSize = .standard,
+    font: UIFont? = nil,
     isComplete: Bool = true
 ) async -> ReplyLayout {
+    var style = size.style
+    if let font {
+        style.table.headerFont = font
+    }
     let document = ReplyDocument(
         width: width,
-        style: size.style,
+        style: style,
         laysOutTextWithCore: true,
         mathDelimiters: .all
     )
@@ -73,9 +78,12 @@ func columnsHoldTheirFormulas(size: TextSize) async throws {
 }
 
 @MainActor
-@Test("A formula in a header wraps between its parts and asks for no more room than they do")
-func headerFormulaWraps() async throws {
-    let sum = (1...12).map { "x_{\($0)}" }.joined(separator: " + ")
+@Test(
+    "A formula in a header wraps between its parts and asks for no more room than they do",
+    arguments: [" + ", "+"]
+)
+func headerFormulaWraps(separator: String) async throws {
+    let sum = (1...12).map { "x_{\($0)}" }.joined(separator: separator)
     let whole = rows(of: await mathReply("| $\(sum)$ |\n| --- |", width: 2_000))
     let text = "| $\(sum)$ | What to know about this long sum of its twelve terms |\n| --- | --- |"
     let wrapped = try #require(rows(of: await mathReply(text)).first)
@@ -85,6 +93,28 @@ func headerFormulaWraps() async throws {
     let formula = try #require(wrapped.formulas.first)
     let (before, after) = carets(around: formula, in: wrapped)
     #expect(before.minY < after.minY)
+}
+
+@MainActor
+@Test("A cell shows the source of a formula that finds no room in its column")
+func formulaWithoutRoomShowsItsSource() async throws {
+    let formula = #"$\sqrt{a+b+c+d+e+f}$"#
+    let text = "A \(String(repeating: "a", count: 16))f[i](https://example.com) \(formula)"
+    let font = try #require(UIFont(name: "HelveticaNeue", size: 17))
+    let reply = await mathReply("| \(text) |\n| --- |", width: 176, font: font)
+    let row = try #require(rows(of: reply).first)
+    #expect(row.formulas.isEmpty)
+    #expect(row.text.hasSuffix(formula))
+    #expect(glyphCount(of: row) > 30)
+}
+
+@MainActor
+@Test("An open formula in a cell keeps the line separator at its end")
+func openFormulaKeepsItsLineSeparator() async throws {
+    let reply = await mathReply("| a |\n| --- |\n| b<br>\\(x\u{2028}", isComplete: false)
+    let row = try #require(rows(of: reply).last)
+    let formula = try #require(row.formulas.first)
+    #expect(formula.range.upperBound == row.textLength)
 }
 
 @MainActor

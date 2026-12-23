@@ -2089,6 +2089,22 @@ package final class CoreBlockLayout: UnitLayout {
         return (widths.max() ?? 0).rounded(.up)
     }
 
+    /// The UTF-16 offsets of ``text`` where a line can break inside a formula, in order.
+    package var formulaBreaks: [Int] {
+        guard !formulas.isEmpty else {
+            return []
+        }
+        let starts = lines.indices.flatMap { line in
+            let paragraph = paragraphs[placements[line].paragraph]
+            return pieces(onLine: line).map { paragraph.start + $0.piece.textRange.lowerBound }
+        }.sorted()
+        return formulas.flatMap { formula in
+            let first = starts.partitioningIndex { $0 >= formula.range.lowerBound }
+            let end = starts.partitioningIndex { $0 >= formula.range.upperBound }
+            return starts[first..<end].dropFirst()
+        }
+    }
+
     /// Finds the rules of the formulas on a line.
     private func findFormulaRules(onLine index: Int) -> [FormulaRule] {
         pieces(onLine: index).flatMap { piece, group, color in

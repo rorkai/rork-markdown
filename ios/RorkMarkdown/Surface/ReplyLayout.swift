@@ -4633,7 +4633,7 @@ package final class ReplyLayout {
                 imageRenderer: imageRenderer
             ),
             !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
-            !layout.drawsMissingGlyph
+            !layout.drawsMissingGlyph, !isCell || layout.formulaCards.isEmpty
         else {
             return nil
         }

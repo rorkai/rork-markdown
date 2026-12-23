@@ -24,8 +24,8 @@ package struct TableCellMeasures: Equatable, Sendable {
     /// Measures a cell that is laid out on lines that do not wrap.
     ///
     /// The core finds the words. The layout measures them, so that the widths come from the engine
-    /// that draws the cell. A word in the TeX of a formula has the width of the part of the formula
-    /// that holds it.
+    /// that draws the cell. A formula without spaces is one word of its TeX, but lines can break
+    /// inside it, so each part of a word between two such breaks counts on its own.
     ///
     /// - Parameters:
     ///   - layout: The cell's text, with its lines at the left edge.
@@ -34,6 +34,7 @@ package struct TableCellMeasures: Equatable, Sendable {
         text = layout.contentWidth
         word = 0
         piece = (layout as? CoreBlockLayout)?.widestFormulaPiece ?? 0
+        let breaks = (layout as? CoreBlockLayout)?.formulaBreaks ?? []
         var words = Self.words(in: layout.text, atMost: isHeader ? layout.textLength : 1)[...]
         for line in layout.lines.indices {
             let isLast = line + 1 == layout.lines.count
@@ -46,11 +47,23 @@ package struct TableCellMeasures: Equatable, Sendable {
             if !isHeader {
                 ranges = [layout.start(ofLine: line)..<ranges[0].upperBound]
             }
+            ranges = ranges.flatMap { Self.parts(of: $0, between: breaks) }
             for parts in layout.extents(of: ranges, onLine: line) {
                 word = max(word, Self.width(of: parts).rounded(.up))
             }
         }
         word = min(word, text)
+    }
+
+    /// Returns the parts of a range that lie between some offsets, which are in order.
+    private static func parts(of range: Range<Int>, between offsets: [Int]) -> [Range<Int>] {
+        let first = offsets.partitioningIndex { $0 > range.lowerBound }
+        let end = offsets.partitioningIndex { $0 >= range.upperBound }
+        guard first < end else {
+            return [range]
+        }
+        let bounds = [range.lowerBound] + offsets[first..<end] + [range.upperBound]
+        return zip(bounds, bounds.dropFirst()).map { $0..<$1 }
     }
 
     /// Returns the width that the parts of a word take on a line, without other text between them.
