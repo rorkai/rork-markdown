@@ -80,6 +80,10 @@ struct Scenario {
         /// which holds formulas in every paragraph.
         case scrollMath = "scroll-math"
 
+        /// Scrolls down and back up through eight finished replies like that of `stream-math`,
+        /// each with other letters in its formulas.
+        case scrollMathChat = "scroll-math-chat"
+
         /// Scrolls through the reply of `scroll-long` as that run does, and switches its text
         /// between two sizes every ``Scenario/restyleInterval``, so the reply lays out again while
         /// it scrolls.
@@ -178,6 +182,7 @@ struct Scenario {
         /// Whether the core parser reads the run's reply from text with formulas.
         var readsMath: Bool {
             self == .streamMath || self == .streamMathLimits || self == .scrollMath
+                || self == .scrollMathChat
         }
 
         /// Whether the run opens one finished reply instead of streaming or scrolling.
@@ -317,10 +322,11 @@ struct Scenario {
     /// length of the code block of `stream-code`, `-card-lines 60` sets the length of the code
     /// cards of `card-sideways` and `scroll-cards`, and `-renderer streaming` draws code blocks
     /// with a renderer of the kind that ``RendererKind`` names. `-select 1` selects all the text
-    /// of the last message once it shows, `-math 0` turns math off in the reply of `stream-math`,
-    /// `stream-math-limits` and `scroll-math`, and `-keep-place 0` lets the rows of
-    /// `scroll-up-transcript` move the text at the top of the screen. The SwiftUI transcript
-    /// always draws the built-in block and holds no selection, so its runs have neither.
+    /// of the last message once it shows, `-math 0` turns math off in the replies of `stream-math`,
+    /// `stream-math-limits`, `scroll-math` and `scroll-math-chat`, and `-keep-place 0` lets the
+    /// rows of `scroll-up-transcript` move the text at the top of the screen. The SwiftUI
+    /// transcript always draws the built-in block and holds no selection, so its runs have
+    /// neither.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
