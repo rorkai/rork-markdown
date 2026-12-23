@@ -406,7 +406,7 @@ extension ReplyLayout {
     /// - Returns: `nil` if `end` does not come after `start`, when the text has no formatting, and
     ///   while a new style or image renderer waits for the layout.
     package func copiedHTML(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String? {
-        var blocks: [[HTMLExcerpt]] = []
+        var blocks: [HTMLExcerpt] = []
         var last: ReplyUnitID?
         var isComplete = true
         forEachUnit(from: start, to: end) { unit, range, _ in
@@ -420,7 +420,7 @@ extension ReplyLayout {
             if let last, last.isInSameBlock(as: unit.id) {
                 blocks[blocks.count - 1].append(excerpt)
             } else {
-                blocks.append([excerpt])
+                blocks.append(HTMLExcerpt(excerpt))
             }
             last = unit.id
             return true
@@ -430,7 +430,7 @@ extension ReplyLayout {
 
     /// Finds the records behind a range of a unit's text, or returns `nil` when a new style or image
     /// renderer waits for the layout and gives another text.
-    private func htmlExcerpt(_ selection: Range<Int>, of unit: PlacedUnit) -> HTMLExcerpt? {
+    private func htmlExcerpt(_ selection: Range<Int>, of unit: PlacedUnit) -> HTMLExcerpt.Unit? {
         guard let (shown, style) = shownUnit(unit.id) else {
             return nil
         }
@@ -444,6 +444,7 @@ extension ReplyLayout {
                 style: style,
                 width: width,
                 children: isRow ? nil : shown.children,
+                cuts: shown.cuts,
                 fonts: layout is CoreBlockLayout ? .shared : nil,
                 imageRenderer: imageRenderer,
                 locatesRecords: true
@@ -474,12 +475,14 @@ extension ReplyLayout {
         if isRow {
             ranges.replaceSubrange(0..<2, with: [0..<length, 0..<length])
         }
-        return HTMLExcerpt(
-            records: shown.block.records,
-            ranges: ranges,
+        let outer = [Range<Int>?](repeating: 0..<length, count: shown.cardContainers.count)
+        return HTMLExcerpt.Unit(
+            containers: shown.containers,
+            records: shown.cardContainers + shown.block.records,
+            ranges: outer + ranges,
+            firstRecord: shown.firstRecord,
             layout: unit.layout,
-            selection: selection,
-            firstPosition: shown.children?.positions.lowerBound ?? 0
+            selection: selection
         )
     }
 

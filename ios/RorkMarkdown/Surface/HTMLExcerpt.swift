@@ -5,21 +5,120 @@ import Foundation
 /// The HTML holds the characters of the plain copy with tags around them for the structure, bold,
 /// italic and struck text, code and links. It names no typeface and no color. An image is its
 /// alternative text, because an app would load the picture of an `<img>`.
+///
+/// The excerpt covers one block of the reply. A block can be laid out in several units, and a card
+/// splits the lists and quotes around it. The excerpt joins the records of the units again, so that
+/// such a list stays one list.
 struct HTMLExcerpt {
-    /// The records of the unit.
-    let records: [PatchRecord]
+    /// The selected part of one laid-out unit.
+    struct Unit {
+        /// The containers of the unit's own records, as ``LayoutUnit/containers`` gives them.
+        var containers: [BlockPiece.Container]
 
-    /// The UTF-16 offsets of what each record shows, as ``BlockText/recordRanges`` gives them.
-    let ranges: [Range<Int>?]
+        /// The records of the containers, then the unit's own.
+        var records: [PatchRecord]
 
-    /// The layout that shows the unit.
-    let layout: any UnitLayout
+        /// The UTF-16 offsets of what each record shows, as ``BlockText/recordRanges`` gives them.
+        var ranges: [Range<Int>?]
 
-    /// The selected UTF-16 offsets, which hold at least one character.
-    let selection: Range<Int>
+        /// The index in the block of the first record of the unit's own.
+        var firstRecord: Int
 
-    /// The position of the unit's first child among all children of its block.
-    let firstPosition: Int
+        /// The layout that shows the unit.
+        var layout: any UnitLayout
+
+        /// The selected UTF-16 offsets, which hold at least one character.
+        var selection: Range<Int>
+    }
+
+    /// A layout with the offset where its text starts in the text of all units.
+    private struct Part {
+        var start: Int
+        var layout: any UnitLayout
+    }
+
+    /// The records of all units, where each container comes once.
+    private var records: [PatchRecord] = []
+
+    /// The offsets of what each record shows, in the text of all units with a line break between
+    /// them.
+    private var ranges: [Range<Int>?] = []
+
+    private var parts: [Part] = []
+    private var length = 0
+    private var selection = 0..<0
+
+    /// The positions of the first records in the containers that start above the excerpt, by the
+    /// index of the container.
+    private var firstPositions: [Int: Int] = [:]
+
+    /// The containers that the last record lies in, outermost first, with the index of each in the
+    /// block and in ``records``.
+    private var openContainers: [(record: Int, index: Int)] = []
+
+    /// Creates an excerpt from the first selected unit of a block.
+    init(_ unit: Unit) {
+        append(unit)
+    }
+
+    /// Adds the next selected unit of the same block.
+    ///
+    /// The records of the unit go into the containers that it shares with the unit above.
+    mutating func append(_ unit: Unit) {
+        let start = parts.isEmpty ? 0 : length + 1
+        let selected = (start + unit.selection.lowerBound)..<(start + unit.selection.upperBound)
+        selection = parts.isEmpty ? selected : selection.lowerBound..<selected.upperBound
+        length = start + unit.layout.textLength
+        parts.append(Part(start: start, layout: unit.layout))
+
+        let shared = zip(openContainers, unit.containers).prefix { $0.record == $1.record }.count
+        openContainers.removeSubrange(shared...)
+        let shownRanges = unit.ranges.map { range in
+            range.map { (start + $0.lowerBound)..<(start + $0.upperBound) }
+        }
+        for (depth, container) in openContainers.enumerated() {
+            records[container.index].size += unit.records[depth].size - UInt32(shared - depth)
+            if let shown = shownRanges[depth] {
+                let first = ranges[container.index]?.lowerBound ?? shown.lowerBound
+                ranges[container.index] = first..<shown.upperBound
+            }
+        }
+        for (offset, container) in unit.containers[shared...].enumerated() {
+            firstPositions[records.count + offset] = container.position
+            openContainers.append((container.record, records.count + offset))
+        }
+        let first = records.count + unit.containers.count - shared
+        records += unit.records[shared...]
+        ranges += shownRanges[shared...]
+        openContainers.removeAll { $0.index + Int(records[$0.index].size) < records.count }
+        openLastContainers(from: first, startingAt: unit.firstRecord)
+    }
+
+    /// Finds the lists, items and quotes that the last record lies in and that a later unit can go
+    /// on with.
+    ///
+    /// A record can count more records than the unit holds, because a card splits it. The excerpt
+    /// counts those only when their unit comes.
+    ///
+    /// - Parameters:
+    ///   - first: The index in ``records`` of the first record of the last unit's own.
+    ///   - record: The index of that record in the block.
+    private mutating func openLastContainers(from first: Int, startingAt record: Int) {
+        var index = first
+        while index < records.count {
+            let next = index + max(1, Int(records[index].size))
+            guard next >= records.count else {
+                index = next
+                continue
+            }
+            records[index].size = UInt32(records.count - index)
+            guard [.list, .item, .quote].contains(records[index].kind) else {
+                return
+            }
+            openContainers.append((record + index - first, index))
+            index += 1
+        }
+    }
 
     /// Writes blocks as HTML.
     ///
@@ -27,12 +126,11 @@ struct HTMLExcerpt {
     /// tags, so that it pastes into a line. Lists, quotes and tables around a selection are left out
     /// when it lies in a single block or cell inside them.
     ///
-    /// - Parameter blocks: The selected units of each block, in document order.
+    /// - Parameter blocks: The selected part of each block, in document order.
     /// - Returns: The HTML, or `nil` when the text has no formatting.
-    static func html(of blocks: [[HTMLExcerpt]]) -> String? {
+    static func html(of blocks: [HTMLExcerpt]) -> String? {
         let html =
-            blocks.count == 1 && blocks[0].count == 1
-            ? blocks[0][0].innermost(0) : blocks.map { Self.html(of: $0) }.joined()
+            blocks.count == 1 ? blocks[0].innermost(0) : blocks.map { $0.html(of: 0) }.joined()
         return html.contains("<") ? opening + html : nil
     }
 
@@ -49,22 +147,6 @@ struct HTMLExcerpt {
 
     /// The start of code inside a line, whose spaces HTML would join without the style.
     private static let codeOpening = "<code style=\"white-space: pre-wrap\">"
-
-    /// Returns a block that can have several units, such as a list with an item in each of them.
-    private static func html(of units: [HTMLExcerpt]) -> String {
-        guard let first = units.first, let root = first.records.first else {
-            return ""
-        }
-        let tags = first.tags(of: 0)
-        let separator =
-            switch root.kind {
-            case .code: "\n"
-            case .html, .math: "<br>"
-            default: ""
-            }
-        return tags.opening + units.map { $0.content(of: 0) }.joined(separator: separator)
-            + tags.closing
-    }
 
     /// Returns the selected part of a record without the blocks around it that it does not need.
     private func innermost(_ index: Int) -> String {
@@ -136,7 +218,7 @@ struct HTMLExcerpt {
         case .code: return ("<pre><code>", "</code></pre>")
         case .list where record.flags & 1 != 0:
             let first = children(of: index).firstIndex(where: isSelected) ?? 0
-            let number = Int(record.values[0]) + (index == 0 ? firstPosition : 0) + first
+            let number = Int(record.values[0]) + firstPositions[index, default: 0] + first
             return (number == 1 ? "<ol>" : "<ol start=\"\(number)\">", "</ol>")
         case .list: name = "ul"
         case .item: name = "li"
@@ -165,14 +247,21 @@ struct HTMLExcerpt {
         return ["http", "https", "mailto", "tel"].contains(address[..<colon].lowercased())
     }
 
-    /// Returns the selected text of a record as the plain copy gives it.
+    /// Returns the selected text of a record as the plain copy gives it, with a line break between
+    /// units.
     private func text(of index: Int) -> String {
-        guard let range = ranges[index], range.overlaps(selection) else {
+        guard let range = ranges[index]?.clamped(to: selection), !range.isEmpty else {
             return ""
         }
-        return ReplyLayout.copyCharacters(
-            of: layout.copiedText(in: range.clamped(to: selection)) ?? ""
-        )
+        let first = parts.partitioningIndex { $0.start > range.lowerBound } - 1
+        let texts = parts[first...].prefix { $0.start < range.upperBound }.map { part in
+            let end = part.start + part.layout.textLength
+            let shown = range.clamped(to: part.start..<end)
+            return part.layout.copiedText(
+                in: (shown.lowerBound - part.start)..<(shown.upperBound - part.start)
+            ) ?? ""
+        }
+        return ReplyLayout.copyCharacters(of: texts.joined(separator: "\n"))
     }
 
     private func isSelected(_ index: Int) -> Bool {

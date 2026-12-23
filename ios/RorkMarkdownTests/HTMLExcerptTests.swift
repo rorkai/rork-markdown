@@ -123,6 +123,37 @@ private let samples = [
             + "</ul>"
     ),
     HTMLSample(
+        "list items that start with code and go on below it",
+        "3. ```\n   a\n   ```\n   b\n4. - ```\n     c\n     ```\n   - d\n\n   e",
+        gives: "<ol start=\"3\"><li><pre><code>a</code></pre><p>b</p></li>"
+            + "<li><ul><li><pre><code>c</code></pre></li><li>d</li></ul><p>e</p></li></ol>"
+    ),
+    HTMLSample(
+        "a list from the code in its second item",
+        "1. a\n2. b\n   ```\n   c\n   d\n   ```\n   e\n3. f",
+        selecting: "d\ne\n3.\tf",
+        gives: "<ol start=\"2\"><li><pre><code>d</code></pre><p>e</p></li><li>f</li></ol>"
+    ),
+    HTMLSample(
+        "a list from the text below the code in an item",
+        "1. a\n2. ```\n   c\n   ```\n   e\n3. f",
+        selecting: "e\n3.\tf",
+        gives: "<ol start=\"2\"><li>e</li><li>f</li></ol>"
+    ),
+    HTMLSample(
+        "code inside a list",
+        "- a\n  ```\n  b\n  c\n  ```",
+        selecting: "b\nc",
+        gives: "<pre><code>b\nc</code></pre>"
+    ),
+    HTMLSample(
+        "a quote that long code splits",
+        "> a\n>\n> ```\n" + (1...40).map { "> \($0)\n" }.joined() + "> ```\n>\n> > b",
+        gives: "<blockquote><p>a</p><pre><code>"
+            + (1...40).map { "\($0)" }.joined(separator: "\n")
+            + "</code></pre><blockquote><p>b</p></blockquote></blockquote>"
+    ),
+    HTMLSample(
         "list items from the middle of the first one",
         "3. one\n4. two\n   - deep\n5. three",
         selecting: "wo\n◦\tdeep\n5.\tth",

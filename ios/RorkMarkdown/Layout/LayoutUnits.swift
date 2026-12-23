@@ -420,6 +420,14 @@ package struct LayoutUnit: Sendable {
     /// The index of the unit's first record in the whole block.
     let firstRecord: Int
 
+    /// The records that hold the unit's own ones and that other units can share, outermost first.
+    let containers: [BlockPiece.Container]
+
+    /// The records of the lists, items and quotes around a card, which ``block`` lacks.
+    ///
+    /// Their sizes cover only the unit.
+    let cardContainers: [PatchRecord]
+
     /// The length of the source that the unit covers, in UTF-16 code units.
     let sourceLength: Int
 
@@ -511,8 +519,16 @@ package struct LayoutUnit: Sendable {
             isRightToLeft: piece?.isRightToLeft ?? false
         )
         firstRecord = records.lowerBound
+        let outer = piece?.content == .card ? piece?.containers ?? [] : []
+        self.containers = outer + containers
+        cardContainers = outer.enumerated().map { [count = unitRecords.count] depth, container in
+            var record = block.records[container.record]
+            record.size = UInt32(outer.count - depth + count)
+            return record
+        }
         sourceLength = range.count
-        retainedBytes = 2 * range.count + Self.byteCount(of: unitRecords)
+        retainedBytes =
+            2 * range.count + Self.byteCount(of: unitRecords) + Self.byteCount(of: cardContainers)
         (halfEms, paragraphs, lineBreaks) = Self.textCounts(
             of: block.records[records],
             rootKind: unitRecords.first?.kind
