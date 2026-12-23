@@ -109,8 +109,8 @@ public struct MarkdownBlock: Hashable, Sendable {
     ///
     /// Use it to set a space without knowing the default one, which `padding(_:_:)` adds to. The
     /// space replaces padding that the block has from earlier modifiers too, and padding from later
-    /// modifiers adds to it. Edges that are not in `edges` keep their space. Only blocks at the top
-    /// level of the reply get the space, as with padding.
+    /// modifiers adds to it. Edges that are not in `edges` keep their space. Inside a list or a
+    /// quote, only code blocks get the space, as with padding.
     ///
     /// ```swift
     /// configuration.content
