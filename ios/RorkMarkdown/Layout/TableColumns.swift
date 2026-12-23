@@ -11,16 +11,21 @@ package struct TableCellMeasures: Equatable, Sendable {
     /// In any other cell, it is the width of the first line up to the end of the cell's first word.
     package var word: CGFloat
 
+    /// The width of the widest part of a formula that no line can break, or 0 without a formula.
+    package var piece: CGFloat
+
     /// Creates the measures of a cell from its widths.
-    package init(text: CGFloat, word: CGFloat) {
+    package init(text: CGFloat, word: CGFloat, piece: CGFloat = 0) {
         self.text = text
         self.word = word
+        self.piece = piece
     }
 
     /// Measures a cell that is laid out on lines that do not wrap.
     ///
     /// The core finds the words. The layout measures them, so that the widths come from the engine
-    /// that draws the cell.
+    /// that draws the cell. A word in the TeX of a formula has the width of the part of the formula
+    /// that holds it.
     ///
     /// - Parameters:
     ///   - layout: The cell's text, with its lines at the left edge.
@@ -28,6 +33,7 @@ package struct TableCellMeasures: Equatable, Sendable {
     package init(of layout: any UnitLayout, isHeader: Bool) {
         text = layout.contentWidth
         word = 0
+        piece = (layout as? CoreBlockLayout)?.widestFormulaPiece ?? 0
         var words = Self.words(in: layout.text, atMost: isHeader ? layout.textLength : 1)[...]
         for line in layout.lines.indices {
             let isLast = line + 1 == layout.lines.count
@@ -76,7 +82,11 @@ package struct TableCellMeasures: Equatable, Sendable {
 
     /// Returns the measures that hold both these measures and others.
     package func union(_ other: TableCellMeasures) -> TableCellMeasures {
-        TableCellMeasures(text: max(text, other.text), word: max(word, other.word))
+        TableCellMeasures(
+            text: max(text, other.text),
+            word: max(word, other.word),
+            piece: max(piece, other.piece)
+        )
     }
 }
 
@@ -180,7 +190,8 @@ package struct TableColumns: Equatable, Sendable {
     /// Sets the widths of a table's columns from the text of its cells, with the core's rules.
     ///
     /// The columns run from right to left when the first letter of the table belongs to
-    /// right-to-left text. When the core fails, the columns share the width of the reply equally.
+    /// right-to-left text. When the core fails, the columns share the width of the reply equally,
+    /// but none is narrower than a part of a formula that no line can break.
     ///
     /// When some text has to wrap and the padding leaves less than 6 em beside it, the columns fit a
     /// wider reply. They then keep room for text, and the table scrolls.
@@ -199,17 +210,19 @@ package struct TableColumns: Equatable, Sendable {
     ) {
         let count = rows.first?.cells.count ?? 0
         var texts = [CGFloat](repeating: 0, count: count)
+        var pieces = texts
         var cells: [RmdCellWidths] = []
         cells.reserveCapacity(rows.reduce(0) { $0 + min(count, $1.cells.count) })
         for row in rows {
             for (column, cell) in row.cells.prefix(count).enumerated() {
                 texts[column] = max(texts[column], cell.text)
+                pieces[column] = max(pieces[column], cell.piece)
                 cells.append(
                     RmdCellWidths(
                         column: UInt32(column),
                         text: Float(cell.text),
                         word: Float(cell.word),
-                        piece: 0
+                        piece: Float(cell.piece)
                     )
                 )
             }
@@ -226,7 +239,7 @@ package struct TableColumns: Equatable, Sendable {
         let status = rmd_table_column_widths(cells, cells.count, count, metrics, &fitted)
         let equal = max(0, room / CGFloat(max(1, count)) - sides)
         self.init(
-            widths: fitted.map { status == RMD_OK ? CGFloat($0) : equal },
+            widths: status == RMD_OK ? fitted.map { CGFloat($0) } : pieces.map { max($0, equal) },
             padding: padding,
             isRightToLeft: rows.lazy.compactMap(\.isRightToLeft).first ?? false,
             width: width

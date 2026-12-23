@@ -17,7 +17,7 @@ package struct LinkArea: Equatable, Sendable {
     /// The destination, with its backslash escapes and character references resolved.
     package var destination: String
 
-    /// The link's text as the reader sees it.
+    /// The link's text as the reader sees it, with each formula as its source.
     package var text: String
 
     /// The UTF-16 offsets of the link in ``UnitLayout/text``.

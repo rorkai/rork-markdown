@@ -14,12 +14,26 @@ private let gauges = """
     Pick the one that suits your garden.
     """
 
+/// A table whose first column grows twice for a formula after its cells wrapped, the second time
+/// past the width of the reply.
+private let bodies = #"""
+    | What to look for in the notes | What to know before you work it out |
+    | --- | --- |
+    | Speed $v$ of the body from start to end | How far it gets in every single second |
+    | $\sqrt{a^2 + b^2 + c^2 + d^2}$ | The length of $v$ from its four parts |
+    | Work done | $W = Fs$ along the road |
+    | $\frac{m_1 v_1 + m_2 v_2 + m_3 v_3 + m_4 v_4}{m_1 + m_2}$ | Four bodies |
+
+    Write the units down first.
+    """#
+
 @MainActor
 private func document(engine: TextEngine) -> ReplyDocument {
     ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        laysOutTextWithCore: engine.laysOutTextWithCore,
+        mathDelimiters: .all
     )
 }
 
@@ -31,9 +45,13 @@ private func rows(of reply: ReplyLayout) -> [(row: TableRowLayout, top: CGFloat)
 }
 
 @MainActor
-private func laidOut(_ text: String, engine: TextEngine) async -> ReplyLayout {
+private func laidOut(
+    _ text: String,
+    engine: TextEngine,
+    isComplete: Bool = true
+) async -> ReplyLayout {
     let document = document(engine: engine)
-    document.update(text: text, isComplete: true)
+    document.update(text: text, isComplete: isComplete)
     await document.layout.laidOut()
     return document.layout
 }
@@ -41,15 +59,17 @@ private func laidOut(_ text: String, engine: TextEngine) async -> ReplyLayout {
 @MainActor
 @Test(
     "A table that streams in gets shorter only where it starts to scroll and ends as a whole one",
-    arguments: TextEngine.allCases
+    arguments: [(TextEngine.textKit, gauges), (.core, gauges), (.core, bodies)]
 )
-func streamingTableOnlyGrows(engine: TextEngine) async throws {
+func streamingTableOnlyGrows(engine: TextEngine, source: String) async throws {
     let document = document(engine: engine)
     let reply = document.layout
     var heights: [CGFloat] = []
+    var firstWidth = CGFloat.infinity
+    var widensAfterWrapping = false
     var scrolls = false
-    for length in stride(from: 1, to: gauges.count, by: 3) {
-        let text = String(gauges.prefix(length))
+    for length in stride(from: 1, to: source.count, by: 3) {
+        let text = String(source.prefix(length))
         document.update(text: text, isComplete: false)
         await reply.laidOut()
         let table = rows(of: reply)
@@ -57,21 +77,27 @@ func streamingTableOnlyGrows(engine: TextEngine) async throws {
         let shown = table.map(\.row.height)
         let startsToScroll = !scrolls && table.contains { $0.row.columns.scrolls }
         if startsToScroll {
-            let whole = rows(of: await laidOut(text, engine: engine)).map(\.row.height)
-            #expect(shown == whole, "at \(length)")
-            #expect(heights[0] > shown[0])
+            let whole = rows(of: await laidOut(text, engine: engine, isComplete: false))
+            #expect(shown == whole.map(\.row.height), "at \(length)")
+            #expect(try #require(heights.first) > shown[0])
             scrolls = true
         } else {
             let grows = zip(heights, shown).allSatisfy { $0 <= $1 }
             #expect(grows, "\(heights) to \(shown) at \(length)")
+            if let header = table.first?.row, header.lines.count > header.cellCount {
+                let width = header.columns.widths[0]
+                widensAfterWrapping = widensAfterWrapping || (!scrolls && width > firstWidth)
+                firstWidth = width
+            }
         }
         #expect(shown.count >= heights.count)
         heights = shown
     }
+    #expect(widensAfterWrapping)
     #expect(scrolls)
-    document.update(text: gauges, isComplete: true)
+    document.update(text: source, isComplete: true)
     await reply.laidOut()
-    let whole = await laidOut(gauges, engine: engine)
+    let whole = await laidOut(source, engine: engine)
     let expected = rows(of: whole)
     let streamed = rows(of: reply)
     try #require(expected.count == 5)

@@ -369,24 +369,23 @@ package struct TableLayout {
     /// Returns whether the columns have room for all the text of a row.
     ///
     /// A column can hold only narrow letters in the rows that an estimate measured. A wide character
-    /// in another row would then lie over the next column.
+    /// in another row would then lie over the next column. A formula in such a row can also have a
+    /// part that no line can break and that is wider than its column.
     ///
     /// - Parameter index: The index of the row in the table, from 0 for the header row.
     /// - Returns: `false` if an estimated column narrower than 2 em cannot hold the row's text on
-    ///   one line.
+    ///   one line, or if an estimated column of any width cannot hold a part of a formula.
     package mutating func hasRoom(forRow index: Int) -> Bool {
         guard measured.isEstimate else {
-            return true
-        }
-        let widths = measured.columns.widths
-        let narrow = widths.indices.filter { widths[$0] < 2 * pointSize }
-        guard !narrow.isEmpty else {
             return true
         }
         var row =
             measuredRows[index]
             ?? TableRow(unit: units[units.startIndex + index], layOut: layOut)
-        let hasRoom = narrow.allSatisfy { row.unwrappedWidth(ofColumn: $0) <= widths[$0] }
+        let hasRoom = measured.columns.widths.enumerated().allSatisfy { column, width in
+            row.widestFormulaPiece(ofColumn: column) <= width
+                && (width >= 2 * pointSize || row.unwrappedWidth(ofColumn: column) <= width)
+        }
         measuredRows[index] = row
         return hasRoom
     }
