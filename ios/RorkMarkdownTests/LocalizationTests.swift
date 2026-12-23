@@ -3,6 +3,9 @@ import Testing
 
 @testable import RorkMarkdown
 
+/// What VoiceOver reads for the copy button of a code block in the language of the test run.
+let copyLabel = String(localized: "Copy", bundle: .module)
+
 /// The words in the code are the English ones, so the catalog has no table for English.
 @Test("Every language of the library has all of its words")
 func languagesAreComplete() throws {

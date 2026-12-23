@@ -441,14 +441,6 @@ package final class CardView: UIView, UIScrollViewDelegate {
     private func updateCopyButton() {
         let symbols = Self.symbols(pointSize: symbolSize)
         copyButton.setImage(showsCopied ? symbols.copied : symbols.copy, for: .normal)
-        copyButton.accessibilityLabel = Self.copyLabel(showsCopied: showsCopied)
-    }
-
-    /// Returns what VoiceOver reads for the copy button of a code block.
-    static func copyLabel(showsCopied: Bool) -> String {
-        showsCopied
-            ? String(localized: "Copied", bundle: #bundle)
-            : String(localized: "Copy", bundle: #bundle)
     }
 
     /// The copy button's symbols at each point size that a card used or that loaded ahead.

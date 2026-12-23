@@ -157,7 +157,7 @@ Every feature works with these settings, and a pull request that changes renderi
 The commands of a link's menu and what VoiceOver reads for a copy button are in `ios/RorkMarkdown/Localizable.xcstrings`. Code reads them with `String(localized: "Copy Link", bundle: #bundle)`. iOS takes their language from the app and not from the phone, so an app that exists only in English keeps an English menu on a German phone, as it does for the system's own menus.
 
 - Use the word that iOS shows for the same command. The catalog has the words of iOS 27.2 (2026-12-23), where a code block's button reads "Copy" and then "Copied".
-- Add a language only if iOS has every word of the catalog in it. An app in any other language gets an English menu, which reads better than a menu in two languages.
+- Add a language only if iOS has every word of the catalog in it. In an app in any other language, iOS takes the reader's next language that the catalog has, or English, as it does for its own menus. A catalog with a part of the words would give a menu in two languages.
 - A word that belongs to the reply, such as "checked" for a task, follows the reply's language and stays out of the catalog.
 - A regional variant with the same words as its language, such as Canadian French, needs no entry.
 

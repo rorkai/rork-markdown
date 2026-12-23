@@ -4587,7 +4587,9 @@ private final class CopyCodeElement: CardContentElement {
 
     override var accessibilityLabel: String? {
         get {
-            CardView.copyLabel(showsCopied: showsCopied())
+            showsCopied()
+                ? String(localized: "Copied", bundle: #bundle)
+                : String(localized: "Copy", bundle: #bundle)
         }
         set {}
     }
