@@ -249,6 +249,22 @@ extension StripTests {
         #expect(card.scrollView.contentOffset.x == 96)
         #expect(hosted.surface.countStaleVisibleStrips() == 0)
     }
+
+    @Test("Strips narrow a card with its reply before the text is laid out again")
+    func stripsNarrowACardWithItsReply() async throws {
+        try await loadStripRenderer()
+        let jobs = HeldJobs()
+        jobs.isHolding = false
+        let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true, jobs: jobs)
+        try #require(hosted.surface.countStaleVisibleStrips() == 0)
+        jobs.isHolding = true
+        hosted.surface.setsReplyWidth = false
+        hosted.document.layout.setWidth(hosted.surface.bounds.width - 40)
+        try #require(hosted.surface.countStaleVisibleStrips() > 0)
+        hosted.surface.setNeedsLayout()
+        await settle(hosted)
+        #expect(hosted.surface.countStaleVisibleStrips() == 0)
+    }
 }
 
 extension StripTests {
