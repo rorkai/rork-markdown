@@ -380,7 +380,7 @@ func softLineBreakEstimatesMatchLayout() async throws {
 @MainActor
 @Test("A long Japanese text waits for its parse at a height within a tenth of its layout")
 func longWideTextWaitsNearItsHeight() async throws {
-    let text = Array(repeating: try japaneseParagraph(), count: 20).joined(separator: "\n\n")
+    let text = Array(repeating: try japaneseParagraph(), count: 60).joined(separator: "\n\n")
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     try #require(text.utf8.count >= document.largeTextLength)
     document.update(text: text, isComplete: true)

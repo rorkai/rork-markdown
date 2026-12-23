@@ -51,7 +51,7 @@ import UIKit
 /// within a few milliseconds has its exact height in its first frame. A longer one lays out
 /// what is on screen first and estimates the rest, then swaps in the exact heights at once.
 ///
-/// A text of 16 KB or more that does not continue the text before it, such as a finished reply
+/// A text of 40 KB or more that does not continue the text before it, such as a finished reply
 /// that a conversation opens, is parsed away from the main thread. Until the parse ends, the
 /// view is as tall as an estimate from the width and the lines of the text. The
 /// blocks keep that height when they arrive, unless the spacing between them alone is taller,
