@@ -35,10 +35,10 @@ scrolls sideways.
 To change how headings and code blocks look, write a ``MarkdownHeadingStyle`` or a
 ``MarkdownCodeBlockStyle``. A block style can set a font, a color, padding and a background box
 with a border, and a code block style can hide the row with the language. A
-``MarkdownTableStyle`` sets the fonts, the colors, the border and the space in the cells of
-tables. To color or underline text inside the blocks, such as links and code spans, pass text
-attributes for a ``MarkdownInlineElement``. Set the space between blocks with
-`markdownBlockSpacing(_:)`.
+``MarkdownTableStyle`` sets the look of the text, the background and the border of tables. It
+also sets how much space each cell leaves around its text. To color or underline text inside the
+blocks, such as links and code spans, pass text attributes for a ``MarkdownInlineElement``. Set
+the space between blocks with `markdownBlockSpacing(_:)`.
 
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
