@@ -148,7 +148,7 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// A display formula at the root of the reply has none, because its whole block scrolls on one
     /// card, across ``contentWidth``.
-    package private(set) var formulaCards: [FormulaCard] = []
+    package var formulaCards: [FormulaCard] { blockDrawing.formulaCards }
 
     /// The formulas that show their source and have not closed, by the offsets of their opening
     /// delimiters in the reply's source.
@@ -225,7 +225,7 @@ package final class CoreBlockLayout: UnitLayout {
         var inkExtents = TextDecorations.InkExtents()
         var rectangleCount = 0
         for index in lineDecorations.indices {
-            lineDecorations[index]?.prepareUnderlines(using: &inkExtents)
+            blockDrawing.lineDecorations[index]?.prepareUnderlines(using: &inkExtents)
             rectangleCount += lineDecorations[index]?.preparedRectangleCount ?? 0
         }
         retainedBytes =
@@ -237,102 +237,30 @@ package final class CoreBlockLayout: UnitLayout {
     package static let inkTolerance: CGFloat = 1.0 / 64.0
 
     private let style: LayoutStyle
-    private var paragraphs: [Paragraph] = []
-    private var lineParts: [[LinePart]] = []
-    private var placements: [LinePlacement] = []
 
-    /// The fonts of the core's font instances that the runs use.
-    private var instanceFonts: [UInt16: UIFont] = [:]
+    /// What the block draws, which the layout fills in while it lays out and a strip reads later on
+    /// another thread.
+    private var blockDrawing = BlockDrawing()
 
-    /// The color of the text up to each UTF-16 offset of ``text``, in the order of the text.
-    private var textColors: [(end: Int, color: UIColor)] = []
+    private var paragraphs: [BlockDrawing.Paragraph] { blockDrawing.paragraphs }
+    private var lineParts: [[BlockDrawing.LinePart]] { blockDrawing.lineParts }
+    private var placements: [BlockDrawing.LinePlacement] { blockDrawing.placements }
+    private var instanceFonts: [UInt16: UIFont] { blockDrawing.instanceFonts }
+    private var textColors: [(end: Int, color: UIColor)] { blockDrawing.textColors }
+    private var lineBackgrounds: [[TextRectangle]] { blockDrawing.lineBackgrounds }
+    private var lineDecorations: [TextDecorations?] { blockDrawing.lineDecorations }
+    private var formulaRules: [Int: [FormulaRule]] { blockDrawing.formulaRules }
+    private var shapes: BlockShapes { blockDrawing.shapes }
 
     /// The font of the text up to each UTF-16 offset of ``text``, in the order of the text.
     private var textFonts: [(end: Int, font: UIFont)] = []
-
-    /// The backgrounds of the text on each line.
-    private var lineBackgrounds: [[TextRectangle]] = []
-
-    /// The strikethroughs and underlines of each line, or no entries when the block's text has
-    /// none.
-    private var lineDecorations: [TextDecorations?] = []
-
-    /// The rules of the formulas on each line that has some, by the index of the line.
-    private var formulaRules: [Int: [FormulaRule]] = [:]
-
-    /// The task boxes in the order of their lines, with the index in ``lines`` of each.
-    private var taskBoxes: [(frame: CGRect, isChecked: Bool, line: Int)] = []
 
     /// The heights that the rectangles of each line span, as ``paintedExtent(ofLine:)`` gives
     /// them, or no entries when no line paints any.
     private var paintedExtents: [ClosedRange<CGFloat>?] = []
 
-    /// The rules beside quotes and those that draw thematic breaks.
-    private var placedRules: [TextRectangle] = []
-
-    /// The indices in ``placedRules`` of the rules on each line, or no entries without any rule.
-    private var rulesByLine: [[Int]] = []
-
     /// The rules that draw thematic breaks, by the index of the line.
     private var thematicBreakRules: [Int: TextRectangle] = [:]
-
-    /// One paragraph of the block's text and the core's layout of it.
-    private struct Paragraph {
-        var displayList: CoreDisplayList
-
-        /// The index of the entry in ``paragraphs`` that first holds ``displayList``.
-        ///
-        /// It is the entry's own index, apart from the entry that holds only the empty line after
-        /// the separator at the end of the text.
-        var source: Int
-
-        /// The UTF-16 offset of the paragraph's first character in ``text``.
-        var start: Int
-
-        /// The length of the paragraph's text in UTF-16 code units, with its separator.
-        var length: Int
-
-        /// The distance in points from the top of the block to the top of the paragraph's first
-        /// line box, before the lines of earlier paragraphs grow to keep their ink apart.
-        var top: CGFloat
-
-        /// The line spacing in points that the box of the paragraph's first line holds below the
-        /// height that the core gives it, which only an empty paragraph after another has.
-        var spacingInFirstLine: CGFloat
-    }
-
-    /// The part of a line that one line group holds.
-    private struct LinePart {
-        var paragraph: Int
-        var group: Int
-        var line: Int
-    }
-
-    /// Where a line of the block lies in the core's layout of its paragraph.
-    private struct LinePlacement {
-        /// The index in ``paragraphs`` of the paragraph whose display list holds the line, which
-        /// is that paragraph's ``Paragraph/source``.
-        var paragraph: Int
-
-        /// The top of the line's box in the coordinates of its paragraph's display list.
-        var coreTop: CGFloat
-
-        /// The distance in points that the line's glyphs and ink lie below where its paragraph's
-        /// display list puts them.
-        var glyphOffset: CGFloat
-
-        /// The top of the line's ink in the block's coordinates, or `nil` if it has no ink.
-        var inkTop: CGFloat?
-
-        /// The bottom of the line's ink in the block's coordinates, or `nil` if it has no ink.
-        var inkBottom: CGFloat?
-
-        /// Whether the line's paragraph runs right to left.
-        var isRightToLeft: Bool
-
-        /// The UTF-16 offset in ``text`` of the line's first character.
-        var start: Int
-    }
 
     /// Lays out a block, or returns nil for a block that ``BlockLayout`` has to lay out.
     ///
@@ -605,8 +533,8 @@ package final class CoreBlockLayout: UnitLayout {
                 firstLineSpacing = paragraphStyle.lineSpacing
             }
             let index = paragraphs.count
-            paragraphs.append(
-                Paragraph(
+            blockDrawing.paragraphs.append(
+                BlockDrawing.Paragraph(
                     displayList: displayList,
                     source: index,
                     start: start,
@@ -624,7 +552,11 @@ package final class CoreBlockLayout: UnitLayout {
             for (groupIndex, group) in displayList.lineGroups.enumerated() {
                 for lineIndex in 0..<group.lineCount {
                     let line = group.line(at: lineIndex)
-                    var part = LinePart(paragraph: index, group: groupIndex, line: lineIndex)
+                    var part = BlockDrawing.LinePart(
+                        paragraph: index,
+                        group: groupIndex,
+                        line: lineIndex
+                    )
                     if endsWithSeparator, groupIndex == lastGroup, lineIndex == group.lineCount - 1,
                         line.textRange.isEmpty
                     {
@@ -633,8 +565,8 @@ package final class CoreBlockLayout: UnitLayout {
                         }
                         if range.length > 1 {
                             part.paragraph = paragraphs.count
-                            paragraphs.append(
-                                Paragraph(
+                            blockDrawing.paragraphs.append(
+                                BlockDrawing.Paragraph(
                                     displayList: displayList,
                                     source: index,
                                     start: start,
@@ -649,9 +581,9 @@ package final class CoreBlockLayout: UnitLayout {
                         }
                     }
                     if lineIndex == 0, group.continuesFromPrevious, !lineParts.isEmpty {
-                        lineParts[lineParts.count - 1].append(part)
+                        blockDrawing.lineParts[lineParts.count - 1].append(part)
                     } else {
-                        lineParts.append([part])
+                        blockDrawing.lineParts.append([part])
                         lineSpacings.append(paragraphStyle.lineSpacing)
                     }
                     lastBottom = top + CGFloat(line.top) + CGFloat(line.height)
@@ -918,7 +850,7 @@ package final class CoreBlockLayout: UnitLayout {
         return group.line(at: 0).writingDirection
     }
 
-    private func line(of part: LinePart) -> LineGroup.Line {
+    private func line(of part: BlockDrawing.LinePart) -> LineGroup.Line {
         paragraphs[part.paragraph].displayList.lineGroups[part.group].line(at: part.line)
     }
 
@@ -935,7 +867,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameter painted: The heights that the rectangles of a line span from its baseline, by
     ///   the line's index. A line without an entry paints none.
     private func measure(painted: [Int: ClosedRange<CGFloat>] = [:]) {
-        placements.removeAll()
+        blockDrawing.placements.removeAll()
         var typographic: [(bounds: CGRect, baseline: CGFloat)] = []
         var shift: CGFloat = 0
         var lowestInk = -CGFloat.infinity
@@ -1000,8 +932,8 @@ package final class CoreBlockLayout: UnitLayout {
             )
             let paragraph = paragraphs[currentParagraph]
             let hasInk = inkBottom > inkTop
-            placements.append(
-                LinePlacement(
+            blockDrawing.placements.append(
+                BlockDrawing.LinePlacement(
                     paragraph: paragraph.source,
                     coreTop: CGFloat(first.top),
                     glyphOffset: offset + raise,
@@ -1131,7 +1063,7 @@ package final class CoreBlockLayout: UnitLayout {
         let characters = string.string as NSString
         let fullRange = NSRange(location: 0, length: string.length)
         string.enumerateAttribute(.foregroundColor, in: fullRange) { value, range, _ in
-            textColors.append((NSMaxRange(range), value as? UIColor ?? .black))
+            blockDrawing.textColors.append((NSMaxRange(range), value as? UIColor ?? .black))
         }
         var changes = textColors.indices.dropLast().compactMap { index in
             textColors[index].color != textColors[index + 1].color ? textColors[index].end : nil
@@ -1173,19 +1105,23 @@ package final class CoreBlockLayout: UnitLayout {
                 for runIndex in 0..<group.runCount {
                     let instance = group.run(at: runIndex).fontInstance
                     if instanceFonts[instance] == nil, let font = fonts.font(at: instance) {
-                        instanceFonts[instance] = font as UIFont
+                        blockDrawing.instanceFonts[instance] = font as UIFont
                     }
                 }
             }
         }
         func placeRectangles() {
-            lineBackgrounds = placeBackgrounds(backgrounds, characters: characters)
+            blockDrawing.lineBackgrounds = placeBackgrounds(backgrounds, characters: characters)
             if let decorated, !decorated.isEmpty {
-                lineDecorations = lines.indices.map {
+                blockDrawing.lineDecorations = lines.indices.map {
                     decorations(ofLine: $0, from: decorated, characters: characters)
                 }
             }
-            taskBoxes = placeTaskBoxes(blockText.taskBoxes, in: string, characters: characters)
+            blockDrawing.shapes.taskBoxes = placeTaskBoxes(
+                blockText.taskBoxes,
+                in: string,
+                characters: characters
+            )
             placeThematicBreaks(blockText.thematicBreaks, characters: characters)
         }
         placeRectangles()
@@ -1203,7 +1139,7 @@ package final class CoreBlockLayout: UnitLayout {
         for index in blockText.formulas.isEmpty ? 0..<0 : lines.indices {
             let rules = findFormulaRules(onLine: index)
             if !rules.isEmpty {
-                formulaRules[index] = rules
+                blockDrawing.formulaRules[index] = rules
             }
         }
         if !blockText.attachments.isEmpty {
@@ -1214,11 +1150,7 @@ package final class CoreBlockLayout: UnitLayout {
         }
         placeQuoteRules(blockText.quotes)
         for (index, rule) in thematicBreakRules.sorted(by: { $0.key < $1.key }) {
-            if rulesByLine.isEmpty {
-                rulesByLine = Array(repeating: [], count: lines.count)
-            }
-            rulesByLine[index].append(placedRules.count)
-            placedRules.append(rule)
+            blockDrawing.shapes.add(rule, onLines: index...index, of: lines.count)
         }
         paintedExtents = lines.indices.map(paintedExtent(ofLine:))
         let painted = paintedExtents.compactMap(\.self)
@@ -1226,8 +1158,8 @@ package final class CoreBlockLayout: UnitLayout {
             paintedExtents = []
         }
         if let extent = verticalInkExtent,
-            let top = (painted.map(\.lowerBound) + placedRules.map(\.frame.minY)).min(),
-            let bottom = (painted.map(\.upperBound) + placedRules.map(\.frame.maxY)).max()
+            let top = (painted.map(\.lowerBound) + shapes.rules.map(\.frame.minY)).min(),
+            let bottom = (painted.map(\.upperBound) + shapes.rules.map(\.frame.maxY)).max()
         {
             verticalInkExtent =
                 min(extent.lowerBound, top)...max(extent.upperBound, bottom)
@@ -1254,7 +1186,7 @@ package final class CoreBlockLayout: UnitLayout {
                 blockText.formulas.isEmpty
                 ? [] : lines.indices.compactMap { wideFormula(onLine: $0) }
             if rootKind != .math {
-                formulaCards = wideFormulas
+                blockDrawing.formulaCards = wideFormulas
             } else if let formula = wideFormulas.first {
                 contentWidth = max(width, formula.content.upperBound + trailingPadding)
             }
@@ -1268,6 +1200,7 @@ package final class CoreBlockLayout: UnitLayout {
                 contentWidth = (widestLine + trailingPadding).rounded(.up)
             }
         }
+        blockDrawing.storeColors()
         retainedBytes = estimateRetainedBytes()
     }
 
@@ -1413,7 +1346,7 @@ package final class CoreBlockLayout: UnitLayout {
         _ spans: [TaskBoxSpan],
         in string: NSAttributedString,
         characters: NSString
-    ) -> [(frame: CGRect, isChecked: Bool, line: Int)] {
+    ) -> [TaskBox] {
         spans.compactMap { task in
             guard let index = line(containing: task.location) else {
                 return nil
@@ -1432,7 +1365,12 @@ package final class CoreBlockLayout: UnitLayout {
                 font: string.attribute(.font, at: task.location, effectiveRange: nil) as? UIFont,
                 isRightToLeft: placements[index].isRightToLeft
             )
-            return (frame, task.isChecked, index)
+            return TaskBox(
+                frame: frame,
+                isChecked: task.isChecked,
+                line: index,
+                style: style.taskBox
+            )
         }
     }
 
@@ -1480,19 +1418,13 @@ package final class CoreBlockLayout: UnitLayout {
         for case let decorations? in lineDecorations {
             bytes += 320 * decorations.segmentCount + 18 * decorations.glyphCount
         }
-        bytes += 64 * taskBoxes.count
+        bytes += MemoryLayout<TaskBox>.stride * shapes.taskBoxes.count
         bytes += MemoryLayout<LaidOutFormula>.stride * formulas.count
         bytes += formulaRules.values.reduce(0) { $0 + 80 * $1.count }
         bytes += MemoryLayout<FormulaCard>.stride * formulaCards.count
         bytes += images.reduce(0) { $0 + $1.retainedBytes }
         bytes += paintedExtents.count * MemoryLayout<ClosedRange<CGFloat>?>.stride
         return links.reduce(bytes) { $0 + 540 + $1.destination.utf8.count }
-    }
-
-    /// Returns the color of the character at a UTF-16 offset of ``text``.
-    private func color(at offset: Int) -> UIColor {
-        let index = textColors.partitioningIndex { $0.end > offset }
-        return index < textColors.count ? textColors[index].color : textColors.last?.color ?? .black
     }
 
     /// Returns the index of the line that holds a UTF-16 offset of ``text``.
@@ -1561,7 +1493,7 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Returns the grapheme clusters of a line, with offsets from the start of the paragraph that
-    /// ``LinePlacement/paragraph`` names.
+    /// ``BlockDrawing/LinePlacement/paragraph`` names.
     ///
     /// While the layout prepares what it draws or finds the frames of several ranges, it reads the
     /// clusters of each line from the core once, however many spans the line holds.
@@ -1701,9 +1633,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// paints none of them.
     private func paintedExtent(ofLine index: Int) -> ClosedRange<CGFloat>? {
         var frames = index < lineBackgrounds.count ? lineBackgrounds[index].map(\.frame) : []
-        let firstBox = taskBoxes.partitioningIndex { $0.line >= index }
-        let endBox = taskBoxes.partitioningIndex { $0.line > index }
-        frames += taskBoxes[firstBox..<endBox].map(\.frame)
+        frames += shapes.taskBoxes[shapes.taskBoxIndices(lines: index..<index + 1)].map(\.frame)
         if let rule = thematicBreakRules[index] {
             frames.append(rule.frame)
         }
@@ -1790,9 +1720,6 @@ package final class CoreBlockLayout: UnitLayout {
             else {
                 continue
             }
-            if rulesByLine.isEmpty {
-                rulesByLine = Array(repeating: [], count: lines.count)
-            }
             var start = indices.lowerBound
             for end in indices {
                 let isRightToLeft = placements[start].isRightToLeft
@@ -1809,11 +1736,10 @@ package final class CoreBlockLayout: UnitLayout {
                     width: style.quoteRuleWidth,
                     height: lines[end].bounds.maxY - top
                 )
-                for index in start...end {
-                    rulesByLine[index].append(placedRules.count)
-                }
-                placedRules.append(
-                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor)
+                blockDrawing.shapes.add(
+                    TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor),
+                    onLines: start...end,
+                    of: lines.count
                 )
                 start = end + 1
             }
@@ -2069,7 +1995,7 @@ package final class CoreBlockLayout: UnitLayout {
             return group.line(at: part.line).pieceIndices.map { pieceIndex in
                 let piece = group.piece(at: pieceIndex)
                 let start = paragraph.start + piece.objectTextRange.lowerBound
-                return (piece, group, color(at: start))
+                return (piece, group, blockDrawing.color(at: start))
             }
         }
     }
@@ -2131,7 +2057,7 @@ package final class CoreBlockLayout: UnitLayout {
             return nil
         }
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
-        ink.add(glyphRuns(onLine: index))
+        ink.add(blockDrawing.glyphRuns(onLine: index))
         ink.add(CGFloat(piece.left)...CGFloat(piece.right))
         for rule in formulaRules[index] ?? [] {
             ink.add(rule.frame.minX...rule.frame.maxX)
@@ -2190,7 +2116,7 @@ package final class CoreBlockLayout: UnitLayout {
     private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         for index in lines.indices where formulaCard(onLine: index) == nil {
-            ink.add(glyphRuns(onLine: index))
+            ink.add(blockDrawing.glyphRuns(onLine: index))
             for (piece, _, _) in pieces(onLine: index) {
                 ink.add(CGFloat(piece.left)...CGFloat(piece.right))
             }
@@ -2207,10 +2133,10 @@ package final class CoreBlockLayout: UnitLayout {
                 ink.add(extent)
             }
         }
-        for rule in placedRules {
+        for rule in shapes.rules {
             ink.add(rule.frame.minX...rule.frame.maxX)
         }
-        for box in taskBoxes {
+        for box in shapes.taskBoxes {
             ink.add(box.frame.minX...box.frame.maxX)
         }
         return (ink.drawnExtent, ink.largestGlyphs)
@@ -2266,10 +2192,11 @@ package final class CoreBlockLayout: UnitLayout {
     /// the run's ink, because antialiasing moves the drawn pixels past the ink.
     package func bottom(ofLines range: Range<Int>) -> CGFloat {
         var bottom = boxBottom(ofLines: range)
+        let rulesByLine = shapes.rulesByLine
         if let last = range.clamped(to: rulesByLine.indices).last {
             let next = last + 1 < rulesByLine.count ? rulesByLine[last + 1] : []
             for rule in rulesByLine[last] where !next.contains(rule) {
-                bottom = max(bottom, placedRules[rule].frame.maxY.rounded(.up))
+                bottom = max(bottom, shapes.rules[rule].frame.maxY.rounded(.up))
             }
         }
         for index in range.clamped(to: placements.indices) {
@@ -2310,103 +2237,14 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Returns: The runs in the order of the lines and of the core's runs on each line, with
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
-        glyphRuns(lines: RangeSet(range), drawingIn: Self.allHeights)
+        glyphRuns(lines: RangeSet(range), drawingIn: BlockDrawing.allHeights)
     }
 
     package func glyphRuns(
         lines: RangeSet<Int>,
         drawingIn heights: Range<CGFloat>
     ) -> [GlyphRun] {
-        lines.ranges.flatMap { range in
-            range.clamped(to: lineParts.indices)
-                .filter { formulaCard(onLine: $0) == nil }
-                .flatMap { glyphRuns(onLine: $0, drawingIn: heights) }
-        }
-    }
-
-    /// The heights of everything that a block draws.
-    private static let allHeights = -CGFloat.infinity..<CGFloat.infinity
-
-    /// Returns the baselines on which the glyphs of a font can draw into a band of heights, or
-    /// `nil` if the font gives no bounding box for its glyphs.
-    private static func baselines(
-        of font: UIFont,
-        drawingIn heights: Range<CGFloat>
-    ) -> Range<CGFloat>? {
-        let box = CTFontGetBoundingBox(font as CTFont)
-        guard box.minY.isFinite, box.maxY.isFinite, box.minY <= box.maxY else {
-            return nil
-        }
-        return heights.lowerBound + box.minY..<heights.upperBound + box.maxY
-    }
-
-    /// Returns the glyphs of a line that can draw into a band of heights.
-    ///
-    /// The glyphs of a run without vertical offsets share the line's baseline, so they all stay.
-    private func glyphRuns(
-        onLine index: Int,
-        drawingIn heights: Range<CGFloat> = allHeights
-    ) -> [GlyphRun] {
-        var runs: [GlyphRun] = []
-        let placement = placements[index]
-        var lineOrigin: CGPoint?
-        for part in lineParts[index] {
-            let paragraph = paragraphs[part.paragraph]
-            let group = paragraph.displayList.lineGroups[part.group]
-            let line = group.line(at: part.line)
-            let baseline = placement.glyphOffset + CGFloat(line.baseline)
-            for runIndex in line.runIndices {
-                let run = group.run(at: runIndex)
-                guard let font = instanceFonts[run.fontInstance], !run.glyphIndices.isEmpty
-                else {
-                    continue
-                }
-                let origin = lineOrigin ?? CGPoint(x: CGFloat(run.x), y: baseline)
-                lineOrigin = origin
-                let textStart = paragraph.start + run.textRange.lowerBound
-                let baselines =
-                    run.verticalOffsetIndices.isEmpty
-                    ? nil : Self.baselines(of: font, drawingIn: heights)
-                var glyphRun: GlyphRun?
-                for (order, glyphIndex) in run.glyphIndices.enumerated() {
-                    let down =
-                        run.verticalOffsetIndices.isEmpty
-                        ? 0
-                        : CGFloat(
-                            group.verticalOffset(at: run.verticalOffsetIndices.lowerBound + order)
-                        )
-                    if let baselines, !baselines.contains(baseline + down) {
-                        continue
-                    }
-                    let glyph = group.glyph(at: glyphIndex)
-                    guard glyph.id != 0xFFFF else {
-                        continue
-                    }
-                    let color = color(at: textStart + Int(glyph.cluster))
-                    if let current = glyphRun, current.color != color {
-                        runs.append(current)
-                        glyphRun = nil
-                    }
-                    if glyphRun == nil {
-                        glyphRun = GlyphRun(
-                            font: font,
-                            glyphs: [],
-                            positions: [],
-                            lineOrigin: origin,
-                            color: color
-                        )
-                    }
-                    glyphRun?.glyphs.append(glyph.id)
-                    glyphRun?.positions.append(
-                        CGPoint(x: CGFloat(run.x + glyph.x), y: baseline + down)
-                    )
-                }
-                if let glyphRun {
-                    runs.append(glyphRun)
-                }
-            }
-        }
-        return runs
+        blockDrawing.glyphRuns(lines: lines, drawingIn: heights)
     }
 
     /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
@@ -2424,7 +2262,11 @@ package final class CoreBlockLayout: UnitLayout {
     ///   ``formulaCards``. Then the thematic breaks and quote bars, then the task boxes, with the
     ///   check mark of a checked box after it. All are in the block's coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        rectangles(lines: range, drawingIn: Self.allHeights, scale: scale)
+        rectangles(
+            lines: RangeSet(range),
+            drawingIn: BlockDrawing.allHeights,
+            scale: scale
+        )
     }
 
     package func rectangles(
@@ -2432,66 +2274,10 @@ package final class CoreBlockLayout: UnitLayout {
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle] {
-        lines.ranges.flatMap { rectangles(lines: $0, drawingIn: heights, scale: scale) }
+        blockDrawing.rectangles(lines: lines, drawingIn: heights, scale: scale)
     }
 
-    private func rectangles(
-        lines range: Range<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        var rectangles = textRectangles(lines: range, drawingIn: heights, scale: scale)
-        var rules: Set<Int> = []
-        for line in range.clamped(to: rulesByLine.indices) {
-            rules.formUnion(rulesByLine[line])
-        }
-        for index in rules.sorted() {
-            rectangles.append(placedRules[index])
-        }
-        return rectangles + taskBoxRectangles(lines: range)
-    }
-
-    /// Returns the rectangles that move with the text of some of the block's lines, as
-    /// ``rectangles(lines:scale:)`` orders them, without those on the lines of ``formulaCards``
-    /// and without the rules of formulas that lie outside a band of heights.
-    private func textRectangles(
-        lines range: Range<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        range.clamped(to: lines.indices)
-            .filter { formulaCard(onLine: $0) == nil }
-            .flatMap { textRectangles(onLine: $0, drawingIn: heights, scale: scale) }
-    }
-
-    private func textRectangles(
-        onLine line: Int,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        var rectangles: [TextRectangle] = []
-        if lineBackgrounds.indices.contains(line) {
-            rectangles += lineBackgrounds[line]
-        }
-        if lineDecorations.indices.contains(line) {
-            rectangles += lineDecorations[line]?.rectangles(scale: scale) ?? []
-        }
-        for rule in formulaRules[line] ?? []
-        where rule.frame.maxY > heights.lowerBound && rule.frame.minY < heights.upperBound {
-            rectangles.append(rule.rectangle(scale: scale))
-        }
-        return rectangles
-    }
-
-    /// Returns the rectangles that draw the task boxes on some of the block's lines, with the
-    /// check mark of a checked box after it.
-    private func taskBoxRectangles(lines range: Range<Int>) -> [TextRectangle] {
-        let start = taskBoxes.partitioningIndex { $0.line >= range.lowerBound }
-        let end = taskBoxes.partitioningIndex { $0.line >= range.upperBound }
-        return taskBoxes[start..<end].flatMap { box in
-            style.taskBox.rectangles(in: box.frame, isChecked: box.isChecked)
-        }
-    }
+    package var drawing: (any UnitDrawing)? { blockDrawing }
 
     /// Draws some of the block's lines with Core Graphics, with the parts of quote rules beside
     /// them.
@@ -2516,17 +2302,14 @@ package final class CoreBlockLayout: UnitLayout {
         let top = Self.pixelAligned(boxTop(ofLines: range), in: context)
         let bottom = Self.pixelAligned(boxBottom(ofLines: range), in: context)
         let heights = Self.heightsDrawn(in: context)
-        var rectangles = textRectangles(
+        var rectangles = blockDrawing.textRectangles(
             lines: range,
             drawingIn: heights,
             scale: Self.scale(of: context)
         )
-        var rules: Set<Int> = []
-        for line in range.clamped(to: rulesByLine.indices) {
-            rules.formUnion(rulesByLine[line])
-        }
-        for index in rules.sorted() {
-            let rule = placedRules[index].frame
+        let rulesByLine = shapes.rulesByLine
+        for index in shapes.ruleIndices(lines: range) {
+            let rule = shapes.rules[index].frame
             let continuesAbove =
                 range.lowerBound > 0 && rulesByLine[range.lowerBound - 1].contains(index)
             let continuesBelow =
@@ -2542,11 +2325,11 @@ package final class CoreBlockLayout: UnitLayout {
             )
             if !visible.isEmpty {
                 rectangles.append(
-                    TextRectangle(kind: .rule, frame: visible, color: placedRules[index].color)
+                    TextRectangle(kind: .rule, frame: visible, color: shapes.rules[index].color)
                 )
             }
         }
-        rectangles += taskBoxRectangles(lines: range)
+        rectangles += shapes.taskBoxRectangles(lines: range)
         let runs = glyphRuns(lines: RangeSet(range), drawingIn: heights)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
@@ -2566,12 +2349,12 @@ package final class CoreBlockLayout: UnitLayout {
         for traits: UITraitCollection
     ) {
         let heights = Self.heightsDrawn(in: context)
-        let rectangles = textRectangles(
+        let rectangles = blockDrawing.textRectangles(
             onLine: card.line,
             drawingIn: heights,
             scale: Self.scale(of: context)
         )
-        let runs = glyphRuns(onLine: card.line, drawingIn: heights)
+        let runs = blockDrawing.glyphRuns(onLine: card.line, drawingIn: heights)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
         }

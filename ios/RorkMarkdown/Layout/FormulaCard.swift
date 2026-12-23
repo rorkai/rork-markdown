@@ -41,3 +41,12 @@ package struct FormulaCard: Equatable, Sendable {
     /// It starts at the left edge of ``frame`` and goes on past its right edge.
     package let content: Range<CGFloat>
 }
+
+extension [FormulaCard] {
+    /// Returns the card on a line, or `nil` when the line has none, among cards in the order of
+    /// their lines.
+    func card(onLine line: Int) -> FormulaCard? {
+        let index = partitioningIndex { $0.line >= line }
+        return index < count && self[index].line == line ? self[index] : nil
+    }
+}

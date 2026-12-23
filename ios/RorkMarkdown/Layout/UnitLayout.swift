@@ -308,8 +308,8 @@ package protocol UnitLayout: AnyObject {
 
     /// Returns the glyphs of some of the lines that can draw into a band of heights.
     ///
-    /// A formula is one line, however tall it is. A layout can leave out its glyphs that the band
-    /// does not show, so that a strip or a tile does not draw the whole formula.
+    /// A line that holds a formula can be taller than the screen. A layout can leave out the glyphs
+    /// that the band does not show, so that a strip or a tile does not draw the whole formula.
     ///
     /// - Parameters:
     ///   - lines: The indices in ``lines``. Indices outside ``lines`` have no glyphs.
@@ -350,6 +350,12 @@ package protocol UnitLayout: AnyObject {
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle]
+
+    /// The glyphs and rectangles of all lines as a value that any thread can read, or `nil` if only
+    /// the layout itself can collect them.
+    ///
+    /// It is `nil` for a ``BlockLayout`` that has not run ``BlockLayout/prepareGlyphRuns()``.
+    var drawing: (any UnitDrawing)? { get }
 }
 
 extension UnitLayout {
@@ -371,6 +377,8 @@ extension UnitLayout {
     package func rectangles(lines: RangeSet<Int>, scale: CGFloat) -> [TextRectangle] {
         lines.ranges.flatMap { rectangles(lines: $0, scale: scale) }
     }
+
+    package var drawing: (any UnitDrawing)? { nil }
 
     package func line(besideLine line: Int, below: Bool) -> Int? {
         let target = below ? line + 1 : line - 1
@@ -432,9 +440,7 @@ extension UnitLayout {
     /// - Parameter line: An index in ``lines``.
     /// - Returns: The card, or `nil` when the line has none.
     package func formulaCard(onLine line: Int) -> FormulaCard? {
-        let index = formulaCards.partitioningIndex { $0.line >= line }
-        return index < formulaCards.count && formulaCards[index].line == line
-            ? formulaCards[index] : nil
+        formulaCards.card(onLine: line)
     }
 
     /// Returns the rectangles that a selection of each range alone covers.

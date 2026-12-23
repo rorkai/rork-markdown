@@ -1,5 +1,6 @@
 package import CoreGraphics
 import QuartzCore
+import Synchronization
 import UIKit
 
 /// The coverage of a card's background, content and border, as Core Animation draws the
@@ -56,7 +57,7 @@ package final class CardMask: Sendable {
     package let pixels: [UInt8]
 
     /// The images that cards share, by what each is drawn for.
-    @MainActor private static var shared: [Key: CardMask] = [:]
+    private static let shared = Mutex<[Key: CardMask]>([:])
 
     /// The most images that ``shared`` keeps before it starts over.
     private static let sharedLimit = 32
@@ -127,7 +128,7 @@ package final class CardMask: Sendable {
         return (max(1, min(pixelWidth, side)), max(1, min(pixelHeight, side)))
     }
 
-    /// Returns the image for cards of a corner radius, border width and size.
+    /// Returns what the image for cards of a corner radius, border width and size is drawn for.
     ///
     /// - Parameters:
     ///   - cornerRadius: The card's corner radius in points.
@@ -135,15 +136,14 @@ package final class CardMask: Sendable {
     ///   - scale: The number of pixels in a point.
     ///   - pixelWidth: The card's width in pixels.
     ///   - pixelHeight: The card's height in pixels.
-    /// - Returns: The image, drawn now unless an earlier card drew it.
-    @MainActor
-    package static func mask(
+    /// - Returns: The key to pass to ``mask(for:)``.
+    package static func key(
         cornerRadius: CGFloat,
         borderWidth: CGFloat,
         scale: CGFloat,
         pixelWidth: Int,
         pixelHeight: Int
-    ) -> CardMask {
+    ) -> Key {
         let size = imageSize(
             cornerRadius: cornerRadius,
             borderWidth: borderWidth,
@@ -151,27 +151,40 @@ package final class CardMask: Sendable {
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight
         )
-        let key = Key(
+        return Key(
             cornerRadius: cornerRadius,
             borderWidth: borderWidth,
             scale: scale,
             pixelWidth: size.width,
             pixelHeight: size.height
         )
-        if let mask = shared[key] {
+    }
+
+    /// Returns the image that a key describes, drawn now unless an earlier card drew it.
+    ///
+    /// Drawing an image took 1.6 ms on an iPhone 17 Pro (iOS 27.0.1, 2026-12-23), so call it off
+    /// the main thread.
+    package static func mask(for key: Key) -> CardMask {
+        if let mask = shared.withLock({ $0[key] }) {
             return mask
         }
-        if shared.count >= sharedLimit {
-            shared.removeAll()
-        }
         let mask = CardMask(key: key, pixels: draw(key))
-        shared[key] = mask
+        shared.withLock { masks in
+            if masks.count >= sharedLimit {
+                masks.removeAll()
+            }
+            masks[key] = mask
+        }
         return mask
     }
 
-    /// Draws an image's channels with Core Animation.
-    @MainActor
+    /// Draws an image's channels with Core Animation, in layers that no view shows.
     private static func draw(_ key: Key) -> [UInt8] {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer {
+            CATransaction.commit()
+        }
         let size = CGSize(
             width: CGFloat(key.pixelWidth) / key.scale,
             height: CGFloat(key.pixelHeight) / key.scale
@@ -196,20 +209,16 @@ package final class CardMask: Sendable {
         border.borderColor = UIColor.white.cgColor
         let count = key.pixelWidth * key.pixelHeight
         var pixels = [UInt8](repeating: 0, count: count * 4)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         for (channel, layer) in [background, content, border].enumerated() {
             let alpha = coverage(of: layer, key: key)
             for index in 0..<min(count, alpha.count) {
                 pixels[index * 4 + channel] = alpha[index]
             }
         }
-        CATransaction.commit()
         return pixels
     }
 
     /// Returns the alpha that `render(in:)` of a layer draws, one byte for each pixel.
-    @MainActor
     private static func coverage(of layer: CALayer, key: Key) -> [UInt8] {
         let width = key.pixelWidth
         let height = key.pixelHeight
