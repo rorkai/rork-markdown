@@ -62,6 +62,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The time between opening a reply and the end of the run.
     private static let secondsAfterOpening: CFTimeInterval = 3
 
+    /// The timestamp of the first frame after the last message streamed all of its text, or `nil`
+    /// while it streams.
+    private var streamEndTime: CFTimeInterval?
+
+    /// The time in seconds that a run of `stream-math` or `stream-math-limits` measures after the
+    /// last update, in which the last formulas lay out and draw.
+    private static let secondsAfterMath: CFTimeInterval = 0.5
+
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
@@ -415,6 +423,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         collectionView.layoutIfNeeded()
         followsEnd = scenario.kind.rawValue.hasPrefix("stream")
         scrollDirection = followsEnd ? 0 : 1
+        streamEndTime = nil
         fling = nil
         reversalGoal = 1
         lastPreparation = nil
@@ -525,8 +534,12 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         guard streams else {
             return
         }
-        updateTimer = Timer(timeInterval: Scenario.updateInterval, repeats: true) {
-            [weak self] _ in
+        let delay = scenarios[current].kind.readsMath ? Self.warmUp : 0
+        updateTimer = Timer(
+            fire: Date(timeIntervalSinceNow: delay + Scenario.updateInterval),
+            interval: Scenario.updateInterval,
+            repeats: true
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else {
                     return
@@ -548,6 +561,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func messages(for scenario: Scenario) -> [Message] {
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         highlighter = scenario.highlightsCode ? BenchmarkHighlighter() : nil
+        let mathDelimiters: MarkdownMathDelimiters = scenario.typesetsMath ? .all : []
         func earlier() -> [Message] {
             BenchmarkDocuments.transcript(messages: 20).map(Message.init)
         }
@@ -584,6 +598,25 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return earlier() + [Message(BenchmarkDocuments.scriptsReply(), streamingFrom: 0)]
         case .streamTable:
             return earlier() + [Message(BenchmarkDocuments.tableReply(), streamingFrom: 0)]
+        case .streamMath, .streamMathLimits:
+            let reply =
+                scenario.kind == .streamMath
+                ? BenchmarkDocuments.mathReply() : BenchmarkDocuments.mathAtLimits()
+            return earlier() + [
+                Message(markdown: reply, mathDelimiters: mathDelimiters, streams: true)
+            ]
+        case .scrollMath:
+            return [
+                Message(
+                    markdown: BenchmarkDocuments.mathDocument(),
+                    mathDelimiters: mathDelimiters,
+                    streams: false
+                )
+            ]
+        case .scrollMathChat:
+            return BenchmarkDocuments.mathChat().map {
+                Message(markdown: $0, mathDelimiters: mathDelimiters, streams: false)
+            }
         case .scrollTranscript, .scrollTranscriptCold, .flingTranscript, .darkModeTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
         case .scrollUpTranscript:
@@ -681,7 +714,13 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             if abs(collectionView.contentOffset.y - bottom) > 0.5 {
                 collectionView.contentOffset.y = bottom
             }
-            if messages.last?.isComplete ?? true || elapsed > scenario.seconds + 1 {
+            if messages.last?.isComplete ?? true, streamEndTime == nil {
+                streamEndTime = link.timestamp
+                updateTimer?.invalidate()
+            }
+            let rest = scenario.kind.readsMath ? Self.secondsAfterMath : 0
+            let isOver = streamEndTime.map { link.timestamp - $0 >= rest } ?? false
+            if isOver || elapsed > scenario.seconds + 1 {
                 finish()
             }
             return
@@ -1336,6 +1375,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             phaseSquare.isHidden = true
         }
         let footprint = Footprint()
+        var heap = malloc_statistics_t()
+        malloc_zone_statistics(nil, &heap)
         let conditions = DeviceConditions(start: conditionsAtStart, end: DeviceConditions.Reading())
         updateLink?.isEnabled = false
         updateLink = nil
@@ -1374,6 +1415,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 cardLines: scenario.kind == .cardSideways || scenario.kind == .scrollCards
                     ? scenario.cardLines : nil,
                 renderer: scenario.renderer?.rawValue,
+                typesetsMath: scenario.kind.readsMath
+                    ? scenario.typesetsMath && ReplyLayout.laysOutTextWithCoreByDefault : nil,
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,
@@ -1381,6 +1424,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 imageViews: imageViews,
                 strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
                 footprint: footprint,
+                heapBytes: heap.size_in_use,
                 conditions: conditions,
                 rows: rows,
                 highlighter: highlighter?.calls,
@@ -1418,6 +1462,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The kind of renderer that drew the run's code blocks, or `nil` for the built-in block.
         var renderer: String?
 
+        /// Whether the run typeset the formulas of its reply, or `nil` when the reply holds none.
+        var typesetsMath: Bool?
+
         /// The length of the last message's selection when the run ended.
         ///
         /// The length counts UTF-16 code units. It is `nil` when the run selects nothing, and zero
@@ -1443,6 +1490,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The process's memory when the run ended.
         var footprint: Footprint?
+
+        /// The bytes that `malloc` had handed out when the run ended, which leave out the pixels of
+        /// tiles and strips.
+        var heapBytes: Int
 
         var conditions: DeviceConditions
 

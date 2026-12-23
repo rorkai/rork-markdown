@@ -25,7 +25,10 @@ package final class ReplyDocument {
     /// The TeX delimiters that the parser reads as math.
     private let mathDelimiters: MarkdownMathDelimiters
 
+    /// The parser of the text, or `nil` after the core failed or the reply ended.
     private var parser: CoreParser?
+
+    /// The parsed blocks of the text and its source, which are empty after the reply ended.
     private var consumer = PatchConsumer()
 
     /// The text from a single `$` on that may still turn out to be a formula.
@@ -132,7 +135,7 @@ package final class ReplyDocument {
             return
         }
         let readsWhole = !startsWithText || self.isComplete || self.text.isEmpty
-        if readsWhole, parser != nil, text.utf8.count >= largeTextLength {
+        if readsWhole, text.utf8.count >= largeTextLength {
             parseOffMainActor(text, isComplete: isComplete)
             return
         }
@@ -147,6 +150,7 @@ package final class ReplyDocument {
         } else {
             let generation = consumer.generation + 1
             consumer.reset(generation: generation, source: text)
+            parser = try? CoreParser(mathDelimiters: mathDelimiters)
             changes = deliver { parser throws(CoreParser.Failure) in
                 try parser.reset(generation: generation, text: text[...])
             }
@@ -159,6 +163,20 @@ package final class ReplyDocument {
             changes.merge(deliver { parser throws(CoreParser.Failure) in try parser.finish() })
         }
         showModel(changes)
+        releaseParsedBlocks()
+    }
+
+    /// Frees the parser and the parsed blocks of a reply that has ended, once the layout has them.
+    ///
+    /// The layout copies the records and the source that it shows, and text that comes after the
+    /// end replaces the reply, so nothing reads them again. A chat keeps many such replies, and
+    /// their parsed blocks take several times the memory of their text.
+    private func releaseParsedBlocks() {
+        guard isComplete else {
+            return
+        }
+        parser = nil
+        consumer.reset(generation: consumer.generation + 1, source: "")
     }
 
     /// The newest text, including text that waits for a parse off the main actor to end.
@@ -283,6 +301,7 @@ package final class ReplyDocument {
         text = parsed.text
         isComplete = parsed.isComplete
         showModel(parsed.changes, plans: parsed.plans)
+        releaseParsedBlocks()
         let latest = textAfterParse
         textAfterParse = nil
         if let latest {

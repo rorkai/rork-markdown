@@ -71,10 +71,11 @@ final class SpokenUnit {
         let elements = elements ?? makeElements(of: unit.layout, in: view, openLink: openLink)
         self.elements = elements
         for element in elements {
-            element.setAreas(
-                element.frames.map { view.areas(of: $0, in: unit) }
-                    ?? [CardContentElement.Area(rect: frame)]
-            )
+            if let frames = element.frames {
+                element.setAreas(view.areas(of: frames, in: unit))
+            } else {
+                element.setFrame(frame, cards: view.cards(of: unit))
+            }
         }
         return elements
     }

@@ -40,23 +40,35 @@ private func laidOut(_ text: String, engine: TextEngine) async -> ReplyLayout {
 
 @MainActor
 @Test(
-    "A table that streams in never gets shorter and ends with the columns of a whole table",
+    "A table that streams in gets shorter only where it starts to scroll and ends as a whole one",
     arguments: TextEngine.allCases
 )
 func streamingTableOnlyGrows(engine: TextEngine) async throws {
     let document = document(engine: engine)
     let reply = document.layout
     var heights: [CGFloat] = []
+    var scrolls = false
     for length in stride(from: 1, to: gauges.count, by: 3) {
-        document.update(text: String(gauges.prefix(length)), isComplete: false)
+        let text = String(gauges.prefix(length))
+        document.update(text: text, isComplete: false)
         await reply.laidOut()
-        let rows = rows(of: reply)
-        #expect(rows.allSatisfy { $0.row.columns == rows[0].row.columns }, "\(length)")
-        let shown = rows.map(\.row.height)
-        #expect(zip(heights, shown).allSatisfy { $0 <= $1 }, "\(heights) to \(shown) at \(length)")
+        let table = rows(of: reply)
+        #expect(table.allSatisfy { $0.row.columns == table[0].row.columns }, "\(length)")
+        let shown = table.map(\.row.height)
+        let startsToScroll = !scrolls && table.contains { $0.row.columns.scrolls }
+        if startsToScroll {
+            let whole = rows(of: await laidOut(text, engine: engine)).map(\.row.height)
+            #expect(shown == whole, "at \(length)")
+            #expect(heights[0] > shown[0])
+            scrolls = true
+        } else {
+            let grows = zip(heights, shown).allSatisfy { $0 <= $1 }
+            #expect(grows, "\(heights) to \(shown) at \(length)")
+        }
         #expect(shown.count >= heights.count)
         heights = shown
     }
+    #expect(scrolls)
     document.update(text: gauges, isComplete: true)
     await reply.laidOut()
     let whole = await laidOut(gauges, engine: engine)

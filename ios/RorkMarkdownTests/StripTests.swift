@@ -1173,8 +1173,41 @@ struct StripTests {
         #expect(hosted.surface.countStaleVisibleStrips() == 0)
     }
 
-    @Test("A narrower view whose visible paragraph streams during the layout job shows its width")
-    func narrowerViewShowsItsWidthWhileItsTextStreams() async throws {
+    @Test("A view that turns Metal on while its text outruns the layout jobs draws strips")
+    func viewDrawsStripsWhileItsTextWaitsForLayout() async throws {
+        try await loadStripRenderer()
+        let jobs = HeldJobs()
+        jobs.isHolding = false
+        let hosted = try await HostedSurface(
+            text: LayoutSamples.latin,
+            drawsTextWithMetal: false,
+            isComplete: false,
+            jobs: jobs
+        )
+        let layout = hosted.document.layout
+        layout.synchronousBudget = .zero
+        jobs.isHolding = true
+        hosted.document.update(text: LayoutSamples.latin + " More", isComplete: false)
+        try #require(jobs.isHoldingAJob)
+        hosted.surface.drawsTextWithMetal = true
+        hosted.surface.layoutIfNeeded()
+        await StripCache.shared.rendersFinished()
+        hosted.surface.layoutIfNeeded()
+        #expect(jobs.isHoldingAJob)
+        #expect(!hosted.surface.stripFrames.isEmpty)
+        #expect(hosted.tileCount == 0)
+        jobs.isHolding = false
+        while jobs.isHoldingAJob {
+            jobs.startNext()
+        }
+        await layout.laidOut()
+    }
+
+    @Test(
+        "A narrower view whose text streams during the layout job shows its width",
+        arguments: ["a b", "a\n\nA new paragraph"]
+    )
+    func narrowerViewShowsItsWidthWhileItsTextStreams(end: String) async throws {
         try await loadStripRenderer()
         let jobs = HeldJobs()
         jobs.isHolding = false
@@ -1200,7 +1233,7 @@ struct StripTests {
         while jobs.isHoldingAJob {
             jobs.startNext()
         }
-        hosted.document.update(text: text + "\n\na b", isComplete: false)
+        hosted.document.update(text: text + "\n\n" + end, isComplete: false)
         let observer = UIView()
         await withCheckedContinuation { continuation in
             var isWaiting = true

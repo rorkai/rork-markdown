@@ -124,6 +124,9 @@ package struct TableColumns: Equatable, Sendable {
     /// edge in a right-to-left table.
     package let extent: Range<CGFloat>
 
+    /// Whether the columns are wider than the reply together, so that the table scrolls sideways.
+    package let scrolls: Bool
+
     /// The distances in points from the left edge of the reply to the text of each column.
     private let textEdges: [CGFloat]
 
@@ -139,7 +142,8 @@ package struct TableColumns: Equatable, Sendable {
     /// The columns start at the left edge of the reply, or at its right edge in a right-to-left
     /// table. Each column's text starts at a whole point, so that the edges of the columns stay
     /// sharp. That point lies at the exact place or left of it, because a point to the right could
-    /// push the text of the last column under the border.
+    /// push the text of the last column under the border. When the padding is too small for such a
+    /// step to the left, a column starts right where its own padding or the text beside it ends.
     ///
     /// - Parameters:
     ///   - widths: The widths in points of the text of each column.
@@ -152,24 +156,23 @@ package struct TableColumns: Equatable, Sendable {
         isRightToLeft: Bool,
         width: CGFloat
     ) {
-        self.widths = widths
         self.padding = padding
         self.isRightToLeft = isRightToLeft
         let sides = padding.left + padding.right
         let total = widths.reduce(0) { $0 + $1 + sides }
+        scrolls = total > width + Self.tolerance
         let whole = (total - Self.tolerance).rounded(.up)
         let size = max(0, total <= width + Self.tolerance ? min(whole, width) : whole)
         extent = isRightToLeft ? (width - size)..<width : 0..<size
-        var edges: [CGFloat] = []
-        var edge = (isRightToLeft ? width : 0) + padding.left + Self.tolerance
-        for width in widths {
-            if isRightToLeft {
-                edge -= width + sides
-                edges.append(edge.rounded(.down))
-            } else {
-                edges.append(edge.rounded(.down))
-                edge += width + sides
-            }
+        self.widths = widths
+        var edges = [CGFloat](repeating: 0, count: widths.count)
+        var edge = (isRightToLeft ? width - total : 0) + padding.left + Self.tolerance
+        var end = extent.lowerBound + padding.left
+        for position in widths.indices {
+            let column = isRightToLeft ? widths.count - 1 - position : position
+            edges[column] = max(end, edge.rounded(.down))
+            end = edges[column] + widths[column]
+            edge += widths[column] + sides
         }
         textEdges = edges
     }
@@ -212,12 +215,9 @@ package struct TableColumns: Equatable, Sendable {
         }
         let sides = padding.left + padding.right
         let fits = texts.reduce(0) { $0 + $1 + sides } <= width + Self.tolerance
-        let room =
-            fits
-            ? width + Self.tolerance / 2
-            : max(width, sides + Self.leastTextWidth * pointSize)
+        let room = fits ? width : max(width, sides + Self.leastTextWidth * pointSize)
         let metrics = RmdTableMetrics(
-            width: Float(room),
+            width: Float(room + Self.tolerance / 2),
             point_size: Float(pointSize),
             cell_padding: Float(sides)
         )

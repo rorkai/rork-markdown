@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 19u
+#define RMD_ABI_VERSION 20u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -82,7 +82,7 @@ typedef struct RmdDisplayList RmdDisplayList;
  * The state also keeps the box of each closed formula that it typeset, under its content, its
  * kind, its math font and its text fonts, and with a fallback provider under that provider and
  * the paragraph's language too. A later layout of the same formula takes the box without
- * typesetting it again. The boxes take at most 1 MiB, and the box used least recently goes
+ * typesetting it again. The boxes take at most 256 KiB, and the box used least recently goes
  * first.
  */
 typedef struct RmdFontState RmdFontState;
@@ -2301,8 +2301,12 @@ RmdStatus rmd_word_ranges(const uint8_t *text,
  * text needs, rounded up to steps of 8 points as far as they fit. In a wider table, columns with
  * little text keep the width of their text, and the others share the rest equally and wrap. A
  * column that wraps stays at least 8 em wide. Half of `metrics.width` is enough when it holds 6
- * em, so that two columns fit side by side in larger text too. When even these least widths do
- * not fit, each column takes its least width, and the table is wider than `metrics.width`.
+ * em, so that two columns fit side by side in larger text too.
+ *
+ * When even these least widths do not fit, the table is wider than `metrics.width` and has to
+ * scroll. Each column then takes the width of its text up to 16 em before it wraps. The limit is
+ * lower when less than 3 em of `metrics.width` would stay free beside such a column with its
+ * padding, but never below the least width.
  *
  * A column is also as wide as each `word` in its header cell, and in any other cell that comes
  * before the first cell of the column that wraps. A later word that is wider than its column ends
@@ -2310,10 +2314,12 @@ RmdStatus rmd_word_ranges(const uint8_t *text,
  * cell.
  *
  * While a table streams, its last cell gets wider and new cells follow it. That makes no column
- * wider once an earlier cell of the column has wrapped, as long as no measure gets smaller and the
- * `word` of the last cell stays as it is once more text follows the word. The widths depend only
- * on the arguments, so a table that streamed ends up with the widths that it has when it is laid
- * out at once.
+ * wider while an earlier cell of the column wraps, as long as no measure gets smaller and the
+ * `word` of the last cell stays as it is once more text follows the word. The one exception is the
+ * cell that makes the table wider than `metrics.width`, which can change the width of every column
+ * once. A cell that is back on one line after that counts as one that never wrapped. No column of
+ * such a table gets narrower while more of it arrives. The widths depend only on the arguments, so
+ * a table that streamed ends up with the widths that it has when it is laid out at once.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when a measure is negative or not finite, when the
  * column of a cell is not below `column_count`, and when `cells` is null with a nonzero

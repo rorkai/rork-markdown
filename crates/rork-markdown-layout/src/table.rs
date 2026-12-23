@@ -10,14 +10,21 @@
 //! - A column that wraps stays at least 8 em wide, and as wide as the words that
 //!   [`CellWidths::word`] describes, but never wider than the reply. Half the width of the reply
 //!   is enough when it holds 6 em, so that two columns fit side by side in larger text too.
-//! - When even these least widths do not fit, each column takes its least width, and the table is
-//!   wider than the reply and scrolls.
+//! - When even these least widths do not fit, the table is wider than the reply and scrolls. Each
+//!   column then takes the width of its text up to 16 em before it wraps, so that the cells stay
+//!   short. The limit is lower in a narrow reply, where at least 3 em of the next column stay in
+//!   view beside such a column, but never below the least width.
 //!
 //! While a reply streams, its cells arrive in reading order. Text that arrives at the end of the
-//! table makes no column wider once an earlier cell of the column has wrapped, because a wider
-//! column would put that cell back on fewer lines, and the table would get shorter while someone
-//! reads it.
-//! So a word counts only when it starts its cell and no cell before it wrapped in its column. The
+//! table makes no column wider while an earlier cell of the column wraps, because a wider column
+//! would put that cell back on fewer lines, and the table would get shorter while someone reads
+//! it. The one exception is the cell that makes the table wider than the reply. The columns then
+//! change once, all together, because a table that scrolls and wraps all the same would cost its
+//! reader both. The rules for a table that scrolls then hold for its earlier cells too, so a cell
+//! that is back on one line counts as one that never wrapped. No column of a table that scrolls
+//! gets narrower.
+//!
+//! So a word counts only when it starts its cell and no cell before it wraps in its column. The
 //! words of the header all count, because the header row arrives as a whole. A word that does not
 //! count ends up on several lines when its column is narrower.
 //!
@@ -26,7 +33,7 @@
 //! after the first word joins it once a letter follows the space. The widths then follow the new
 //! text, and a column can get wider.
 //!
-//! The rules and the 8 em come from a comparison on tables of real replies, which
+//! The rules and their lengths come from comparisons on tables of real replies, which
 //! `docs/TextEngineMeasurements.md` describes.
 
 use std::fmt;
@@ -45,13 +52,17 @@ use crate::typesetter::is_tab_whitespace;
 const STEP: f64 = 8.0;
 
 /// The least width of a column that wraps, in em.
-///
-/// At the standard text size, two such columns fit a phone and leave a part of the third one
-/// visible, which tells the reader that the table scrolls.
 const LEAST_EMS: f64 = 8.0;
 
 /// The least width in em of a column that takes half the width of the reply.
 const LEAST_EMS_OF_HALF: f64 = 6.0;
+
+/// The width in em that a column of a table that scrolls takes before its text wraps.
+const SCROLLING_EMS: f64 = 16.0;
+
+/// The width in em that such a column leaves of the reply, which shows a part of the next column
+/// and so tells the reader that the table goes on.
+const NEXT_COLUMN_EMS: f64 = 3.0;
 
 /// The column of a cell and the widths of its text in points, measured on lines that do not wrap.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -147,12 +158,17 @@ pub fn column_widths(
         return Err(Error::InvalidColumn);
     }
     let mut table = Table::new(columns, metrics);
-    let (header, body) = cells.split_at(columns.min(cells.len()));
-    for cell in header {
-        table.add(*cell, true);
-    }
-    for cell in body {
-        table.add(*cell, false);
+    table.add_all(cells);
+    if table.scrolls() {
+        let mut scrolling = Table {
+            always_scrolls: true,
+            ..Table::new(columns, metrics)
+        };
+        scrolling.add_all(cells);
+        for (column, earlier) in scrolling.columns.iter_mut().zip(&table.columns) {
+            column.word = column.word.max(earlier.word);
+        }
+        table = scrolling;
     }
     Ok(table.widths().into_iter().map(narrow).collect())
 }
@@ -248,15 +264,20 @@ struct Table {
     least: f64,
     /// The most that a column's least width can be, so that one column always fits the reply.
     most: f64,
-    /// The least widths of all columns together, which never shrink. Once they fill the room, no
-    /// column that wraps gets more than its least width, so nothing has to add up all the columns
-    /// for each cell that follows.
+    /// The most that a column of a table that scrolls takes for its text, unless a word needs more.
+    scrolling: f64,
+    /// The least widths of all columns together, which never shrink. Once they fill the room, the
+    /// width of a column that wraps depends on no other column, so nothing has to add up all the
+    /// columns for each cell that follows.
     least_total: f64,
     /// The widths of the widest cells of all columns together. No cell wraps while they fit the
     /// room.
     widest_total: f64,
     /// The widths of the text of all columns together, in whole steps.
     text_total: f64,
+    /// Whether the columns take the widths of a table that scrolls from the first cell on, even
+    /// while the cells still fit.
+    always_scrolls: bool,
 }
 
 impl Table {
@@ -265,6 +286,7 @@ impl Table {
         let cell_padding = f64::from(metrics.cell_padding);
         let point_size = f64::from(metrics.point_size);
         let padding: f64 = std::iter::repeat_n(cell_padding, columns).sum();
+        let most = (width - cell_padding).max(0.0);
         let half = width / 2.0 - cell_padding;
         let least = if half >= LEAST_EMS_OF_HALF * point_size {
             half.min(LEAST_EMS * point_size)
@@ -275,10 +297,22 @@ impl Table {
             columns: vec![Column::default(); columns],
             room: width - padding,
             least,
-            most: (width - cell_padding).max(0.0),
+            most,
+            scrolling: (SCROLLING_EMS * point_size)
+                .min(most - NEXT_COLUMN_EMS * point_size)
+                .max(least)
+                .min(most),
             least_total: 0.0,
             widest_total: 0.0,
             text_total: 0.0,
+            always_scrolls: false,
+        }
+    }
+
+    /// Takes in all cells of the table in reading order, with the header row first.
+    fn add_all(&mut self, cells: &[CellWidths]) {
+        for (index, cell) in cells.iter().enumerate() {
+            self.add(*cell, index < self.columns.len());
         }
     }
 
@@ -305,8 +339,16 @@ impl Table {
         self.columns[cell.column] = new;
     }
 
+    /// Returns whether the table is wider than the reply even with the least widths.
+    fn scrolls(&self) -> bool {
+        self.always_scrolls || self.least_total > self.room
+    }
+
     /// Returns whether a cell of a column needs more lines than its text has on its own.
     fn wraps(&self, column: Column) -> bool {
+        if self.scrolls() {
+            return self.width(column, self.scrolling) < column.widest;
+        }
         self.widest_total > self.room
             && self.least_width(column) < column.widest
             && (self.least_total >= self.room || !self.fits(column.widest))
@@ -356,17 +398,15 @@ impl Table {
         widths.collect()
     }
 
-    /// Finds the most that each column that wraps can take while the table fits the reply.
-    ///
-    /// When the least widths do not fit, every column that wraps gets its least width, and the
-    /// others take whole steps.
+    /// Finds the most that each column that wraps can take while the table fits the reply, or the
+    /// limit of a table that scrolls.
     ///
     /// The table's width grows with the share along straight lines that meet where a column
     /// leaves its least width or reaches the width of its text, so the share lies on the line
     /// that starts at the last such point where the table still fits.
     fn share(&self) -> f64 {
-        if self.least_total > self.room {
-            return self.least.min(self.most);
+        if self.scrolls() {
+            return self.scrolling;
         }
         let columns = self.columns.iter();
         let mut turns: Vec<f64> = columns

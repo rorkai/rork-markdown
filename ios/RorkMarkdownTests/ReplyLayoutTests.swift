@@ -612,6 +612,16 @@ func plainTextTailEstimateCountsLineEndings() async {
 }
 
 @MainActor
+@Test("A paragraph of short lines is estimated near its height while its blocks are unknown")
+func shortLineEstimateNearHeight() async {
+    let text = (1...30).map { "Line \($0) of a long poem" }.joined(separator: "\n")
+    let reply = await laidOutAtOnce(TestDocument([.paragraph([.text(text)])]))
+    let height = reply.height
+    reply.waitForBlocks(of: text)
+    #expect(abs(reply.height - height) < height / 10, "\(reply.height) for \(height)")
+}
+
+@MainActor
 @Test("A first screen leaves a paragraph too long to lay out within a frame to the next job")
 func firstScreenLeavesLongParagraphToTheJob() async {
     let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)
@@ -1499,8 +1509,8 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
 }
 
 @MainActor
-@Test("Items of a list before the item that changes stay current while a job waits for the rest")
-func listItemsBeforeAChangeStayCurrent() async throws {
+@Test("A list item that streams stays current until its new layout replaces it")
+func streamingListItemStaysCurrentUntilItsNewLayout() async throws {
     func list(lastItem: String) -> TestDocument {
         TestDocument([
             .list(
@@ -1526,11 +1536,17 @@ func listItemsBeforeAChangeStayCurrent() async throws {
     let units = reply.allUnits()
     try #require(units.count == 30)
 
-    #expect(reply.hasCurrentLayout(units[0]))
-    #expect(reply.hasCurrentLayout(units[28]))
+    #expect(reply.hasCurrentLayout(units[29]))
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let latest = reply.allUnits()
+    #expect(latest[29].serial != units[29].serial)
     #expect(!reply.hasCurrentLayout(units[29]))
-    reply.setWidth(300)
-    #expect(!reply.hasCurrentLayout(units[0]))
+    #expect(reply.hasCurrentLayout(latest[29]))
+    jobs.isHolding = true
+    reply.setStyle(TextSize.largest.style)
+    #expect(!reply.hasCurrentLayout(latest[29]))
 }
 
 @MainActor

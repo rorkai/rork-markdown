@@ -351,33 +351,47 @@ No scroll, fling or reversal with strips showed a visible strip without pixels. 
 
 ## Table columns
 
-These counts chose the rule for the widths of [table columns](TextEngine.md#table-columns). They come from 2,517 different tables in 216,779 replies of the sources below, which the parser of this repository found (2026-12-22). Core Text measured and wrapped the cells on macOS 27.0.1 in the system font, with a semibold header, code at 0.9 times the text size and 12 points of padding on each side of a cell. The computed widths equal those of `rmd_table_column_widths`.
+These counts chose the rule for the widths of [table columns](TextEngine.md#table-columns). They come from 2,517 different tables in 216,779 replies of the sources below, which the parser of this repository found (2026-12-22 and 2026-12-23). Core Text measured and wrapped the cells on macOS 27.0.1 in the system font, with a semibold header, code at 0.9 times the text size and 12 points of padding on each side of a cell. The computed widths equal those of `rmd_table_column_widths`.
 
-The browser's rule is the automatic table layout of CSS, which gives each column at least the width of its longest word. The fixed rule gives each column the width of its text between 60 and 300 points with padding, whatever the width of the reply. A narrow column here is one that wraps and is narrower than 5 em. The iPad width is 700 points.
+The browser's rule is the automatic table layout of CSS, which gives each column at least the width of its longest word. The fixed rule gives each column the width of its text between 60 and 300 points with padding, whatever the width of the reply. A narrow column here is one that wraps and is narrower than 5 em. The iPad width is 700 points. The rule with one least width is the chosen one without its limit of 16 em, so a column of a table that scrolls keeps the least width too.
 
 | Rule and setting | Lines of all tables | Tables that scroll | Tables with a narrow column | Tables with a word on several lines |
 | --- | --- | --- | --- | --- |
 | Browser, 370 points | 54,637 | 922 | 926 | 0 |
 | Fixed, 370 points | 30,609 | 2,217 | 0 | 53 |
-| Chosen, 370 points | 50,227 | 1,413 | 0 | 292 |
+| One least width, 370 points | 50,227 | 1,413 | 0 | 292 |
+| Chosen, 370 points | 37,003 | 1,413 | 0 | 103 |
 | Browser, 370 points at the largest text size | 70,601 | 2,389 | 1,622 | 0 |
 | Fixed, 370 points at the largest text size | 77,404 | 2,472 | 0 | 1,667 |
 | Chosen, 370 points at the largest text size | 63,205 | 2,475 | 0 | 911 |
 | Browser, iPad width | 33,232 | 86 | 272 | 0 |
 | Fixed, iPad width | 30,609 | 894 | 0 | 53 |
-| Chosen, iPad width | 33,604 | 202 | 0 | 84 |
+| One least width, iPad width | 33,604 | 202 | 0 | 84 |
+| Chosen, iPad width | 31,404 | 202 | 0 | 51 |
 
-Most words on several lines are web addresses, file paths and identifiers, and some are long German, Russian or Swedish words. A least width of 10 em instead of 8 would put fewer words on several lines, but tables with two columns would then scroll on a phone.
+Most words on several lines are web addresses, file paths and identifiers, and some are long German, Russian or Swedish words. A least width of 10 em instead of 8 would put fewer words on several lines, but tables with two columns would then scroll on a phone. At the largest text size, a column of 8 em fills the reply, so the limit changes nothing there.
+
+The limit of 16 em comes from the 1,435 tables that scroll at 361 points, the width of a reply on a phone with 16 points on each side. Each row counts 22 points for a line and 16 points of padding. The table's width includes the padding of its cells.
+
+| Limit | Height of these tables | Median height | Median width, as a multiple of the reply's | Rows of more than four lines |
+| --- | --- | --- | --- | --- |
+| None, one least width | 861,000 points | 388 points | 1.33 | 1,430 |
+| 12 em | 651,000 points | 304 points | 1.84 | 346 |
+| 16 em, as chosen | 560,000 points | 266 points | 2.13 | 165 |
+| The reply's width | 507,000 points | 234 points | 2.30 | 102 |
+
+A column as wide as the reply would hide that the table goes on.
 
 The second comparison streamed each table three characters at a time at 370 points. A column moves sideways when a column before it gets wider or narrower.
 
 | When a column gets wider | Steps in which a column moved sideways | Steps in which the table got shorter | Most lines lost in one step |
 | --- | --- | --- | --- |
-| At the end of each cell | 4,794 | 3,350 | 63 |
-| As soon as the arriving text needs it, with every long word | 13,058 | 188 | 46 |
-| As soon as the arriving text needs it, as chosen | 12,458 | 0 | 0 |
+| At the end of each cell | 6,092 | 5,051 | 63 |
+| As soon as the arriving text needs it, with every long word | 19,805 | 329 | 63 |
+| As soon as the arriving text needs it, with one least width | 12,458 | 0 | 0 |
+| As soon as the arriving text needs it, as chosen | 19,593 | 255 | 20 |
 
-Earlier rows wrapped again in 397 of the steps with the chosen rule. At the iPad width, one table got shorter by one line with the chosen rule, because Core Text needs fewer lines for one of its cells in a narrower column.
+With the chosen rule, each of the 255 steps is the one in which its table starts to scroll. At 361 points, 891 of the tables scroll from the header on and 544 start to scroll later, 485 of them in the first row below the header. That step makes 219 tables shorter, half of them by one line and nine in ten by at most three. Earlier rows wrapped again in 483 of the steps at 370 points.
 
 | Source | Revision | Sample |
 | --- | --- | --- |
