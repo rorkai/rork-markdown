@@ -81,8 +81,9 @@ pub struct CellWidths {
     pub text: f32,
     /// The width of the widest word in a cell of the header row. In any other cell, the width of
     /// the text from its start to the end of its first word, so that white space before the word
-    /// counts too. The words are the ranges that [`word_ranges`] finds. The width is 0 for a cell
-    /// without words.
+    /// counts too. The words are the ranges that [`word_ranges`] finds. A word that reaches into a
+    /// formula ends where a line can break inside the formula, and each part of it counts as a
+    /// word. The width is 0 for a cell without words.
     pub word: f32,
     /// The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
     /// piece is a part that no line can break, such as a fraction.

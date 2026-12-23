@@ -979,8 +979,9 @@ typedef struct {
   /**
    * The width of the widest word in a cell of the header row. In any other cell, the width of
    * the text from its start to the end of its first word, so that white space before the word
-   * counts too. The words are the ranges that `rmd_word_ranges` finds. The width is 0 for a cell
-   * without words.
+   * counts too. The words are the ranges that `rmd_word_ranges` finds. A word that reaches into
+   * a formula ends where a line can break inside the formula, and each part of it counts as a
+   * word. The width is 0 for a cell without words.
    */
   float word;
   /**
@@ -2270,7 +2271,9 @@ RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
  * words, since a line can end after a slash. A soft hyphen does not end a word, although a line
  * can end there. The scripts whose words only a dictionary finds, such as Thai, count as if a line
  * could end between any two of their grapheme clusters. The call reads the source of a formula as
- * plain text, although a formula breaks only between its pieces, whose widths `piece` holds.
+ * plain text, so an unspaced sum such as `x+x+x` is one word, although lines can break between the
+ * formula's pieces. A host cuts the ranges at those breaks before it measures them, and gives the
+ * width of the widest piece as `piece`.
  *
  * The call writes at most `capacity` ranges to `out_ranges`, in the order of the text, and sets
  * `*out_count` to the number of words, which can exceed `capacity`. A caller that needs only the
