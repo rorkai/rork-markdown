@@ -393,6 +393,27 @@ The second comparison streamed each table three characters at a time at 370 poin
 
 With the chosen rule, each of the 255 steps is the one in which its table starts to scroll. At 361 points, 891 of the tables scroll from the header on and 544 start to scroll later, 485 of them in the first row below the header. That step makes 219 tables shorter, half of them by one line and nine in ten by at most three. Earlier rows wrapped again in 483 of the steps at 370 points.
 
+Of the 2,517 tables, 34 are too long to measure in a frame. The iOS renderer estimated their columns at 370 points while 800 points at the top or at the end of the table showed. This table compares the estimates with the final columns (iOS 27.2 simulator, 2026-12-23).
+
+| Part that shows and text size | Tables with the final columns at once | Largest difference in the width of a column |
+| --- | --- | --- |
+| Top, standard | 33 | 8 points |
+| End, standard | 33 | 8 points |
+| Top, largest | 30 | 32 points |
+| End, largest | 32 | 24 points |
+
+At the standard size, no row that showed moved up or down when the final columns came, at 361 points or at 370. The 31 tables of fewer than 200 lines then streamed one row at a time at 361 points, with their top on the screen. Once a table was taller than the screen, its columns stayed as they were in 25 of them. They changed once or twice in the other six, and in one of those a row on the screen also moved, by 66 points.
+
+The benchmark's table of 1,000 rows and four columns is wider than an iPhone 17 Pro, so tiles draw it even with Metal on (`-metal 1`). With two columns it fits, and strips draw it. Each number below is the range of three runs of six seconds in a Release build on the iOS 27.2 simulator on an M5 Max Mac that ran other work too (2026-12-23). No run had a hitch or showed a stale strip.
+
+| Run | Time until every message is laid out | Longest busy time of the main thread, CPU | Footprint at the end |
+| --- | --- | --- | --- |
+| `scroll-long-table`, tiles | 179 to 272 ms | 2.1 to 2.3 ms | 66.2 to 67.9 MB |
+| `scroll-long-table`, two columns, strips | 127 to 192 ms | 2.2 to 2.6 ms | 24.2 to 24.4 MB |
+| `stream-long-table`, tiles | 213 to 244 ms | 2.1 to 2.4 ms | 57.3 to 58.8 MB |
+
+A streamed update of that table took 0.06 to 0.07 ms of the main thread at the median and at most 0.12 ms.
+
 | Source | Revision | Sample |
 | --- | --- | --- |
 | [WildChat-4.8M](https://huggingface.co/datasets/allenai/WildChat-4.8M) | `c827c6d`, ODC-BY | 500 windows of 100 conversations spread over all 3,199,860 rows and 500 more over the rows from 2,700,000 on, whose models write more tables. Every assistant turn. |

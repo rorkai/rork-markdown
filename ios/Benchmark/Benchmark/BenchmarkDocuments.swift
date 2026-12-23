@@ -254,6 +254,17 @@ enum BenchmarkDocuments {
         ])
     }
 
+    /// A reply that holds a table of 1,000 rows, whose last column holds sentences.
+    static func longTableReply(columns: Int) -> TestDocument {
+        let rows = table(rows: 1_000, columns: columns - 1).enumerated().map { index, cells in
+            cells + [[.text(index == 0 ? "Notes" : sentence(index))]]
+        }
+        return TestDocument([
+            .paragraph([.text("The measurements for each run:")]),
+            .table(rows),
+        ])
+    }
+
     /// A conversation of short questions and replies of every kind, one document per message.
     static func transcript(messages: Int = 200) -> [TestDocument] {
         (0..<messages).map { index in

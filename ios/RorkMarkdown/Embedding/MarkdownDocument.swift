@@ -177,8 +177,18 @@ public import CoreGraphics
     /// HTML by runs of 32 lines. A quote of several paragraphs is one unit. If the
     /// Markdown of a unit is longer than 2,048 UTF-16 code units, the call stops at that unit.
     /// The unit and the rest of its block keep their estimated heights and show nothing until the
-    /// layout off the main thread reaches them. The same holds for a whole table if one of its rows
-    /// is that long, or if the table is longer than 4,096 code units or has more than 256 cells.
+    /// layout off the main thread reaches them.
+    ///
+    /// A table is long if the rows that are not measured yet have more than 256 cells, more than
+    /// 4,096 code units in all or more than 2,048 in one of them. For such a table, the call
+    /// estimates the widths of the columns and lays out rows with at most 256 cells in total. It
+    /// stops earlier at a row whose text does not fit into a very narrow column. The rest of the
+    /// table keeps its estimated height, and the heights of the rows can change until the layout off
+    /// the main thread has measured the whole table.
+    ///
+    /// A long table shows nothing before then if its header row alone has more than 2,048 code
+    /// units or if it has more than 128 columns. If it already shows rows of an earlier text, the
+    /// call adds none.
     ///
     /// Text that you append and a theme that you set after the row shows lay out off the main
     /// thread. The call does not wait for them, and ``layoutChangeHandler`` reports the heights

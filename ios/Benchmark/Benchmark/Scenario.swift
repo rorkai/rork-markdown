@@ -37,6 +37,10 @@ struct Scenario {
         /// can be, after 20 short messages, through the core parser.
         case streamMathLimits = "stream-math-limits"
 
+        /// Streams the last part of a table of 1,000 rows after 20 short messages.
+        /// `-table-columns` sets the number of its columns.
+        case streamLongTable = "stream-long-table"
+
         /// Scrolls down and back up through a conversation of 200 finished messages, laid out
         /// in the background before scrolling starts, the way an app lays out a conversation as
         /// it loads.
@@ -84,6 +88,9 @@ struct Scenario {
         /// each with other letters in its formulas.
         case scrollMathChat = "scroll-math-chat"
 
+        /// Scrolls down and back up through the finished table of `stream-long-table`.
+        case scrollLongTable = "scroll-long-table"
+
         /// Scrolls through the reply of `scroll-long` as that run does, and switches its text
         /// between two sizes every ``Scenario/restyleInterval``, so the reply lays out again while
         /// it scrolls.
@@ -130,6 +137,10 @@ struct Scenario {
         /// section and links that the core finds in plain text, the way `open-long-swiftui`
         /// opens its reply.
         case openTablesSwiftUI = "open-tables-swiftui"
+
+        /// Opens the finished table of `stream-long-table` the way `open-long-swiftui` opens its
+        /// reply.
+        case openLongTableSwiftUI = "open-long-table-swiftui"
 
         /// Streams each document in `fixtures/documents` through the core parser's C ABI in the
         /// appends of `make benchmark-core`, with math off and then on, and checks the parser
@@ -187,7 +198,12 @@ struct Scenario {
 
         /// Whether the run opens one finished reply instead of streaming or scrolling.
         var opensReply: Bool {
-            self == .openLongSwiftUI || self == .openTablesSwiftUI
+            self == .openLongSwiftUI || self == .openTablesSwiftUI || self == .openLongTableSwiftUI
+        }
+
+        /// Whether the run shows the table of 1,000 rows.
+        var showsLongTable: Bool {
+            self == .streamLongTable || self == .scrollLongTable || self == .openLongTableSwiftUI
         }
 
         /// Whether the run starts right after creating its documents, so they lay out off the
@@ -212,6 +228,9 @@ struct Scenario {
 
     /// The number of lines in each code card of `card-sideways` and `scroll-cards`.
     var cardLines = 12
+
+    /// The number of columns in the table of 1,000 rows, the last of which holds sentences.
+    var tableColumns = 4
 
     /// How the run draws code blocks at the root of its replies, or `nil` for the built-in block.
     var renderer: RendererKind?
@@ -327,11 +346,14 @@ struct Scenario {
     /// rows of `scroll-up-transcript` move the text at the top of the screen. The SwiftUI
     /// transcript always draws the built-in block and holds no selection, so its runs have
     /// neither.
+    ///
+    /// `-table-columns 8` sets the number of columns of the table of 1,000 rows.
     static func parse(_ arguments: [String]) -> [Scenario] {
         var seconds = 30.0
         var highlightsCode = false
         var codeLines = 400
         var cardLines = 12
+        var tableColumns = 4
         var renderer: RendererKind?
         var selectsLastMessage = false
         var typesetsMath = true
@@ -348,6 +370,9 @@ struct Scenario {
                 codeLines = Int(arguments[index + 1]) ?? codeLines
             case "-card-lines":
                 cardLines = Int(arguments[index + 1]).flatMap { $0 > 0 ? $0 : nil } ?? cardLines
+            case "-table-columns":
+                tableColumns =
+                    Int(arguments[index + 1]).flatMap { $0 > 0 ? $0 : nil } ?? tableColumns
             case "-renderer":
                 renderer = RendererKind(rawValue: arguments[index + 1])
             case "-select":
@@ -372,6 +397,7 @@ struct Scenario {
                 highlightsCode: highlightsCode,
                 codeLines: codeLines,
                 cardLines: cardLines,
+                tableColumns: tableColumns,
                 renderer: $0.showsSwiftUI ? nil : renderer,
                 selectsLastMessage: !$0.showsSwiftUI && selectsLastMessage,
                 typesetsMath: typesetsMath,
