@@ -38,6 +38,10 @@ space between blocks with `markdownBlockSpacing(_:)`.
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`.
 
+A Markdown view moves the scroll view around it so that the reader keeps following the end of a
+growing reply, or keeps the text in place that they read. If your app sets the content offset
+itself, turn this off with `markdownScrollAdjustmentDisabled(_:)`.
+
 To color code by its syntax, pass a ``MarkdownCodeHighlighter`` to
 `markdownCodeHighlighter(_:)`. The view calls it off the main actor as the lines of a code block
 arrive.

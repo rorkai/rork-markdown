@@ -115,8 +115,22 @@ package final class MarkdownSurfaceView: UIView {
     /// The section Keeping the reader's place in `docs/TextEngine.md` gives the rule. The view
     /// scrolls in the layout pass that gives it the reply's new height, so the text stays where
     /// it is in every frame. Turn this on when the host sizes the view to its intrinsic height,
-    /// as SwiftUI does.
-    package var keepsVisibleContentInPlace = false
+    /// as SwiftUI does, unless the host sets the content offset itself.
+    ///
+    /// A view that turns this on in a scroll view takes the reader's place at the next change,
+    /// because the views do not follow where the host moved the text before.
+    package var keepsVisibleContentInPlace = false {
+        didSet {
+            guard keepsVisibleContentInPlace != oldValue else {
+                return
+            }
+            pendingShift = nil
+            if keepsVisibleContentInPlace, let scrollView, let readerPlace {
+                readerPlace.add(self, in: scrollView, observesTouches: true)
+                readerPlace.takesNextChange = true
+            }
+        }
+    }
 
     /// Whether the view draws the text of paragraphs, headings, lists and quotes and the cards of
     /// code blocks with Metal.
@@ -4424,8 +4438,9 @@ private final class ReaderPlace {
     /// Whether the next change of a reply takes the place from the scroll view.
     ///
     /// A new place takes it so, and so does the change after a reply starts over, because no
-    /// scroll by the reader or the app has set the place for the text it shows.
-    private var takesNextChange = true
+    /// scroll by the reader or the app has set the place for the text it shows. So does the first
+    /// change after a view turns ``MarkdownSurfaceView/keepsVisibleContentInPlace`` on.
+    var takesNextChange = true
 
     /// The content offset when the place last saw the scroll view.
     ///
