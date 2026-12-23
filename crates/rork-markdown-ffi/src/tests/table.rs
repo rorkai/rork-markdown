@@ -49,7 +49,12 @@ fn widths(cells: &[RmdCellWidths], columns: usize) -> (RmdStatus, Vec<f32>) {
 }
 
 fn cell(column: u32, text: f32, word: f32) -> RmdCellWidths {
-    RmdCellWidths { column, text, word }
+    RmdCellWidths {
+        column,
+        text,
+        word,
+        piece: 0.0,
+    }
 }
 
 #[test]
@@ -73,6 +78,12 @@ fn a_table_gets_one_width_for_each_column() {
         cell(1, 640.0, 31.0),
     ];
     assert_eq!(widths(&cells, 2), (RMD_OK, vec![56.0, 266.0]));
+    let formula = RmdCellWidths {
+        piece: 270.0,
+        ..cell(1, 290.0, 0.0)
+    };
+    let cells = [cells.as_slice(), &[formula]].concat();
+    assert_eq!(widths(&cells, 2), (RMD_OK, vec![52.0, 270.0]));
     assert_eq!(widths(&[], 2), (RMD_OK, vec![0.0, 0.0]));
     assert_eq!(widths(&[], 0), (RMD_OK, vec![]));
 }
@@ -82,6 +93,11 @@ fn invalid_table_arguments_leave_empty_outputs() {
     let _exclusive = exclusive();
     let negative = [cell(0, 38.0, 38.0), cell(1, -1.0, 0.0)];
     assert_eq!(widths(&negative, 2), (RMD_INVALID_ARGUMENT, vec![0.0, 0.0]));
+    let piece = [RmdCellWidths {
+        piece: f32::NAN,
+        ..cell(0, 38.0, 38.0)
+    }];
+    assert_eq!(widths(&piece, 1), (RMD_INVALID_ARGUMENT, vec![0.0]));
     let outside = [cell(1, 38.0, 38.0)];
     assert_eq!(widths(&outside, 1), (RMD_INVALID_ARGUMENT, vec![0.0]));
     let mut count = MaybeUninit::new(usize::MAX);

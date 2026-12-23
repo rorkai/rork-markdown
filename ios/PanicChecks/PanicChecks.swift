@@ -913,8 +913,8 @@ enum PanicChecks {
     private static func tableColumnWidths() -> PanicCheck {
         var check = Expectations(export: "rmd_table_column_widths")
         let cells = [
-            RmdCellWidths(column: 0, text: 30, word: 30),
-            RmdCellWidths(column: 1, text: 50, word: 20),
+            RmdCellWidths(column: 0, text: 30, word: 30, piece: 0),
+            RmdCellWidths(column: 1, text: 50, word: 20, piece: 0),
         ]
         let metrics = RmdTableMetrics(width: 370, point_size: 17, cell_padding: 24)
         var widths: [Float] = [99, 99]

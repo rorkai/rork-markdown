@@ -958,7 +958,10 @@ package struct BlockText {
             for cell in text.children(of: index) {
                 text.appendInlines(of: cell, inline: inline, style: context.text)
             }
-            let breaks = text.string.string.utf16.reversed().prefix { $0 == 0x2028 }.count
+            let afterFormulas =
+                text.string.length - (text.formulas.last?.range.upperBound ?? 0)
+            let breaks = text.string.string.utf16.reversed().prefix(afterFormulas)
+                .prefix { $0 == 0x2028 }.count
             text.string.deleteCharacters(
                 in: NSRange(location: text.string.length - breaks, length: breaks)
             )

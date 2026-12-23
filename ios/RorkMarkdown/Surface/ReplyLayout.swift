@@ -1533,8 +1533,8 @@ package final class ReplyLayout {
     /// and thematic breaks instead of TextKit 2.
     ///
     /// A unit stays with TextKit 2 when it holds a code block or HTML, or a list or a quote with a
-    /// table in it. Each cell of any other table has its own engine. A formula or an image keeps a
-    /// cell with TextKit 2, and a `<br>` in it does not count as HTML.
+    /// table in it. Each cell of any other table has its own engine. An image keeps a cell with
+    /// TextKit 2, and a `<br>` in it does not count as HTML.
     ///
     /// A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
@@ -2801,9 +2801,7 @@ package final class ReplyLayout {
     /// Widens ``inkReach`` to a unit and records its open formulas that show their source.
     private func include(_ layout: any UnitLayout) {
         inkReach.include(layout)
-        if let layout = layout as? CoreBlockLayout {
-            formulasShownAsSource.formUnion(layout.openFormulasShownAsSource)
-        }
+        formulasShownAsSource.formUnion(layout.openFormulasShownAsSource)
     }
 
     /// Moves a block to follow the block above it in the style of its layout.
@@ -4541,6 +4539,8 @@ package final class ReplyLayout {
             let count = Int(max(0, mostRows).rounded(.up))
             shown = showingEnd ? rows.suffix(count).reversed() : Array(rows.prefix(count))
         }
+        let laysOutWithCore = work.laysOutWithCore
+        let formulas = work.sourceFormulas
         return TableLayout(
             units: table.rows,
             earlier: table.measured,
@@ -4549,7 +4549,7 @@ package final class ReplyLayout {
             showing: shown,
             maximumRowLength: work.tableMeasuring == .everyRow ? nil : largestSynchronousUnit,
             while: shouldContinue
-        ) { [laysOutWithCore = work.laysOutWithCore] block, source, width in
+        ) { block, source, width in
             let core =
                 laysOutWithCore
                 ? coreLayout(
@@ -4557,6 +4557,7 @@ package final class ReplyLayout {
                     source: source,
                     width: width ?? 0,
                     style: style,
+                    sourceFormulas: formulas,
                     wrapsLines: width != nil
                 ) : nil
             return core
@@ -4631,7 +4632,7 @@ package final class ReplyLayout {
     /// image, which a table cell cannot.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .row, .cell,
+        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .inlineMath, .row, .cell,
     ]
 
     /// Lays out a unit or a table cell with the core, or returns `nil` when TextKit 2 lays it out,
@@ -4650,7 +4651,6 @@ package final class ReplyLayout {
         let isCoreText = block.records.allSatisfy { record in
             switch record.kind {
             case .inlineHTML: isCell && BlockText.isLineBreak(record, in: source)
-            case .inlineMath: !isCell || record.isWaitingFormula
             case .image: !isCell
             default: coreRecordKinds.contains(record.kind)
             }
@@ -4668,7 +4668,7 @@ package final class ReplyLayout {
                 imageRenderer: imageRenderer
             ),
             !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
-            !layout.drawsMissingGlyph
+            !layout.drawsMissingGlyph, !isCell || layout.formulaCards.isEmpty
         else {
             return nil
         }

@@ -17,6 +17,7 @@ fn cells(columns: usize, widths: &[(f32, f32)]) -> Vec<CellWidths> {
             column: index % columns,
             text,
             word,
+            piece: 0.0,
         })
         .collect()
 }
@@ -196,6 +197,64 @@ fn a_long_word_counts_only_before_its_column_wraps() {
 }
 
 #[test]
+fn a_piece_of_a_formula_widens_its_column_even_after_a_cell_that_wraps() {
+    let header = [(30.0, 30.0), (30.0, 30.0)];
+    let sentences = [(500.0, 30.0), (500.0, 30.0)];
+    let mut cells = cells(2, &[header, sentences].concat());
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![161.0, 161.0]));
+    cells.push(CellWidths {
+        column: 0,
+        text: 220.0,
+        word: 0.0,
+        piece: 180.0,
+    });
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![180.0, 142.0]));
+}
+
+#[test]
+fn a_piece_of_a_formula_wider_than_the_reply_makes_the_table_scroll() {
+    let header = [(30.0, 30.0), (60.0, 60.0)];
+    let mut cells = cells(2, &[header, [(500.0, 40.0), (20.0, 20.0)]].concat());
+    cells.push(CellWidths {
+        column: 1,
+        text: 420.0,
+        word: 0.0,
+        piece: 401.0,
+    });
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![272.0, 401.0]));
+    cells.push(CellWidths {
+        column: 0,
+        text: 450.0,
+        word: 0.0,
+        piece: 450.0,
+    });
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![450.0, 401.0]));
+}
+
+#[test]
+fn a_long_word_counts_again_after_a_piece_of_a_formula_puts_each_cell_on_one_line() {
+    let header = [(30.0, 30.0), (30.0, 30.0)];
+    let sentences = [(165.0, 30.0), (500.0, 30.0)];
+    let long_word = [(163.0, 163.0), (30.0, 30.0)];
+    let mut cells = cells(2, &[header, sentences, long_word].concat());
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![161.0, 161.0]));
+    cells.push(CellWidths {
+        column: 0,
+        text: 170.0,
+        word: 0.0,
+        piece: 170.0,
+    });
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![170.0, 152.0]));
+    cells.push(CellWidths {
+        column: 0,
+        text: 180.0,
+        word: 180.0,
+        piece: 0.0,
+    });
+    assert_eq!(column_widths(&cells, 2, &PHONE), Ok(vec![180.0, 142.0]));
+}
+
+#[test]
 fn a_cell_that_fits_a_column_narrower_than_its_steps_does_not_wrap() {
     let metrics = TableMetrics {
         width: 380.0,
@@ -271,7 +330,12 @@ fn columns_change_once_when_the_table_starts_to_scroll() {
                 let shown = cells.clone();
                 let text = text * f32::from(arrived) / 24.0;
                 let word = text.min(word);
-                cells[index] = CellWidths { column, text, word };
+                cells[index] = CellWidths {
+                    column,
+                    text,
+                    word,
+                    piece: 0.0,
+                };
                 let next = column_widths(&cells, columns, &metrics).unwrap_or_default();
                 started_to_scroll += usize::from(!scrolls(&widths) && scrolls(&next));
                 for column in 0..columns {
@@ -314,6 +378,14 @@ fn a_measure_that_is_no_length_and_a_column_past_the_table_are_errors() {
     for measure in [-1.0, f32::NAN, f32::INFINITY] {
         assert_eq!(
             column_widths(&cells(1, &[(measure, 0.0)]), 1, &PHONE),
+            Err(Error::InvalidMeasure)
+        );
+        let formula = CellWidths {
+            piece: measure,
+            ..CellWidths::default()
+        };
+        assert_eq!(
+            column_widths(&[formula], 1, &PHONE),
             Err(Error::InvalidMeasure)
         );
         let metrics = TableMetrics {

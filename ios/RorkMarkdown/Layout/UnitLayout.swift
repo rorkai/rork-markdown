@@ -80,6 +80,10 @@ package protocol UnitLayout: AnyObject {
     /// The formulas that the core laid out, in the order of the text.
     var formulas: [LaidOutFormula] { get }
 
+    /// The formulas that show their source and have not closed, by the offsets of their opening
+    /// delimiters in the reply's source.
+    var openFormulasShownAsSource: [UInt32] { get }
+
     /// The images that have boxes of their own, in the order of the text.
     ///
     /// ``text`` holds a U+FFFC for each of them. Any other image shows its alternative text, which
@@ -408,6 +412,10 @@ extension UnitLayout {
 
     /// The formulas of a layout that has none.
     package var formulas: [LaidOutFormula] {
+        []
+    }
+
+    package var openFormulasShownAsSource: [UInt32] {
         []
     }
 
