@@ -1509,8 +1509,8 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
 }
 
 @MainActor
-@Test("Items of a list before the item that changes stay current while a job waits for the rest")
-func listItemsBeforeAChangeStayCurrent() async throws {
+@Test("A list item that streams stays current until its new layout replaces it")
+func streamingListItemStaysCurrentUntilItsNewLayout() async throws {
     func list(lastItem: String) -> TestDocument {
         TestDocument([
             .list(
@@ -1536,11 +1536,17 @@ func listItemsBeforeAChangeStayCurrent() async throws {
     let units = reply.allUnits()
     try #require(units.count == 30)
 
-    #expect(reply.hasCurrentLayout(units[0]))
-    #expect(reply.hasCurrentLayout(units[28]))
+    #expect(reply.hasCurrentLayout(units[29]))
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    let latest = reply.allUnits()
+    #expect(latest[29].serial != units[29].serial)
     #expect(!reply.hasCurrentLayout(units[29]))
-    reply.setWidth(300)
-    #expect(!reply.hasCurrentLayout(units[0]))
+    #expect(reply.hasCurrentLayout(latest[29]))
+    jobs.isHolding = true
+    reply.setStyle(TextSize.largest.style)
+    #expect(!reply.hasCurrentLayout(latest[29]))
 }
 
 @MainActor
