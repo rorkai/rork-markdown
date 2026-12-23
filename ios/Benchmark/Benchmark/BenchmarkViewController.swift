@@ -712,6 +712,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             if messages.last?.isComplete ?? true, streamEndTime == nil {
                 streamEndTime = link.timestamp
+                updateTimer?.invalidate()
             }
             let rest = scenario.kind.readsMath ? Self.secondsAfterMath : 0
             let isOver = streamEndTime.map { link.timestamp - $0 >= rest } ?? false

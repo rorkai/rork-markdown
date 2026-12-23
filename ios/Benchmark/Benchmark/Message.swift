@@ -165,6 +165,8 @@ final class Message {
                 text: String(decoding: markdown.source[..<markdown.length], as: UTF16.self),
                 mathDelimiters: markdown.mathDelimiters
             )
+            document.reply.layout.codeBlockRenderers = renderers
+            document.reply.layout.setImageRenderer(imageRenderer)
             if markdown.isComplete {
                 document.finish()
             }
