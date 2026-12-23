@@ -320,7 +320,7 @@ package final class StripCache {
         var latest: StripSignature
         var image: (StripImage, StripSignature)?
         var rendering: StripSignature?
-        var queued: (StripSignature, StripContent)?
+        var queued: (StripSignature, StripDrawing)?
         var failed: StripSignature?
         var waiters: [ObjectIdentifier: (StripImage?, StripSignature) -> Void] = [:]
         var lastUse: UInt64 = 0
@@ -344,7 +344,7 @@ package final class StripCache {
         var key: StripKey
         var entry: Entry
         var signature: StripSignature
-        var content: StripContent
+        var drawing: StripDrawing
 
         /// Whether the strip already failed once, so a second failure gives up on it.
         var isRetry = false
@@ -371,22 +371,21 @@ package final class StripCache {
     /// including those that failed.
     private var finishedRenders = 0
 
-    /// Draws a strip's content, or returns `nil` if it fails.
+    /// Draws a strip, or returns `nil` if it fails.
     ///
     /// The cache calls it on the main actor in the order that it starts strips. Views share one
     /// cache, so a test that holds their strips replaces the closure for as long as it holds them.
-    package var drawStrip: @MainActor (StripContent) async -> StripImage?
+    package var drawStrip: @MainActor (StripDrawing) async -> StripImage?
 
     /// Creates an empty cache without a budget.
     ///
     /// The cache keeps every strip until ``fitBudget(toScreen:scale:)`` sets a budget.
     ///
-    /// - Parameter drawStrip: Draws a strip's content, or returns `nil` if it fails. The default
-    ///   draws with the shared strip renderer. A test passes its own to decide when each strip
-    ///   finishes.
+    /// - Parameter drawStrip: Draws a strip, or returns `nil` if it fails. The default draws with
+    ///   the shared strip renderer. A test passes its own to decide when each strip finishes.
     package init(
-        drawStrip: @escaping @MainActor (StripContent) async -> StripImage? = { content in
-            await StripRenderer.shared?.render(content)
+        drawStrip: @escaping @MainActor (StripDrawing) async -> StripImage? = { drawing in
+            await StripRenderer.shared?.render(drawing)
         }
     ) {
         self.drawStrip = drawStrip
@@ -546,7 +545,7 @@ package final class StripCache {
     ///   - key: The strip.
     ///   - reply: The reply that `key` names.
     ///   - signature: What the strip has to draw.
-    ///   - content: Builds the strip's content. It runs only if the strip has to draw.
+    ///   - drawing: Describes what the strip draws. It runs only if the strip has to draw.
     ///   - owner: Who waits for the strip. A later request from the same owner replaces its
     ///     earlier completion.
     ///   - completion: Runs on the main actor with the strip and the signature that it draws once
@@ -559,7 +558,7 @@ package final class StripCache {
         _ key: StripKey,
         of reply: ReplyLayout,
         signature: StripSignature,
-        content: () -> StripContent,
+        drawing: () -> StripDrawing,
         owner: ObjectIdentifier? = nil,
         completion: ((StripImage?, StripSignature) -> Void)? = nil
     ) -> Bool {
@@ -597,14 +596,14 @@ package final class StripCache {
             if let index = pendingRenders.firstIndex(where: { $0.entry === entry }) {
                 entry.rendering = signature
                 pendingRenders[index].signature = signature
-                pendingRenders[index].content = content()
+                pendingRenders[index].drawing = drawing()
                 pendingRenders[index].isRetry = false
             } else {
-                entry.queued = (signature, content())
+                entry.queued = (signature, drawing())
             }
             return true
         }
-        render(content(), signature: signature, for: key, in: entry)
+        render(drawing(), signature: signature, for: key, in: entry)
         return true
     }
 
@@ -734,14 +733,14 @@ package final class StripCache {
     }
 
     private func render(
-        _ content: StripContent,
+        _ drawing: StripDrawing,
         signature: StripSignature,
         for key: StripKey,
         in entry: Entry
     ) {
         entry.rendering = signature
         pendingRenders.append(
-            PendingRender(key: key, entry: entry, signature: signature, content: content)
+            PendingRender(key: key, entry: entry, signature: signature, drawing: drawing)
         )
         startPendingRenders()
     }
@@ -763,7 +762,7 @@ package final class StripCache {
             }
             rendersInFlight += 1
             Task {
-                let image = await drawStrip(next.content)
+                let image = await drawStrip(next.drawing)
                 finish(next, image: image)
             }
         }
@@ -844,10 +843,10 @@ package final class StripCache {
             }
             makePurgeable(image)
         }
-        if let (queuedSignature, queuedContent) = entry.queued {
+        if let (queuedSignature, queuedDrawing) = entry.queued {
             entry.queued = nil
             if queuedSignature == entry.latest {
-                render(queuedContent, signature: queuedSignature, for: key, in: entry)
+                render(queuedDrawing, signature: queuedSignature, for: key, in: entry)
             }
         }
         if bytes > statistics.largestBytes {

@@ -172,6 +172,9 @@ struct TextDecorations {
     /// The number of segments, which ``BlockLayout/retainedBytes`` counts like runs.
     var segmentCount: Int { segments.count }
 
+    /// The colors of the strikethroughs and underlines, in the order of the text.
+    var colors: [UIColor] { segments.map(\.color) }
+
     /// The number of glyphs that the segments keep, which ``BlockLayout/retainedBytes`` counts
     /// like the glyphs of runs.
     var glyphCount: Int { segments.reduce(0) { $0 + $1.glyphs.count } }
