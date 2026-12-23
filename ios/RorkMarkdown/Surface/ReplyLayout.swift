@@ -258,6 +258,10 @@ package struct PlacedCard {
     /// The language that the info string of a code block names, or `nil` if it names none.
     package let language: String?
 
+    /// Whether the block is a code block that shows code, which one has not whose opening fence just
+    /// arrived.
+    package let hasCode: Bool
+
     /// The style of the block's layout, which the card's header and colors take.
     package let style: LayoutStyle
 
@@ -269,6 +273,11 @@ package struct PlacedCard {
     /// The look of the row with the language and the copy button, which only code blocks have.
     package var header: CodeHeaderStyle? {
         kind == .code ? style.codeHeader : nil
+    }
+
+    /// The name to show for the ``language``, as ``CodeLanguageName`` gives it.
+    package var languageName: String? {
+        language.map(CodeLanguageName.name(for:))
     }
 }
 
@@ -1013,7 +1022,8 @@ package final class ReplyLayout {
         var estimate: CGFloat = 0
         var top: CGFloat = 0
 
-        /// The height in points of the markers beside the card, or 0 for a block without them.
+        /// The height in points of the markers beside the card with the space above them, or 0 for a
+        /// block without them.
         var markerHeight: CGFloat = 0
 
         /// The colors that the code highlighter gave the lines of a code block.
@@ -2213,6 +2223,8 @@ package final class ReplyLayout {
                         ),
                         content: content(of: entry),
                         language: entry.plan.codeLanguage,
+                        hasCode: kind == .code
+                            && (entry.units.first?.shown ?? entry.plan[0]).block.records.count > 1,
                         style: styleReference(of: entry).style
                     )
                 )
@@ -2244,6 +2256,7 @@ package final class ReplyLayout {
                         frame: card.frame.offsetBy(dx: 0, dy: top),
                         content: card.content,
                         language: nil,
+                        hasCode: false,
                         style: styleReference(of: entry).style
                     )
                 )
@@ -3160,7 +3173,9 @@ package final class ReplyLayout {
     /// baseline is that of the card's first line.
     ///
     /// That line is the name of the language, or the first line of code when the card has no row
-    /// with the language. Beside a renderer's view, the markers start at the top of the view.
+    /// with the language. Markers that are too large for that start at the top of the card, so that
+    /// they stay clear of the text above. Beside a renderer's view, they start at the top of the
+    /// view.
     private func markerOffset(at index: Int) -> CGFloat {
         guard let marker = entries[index].units.first?.layout.lines.first,
             let card = entries[safe: index + 1], !card.isCustom
@@ -3170,15 +3185,13 @@ package final class ReplyLayout {
         let style = styleReference(of: card).style
         let baseline: CGFloat
         if let header = style.codeHeader {
-            baseline =
-                header.topSpacing + (header.rowHeight - header.font.lineHeight) / 2
-                + header.font.ascender
+            baseline = header.baseline
         } else if let line = card.units.first?.layout.lines.first {
             baseline = padding(of: card).top + line.baseline
         } else {
             return 0
         }
-        return (baseline - marker.baseline).rounded()
+        return max(0, (baseline - marker.baseline).rounded())
     }
 
     /// Returns the top of a block that follows the block above it in the style of its layout.
@@ -3443,7 +3456,7 @@ package final class ReplyLayout {
     }
 
     /// Returns the distance in points from the top of the reply to the end of a block without its
-    /// padding, or of the markers beside a renderer's view if they reach further down.
+    /// padding, or of the markers beside it if they reach further down.
     ///
     /// It never falls from one block to the next, so a search for the first block in an area can
     /// divide the blocks by it.
@@ -3452,9 +3465,9 @@ package final class ReplyLayout {
     }
 
     /// Returns the distance in points from the top of the reply to the end of the markers beside a
-    /// renderer's view, or to the top of another block.
+    /// card, or to the top of a block without them.
     private func markerBottom(of entry: Entry) -> CGFloat {
-        guard entry.isCustom, entry.markerHeight > 0 else {
+        guard entry.markerHeight > 0 else {
             return entry.top
         }
         return entry.top - (entry.height > 0 ? padding(of: entry).top : 0) + entry.markerHeight

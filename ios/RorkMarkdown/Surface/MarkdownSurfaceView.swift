@@ -4555,9 +4555,9 @@ package final class MarkdownSurfaceView: UIView {
         let origin = card.frame.origin
         let (language, button) = codeHeaders[card.id] ?? makeCodeHeader(of: card.id)
         codeHeaders[card.id] = (language, button)
-        language.accessibilityLabel = card.language
+        language.accessibilityLabel = card.languageName
         language.setFrame(frames.label.offsetBy(dx: origin.x, dy: origin.y), cards: [card.id])
-        button.setFrame(frames.button.offsetBy(dx: origin.x, dy: origin.y), cards: [card.id])
+        button.setFrame(frames.touchArea.offsetBy(dx: origin.x, dy: origin.y), cards: [card.id])
         return card.language == nil ? [button] : [language, button]
     }
 

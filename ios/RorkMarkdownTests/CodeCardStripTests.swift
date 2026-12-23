@@ -760,8 +760,13 @@ private func expectCardMatchesTiles(
     #expect(card.contentView.layer.sublayers?.isEmpty ?? true)
     #expect(card.layer.backgroundColor == nil)
     let header = hasHeader ? CardView.headerFrames(width: card.bounds.width, style: style) : nil
-    let excluded = [header?.label, header?.button].compactMap { $0 }.map {
-        $0.offsetBy(dx: card.frame.minX, dy: card.frame.minY).insetBy(dx: -2, dy: -2)
+    let line = header.map { header in
+        let width = card.bounds.width - 2
+        return CGRect(x: 1, y: header.label.maxY - 1, width: width, height: 1)
+    }
+    let views = [header?.label, header?.button].compactMap { $0?.insetBy(dx: -2, dy: 2) }
+    let excluded = (views + [line].compactMap(\.self)).map {
+        $0.offsetBy(dx: card.frame.minX, dy: card.frame.minY)
     }
     let scale = strips.surface.traitCollection.displayScale
     let width = Int(strips.surface.bounds.width * scale)

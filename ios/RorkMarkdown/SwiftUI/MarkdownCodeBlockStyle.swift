@@ -18,7 +18,7 @@ public protocol MarkdownCodeBlockStyle {
     typealias Configuration = MarkdownCodeBlockStyleConfiguration
 
     /// Returns the look of code blocks.
-    func makeBody(configuration: Configuration) -> MarkdownBlock
+    func makeBody(configuration: Configuration) -> MarkdownCodeBlock
 }
 
 /// The properties of code blocks that a code block style receives.
@@ -26,8 +26,10 @@ public struct MarkdownCodeBlockStyleConfiguration: Sendable {
     /// The default look of code blocks.
     ///
     /// The code is in the system's monospaced font, on a card with rounded corners and a thin
-    /// border. A row above the code shows the block's language and a button that copies the code.
-    public let content: MarkdownBlock
+    /// border. A row above the code shows the block's language and a button that copies the code,
+    /// and a thin line separates it from the code. The row shows a common language by its name, such
+    /// as "JavaScript" for `js`, and any other language by the word after the fence.
+    public let content: MarkdownCodeBlock
 }
 
 extension View {
@@ -49,7 +51,7 @@ final class MarkdownCodeBlockStyleBox {
         self.style = style
     }
 
-    func makeBody(configuration: MarkdownCodeBlockStyleConfiguration) -> MarkdownBlock {
+    func makeBody(configuration: MarkdownCodeBlockStyleConfiguration) -> MarkdownCodeBlock {
         style.makeBody(configuration: configuration)
     }
 }

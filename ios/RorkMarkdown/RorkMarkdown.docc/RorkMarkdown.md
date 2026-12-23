@@ -34,9 +34,10 @@ cells, and a table that is wider than the view scrolls sideways.
 
 To change how headings, code blocks and thematic breaks look, write a ``MarkdownHeadingStyle``, a
 ``MarkdownCodeBlockStyle`` or a ``MarkdownThematicBreakStyle``. A block style can set a font, a
-color, the space around the block and a background box with a border, and a code block style can
-hide the row with the language. A ``MarkdownTableStyle`` sets the look of the text, the background
-and the border of tables. It also sets how much space each cell leaves around its text.
+color, the space around the block and a background box with a border. A code block style can also
+set the font, the color and the line of the row with the language, or hide the row. A
+``MarkdownTableStyle`` sets the look of the text, the background and the border of tables. It also
+sets how much space each cell leaves around its text.
 
 A ``MarkdownListStyle`` sets the indent, the markers and the spacing of lists at each level, and a
 ``MarkdownBlockQuoteStyle`` sets the text, the indent and the line of quotes. To color or underline
@@ -87,6 +88,7 @@ list items, and strikethrough and links for bare URLs and email addresses.
 - ``MarkdownHeadingStyleConfiguration``
 - ``MarkdownCodeBlockStyle``
 - ``MarkdownCodeBlockStyleConfiguration``
+- ``MarkdownCodeBlock``
 - ``MarkdownThematicBreakStyle``
 - ``MarkdownThematicBreakStyleConfiguration``
 - ``MarkdownBlock``

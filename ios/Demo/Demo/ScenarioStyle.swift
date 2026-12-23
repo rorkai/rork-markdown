@@ -62,14 +62,17 @@ struct CompactHeadingStyle: MarkdownHeadingStyle {
     }
 }
 
-/// Code blocks in a teal monospaced font with space around them.
+/// Code blocks in a teal monospaced font, below a small teal name of their language and a line.
 struct TealCodeBlockStyle: MarkdownCodeBlockStyle {
-    func makeBody(configuration: Configuration) -> MarkdownBlock {
+    func makeBody(configuration: Configuration) -> MarkdownCodeBlock {
         configuration.content
             .font(.caption.monospaced())
             .foregroundStyle(.teal)
             .lineHeight(.multiple(factor: 1.3))
-            .padding(.all, 4)
+            .contentMargins(12)
+            .headerFont(.caption2.weight(.semibold))
+            .headerForegroundStyle(.teal)
+            .headerBorder(.teal, width: 1)
     }
 }
 
