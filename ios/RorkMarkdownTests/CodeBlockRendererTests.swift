@@ -274,7 +274,7 @@ func customBlockKeepsReadingOrder() async throws {
 }
 
 /// Colors the first four Unicode scalars of a block's code.
-private struct PrefixHighlighter: MarkdownCodeHighlighter {
+struct PrefixHighlighter: MarkdownCodeHighlighter {
     func highlights(for code: MarkdownCode) -> [MarkdownCodeHighlight] {
         let scalars = code.text.unicodeScalars
         guard scalars.count >= 4 else {

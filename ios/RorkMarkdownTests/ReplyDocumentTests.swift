@@ -29,6 +29,105 @@ func replyShowsLatestText() async {
     #expect(extended == ["Another reply", "With more"])
 }
 
+/// Text with every kind of block that keeps records of its own.
+private let finishedText = """
+    # Plan with $x^2$
+
+    First step, with **bold** text and $\\frac{a}{b}$.
+
+    - One
+    - Two
+
+    > A quote
+
+    | Step | Time |
+    | :--- | ---: |
+    | One | 2 h |
+
+    ![Map](map.png)
+
+    ```swift
+    let a = 1
+    ```
+    """
+
+/// What a host changes in a reply that has ended.
+enum ChangeAfterEnd: CaseIterable {
+    case append, longerText, otherText, width, style, highlighter, imageRenderer
+
+    /// The text of the reply after the change.
+    var text: String {
+        switch self {
+        case .append, .longerText:
+            finishedText + "\n\nOne more $y$"
+        case .otherText:
+            "Another reply with $z$\n\n- One"
+        case .width, .style, .highlighter, .imageRenderer:
+            finishedText
+        }
+    }
+
+    @MainActor
+    func applySetting(to layout: ReplyLayout) {
+        switch self {
+        case .append, .longerText, .otherText:
+            break
+        case .width:
+            layout.setWidth(LayoutSample.width / 2)
+        case .style:
+            layout.setStyle(TextSize.largest.style)
+        case .highlighter:
+            layout.codeHighlighter = CodeHighlighter(PrefixHighlighter())
+        case .imageRenderer:
+            layout.setImageRenderer(ImageRenderer(BoxRenderer()))
+        }
+    }
+}
+
+@MainActor
+@Test(
+    "A reply that changes after its end shows what a new reply with the change does",
+    arguments: ChangeAfterEnd.allCases,
+    [1, 40_960]
+)
+func finishedReplyTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) async {
+    func makeReply() -> ReplyDocument {
+        ReplyDocument(
+            width: LayoutSample.width,
+            style: TextSize.standard.style,
+            largeTextLength: largeTextLength
+        )
+    }
+    func drawings(of reply: ReplyDocument) async -> [InkCanvas] {
+        await reply.layout.laidOut()
+        return reply.layout.allUnits().map(\.layout).map { layout in
+            InkCanvas(width: layout.contentWidth, height: layout.height) { context in
+                layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+            }
+        }
+    }
+    let finished = makeReply()
+    finished.update(text: finishedText, isComplete: true)
+    let before = await drawings(of: finished)
+    change.applySetting(to: finished.layout)
+    if change == .append {
+        finished.append("\n\nOne more $y$")
+    } else {
+        finished.update(text: change.text, isComplete: true)
+    }
+
+    let new = makeReply()
+    change.applySetting(to: new.layout)
+    new.update(text: change.text, isComplete: change != .append)
+
+    let shown = await shownText(of: finished)
+    let expected = await shownText(of: new)
+    #expect(shown == expected)
+    let drawn = await drawings(of: finished)
+    #expect(drawn == (await drawings(of: new)))
+    #expect(drawn != before)
+}
+
 @MainActor
 @Test("A reply replaced by other text shows none of the old text before its first screen")
 func replacedReplyShowsNoOldText() async {
