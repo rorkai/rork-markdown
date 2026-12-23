@@ -281,6 +281,7 @@ package final class CoreBlockLayout: UnitLayout {
     ///     fonts that it draws with, and not the state.
     ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
     ///     them, or `nil` for the whole block.
+    ///   - cuts: What the block lacks of the lists, items and quotes that a card splits.
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
@@ -298,6 +299,7 @@ package final class CoreBlockLayout: UnitLayout {
         width: CGFloat,
         fonts: CoreFontState,
         children: UnitChildren? = nil,
+        cuts: UnitCuts = UnitCuts(),
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
@@ -326,6 +328,7 @@ package final class CoreBlockLayout: UnitLayout {
             style: style,
             width: width,
             children: children,
+            cuts: cuts,
             codeColors: codeColors,
             firstCodeLine: firstCodeLine,
             fonts: fonts,
@@ -1365,7 +1368,7 @@ package final class CoreBlockLayout: UnitLayout {
             else {
                 return nil
             }
-            return style.listMarker(
+            return marker.list.marker(
                 marker,
                 at: left...right,
                 baseline: lines[index].baseline,
@@ -1712,7 +1715,7 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Places the rule beside each quote, from the top of its first line to the bottom of its
-    /// last, as ``BlockLayout`` places it.
+    /// last, or of the unit when the quote goes on below it, as ``BlockLayout`` places it.
     ///
     /// A quote whose lines change direction gets a rule for each stretch of lines in one
     /// direction, on the side where those lines start.
@@ -1735,11 +1738,13 @@ package final class CoreBlockLayout: UnitLayout {
                     continue
                 }
                 let top = lines[start].bounds.minY
+                let bottom =
+                    quote.isOpen && end == indices.upperBound ? height : lines[end].bounds.maxY
                 let rule = CGRect(
                     x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
                     y: top,
                     width: style.quoteRuleWidth,
-                    height: lines[end].bounds.maxY - top
+                    height: bottom - top
                 )
                 blockDrawing.shapes.add(
                     TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor),

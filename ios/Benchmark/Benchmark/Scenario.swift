@@ -232,7 +232,7 @@ struct Scenario {
     /// The number of columns in the table of 1,000 rows, the last of which holds sentences.
     var tableColumns = 4
 
-    /// How the run draws code blocks at the root of its replies, or `nil` for the built-in block.
+    /// How the run draws the code blocks of its replies, or `nil` for the built-in block.
     var renderer: RendererKind?
 
     /// Whether the run selects all the text of its last message once the message shows, the way

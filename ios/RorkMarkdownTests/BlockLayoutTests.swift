@@ -57,9 +57,11 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
 func lineInkStaysInsideItsLine(sample: LayoutSample, size: TextSize) {
     var style = size.style
     style.quoteRuleColor = .clear
-    style.taskBox.borderColor = .clear
-    style.taskBox.fillColor = .clear
-    style.taskBox.checkColor = .clear
+    style.lists.updateEach { list in
+        list.taskBox.borderColor = .clear
+        list.taskBox.fillColor = .clear
+        list.taskBox.checkColor = .clear
+    }
     var overlaps: [String] = []
     for (blockIndex, layout) in sample.layouts(style: style).enumerated() {
         for (index, line) in layout.lines.enumerated() {

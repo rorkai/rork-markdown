@@ -1,7 +1,7 @@
 package import SwiftUI
 import UIKit
 
-/// A code block at the root of a reply that a renderer of the app draws, and where its view goes.
+/// A code block of a reply that a renderer of the app draws, and where its view goes.
 package struct PlacedCustomBlock {
     /// The id of the block.
     package let id: UInt64
@@ -10,8 +10,8 @@ package struct PlacedCustomBlock {
     /// view, so a host knows when to replace the view it shows.
     package let serial: UInt64
 
-    /// Where the block's view goes, across the reply's width, in points from the top-left corner
-    /// of the reply.
+    /// Where the block's view goes, as wide as the card of the built-in block, in points from the
+    /// top-left corner of the reply.
     ///
     /// Until the view has a height, it is the area of the built-in block that the reply shows in
     /// its place.
@@ -20,7 +20,7 @@ package struct PlacedCustomBlock {
     /// What draws the block.
     package let content: CustomBlockContent
 
-    /// Whether the view needs a measurement at the reply's width, before or after an update of
+    /// Whether the view needs a measurement at the width of ``frame``, before or after an update of
     /// its code.
     package let needsHeight: Bool
 
@@ -37,8 +37,8 @@ package struct PlacedCustomBlock {
     /// Counts the updates of a streaming block's code, which change at most once in each frame.
     package let revision: UInt64
 
-    /// A height that the view asked for at the reply's width before the reply took it, or `nil`
-    /// if the view was not measured ahead at this width.
+    /// A height that the view asked for at the width of ``frame`` before the reply took it, or
+    /// `nil` if the view was not measured ahead at this width.
     package let heightAhead: CGFloat?
 }
 

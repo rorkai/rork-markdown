@@ -42,6 +42,18 @@ extension StripTests {
         try await expectCardMatchesTiles(strips, text: wideCode, offset: 0, style: style)
     }
 
+    @Test("Strips draw a code card inside a list with the pixels of its tiles")
+    func stripsDrawNestedCardsLikeTiles() async throws {
+        try await loadStripRenderer()
+        let text = "1. ```swift\n   let greeting = \"\(longLine)\"\n   ```\n2. Text"
+        let strips = try await HostedSurface(text: text, drawsTextWithMetal: true)
+        #expect(try #require(firstCard(of: strips.surface)).frame.minX > 0)
+        for offset in [0, 37] as [CGFloat] {
+            try await scrollCode(of: strips, to: offset)
+            try await expectCardMatchesTiles(strips, text: text, offset: offset)
+        }
+    }
+
     @Test("Tiles draw a card throughout a sideways drag, and strips draw it where the drag ends")
     func tilesDrawACardThroughoutADrag() async throws {
         try await loadStripRenderer()

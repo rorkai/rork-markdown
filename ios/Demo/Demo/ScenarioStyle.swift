@@ -16,6 +16,8 @@ struct ScenarioStyle: ViewModifier {
                 .markdownCodeBlockStyle(TealCodeBlockStyle())
                 .markdownTableStyle(TealTableStyle())
                 .markdownThematicBreakStyle(OrangeThematicBreakStyle())
+                .markdownListStyle(TealListStyle())
+                .markdownBlockQuoteStyle(OrangeQuoteStyle())
                 .markdownTextAttributes(
                     AttributeContainer()
                         .font(.callout.monospaced().weight(.medium))
@@ -84,6 +86,31 @@ struct TealTableStyle: MarkdownTableStyle {
             .border(.clear, width: 0)
             .cellPadding(.vertical, 6)
             .blockSpacing(20)
+    }
+}
+
+/// Lists with small indents, large teal bullets and teal boxes for done tasks.
+struct TealListStyle: MarkdownListStyle {
+    func makeBody(configuration: Configuration) -> MarkdownList {
+        configuration.content
+            .indentationWidth(18)
+            .markerSpacing(8)
+            .markerForegroundStyle(.teal)
+            .bulletSize(7)
+            .tint(.teal)
+            .paragraphSpacing(4)
+    }
+}
+
+/// Quotes in the footnote font beside a thin orange line.
+struct OrangeQuoteStyle: MarkdownBlockQuoteStyle {
+    func makeBody(configuration: Configuration) -> MarkdownBlockQuote {
+        configuration.content
+            .font(.footnote)
+            .foregroundStyle(.primary)
+            .indentationWidth(12)
+            .leadingBorder(.orange, width: 2)
+            .paragraphSpacing(4)
     }
 }
 

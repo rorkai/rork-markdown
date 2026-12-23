@@ -367,6 +367,8 @@ package final class BlockLayout: UnitLayout {
     ///   - width: The width in points that the text wraps at.
     ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
     ///     them, or `nil` for the whole block.
+    ///   - cuts: What the block lacks of the lists, items and quotes that a card splits.
+    ///   - inset: The space in points between the left edge of the reply and a code block's card.
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
@@ -383,6 +385,8 @@ package final class BlockLayout: UnitLayout {
         style: LayoutStyle,
         width: CGFloat,
         children: UnitChildren? = nil,
+        cuts: UnitCuts = UnitCuts(),
+        inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         gutterFonts: CoreFontState? = nil,
@@ -399,6 +403,8 @@ package final class BlockLayout: UnitLayout {
             style: style,
             width: width,
             children: children,
+            cuts: cuts,
+            inset: inset,
             codeColors: codeColors,
             firstCodeLine: firstCodeLine,
             gutterFonts: gutterFonts
@@ -1796,11 +1802,12 @@ package final class BlockLayout: UnitLayout {
                     continue
                 }
                 let top = lines[start].bounds.minY
+                let bottom = quote.isOpen && end == last ? height : lines[end].bounds.maxY
                 let rule = CGRect(
                     x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
                     y: top,
                     width: style.quoteRuleWidth,
-                    height: lines[end].bounds.maxY - top
+                    height: bottom - top
                 )
                 shapes.add(
                     TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor),
@@ -1837,7 +1844,7 @@ package final class BlockLayout: UnitLayout {
             else {
                 return nil
             }
-            return style.listMarker(
+            return marker.list.marker(
                 marker,
                 at: segment.minX...segment.maxX,
                 baseline: lines[index].baseline,

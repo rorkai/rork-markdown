@@ -544,7 +544,7 @@ package final class MarkdownSurfaceView: UIView {
     package var copyConfirmationClock: any Clock<Duration> = ContinuousClock()
 
     /// The background layers by the ids of their blocks.
-    private var backgrounds: [UInt64: BackgroundLayer] = [:]
+    private var backgrounds: [PlacedBackground.ID: BackgroundLayer] = [:]
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
@@ -3147,7 +3147,7 @@ package final class MarkdownSurfaceView: UIView {
                 measuresLater = true
                 continue
             }
-            heights[block.id] = block.heightAhead ?? blockHost.height(at: reply.width)
+            heights[block.id] = block.heightAhead ?? blockHost.height(at: block.frame.width)
         }
         for block in waitingForViews {
             guard needsWork(block) else {
@@ -3160,7 +3160,7 @@ package final class MarkdownSurfaceView: UIView {
             let blockHost = host(for: block)
             var height = block.frame.height
             if block.needsHeight {
-                height = block.heightAhead ?? blockHost.height(at: reply.width)
+                height = block.heightAhead ?? blockHost.height(at: block.frame.width)
                 heights[block.id] = height
             }
             blockHost.layoutIfNeeded(
@@ -4065,7 +4065,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     private func updateBackgrounds(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
-        var needed: Set<UInt64> = []
+        var needed: Set<PlacedBackground.ID> = []
         for placed in reply.backgrounds(in: area) {
             needed.insert(placed.id)
             let top = Self.pixelAligned(placed.frame.minY, in: reply, scale: scale)
@@ -4332,6 +4332,9 @@ package final class MarkdownSurfaceView: UIView {
             if let id = unit.card, startsCard, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
+            guard !unit.isMarker || Self.isRead(marker: unit.layout.text) else {
+                continue
+            }
             let spoken = self.spokenUnits[unit.id] ?? SpokenUnit(unit, in: self)
             spoken.update(unit, in: self)
             spokenUnits[unit.id] = spoken
@@ -4399,7 +4402,18 @@ package final class MarkdownSurfaceView: UIView {
             ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
     }
 
+    /// Returns whether VoiceOver reads the markers beside a card, which it does for a number.
+    ///
+    /// A bullet alone would only stop the reader before the code.
+    private static func isRead(marker text: String) -> Bool {
+        text.unicodeScalars.contains { $0.properties.numericType != nil }
+    }
+
     private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
+        guard !unit.isMarker else {
+            let text = unit.layout.frames(of: [0..<unit.layout.textLength]).joined()
+            return text.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: unit.top)
+        }
         let extent = unit.verticalExtent
         return CGRect(
             x: 0,
@@ -5256,7 +5270,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         guard let height = block.heightAhead else {
-            reply.setHeightAhead(host.height(at: reply.width), ofCustomBlock: block.id)
+            reply.setHeightAhead(host.height(at: block.frame.width), ofCustomBlock: block.id)
             return
         }
         let scale = max(1, traitCollection.displayScale)

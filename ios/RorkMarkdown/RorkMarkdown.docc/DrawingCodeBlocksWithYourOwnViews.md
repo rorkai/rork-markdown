@@ -7,9 +7,9 @@ that keeps streaming smooth.
 
 A code block can hold data that reads better as a picture, such as the values of a chart or the
 source of a diagram. Give a ``Markdown`` view a renderer, and it draws each code block that the
-renderer takes with a view of your own. Your view stands where the block would be. It spans the
-width of the reply and takes the height it asks for at that width, and the rest of the reply
-flows around it.
+renderer takes with a view of your own. Your view stands where the block would be. It is as wide
+as the block and takes the height it asks for at that width, and the rest of the reply flows
+around it.
 
 ```swift
 struct RainChartRenderer: MarkdownCodeBlockRenderer {
@@ -28,13 +28,13 @@ Markdown(reply.text, isComplete: !reply.isWriting)
 ```
 
 A renderer picks its blocks in `drawsBlocks(in:)`. The call receives the language that the
-block's fence names. Only code blocks at the top level of the reply take a renderer. A block that no
-renderer takes keeps the built-in look. If several renderers apply, the one closest to the
-Markdown view that takes the block draws it.
+block's fence names. A block that no renderer takes keeps the built-in look. If several renderers
+apply, the one closest to the Markdown view that takes the block draws it.
 
-The Markdown view proposes the reply's width and no height, so your view takes its ideal height
-at that width. Give a view without an ideal height, such as a chart or a shape, a frame with a
-height. When Dynamic Type changes, the Markdown view measures your view again.
+The Markdown view proposes the width of the block and no height, so your view takes its ideal
+height at that width. A block spans the width of the reply. Inside a list or a quote, it starts
+where the text around it does. Give a view without an ideal height, such as a chart or a shape, a
+frame with a height. When Dynamic Type changes, the Markdown view measures your view again.
 
 Your view reads the environment of the Markdown view, with its font and line height. If your view
 opens a sheet or a cover, <doc:ShowingImages#Show-a-picture-full-screen> describes a limit.

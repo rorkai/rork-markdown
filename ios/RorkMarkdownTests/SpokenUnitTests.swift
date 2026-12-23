@@ -60,6 +60,43 @@ func elementsStayWhileTextStreamsIn() async throws {
 }
 
 @MainActor
+@Test("The elements of a list stay while code in it streams in and splits the list")
+func elementsStayWhileCodeInAListStreamsIn() async throws {
+    let steps = [
+        "1. Open the file", "\n\n   ```swift\n   let a = 1", "\n   let b = 2\n   ```",
+        "\n\n   Save it\n2. ```sh\n   make", "\n   ```\n3. Done",
+    ]
+    let hosted = try await HostedSurface(
+        text: steps[0],
+        drawsTextWithMetal: false,
+        isComplete: false,
+        laysOutTextWithCore: true
+    )
+    var known: [UIAccessibilityElement] = []
+    for (index, expected) in [
+        ["1.\tOpen the file"],
+        ["1.\tOpen the file", "swift", "Copy code", "let a = 1"],
+        ["1.\tOpen the file", "swift", "Copy code", "let a = 1\nlet b = 2"],
+        [
+            "1.\tOpen the file", "swift", "Copy code", "let a = 1\nlet b = 2", "Save it", "2.",
+            "sh", "Copy code", "make",
+        ],
+        [
+            "1.\tOpen the file", "swift", "Copy code", "let a = 1\nlet b = 2", "Save it", "2.",
+            "sh", "Copy code", "make", "3.\tDone",
+        ],
+    ].enumerated() {
+        hosted.document.update(text: steps[...index].joined(), isComplete: false)
+        await hosted.document.layout.laidOut()
+        hosted.surface.layoutIfNeeded()
+        let elements = elements(of: hosted.surface)
+        #expect(elements.map(\.accessibilityLabel) == expected)
+        #expect(zip(known, elements).allSatisfy { $0 === $1 })
+        known = elements
+    }
+}
+
+@MainActor
 @Test("A link keeps its element when a definition turns text before it into a link")
 func linkStaysWhenAnEarlierLinkArrives() async throws {
     let start = "See [this][ref] or [the guide](https://example.com/1)."
