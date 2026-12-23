@@ -250,20 +250,32 @@ extension StripTests {
         #expect(hosted.surface.countStaleVisibleStrips() == 0)
     }
 
-    @Test("Strips narrow a card with its reply before the text is laid out again")
-    func stripsNarrowACardWithItsReply() async throws {
+    @Test("A card gets narrower with its reply before its code is laid out again")
+    func cardGetsNarrowerWithItsReply() async throws {
         try await loadStripRenderer()
         let jobs = HeldJobs()
         jobs.isHolding = false
         let hosted = try await HostedSurface(text: wideCode, drawsTextWithMetal: true, jobs: jobs)
-        try #require(hosted.surface.countStaleVisibleStrips() == 0)
+        let card = try #require(firstCard(of: hosted.surface))
+        let width = card.frame.width
+        try expectCodeShownOnce(card, of: hosted, inTiles: false)
         jobs.isHolding = true
         hosted.surface.setsReplyWidth = false
         hosted.document.layout.setWidth(hosted.surface.bounds.width - 40)
         try #require(hosted.surface.countStaleVisibleStrips() > 0)
         hosted.surface.setNeedsLayout()
         await settle(hosted)
+        #expect(card.frame.width == width - 40)
         #expect(hosted.surface.countStaleVisibleStrips() == 0)
+        try expectCodeShownOnce(card, of: hosted)
+        jobs.isHolding = false
+        while jobs.isHoldingAJob {
+            jobs.startNext()
+        }
+        await hosted.document.layout.laidOut()
+        await settle(hosted)
+        #expect(card.frame.width == width - 40)
+        try expectCodeShownOnce(card, of: hosted, inTiles: false)
     }
 }
 

@@ -2664,8 +2664,8 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns what a strip of the reply's latest layout draws, or `nil` past the reply's end.
     ///
-    /// The view makes each plan once for the same inputs, because every frame of a scroll and every
-    /// strip that finishes asks for the plans again. Call
+    /// Every frame of a scroll and every strip that finishes asks for the plans again. The view
+    /// therefore keeps the plan of a strip near the visible area until an input changes. Call
     /// ``dropOutdatedStripPlans(of:geometry:)`` first.
     private func stripPlan(at index: Int, of reply: ReplyLayout) -> StripPlan? {
         guard let inputs = stripPlanInputs else {
@@ -3534,12 +3534,15 @@ package final class MarkdownSurfaceView: UIView {
                 showedCard = showedCard || cardViews[placed.id] == nil
                 let card = cardViews[placed.id] ?? makeCard(for: placed.id)
                 card.showsCopied = copyConfirmations[placed.id.block] != nil
-                cardOffsets[placed.id] = card.configure(
+                let offset = card.configure(
                     placed,
                     frame: frame,
                     contentOffset: cardOffsets[placed.id] ?? 0,
                     traits: traitCollection
                 )
+                if offset != cardOffsets[placed.id] ?? 0 {
+                    cardOffsets[placed.id] = offset
+                }
             }
         }
         for (id, card) in cardViews where !needed.contains(id) {
