@@ -64,7 +64,7 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `streaming` | A reply that streams in 32 characters every 80 ms. |
 | `long` | A reply of about 34 KB, which shows its last screen in its first frame. |
 | `rtl` | An Arabic reply in a right-to-left layout. |
-| `styled` | Custom heading and code block styles, text attributes and block spacing. |
+| `styled` | Custom heading, code block and table styles, text attributes and block spacing. |
 | `history` | The latest 20 of 120 messages, with a button above them that shows 20 earlier ones. |
 | `code` | A reply with Swift and Python code that streams in, colored by a small highlighter. |
 | `blocks` | A reply that streams in with a bar chart and a terminal, which the app's own views draw in place of two code blocks. |
@@ -108,6 +108,7 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 | `relayout-markers` | Runs four phases on a reply whose sections each hold a red emoji above a block in the link color and a code block whose code is a green emoji, so that a screen recording shows tiles, strips and code cards that come apart. It switches the text size while it scrolls down and up, makes a paragraph on screen longer and shorter, removes the reply's last section and adds it again, and switches between light and dark mode beside a code block. A square in the top right corner shows the phase in its color |
 | `card-sideways` | Drags the code of the card with the most of it on screen sideways at 1,200 points per second for a quarter of a second, lets it slow down at a scroll view's normal deceleration rate, and drags it back the other way, in a conversation whose replies each hold two code cards of 12 lines wider than the screen. Whenever the code rests at its start, the next drag first pulls it past its start for a quarter of a second, as far as a scroll view's rubber band lets a finger at that speed pull it, and lets it spring back |
 | `scroll-cards` | Scrolls down and back up through the same conversation at 2,400 points per second |
+| `scroll-images` | Scrolls down and back up at 2,400 points per second through a conversation whose replies each hold ten photos that a renderer of the app draws. The photos are in memory from the start. Before it scrolls, the run makes the views of ten photos and gives the main thread's CPU time for the first of them, and the median and the longest time of the others |
 | `open-long-swiftui` | Opens the finished 318 KB reply below a short question in a SwiftUI scroll view that shows its end |
 | `open-tables-swiftui` | Opens a finished reply of 349 KB of release notes with tables and links the same way |
 | `core-appends` | Streams each document in `fixtures/documents` through the core's C ABI as `make benchmark-core` does, and draws nothing |

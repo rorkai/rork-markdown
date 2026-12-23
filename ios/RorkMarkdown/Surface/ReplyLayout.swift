@@ -317,6 +317,8 @@ package final class ReplyLayout {
         private let codeLineDistance: CGFloat
         private let bodyPointSize: CGFloat
         private let bodyLineHeight: CGFloat
+        private let tablePointSize: CGFloat
+        private let tableLineHeight: CGFloat
         private let paragraphSpacing: CGFloat
         private let rowPadding: CGFloat
         private let letterHeight: CGFloat
@@ -326,6 +328,8 @@ package final class ReplyLayout {
             codeLineDistance = BlockText.lineDistance(of: style.code)
             bodyPointSize = style.body.font.pointSize
             bodyLineHeight = style.body.font.lineHeight
+            tablePointSize = style.tableText.font.pointSize
+            tableLineHeight = BlockText.lineDistance(of: style.tableText)
             paragraphSpacing = style.paragraphSpacing
             rowPadding = style.table.cellPadding.top + style.table.cellPadding.bottom
             let reach = BlockText.reach(of: style.body.font)
@@ -357,17 +361,19 @@ package final class ReplyLayout {
             if plan.rootKind == .code {
                 return (CGFloat(max(1, paragraphs)) * codeLineDistance).rounded(.up)
             }
+            let isTable = plan.rootKind == .table
             let lines = Self.lineCount(
                 starts: max(1, paragraphs + lineBreaks),
                 halfEms: halfEms,
                 width: width,
-                pointSize: bodyPointSize
+                pointSize: isTable ? tablePointSize : bodyPointSize
             )
-            let spacing = plan.rootKind == .table ? rowPadding : paragraphSpacing
+            let lineHeight = isTable ? tableLineHeight : bodyLineHeight
+            let spacing = isTable ? rowPadding : paragraphSpacing
             let images = imageRenderer.map {
                 imageHeight(of: plan.unitsWithImages(in: units), width: width, renderer: $0)
             }
-            return (lines * bodyLineHeight + CGFloat(paragraphs) * spacing + (images ?? 0))
+            return (lines * lineHeight + CGFloat(paragraphs) * spacing + (images ?? 0))
                 .rounded(.up)
         }
 

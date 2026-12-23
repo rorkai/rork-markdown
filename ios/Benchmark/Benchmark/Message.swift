@@ -14,6 +14,10 @@ final class Message {
     /// the message first creates it.
     var renderers: [CodeBlockRenderer] = []
 
+    /// The renderer that draws the message's images, which the message's layout takes with the
+    /// renderers of its code blocks.
+    var imageRenderer: ImageRenderer?
+
     /// The UTF-16 offset after the line break of the opening code fence, or `nil` when the
     /// message has no code block.
     private var codeStart: Int?
@@ -123,6 +127,7 @@ final class Message {
         let reply = document.reply.layout
         reply.codeHighlighter = highlighter.map(CodeHighlighter.init)
         reply.codeBlockRenderers = renderers
+        reply.setImageRenderer(imageRenderer)
         var changes = PatchChanges()
         changes.isFullReplacement = true
         if let stream {

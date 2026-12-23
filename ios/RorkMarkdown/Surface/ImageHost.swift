@@ -1,5 +1,5 @@
-import SwiftUI
-import UIKit
+package import SwiftUI
+package import UIKit
 
 /// The view of an image that a renderer of the app draws, while the image is near the visible area
 /// of a ``MarkdownSurfaceView``.
@@ -7,9 +7,9 @@ import UIKit
 /// The view sits in a hosting controller that the surface places over the image's box without
 /// adding it as a child view controller.
 @MainActor
-final class ImageHost {
+package final class ImageHost {
     /// The view that the surface places.
-    var view: UIView {
+    package var view: UIView {
         controller.view
     }
 
@@ -26,7 +26,7 @@ final class ImageHost {
     ///   - placed: The image.
     ///   - environment: The environment that the view reads, or `nil` to give it only what the
     ///     hosting controller gets from its traits.
-    init(_ placed: PlacedImage, environment: EnvironmentValues?) {
+    package init(_ placed: PlacedImage, environment: EnvironmentValues?) {
         image = placed.image
         renderer = placed.renderer
         self.environment = environment
@@ -61,7 +61,9 @@ final class ImageHost {
 
     /// Lays out the view at the size of the image's box, so that it shows its content in the frame
     /// that first shows the view.
-    func layout(at size: CGSize) {
+    ///
+    /// - Parameter size: The size in points of the image's box.
+    package func layout(at size: CGSize) {
         UIView.performWithoutAnimation {
             view.bounds.size = size
             view.layoutIfNeeded()

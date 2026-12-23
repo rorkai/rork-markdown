@@ -158,7 +158,8 @@ public struct Markdown: View {
     /// - It is longer than 2,048 UTF-16 code units and lays out on the main thread.
     ///
     /// Either one also draws in tiles when its ink reaches more than 64 points past a side of the
-    /// view, as the swash of a script font can.
+    /// view, as the swash of a script font can. Text on a card does not, because the card cuts
+    /// its ink off.
     ///
     /// The built-in card of a code block or a table at the top level of the reply draws with
     /// Metal, with its code or its cells, and draws in tiles while the reader scrolls it sideways.
