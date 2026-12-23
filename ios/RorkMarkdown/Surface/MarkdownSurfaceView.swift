@@ -4217,6 +4217,7 @@ package final class MarkdownSurfaceView: UIView {
         spokenUnits = [:]
         codeHeaders = [:]
         tableElements = [:]
+        taskWords = nil
     }
 
     private func makeAccessibilityElements() -> [Any] {
@@ -4544,6 +4545,14 @@ package class CardContentElement: UIAccessibilityElement {
         accessibilityContainer as? MarkdownSurfaceView
     }
 
+    /// Takes the text that arrived since VoiceOver last read the elements of the view.
+    ///
+    /// VoiceOver can ask an element that it holds without asking the view for its elements. The view
+    /// makes them again only once after a change of the reply.
+    func takeLatestText() {
+        _ = surface?.accessibilityElements
+    }
+
     /// Places the element on the rectangles that the part covers, which move with their cards.
     func setAreas(_ areas: [Area]) {
         self.areas = areas
@@ -4571,6 +4580,7 @@ package class CardContentElement: UIAccessibilityElement {
     package override func accessibilityScroll(
         _ direction: UIAccessibilityScrollDirection
     ) -> Bool {
+        takeLatestText()
         guard let surface else {
             return false
         }
@@ -4580,6 +4590,7 @@ package class CardContentElement: UIAccessibilityElement {
     /// Where the part shows on the screen.
     package override var accessibilityFrame: CGRect {
         get {
+            takeLatestText()
             let areas = areas
             guard areas.contains(where: { $0.card != nil }), let surface else {
                 return super.accessibilityFrame
@@ -4609,6 +4620,7 @@ package class CardContentElement: UIAccessibilityElement {
     /// The middle of the whole part can lie beside a link that runs over two lines.
     package override var accessibilityActivationPoint: CGPoint {
         get {
+            takeLatestText()
             let areas = touchAreas
             guard let surface, !areas.isEmpty else {
                 return super.accessibilityActivationPoint

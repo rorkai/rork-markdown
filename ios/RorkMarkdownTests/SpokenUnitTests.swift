@@ -41,6 +41,7 @@ func elementsStayWhileTextStreamsIn() async throws {
     let more = " for $x$ [by hand](https://example.com/2)"
     hosted.document.update(text: start + more, isComplete: false)
     await hosted.document.layout.laidOut()
+    #expect(before[6].accessibilityLabel == "Then solve for")
     hosted.surface.layoutIfNeeded()
     let after = elements(of: hosted.surface)
     #expect(
@@ -56,6 +57,30 @@ func elementsStayWhileTextStreamsIn() async throws {
     hosted.surface.reply = nil
     #expect(after[0].accessibilityLabel == nil)
     #expect(!after[2].accessibilityActivate())
+}
+
+@MainActor
+@Test("A link keeps its element when a definition turns text before it into a link")
+func linkStaysWhenAnEarlierLinkArrives() async throws {
+    let start = "See [this][ref] or [the guide](https://example.com/1)."
+    let hosted = try await HostedSurface(
+        text: start,
+        drawsTextWithMetal: false,
+        isComplete: false,
+        laysOutTextWithCore: true
+    )
+    var opened: [String] = []
+    hosted.surface.onOpenLink = { opened.append($0) }
+    let guide = try #require(elements(of: hosted.surface).last)
+
+    hosted.document.update(text: start + "\n\n[ref]: https://example.com/2", isComplete: true)
+    await hosted.document.layout.laidOut()
+    #expect(guide.accessibilityLabel == "the guide")
+    #expect(guide.accessibilityActivate())
+    #expect(opened == ["https://example.com/1"])
+    let after = elements(of: hosted.surface)
+    #expect(after.map(\.accessibilityLabel) == ["See this or the guide.", "this", "the guide"])
+    #expect(after.last === guide)
 }
 
 @MainActor
@@ -79,7 +104,7 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
 
         > 1. One
         >
-        > Below
+        > ## Below
         """
     document.update(text: list, isComplete: true)
     await document.layout.laidOut()
@@ -99,12 +124,13 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
             "checked", "not checked", nil, nil, "not checked", nil, nil,
         ]
     )
+    #expect(elements.last?.accessibilityTraits == .header)
     let tops = elements.map(\.accessibilityFrameInContainerSpace.minY)
     #expect(zip(tops, tops.dropFirst()).allSatisfy { $0 < $1 })
 }
 
 @MainActor
-@Test("The tasks of a Russian reply say in Russian whether they are done, also those of one word")
+@Test("Tasks say whether they are done in the language of their reply, also tasks of one word")
 func tasksReadInTheLanguageOfTheReply() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
@@ -127,6 +153,20 @@ func tasksReadInTheLanguageOfTheReply() async {
     #expect(
         elements(of: surface).map(\.accessibilityValue) == [
             "отмечено", "не отмечено", "не отмечено",
+        ]
+    )
+
+    let next = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    next.update(text: "- [x] Water\n- [ ] Gas stove\n- [ ] Sleeping bag and tent", isComplete: true)
+    await next.layout.laidOut()
+    surface.reply = next.layout
+    #expect(
+        elements(of: surface).map(\.accessibilityValue) == [
+            "checked", "not checked", "not checked",
         ]
     )
 }

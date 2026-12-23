@@ -43,7 +43,7 @@ package protocol UnitLayout: AnyObject {
     /// Such a paragraph is a zero-width space, which stands for text that the reader does not see.
     var thematicBreakParagraphs: Set<Int> { get }
 
-    /// The offsets in ``text`` of the headings that the core laid out, in the order of the text.
+    /// The offsets in ``text`` of the headings, in the order of the text.
     var headings: [Range<Int>] { get }
 
     /// The places in ``text`` where another list item starts, in the order of the text.
@@ -404,10 +404,6 @@ extension UnitLayout {
         let end = text.index(after: index)
         let start = text.index(before: end)
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
-    }
-
-    package var headings: [Range<Int>] {
-        []
     }
 
     /// The formulas of a layout that has none.

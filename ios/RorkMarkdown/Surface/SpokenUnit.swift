@@ -1,5 +1,26 @@
 import UIKit
 
+/// Names a link of a text by what it opens.
+///
+/// The place of a link in its text can change, because a definition at the end of a reply turns
+/// earlier text into a link.
+struct LinkName: Hashable {
+    let destination: String
+
+    /// The number of links before this one in the text that open the same destination.
+    let position: Int
+
+    /// Returns the names of the links of a text, which come in the order of the text.
+    static func names(of links: [LinkArea]) -> [LinkName] {
+        var positions: [String: Int] = [:]
+        return links.map { link in
+            let position = positions[link.destination, default: 0]
+            positions[link.destination] = position + 1
+            return LinkName(destination: link.destination, position: position)
+        }
+    }
+}
+
 /// What VoiceOver reads for a unit of text, with each formula in words and each image as its
 /// alternative text.
 ///
@@ -56,7 +77,8 @@ final class SpokenUnit {
     private var listItems: [ListItemSpan] = []
     private var language: FormulaAccessibility.Language?
     private var textElements: [SpokenUnitElement] = []
-    private var linkElements: [SpokenUnitElement] = []
+    private var linkNames: [LinkName] = []
+    private var linkElements: [LinkName: SpokenUnitElement] = [:]
 
     /// Creates what VoiceOver reads for a unit in a view.
     init(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
@@ -80,21 +102,20 @@ final class SpokenUnit {
 
     /// Returns the elements of the unit, placed where the unit lies in the view.
     ///
-    /// A heading and an item of a list are one element each, so that the rotor finds a heading once
-    /// and VoiceOver reads both whole.
+    /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole. The
+    /// text of a list item is one element up to a formula, a heading or a nested list in it.
     ///
     /// - Parameters:
     ///   - unit: The unit, as the latest layout places it.
     ///   - view: The view that shows the unit.
     ///   - frame: The area of the unit in the view, which an element of the whole unit covers.
-    /// - Returns: An element for each formula and for each run of text between two of them, and then
-    ///   one for each link.
+    /// - Returns: The elements of the text in its order, and then one for each link.
     func elements(
         of unit: PlacedUnit,
         in view: MarkdownSurfaceView,
         frame: CGRect
     ) -> [SpokenUnitElement] {
-        let elements = textElements + linkElements
+        let elements = textElements + linkNames.compactMap { linkElements[$0] }
         for element in elements {
             switch element.place {
             case .unit:
@@ -122,7 +143,12 @@ final class SpokenUnit {
         ownWords =
             Self.hasWords(plainText) ? Words(serials: [unit.serial], text: plainText) : nil
         let parts = parts()
-        textElements = resized(textElements, to: parts.count, in: view)
+        textElements.dropFirst(parts.count).forEach { $0.retire() }
+        textElements =
+            textElements.prefix(parts.count)
+            + (0..<max(0, parts.count - textElements.count)).map { _ in
+                SpokenUnitElement(in: view, spoken: self)
+            }
         for (element, (part, place)) in zip(textElements, zip(parts, places(of: parts, in: layout)))
         {
             element.show(
@@ -133,8 +159,14 @@ final class SpokenUnit {
             )
         }
         let links = layout.links.filter { !$0.frames.isEmpty }
-        linkElements = resized(linkElements, to: links.count, in: view)
-        for (element, link) in zip(linkElements, links) {
+        linkNames = LinkName.names(of: links)
+        var linksThatAreGone = linkElements
+        linkElements = [:]
+        for (name, link) in zip(linkNames, links) {
+            let element =
+                linksThatAreGone.removeValue(forKey: name)
+                ?? SpokenUnitElement(in: view, spoken: self)
+            linkElements[name] = element
             element.show(
                 link.range,
                 at: .rectangles(link.frames),
@@ -142,6 +174,7 @@ final class SpokenUnit {
                 destination: link.destination
             )
         }
+        linksThatAreGone.values.forEach { $0.retire() }
     }
 
     /// Returns where the parts of a layout's text lie.
@@ -159,7 +192,8 @@ final class SpokenUnit {
             }
             let first = line(holding: part.range.lowerBound, in: layout)
             let last = line(holding: part.range.upperBound - 1, in: layout)
-            return .lines(layout.lines[first].bounds.minY..<layout.lines[last].bounds.maxY)
+            let top = layout.heights(ofLine: first).lowerBound
+            return .lines(top..<max(top, layout.heights(ofLine: last).upperBound))
         }
     }
 
@@ -167,26 +201,10 @@ final class SpokenUnit {
         max(0, layout.lines.indices.partitioningIndex { layout.start(ofLine: $0) > offset } - 1)
     }
 
-    /// Returns the first elements of a list and new ones after them up to a count.
-    ///
-    /// The unit lets go of the elements past the count, so that they read nothing.
-    private func resized(
-        _ elements: [SpokenUnitElement],
-        to count: Int,
-        in view: MarkdownSurfaceView
-    ) -> [SpokenUnitElement] {
-        elements.dropFirst(count).forEach { $0.retire() }
-        return elements.prefix(count)
-            + (0..<max(0, count - elements.count)).map { _ in
-                SpokenUnitElement(in: view, spoken: self)
-            }
-    }
-
     private func forgetLabels() {
         language = nil
-        for element in textElements + linkElements {
-            element.forgetLabel()
-        }
+        textElements.forEach { $0.forgetLabel() }
+        linkElements.values.forEach { $0.forgetLabel() }
     }
 
     /// Returns what VoiceOver reads for a range of the unit's text.
@@ -370,6 +388,7 @@ final class SpokenUnitElement: CardContentElement {
 
     override var accessibilityLabel: String? {
         get {
+            takeLatestText()
             guard let spoken else {
                 return nil
             }
@@ -384,6 +403,7 @@ final class SpokenUnitElement: CardContentElement {
 
     override var accessibilityValue: String? {
         get {
+            takeLatestText()
             guard let isChecked, spoken != nil else {
                 return nil
             }
@@ -393,12 +413,16 @@ final class SpokenUnitElement: CardContentElement {
     }
 
     override var accessibilityLanguage: String? {
-        get { spoken?.language(of: range) }
+        get {
+            takeLatestText()
+            return spoken?.language(of: range)
+        }
         set {}
     }
 
     override var accessibilityPath: UIBezierPath? {
         get {
+            takeLatestText()
             guard areas.count > 1,
                 let surface = accessibilityContainer as? MarkdownSurfaceView
             else {
@@ -414,6 +438,7 @@ final class SpokenUnitElement: CardContentElement {
     }
 
     override func accessibilityActivate() -> Bool {
+        takeLatestText()
         guard let destination, spoken != nil, let surface else {
             return false
         }
