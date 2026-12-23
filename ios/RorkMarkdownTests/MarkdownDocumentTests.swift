@@ -75,7 +75,7 @@ func markdownViewMeasuresWithoutResizingTheDocument() async {
 
 /// Returns the surfaces in a view's hierarchy, the view's own first.
 @MainActor
-private func surfaces(in view: UIView) -> [MarkdownSurfaceView] {
+func surfaces(in view: UIView) -> [MarkdownSurfaceView] {
     if let surface = view as? MarkdownSurfaceView {
         return [surface]
     }

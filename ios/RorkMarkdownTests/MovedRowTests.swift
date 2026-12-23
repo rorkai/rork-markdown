@@ -1,0 +1,353 @@
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import RorkMarkdown
+
+/// Returns text with a paragraph for each of a number of lines.
+private func text(_ name: String, lineCount: Int) -> String {
+    (0..<lineCount).map { "\(name) \($0)" }.joined(separator: "\n\n")
+}
+
+/// Returns the frames of the layers that drew a part of a view's reply.
+@MainActor
+private func drawnFrames(of surface: MarkdownSurfaceView) -> Set<CGRect> {
+    Set((surface.layer.sublayers ?? []).filter { $0.contents != nil }.map(\.frame))
+}
+
+/// Returns whether each paragraph of a view's reply on screen has a layer that drew it.
+@MainActor
+private func showsTextOnScreen(_ surface: MarkdownSurfaceView) -> Bool {
+    guard let window = surface.window, let reply = surface.reply else {
+        return false
+    }
+    let visible = window.convert(window.bounds, to: surface).intersection(surface.bounds)
+    guard !visible.isNull else {
+        return true
+    }
+    let drawn = drawnFrames(of: surface)
+    return reply.units(in: visible).allSatisfy { unit in
+        drawn.contains { $0.contains(CGPoint(x: 1, y: unit.top + unit.layout.height / 2)) }
+    }
+}
+
+/// Waits until the main run loop has gone to sleep a number of times, after all other observers.
+@MainActor
+private func mainRunLoopSleeps(times: Int) async {
+    for _ in 0..<times {
+        await withCheckedContinuation { continuation in
+            let observer = CFRunLoopObserverCreateWithHandler(
+                nil,
+                CFRunLoopActivity.beforeWaiting.rawValue,
+                false,
+                .max
+            ) { _, _ in
+                continuation.resume()
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        }
+    }
+}
+
+/// A long reply in a cell far above the visible area of a scroll view.
+///
+/// The window lies inside the safe area of the screen, because UIKit starts a layout pass of its
+/// own for a view whose safe area changes with its place.
+@MainActor
+private struct DistantCell {
+    let window: UIWindow
+    let scrollView: UIScrollView
+    let cell: UIView
+    let surface: MarkdownSurfaceView
+    let document: ReplyDocument
+
+    init(adjustsScroll: Bool) async throws {
+        document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+        document.update(text: text("Line", lineCount: 200), isComplete: true)
+        await document.layout.laidOut()
+        window = try makeWindow()
+        window.frame = window.frame.insetBy(dx: 0, dy: 100)
+        let height = document.layout.height
+        cell = UIView(frame: CGRect(x: 0, y: -3_000, width: LayoutSample.width, height: height))
+        surface = MarkdownSurfaceView(frame: cell.bounds)
+        surface.keepsVisibleContentInPlace = adjustsScroll
+        surface.reply = document.layout
+        cell.addSubview(surface)
+        scrollView = UIScrollView(frame: window.bounds)
+        scrollView.addSubview(cell)
+        window.addSubview(scrollView)
+        window.isHidden = false
+        CATransaction.flush()
+    }
+
+    /// Moves the cell, with an animation of a minute if `isAnimated` is `true`, and waits until
+    /// the view has seen the move.
+    func moveCell(to top: CGFloat, left: CGFloat = 0, isAnimated: Bool = false) async {
+        if isAnimated {
+            let animation = CABasicAnimation(keyPath: "position")
+            animation.fromValue = cell.layer.position
+            animation.duration = 60
+            cell.layer.add(animation, forKey: "move")
+        }
+        cell.frame.origin = CGPoint(x: left, y: top)
+        CATransaction.flush()
+        await mainRunLoopSleeps(times: 2)
+    }
+
+    /// Ends the animation of ``moveCell(to:left:isAnimated:)`` and waits until the view has seen that.
+    func endAnimation() async {
+        cell.layer.removeAllAnimations()
+        CATransaction.flush()
+        await mainRunLoopSleeps(times: 2)
+    }
+}
+
+@MainActor
+@Test(
+    "A cell that moves its view after the view's layout pass shows the text in the same commit",
+    arguments: [true, false]
+)
+func movedViewShowsItsTextInTheSameCommit(adjustsScroll: Bool) async throws {
+    let distant = try await DistantCell(adjustsScroll: adjustsScroll)
+    distant.surface.setNeedsLayout()
+    distant.surface.layoutIfNeeded()
+
+    distant.cell.frame.origin.y = 0
+    CATransaction.flush()
+
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test(
+    "A cell that moves its view without a layout pass of the view shows the text",
+    arguments: [true, false]
+)
+func movedViewShowsItsTextWithoutALayoutPass(adjustsScroll: Bool) async throws {
+    let distant = try await DistantCell(adjustsScroll: adjustsScroll)
+
+    distant.cell.frame.origin.y = 0
+    CATransaction.flush()
+    await mainRunLoopSleeps(times: 2)
+
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test("A view that moves off screen keeps its text only while an animation moves it")
+func movedViewDropsItsTextAfterTheAnimation() async throws {
+    let distant = try await DistantCell(adjustsScroll: false)
+    let below = distant.window.bounds.height * 2
+    await distant.moveCell(to: 0)
+    let shown = drawnFrames(of: distant.surface)
+    await distant.moveCell(to: below, isAnimated: true)
+    let shownDuringAnimation = drawnFrames(of: distant.surface)
+    await distant.endAnimation()
+    let shownAfterAnimation = drawnFrames(of: distant.surface)
+    await distant.moveCell(to: 0)
+    await distant.moveCell(to: below)
+
+    #expect(!shown.isEmpty)
+    #expect(shown.isSubset(of: shownDuringAnimation))
+    #expect(shownAfterAnimation.isEmpty)
+    #expect(drawnFrames(of: distant.surface).isEmpty)
+}
+
+@MainActor
+@Test("An animated move keeps the text on screen and shows the text at its end when it ends")
+func animatedMoveKeepsTheTextOnScreen() async throws {
+    let distant = try await DistantCell(adjustsScroll: false)
+    await distant.moveCell(to: 0)
+    let visible = distant.window.convert(distant.window.bounds, to: distant.surface)
+    let shown = drawnFrames(of: distant.surface).filter { $0.intersects(visible) }
+    await distant.moveCell(to: -2_500, isAnimated: true)
+    let shownDuringAnimation = drawnFrames(of: distant.surface)
+    await distant.endAnimation()
+
+    #expect(!shown.isEmpty)
+    #expect(shown.isSubset(of: shownDuringAnimation))
+    #expect(showsTextOnScreen(distant.surface))
+    #expect(!shown.isSubset(of: drawnFrames(of: distant.surface)))
+}
+
+@MainActor
+@Test("A row that slides off the screen sideways keeps its text until it is gone")
+func rowThatSlidesOffTheScreenKeepsItsText() async throws {
+    let distant = try await DistantCell(adjustsScroll: false)
+    await distant.moveCell(to: 0)
+    let shown = drawnFrames(of: distant.surface)
+    await distant.moveCell(to: 0, left: distant.window.bounds.width, isAnimated: true)
+
+    #expect(!shown.isEmpty)
+    #expect(shown.isSubset(of: drawnFrames(of: distant.surface)))
+}
+
+@MainActor
+@Test("A view that moves while its page slides in shows its text before the page stops")
+func movedViewShowsItsTextInASlidingPage() async throws {
+    let distant = try await DistantCell(adjustsScroll: false)
+    let slide = CABasicAnimation(keyPath: "position.x")
+    slide.byValue = LayoutSample.width
+    slide.duration = 60
+    distant.scrollView.layer.add(slide, forKey: "slide")
+    await distant.moveCell(to: 0)
+
+    #expect(showsTextOnScreen(distant.surface))
+}
+
+@MainActor
+@Test(
+    "A reply that moves above the screen from it or from below keeps the reader's place",
+    arguments: [0.0, 1_500.0]
+)
+func replyThatMovedAboveTheScreenKeepsThePlace(distanceBelowTop: CGFloat) async throws {
+    let distant = try await DistantCell(adjustsScroll: true)
+    let height = distant.cell.frame.height
+    distant.scrollView.contentSize.height = height + 3_000
+    distant.scrollView.contentOffset.y = height + 500
+    await distant.moveCell(to: height + 500 + distanceBelowTop)
+    await distant.moveCell(to: 0)
+    let offset = distant.scrollView.contentOffset.y
+
+    let longerText = text("Line", lineCount: 210)
+    distant.document.update(text: longerText, isComplete: true)
+    await distant.document.layout.laidOut()
+    distant.cell.frame.size.height = distant.document.layout.height
+    distant.surface.frame.size.height = distant.surface.intrinsicContentSize.height
+    distant.surface.layoutIfNeeded()
+
+    let growth = distant.document.layout.height - height
+    #expect(growth > 0)
+    #expect(abs(distant.scrollView.contentOffset.y - offset - growth) < 1)
+}
+
+/// The texts of the rows of a ``StackOfRows``, in order.
+@MainActor
+@Observable
+private final class Rows {
+    var texts: [String] = []
+}
+
+private struct StackOfRows: View {
+    let rows: Rows
+
+    var body: some View {
+        ScrollView {
+            VStack {
+                ForEach(rows.texts, id: \.self) { Markdown($0) }
+            }
+        }
+    }
+}
+
+/// Texts that are each taller than the window.
+private let rowTexts = (1...5).map { text("Row \($0) line", lineCount: 60 + $0 * 5) }
+
+/// Reverses the order of five rows in a scroll view and checks that each shows its text.
+@MainActor
+private func expectReversedRowsShowTheirText(
+    in window: UIWindow,
+    reverse: () -> Void
+) async throws {
+    window.isHidden = false
+    window.layoutIfNeeded()
+    let surfaces = surfaces(in: window)
+    #expect(surfaces.count == rowTexts.count)
+    for surface in surfaces {
+        await surface.reply?.laidOut()
+    }
+    await mainRunLoopSleeps(times: 5)
+
+    reverse()
+    await mainRunLoopSleeps(times: 5)
+
+    for surface in surfaces {
+        #expect(showsTextOnScreen(surface))
+    }
+}
+
+@MainActor
+@Test("Rows of a SwiftUI stack that change places show their text", arguments: [true, false])
+func reorderedSwiftUIRowsShowTheirText(adjustsScroll: Bool) async throws {
+    let window = try makeWindow()
+    let rows = Rows()
+    rows.texts = rowTexts
+    window.rootViewController = UIHostingController(
+        rootView: StackOfRows(rows: rows).markdownScrollAdjustmentDisabled(!adjustsScroll)
+    )
+    try await expectReversedRowsShowTheirText(in: window) {
+        rows.texts.reverse()
+    }
+}
+
+@MainActor
+@Test("Rows of a UIKit stack view that change places show their text", arguments: [true, false])
+func reorderedStackViewRowsShowTheirText(adjustsScroll: Bool) async throws {
+    let window = try makeWindow()
+    let controllers = rowTexts.map {
+        UIHostingController(
+            rootView: Markdown($0).markdownScrollAdjustmentDisabled(!adjustsScroll)
+        )
+    }
+    for controller in controllers {
+        controller.sizingOptions = .intrinsicContentSize
+    }
+    let stack = UIStackView(arrangedSubviews: controllers.map(\.view))
+    stack.axis = .vertical
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    let scrollView = UIScrollView(frame: window.bounds)
+    scrollView.addSubview(stack)
+    window.addSubview(scrollView)
+    let content = scrollView.contentLayoutGuide
+    NSLayoutConstraint.activate([
+        stack.topAnchor.constraint(equalTo: content.topAnchor),
+        stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+        stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+        stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+    ])
+    try await expectReversedRowsShowTheirText(in: window) {
+        for controller in controllers {
+            stack.insertArrangedSubview(controller.view, at: 0)
+        }
+    }
+}
+
+@MainActor
+@Test(
+    "A cell that takes the height of a long list in steps shows its text",
+    arguments: [true, false]
+)
+func resizedCellShowsItsText(adjustsScroll: Bool) async throws {
+    let items = (1...200).map {
+        "- Item \($0). The gauge was **clean** at the visit and needed no repair."
+    }
+    let window = try makeWindow()
+    let collectionView = UICollectionView(
+        frame: window.bounds,
+        collectionViewLayout: UICollectionViewCompositionalLayout.list(
+            using: UICollectionLayoutListConfiguration(appearance: .plain)
+        )
+    )
+    let cell = UICollectionView.CellRegistration<UICollectionViewCell, String> { cell, _, text in
+        cell.contentConfiguration = UIHostingConfiguration {
+            Markdown(text).markdownScrollAdjustmentDisabled(!adjustsScroll)
+        }
+    }
+    let source = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) {
+        $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
+    }
+    window.addSubview(collectionView)
+    window.isHidden = false
+    var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+    snapshot.appendSections([0])
+    snapshot.appendItems([items.joined(separator: "\n")])
+    await source.apply(snapshot, animatingDifferences: false)
+    window.layoutIfNeeded()
+    let surface = try #require(surfaces(in: collectionView).first)
+    await surface.reply?.laidOut()
+
+    await mainRunLoopSleeps(times: 5)
+
+    #expect(showsTextOnScreen(surface))
+}
