@@ -145,10 +145,7 @@ package struct StripDrawing: Sendable {
     /// the color that they replace.
     private let resolvedColors: [ObjectIdentifier: UIColor]
 
-    /// The resolved colors that all strips share.
-    @MainActor private static var recentColors = ResolvedColors()
-
-    /// Describes a strip and resolves its dynamic colors with `traits`.
+    /// Describes a strip and resolves its dynamic colors.
     ///
     /// A dynamic color's provider can be isolated to the main actor, so the colors resolve here
     /// and the render queue never calls a provider.
@@ -159,21 +156,21 @@ package struct StripDrawing: Sendable {
     ///   - width: The view's width in points.
     ///   - height: The strip's height in points, a whole number of pixels.
     ///   - scale: The number of pixels in a point.
-    ///   - traits: The traits that resolve dynamic colors.
+    ///   - colors: The colors that the strips of the same pass share, which this adds its own to.
     @MainActor package init(
         units: [Unit],
         cards: [Card] = [],
         width: CGFloat,
         height: CGFloat,
         scale: CGFloat,
-        traits: UITraitCollection
+        colors: inout ResolvedColors
     ) {
         self.units = units
         self.cards = cards
         self.width = width
         self.height = height
         self.scale = scale
-        self.traits = traits
+        traits = colors.traits
         var found = ColorObjects()
         for unit in units {
             found.insert(contentsOf: unit.colors)
@@ -185,7 +182,7 @@ package struct StripDrawing: Sendable {
                 found.insert(contentsOf: unit.colors)
             }
         }
-        resolvedColors = Self.recentColors.resolve(found.colors, with: traits)
+        resolvedColors = colors.resolve(found.colors)
     }
 
     /// Returns the band of heights in a unit that a strip draws, from the unit's top.

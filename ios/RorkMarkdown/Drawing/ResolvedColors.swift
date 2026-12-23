@@ -1,37 +1,34 @@
-import UIKit
+package import UIKit
 
-/// The colors of recent strips without their dependence on traits.
+/// The colors of the strips that a view asks for in one pass, without their dependence on traits.
 ///
 /// The strips of a reply draw with the same few colors, and each strip needs them resolved on the
-/// main actor. This resolves a color once for the same traits, however many strips draw with it.
-struct ResolvedColors {
+/// main actor. This resolves a color once for all strips of the pass. The next pass resolves it
+/// again, because a dynamic color's provider can read more than the traits, such as a theme that
+/// the reader picks in the app.
+package struct ResolvedColors {
+    /// The traits that resolve the colors.
+    package let traits: UITraitCollection
+
     /// The resolved colors by the identity of the color that each replaces.
     ///
     /// An entry also holds that color, so that no other color can take its identity.
     private var colors: [ObjectIdentifier: (original: UIColor, resolved: UIColor)] = [:]
 
-    /// The traits that resolved the colors.
-    private var traits: UITraitCollection?
-
-    /// The most colors that it holds before it starts over.
-    private static let limit = 1_024
-
-    /// Resolves colors with traits.
+    /// Starts without colors.
     ///
-    /// The caller runs on the main actor, because a dynamic color's provider can be isolated to it.
+    /// - Parameter traits: The traits that resolve the colors.
+    package init(traits: UITraitCollection) {
+        self.traits = traits
+    }
+
+    /// Resolves colors.
     ///
-    /// - Parameters:
-    ///   - originals: The colors, each once.
-    ///   - traits: The traits that resolve dynamic colors.
+    /// It runs on the main actor, because a dynamic color's provider can be isolated to it.
+    ///
+    /// - Parameter originals: The colors, each once.
     /// - Returns: The resolved colors, by the identity of the color that each replaces.
-    @MainActor mutating func resolve(
-        _ originals: [UIColor],
-        with traits: UITraitCollection
-    ) -> [ObjectIdentifier: UIColor] {
-        if traits != self.traits || colors.count >= Self.limit {
-            colors.removeAll(keepingCapacity: true)
-            self.traits = traits
-        }
+    @MainActor mutating func resolve(_ originals: [UIColor]) -> [ObjectIdentifier: UIColor] {
         var found: [ObjectIdentifier: UIColor] = [:]
         found.reserveCapacity(originals.count)
         for original in originals {

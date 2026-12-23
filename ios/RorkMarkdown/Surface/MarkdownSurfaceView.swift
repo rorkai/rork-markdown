@@ -1138,6 +1138,7 @@ package final class MarkdownSurfaceView: UIView {
             pendingStripLayers[index] = nil
         }
         var isReady = true
+        var colors = ResolvedColors(traits: traits)
         let cards = cardDrawing
         for index in indices {
             guard
@@ -1181,7 +1182,7 @@ package final class MarkdownSurfaceView: UIView {
                 of: reply,
                 signature: plan.signature,
                 drawing: {
-                    Self.stripDrawing(of: plan, width: width, scale: scale, traits: traits)
+                    Self.stripDrawing(of: plan, width: width, scale: scale, colors: &colors)
                 },
                 owner: ObjectIdentifier(self)
             ) { [weak self, weak reply] image, signature in
@@ -2055,6 +2056,7 @@ package final class MarkdownSurfaceView: UIView {
         var hasVisibleStrip = false
         var notReady: Set<Int> = []
         let coveredCards = cardsCoveredByTiles
+        var colors = ResolvedColors(traits: traitCollection)
         for (index, plan) in plans {
             wantedStripSignatures[index] = plan.signature
             let isVisible = visibleIndices.contains(index)
@@ -2078,7 +2080,14 @@ package final class MarkdownSurfaceView: UIView {
                 ) {
                     showStrip(image, key: key, plan: plan, at: index)
                 } else {
-                    requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
+                    requestStrip(
+                        key,
+                        of: reply,
+                        plan: plan,
+                        at: index,
+                        scale: scale,
+                        colors: &colors
+                    )
                 }
                 continue
             }
@@ -2106,7 +2115,7 @@ package final class MarkdownSurfaceView: UIView {
             else {
                 continue
             }
-            requestStrip(key, of: reply, plan: plan, at: index, scale: scale)
+            requestStrip(key, of: reply, plan: plan, at: index, scale: scale, colors: &colors)
         }
         removePendingStrips()
         for (index, strip) in stripLayers where !indices.contains(index) {
@@ -2190,22 +2199,23 @@ package final class MarkdownSurfaceView: UIView {
     ///   - plan: What the strip draws.
     ///   - index: The strip's index from ``ReplyLayout/stripOrigin``.
     ///   - scale: The number of pixels in a point.
+    ///   - colors: The colors that the strips of the same pass share.
     private func requestStrip(
         _ key: StripKey,
         of reply: ReplyLayout,
         plan: StripPlan,
         at index: Int,
-        scale: CGFloat
+        scale: CGFloat,
+        colors: inout ResolvedColors
     ) {
         let width = bounds.width
-        let traits = traitCollection
         let geometry = stripGeometry
         StripCache.shared.request(
             key,
             of: reply,
             signature: plan.signature,
             drawing: {
-                Self.stripDrawing(of: plan, width: width, scale: scale, traits: traits)
+                Self.stripDrawing(of: plan, width: width, scale: scale, colors: &colors)
             },
             owner: ObjectIdentifier(self)
         ) { [weak self, weak reply] image, signature in
@@ -2356,6 +2366,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         let geometry = stripKey(of: reply, width: width, traits: traits)
+        var colors = ResolvedColors(traits: traits)
         for index in stripIndices(from: range.lowerBound, to: range.upperBound, of: reply) {
             var key = geometry
             key.index = index
@@ -2376,7 +2387,7 @@ package final class MarkdownSurfaceView: UIView {
                 key,
                 of: reply,
                 signature: plan.signature,
-                drawing: { stripDrawing(of: plan, width: width, scale: scale, traits: traits) }
+                drawing: { stripDrawing(of: plan, width: width, scale: scale, colors: &colors) }
             )
             if startsRender {
                 StripCache.shared.notePrepared()
@@ -2684,7 +2695,7 @@ package final class MarkdownSurfaceView: UIView {
         of plan: StripPlan,
         width: CGFloat,
         scale: CGFloat,
-        traits: UITraitCollection
+        colors: inout ResolvedColors
     ) -> StripDrawing {
         let height = plan.signature.height
         func placed(
@@ -2716,7 +2727,7 @@ package final class MarkdownSurfaceView: UIView {
             width: width,
             height: height,
             scale: scale,
-            traits: traits
+            colors: &colors
         )
     }
 

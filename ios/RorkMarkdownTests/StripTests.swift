@@ -666,33 +666,46 @@ struct StripTests {
         #expect(cache.statistics.stripsRendered == 7)
     }
 
-    @Test("Strips resolve a color once for the same traits")
-    func stripsResolveAColorOnce() throws {
-        var resolved: [UIUserInterfaceStyle] = []
+    @Test("The strips of a pass resolve a color once, and the next pass resolves it again")
+    func stripsOfAPassResolveAColorOnce() throws {
+        var resolutions = 0
+        var theme = UIColor.black
         var style = TextSize.standard.style
-        style.body.color = UIColor { traits in
-            MainActor.assumeIsolated { resolved.append(traits.userInterfaceStyle) }
-            return traits.userInterfaceStyle == .dark ? .white : .black
+        style.body.color = UIColor { _ in
+            MainActor.assumeIsolated {
+                resolutions += 1
+                return theme
+            }
         }
         let sample = LayoutSample(name: "paragraph", document: .paragraph(LayoutSamples.latin))
         let layout = try #require(sample.layouts(style: style).first)
         layout.prepareGlyphRuns()
-        resolved = []
-        for appearance in [.light, .light, .dark, .dark, .light] as [UIUserInterfaceStyle] {
-            let strip = StripDrawing(
-                units: [
-                    .init(lines: RangeSet(0..<1), of: layout, top: 0, stripHeight: 128, scale: 1)
-                ],
-                width: LayoutSample.width,
-                height: 128,
-                scale: 1,
-                traits: UITraitCollection(userInterfaceStyle: appearance)
-            )
-            var white: CGFloat = 0.5
-            strip.content().runs.first?.color.getWhite(&white, alpha: nil)
-            #expect(white == (appearance == .dark ? 1 : 0))
+        resolutions = 0
+        for (pass, color) in [UIColor.black, .white].enumerated() {
+            theme = color
+            var colors = ResolvedColors(traits: UITraitCollection(userInterfaceStyle: .light))
+            for _ in 0..<3 {
+                let strip = StripDrawing(
+                    units: [
+                        .init(
+                            lines: RangeSet(0..<1),
+                            of: layout,
+                            top: 0,
+                            stripHeight: 128,
+                            scale: 1
+                        )
+                    ],
+                    width: LayoutSample.width,
+                    height: 128,
+                    scale: 1,
+                    colors: &colors
+                )
+                var white: CGFloat = 0.5
+                strip.content().runs.first?.color.getWhite(&white, alpha: nil)
+                #expect(white == CGFloat(pass))
+            }
+            #expect(resolutions == pass + 1)
         }
-        #expect(resolved == [.light, .dark, .light])
     }
 
     @Test("Dynamic colors whose providers belong to the main actor draw in strips")
@@ -1690,13 +1703,8 @@ private func requestShownStrip(
 
 @MainActor
 private func emptyStrip(width: CGFloat, height: CGFloat, scale: CGFloat) -> StripDrawing {
-    StripDrawing(
-        units: [],
-        width: width,
-        height: height,
-        scale: scale,
-        traits: UITraitCollection(userInterfaceStyle: .light)
-    )
+    var colors = ResolvedColors(traits: UITraitCollection(userInterfaceStyle: .light))
+    return StripDrawing(units: [], width: width, height: height, scale: scale, colors: &colors)
 }
 
 /// Draws the strips of a test's cache with the shared renderer, each only once the test lets it
