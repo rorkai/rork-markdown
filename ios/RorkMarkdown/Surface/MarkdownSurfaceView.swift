@@ -27,9 +27,9 @@ import UIKit.UIGestureRecognizerSubclass
 ///
 /// Block backgrounds are layers below the tiles, one for each block near the visible area. Colors
 /// resolve when a tile draws, so a change of appearance or contrast draws the tiles again and
-/// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and
-/// VoiceOver reads each unit as one element, with headings marked as headers and links that can
-/// be activated.
+/// recolors the backgrounds without a new layout. A tap on a link calls ``onOpenLink``, and a long
+/// press or a right click opens its ``LinkMenu``. VoiceOver reads each unit as one element, with
+/// headings marked as headers and links that can be activated.
 ///
 /// Each code block, each table and each formula wider than its line near the visible area sits on
 /// a ``CardView`` card. The card of a code block shows the block's language and a copy button. The
@@ -341,6 +341,9 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// Whether the menu of a link to a web page shows a preview, which loads the page.
+    package var showsLinkPreviews = false
+
     /// The selected text, from its start to its end.
     var selection: (start: ReplyTextPosition, end: ReplyTextPosition)? {
         didSet {
@@ -434,6 +437,10 @@ package final class MarkdownSurfaceView: UIView {
     private var shownResets: UInt64 = 0
 
     private let linkTap = UITapGestureRecognizer()
+
+    /// The menu of links, or `nil` until a touch or a click lands on a link.
+    private var linkMenu: LinkMenu?
+
     private var tiles: [TileKey: TileLayer] = [:]
     private var reusableTiles: [TileLayer] = []
 
@@ -873,23 +880,48 @@ package final class MarkdownSurfaceView: UIView {
             || Self.selectingView?.scrollView === scrollView
     }
 
-    /// Returns whether a tap starts on a link, so taps elsewhere reach the views below.
+    /// Returns whether a gesture can begin where it is.
+    ///
+    /// A tap begins only on a link, so taps elsewhere reach the views below. A right click on a link
+    /// opens the link's menu, so the text interaction does not take it. Both would accept the click,
+    /// and UIKit then opens the link's menu or the edit menu of the text at random (iPadOS 27.2,
+    /// 2026-12-23).
     ///
     /// UIKit also asks the view about the recognizers of its ancestors, such as the pan of an
     /// enclosing scroll view, and those begin as they would without the view.
     package override func gestureRecognizerShouldBegin(
         _ gestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        guard gestureRecognizer === linkTap else {
-            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        let point = gestureRecognizer.location(in: self)
+        if gestureRecognizer === linkTap {
+            return link(at: point) != nil
         }
-        return link(at: gestureRecognizer.location(in: self)) != nil
+        if gestureRecognizer.view === self, gestureRecognizer.buttonMask.contains(.secondary),
+            let linkMenu, !linkMenu.gestureRecognizers.contains(gestureRecognizer),
+            shownLink(at: point) != nil
+        {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
     @objc private func openTappedLink(_ recognizer: UITapGestureRecognizer) {
         if let link = link(at: recognizer.location(in: self)) {
             onOpenLink?(link.destination)
         }
+    }
+
+    /// Returns the view for a touch, and adds the menu of links for the first touch or click that
+    /// lands on one.
+    ///
+    /// UIKit collects the gesture recognizers of a touch after it finds the view, so the menu
+    /// already opens for that touch.
+    package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let view = super.hitTest(point, with: event)
+        if linkMenu == nil, view != nil, link(at: point) != nil {
+            linkMenu = LinkMenu(on: self)
+        }
+        return view
     }
 
     /// Returns the link that the reader sees at a point of the view.
@@ -903,7 +935,7 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// - Parameter point: The point in the view's coordinates.
     /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
-    package func link(at point: CGPoint) -> LinkArea? {
+    package func link(at point: CGPoint) -> PlacedLink? {
         guard let reply else {
             return nil
         }
@@ -935,6 +967,18 @@ package final class MarkdownSurfaceView: UIView {
                 }
             }
         }
+    }
+
+    /// Returns the link that the reader sees at a point, with the rectangles that its text covers
+    /// in the visible part of the view, or `nil` if there is no link that can have a menu.
+    func shownLink(at point: CGPoint) -> ShownLink? {
+        guard let placed = link(at: point) else {
+            return nil
+        }
+        return ShownLink(
+            destination: placed.destination,
+            frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.unit))
+        )
     }
 
     /// Asks for a layout pass, which draws the tiles once the view has its new size and place.
@@ -3160,13 +3204,18 @@ package final class MarkdownSurfaceView: UIView {
         customHosts.values.compactMap(\.controller) + imageHosts.values.map(\.controller)
     }
 
+    /// The view controller whose view holds this view.
+    var nearestController: UIViewController? {
+        sequence(first: self as UIResponder, next: \.next).lazy
+            .compactMap { $0 as? UIViewController }.first
+    }
+
     /// The view controller that holds this view, or `nil` if none can be a parent.
     ///
     /// A navigation, tab bar or split view controller shows each child as a page, so a view that sits
     /// directly in one, such as a title in a navigation bar, has no parent to offer.
     private var pageController: UIViewController? {
-        let nearest = sequence(first: self as UIResponder, next: \.next).lazy
-            .compactMap { $0 as? UIViewController }.first
+        let nearest = nearestController
         if nearest is UINavigationController || nearest is UITabBarController
             || nearest is UISplitViewController
         {
@@ -3387,11 +3436,15 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether a selection can start at a point.
     ///
     /// A selection cannot start on a view that a renderer of the app draws, because that view
-    /// has no text. A selection that started in the text can still grow over such a view.
+    /// has no text. A selection that started in the text can still grow over such a view. A long
+    /// press on a link opens the link's menu instead, unless the link has none.
     package func interactionShouldBegin(
         _ interaction: UITextInteraction,
         at point: CGPoint
     ) -> Bool {
+        guard shownLink(at: point) == nil else {
+            return false
+        }
         let views = customHosts.values.map(\.view) + imageHosts.values.map(\.view)
         return !views.contains { view in
             !view.isHidden && view.convert(view.bounds, to: self).contains(point)
@@ -4279,6 +4332,27 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// Returns the parts of areas that the reader sees.
+    ///
+    /// - Parameter areas: The areas, as they lie while no card is scrolled.
+    /// - Returns: Where they show in the visible part of the view, without the areas that a card
+    ///   hides beside itself.
+    func visibleFrames(of areas: [CardContentElement.Area]) -> [CGRect] {
+        let visibleRect = visibleRect()
+        return areas.compactMap(cardFrame).map { $0.intersection(visibleRect) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Returns the part of an area that its card shows, or `nil` if the card hides the area beside
+    /// itself.
+    private func cardFrame(of area: CardContentElement.Area) -> CGRect? {
+        guard let card = area.card, let reply else {
+            return area.rect
+        }
+        let visible = reply.visibleRect(area.rect, on: card, scrolledBy: cardOffsets)
+        return visible.width > 0 ? visible : nil
+    }
+
     /// Returns where an area shows in the view.
     ///
     /// - Parameter area: The area, as it lies while no card is scrolled.
@@ -4286,12 +4360,11 @@ package final class MarkdownSurfaceView: UIView {
     ///   itself comes back whole, so that every element of a table has a place that VoiceOver can
     ///   move to.
     func shownFrame(of area: CardContentElement.Area) -> CGRect {
-        guard let card = area.card, let reply else {
-            return area.rect
+        if let visible = cardFrame(of: area) {
+            return visible
         }
-        let visible = reply.visibleRect(area.rect, on: card, scrolledBy: cardOffsets)
-        return visible.width > 0
-            ? visible : area.rect.offsetBy(dx: -reply.offset(of: card.id, in: cardOffsets), dy: 0)
+        let offset = area.card.flatMap { reply?.offset(of: $0.id, in: cardOffsets) } ?? 0
+        return area.rect.offsetBy(dx: -offset, dy: 0)
     }
 
     /// Scrolls the card of a code block or a table sideways, as little as it takes to show a
@@ -4479,6 +4552,34 @@ package class CardContentElement: UIAccessibilityElement {
         }
         set {
             super.accessibilityFrame = newValue
+        }
+    }
+
+    /// The rectangles of the part that react to a touch.
+    var touchAreas: [Area] {
+        areas
+    }
+
+    /// The middle of the widest rectangle that the reader sees of the ``touchAreas``, where
+    /// VoiceOver touches the screen to open the menu of a link.
+    ///
+    /// The middle of the whole part can lie beside a link that runs over two lines.
+    package override var accessibilityActivationPoint: CGPoint {
+        get {
+            let areas = touchAreas
+            guard let surface, !areas.isEmpty else {
+                return super.accessibilityActivationPoint
+            }
+            let visible = surface.visibleFrames(of: areas)
+            let frames = visible.isEmpty ? areas.map(surface.shownFrame) : visible
+            guard let widest = frames.max(by: { $0.width < $1.width }) else {
+                return super.accessibilityActivationPoint
+            }
+            let frame = UIAccessibility.convertToScreenCoordinates(widest, in: surface)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        set {
+            super.accessibilityActivationPoint = newValue
         }
     }
 }

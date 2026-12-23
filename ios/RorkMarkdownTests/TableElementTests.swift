@@ -54,6 +54,28 @@ func tableElementsFollowRowsAndColumns() async throws {
 }
 
 @MainActor
+@Test("VoiceOver touches a cell that is only a link on its text and not beside it")
+func activationPointOfLinkCellIsOnTheLink() async throws {
+    let text = """
+        | Gauge | Notes |
+        | --- | --- |
+        | [A](https://example.com) | Fits a small garden |
+        | A tipping bucket with a level base | |
+        """
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let table = try table(of: hosted)
+    let cell = try #require(
+        table.accessibilityDataTableCellElement(forRow: 1, column: 0) as? UIAccessibilityElement
+    )
+    let surface = hosted.surface
+    let origin = UIAccessibility.convertToScreenCoordinates(surface.bounds, in: surface).origin
+    let middle = CGPoint(x: cell.accessibilityFrame.midX, y: cell.accessibilityFrame.midY)
+    #expect(surface.link(at: CGPoint(x: middle.x - origin.x, y: middle.y - origin.y)) == nil)
+    let point = cell.accessibilityActivationPoint
+    #expect(surface.link(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y)) != nil)
+}
+
+@MainActor
 @Test("The elements of a table stay and read the latest text while the reply streams in")
 func tableElementsStayWhileTextStreamsIn() async throws {
     let start = """

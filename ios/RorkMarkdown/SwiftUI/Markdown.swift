@@ -24,6 +24,12 @@ import UIKit
 /// The reader can select and copy the text unless
 /// ``SwiftUICore/View/markdownTextSelection(_:)`` turns selection off.
 ///
+/// A long press or a right click on a link opens a menu that shows the address and can open, copy
+/// and share it. A web page can also go to the Reading List, and
+/// ``SwiftUICore/View/markdownLinkPreviews(_:)`` adds a preview of it. Opening the link uses your
+/// `openURL` action. The preview and the other entries take the address from the text, even if that
+/// action opens another one for it.
+///
 /// The parser reads block structure, such as headings, lists and code blocks, and the inline
 /// syntax of CommonMark, such as emphasis, links and code spans. The view loads no images. An
 /// image shows its alternative text, or a view of your own if you pass a renderer to
@@ -89,9 +95,9 @@ public struct Markdown: View {
     /// The document's text, theme, width and image renderer decide its layout, so the view ignores
     /// the font, the styles and the image renderer of its environment and shows the text as the
     /// document laid it out. Give the view the width that the document has. The environment's code
-    /// highlighter, code block renderers, selection setting and `openURL` action apply as they do
-    /// for a view that takes text. The views that show one document share its highlighter and
-    /// renderers, so give them the same ones.
+    /// highlighter, code block renderers and selection setting apply as they do for a view that
+    /// takes text, and so do its link previews and `openURL` action. The views that show one
+    /// document share its highlighter and renderers, so give them the same ones.
     ///
     /// - Parameter document: The document to show.
     @_spi(TextEngine) public init(_ document: MarkdownDocument) {
@@ -216,6 +222,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         }
         view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
+        view.showsLinkPreviews = context.environment.markdownLinkPreviewBehavior == .enabled
     }
 
     /// Returns the environment that the views of renderers read.
