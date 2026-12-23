@@ -1,0 +1,175 @@
+@testable import RorkMarkdown
+import Testing
+import UIKit
+
+/// A selection in a reply and the HTML that copying it gives after its ``HTMLExcerpt/opening``.
+struct HTMLSample: CustomTestStringConvertible, Sendable {
+    let testDescription: String
+    let reply: String
+
+    /// The selected part of the text that the reply shows, or `nil` for all of it.
+    var selection: String?
+
+    /// The HTML, or `nil` when the selection has no formatting.
+    let html: String?
+
+    init(_ name: String, _ reply: String, selecting selection: String? = nil, gives: String?) {
+        testDescription = name
+        self.reply = reply
+        self.selection = selection
+        html = gives
+    }
+}
+
+private let table = """
+    | Gauge | Price | Note |
+    | :-- | --: | --- |
+    | *Optical* | 85 | a<br>b |
+    | Heated | | `x\\|y` |
+    """
+
+private let code = "<code style=\"white-space: pre-wrap\">"
+
+private let samples = [
+    HTMLSample(
+        "characters with a meaning in HTML",
+        "**a < b & \"c\"** &lt;i>\n\n```\n<b>\"\u{301}\n```",
+        gives: "<p><strong>a &lt; b &amp; &quot;c&quot;</strong> &lt;i&gt;</p>"
+            + "<pre><code>&lt;b&gt;&quot;\u{301}</code></pre>"
+    ),
+    HTMLSample(
+        "links that another app can open and links that it cannot",
+        """
+        [a](https://example.com/?b=1&c="d"\u{301}) [b](mailto:a@example.com) [c](TEL:1) \
+        [d](/guide) [e](javascript:f) [g](https)
+        """,
+        gives: "<a href=\"https://example.com/?b=1&amp;c=&quot;d&quot;\u{301}\">a</a> "
+            + "<a href=\"mailto:a@example.com\">b</a> <a href=\"TEL:1\">c</a> d e g"
+    ),
+    HTMLSample(
+        "images with and without a box",
+        "*x* ![a **cat**](/cat.png) ![\"dog\"](none)",
+        gives: "<em>x</em> a cat &quot;dog&quot;"
+    ),
+    HTMLSample(
+        "part of a formula",
+        "*Sum:* $x < y$",
+        selecting: ": \u{2066}x",
+        gives: "<em>:</em> $x &lt; y$"
+    ),
+    HTMLSample(
+        "cells from the middle of one row to the middle of the next",
+        table,
+        selecting: "cal\t85\ta\u{2028}b\nHea",
+        gives: "<table><tr><td><em>cal</em></td><td>85</td><td>a<br>b</td></tr>"
+            + "<tr><td>Hea</td><td></td><td></td></tr></table>"
+    ),
+    HTMLSample(
+        "a table from its header",
+        table,
+        selecting: "Price\tNote\nOpt",
+        gives: "<table><tr><th></th><th>Price</th><th>Note</th></tr>"
+            + "<tr><td><em>Opt</em></td><td></td><td></td></tr></table>"
+    ),
+    HTMLSample("part of one cell", table, selecting: "x|", gives: "\(code)x|</code>"),
+    HTMLSample(
+        "a row whose first cell is empty",
+        "| A | B |\n| - | - |\n| | **c** |",
+        selecting: "\tc",
+        gives: "<table><tr><td></td><td><strong>c</strong></td></tr></table>"
+    ),
+    HTMLSample(
+        "a table with one column and an empty cell",
+        "| A |\n| - |\n| |\n| **b** |",
+        gives: "<table><tr><th>A</th></tr><tr><td></td></tr>"
+            + "<tr><td><strong>b</strong></td></tr></table>"
+    ),
+    HTMLSample(
+        "one line of code",
+        "```\nif a {\n  b  = 1\n}\n```",
+        selecting: "  b  =",
+        gives: "\(code)  b  =</code>"
+    ),
+    HTMLSample(
+        "a link and bold text that end inside a character",
+        "# [\u{1F469}](https://example.com)\u{200D}\u{1F4BB} **e**\u{301}",
+        gives: "<a href=\"https://example.com\">\u{1F469}\u{200D}\u{1F4BB}</a> "
+            + "<strong>e\u{301}</strong>"
+    ),
+    HTMLSample(
+        "a formula in a table cell",
+        "| A | B |\n| - | - |\n| $x$ | 1 |",
+        selecting: "x\u{2069}\t1",
+        gives: "<table><tr><td>$x$</td><td>1</td></tr></table>"
+    ),
+    HTMLSample(
+        "a numbered list inside a list item",
+        "- a\n  1. b\n  2. c",
+        selecting: "1.\tb\n2.\tc",
+        gives: "<ol><li>b</li><li>c</li></ol>"
+    ),
+    HTMLSample(
+        "list items that start with code or are empty",
+        "3. ```\n   a\n   ```\n4.\n5. b",
+        gives: "<ol start=\"3\"><li><pre><code>a</code></pre></li><li></li><li>b</li></ol>"
+    ),
+    HTMLSample("text without formatting", "# One\n\nTwo", selecting: "wo", gives: nil),
+    HTMLSample("the number of a list item", "12. **one**", selecting: "12", gives: nil),
+    HTMLSample(
+        "code and a table inside a list",
+        "- one\n\n  ```swift\n  a\n\n  b\n  ```\n  two\n- | A | B |\n  | - | - |\n  | 1 | 2 |",
+        gives: "<ul><li>one<pre><code>a\n\nb</code></pre><p>two</p></li>"
+            + "<li><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></li>"
+            + "</ul>"
+    ),
+    HTMLSample(
+        "list items from the middle of the first one",
+        "3. one\n4. two\n   - deep\n5. three",
+        selecting: "wo\n◦\tdeep\n5.\tth",
+        gives: "<ol start=\"4\"><li>wo<ul><li>deep</li></ul></li><li>th</li></ol>"
+    ),
+    HTMLSample(
+        "a heading, a quote and a part of code",
+        "## One\n\n> two\n> ~~three~~\n\n```\nlet a = 1\n```",
+        selecting: "ne\ntwo\u{2028}three\nlet a",
+        gives: "<h2>ne</h2><blockquote><p>two<br><s>three</s></p></blockquote>"
+            + "<pre><code>let a</code></pre>"
+    ),
+]
+
+@MainActor
+@Test("Copied HTML holds the selected text with tags for its structure", arguments: samples)
+func copiedHTMLHoldsTheSelectedText(sample: HTMLSample) async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        mathDelimiters: .all
+    )
+    document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
+    document.update(text: sample.reply, isComplete: true)
+    let reply = document.layout
+    await reply.laidOut()
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    let text = reply.text(from: start, to: end) as NSString
+    let range = sample.selection.map { text.range(of: $0) } ?? NSRange(0..<text.length)
+    try #require(range.location != NSNotFound, "The reply shows \(text).")
+    let lower = try #require(reply.position(start, movedBy: range.location))
+    let upper = try #require(reply.position(lower, movedBy: range.length))
+    let html = sample.html.map { HTMLExcerpt.opening + $0 }
+    #expect(reply.copiedHTML(from: lower, to: upper) == html)
+}
+
+@MainActor
+@Test("Copied HTML gives the text on the screen while new text waits for its layout")
+func copiedHTMLFitsTheShownText() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.update(text: "**bold** te", isComplete: false)
+    await document.layout.laidOut()
+    let start = try #require(document.layout.textStart)
+    let end = try #require(document.layout.textEnd)
+    document.update(text: "**bold** text that arrives", isComplete: false)
+    #expect(document.layout.text(from: start, to: end) == "bold te")
+    let html = document.layout.copiedHTML(from: start, to: end)
+    #expect(html == HTMLExcerpt.opening + "<strong>bold</strong> te")
+}

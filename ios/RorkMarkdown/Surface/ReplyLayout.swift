@@ -1299,6 +1299,9 @@ package final class ReplyLayout {
 
     private struct Unit {
         let serial: UInt64
+
+        /// The records and the source that the layout shows, which the block's plan can be ahead of.
+        let shown: LayoutUnit
         let layout: any UnitLayout
         let lineRuns: [Range<Int>]
 
@@ -1435,6 +1438,11 @@ package final class ReplyLayout {
         let duration: Duration
     }
 
+    /// A unit with its layout and the runs of lines that its tiles draw.
+    private typealias LaidOutUnit = (
+        shown: LayoutUnit, layout: any UnitLayout, lineRuns: [Range<Int>]
+    )
+
     private struct LaidOutBlock {
         let key: Key
         let version: UInt64
@@ -1442,7 +1450,7 @@ package final class ReplyLayout {
         let previousRevision: UInt64?
         let unitCount: Int
         let firstUnit: Int
-        let units: [(layout: any UnitLayout, lineRuns: [Range<Int>])]
+        let units: [LaidOutUnit]
 
         /// The columns that the rows of a table lie in.
         let table: MeasuredTable?
@@ -1450,7 +1458,7 @@ package final class ReplyLayout {
         init(
             _ work: Work,
             firstUnit: Int,
-            units: [(layout: any UnitLayout, lineRuns: [Range<Int>])],
+            units: [LaidOutUnit],
             table: TableLayout?
         ) {
             key = work.key
@@ -2327,6 +2335,25 @@ package final class ReplyLayout {
         let entry = entries[index]
         let unit = id.index - entry.firstUnitIndex
         return entry.units.indices.contains(unit) ? place(unit, of: entry) : nil
+    }
+
+    /// Returns the records and the source that the layout of a unit shows, with their style.
+    ///
+    /// The latest records of the reply can be ahead of them while a layout job runs.
+    ///
+    /// - Parameter id: The unit's id.
+    /// - Returns: `nil` if the reply removed or replaced the unit's block or the unit is not laid
+    ///   out.
+    func shownUnit(_ id: ReplyUnitID) -> (unit: LayoutUnit, style: LayoutStyle)? {
+        guard let index = entryIndex(of: id) else {
+            return nil
+        }
+        let entry = entries[index]
+        let unit = id.index - entry.firstUnitIndex
+        guard entry.units.indices.contains(unit) else {
+            return nil
+        }
+        return (entry.units[unit].shown, (entry.unitsStyle ?? styleReference).style)
     }
 
     /// Returns the laid-out unit that comes after a unit in the text.
@@ -3639,6 +3666,7 @@ package final class ReplyLayout {
         for unit in result.units {
             let laidOut = Unit(
                 serial: nextSerial,
+                shown: unit.shown,
                 layout: unit.layout,
                 lineRuns: unit.lineRuns,
                 offset: last.map { $0.offset + Self.distance(from: $0.layout, to: unit.layout) }
@@ -3836,6 +3864,7 @@ package final class ReplyLayout {
             units.append(
                 Unit(
                     serial: nextSerial,
+                    shown: unit.shown,
                     layout: unit.layout,
                     lineRuns: unit.lineRuns,
                     offset: offset
@@ -4308,7 +4337,12 @@ package final class ReplyLayout {
         entries[index].units.removeSubrange(kept...)
         for unit in result.units.dropFirst(firstShown) {
             entries[index].units.append(
-                Unit(serial: nextSerial, layout: unit.layout, lineRuns: unit.lineRuns)
+                Unit(
+                    serial: nextSerial,
+                    shown: unit.shown,
+                    layout: unit.layout,
+                    lineRuns: unit.lineRuns
+                )
             )
             nextSerial += 1
         }
@@ -4426,7 +4460,7 @@ package final class ReplyLayout {
         after unitAbove: (any UnitLayout)? = nil,
         while shouldContinue: (_ bottom: CGFloat) -> Bool = { _ in true }
     ) -> LaidOutBlock {
-        var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
+        var units: [LaidOutUnit] = []
         guard work.units.first.map({ $0.sourceLength <= maximumUnitLength }) ?? true else {
             return LaidOutBlock(work, firstUnit: work.firstUnit, units: [], table: nil)
         }
@@ -4487,7 +4521,7 @@ package final class ReplyLayout {
         unitBelow: (any UnitLayout)?,
         while shouldContinue: (_ height: CGFloat) -> Bool
     ) -> LaidOutBlock {
-        var units: [(layout: any UnitLayout, lineRuns: [Range<Int>])] = []
+        var units: [LaidOutUnit] = []
         var first = work.endUnit
         guard work.units.last.map({ $0.sourceLength <= maximumUnitLength }) ?? true else {
             return LaidOutBlock(work, firstUnit: first, units: [], table: nil)
@@ -4696,7 +4730,8 @@ package final class ReplyLayout {
         table: TableLayout?,
         width: CGFloat,
         style: LayoutStyle
-    ) -> (layout: any UnitLayout, lineRuns: [Range<Int>]) {
+    ) -> LaidOutUnit {
+        let unit = work.unit(index)
         if let table {
             let height =
                 work.table?.minimumHeight(ofRow: index, in: table.measured.columns) ?? 0
@@ -4704,9 +4739,8 @@ package final class ReplyLayout {
             if work.preparesDrawing {
                 row.prepareForDrawing(preparesGlyphRuns: work.preparesGlyphRuns)
             }
-            return (layout: row, lineRuns: [row.lines.indices])
+            return (unit, row, [row.lines.indices])
         }
-        let unit = work.unit(index)
         if work.laysOutWithCore,
             let layout = coreLayout(
                 of: unit.block,
@@ -4721,7 +4755,7 @@ package final class ReplyLayout {
             if work.preparesDrawing {
                 layout.prepareForDrawing()
             }
-            return (layout: layout, lineRuns: layout.lineRuns(upTo: maximumTileHeight))
+            return (unit, layout, layout.lineRuns(upTo: maximumTileHeight))
         }
         let layout = BlockLayout(
             block: unit.block,
@@ -4736,7 +4770,7 @@ package final class ReplyLayout {
         if work.preparesGlyphRuns {
             layout.prepareGlyphRuns()
         }
-        return (layout: layout, lineRuns: layout.lineRuns(upTo: maximumTileHeight))
+        return (unit, layout, layout.lineRuns(upTo: maximumTileHeight))
     }
 
     /// Calls the code highlighter for a code block if lines of the block ended since the last
