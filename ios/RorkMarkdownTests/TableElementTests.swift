@@ -1,0 +1,162 @@
+import RorkMarkdown
+import Testing
+import UIKit
+
+@MainActor
+private func table(of hosted: HostedSurface) throws -> TableElement {
+    try #require(
+        (hosted.surface.accessibilityElements ?? []).lazy.compactMap { $0 as? TableElement }.first
+    )
+}
+
+@MainActor
+@Test("VoiceOver reads the cells of a table by row and column, with the links after their cell")
+func tableElementsFollowRowsAndColumns() async throws {
+    let text = """
+        A paragraph above.
+
+        | Gauge | Price | Notes |
+        | --- | --: | --- |
+        | [Tipping](https://example.com/1) | 40 € | See the [guide](https://example.com/2) |
+        | Optical | | |
+        """
+    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    var opened: [String] = []
+    hosted.surface.onOpenLink = { opened.append($0) }
+    #expect(hosted.surface.accessibilityElements?.count == 2)
+    let table = try table(of: hosted)
+    #expect(table.accessibilityContainerType == .dataTable)
+    #expect(table.accessibilityRowCount() == 3)
+    #expect(table.accessibilityColumnCount() == 3)
+    let elements = (0..<table.accessibilityElementCount())
+        .compactMap { table.accessibilityElement(at: $0) as? UIAccessibilityElement }
+    #expect(
+        elements.map(\.accessibilityLabel) == [
+            "Gauge", "Price", "Notes",
+            "Tipping", "40 €", "See the guide", "guide",
+            "Optical", "", "",
+        ]
+    )
+    #expect(elements.indices.allSatisfy { table.index(ofAccessibilityElement: elements[$0]) == $0 })
+    let links = elements.filter { $0.accessibilityTraits.contains(.link) }
+    #expect(links.map(\.accessibilityLabel) == ["Tipping", "guide"])
+    #expect(links.allSatisfy { $0.accessibilityActivate() })
+    #expect(opened == ["https://example.com/1", "https://example.com/2"])
+    #expect(!elements[4].accessibilityActivate())
+
+    let cell = try #require(table.accessibilityDataTableCellElement(forRow: 1, column: 1))
+    #expect(cell === elements[4])
+    #expect(cell.accessibilityRowRange() == NSRange(location: 1, length: 1))
+    #expect(cell.accessibilityColumnRange() == NSRange(location: 1, length: 1))
+    #expect(table.accessibilityHeaderElements(forColumn: 1)?.first === elements[1])
+    #expect(table.accessibilityDataTableCellElement(forRow: 3, column: 0) == nil)
+}
+
+@MainActor
+@Test("The elements of a table stay and read the latest text while the reply streams in")
+func tableElementsStayWhileTextStreamsIn() async throws {
+    let start = """
+        | Gauge | Notes |
+        | --- | --- |
+        | Tipping | See [this][this] or the [guide](https://example.com/1)
+        """
+    let hosted = try await HostedSurface(
+        text: start,
+        drawsTextWithMetal: false,
+        isComplete: false
+    )
+    var opened: [String] = []
+    hosted.surface.onOpenLink = { opened.append($0) }
+    let table = try table(of: hosted)
+    let cell = try #require(table.accessibilityElement(at: 3) as? TableCellElement)
+    let link = try #require(table.accessibilityElement(at: 4) as? UIAccessibilityElement)
+    #expect(link.accessibilityLabel == "guide")
+    let height = table.accessibilityFrame.height
+
+    let more = " |\n| Optical | |\n\n[this]: https://example.com/2"
+    hosted.document.update(text: start + more, isComplete: true)
+    await hosted.document.layout.laidOut()
+    hosted.surface.layoutIfNeeded()
+
+    #expect(table.accessibilityFrame.height > height)
+    #expect(table.accessibilityRowCount() == 3)
+    #expect(table.accessibilityDataTableCellElement(forRow: 2, column: 0) != nil)
+    #expect(table.accessibilityElement(at: 3) as? TableCellElement === cell)
+    #expect(cell.accessibilityLabel == "See this or the guide")
+    #expect(table.index(ofAccessibilityElement: link) == 5)
+    #expect(link.accessibilityLabel == "guide")
+    #expect(link.accessibilityActivate())
+    #expect(opened == ["https://example.com/1"])
+}
+
+@MainActor
+@Test("The elements of a table read and open nothing once the view shows another reply")
+func tableElementsOfAnotherReplyAreEmpty() async throws {
+    let hosted = try await HostedSurface(
+        text: "| Gauge | Notes |\n| --- | --- |\n| Tipping | [Guide](https://example.com/1) |",
+        drawsTextWithMetal: false
+    )
+    let other = try await HostedSurface(
+        text: "| Gauge |\n| --- |\n| [Optical](https://example.com/2) |",
+        drawsTextWithMetal: false
+    )
+    var opened: [String] = []
+    hosted.surface.onOpenLink = { opened.append($0) }
+    let table = try table(of: hosted)
+    let cells = [0, 1].compactMap {
+        table.accessibilityDataTableCellElement(forRow: 1, column: $0) as? TableCellElement
+    }
+    #expect(cells.map(\.accessibilityLabel) == ["Tipping", "Guide"])
+
+    hosted.surface.reply = other.document.layout
+    #expect(cells.map(\.accessibilityLabel) == [nil, nil])
+    #expect(cells.allSatisfy { !$0.accessibilityActivate() })
+    #expect(opened.isEmpty)
+}
+
+@MainActor
+@Test("An empty cell of a table with one column has no text")
+func emptyCellOfOneColumnHasNoText() async throws {
+    let hosted = try await HostedSurface(
+        text: "| Notes |\n| --- |\n| |",
+        drawsTextWithMetal: false
+    )
+    let cell = try table(of: hosted).accessibilityDataTableCellElement(forRow: 1, column: 0)
+    #expect((cell as? TableCellElement)?.accessibilityLabel == "")
+}
+
+@MainActor
+@Test(
+    "A cell that VoiceOver moves to scrolls into its table, and its frame follows the scroll",
+    arguments: [false, true]
+)
+func focusedCellScrollsIntoItsTable(isRightToLeft: Bool) async throws {
+    let word = isRightToLeft ? "מחירים" : "Prices"
+    let row = "|" + String(repeating: " \(word) |", count: 8)
+    let separator = "|" + String(repeating: " --- |", count: 8)
+    let hosted = try await HostedSurface(
+        text: [row, separator, row].joined(separator: "\n"),
+        drawsTextWithMetal: false
+    )
+    let table = try table(of: hosted)
+    let card = try #require(cards(of: hosted.surface).first)
+    let shown = UIAccessibility.convertToScreenCoordinates(card.bounds, in: card)
+    func cell(_ column: Int) throws -> TableCellElement {
+        try #require(
+            table.accessibilityDataTableCellElement(forRow: 1, column: column) as? TableCellElement
+        )
+    }
+    let first = try cell(0)
+    let last = try cell(7)
+    let start = first.accessibilityFrame
+    #expect(shown.insetBy(dx: -1, dy: -1).contains(start))
+    #expect(!shown.intersects(last.accessibilityFrame))
+    #expect(!last.accessibilityFrame.isEmpty)
+    for (focused, other) in [(last, first), (first, last)] {
+        focused.accessibilityElementDidBecomeFocused()
+        hosted.surface.layoutIfNeeded()
+        #expect(shown.insetBy(dx: -1, dy: -1).contains(focused.accessibilityFrame))
+        #expect(focused.accessibilityFrame.width >= start.width - 1)
+        #expect(!shown.intersects(other.accessibilityFrame))
+    }
+}

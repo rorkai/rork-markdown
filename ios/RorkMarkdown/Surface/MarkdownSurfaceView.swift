@@ -77,6 +77,7 @@ package final class MarkdownSurfaceView: UIView {
             removeAllLayers()
             forgetCards()
             spokenUnits = [:]
+            tableElements = [:]
             if let reply {
                 loadCopySymbols(for: reply)
             }
@@ -522,6 +523,9 @@ package final class MarkdownSurfaceView: UIView {
     /// What VoiceOver reads for the units with formulas, by the ``PlacedUnit/serial`` of the units.
     private var spokenUnits: [UInt64: SpokenUnit] = [:]
 
+    /// The VoiceOver containers of the tables, by the cards of the tables.
+    private var tableElements: [CardID: TableElement] = [:]
+
     /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
     /// a layout pass, which updates the tiles and the strips.
     ///
@@ -839,6 +843,7 @@ package final class MarkdownSurfaceView: UIView {
                 && reply?.lastResetRemovedTextAtAnchor == true)
         if resets != shownResets {
             spokenUnits = [:]
+            tableElements = [:]
         }
         shownResets = resets
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
@@ -3908,7 +3913,8 @@ package final class MarkdownSurfaceView: UIView {
         set {}
     }
 
-    /// The units as VoiceOver elements, each followed by the elements of its links.
+    /// The units as VoiceOver elements, each followed by the elements of its links, and a container
+    /// for each table.
     ///
     /// A unit with formulas has an element for each formula and for each run of text between two of
     /// them. An image that a renderer draws is part of the text around it, as its alternative text,
@@ -3952,12 +3958,28 @@ package final class MarkdownSurfaceView: UIView {
         let units = reply.allUnits()
         var words: SpokenUnit.Words?
         var spokenUnits: [UInt64: SpokenUnit] = [:]
+        var tableElements: [CardID: TableElement] = [:]
         for (index, unit) in units.enumerated() {
+            let startsCard = unit.card != lastCard
+            lastCard = unit.card
+            if let id = unit.card, unit.layout is TableRowLayout {
+                if startsCard {
+                    appendCustomBlocks(above: unit.top)
+                    let end = units[index...].firstIndex { $0.card != id } ?? units.endIndex
+                    let rows = units[index..<end]
+                    words = rows.reversed().lazy.compactMap(Self.words(of:)).first ?? words
+                    let known = self.tableElements[id].flatMap { $0.holds(unit) ? $0 : nil }
+                    let table = known ?? TableElement(surface: self)
+                    table.update(rows: rows, rowCount: reply.unitCount(ofBlock: id.block))
+                    tableElements[id] = table
+                    elements.append(table)
+                }
+                continue
+            }
             appendCustomBlocks(above: unit.top)
-            if let id = unit.card, id != lastCard, let card = cards[id] {
+            if let id = unit.card, startsCard, let card = cards[id] {
                 elements.append(contentsOf: makeHeaderElements(of: card))
             }
-            lastCard = unit.card
             guard unit.layout.formulas.isEmpty, unit.layout.images.isEmpty else {
                 let spoken = self.spokenUnits[unit.serial] ?? SpokenUnit(unit)
                 spokenUnits[unit.serial] = spoken
@@ -4004,6 +4026,7 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
         self.spokenUnits = spokenUnits
+        self.tableElements = tableElements
         appendCustomBlocks(above: .infinity)
         return elements
     }
@@ -4043,8 +4066,8 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// - Parameter area: The area, as it lies while no card is scrolled.
     /// - Returns: The part of the area that its card shows. An area that the card hides beside
-    ///   itself comes back whole, so that every link in a table has a place that VoiceOver can move
-    ///   to.
+    ///   itself comes back whole, so that every element of a table has a place that VoiceOver can
+    ///   move to.
     func shownFrame(of area: CardContentElement.Area) -> CGRect {
         guard let card = area.card, let reply else {
             return area.rect
@@ -4052,6 +4075,30 @@ package final class MarkdownSurfaceView: UIView {
         let visible = reply.visibleRect(area.rect, on: card, scrolledBy: cardOffsets)
         return visible.width > 0
             ? visible : area.rect.offsetBy(dx: -reply.offset(of: card.id, in: cardOffsets), dy: 0)
+    }
+
+    /// Scrolls the card of a code block or a table sideways, as little as it takes to show a
+    /// rectangle of its content.
+    ///
+    /// A card that is far from the visible area takes the offset once the view shows it.
+    ///
+    /// - Parameters:
+    ///   - card: The card that the rectangle lies on.
+    ///   - rect: The rectangle in the view's coordinates while the card is not scrolled.
+    /// - Returns: Whether the card had to scroll.
+    func scroll(_ card: CardInterior, toShow rect: CGRect) -> Bool {
+        let current = cardOffsets[card.id] ?? 0
+        guard let offset = reply?.offset(toShow: rect, on: card, scrolledBy: current),
+            abs(offset - current) > 0.5
+        else {
+            return false
+        }
+        if let view = cardViews[card.id] {
+            view.scrollView.contentOffset.x += offset - current
+        } else {
+            cardOffsets[card.id] = offset
+        }
+        return true
     }
 
     /// Returns what VoiceOver reads for a block that a renderer's view shows.
@@ -4148,7 +4195,7 @@ private final class CopyCodeElement: UIAccessibilityElement {
 }
 
 /// A VoiceOver element for a part of the text, which can lie on cards that scroll sideways.
-class CardContentElement: UIAccessibilityElement {
+package class CardContentElement: UIAccessibilityElement {
     /// A rectangle that the part covers.
     struct Area {
         /// The rectangle in the container's coordinates while no card is scrolled.
@@ -4161,6 +4208,11 @@ class CardContentElement: UIAccessibilityElement {
     /// The rectangles that the part covers.
     private(set) var areas: [Area] = []
 
+    /// The view that shows the part.
+    var surface: MarkdownSurfaceView? {
+        accessibilityContainer as? MarkdownSurfaceView
+    }
+
     /// Sets the rectangles that the part covers, and the frame in the container's space that holds
     /// them while no card is scrolled.
     func setAreas(_ areas: [Area]) {
@@ -4170,11 +4222,10 @@ class CardContentElement: UIAccessibilityElement {
     }
 
     /// Where the part shows on the screen.
-    override var accessibilityFrame: CGRect {
+    package override var accessibilityFrame: CGRect {
         get {
-            guard areas.contains(where: { $0.card != nil }),
-                let surface = accessibilityContainer as? MarkdownSurfaceView
-            else {
+            let areas = areas
+            guard areas.contains(where: { $0.card != nil }), let surface else {
                 return super.accessibilityFrame
             }
             var frame = CGRect.null

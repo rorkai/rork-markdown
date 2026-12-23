@@ -2899,6 +2899,48 @@ package final class ReplyLayout {
         return CardInterior(id: id, columns: left..<max(left, card.upperBound - border))
     }
 
+    /// Counts the units of a block.
+    ///
+    /// - Parameter id: The id of the block.
+    /// - Returns: The number of units with those that are not laid out yet, or 0 if the reply has
+    ///   no block with the id.
+    func unitCount(ofBlock id: UInt64) -> Int {
+        positions[Key(id: id)].map { entries[$0].plan.count } ?? 0
+    }
+
+    /// Finds out how far the card of a code block or a table scrolls to show a rectangle of its
+    /// content.
+    ///
+    /// The card scrolls as little as possible. It shows the start of a rectangle that is wider than
+    /// the card.
+    ///
+    /// - Parameters:
+    ///   - rect: The rectangle in points from the top-left corner of the unscrolled reply.
+    ///   - card: The card that the rectangle lies on.
+    ///   - offset: How far in points the card is scrolled now.
+    /// - Returns: How far in points the card is then scrolled to the right, or to the left when the
+    ///   distance is negative.
+    func offset(
+        toShow rect: CGRect,
+        on card: CardInterior,
+        scrolledBy offset: CGFloat
+    ) -> CGFloat {
+        guard let position = positions[Key(id: card.id.block)] else {
+            return offset
+        }
+        let toLeftEdge = rect.minX - card.columns.lowerBound
+        let toRightEdge = rect.maxX - card.columns.upperBound
+        let content = content(of: entries[position])
+        let fits = toRightEdge <= toLeftEdge
+        let isRightToLeft = content.lowerBound < 0
+        let nearest =
+            fits
+            ? min(max(offset, toRightEdge), toLeftEdge)
+            : isRightToLeft ? toRightEdge : toLeftEdge
+        let last = max(0, content.upperBound - cardWidth(of: entries[position]))
+        return min(max(nearest, min(0, content.lowerBound)), last)
+    }
+
     /// Returns the style of a block's layout.
     ///
     /// A block that shows a renderer's view, and a block without units, take the latest

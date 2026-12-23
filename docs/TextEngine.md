@@ -505,6 +505,8 @@ The surface keeps its `UITextInput` conformance and the system's selection inter
 
 VoiceOver reads a document through elements that the document owns and keeps. An element's identity follows the block and the paragraph it reads, so it survives appends and new layouts. The document updates an element's text and frame in place, and VoiceOver keeps its place while text streams in. The elements follow the rules of [Engineering.md](Engineering.md#accessibility).
 
+A table is one container of UIKit's data table kind. It tells VoiceOver the row and the column of each cell and the header of each column, so VoiceOver can move by rows and by columns and name the column of a value. The container makes the element of a cell when VoiceOver asks for it, because a table of 1,000 rows has thousands of cells. The links of a cell follow it as elements of their own, and a cell that holds only a link is that link. When VoiceOver moves to a cell that the table hides beside its card, the card scrolls there.
+
 - Headings are headers, links can be activated, and code reads as text.
 - Each list item is an element of its own, which today's surface does not provide yet.
 - A table is a data table whose cells are elements, which is also new.
