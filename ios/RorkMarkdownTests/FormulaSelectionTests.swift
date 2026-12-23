@@ -320,6 +320,8 @@ func nestedHeadingIsOneElement() async {
 func tableWordsTellTheLanguageOfAFormula() async {
     let samples = [
         ("| Величина |\n|---|\n| Длина и ширина комнаты |", "ru"),
+        ("| Длина комнаты |\n|---|\n| Ширина комнаты |\n| Энергия |", "ru"),
+        ("Вот величины, которые понадобятся.\n\n| Величина |\n|---|\n| Энергия |", "ru"),
         ("```\nДлина и ширина комнаты\n```", "en"),
     ]
     for (block, language) in samples {

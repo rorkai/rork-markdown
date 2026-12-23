@@ -75,7 +75,7 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
           - Stove
 
           Leave early
-        - [ ] Упаковать палатку и спальный мешок
+        - [ ] Unpack
 
         > 1. One
         >
@@ -90,15 +90,43 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
     let elements = elements(of: surface)
     #expect(
         elements.map(\.accessibilityLabel) == [
-            "Pack", "Tent", "◦\tStove", "Leave early", "Упаковать палатку и спальный мешок",
+            "Pack", "Tent", "◦\tStove", "Leave early", "Unpack",
             "1.\tOne", "Below",
         ]
     )
     #expect(
         elements.map(\.accessibilityValue) == [
-            "checked", "not checked", nil, nil, "не отмечено", nil, nil,
+            "checked", "not checked", nil, nil, "not checked", nil, nil,
         ]
     )
     let tops = elements.map(\.accessibilityFrameInContainerSpace.minY)
     #expect(zip(tops, tops.dropFirst()).allSatisfy { $0 < $1 })
+}
+
+@MainActor
+@Test("The tasks of a Russian reply say in Russian whether they are done, also those of one word")
+func tasksReadInTheLanguageOfTheReply() async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    document.update(
+        text: """
+            - [x] Вода
+            - [ ] Газовая горелка
+            - [ ] Спальный мешок и палатка
+            """,
+        isComplete: true
+    )
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.reply = document.layout
+    #expect(
+        elements(of: surface).map(\.accessibilityValue) == [
+            "отмечено", "не отмечено", "не отмечено",
+        ]
+    )
 }

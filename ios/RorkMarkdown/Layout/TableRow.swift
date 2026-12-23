@@ -42,26 +42,36 @@ package struct TableRow {
         (cells, isHeader) = Self.cells(of: unit)
     }
 
-    /// Builds the text of a cell without laying out its row.
+    /// Builds what VoiceOver reads for a cell without laying out its row.
     ///
     /// - Parameters:
     ///   - column: The index of the cell's column.
     ///   - unit: A unit of a table, which holds the table's record and one row.
     ///   - style: The look of the text.
-    /// - Returns: The text, as ``TableRowLayout/text(ofColumn:)`` gives it for the row's layout, or
-    ///   `nil` if the row has no such cell.
-    package static func text(
+    ///   - fonts: The core's font state that lays out the row, or `nil` when TextKit 2 lays it out
+    ///     and formulas show their source.
+    /// - Returns: The text of the cell, or `nil` if the row has no such cell.
+    static func spokenText(
         ofColumn column: Int,
         in unit: LayoutUnit,
-        style: LayoutStyle
-    ) -> String? {
+        style: LayoutStyle,
+        fonts: CoreFontState?
+    ) -> SpokenText? {
         let cells = cells(of: unit).cells
         guard cells.indices.contains(column) else {
             return nil
         }
         let block = cells[column].block
-        let text = BlockText(block: block, source: unit.source, style: style, width: 0)
-        return TableRowLayout.shownText(of: text.string.string)
+        let hasCoreText = ReplyLayout.hasCoreText(block, source: unit.source)
+        return SpokenText(
+            ofCell: BlockText(
+                block: block,
+                source: unit.source,
+                style: style,
+                width: 0,
+                fonts: hasCoreText ? fonts : nil
+            )
+        )
     }
 
     private static func cells(of unit: LayoutUnit) -> (cells: [Cell], isHeader: Bool) {

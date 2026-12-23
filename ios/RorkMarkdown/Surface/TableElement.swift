@@ -14,6 +14,9 @@ package import UIKit
 ///
 /// A reply that opens at its end shows the last rows of a long table before the rows above them
 /// are laid out. The headers of the columns then read the text of the first row.
+///
+/// Formulas read in words, in the language of the text near the table, because the words of a cell
+/// are often too few to tell a language.
 package final class TableElement: UIAccessibilityElement, UIAccessibilityContainerDataTable {
     /// The view that shows the table, or `nil` once the view has let go of the container.
     fileprivate private(set) weak var surface: MarkdownSurfaceView?
@@ -35,6 +38,16 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     private var links: [TablePart: LinkArea] = [:]
     private var elements: [TablePart: TablePartElement] = [:]
 
+    /// The text near the table, or `nil` if the reply has none.
+    private var words: SpokenUnit.Words? {
+        didSet {
+            if words?.serials != oldValue?.serials {
+                language = nil
+            }
+        }
+    }
+    private var language: FormulaAccessibility.Language?
+
     /// Creates the container of a table in the reply that a view shows.
     init(surface: MarkdownSurfaceView) {
         self.surface = surface
@@ -49,7 +62,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     /// must not look for them there.
     func retire() {
         surface = nil
-        update(rows: [], rowCount: 0)
+        update(rows: [], rowCount: 0, words: nil)
     }
 
     /// Returns whether the container belongs to the table of a row.
@@ -64,8 +77,10 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     /// - Parameters:
     ///   - rows: The rows that are laid out, from top to bottom.
     ///   - rowCount: The number of rows with those that are not laid out yet.
-    func update(rows: ArraySlice<PlacedUnit>, rowCount: Int) {
+    ///   - words: The text near the table, which tells the language that formulas read in.
+    func update(rows: ArraySlice<PlacedUnit>, rowCount: Int, words: SpokenUnit.Words?) {
         self.rowCount = rowCount
+        self.words = words
         let serials = rows.map(\.serial)
         let kept = zip(serials, self.serials).prefix { $0 == $1 }.count
         guard kept < max(serials.count, self.serials.count) else {
@@ -189,9 +204,16 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
         return element
     }
 
+    /// Returns the language that the formulas of the table read in.
+    fileprivate func formulaLanguage() -> FormulaAccessibility.Language {
+        let language = language ?? FormulaAccessibility.Language(of: words?.text ?? "")
+        self.language = language
+        return language
+    }
+
     /// Returns the text of a header cell, which can come before the layout of its row, or `nil` for
     /// any other part and for a table that is gone.
-    fileprivate func headerText(of part: TablePart) -> String? {
+    fileprivate func headerText(of part: TablePart) -> SpokenText? {
         guard isHeader(part), let row = rows.first else {
             return nil
         }
@@ -293,6 +315,16 @@ package class TablePartElement: CardContentElement {
         table?.link(of: part)
     }
 
+    /// The text that holds the element's words and their UTF-16 offsets in it, or `nil` if the table
+    /// no longer has the part.
+    private var words: (text: SpokenText, range: Range<Int>)? {
+        guard let row else {
+            return table?.headerText(of: part).map { ($0, 0..<$0.length) }
+        }
+        let range = part.link == nil ? row.layout.textRange(ofColumn: part.column) : link?.range
+        return range.map { (SpokenText(row.layout), $0) }
+    }
+
     override var cards: [CardID] { areas.compactMap(\.card?.id) }
 
     override var areas: [Area] {
@@ -316,10 +348,23 @@ package class TablePartElement: CardContentElement {
 
     package override var accessibilityLabel: String? {
         get {
-            guard part.link == nil else {
-                return link?.text
+            guard let table, let words else {
+                return nil
             }
-            return row?.layout.text(ofColumn: part.column) ?? table?.headerText(of: part)
+            let label = words.text.words(in: words.range, formulaLanguage: table.formulaLanguage)
+            return label.isEmpty ? link?.destination ?? label : label
+        }
+        set {}
+    }
+
+    /// The language of a cell or a link that is one formula, or `nil` for any other text, whose
+    /// language VoiceOver tells.
+    package override var accessibilityLanguage: String? {
+        get {
+            guard let table, let words, words.text.isFormula(words.range) else {
+                return nil
+            }
+            return table.formulaLanguage().rawValue
         }
         set {}
     }

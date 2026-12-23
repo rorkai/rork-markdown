@@ -551,6 +551,18 @@ package final class MarkdownSurfaceView: UIView {
     /// What VoiceOver reads for the units outside tables.
     private var spokenUnits: [ReplyUnitID: SpokenUnit] = [:]
 
+    /// The first words of a reply with tasks, or `nil` for a reply without tasks.
+    private var taskWords: SpokenUnit.Words? {
+        didSet {
+            if taskWords?.serials != oldValue?.serials {
+                taskLanguage = nil
+            }
+        }
+    }
+
+    /// The language of ``taskWords`` once VoiceOver has read a task.
+    private var taskLanguage: FormulaAccessibility.Language?
+
     /// The VoiceOver elements of the row at the top of each code block, by the cards of the blocks.
     private var codeHeaders: [CardID: (language: CardContentElement, button: CopyCodeElement)] =
         [:]
@@ -4229,9 +4241,10 @@ package final class MarkdownSurfaceView: UIView {
         }
         var lastCard: CardID?
         let units = reply.allUnits()
-        var words: SpokenUnit.Words?
+        var words = Self.openingWords(of: units)
         var spokenUnits: [ReplyUnitID: SpokenUnit] = [:]
         var tableElements: [CardID: TableElement] = [:]
+        var hasTasks = false
         for (index, unit) in units.enumerated() {
             let startsCard = unit.card != lastCard
             lastCard = unit.card
@@ -4240,10 +4253,13 @@ package final class MarkdownSurfaceView: UIView {
                     appendCustomBlocks(above: unit.top)
                     let end = units[index...].firstIndex { $0.card != id } ?? units.endIndex
                     let rows = units[index..<end]
-                    words = rows.reversed().lazy.compactMap(Self.words(of:)).first ?? words
                     let known = self.tableElements[id].flatMap { $0.holds(unit) ? $0 : nil }
                     let table = known ?? TableElement(surface: self)
-                    table.update(rows: rows, rowCount: reply.unitCount(ofBlock: id.block))
+                    table.update(
+                        rows: rows,
+                        rowCount: reply.unitCount(ofBlock: id.block),
+                        words: words
+                    )
                     tableElements[id] = table
                     elements.append(table)
                 }
@@ -4256,16 +4272,11 @@ package final class MarkdownSurfaceView: UIView {
             let spoken = self.spokenUnits[unit.id] ?? SpokenUnit(unit, in: self)
             spoken.update(unit, in: self)
             spokenUnits[unit.id] = spoken
-            if unit.card == nil || spoken.hasFormulas, let text = spoken.ownWords {
-                words = SpokenUnit.Words(serial: unit.serial, text: text)
+            if unit.card == nil || spoken.hasFormulas {
+                words = spoken.ownWords ?? words
+                spoken.words = words
             }
-            if spoken.hasFormulas {
-                let nearest =
-                    words ?? units[index...].lazy.compactMap(Self.words(of:)).first
-                    ?? SpokenUnit.Words(serial: unit.serial, text: "")
-                words = nearest
-                spoken.words = nearest
-            }
+            hasTasks = hasTasks || spoken.hasTasks
             elements += spoken.elements(of: unit, in: self, frame: accessibilityFrame(of: unit))
             elements += unit.layout.images.compactMap { image in
                 imageElement(for: PlacedImage(image, unitTop: unit.top))
@@ -4273,19 +4284,56 @@ package final class MarkdownSurfaceView: UIView {
         }
         self.spokenUnits = spokenUnits
         self.tableElements = tableElements
+        taskWords = hasTasks ? Self.firstWords(of: units.lazy.filter { $0.card == nil }) : nil
         codeHeaders = codeHeaders.filter { cards[$0.key] != nil }
         appendCustomBlocks(above: .infinity)
         return elements
     }
 
-    /// Returns the words of a unit beside its formulas, or `nil` for code and for a unit without
-    /// words.
-    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
-        guard unit.card == nil || unit.layout is TableRowLayout else {
+    /// Returns the words that tell the language of a formula with no words above it, or `nil` for a
+    /// reply without words.
+    ///
+    /// They are the first words outside code and tables. In a reply without such words, they are
+    /// those of its first 32 table rows together, because one row often has too few of them to tell
+    /// a language. The limit keeps an update of a long table of numbers fast.
+    private static func openingWords(of units: [PlacedUnit]) -> SpokenUnit.Words? {
+        let text = units.lazy.filter { $0.card == nil }.compactMap(words(of:)).first
+        if let text {
+            return text
+        }
+        return firstWords(of: units.lazy.filter { $0.layout is TableRowLayout })
+    }
+
+    /// Returns the words of the first 32 units together, or `nil` if they have no words.
+    private static func firstWords(of units: some Sequence<PlacedUnit>) -> SpokenUnit.Words? {
+        let words = units.prefix(32).compactMap(words(of:))
+        guard !words.isEmpty else {
             return nil
         }
+        return SpokenUnit.Words(
+            serials: words.flatMap(\.serials),
+            text: words.map(\.text).joined(separator: "\n")
+        )
+    }
+
+    /// Returns what VoiceOver says after the text of a task.
+    ///
+    /// All the tasks of a reply have one language, which its first words tell together, because a
+    /// task of one word has too few of them.
+    func state(ofTaskThatIsDone isDone: Bool) -> String {
+        let language = taskLanguage ?? FormulaAccessibility.Language(of: taskWords?.text ?? "")
+        taskLanguage = language
+        return switch language {
+        case .english: isDone ? "checked" : "not checked"
+        case .russian: isDone ? "отмечено" : "не отмечено"
+        }
+    }
+
+    /// Returns the words of a unit beside its formulas, or `nil` for a unit without words.
+    private static func words(of unit: PlacedUnit) -> SpokenUnit.Words? {
         let text = unit.layout.textBesideFormulas
-        return SpokenUnit.hasWords(text) ? SpokenUnit.Words(serial: unit.serial, text: text) : nil
+        return SpokenUnit.hasWords(text)
+            ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
     }
 
     private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
