@@ -33,7 +33,7 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
     let formats: [RmdExportFormat] = [RMD_EXPORT_PLAIN_TEXT, RMD_EXPORT_HTML]
     var counts = RmdTextCounts(half_ems: 0, lines: 0, paragraphs: 0)
     var words = [RmdTextRange](repeating: RmdTextRange(start: 0, end: 0), count: 1)
-    let cells = [RmdCellWidths(column: 0, text: 30, word: 30)]
+    let cells = [RmdCellWidths(column: 0, text: 30, word: 30, piece: 0)]
     let metrics = RmdTableMetrics(width: 370, point_size: 17, cell_padding: 24)
     var columnWidths: [Float] = [0]
     return [

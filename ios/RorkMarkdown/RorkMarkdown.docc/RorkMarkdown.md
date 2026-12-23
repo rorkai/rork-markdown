@@ -45,8 +45,7 @@ between `$$…$$` or `\[…\]` on lines of their own, and in fenced code blocks 
 `math`. A price such as `$5` stays text. To choose the delimiters that count, pass
 ``MarkdownMathDelimiters`` to `markdownMathDelimiters(_:)`. An empty set turns math off. Write a
 ``MarkdownMathBlockStyle`` to change how formulas on lines of their own look, and pass text
-attributes for ``MarkdownInlineElement/math`` to color the ones in a line. A formula in a table cell
-shows its source for now.
+attributes for ``MarkdownInlineElement/math`` to color the ones in a line.
 
 The reader can select the text with a long press and copy it. Turn selection off with
 `markdownTextSelection(_:)`. A long press on a link opens a menu that can open, copy and share it.

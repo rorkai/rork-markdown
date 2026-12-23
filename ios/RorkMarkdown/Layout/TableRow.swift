@@ -155,9 +155,27 @@ package struct TableRow {
         guard cells.indices.contains(column) else {
             return 0
         }
+        return unwrappedLayout(ofColumn: column).contentWidth
+    }
+
+    /// Returns the width of the widest part of a formula in a cell that no line can break, or 0
+    /// when the row has no such cell or the cell has no formula.
+    ///
+    /// The row lays out the cell only if it has a formula, and keeps the layout as
+    /// ``unwrappedWidth(ofColumn:)`` does.
+    mutating func widestFormulaPiece(ofColumn column: Int) -> CGFloat {
+        guard cells.indices.contains(column),
+            cells[column].block.records.contains(where: { $0.kind == .inlineMath })
+        else {
+            return 0
+        }
+        return (unwrappedLayout(ofColumn: column) as? CoreBlockLayout)?.widestFormulaPiece ?? 0
+    }
+
+    private mutating func unwrappedLayout(ofColumn column: Int) -> any UnitLayout {
         let layout = cells[column].layout ?? layOut(cells[column].block, source, nil)
         cells[column].layout = layout
-        return layout.contentWidth
+        return layout
     }
 
     /// Lays out one cell on lines that do not wrap and returns the widths of its text, which are 0

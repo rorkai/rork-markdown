@@ -170,6 +170,7 @@ package final class TableRowLayout: UnitLayout {
     package let thematicBreakParagraphs: Set<Int> = []
     package let lines: [LaidOutLine]
     package let links: [LinkArea]
+    package let formulas: [LaidOutFormula]
     package let drawingBounds: CGRect
     package let verticalInkExtent: ClosedRange<CGFloat>?
 
@@ -188,6 +189,10 @@ package final class TableRowLayout: UnitLayout {
 
     /// Always `false`, because the height of the row holds the ink of its cells.
     package let inkCanLeaveItsLine = false
+
+    package var openFormulasShownAsSource: [UInt32] {
+        cells.flatMap(\.layout.openFormulasShownAsSource)
+    }
 
     package var retainedBytes: Int { cells.reduce(0) { $0 + $1.layout.retainedBytes } }
 
@@ -270,6 +275,14 @@ package final class TableRowLayout: UnitLayout {
                     cell.placement.cutOffAtColumn(cell.placed($0, onLine: cell.line(at: $0.midY)))
                 }
                 return link
+            }
+        }
+        formulas = placed.flatMap { cell in
+            cell.layout.formulas.map { formula in
+                let start = cell.start + formula.range.lowerBound
+                var formula = formula
+                formula.range = start..<start + formula.range.count
+                return formula
             }
         }
         let bottoms = placed.map { cell in
@@ -450,9 +463,11 @@ package final class TableRowLayout: UnitLayout {
     /// The number of cells, which is at most the number of the table's columns.
     package var cellCount: Int { cells.count }
 
-    /// Returns the text of a cell, which is empty for a cell without text.
+    /// Returns the text of a cell with each formula as its source, which is empty for a cell
+    /// without text.
     package func text(ofColumn column: Int) -> String {
-        Self.shownText(of: cells[column].layout.text)
+        let layout = cells[column].layout
+        return Self.shownText(of: layout.copiedText(in: 0..<layout.textLength) ?? "")
     }
 
     /// Returns what a reader sees of a cell's text, which is a zero-width space in a cell without

@@ -31,9 +31,13 @@ pub struct RmdCellWidths {
     pub text: f32,
     /// The width of the widest word in a cell of the header row. In any other cell, the width of
     /// the text from its start to the end of its first word, so that white space before the word
-    /// counts too. The words are the ranges that `rmd_word_ranges` finds. The width is 0 for a cell
-    /// without words.
+    /// counts too. The words are the ranges that `rmd_word_ranges` finds. A word that reaches into
+    /// a formula ends where a line can break inside the formula, and each part of it counts as a
+    /// word. The width is 0 for a cell without words.
     pub word: f32,
+    /// The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
+    /// piece is a part that no line can break, such as a fraction.
+    pub piece: f32,
 }
 
 /// The measures of a table that all its columns share, in points.
@@ -56,8 +60,10 @@ pub struct RmdTableMetrics {
 /// No word splits a grapheme cluster. An address such as `https://example.com/docs` is several
 /// words, since a line can end after a slash. A soft hyphen does not end a word, although a line
 /// can end there. The scripts whose words only a dictionary finds, such as Thai, count as if a line
-/// could end between any two of their grapheme clusters. The call reads a formula as plain text,
-/// although a display list can set the formula in one piece.
+/// could end between any two of their grapheme clusters. The call reads the source of a formula as
+/// plain text, so an unspaced sum such as `x+x+x` is one word, although lines can break between the
+/// formula's pieces. A host cuts the ranges at those breaks before it measures them, and gives the
+/// width of the widest piece as `piece`.
 ///
 /// The call writes at most `capacity` ranges to `out_ranges`, in the order of the text, and sets
 /// `*out_count` to the number of words, which can exceed `capacity`. A caller that needs only the
@@ -135,16 +141,20 @@ pub unsafe extern "C" fn rmd_word_ranges(
 ///
 /// A column is also as wide as each `word` in its header cell, and in any other cell that comes
 /// before the first cell of the column that wraps. A later word that is wider than its column ends
-/// up on several lines. No least width is larger than `metrics.width` without the padding of one
-/// cell.
+/// up on several lines. No word makes a column wider than `metrics.width` without the padding of
+/// one cell.
+///
+/// Every column is at least as wide as each `piece` in its cells, even when that makes the table
+/// wider than `metrics.width`.
 ///
 /// While a table streams, its last cell gets wider and new cells follow it. That makes no column
 /// wider while an earlier cell of the column wraps, as long as no measure gets smaller and the
-/// `word` of the last cell stays as it is once more text follows the word. The one exception is the
-/// cell that makes the table wider than `metrics.width`, which can change the width of every column
-/// once. A cell that is back on one line after that counts as one that never wrapped. No column of
-/// such a table gets narrower while more of it arrives. The widths depend only on the arguments, so
-/// a table that streamed ends up with the widths that it has when it is laid out at once.
+/// `word` of the last cell stays as it is once more text follows the word. There are two
+/// exceptions. The cell that makes the table wider than `metrics.width` can change the width of
+/// every column once, and no column of such a table gets narrower while more of it arrives. A
+/// `piece` widens its column wherever it arrives. A cell that is back on one line after either of
+/// them counts as one that never wrapped. The widths depend only on the arguments, so a table that
+/// streamed ends up with the widths that it has when it is laid out at once.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when a measure is negative or not finite, when the
 /// column of a cell is not below `column_count`, and when `cells` is null with a nonzero
@@ -187,6 +197,7 @@ pub unsafe extern "C" fn rmd_table_column_widths(
                 column: usize::try_from(cell.column).unwrap_or(usize::MAX),
                 text: cell.text,
                 word: cell.word,
+                piece: cell.piece,
             })
             .collect();
         let metrics = TableMetrics {

@@ -37,8 +37,9 @@ import UIKit
 ///
 /// The view typesets TeX math between the delimiters that
 /// ``SwiftUICore/View/markdownMathDelimiters(_:)`` sets, which are all of them by default. A
-/// formula shows its source in a table cell, and so does a display formula that starts a list item
-/// and a formula whose paragraph, quote or list item also holds HTML, a table or a block of code.
+/// display formula that starts a list item shows its source. So does a formula whose paragraph,
+/// quote or list item also holds HTML, a table or a block of code, and one whose table cell also
+/// holds an image or HTML other than a `<br>`.
 ///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
@@ -121,7 +122,7 @@ public struct Markdown: View {
     /// TextKit still lays out each of them that holds any of the following:
     ///
     /// - A code block or HTML other than a `<br>` in a table cell.
-    /// - A formula or an image in a table cell, or a table inside a list item or a quote.
+    /// - An image in a table cell, or a table inside a list item or a quote.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
     /// - A change of color, background, strikethrough, underline or link inside a ligature that
     ///   the font does not require, such as a link that ends inside the ligature of

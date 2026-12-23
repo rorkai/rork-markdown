@@ -1824,7 +1824,7 @@ package final class CoreBlockLayout: UnitLayout {
             links.append(
                 LinkArea(
                     destination: destination,
-                    text: images.describedText(in: textRange, of: characters),
+                    text: copiedText(in: textRange) ?? "",
                     range: textRange,
                     frames: indices.filter { !heldHeights[$0].isEmpty }.flatMap {
                         frames(of: linkRange, onLine: $0, characters: characters)
@@ -1997,6 +1997,37 @@ package final class CoreBlockLayout: UnitLayout {
                 let start = paragraph.start + piece.objectTextRange.lowerBound
                 return (piece, group, blockDrawing.color(at: start))
             }
+        }
+    }
+
+    /// The width in whole points of the widest part of a formula that no line can break, or 0 when
+    /// the core typesets no formula here.
+    ///
+    /// A part counts with the space between it and the part before it on its line, which a line
+    /// break between them would leave out.
+    package var widestFormulaPiece: CGFloat {
+        guard !formulas.isEmpty else {
+            return 0
+        }
+        let widths = lines.indices.lazy.flatMap { self.pieces(onLine: $0) }
+            .filter { !$0.piece.isAttachment }
+            .map { CGFloat($0.piece.right - $0.piece.left) }
+        return (widths.max() ?? 0).rounded(.up)
+    }
+
+    /// The UTF-16 offsets of ``text`` where a line can break inside a formula, in order.
+    package var formulaBreaks: [Int] {
+        guard !formulas.isEmpty else {
+            return []
+        }
+        let starts = lines.indices.flatMap { line in
+            let paragraph = paragraphs[placements[line].paragraph]
+            return pieces(onLine: line).map { paragraph.start + $0.piece.textRange.lowerBound }
+        }.sorted()
+        return formulas.flatMap { formula in
+            let first = starts.partitioningIndex { $0 >= formula.range.lowerBound }
+            let end = starts.partitioningIndex { $0 >= formula.range.upperBound }
+            return starts[first..<end].dropFirst()
         }
     }
 
