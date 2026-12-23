@@ -15,9 +15,12 @@ use rork_markdown_layout::shape::FontInstance;
 use rork_markdown_layout::typesetter::StyleRun;
 use rork_markdown_math::Mode;
 
-/// The most bytes that the boxes a font state keeps take, half of the 2 MB that `docs/Math.md`
-/// allows math while a reply is on screen.
-const BOX_CACHE_LIMIT: usize = 1 << 20;
+/// The most bytes that the boxes a font state keeps take, which hold about 300 formulas.
+///
+/// A streamed reply lays out its last paragraph again with each update, so the cache has to hold
+/// the formulas of the replies in progress. Those of the benchmark's reply with 150 formulas take
+/// 92 KB. A cache of 1 MB made no layout at a new width faster.
+const BOX_CACHE_LIMIT: usize = 1 << 18;
 
 /// The bytes of UTF-8 of U+2066 and of U+2069, which open and close an inline formula's isolate.
 const ISOLATE_LENGTH: usize = 3;

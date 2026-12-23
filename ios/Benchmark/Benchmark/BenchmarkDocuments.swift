@@ -101,6 +101,37 @@ enum BenchmarkDocuments {
         String(decoding: resource("math-reply", extension: "txt"), as: UTF8.self)
     }
 
+    /// The Markdown source of eight replies with 150 formulas each.
+    ///
+    /// Each is the text of ``mathReply()`` with the letters of its formulas moved along the
+    /// alphabet by another distance, because the replies of a chat rarely repeat a formula and the
+    /// library lays out a repeated one only once.
+    static func mathChat() -> [String] {
+        let reply = Array(mathReply().utf8)
+        let distances: Range<UInt8> = 0..<8
+        return distances.map { distance in
+            var shifted = reply
+            var isInFormula = false
+            for (index, byte) in reply.enumerated() {
+                if byte == UInt8(ascii: "$") {
+                    if reply[index - 1] != byte {
+                        isInFormula.toggle()
+                    }
+                } else if isInFormula, isLetter(byte), !isLetter(reply[index - 1]),
+                    reply[index - 1] != UInt8(ascii: "\\"), !isLetter(reply[index + 1])
+                {
+                    let first = byte < UInt8(ascii: "a") ? UInt8(ascii: "A") : UInt8(ascii: "a")
+                    shifted[index] = first + (byte - first + distance) % 26
+                }
+            }
+            return String(decoding: shifted, as: UTF8.self)
+        }
+    }
+
+    private static func isLetter(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte | 0x20)
+    }
+
     /// The Markdown source of the `math` document in `fixtures/documents`.
     static func mathDocument() -> String {
         String(

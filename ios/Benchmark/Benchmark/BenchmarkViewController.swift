@@ -613,6 +613,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     streams: false
                 )
             ]
+        case .scrollMathChat:
+            return BenchmarkDocuments.mathChat().map {
+                Message(markdown: $0, mathDelimiters: mathDelimiters, streams: false)
+            }
         case .scrollTranscript, .scrollTranscriptCold, .flingTranscript, .darkModeTranscript:
             return BenchmarkDocuments.transcript().map(Message.init)
         case .scrollUpTranscript:
@@ -1994,7 +1998,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The largest footprint since the process launched.
         var peakMegabytes: Double
 
-        /// Reads the ledger, or returns `nil` if `task_info` fails.
+        /// The bytes that `malloc` has handed out, which leave out tiles, strips and code.
+        var heapBytes: Int
+
+        /// Reads the ledger and the heap, or returns `nil` if `task_info` fails.
         init?() {
             var info = task_vm_info_data_t()
             var count = mach_msg_type_number_t(
@@ -2010,6 +2017,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             megabytes = Double(info.phys_footprint) / 1_048_576
             peakMegabytes = Double(info.ledger_phys_footprint_peak) / 1_048_576
+            var heap = malloc_statistics_t()
+            malloc_zone_statistics(nil, &heap)
+            heapBytes = heap.size_in_use
         }
     }
 
