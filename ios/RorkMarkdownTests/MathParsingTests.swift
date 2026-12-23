@@ -1,4 +1,4 @@
-@_spi(Math) @testable import RorkMarkdown
+@testable import RorkMarkdown
 import Testing
 
 @Test("A parser with math delimiters streams formulas that the consumer applies")

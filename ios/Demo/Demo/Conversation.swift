@@ -95,6 +95,9 @@ final class Conversation {
         case .tables:
             add(.reader, SampleReplies.gaugeChoiceQuestion)
             streamReply(SampleReplies.gaugeChoiceAnswer)
+        case .math:
+            add(.reader, SampleReplies.readingsQuestion)
+            streamReply(SampleReplies.readingsAnswer)
         case .images:
             add(.reader, SampleReplies.trailQuestion)
             streamReply(SampleReplies.trailAnswer)

@@ -29,6 +29,11 @@ import UIKit
 /// image shows its alternative text, or a view of your own if you pass a renderer to
 /// ``SwiftUICore/View/markdownImageRenderer(_:)``.
 ///
+/// The view typesets TeX math between the delimiters that
+/// ``SwiftUICore/View/markdownMathDelimiters(_:)`` sets, which are all of them by default. A
+/// formula shows its source in a table cell, and so does a display formula that starts a list item
+/// and a formula whose paragraph, quote or list item also holds HTML, a table or a block of code.
+///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
 /// word, and a single backtick right before the text of a code span. If the paragraph ends without a
@@ -105,7 +110,7 @@ public struct Markdown: View {
     /// A view's lines, selection, links and VoiceOver elements then come from it. Views and
     /// documents that exist keep the engine they started with, and a view that shows a
     /// ``MarkdownDocument`` uses the document's. The default is `true`, and with `false` TextKit
-    /// lays out everything.
+    /// lays out everything and math is off.
     ///
     /// TextKit still lays out each of them that holds any of the following:
     ///
@@ -131,21 +136,6 @@ public struct Markdown: View {
     @_spi(TextEngine) @MainActor public static var laysOutTextWithCore: Bool {
         get { ReplyLayout.laysOutTextWithCoreByDefault }
         set { ReplyLayout.laysOutTextWithCoreByDefault = newValue }
-    }
-
-    /// The TeX delimiters that Markdown views and documents created from now on read as math.
-    ///
-    /// The default is the empty set, which keeps math off, so that a formula reads as ordinary
-    /// Markdown. The core typesets formulas in paragraphs, headings, quotes and list items. A
-    /// formula shows its source in text that TextKit lays out, as ``laysOutTextWithCore``
-    /// describes, and where it starts a list item as a display formula. Math stays off while that
-    /// switch is `false`.
-    ///
-    /// Set it before you create the first Markdown view or document, for example in your app's
-    /// initializer.
-    @_spi(Math) @MainActor public static var mathDelimiters: MarkdownMathDelimiters {
-        get { ReplyDocument.mathDelimitersByDefault }
-        set { ReplyDocument.mathDelimitersByDefault = newValue }
     }
 
     /// Whether Markdown views created from now on draw their text with Metal.
@@ -259,6 +249,7 @@ private final class MarkdownSurfaceCoordinator {
     private(set) var document: ReplyDocument?
     private var inputs: MarkdownStyleInputs?
     private var style: SharedLayoutStyle?
+    private var mathDelimiters = MarkdownMathDelimiters()
     private var openURL: OpenURLAction?
 
     /// The document that a host keeps and the view shows, or `nil` when the view owns its reply.
@@ -308,12 +299,18 @@ private final class MarkdownSurfaceCoordinator {
     }
 
     /// Shows new text, after it lays the reply out again if the environment changed its style.
+    ///
+    /// A parser keeps its math delimiters for its whole life, so a new set starts a new reply.
     private func update(
         text: String,
         isComplete: Bool,
         environment: EnvironmentValues
     ) -> ReplyDocument {
         let inputs = MarkdownStyleInputs(environment)
+        if environment.markdownMathDelimiters != mathDelimiters {
+            mathDelimiters = environment.markdownMathDelimiters
+            self.document = nil
+        }
         let document: ReplyDocument
         if let current = self.document, inputs == self.inputs {
             document = current
@@ -329,7 +326,11 @@ private final class MarkdownSurfaceCoordinator {
                 document = current
             } else {
                 let style = SharedLayoutStyle.of(theme)
-                document = ReplyDocument(width: 0, style: style.style)
+                document = ReplyDocument(
+                    width: 0,
+                    style: style.style,
+                    mathDelimiters: mathDelimiters
+                )
                 self.document = document
                 self.style = style
             }

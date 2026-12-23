@@ -464,8 +464,7 @@ package final class BlockLayout: UnitLayout {
             ? lines[range.upperBound].bounds.minY : height
     }
 
-    /// Returns the run of lines from the first to the last that draws into a band of heights,
-    /// with the block's top at a height.
+    /// Returns the lines that draw into a band of heights, with the block's top at a height.
     ///
     /// A line draws over its box, from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line
     /// alone. The boxes follow each other down the block, so two binary searches find the lines.
@@ -473,16 +472,18 @@ package final class BlockLayout: UnitLayout {
     /// - Parameters:
     ///   - heights: Distances in points in the coordinates that `top` is in.
     ///   - top: The height of the block's top.
-    /// - Returns: The run of line indices, which is empty when no line draws into the band.
-    package func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> Range<Int>
-    {
+    /// - Returns: One run of line indices, or none when no line draws into the band.
+    package func lineIndices(
+        drawingIn heights: Range<CGFloat>,
+        placedAt top: CGFloat
+    ) -> RangeSet<Int> {
         let first = lines.indices.partitioningIndex {
             top + bottom(ofLines: $0..<$0 + 1) > heights.lowerBound
         }
         let end = lines.indices.partitioningIndex {
             top + self.top(ofLines: $0..<$0 + 1) >= heights.upperBound
         }
-        return first..<max(first, end)
+        return RangeSet(first..<max(first, end))
     }
 
     /// Returns the UTF-16 offset in ``text`` of the caret position nearest to a point.
@@ -918,7 +919,7 @@ package final class BlockLayout: UnitLayout {
                 rectangles += preparedLines[line].backgrounds
                 rectangles += preparedLines[line].decorations?.rectangles(scale: scale) ?? []
             }
-        } else {
+        } else if hasBackgrounds || hasStruckText || hasUnderlinedText {
             let hasStruckOrUnderlinedText = hasStruckText || hasUnderlinedText
             forEachCoreTextLine(lines: range) { line, origin, string in
                 rectangles += Self.backgrounds(of: line, at: origin, in: string)
@@ -1137,14 +1138,25 @@ package final class BlockLayout: UnitLayout {
         return (coreTextLine, origin)
     }
 
+    /// Whether some of the text has a background.
+    package private(set) lazy var hasBackgrounds = hasText(with: .backgroundColor) { _ in true }
+
     /// Whether some of the text has a strikethrough.
-    private lazy var hasStruckText = hasText(with: .strikethroughStyle)
+    private lazy var hasStruckText = hasText(with: .strikethroughStyle, where: Self.isLineStyle)
 
     /// Whether some of the text has an underline.
-    private lazy var hasUnderlinedText = hasText(with: .underlineStyle)
+    private lazy var hasUnderlinedText = hasText(with: .underlineStyle, where: Self.isLineStyle)
 
-    /// Returns whether some of the text has a line style other than none for a key.
-    private func hasText(with key: NSAttributedString.Key) -> Bool {
+    /// Returns whether the value of an attribute is a line style other than none.
+    private static func isLineStyle(_ value: Any) -> Bool {
+        (value as? Int ?? 0) != 0
+    }
+
+    /// Returns whether some of the text has an attribute with a value that a test accepts.
+    private func hasText(
+        with key: NSAttributedString.Key,
+        where accepts: (Any) -> Bool
+    ) -> Bool {
         guard let string = contentStorage.attributedString else {
             return false
         }
@@ -1153,7 +1165,7 @@ package final class BlockLayout: UnitLayout {
             value,
             _,
             stop in
-            if (value as? Int ?? 0) != 0 {
+            if let value, accepts(value) {
                 found = true
                 stop.pointee = true
             }
@@ -1178,20 +1190,7 @@ package final class BlockLayout: UnitLayout {
                 }
             }
         }
-        guard hasDefaultIgnorableCharacter else {
-            return false
-        }
-        var found = false
-        string.enumerateAttribute(
-            .backgroundColor,
-            in: NSRange(location: 0, length: string.length)
-        ) { value, _, stop in
-            if value != nil {
-                found = true
-                stop.pointee = true
-            }
-        }
-        return found
+        return hasDefaultIgnorableCharacter && hasBackgrounds
     }
 
     /// Returns whether Core Text lays out one of the block's lines differently from TextKit in a

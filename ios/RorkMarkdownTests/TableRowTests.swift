@@ -7,7 +7,7 @@ import UIKit
 /// Lays out the rows of a table as a reply does, with TextKit 2 or with the core.
 private struct TableSample {
     let units: LayoutUnits
-    let style: LayoutStyle
+    var style: LayoutStyle
     let engine: TextEngine
     let width: CGFloat
 
@@ -208,6 +208,153 @@ func linksStayInTheirColumn(engine: TextEngine) throws {
     #expect(links[0].frames.allSatisfy { $0.maxX <= end + 0.01 })
     let text = rows[0].text as NSString
     #expect(links.map { text.substring(with: NSRange($0.range)) } == links.map(\.text))
+}
+
+@Test(
+    "Spaces at the end of a line keep their background and their caret in the column",
+    arguments: TextEngine.allCases,
+    [
+        (cell: "`x     `<br>wide word", alignment: "--:", caret: 6),
+        (cell: "`x     `<br>wide word", alignment: ":-:", caret: 6),
+        (cell: "`hello         Extraordinary`", alignment: "--:", caret: 13),
+        (cell: "`hello          `<br>wide word", alignment: ":-:", caret: 10),
+        (cell: "`שלום     `<br>wide word", alignment: "---", caret: 9),
+        (cell: "`שלום hello   `<br>wide word", alignment: ":-:", caret: 13),
+    ]
+)
+func spacesStayInTheirColumn(
+    engine: TextEngine,
+    sample: (cell: String, alignment: String, caret: Int)
+) throws {
+    let table = try TableSample(
+        "| A | B |\n|\(sample.alignment)|---|\n| \(sample.cell) | b |",
+        engine: engine,
+        width: 190
+    )
+    let (columns, rows) = try table.layouts()
+    let row = rows[1]
+    let left = columns.textEdge(ofColumn: 0)
+    let right = left + columns.widths[0]
+    let column = left - 0.01...right + 0.01
+    let caret = row.caretRect(at: sample.caret).midX
+    #expect(column.contains(caret), "The caret stands at \(caret), not in \(column).")
+    let found = row.offset(closestTo: CGPoint(x: caret, y: row.lines[0].bounds.midY))
+    #expect(abs(row.caretRect(at: found).midX - caret) < 0.01)
+    #expect(row.offset(closestTo: caret, onLine: 0) == found)
+    let frames = row.rectangles(lines: 0..<1, scale: 2).filter { $0.kind == .background }
+        .map(\.frame)
+    #expect(!frames.isEmpty)
+    #expect(frames.allSatisfy { column.contains($0.minX) && column.contains($0.maxX) })
+    let ink = InkCanvas(width: row.contentWidth, height: row.height) { context in
+        let padding = TableSample.padding
+        context.clip(
+            to: CGRect(
+                x: left - padding.left + 2,
+                y: padding.top,
+                width: columns.widths[0] + padding.left + padding.right - 4,
+                height: row.height
+            )
+        )
+        row.draw(lines: 0..<1, in: context, for: .standard)
+    }
+    let bounds = try #require(ink.inkBounds)
+    #expect(bounds.minX > left - 1 && bounds.maxX < right + 1, "The row draws at \(bounds).")
+}
+
+@Test(
+    "A touch at the edge of a column finds the end of the line that it is on",
+    arguments: TextEngine.allCases
+)
+func touchesAtAnEdgeStayOnTheirLine(engine: TextEngine) throws {
+    let word = String(repeating: "A", count: 21)
+    let table = try TableSample(
+        "| A | B |\n|--:|---|\n| \(word) | b |",
+        engine: engine,
+        width: 165
+    )
+    let (columns, rows) = try table.layouts()
+    let row = rows[1]
+    let edge = columns.textEdge(ofColumn: 0) + columns.widths[0]
+    let wrappedLines = 0..<row.lines.count - 2
+    #expect(!wrappedLines.isEmpty)
+    for line in wrappedLines {
+        let touch = CGPoint(x: edge, y: row.lines[line].bounds.midY)
+        #expect(row.offset(closestTo: touch) == row.start(ofLine: line + 1))
+    }
+}
+
+@Test(
+    "Spaces after a letter that leans out of its column leave the letter whole",
+    arguments: TextEngine.allCases
+)
+func spacesLeaveALeaningLetterWhole(engine: TextEngine) throws {
+    let table = try TableSample(
+        "| A | B |\n|--:|---|\n| *`W`* | |\n| *`W     `* | |",
+        engine: engine
+    )
+    let (columns, rows) = try table.layouts()
+    let end = columns.textEdge(ofColumn: 0) + columns.widths[0]
+    let ink = rows[1...].map { row in
+        InkCanvas(width: row.contentWidth, height: row.height) { context in
+            context.clip(to: CGRect(x: end, y: 2, width: 8, height: row.height))
+            row.draw(lines: 0..<1, in: context, for: .standard)
+        }
+    }
+    #expect(ink[0].inkBounds != nil)
+    #expect(ink[0] == ink[1])
+}
+
+@Test(
+    "Parts of a tall row draw what the whole row draws, also ink that leaves its line",
+    arguments: TextEngine.allCases
+)
+func partsOfARowDrawTheWholeRow(engine: TextEngine) throws {
+    let letters = Array(repeating: "Ǻ", count: 24).joined(separator: "<br>")
+    var table = try TableSample("| A | B |\n|---|--:|\n| \(letters) | b |", engine: engine)
+    table.style.body.font = try #require(UIFont(name: "AvenirNext-Regular", size: 17))
+    let row = try table.layouts().rows[1]
+    let whole = InkCanvas(width: row.contentWidth, height: row.height) { context in
+        row.draw(lines: row.lines.indices, in: context, for: .standard)
+    }
+    let parts = InkCanvas(width: row.contentWidth, height: row.height) { context in
+        for top in stride(from: 0, to: row.height, by: 16) {
+            context.saveGState()
+            context.clip(to: CGRect(x: 0, y: top, width: row.contentWidth, height: 16))
+            row.draw(lines: row.lines.indices, in: context, for: .standard)
+            context.restoreGState()
+        }
+    }
+    #expect(parts == whole)
+}
+
+@Test(
+    "The background of a line does not cover an accent that rises from the line below",
+    arguments: TextEngine.allCases
+)
+func accentsDrawOverTheBackgroundAbove(engine: TextEngine) throws {
+    var table = try TableSample(
+        "| A | B |\n|--:|---|\n| `W`<br>`Ǻ     ` | |",
+        engine: engine
+    )
+    let font: UIFont = try #require(UIFont(name: "AvenirNext-Regular", size: 36))
+    table.style.codeSpan.font = font
+    let (columns, rows) = try table.layouts()
+    let row = rows[1]
+    let column = CGRect(
+        x: columns.textEdge(ofColumn: 0),
+        y: 2,
+        width: columns.widths[0],
+        height: row.height - 4
+    )
+    func canvas(drawing parts: [Range<Int>]) -> InkCanvas {
+        InkCanvas(width: row.contentWidth, height: row.height) { context in
+            context.clip(to: column)
+            for lines in parts {
+                row.draw(lines: lines, in: context, for: .standard)
+            }
+        }
+    }
+    #expect(canvas(drawing: [0..<2]) == canvas(drawing: [0..<1, 1..<2]))
 }
 
 @Test("Measuring a header cell reads each of its lines from the core once")
