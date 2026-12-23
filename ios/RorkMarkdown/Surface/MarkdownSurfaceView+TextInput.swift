@@ -1,4 +1,5 @@
 package import UIKit
+import UniformTypeIdentifiers
 
 extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// The selected range, from its start to its end.
@@ -288,19 +289,42 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return SurfaceTextRange(start: character.start, end: character.end)
     }
 
-    /// Copies the selected text to the general pasteboard.
+    /// Copies the selected text to the general pasteboard, as HTML and as plain text.
     ///
     /// If the view waits for strips, it first shows the reply's latest layout, as
     /// ``showLatestLayoutNow()`` does, so that it copies the text that the reader then sees.
     package override func copy(_ sender: Any?) {
         showLatestLayoutNow()
+        if let provider = copiedSelection() {
+            UIPasteboard.general.setItemProviders(
+                [provider],
+                localOnly: false,
+                expirationDate: nil
+            )
+        }
+    }
+
+    /// Returns the selected text as HTML and as plain text, or `nil` when there is none.
+    ///
+    /// The HTML comes first, so that an app that pastes formatted text finds it before the plain
+    /// text. Text without any formatting has no HTML and takes on the look of the text around it.
+    package func copiedSelection() -> NSItemProvider? {
         guard let reply, let selection else {
-            return
+            return nil
         }
         let text = reply.copiedText(from: selection.start, to: selection.end)
-        if !text.isEmpty {
-            UIPasteboard.general.string = text
+        guard !text.isEmpty else {
+            return nil
         }
+        let provider = NSItemProvider()
+        if let html = reply.copiedHTML(from: selection.start, to: selection.end) {
+            provider.registerDataRepresentation(for: .html) { completion in
+                completion(Data(html.utf8), nil)
+                return nil
+            }
+        }
+        provider.registerObject(text as NSString, visibility: .all)
+        return provider
     }
 
     /// Returns whether the view can copy the selection, and leaves other actions to its

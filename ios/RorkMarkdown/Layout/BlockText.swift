@@ -142,6 +142,20 @@ package struct BlockText {
     /// inside a loose list leaves this space to whoever stacks the units.
     private(set) var leadingSpacing: CGFloat = 0
 
+    /// The UTF-16 offsets in ``string`` of what each record of the block shows, by the index of the
+    /// record, or no elements when the text was built without them.
+    ///
+    /// The range of a list starts with its first marker, and that of a block inside an item starts
+    /// after the item's marker. No range splits a grapheme cluster. A record that shows nothing has
+    /// `nil`.
+    private(set) var recordRanges: [Range<Int>?] = []
+
+    /// The offsets at which each list marker of a paragraph ends, outermost first, by the offset of
+    /// the paragraph.
+    ///
+    /// It stays empty when the text is built without ``recordRanges``.
+    private var markerEnds: [Int: [Int]] = [:]
+
     private let records: [PatchRecord]
     private let source: SourceSpan
 
@@ -215,6 +229,7 @@ package struct BlockText {
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image. An image in a table cell always shows its
     ///     alternative text.
+    ///   - locatesRecords: Whether to fill ``recordRanges``, which only copying needs.
     package init(
         block: PatchBlock,
         source: SourceSpan,
@@ -225,9 +240,11 @@ package struct BlockText {
         firstCodeLine: Int = 0,
         fonts: CoreFontState? = nil,
         gutterFonts: CoreFontState? = nil,
-        imageRenderer: ImageRenderer? = nil
+        imageRenderer: ImageRenderer? = nil,
+        locatesRecords: Bool = false
     ) {
         records = block.records
+        recordRanges = locatesRecords ? Array(repeating: nil, count: block.records.count) : []
         self.source = source
         styleReference = StyleReference(style)
         maximumIndent = max(0, width / 2)
@@ -270,6 +287,7 @@ package struct BlockText {
             appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
+        alignRecordsToClusters()
         directThematicBreaks()
     }
 
@@ -422,6 +440,24 @@ package struct BlockText {
         }
     }
 
+    /// Moves each end of ``recordRanges`` that lies inside a grapheme cluster to the end of the
+    /// cluster, which looks like the record that it starts in.
+    private mutating func alignRecordsToClusters() {
+        let text = string.string
+        guard !recordRanges.isEmpty, text.utf8.count > string.length else {
+            return
+        }
+        let boundaries = GraphemeClusterBoundaries(of: text)
+        func aligned(_ offset: Int) -> Int {
+            boundaries.contains(offset) ? offset : boundaries.cluster(containing: offset).upperBound
+        }
+        recordRanges = recordRanges.map { range in
+            let start = aligned(range?.lowerBound ?? 0)
+            let end = aligned(range?.upperBound ?? 0)
+            return start < end ? start..<end : nil
+        }
+    }
+
     /// Where a block sits and how its first paragraph starts.
     private struct Context {
         var text: TextStyle
@@ -530,8 +566,26 @@ package struct BlockText {
     /// over the records stays shallow at any nesting depth.
     static let maximumDepth: UInt16 = 32
 
+    /// Notes in ``recordRanges`` that a record shows the text from an offset to the end of
+    /// ``string``.
+    private mutating func locate(_ record: Int, from start: Int) {
+        if recordRanges.indices.contains(record), start < string.length {
+            recordRanges[record] = start..<string.length
+        }
+    }
+
+    /// The offset at which the text of the next paragraph starts.
+    private var nextParagraphStart: Int {
+        string.length == 0 ? 0 : string.length + 1
+    }
+
     private mutating func appendBlock(at index: Int, context: Context) {
         let record = records[index]
+        let start = nextParagraphStart
+        let markerCount = context.outerMarkers.count + (context.marker == nil ? 0 : 1)
+        defer {
+            locate(index, from: markerEnds[start]?.prefix(markerCount).last ?? start)
+        }
         guard record.depth < Self.maximumDepth else {
             appendParagraph(context: context) { text in
                 text.append(
@@ -550,7 +604,6 @@ package struct BlockText {
             if context.isQuoted {
                 heading.text.color = context.text.color
             }
-            let start = string.length == 0 ? 0 : string.length + 1
             appendText(of: index, context: heading)
             headings.append(NSRange(location: start, length: string.length - start))
         case .quote:
@@ -599,7 +652,7 @@ package struct BlockText {
         inner.isQuoted = true
         inner.indent = min(context.indent + style.quoteIndent, maximumIndent)
         inner.text.color = style.quoteTextColor
-        let start = string.length == 0 ? 0 : string.length + 1
+        let start = nextParagraphStart
         var isFirst = true
         for child in children(of: index) {
             appendBlock(at: child, context: inner)
@@ -663,6 +716,10 @@ package struct BlockText {
             )
         }
         for (position, item) in items {
+            let start = nextParagraphStart
+            defer {
+                locate(item, from: start)
+            }
             var itemContext = context
             itemContext.outerMarkers = []
             if position == 0, let marker = context.marker {
@@ -933,7 +990,9 @@ package struct BlockText {
         }
         appendParagraph(context: context) { text in
             for cell in text.children(of: index) {
+                let start = text.string.length
                 text.appendInlines(of: cell, inline: inline, style: context.text)
+                text.locate(cell, from: start)
             }
             let afterFormulas =
                 text.string.length - (text.formulas.last?.range.upperBound ?? 0)
@@ -949,6 +1008,7 @@ package struct BlockText {
         var row = context
         for (_, rowIndex) in builtChildren(of: index) {
             let isHeader = records[rowIndex].flags & 1 != 0
+            let start = nextParagraphStart
             appendParagraph(context: row) { text in
                 var isFirst = true
                 for cell in text.children(of: rowIndex) {
@@ -960,10 +1020,13 @@ package struct BlockText {
                             )
                         )
                     }
+                    let start = text.string.length
                     text.appendInlines(of: cell, inline: Inline(isBold: isHeader), style: row.text)
+                    text.locate(cell, from: start)
                     isFirst = false
                 }
             }
+            locate(rowIndex, from: start)
             row.marker = nil
             row.outerMarkers = []
             row.spacingBefore = 0
@@ -1058,11 +1121,17 @@ package struct BlockText {
         }
         let markerStart = context.marker == nil ? indent : context.markerStart
         let outerMarkers = fittingOuterMarkers(context.outerMarkers, before: markerStart)
+        var ends: [Int] = []
         for outer in outerMarkers {
             appendMarker(outer.marker, style: outer.text)
+            ends.append(string.length)
         }
         if let marker = context.marker {
             appendMarker(marker, style: context.text)
+            ends.append(string.length)
+        }
+        if !recordRanges.isEmpty {
+            markerEnds[start] = ends
         }
         lineWidth = max(1, width - indent - context.trailingIndent)
         content(&self)
@@ -1130,6 +1199,10 @@ package struct BlockText {
     private mutating func appendInlines(of parent: Int, inline: Inline, style text: TextStyle) {
         for child in children(of: parent) {
             let record = records[child]
+            let start = string.length
+            defer {
+                locate(child, from: start)
+            }
             var nested = inline
             guard record.depth < Self.maximumDepth || record.size == 1 else {
                 append(segmentText(of: child), attributes: runAttributes(inline, text))

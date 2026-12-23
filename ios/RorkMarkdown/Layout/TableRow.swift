@@ -64,6 +64,14 @@ package struct TableRow {
         return TableRowLayout.shownText(of: text.string.string)
     }
 
+    /// Splits the records of a row into one row for each of its cells.
+    ///
+    /// - Parameter unit: A unit of a table, which holds the table's record and one row.
+    /// - Returns: For each cell, the record of the row followed by the records of the cell.
+    static func cellBlocks(of unit: LayoutUnit) -> [PatchBlock] {
+        cells(of: unit).cells.map(\.block)
+    }
+
     private static func cells(of unit: LayoutUnit) -> (cells: [Cell], isHeader: Bool) {
         let records = unit.block.records
         guard let row = records.firstIndex(where: { $0.kind == .row }) else {

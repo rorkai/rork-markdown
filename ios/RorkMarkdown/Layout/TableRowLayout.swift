@@ -463,6 +463,9 @@ package final class TableRowLayout: UnitLayout {
     /// The number of cells, which is at most the number of the table's columns.
     package var cellCount: Int { cells.count }
 
+    /// The layouts of the cells, in the order of the source.
+    var cellLayouts: [any UnitLayout] { cells.map(\.layout) }
+
     /// Returns the text of a cell with each formula as its source, which is empty for a cell
     /// without text.
     package func text(ofColumn column: Int) -> String {
