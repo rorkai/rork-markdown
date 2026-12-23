@@ -238,16 +238,21 @@ struct MarkdownStyleInputs: Equatable {
 
     /// Returns the look of tables, whose text takes what the table style leaves open from the style
     /// of paragraphs.
+    ///
+    /// The least padding is the width of the border rounded up to whole points. The text of each
+    /// column starts at a whole point, so less padding could put a line over the text or two lines
+    /// around an empty column in the same place.
     private func tableStyle(over body: TextStyle) -> TableStyle {
         let border = max(0, table.borderWidth)
-        let leading = max(border, table.cellLeadingPadding)
-        let trailing = max(border, table.cellTrailingPadding)
+        let leastPadding = border.rounded(.up)
+        let leading = max(leastPadding, table.cellLeadingPadding)
+        let trailing = max(leastPadding, table.cellTrailingPadding)
         let isLeftToRight = layoutDirection == .leftToRight
         var style = TableStyle(
             cellPadding: BlockPadding(
-                top: max(border, table.cellTopPadding),
+                top: max(leastPadding, table.cellTopPadding),
                 left: isLeftToRight ? leading : trailing,
-                bottom: max(border, table.cellBottomPadding),
+                bottom: max(leastPadding, table.cellBottomPadding),
                 right: isLeftToRight ? trailing : leading
             ),
             card: BlockBackground(

@@ -210,7 +210,7 @@ package struct TableColumns: Equatable, Sendable {
             }
         }
         let sides = padding.left + padding.right
-        let fits = texts.reduce(0) { $0 + $1 + sides } <= width
+        let fits = texts.reduce(0) { $0 + $1 + sides } <= width + Self.tolerance
         let room = fits ? width : max(width, sides + Self.leastTextWidth * pointSize)
         let metrics = RmdTableMetrics(
             width: Float(room),

@@ -133,7 +133,8 @@ public struct MarkdownTable: Hashable, Sendable {
     ///
     /// The space replaces the one that the table has at those edges. It is never narrower than the
     /// lines of the table, so that no line runs through the text beside it. A letter that leans out
-    /// of its own width, such as an italic j, can still touch one.
+    /// of its own width, such as an italic j, can still touch one. Where the space is small, the
+    /// rounded corners of the table can cut into the text of the cells there.
     ///
     /// - Parameters:
     ///   - edges: The edges that get the space.

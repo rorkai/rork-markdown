@@ -92,18 +92,23 @@ func cellsKeepRoomForTheirText() async throws {
     #expect(narrow.columns.widths.allSatisfy { $0 > 20 })
 }
 
-@Test("A table whose text fits beside wide padding does not get wider than its reply")
-func fittingTableStaysInsideItsReply() {
-    let measures = [110, 150].map { TableCellMeasures(text: $0, word: $0) }
-    let padding = BlockPadding(top: 8, left: 12, bottom: 8, right: 12)
+@Test(
+    "A table whose text fits beside wide padding does not get wider than its reply",
+    arguments: [([110, 150], 12, 310), ([100, 100, 100], 10 / 3, 320)]
+        as [(texts: [CGFloat], padding: CGFloat, width: CGFloat)]
+)
+func fittingTableStaysInsideItsReply(
+    sample: (texts: [CGFloat], padding: CGFloat, width: CGFloat)
+) {
+    let measures = sample.texts.map { TableCellMeasures(text: $0, word: $0) }
     let columns = TableColumns(
         fitting: [TableRowMeasures(cells: measures)],
-        width: 310,
+        width: sample.width,
         pointSize: 53,
-        padding: padding
+        padding: BlockPadding(top: 8, left: sample.padding, bottom: 8, right: sample.padding)
     )
-    #expect(columns.extent.upperBound <= 310)
-    #expect(columns.widths[0] >= 110 && columns.widths[1] >= 150)
+    #expect(columns.extent.upperBound <= sample.width)
+    #expect(zip(columns.widths, sample.texts).allSatisfy { $0 >= $1 - 0.01 })
 }
 
 @MainActor
@@ -120,4 +125,19 @@ func linesOfATableMeetWithoutOverlap() async throws {
     for (index, line) in lines.enumerated() {
         #expect(lines.dropFirst(index + 1).allSatisfy { !$0.intersects(line) })
     }
+}
+
+@MainActor
+@Test("Thin lines around columns without text or padding lie side by side")
+func emptyColumnsKeepTheirLinesApart() async throws {
+    let reply = await laidOut("| A | | | B |\n| --- | --- | --- | --- |") {
+        $0.cellPadding(.horizontal, 0).border(.black.opacity(0.4), width: 1 / 3)
+    }
+    let row = try #require(reply.allUnits().first).layout
+    let lines = row.rectangles(lines: row.lines.indices, scale: 3)
+        .filter { $0.kind == .rule }
+        .map(\.frame.minX)
+        .sorted()
+    try #require(lines.count == 3)
+    #expect(zip(lines, lines.dropFirst()).allSatisfy { $1 - $0 >= 1 / 3 })
 }
