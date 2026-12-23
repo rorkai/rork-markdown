@@ -604,6 +604,7 @@ enum CoreBenchmark {
             width: layoutWidth,
             style: style,
             laysOutTextWithCore: laysOutTextWithCore,
+            mathDelimiters: [],
             schedule: { _ in },
             largeTextLength: .max
         )
@@ -617,6 +618,7 @@ enum CoreBenchmark {
             width: layoutWidth,
             style: style,
             laysOutTextWithCore: laysOutTextWithCore,
+            mathDelimiters: [],
             schedule: { jobs.schedule($0) },
             largeTextLength: .max
         )
