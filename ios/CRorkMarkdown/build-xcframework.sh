@@ -7,6 +7,7 @@ build=.build/xcframework
 header=crates/rork-markdown-ffi/include/rork_markdown.h
 minimum=26.0
 targets="aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-ios-macabi x86_64-apple-ios-macabi"
+declared_call='^_(f?getattrlist|getattrlist(at|bulk)|[fl]?stat|fstatat|f?statv?fs|mach_absolute_time)(\$.*)?$'
 rust_symbol='^__ZN.*17h[0-9a-f]{16}E$|^__R[A-Z]|rust_|__rdl_|__rg_'
 
 cd "$root"
@@ -81,9 +82,11 @@ for target in $targets; do
     slice="$build/slices/$target"
     library="$slice/librork_markdown.a"
     mkdir -p "$slice"
+    IPHONEOS_DEPLOYMENT_TARGET=$minimum rustc --edition 2024 --crate-type lib --emit obj -C opt-level=s \
+        --target "$target" -o "$slice/fstat.o" ios/CRorkMarkdown/fstat.rs
     xcrun ld -r -S -arch "$arch" -platform_version "$platform" "$minimum" "$(xcrun --sdk "$sdk" --show-sdk-version)" \
         -exported_symbols_list "$exports" $(sed 's/^/-u /' "$exports") \
-        "$build/target/$target/release/librork_markdown_ffi.a" -o "$slice/rork_markdown.o"
+        "$slice/fstat.o" "$build/target/$target/release/librork_markdown_ffi.a" -o "$slice/rork_markdown.o"
     "$objcopy" --wildcard --remove-section='__LLVM,*' "$slice/rork_markdown.o"
     libtool -static -o "$library" "$slice/rork_markdown.o"
     otool -l "$library" > "$slice/load-commands.txt"
@@ -103,6 +106,11 @@ for target in $targets; do
     if grep -E "$rust_symbol" "$slice/undefined.txt" > "$slice/rust.txt"; then
         echo "The $target library leaves these Rust symbols for another library to define." >&2
         head -n 20 "$slice/rust.txt" >&2
+        exit 1
+    fi
+    if grep -E "$declared_call" "$slice/undefined.txt" > "$slice/declared.txt"; then
+        echo "The $target library calls these functions, which an app has to give a reason for in its privacy manifest." >&2
+        cat "$slice/declared.txt" >&2
         exit 1
     fi
 done
