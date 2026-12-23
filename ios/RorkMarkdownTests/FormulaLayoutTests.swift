@@ -32,7 +32,7 @@ private func suspendForever() async {
 }
 
 /// Whether a layout draws glyphs of the math font.
-private func isTypeset(_ layout: CoreBlockLayout) -> Bool {
+func isTypeset(_ layout: CoreBlockLayout) -> Bool {
     layout.glyphRuns(lines: layout.lines.indices).contains {
         $0.font.fontName == "STIXTwoMath-Regular"
     }

@@ -113,6 +113,13 @@ private let samples = [
         "3. ```\n   a\n   ```\n4.\n5. b",
         gives: "<ol start=\"3\"><li><pre><code>a</code></pre></li><li></li><li>b</li></ol>"
     ),
+    HTMLSample(
+        "tasks from the text of the first one",
+        "- [x] **a**\n- [ ] b\n  1. [ ] c\n- d",
+        selecting: "a\n\tb\n\tc\n•\td",
+        gives: "<ul><li>\u{2611} <strong>a</strong></li>"
+            + "<li>\u{2610} b<ol><li>\u{2610} c</li></ol></li><li>d</li></ul>"
+    ),
     HTMLSample("text without formatting", "# One\n\nTwo", selecting: "wo", gives: nil),
     HTMLSample("the number of a list item", "12. **one**", selecting: "12", gives: nil),
     HTMLSample(
@@ -121,6 +128,49 @@ private let samples = [
         gives: "<ul><li>one<pre><code>a\n\nb</code></pre><p>two</p></li>"
             + "<li><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></li>"
             + "</ul>"
+    ),
+    HTMLSample(
+        "list items that start with code and go on below it",
+        "3. ```\n   a\n   ```\n   b\n4. - ```\n     c\n     ```\n   - d\n\n   e",
+        gives: "<ol start=\"3\"><li><pre><code>a</code></pre><p>b</p></li>"
+            + "<li><ul><li><pre><code>c</code></pre></li><li>d</li></ul><p>e</p></li></ol>"
+    ),
+    HTMLSample(
+        "a list from the code in its second item",
+        "1. a\n2. b\n   ```\n   c\n   d\n   ```\n   e\n3. f",
+        selecting: "d\ne\n3.\tf",
+        gives: "<ol start=\"2\"><li><pre><code>d</code></pre><p>e</p></li><li>f</li></ol>"
+    ),
+    HTMLSample(
+        "a list from the text below the code in an item",
+        "1. a\n2. ```\n   c\n   ```\n   e\n3. f",
+        selecting: "e\n3.\tf",
+        gives: "<ol start=\"2\"><li>e</li><li>f</li></ol>"
+    ),
+    HTMLSample(
+        "tasks that code splits",
+        "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d",
+        gives: "<ul><li>\u{2611} a<pre><code>b</code></pre><p>c</p></li>"
+            + "<li>\u{2610} d</li></ul>"
+    ),
+    HTMLSample(
+        "tasks from the text below the code in the first one",
+        "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d",
+        selecting: "c\n\td",
+        gives: "<ul><li>\u{2611} c</li><li>\u{2610} d</li></ul>"
+    ),
+    HTMLSample(
+        "code inside a list",
+        "- a\n  ```\n  b\n  c\n  ```",
+        selecting: "b\nc",
+        gives: "<pre><code>b\nc</code></pre>"
+    ),
+    HTMLSample(
+        "a quote that long code splits",
+        "> a\n>\n> ```\n" + (1...40).map { "> \($0)\n" }.joined() + "> ```\n>\n> > b",
+        gives: "<blockquote><p>a</p><pre><code>"
+            + (1...40).map { "\($0)" }.joined(separator: "\n")
+            + "</code></pre><blockquote><p>b</p></blockquote></blockquote>"
     ),
     HTMLSample(
         "list items from the middle of the first one",

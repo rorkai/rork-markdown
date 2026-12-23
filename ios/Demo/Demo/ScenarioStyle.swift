@@ -15,6 +15,9 @@ struct ScenarioStyle: ViewModifier {
                 .markdownHeadingStyle(CompactHeadingStyle())
                 .markdownCodeBlockStyle(TealCodeBlockStyle())
                 .markdownTableStyle(TealTableStyle())
+                .markdownThematicBreakStyle(OrangeThematicBreakStyle())
+                .markdownListStyle(TealListStyle())
+                .markdownBlockQuoteStyle(OrangeQuoteStyle())
                 .markdownTextAttributes(
                     AttributeContainer()
                         .font(.callout.monospaced().weight(.medium))
@@ -42,7 +45,7 @@ struct ScenarioStyle: ViewModifier {
     }
 }
 
-/// Headings one step smaller than the default, in the accent color, with room above them.
+/// Headings one step smaller than the default, in indigo, with room above them and little below.
 struct CompactHeadingStyle: MarkdownHeadingStyle {
     func makeBody(configuration: Configuration) -> MarkdownBlock {
         let font: Font =
@@ -55,6 +58,7 @@ struct CompactHeadingStyle: MarkdownHeadingStyle {
             .font(font)
             .foregroundStyle(.indigo)
             .padding(.top, 6)
+            .blockSpacing(6)
     }
 }
 
@@ -82,5 +86,39 @@ struct TealTableStyle: MarkdownTableStyle {
             .border(.clear, width: 0)
             .cellPadding(.vertical, 6)
             .blockSpacing(20)
+    }
+}
+
+/// Lists with small indents, large teal bullets and teal boxes for done tasks.
+struct TealListStyle: MarkdownListStyle {
+    func makeBody(configuration: Configuration) -> MarkdownList {
+        configuration.content
+            .indentationWidth(18)
+            .markerSpacing(8)
+            .markerForegroundStyle(.teal)
+            .bulletSize(7)
+            .tint(.teal)
+            .paragraphSpacing(4)
+    }
+}
+
+/// Quotes in the footnote font beside a thin orange line.
+struct OrangeQuoteStyle: MarkdownBlockQuoteStyle {
+    func makeBody(configuration: Configuration) -> MarkdownBlockQuote {
+        configuration.content
+            .font(.footnote)
+            .foregroundStyle(.primary)
+            .indentationWidth(12)
+            .leadingBorder(.orange, width: 2)
+            .paragraphSpacing(4)
+    }
+}
+
+/// Orange thematic breaks with more space around them.
+struct OrangeThematicBreakStyle: MarkdownThematicBreakStyle {
+    func makeBody(configuration: Configuration) -> MarkdownBlock {
+        configuration.content
+            .foregroundStyle(.orange)
+            .contentMargins(.vertical, 16)
     }
 }

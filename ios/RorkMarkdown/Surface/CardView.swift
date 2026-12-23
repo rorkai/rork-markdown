@@ -1,6 +1,6 @@
 package import UIKit
 
-/// The card of a code block or a table at the root of a reply, or of a formula that is wider than
+/// The card of a code block, of a table at the root of a reply, or of a formula that is wider than
 /// its line, whose content scrolls sideways when it is wider than the card.
 ///
 /// The card of a code block has a row above the code that names its language and copies it.

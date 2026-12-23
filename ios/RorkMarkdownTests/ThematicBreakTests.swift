@@ -1,4 +1,5 @@
-import RorkMarkdown
+@_spi(TextEngine) @testable import RorkMarkdown
+import SwiftUI
 import Testing
 import UIKit
 
@@ -6,11 +7,12 @@ import UIKit
 private func laidOutReply(
     _ text: String,
     width: CGFloat = LayoutSample.width,
+    style: LayoutStyle = TextSize.standard.style,
     engine: TextEngine
 ) async -> ReplyDocument {
     let document = ReplyDocument(
         width: width,
-        style: TextSize.standard.style,
+        style: style,
         laysOutTextWithCore: engine.laysOutTextWithCore
     )
     document.update(text: text, isComplete: true)
@@ -32,7 +34,8 @@ func thematicBreakDrawsARule(engine: TextEngine) async throws {
     #expect(layouts.allSatisfy { ($0 is CoreBlockLayout) == engine.laysOutTextWithCore })
     #expect(layouts.map(\.text) == ["Above", "\u{200B}", "Quoted\n\u{200B}", "•\t"])
 
-    for (layout, inset) in zip(layouts.dropFirst(), [0, style.quoteIndent, style.listIndent]) {
+    let listIndent = style.lists[level: 1, isOrdered: false].indent
+    for (layout, inset) in zip(layouts.dropFirst(), [0, style.quoteIndent, listIndent]) {
         let line = try #require(layout.lines.last).bounds
         let rule = try #require(
             layout.rectangles(lines: layout.lines.indices, scale: 2)
@@ -44,6 +47,43 @@ func thematicBreakDrawsARule(engine: TextEngine) async throws {
         #expect(rule.frame.maxX == LayoutSample.width)
         #expect(abs(rule.frame.midY - line.midY) <= 1)
     }
+}
+
+private struct WideThematicBreakStyle: MarkdownThematicBreakStyle {
+    func makeBody(configuration: Configuration) -> MarkdownBlock {
+        configuration.content
+            .foregroundStyle(.red)
+            .contentMargins(.vertical, 16)
+            .contentMargins(.leading, 12)
+            .contentMargins(.trailing, 20)
+            .blockSpacing(17)
+    }
+}
+
+@MainActor
+@Test(
+    "A thematic break is as tall as its rule, and its style sets all the space around the rule",
+    arguments: TextEngine.allCases
+)
+func thematicBreakStyleSetsTheSpaceAroundTheRule(engine: TextEngine) async throws {
+    var environment = EnvironmentValues()
+    environment.markdownThematicBreakStyle = MarkdownThematicBreakStyleBox(WideThematicBreakStyle())
+    environment.markdownBlockSpacing = 10
+    let style = MarkdownTheme(environment: environment).layoutStyle()
+    let units = await laidOutReply("Above\n\n---\n\nBelow\n\n> ---", style: style, engine: engine)
+        .layout.allUnits()
+    try #require(units.count == 4)
+    #expect(units[1].layout.height == 1)
+    let above = units[1].top - units[0].top - units[0].layout.height
+    let below = units[2].top - units[1].top - units[1].layout.height
+    #expect(abs(above - (10 + 16)) < 0.001)
+    #expect(abs(below - (16 + 17)) < 0.001)
+    let rules = [units[1], units[3]].map { unit in
+        unit.layout.rectangles(lines: unit.layout.lines.indices, scale: 2)
+            .first { $0.color == UIColor(.red) }
+    }
+    #expect(rules[0]?.frame == CGRect(x: 12, y: 0, width: LayoutSample.width - 32, height: 1))
+    #expect(rules[1]?.frame.minX == style.quoteIndent)
 }
 
 /// Returns the layout of the only unit of a reply, and the rule of its only thematic break.
@@ -83,7 +123,8 @@ func thematicBreakStartsAfterAWideMarker(engine: TextEngine) async throws {
 func thematicBreakFollowsRightToLeftText(text: String, engine: TextEngine) async throws {
     let style = TextSize.standard.style
     let (_, rule) = try await layoutAndRule(text, engine: engine)
-    let indent = text.hasPrefix(">") ? style.quoteIndent : style.listIndent
+    let listIndent = style.lists[level: 1, isOrdered: false].indent
+    let indent = text.hasPrefix(">") ? style.quoteIndent : listIndent
     #expect(rule.minX == 0 && rule.maxX == LayoutSample.width - indent)
 }
 

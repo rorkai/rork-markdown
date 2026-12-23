@@ -409,10 +409,10 @@ func blocksWithEmojiDrawFromRuns() throws {
 
 @TextRenderActor
 @Test(
-    "Task boxes draw from runs as the tiles draw them at each text size, at 2x and 3x, in light and dark"
+    "Task boxes and bullets draw from runs as the tiles draw them at each text size, at 2x and 3x, in light and dark"
 )
-func taskBoxesDrawLikeTiles() async throws {
-    let samples = try LayoutSamples.all().filter { $0.name == "task list" } + taskListSamples
+func listMarkersDrawLikeTiles() async throws {
+    let samples = try LayoutSamples.all().filter { $0.name == "task list" } + listMarkerSamples
     let kinds = try await expectDrawingLikeTiles(samples) { LayoutStyle.standard(for: $0) }
     #expect(
         kinds.contains {
@@ -423,6 +423,7 @@ func taskBoxesDrawLikeTiles() async throws {
         }
     )
     #expect(kinds.contains(.checkMark))
+    #expect(Bullet.allCases.allSatisfy { kinds.contains(.bullet($0)) })
 }
 
 @TextRenderActor
@@ -561,9 +562,19 @@ private func pixelsDiffering(_ drawn: [UInt8], _ expected: [UInt8], width: Int) 
     }
 }
 
-/// Task lists nested in a list and a quote and running right to left, which put their boxes at
-/// other places within a pixel than the task list of ``LayoutSamples``.
-let taskListSamples: [LayoutSample] = [
+/// A bullet of each level, and task lists nested in a list and a quote and running right to left,
+/// which put their boxes at other places within a pixel than the task list of ``LayoutSamples``.
+let listMarkerSamples: [LayoutSample] = [
+    LayoutSample(
+        name: "bullet of each level",
+        document: TestDocument([
+            (1...2).reduce(
+                TestBlock.list(TestList(items: [(nil, [.paragraph([.text("Two bottles")])])]))
+            ) { list, _ in
+                .list(TestList(items: [(nil, [.paragraph([.text("Water")]), list])]))
+            }
+        ])
+    ),
     LayoutSample(
         name: "nested task list in a quote",
         document: TestDocument([
@@ -576,7 +587,7 @@ let taskListSamples: [LayoutSample] = [
                                 .paragraph([.text("Pack for the trip")]),
                                 .list(
                                     TestList(items: [
-                                        (true, [.paragraph([.text("Passport and tickets")])]),
+                                        (true, [.paragraph([.text("Maps and tickets")])]),
                                         (false, [.paragraph([.text("A light coat")])]),
                                     ])
                                 ),
@@ -1083,7 +1094,7 @@ let drawingSamples: [LayoutSample] = {
             name: "warning sign with a variation selector before a non-joiner",
             document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
         ),
-    ] + taskListSamples + textDecorationSamples
+    ] + listMarkerSamples + textDecorationSamples
 }()
 
 /// Draws runs and rectangles with the renderer and returns premultiplied RGBA pixels from the top

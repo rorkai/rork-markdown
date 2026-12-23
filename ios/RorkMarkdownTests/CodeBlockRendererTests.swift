@@ -67,6 +67,21 @@ func closedBlockCallsRendererOnce() async {
 }
 
 @MainActor
+@Test("A closed code block in a list keeps its view when an empty line spreads the list out")
+func nestedBlockKeepsItsViewInALooseList() async {
+    let probe = RendererProbe()
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
+    let tight = "1. ```swift\n   let a = 1\n   ```\n2. Two"
+    for text in [tight, tight + "\n\n3. Three"] {
+        document.update(text: text, isComplete: false)
+        await document.layout.laidOut()
+    }
+
+    #expect(probe.closedViews == 1)
+}
+
+@MainActor
 @Test("A code block at the end of a streaming reply closes once a later block starts or it ends")
 func lastCodeBlockClosesLater() async {
     let probe = RendererProbe()

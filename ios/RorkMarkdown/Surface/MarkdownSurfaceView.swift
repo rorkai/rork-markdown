@@ -402,10 +402,10 @@ package final class MarkdownSurfaceView: UIView {
     /// the rectangles again.
     var selectionArea = CGRect.null
 
-    /// Returns the part of the view whose selection rectangles UIKit shows, which is the visible
-    /// part with half its height above and below it.
+    /// Returns the part of the view whose selection rectangles UIKit shows, which is the part that
+    /// the reader sees with half its height above and below it.
     func selectionAreaNearScreen() -> CGRect {
-        let visible = visibleRect()
+        let visible = shownRect()
         return visible.insetBy(dx: 0, dy: -visible.height / 2)
     }
 
@@ -548,7 +548,7 @@ package final class MarkdownSurfaceView: UIView {
     package var copyConfirmationClock: any Clock<Duration> = ContinuousClock()
 
     /// The background layers by the ids of their blocks.
-    private var backgrounds: [UInt64: BackgroundLayer] = [:]
+    private var backgrounds: [PlacedBackground.ID: BackgroundLayer] = [:]
     private weak var scrollView: UIScrollView?
     private var cachedElements: [Any]?
 
@@ -590,6 +590,10 @@ package final class MarkdownSurfaceView: UIView {
     /// The visible part of the view in its latest layout pass, or `nil` before the first pass since
     /// the view changed windows.
     private var latestPassArea: CGRect?
+
+    /// The visible part of the view from before an animation that resizes the scroll view, or `nil`
+    /// once a layout pass has run after the animation.
+    private var areaBeforeResize: CGRect?
 
     private struct TileKey: Hashable {
         var serial: UInt64
@@ -727,6 +731,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         observeScrollView()
         latestPassArea = nil
+        areaBeforeResize = nil
         if window == nil || scrollView == nil {
             ViewMoveObserver.main.remove(self)
         } else {
@@ -760,6 +765,7 @@ package final class MarkdownSurfaceView: UIView {
         if !waitedForStrips {
             performPendingScroll()
         }
+        updateAreaBeforeResize()
         latestPassArea = visibleRect()
         layOutVisibleArea()
         updateStripWait()
@@ -810,12 +816,16 @@ package final class MarkdownSurfaceView: UIView {
     /// and a pass can drop text there that is not visible at the new place. The view then needs the
     /// pass only once the animation ends.
     func needsLayoutAfterMove() -> Bool {
+        if areaBeforeResize != nil, !isScrollViewResizedByAnimation, !isMovedByAnimation {
+            return true
+        }
         let visible = visibleRect()
         guard let latestPassArea, visible != latestPassArea else {
             return false
         }
         let isNear = [latestPassArea, visible].contains {
-            $0.insetBy(dx: 0, dy: -$0.height / 2).intersects(bounds)
+            let shown = includingAreaBeforeResize($0)
+            return shown.insetBy(dx: 0, dy: -shown.height / 2).intersects(bounds)
         }
         guard isNear else {
             self.latestPassArea = visible
@@ -828,6 +838,14 @@ package final class MarkdownSurfaceView: UIView {
         return shown.isEmpty || visible.contains(shown) || !isMovedByAnimation
     }
 
+    /// Whether an animation changes the size of the enclosing scroll view.
+    private var isScrollViewResizedByAnimation: Bool {
+        guard let layer = scrollView?.layer else {
+            return false
+        }
+        return Self.isAnimated(layer) { $0 == "bounds" || $0.hasPrefix("bounds.size") }
+    }
+
     /// Whether an animation moves the view inside the enclosing scroll view.
     ///
     /// An animation of the scroll view itself, such as that of a page that slides in, moves the
@@ -835,8 +853,12 @@ package final class MarkdownSurfaceView: UIView {
     private var isMovedByAnimation: Bool {
         var current: CALayer? = layer
         while let layer = current, layer !== scrollView?.layer {
-            let animations = (layer.animationKeys() ?? []).compactMap(layer.animation(forKey:))
-            if animations.contains(where: Self.moves) {
+            let isMoved = Self.isAnimated(layer) { keyPath in
+                ["position", "bounds", "transform", "sublayerTransform"].contains {
+                    keyPath.hasPrefix($0)
+                }
+            }
+            if isMoved {
                 return true
             }
             current = layer.superlayer
@@ -844,18 +866,19 @@ package final class MarkdownSurfaceView: UIView {
         return false
     }
 
-    /// Returns whether an animation changes the place of the layer that has it or of the layers
-    /// inside that one.
-    private static func moves(_ animation: CAAnimation) -> Bool {
-        if let group = animation as? CAAnimationGroup {
-            return group.animations?.contains(where: moves) ?? false
+    /// Returns whether a layer has an animation of a property whose key path meets a condition.
+    private static func isAnimated(
+        _ layer: CALayer,
+        where isIncluded: (String) -> Bool
+    ) -> Bool {
+        func includes(_ animation: CAAnimation) -> Bool {
+            if let group = animation as? CAAnimationGroup {
+                return group.animations?.contains(where: includes) ?? false
+            }
+            return (animation as? CAPropertyAnimation)?.keyPath.map(isIncluded) ?? false
         }
-        guard let keyPath = (animation as? CAPropertyAnimation)?.keyPath else {
-            return false
-        }
-        return ["position", "bounds", "transform", "sublayerTransform"].contains {
-            keyPath.hasPrefix($0)
-        }
+        return (layer.animationKeys() ?? []).compactMap(layer.animation(forKey:))
+            .contains(where: includes)
     }
 
     /// Scrolls the enclosing scroll view as ``keepsVisibleContentInPlace`` describes, once the
@@ -1062,7 +1085,8 @@ package final class MarkdownSurfaceView: UIView {
         guard let reply, window != nil else {
             return
         }
-        let shown = latestVisibleRect(of: reply)
+        let visible = latestVisibleRect(of: reply)
+        let shown = includingAreaBeforeResize(visible)
         let heights = max(0, shown.minY)..<max(0, shown.maxY)
         guard reply.needsLayout(in: heights) else {
             return
@@ -1072,7 +1096,7 @@ package final class MarkdownSurfaceView: UIView {
         {
             reply.holdHeight(presentation.height, for: self)
         }
-        reply.anchor = shown.minY + readerPlaceBelowTop(of: reply)
+        reply.anchor = visible.minY + readerPlaceBelowTop(of: reply)
         reply.anchorOwner = self
         reply.ensureLayout(
             in: heights,
@@ -1168,8 +1192,8 @@ package final class MarkdownSurfaceView: UIView {
     /// text after the job started does not count, so a block that streams during the job does
     /// not hold the wait back.
     private func hasLayoutForLatestStrips(of reply: ReplyLayout) -> Bool {
-        let visible = latestVisibleRect(of: reply)
-        let heights = max(0, visible.minY)..<max(0, visible.maxY)
+        let shown = includingAreaBeforeResize(latestVisibleRect(of: reply))
+        let heights = max(0, shown.minY)..<max(0, shown.maxY)
         return !reply.needsLayout(in: heights)
             && reply.showsUnits(laidOutAt: layoutWidth(of: reply), in: heights)
     }
@@ -1277,7 +1301,7 @@ package final class MarkdownSurfaceView: UIView {
         let scale = max(1, traits.displayScale)
         let geometry = Self.stripKey(of: reply, width: width, traits: traits)
         let layoutWidth = layoutWidth(of: reply)
-        let area = latestVisibleRect(of: reply)
+        let area = includingAreaBeforeResize(latestVisibleRect(of: reply))
             .insetBy(dx: 0, dy: -StripCache.trailingDistance)
         let indices = Self.stripIndices(from: area.minY, to: area.maxY, of: reply)
         for (index, strip) in pendingStripLayers where !indices.contains(index) {
@@ -1837,6 +1861,44 @@ package final class MarkdownSurfaceView: UIView {
         return scrollView.convert(scrollView.bounds, to: self)
     }
 
+    /// Returns the part of the view that the reader sees, which is larger than the visible part
+    /// while an animation makes the scroll view smaller.
+    ///
+    /// The scroll view has its final size as soon as the animation starts, for example when the
+    /// keyboard opens. The reader still sees as much as before, until the animation covers it. If
+    /// the scroll view scrolls at the same time, that begins with the part that was visible before.
+    /// An earlier part that is not next to the new one does not count, because the view would have
+    /// to draw everything between them.
+    private func shownRect() -> CGRect {
+        includingAreaBeforeResize(visibleRect())
+    }
+
+    /// Returns a visible part of the view with what the reader still sees around it, as
+    /// ``shownRect()`` describes.
+    private func includingAreaBeforeResize(_ visible: CGRect) -> CGRect {
+        guard let areaBeforeResize else {
+            return visible
+        }
+        var shown = visible
+        shown.size.height = max(shown.height, areaBeforeResize.height)
+        return areaBeforeResize.intersects(shown) ? shown.union(areaBeforeResize) : shown
+    }
+
+    /// Keeps the visible part from before an animation that resizes the scroll view, and drops it
+    /// once the animation has ended.
+    ///
+    /// An animation can take over from another one, as when the keyboard closes and opens again at
+    /// once. The larger of the two parts then counts.
+    private func updateAreaBeforeResize() {
+        guard isScrollViewResizedByAnimation, let latestPassArea else {
+            areaBeforeResize = nil
+            return
+        }
+        if latestPassArea.height >= areaBeforeResize?.height ?? 0 {
+            areaBeforeResize = latestPassArea
+        }
+    }
+
     /// Returns the heights of the reply that the view shows when the enclosing scroll view shows
     /// the end of its content, or `nil` when it then shows none of the reply.
     private func scrollEndArea(of reply: ReplyLayout) -> Range<CGFloat>? {
@@ -1896,7 +1958,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         updateAnchor()
-        let visible = visibleRect()
+        let visible = shownRect()
         if selection != nil, !selectionArea.contains(visible) {
             updateSelectionDisplay()
         }
@@ -3074,7 +3136,7 @@ package final class MarkdownSurfaceView: UIView {
                 measuresLater = true
                 continue
             }
-            heights[block.id] = block.heightAhead ?? blockHost.height(at: reply.width)
+            heights[block.id] = block.heightAhead ?? blockHost.height(at: block.frame.width)
         }
         for block in waitingForViews {
             guard needsWork(block) else {
@@ -3087,7 +3149,7 @@ package final class MarkdownSurfaceView: UIView {
             let blockHost = host(for: block)
             var height = block.frame.height
             if block.needsHeight {
-                height = block.heightAhead ?? blockHost.height(at: reply.width)
+                height = block.heightAhead ?? blockHost.height(at: block.frame.width)
                 heights[block.id] = height
             }
             blockHost.layoutIfNeeded(
@@ -3992,7 +4054,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     private func updateBackgrounds(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
-        var needed: Set<UInt64> = []
+        var needed: Set<PlacedBackground.ID> = []
         for placed in reply.backgrounds(in: area) {
             needed.insert(placed.id)
             let top = Self.pixelAligned(placed.frame.minY, in: reply, scale: scale)
@@ -4268,7 +4330,7 @@ package final class MarkdownSurfaceView: UIView {
                 continue
             }
             let text = unit.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else {
+            guard !text.isEmpty, !unit.isMarker || Self.isRead(marker: text) else {
                 continue
             }
             if unit.card == nil {
@@ -4326,7 +4388,18 @@ package final class MarkdownSurfaceView: UIView {
             ? SpokenUnit.Words(serials: [unit.serial], text: text) : nil
     }
 
+    /// Returns whether VoiceOver reads the markers beside a card, which it does for a number.
+    ///
+    /// A bullet alone would only stop the reader before the code.
+    private static func isRead(marker text: String) -> Bool {
+        text.unicodeScalars.contains { $0.properties.numericType != nil }
+    }
+
     private func accessibilityFrame(of unit: PlacedUnit) -> CGRect {
+        guard !unit.isMarker else {
+            let text = unit.layout.frames(of: [0..<unit.layout.textLength]).joined()
+            return text.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: unit.top)
+        }
         let extent = unit.verticalExtent
         return CGRect(
             x: 0,
@@ -5181,7 +5254,7 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         guard let height = block.heightAhead else {
-            reply.setHeightAhead(host.height(at: reply.width), ofCustomBlock: block.id)
+            reply.setHeightAhead(host.height(at: block.frame.width), ofCustomBlock: block.id)
             return
         }
         let scale = max(1, traitCollection.displayScale)

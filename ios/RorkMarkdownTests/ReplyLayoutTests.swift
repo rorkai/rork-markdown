@@ -133,8 +133,9 @@ final class HeldJobs {
     }
 }
 
+/// Returns the reply of a document before a job has laid out any of it.
 @MainActor
-private func unlaidOut(
+func unlaidOut(
     _ document: TestDocument,
     width: CGFloat = LayoutSample.width,
     style: LayoutStyle = TextSize.standard.style,

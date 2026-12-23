@@ -79,6 +79,19 @@ func copiedTextKeepsMarkersAndSeparatesBlocks(engine: TextEngine) async throws {
 }
 
 @MainActor
+@Test("Copied tasks keep their boxes", arguments: TextEngine.allCases)
+func copiedTasksKeepTheirBoxes(engine: TextEngine) async throws {
+    let source = "- [x] one\n- [ ] $x$\n  - two\n    1. [X] three\n- four"
+    let reply = await laidOutReply(source, engine: engine).layout
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    let copy = "\u{2611}\tone\n\u{2610}\t$x$\n◦\ttwo\n\u{2611}\tthree\n•\tfour"
+    #expect(reply.copiedText(from: start, to: end) == copy)
+    let first = try #require(reply.position(start, movedBy: 1))
+    #expect(reply.copiedText(from: first, to: end) == String(copy.dropFirst(2)))
+}
+
+@MainActor
 @Test(
     "Moving a position by a distance and measuring the text up to it give the same distance",
     arguments: TextEngine.allCases

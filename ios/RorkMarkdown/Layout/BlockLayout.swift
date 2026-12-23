@@ -114,6 +114,8 @@ package final class BlockLayout: UnitLayout {
     /// The offsets in ``text`` where the paragraphs start that hold only a thematic break.
     package let thematicBreakParagraphs: Set<Int>
 
+    package let tasks: [TaskBoxSpan]
+
     package let inkCanLeaveItsLine = false
 
     /// About how many bytes of memory the layout keeps.
@@ -171,7 +173,7 @@ package final class BlockLayout: UnitLayout {
     private var lineDrawingExtents: [(minX: CGFloat, maxX: CGFloat)] = []
     private var lineParagraphs: [LineParagraph] = []
 
-    /// The rules and task boxes beside the text.
+    /// The rules, task boxes and bullets beside the text.
     private var shapes = BlockShapes()
 
     /// The glyph runs, text backgrounds, strikethroughs and underlines of each line with the
@@ -323,8 +325,8 @@ package final class BlockLayout: UnitLayout {
         for rule in shapes.rules {
             ink.add(rule.frame.minX...rule.frame.maxX)
         }
-        for box in shapes.taskBoxes {
-            ink.add(box.frame.minX...box.frame.maxX)
+        for marker in shapes.listMarkers {
+            ink.add(marker.frame.minX...marker.frame.maxX)
         }
         return (ink.drawnExtent, ink.largestGlyphs)
     }
@@ -361,6 +363,8 @@ package final class BlockLayout: UnitLayout {
     ///   - width: The width in points that the text wraps at.
     ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
     ///     them, or `nil` for the whole block.
+    ///   - cuts: What the block lacks of the lists, items and quotes that a card splits.
+    ///   - inset: The space in points between the left edge of the reply and a code block's card.
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
@@ -377,6 +381,8 @@ package final class BlockLayout: UnitLayout {
         style: LayoutStyle,
         width: CGFloat,
         children: UnitChildren? = nil,
+        cuts: UnitCuts = UnitCuts(),
+        inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         gutterFonts: CoreFontState? = nil,
@@ -393,6 +399,8 @@ package final class BlockLayout: UnitLayout {
             style: style,
             width: width,
             children: children,
+            cuts: cuts,
+            inset: inset,
             codeColors: codeColors,
             firstCodeLine: firstCodeLine,
             gutterFonts: gutterFonts
@@ -400,6 +408,7 @@ package final class BlockLayout: UnitLayout {
         let string = text.string
         self.text = string.string
         thematicBreakParagraphs = text.thematicBreakParagraphs
+        tasks = text.taskBoxes
         textLength = string.length
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []
@@ -764,13 +773,14 @@ package final class BlockLayout: UnitLayout {
             in: context,
             for: traits,
             rules: Array(shapes.rules.indices),
-            boxes: shapes.taskBoxes.indices,
+            markers: shapes.listMarkers.indices,
             between: 0,
             and: height
         )
     }
 
-    /// Draws some of the block's lines, with the parts of quote rules and task boxes beside them.
+    /// Draws some of the block's lines, with the parts of quote rules, the task boxes and the
+    /// bullets beside them.
     ///
     /// Each line draws where ``draw(in:for:)`` draws it, so a tall block can draw only the lines
     /// that are on screen. A line whose paragraph draws nothing inside the context's clip rectangle
@@ -811,7 +821,7 @@ package final class BlockLayout: UnitLayout {
             in: context,
             for: traits,
             rules: shapes.ruleIndices(lines: first..<last + 1),
-            boxes: shapes.taskBoxIndices(lines: first..<last + 1),
+            markers: shapes.listMarkerIndices(lines: first..<last + 1),
             between: top,
             and: bottom
         )
@@ -880,7 +890,7 @@ package final class BlockLayout: UnitLayout {
     }
 
     /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
-    /// lines, the quote rules beside them and their task boxes.
+    /// lines, the quote rules beside them, and their task boxes and bullets.
     ///
     /// A background spans its run's advance, and from the ascent of the tallest font on the line
     /// above the baseline to the descent of the deepest one below it, as TextKit draws it. A line
@@ -894,8 +904,8 @@ package final class BlockLayout: UnitLayout {
     ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
     ///   - scale: The pixels per point of the display that the rectangles draw on.
     /// - Returns: For each line in order, its backgrounds, then its strikethroughs, then its
-    ///   underlines. Then the rules, then the task boxes, with the check mark of a checked box
-    ///   after it. All are in the block's coordinates.
+    ///   underlines. Then the rules, then the task boxes and bullets, with the check mark of a
+    ///   checked box after it. All are in the block's coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
         if let preparedDrawing {
             return preparedDrawing.rectangles(lines: range, scale: scale)
@@ -1339,7 +1349,7 @@ package final class BlockLayout: UnitLayout {
         in context: CGContext,
         for traits: UITraitCollection,
         rules: [Int],
-        boxes: Range<Int>,
+        markers: Range<Int>,
         between top: CGFloat,
         and bottom: CGFloat
     ) {
@@ -1355,9 +1365,9 @@ package final class BlockLayout: UnitLayout {
                 context.fill(visible)
             }
         }
-        for index in boxes {
-            for rectangle in shapes.taskBoxes[index].rectangles {
-                rectangle.kind.drawTaskBox(
+        for index in markers {
+            for rectangle in shapes.listMarkers[index].rectangles {
+                rectangle.kind.drawMarker(
                     in: rectangle.frame,
                     color: rectangle.color.resolvedColor(with: traits).cgColor,
                     context: context
@@ -1764,8 +1774,8 @@ package final class BlockLayout: UnitLayout {
         return hasChanged
     }
 
-    /// Places quote rules, the rules of thematic breaks and task boxes, finding the lines of each
-    /// one with a binary search.
+    /// Places quote rules, the rules of thematic breaks, task boxes and bullets, finding the lines
+    /// of each one with a binary search.
     ///
     /// Each paragraph keeps its indents on the side where its lines start, so a quote whose
     /// paragraphs run in both directions draws its rule in parts, one beside each run of lines
@@ -1786,11 +1796,12 @@ package final class BlockLayout: UnitLayout {
                     continue
                 }
                 let top = lines[start].bounds.minY
+                let bottom = quote.isOpen && end == last ? height : lines[end].bounds.maxY
                 let rule = CGRect(
                     x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
                     y: top,
                     width: style.quoteRuleWidth,
-                    height: lines[end].bounds.maxY - top
+                    height: bottom - top
                 )
                 shapes.add(
                     TextRectangle(kind: .rule, frame: rule, color: style.quoteRuleColor),
@@ -1802,7 +1813,10 @@ package final class BlockLayout: UnitLayout {
         }
         for thematicBreak in text.thematicBreaks {
             guard let index = line(containing: thematicBreak.location),
-                let segment = segmentFrame(of: thematicBreak.location, onLine: index)
+                let segment = segmentFrame(
+                    of: thematicBreak.location..<(thematicBreak.location + 1),
+                    onLine: index
+                )
             else {
                 continue
             }
@@ -1818,29 +1832,18 @@ package final class BlockLayout: UnitLayout {
                 of: lines.count
             )
         }
-        shapes.taskBoxes = text.taskBoxes.compactMap { task in
-            guard let index = line(containing: task.location),
-                let segment = segmentFrame(of: task.location, onLine: index)
+        shapes.listMarkers = text.listMarkers.compactMap { marker in
+            guard let index = line(containing: marker.range.lowerBound),
+                let segment = segmentFrame(of: marker.range, onLine: index)
             else {
                 return nil
             }
-            let font =
-                contentStorage.attributedString?.attribute(
-                    .font,
-                    at: task.location,
-                    effectiveRange: nil
-                ) as? UIFont
-            let frame = style.taskBox.frame(
-                onTab: segment.minX...segment.maxX,
+            return marker.list.marker(
+                marker,
+                at: segment.minX...segment.maxX,
                 baseline: lines[index].baseline,
-                font: font,
-                isRightToLeft: lineParagraphs[index].isRightToLeft
-            )
-            return TaskBox(
-                frame: frame,
-                isChecked: task.isChecked,
                 line: index,
-                style: style.taskBox
+                isRightToLeft: lineParagraphs[index].isRightToLeft
             )
         }
     }
@@ -1854,15 +1857,15 @@ package final class BlockLayout: UnitLayout {
         return next > 0 ? next - 1 : nil
     }
 
-    /// Returns the frame of one character on a line, in the block's coordinates.
-    private func segmentFrame(of offset: Int, onLine line: Int) -> CGRect? {
+    /// Returns the frame of some characters on a line, in the block's coordinates.
+    private func segmentFrame(of characters: Range<Int>, onLine line: Int) -> CGRect? {
         let paragraph = lineParagraphs[line]
         guard
             let start = contentStorage.location(
                 paragraph.location,
-                offsetBy: offset - paragraph.start
+                offsetBy: characters.lowerBound - paragraph.start
             ),
-            let end = contentStorage.location(start, offsetBy: 1),
+            let end = contentStorage.location(start, offsetBy: characters.count),
             let range = NSTextRange(location: start, end: end)
         else {
             return nil

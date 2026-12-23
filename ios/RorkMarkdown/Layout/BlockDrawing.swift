@@ -31,7 +31,7 @@ struct BlockDrawing: UnitDrawing {
     /// The rules of the formulas on each line that has some, by the index of the line.
     var formulaRules: [Int: [FormulaRule]] = [:]
 
-    /// The rules and task boxes beside the text.
+    /// The rules, task boxes and bullets beside the text.
     var shapes = BlockShapes()
 
     /// The parts of formulas that scroll on cards of their own, in the order of their lines.

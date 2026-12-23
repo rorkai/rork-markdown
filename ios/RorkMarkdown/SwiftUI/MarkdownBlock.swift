@@ -1,6 +1,6 @@
 public import SwiftUI
 
-/// The look of one kind of block, such as a heading or a code block.
+/// The look of one kind of block, such as a heading, a code block or a thematic break.
 ///
 /// A block style receives the default look of its blocks as `configuration.content` and returns
 /// it with the changes it wants. A property that no style sets keeps the default. Headings take
@@ -67,7 +67,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// too. Space at the leading or trailing edge moves the text in from that edge of the view.
     /// Text wraps at the narrower width, and the lines of a code block scroll sideways within it.
     /// A background fills the padding as well as the text.
-    /// Only blocks at the top level of the reply get padding, not those inside a list or a quote.
+    /// Inside a list or a quote, only code blocks get padding.
     ///
     /// ```swift
     /// configuration.content
@@ -104,11 +104,56 @@ public struct MarkdownBlock: Hashable, Sendable {
         padding(.all, length)
     }
 
+    /// Returns the block with a space of its own between its edges and its text, in place of the
+    /// space that it has there.
+    ///
+    /// Use it to set a space without knowing the default one, which `padding(_:_:)` adds to. The
+    /// space replaces padding that the block has from earlier modifiers too, and padding from later
+    /// modifiers adds to it. Edges that are not in `edges` keep their space. Inside a list or a
+    /// quote, only code blocks get the space, as with padding.
+    ///
+    /// ```swift
+    /// configuration.content
+    ///     .contentMargins(.horizontal, 12)
+    ///     .contentMargins(.vertical, 8)
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - edges: The edges that get the space.
+    ///   - length: The space in points.
+    /// - Returns: A copy of the block with the space.
+    public func contentMargins(_ edges: Edge.Set, _ length: CGFloat) -> MarkdownBlock {
+        var block = self
+        if edges.contains(.top) {
+            block.topPadding = length
+        }
+        if edges.contains(.leading) {
+            block.leadingPadding = length
+        }
+        if edges.contains(.bottom) {
+            block.bottomPadding = length
+        }
+        if edges.contains(.trailing) {
+            block.trailingPadding = length
+        }
+        return block
+    }
+
+    /// Returns the block with the same space of its own between each of its edges and its text, in
+    /// place of the space that it has there.
+    ///
+    /// - Parameter length: The space in points.
+    /// - Returns: A copy of the block with the space.
+    public func contentMargins(_ length: CGFloat) -> MarkdownBlock {
+        contentMargins(.all, length)
+    }
+
     /// Returns the block with a box of a color behind its text and its padding.
     ///
-    /// The box spans the width of the view and has square corners. Its color follows the
-    /// appearance and the contrast setting of the view without a new layout. Only blocks at the top
-    /// level of the reply get a background, as with padding.
+    /// The box spans the width of the view, or of the text around a code block inside a list or a
+    /// quote, and has square corners. Its color follows the appearance and the contrast setting of
+    /// the view without a new layout. Inside a list or a quote, only code blocks get a background,
+    /// as with padding.
     ///
     /// - Parameter color: The color of the box.
     /// - Returns: A copy of the block with the background.
@@ -119,10 +164,11 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// Returns the block with a box of a color in the shape of a rounded rectangle behind its text
     /// and its padding.
     ///
-    /// The box spans the width of the view and takes the corner radius of `shape`. Its corners are
-    /// continuous, whatever the style of `shape`. Its color follows the appearance and the contrast
-    /// setting of the view without a new layout. Only blocks at the top level of the reply get a
-    /// background, as with padding.
+    /// The box spans the width of the view, or of the text around a code block inside a list or a
+    /// quote, and takes the corner radius of `shape`. Its corners are continuous, whatever the
+    /// style of `shape`. Its color follows the appearance and the contrast setting of the view
+    /// without a new layout. Inside a list or a quote, only code blocks get a background, as with
+    /// padding.
     ///
     /// ```swift
     /// configuration.content
@@ -142,10 +188,10 @@ public struct MarkdownBlock: Hashable, Sendable {
 
     /// Returns the block with a line of a color along the edge of its background.
     ///
-    /// The line follows the corners of the background and draws over code that scrolls under
-    /// it. Its color follows the appearance and the contrast setting of the view without a new
-    /// layout. A block without a background color draws the line around a clear box. Only blocks at
-    /// the top level of the reply get a border, as with padding.
+    /// The line follows the corners of the background and draws over code that scrolls under it.
+    /// Its color follows the appearance and the contrast setting of the view without a new layout.
+    /// A block without a background color draws the line around a clear box. Inside a list or a
+    /// quote, only code blocks get a border, as with padding.
     ///
     /// - Parameters:
     ///   - color: The color of the line.
@@ -161,7 +207,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// Returns the block with a space of its own below it, in place of the spacing that
     /// `markdownBlockSpacing(_:)` sets.
     ///
-    /// The padding of the two blocks adds to the space. Only blocks at the top level of the reply
+    /// The padding of the two blocks adds to the space. Inside a list or a quote, only code blocks
     /// get it, as with padding.
     ///
     /// - Parameter spacing: The distance in points between the block and the next one.
@@ -175,9 +221,8 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// Returns the block with or without the row at its top that names the language of a code
     /// block and holds a button that copies its code.
     ///
-    /// Code blocks at the top level of the reply show the row unless a style hides it. The row
-    /// sits above the top padding, and its height adds to the space above the code. Other blocks
-    /// have no row.
+    /// Code blocks show the row unless a style hides it. The row sits above the top padding, and
+    /// its height adds to the space above the code. Other blocks have no row.
     ///
     /// ```swift
     /// configuration.content

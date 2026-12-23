@@ -42,6 +42,8 @@ enum SampleReplies {
         }
         ```
 
+        ---
+
         See the [mounting guide](https://example.com/guides/rain-gauge) for photos of each step.
         """
 
@@ -180,21 +182,28 @@ enum SampleReplies {
         }
         ```
 
-        To add up a whole day from the readings you saved, Python is handy:
+        To add up a whole day, save the readings and let Python do the rest:
 
-        ```python
-        import json
+        1. Save a reading every five minutes:
 
-        # Each line of the file holds one reading.
-        def daily_total(path):
-            total = 0.0
-            with open(path) as readings:
-                for line in readings:
-                    total += json.loads(line)["rain_mm"]
-            return round(total, 1)
+           ```sh
+           curl https://example.com/api/stations/42/rain >> readings.jsonl
+           ```
+        2. Add up what the file holds:
 
-        print(daily_total("readings.jsonl"))
-        ```
+           ```python
+           import json
+
+           # Each line of the file holds one reading.
+           def daily_total(path):
+               total = 0.0
+               with open(path) as readings:
+                   for line in readings:
+                       total += json.loads(line)["rain_mm"]
+               return round(total, 1)
+
+           print(daily_total("readings.jsonl"))
+           ```
 
         A day with more than 20 mm counts as heavy rain.
         """
