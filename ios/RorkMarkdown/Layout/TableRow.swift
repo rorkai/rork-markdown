@@ -99,6 +99,79 @@ package struct TableRow {
         return (cells, records[row].flags & 1 != 0)
     }
 
+    /// Returns the length of the text in each cell of a row.
+    ///
+    /// The call reads only the records of the row and short HTML tags, so it is much faster than
+    /// measuring the text.
+    ///
+    /// - Parameter unit: A unit of a table, which holds the table's record and one row.
+    /// - Returns: The lengths in half ems as the parser counts them, from the first column on. A
+    ///   `<br>` of up to 16 UTF-16 code units has no length.
+    package static func textLengths(ofCellsIn unit: LayoutUnit) -> [Int] {
+        let records = unit.block.records
+        guard let row = records.firstIndex(where: { $0.kind == .row }) else {
+            return []
+        }
+        let end = min(records.count, row + max(1, Int(records[row].size)))
+        var lengths: [Int] = []
+        var position = row + 1
+        while position < end {
+            let next = min(end, position + max(1, Int(records[position].size)))
+            var length = 0
+            var index = position
+            while index < next {
+                let record = records[index]
+                if record.kind == .inlineHTML, record.end - record.start <= 16,
+                    BlockText.isLineBreak(record, in: unit.source)
+                {
+                    index += max(1, Int(record.size))
+                    continue
+                }
+                if record.kind == .text || record.kind == .replaced {
+                    length += Int(record.values[2])
+                }
+                index += 1
+            }
+            lengths.append(length)
+            position = next
+        }
+        return lengths
+    }
+
+    /// Returns how many UTF-16 code units of source a cell holds, or 0 when the row has no such cell.
+    func sourceLength(ofColumn column: Int) -> Int {
+        guard cells.indices.contains(column) else {
+            return 0
+        }
+        let cell = cells[column].block.records[0]
+        return Int(cell.end - cell.start)
+    }
+
+    /// Returns the width that the text of a cell takes without wrapping, or 0 when the row has no
+    /// such cell.
+    ///
+    /// The row keeps the layout of the cell for ``layout(in:measures:style:minimumHeight:)``.
+    mutating func unwrappedWidth(ofColumn column: Int) -> CGFloat {
+        guard cells.indices.contains(column) else {
+            return 0
+        }
+        let layout = cells[column].layout ?? layOut(cells[column].block, source, nil)
+        cells[column].layout = layout
+        return layout.contentWidth
+    }
+
+    /// Lays out one cell on lines that do not wrap and returns the widths of its text, which are 0
+    /// when the row has no such cell.
+    func measures(ofColumn column: Int) -> TableCellMeasures {
+        guard cells.indices.contains(column) else {
+            return TableCellMeasures(text: 0, word: 0)
+        }
+        return TableCellMeasures(
+            of: layOut(cells[column].block, source, nil),
+            isHeader: isHeader
+        )
+    }
+
     /// Lays out each cell on lines that do not wrap and returns the widths of its text.
     package mutating func measure() -> TableRowMeasures {
         var measures = TableRowMeasures(cells: [])
@@ -118,21 +191,22 @@ package struct TableRow {
     /// - Parameters:
     ///   - columns: The table's columns, at least one for each cell.
     ///   - measures: The widths of the row's cells, which tell whether a cell that this value has
-    ///     not measured wraps.
+    ///     not measured wraps, or `nil` when they are not known.
     ///   - style: The look of the table.
     ///   - minimumHeight: The least height of the row in points. While a reply streams, its table
     ///     passes the height that the row had, so that the row does not get shorter.
     /// - Returns: The cells side by side, with their first lines on one baseline.
     package func layout(
         in columns: TableColumns,
-        measures: TableRowMeasures,
+        measures: TableRowMeasures?,
         style: TableStyle,
         minimumHeight: CGFloat = 0
     ) -> TableRowLayout {
         let placed = cells.enumerated().map { column, cell in
             let width = columns.widths[column]
             let alignment = cell.alignment ?? (columns.isRightToLeft ? .right : .left)
-            let mayFit = column < measures.cells.count && measures.cells[column].text <= width
+            let known = measures.map { $0.cells.dropFirst(column).first?.text ?? .infinity }
+            let mayFit = known.map { $0 <= width } ?? false
             let unwrapped = cell.layout ?? (mayFit ? layOut(cell.block, source, nil) : nil)
             let layout =
                 unwrapped.flatMap { $0.contentWidth <= width ? $0 : nil }
