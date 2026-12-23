@@ -13,6 +13,11 @@ For chat apps that show replies a few characters at a time.</p>
 
 [Overview](#overview) · [Status](#status) · [Installation](#installation) · [Usage](#usage) · [Goals](#what-its-built-for) · [Architecture](#architecture) · [How it works](#how-it-works) · [Contributing](#contributing)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/73594d93-4897-4f47-924d-fa56bff8c852">
+  <img src="https://github.com/user-attachments/assets/4becba4e-f5a3-43da-ac5f-be220d3a33c6" width="380" alt="A question about a pendulum and its reply, with a formula, a table, a code block with a copy button and a numbered list.">
+</picture>
+
 </div>
 
 ## Overview
