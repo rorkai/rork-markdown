@@ -33,6 +33,8 @@ struct ScenarioStyle: ViewModifier {
             content
                 .markdownCodeBlockRenderer(RainChartRenderer())
                 .markdownCodeBlockRenderer(ConsoleRenderer())
+        case .images:
+            content.markdownImageRenderer(DemoImageRenderer())
         case .chat, .streaming, .long, .history, .tables, .math:
             content
         }

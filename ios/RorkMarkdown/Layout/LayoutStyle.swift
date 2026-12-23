@@ -1,3 +1,4 @@
+package import SwiftUI
 package import UIKit
 
 /// The font, color and line height of a run of text.
@@ -384,6 +385,9 @@ package struct LayoutStyle: Sendable {
     /// The color of text inside a quote.
     package var quoteTextColor: UIColor
 
+    /// The Dynamic Type size of the text, which a renderer of images reads.
+    package var dynamicTypeSize = DynamicTypeSize.large
+
     /// The faces that strong and emphasized text take in the style's fonts.
     package let faces = FontFaces()
 
@@ -589,7 +593,7 @@ package struct LayoutStyle: Sendable {
         )
         var codeBlockPadding = Self.codeBlockInsets
         codeBlockPadding.top += codeHeader.height
-        return LayoutStyle(
+        var style = LayoutStyle(
             body: TextStyle(font: font(.body), color: label, lineHeight: .natural),
             headings: headingStyles.map { style, weight in
                 TextStyle(font: font(style, weight: weight), color: label, lineHeight: .natural)
@@ -645,6 +649,8 @@ package struct LayoutStyle: Sendable {
             thematicBreakColor: .separator,
             quoteTextColor: .secondaryLabel
         )
+        style.dynamicTypeSize = DynamicTypeSize(traits.preferredContentSizeCategory) ?? .large
+        return style
     }
 }
 

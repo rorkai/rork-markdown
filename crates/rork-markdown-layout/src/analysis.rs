@@ -90,7 +90,7 @@
 //! are those of macOS 27.0.1, observed on 2026-12-17. The word boundaries were observed on
 //! 2026-12-17.
 
-use std::iter::{Peekable, once};
+use std::iter::{Peekable, from_fn};
 use std::ops::Range;
 use std::sync::Arc;
 use std::{fmt, mem};
@@ -429,19 +429,22 @@ impl Analysis {
 /// text are those of its paragraphs.
 /// The last end is the length of the text, and empty text has none.
 pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
-    let mut start = 0;
-    GraphemeClusterSegmenter::new()
-        .segment_str(text)
-        .skip(1)
-        .flat_map(move |end| {
-            let cluster = start;
-            start = end;
-            text[cluster..end]
-                .match_indices(OBJECT_REPLACEMENT)
-                .flat_map(move |(at, object)| [cluster + at, cluster + at + object.len()])
-                .filter(move |offset| (cluster + 1..end).contains(offset))
-                .chain(once(end))
-        })
+    let mut object_edges = text
+        .match_indices(OBJECT_REPLACEMENT)
+        .flat_map(|(at, object)| [at, at + object.len()]);
+    let mut ends = GraphemeClusterSegmenter::new().segment_str(text).skip(1);
+    let mut edge = object_edges.find(|&edge| edge > 0);
+    let mut end = ends.next();
+    from_fn(move || {
+        let next = match (edge, end) {
+            (Some(edge), Some(end)) if edge < end => edge,
+            _ => mem::replace(&mut end, ends.next())?,
+        };
+        if edge.is_some_and(|edge| edge <= next) {
+            edge = object_edges.find(|&edge| edge > next);
+        }
+        Some(next)
+    })
 }
 
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment in the text, as

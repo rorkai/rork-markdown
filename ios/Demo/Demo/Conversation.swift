@@ -98,6 +98,9 @@ final class Conversation {
         case .math:
             add(.reader, SampleReplies.readingsQuestion)
             streamReply(SampleReplies.readingsAnswer)
+        case .images:
+            add(.reader, SampleReplies.trailQuestion)
+            streamReply(SampleReplies.trailAnswer)
         }
     }
 

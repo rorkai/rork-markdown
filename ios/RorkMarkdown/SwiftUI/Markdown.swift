@@ -25,14 +25,14 @@ import UIKit
 /// ``SwiftUICore/View/markdownTextSelection(_:)`` turns selection off.
 ///
 /// The parser reads block structure, such as headings, lists and code blocks, and the inline
-/// syntax of CommonMark, such as emphasis, links and code spans. The view does not load images
-/// yet, so an image shows its alternative text.
+/// syntax of CommonMark, such as emphasis, links and code spans. The view loads no images. An
+/// image shows its alternative text, or a view of your own if you pass a renderer to
+/// ``SwiftUICore/View/markdownImageRenderer(_:)``.
 ///
 /// The view typesets TeX math between the delimiters that
 /// ``SwiftUICore/View/markdownMathDelimiters(_:)`` sets, which are all of them by default. A
 /// formula shows its source in a table cell, and so does a display formula that starts a list item
-/// and a formula whose paragraph, quote or list item also holds an image, HTML, a table or a block
-/// of code.
+/// and a formula whose paragraph, quote or list item also holds HTML, a table or a block of code.
 ///
 /// While the text is not complete, some marks stay hidden, and the text after them shows in its
 /// style before the mark that closes it arrives. They are a `*`, `**`, `***` or `~~` that starts a
@@ -85,12 +85,12 @@ public struct Markdown: View {
 
     /// Creates a view that shows a document that a host keeps.
     ///
-    /// The document's text, theme and width decide its layout, so the view ignores the font and
-    /// the styles of its environment and shows the text as the document laid it out. Give the view
-    /// the width that the document has. The environment's code highlighter, code block renderers,
-    /// selection setting and `openURL` action apply as they do for a view that takes text. The
-    /// views that show one document share its highlighter and renderers, so give them the same
-    /// ones.
+    /// The document's text, theme, width and image renderer decide its layout, so the view ignores
+    /// the font, the styles and the image renderer of its environment and shows the text as the
+    /// document laid it out. Give the view the width that the document has. The environment's code
+    /// highlighter, code block renderers, selection setting and `openURL` action apply as they do
+    /// for a view that takes text. The views that show one document share its highlighter and
+    /// renderers, so give them the same ones.
     ///
     /// - Parameter document: The document to show.
     @_spi(TextEngine) public init(_ document: MarkdownDocument) {
@@ -113,8 +113,8 @@ public struct Markdown: View {
     ///
     /// TextKit still lays out each of them that holds any of the following:
     ///
-    /// - An image, a code block or HTML other than a `<br>` in a table cell.
-    /// - A formula in a table cell, or a table inside a list item or a quote.
+    /// - A code block or HTML other than a `<br>` in a table cell.
+    /// - A formula or an image in a table cell, or a table inside a list item or a quote.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
     /// - A change of color, background, strikethrough, underline or link inside a ligature that
     ///   the font does not require, such as a link that ends inside the ligature of
@@ -126,6 +126,9 @@ public struct Markdown: View {
     /// - Struck text in a font whose x-height is not positive.
     /// - A mark that no font holds together with the letter before it, such as U+0332 after the
     ///   Devanagari letter ka, which TextKit draws from a second font.
+    ///
+    /// An image in text that TextKit lays out shows its alternative text, also with a renderer for
+    /// images.
     ///
     /// The switch lets you compare the two engines. Set it before you create the first Markdown view
     /// or document, for example in your app's initializer.
@@ -209,8 +212,19 @@ private struct MarkdownSurface: UIViewRepresentable {
         if view.reply !== document.layout {
             view.reply = document.layout
         }
-        view.setRendererEnvironment(context.environment)
+        view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
+    }
+
+    /// Returns the environment that the views of renderers read.
+    ///
+    /// Those views build the elements that VoiceOver finds in them once their environment says that
+    /// an assistive technology is on. SwiftUI updates this view when one turns on only if the view
+    /// reads that value.
+    private static func rendererEnvironment(from values: EnvironmentValues) -> EnvironmentValues {
+        var environment = values
+        environment.accessibilityEnabled = values.accessibilityEnabled
+        return environment
     }
 
     func sizeThatFits(
@@ -322,6 +336,7 @@ private final class MarkdownSurfaceCoordinator {
         }
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
+        document.layout.setImageRenderer(environment.markdownImageRenderer)
         document.update(text: text, isComplete: isComplete)
         return document
     }

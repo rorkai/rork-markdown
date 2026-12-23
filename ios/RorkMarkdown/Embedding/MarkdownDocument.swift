@@ -49,11 +49,14 @@ public import CoreGraphics
     ///   - text: The Markdown text so far.
     ///   - mathDelimiters: The TeX delimiters that the document reads as math, where an empty set
     ///     turns math off.
+    ///   - imageRenderer: The renderer that draws the images, or `nil` to show their alternative
+    ///     text.
     public init(
         theme: MarkdownTheme,
         width: CGFloat,
         text: String = "",
-        mathDelimiters: MarkdownMathDelimiters = .all
+        mathDelimiters: MarkdownMathDelimiters = .all,
+        imageRenderer: (any MarkdownImageRenderer)? = nil
     ) {
         sharedStyle = SharedLayoutStyle.of(theme)
         reply = ReplyDocument(
@@ -61,6 +64,8 @@ public import CoreGraphics
             style: sharedStyle.style,
             mathDelimiters: mathDelimiters
         )
+        self.imageRenderer = imageRenderer
+        reply.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
         if !text.isEmpty {
             reply.update(text: text, isComplete: false)
         }
@@ -111,6 +116,17 @@ public import CoreGraphics
             }
             sharedStyle = SharedLayoutStyle.of(newValue)
             reply.layout.setStyle(sharedStyle.style)
+        }
+    }
+
+    /// The renderer that draws the images, or `nil` to show their alternative text.
+    ///
+    /// Its ``MarkdownImageRenderer/size(of:in:)`` is part of the layout, so a view that shows the
+    /// document takes the renderer from here and not from its environment. Setting a renderer equal
+    /// to the current one does nothing. Any other renderer lays the blocks with images out again.
+    public var imageRenderer: (any MarkdownImageRenderer)? {
+        didSet {
+            reply.layout.setImageRenderer(imageRenderer.map { ImageRenderer($0) })
         }
     }
 

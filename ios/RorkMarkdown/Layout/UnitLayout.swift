@@ -77,6 +77,12 @@ package protocol UnitLayout: AnyObject {
     /// The formulas that the core laid out, in the order of the text.
     var formulas: [LaidOutFormula] { get }
 
+    /// The images that have boxes of their own, in the order of the text.
+    ///
+    /// ``text`` holds a U+FFFC for each of them. Any other image shows its alternative text, which
+    /// is text like any other.
+    var images: [LaidOutImage] { get }
+
     /// The parts of formulas that scroll sideways on cards of their own, from the top.
     ///
     /// ``draw(lines:in:for:)``, ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` leave them
@@ -343,6 +349,11 @@ extension UnitLayout {
         []
     }
 
+    /// The images of a layout that has none.
+    package var images: [LaidOutImage] {
+        []
+    }
+
     package var formulaCards: [FormulaCard] {
         []
     }
@@ -374,8 +385,8 @@ extension UnitLayout {
 
     /// Returns the part of ``text`` in a range as a reader copies it.
     ///
-    /// It leaves out the ``thematicBreakParagraphs`` and the line breaks that set them apart, and
-    /// has each formula that the range touches as its source.
+    /// It leaves out the ``thematicBreakParagraphs`` and the line breaks that set them apart. Each
+    /// formula that the range touches is its source, and each image its alternative text.
     ///
     /// - Parameter range: Offsets in UTF-16 code units, from 0 to ``textLength``.
     /// - Returns: The text, or `nil` if the range holds nothing but thematic breaks.
@@ -400,33 +411,35 @@ extension UnitLayout {
             : paragraphs.map { copiedText(in: $0, of: characters) }.joined(separator: "\n")
     }
 
-    /// Returns the part of a layout's text in a range with each formula as its source.
+    /// Returns the part of a layout's text in a range with each formula as its source and each image
+    /// as its alternative text.
     private func copiedText(in range: Range<Int>, of characters: NSString) -> String {
         var text = ""
         var end = range.lowerBound
         for formula in formulas(in: range) {
-            text += characters.substring(
-                with: NSRange(end..<max(end, formula.range.lowerBound))
+            text += images.describedText(
+                in: end..<max(end, formula.range.lowerBound),
+                of: characters
             )
             text += formula.source(in: characters)
             end = formula.range.upperBound
         }
-        return text + characters.substring(with: NSRange(end..<max(end, range.upperBound)))
+        return text + images.describedText(in: end..<max(end, range.upperBound), of: characters)
     }
 
-    /// ``text`` with a space in place of each formula.
+    /// ``text`` with a space in place of each formula and the alternative text of each image.
     package var textBesideFormulas: String {
-        guard !formulas.isEmpty else {
+        guard !formulas.isEmpty || !images.isEmpty else {
             return text
         }
         let characters = text as NSString
         var text = ""
         var end = 0
         for formula in formulas {
-            text += characters.substring(with: NSRange(end..<formula.range.lowerBound)) + " "
+            text += images.describedText(in: end..<formula.range.lowerBound, of: characters) + " "
             end = formula.range.upperBound
         }
-        return text + characters.substring(from: end)
+        return text + images.describedText(in: end..<characters.length, of: characters)
     }
 
     /// Returns the formulas that a range of ``text`` touches.
