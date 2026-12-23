@@ -283,7 +283,11 @@ package final class CardView: UIView, UIScrollViewDelegate {
             return false
         }
         isScrollingByPage = true
-        scrollView.setContentOffset(CGPoint(x: offset, y: 0), animated: true)
+        let isAnimated = !UIAccessibility.isReduceMotionEnabled
+        scrollView.setContentOffset(CGPoint(x: offset, y: 0), animated: isAnimated)
+        if !isAnimated {
+            scrollViewDidEndScrollingAnimation(scrollView)
+        }
         return true
     }
 
@@ -296,14 +300,17 @@ package final class CardView: UIView, UIScrollViewDelegate {
         let start = scrollView.contentOffset.x
         let end = scrollView.contentSize.width - page
         switch direction {
-        case .left where end - start >= 1: return min(start + page, end)
-        case .right where start >= 1: return max(start - page, 0)
+        case .left where end - start > 1: return min(start + page, end)
+        case .right where start > 1: return max(start - page, 0)
         default: return nil
         }
     }
 
-    /// Which part of the content shows, in the words that VoiceOver has for the pages of a page
+    /// Which page of the content shows, in the words that VoiceOver has for the pages of a page
     /// control in the reader's language, or `nil` while no assistive technology runs.
+    ///
+    /// The pages count from where the content starts, which is on the right in a right-to-left
+    /// table.
     private var pageStatus: String? {
         let page = scrollView.bounds.width
         func pages(in width: CGFloat) -> Int {
@@ -311,7 +318,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
         }
         let control = UIPageControl()
         control.numberOfPages = pages(in: scrollView.contentSize.width)
-        control.currentPage = pages(in: scrollView.contentOffset.x)
+        control.currentPage = pages(in: abs(contentOffset))
         return control.accessibilityValue
     }
 
