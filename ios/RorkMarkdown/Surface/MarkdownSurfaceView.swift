@@ -216,7 +216,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// When the view started to show an earlier layout while the strips of the reply's latest one
     /// draw, or `nil` once the view has chosen to show the latest layout.
-    private var stripWaitStart: CFTimeInterval?
+    private(set) var stripWaitStart: CFTimeInterval?
 
     /// When the view first asked for the strips of the reply's latest layout during a wait for
     /// strips, or `nil` before then.
@@ -364,6 +364,9 @@ package final class MarkdownSurfaceView: UIView {
     /// The view then shows each new layout at once instead of waiting for its strips, so that
     /// the gesture finds the text that the reader sees.
     var isTrackingTextInteraction = false
+
+    /// Whether the view updates the handles of the selection at the next frame.
+    var waitsToUpdateHandles = false
 
     /// The texts of the units that hold the two ends of the selection, from the layout that the
     /// selection last matched.

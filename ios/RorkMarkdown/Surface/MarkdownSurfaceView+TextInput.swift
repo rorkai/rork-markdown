@@ -10,6 +10,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             selection.map { SurfaceTextRange(start: $0.start, end: $0.end) }
         }
         set {
+            defer { updateSelectionDisplay() }
             guard let reply, let range = newValue as? SurfaceTextRange,
                 let start = range.startPosition.position, let end = range.endPosition.position
             else {
@@ -53,6 +54,24 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     /// Always `false`, which keeps the keyboard hidden while the view is the first responder.
     package var isEditable: Bool {
         false
+    }
+
+    /// The bounds of the view, which let a finger take a selection handle by its round end above
+    /// the first line or below the last one.
+    ///
+    /// UIKit puts a round end that crosses an edge of this rectangle on top of the views around the
+    /// view. Without the rectangle it uses the bounds of the enclosing scroll view, and a touch
+    /// outside the view then goes to another view.
+    ///
+    /// The rectangle is not only the visible part of the view, because UIKit reads it only when the
+    /// selection updates, and a scroll of the page does not update the selection. In a view taller
+    /// than the screen, the edit menu and the loupe show in the same places as without the
+    /// rectangle (iOS 26.5 and 27.2, 2026-12-23).
+    ///
+    /// The attribute lets UIKit find the property in a build with an SDK older than iOS 26.4, whose
+    /// `UITextInput` does not declare it.
+    @objc package var unobscuredContentRect: CGRect {
+        bounds
     }
 
     /// Returns the text of a range, with a line break between two units.
@@ -394,10 +413,38 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     }
 
     /// Asks UIKit to draw the selection again, with the rectangles it gets next.
+    ///
+    /// The view asks twice more at the next frame and lays out the handles in between. UIKit
+    /// decides during an update which round ends of the handles go on top of other views, and it
+    /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23). While the
+    /// view waits for the strips of a new layout, it leaves the handles at the text that it shows.
     func updateSelectionDisplay() {
-        for case let display as UITextSelectionDisplayInteraction in interactions {
-            display.setNeedsSelectionUpdate()
+        selectionDisplay?.setNeedsSelectionUpdate()
+        guard selection != nil, !waitsToUpdateHandles else {
+            return
         }
+        waitsToUpdateHandles = true
+        let nextFrame = reply?.nextFrame ?? { NextFrame.main.schedule($0) }
+        nextFrame { [weak self] in
+            guard let self else {
+                return
+            }
+            waitsToUpdateHandles = false
+            guard selection != nil, stripWaitStart == nil, window != nil,
+                let display = selectionDisplay
+            else {
+                return
+            }
+            display.layoutManagedSubviews()
+            for handle in display.handleViews {
+                handle.layoutIfNeeded()
+            }
+            display.layoutManagedSubviews()
+        }
+    }
+
+    private var selectionDisplay: UITextSelectionDisplayInteraction? {
+        interactions.lazy.compactMap { $0 as? UITextSelectionDisplayInteraction }.first
     }
 
     private func position(_ position: UITextPosition) -> ReplyTextPosition? {

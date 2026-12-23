@@ -258,6 +258,48 @@ struct SelectionTests {
         await document.layout.laidOut()
         #expect(surface.selectedTextRange.flatMap { surface.text(in: $0) } == nil)
     }
+
+    @Test("UIKit puts the round ends of handles outside a view on top of the views around it")
+    func roundEndsOutsideTheViewAreOnTop() async throws {
+        let frames = Frames()
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: TextSize.standard.style,
+            nextFrame: { frames.schedule($0) }
+        )
+        document.update(text: "One line", isComplete: true)
+        await document.layout.laidOut()
+        let window = try makeWindow()
+        let scrollView = UIScrollView(frame: window.bounds)
+        window.addSubview(scrollView)
+        window.isHidden = false
+        let surface = MarkdownSurfaceView(frame: .zero)
+        surface.reply = document.layout
+        surface.allowsTextSelection = true
+        surface.frame = CGRect(
+            x: 20,
+            y: 100,
+            width: LayoutSample.width,
+            height: surface.intrinsicContentSize.height
+        )
+        scrollView.addSubview(surface)
+        frames.run()
+        surface.layoutIfNeeded()
+        #expect(scrollView.subviews.last === surface)
+        let display = try #require(
+            surface.interactions.compactMap { $0 as? UITextSelectionDisplayInteraction }.first
+        )
+        display.isActivated = true
+        surface.inputDelegate?.selectionWillChange(surface)
+        surface.selectedTextRange = surface.textRange(
+            from: surface.beginningOfDocument,
+            to: surface.endOfDocument
+        )
+        surface.inputDelegate?.selectionDidChange(surface)
+        frames.run()
+
+        #expect(scrollView.subviews.drop { $0 !== surface }.count == 3)
+    }
 }
 
 @MainActor
