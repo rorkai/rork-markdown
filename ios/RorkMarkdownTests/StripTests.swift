@@ -885,7 +885,7 @@ struct StripTests {
         try #require(hosted.tileCount == 0)
         var reportedHeights: [CGFloat] = []
         layout.onHeightChange = { reportedHeights.append($0) }
-        try await withHeldStrips {
+        await withHeldStrips {
             hosted.document.update(
                 text: "A first paragraph.\n\na \u{2066}isolate\u{2069} b\n\nA third.",
                 isComplete: false
@@ -922,7 +922,7 @@ struct StripTests {
         try #require(!frames.isEmpty)
         try #require(tiles >= 1)
         style.codeSpan.background = nil
-        try await withHeldStrips {
+        await withHeldStrips {
             hosted.document.layout.setStyle(style)
             await hosted.document.layout.laidOut()
             hosted.surface.layoutIfNeeded()
@@ -949,7 +949,7 @@ struct StripTests {
         let tiles = hosted.tileCount
         try #require(!frames.isEmpty)
         try #require(tiles >= 1)
-        try await withHeldStrips {
+        await withHeldStrips {
             hosted.document.update(
                 text: text + "[\(label)]: https://example.com\n",
                 isComplete: true
@@ -1125,7 +1125,7 @@ struct StripTests {
         let limitEnds = StripCache.shared.statistics.stripWaitsEndedByLimit
         try #require(!frames.isEmpty)
         try #require(hosted.tileCount == 0)
-        try await withHeldStrips {
+        await withHeldStrips {
             hosted.document.update(text: "A first paragraph.\n\nand more", isComplete: false)
             await hosted.document.layout.laidOut()
             hosted.surface.layoutIfNeeded()
@@ -1162,7 +1162,7 @@ struct StripTests {
         let height = layout.height
         try #require(!frames.isEmpty)
         try #require(hosted.tileCount == 0)
-        try await withHeldStrips {
+        await withHeldStrips {
             hosted.surface.frame.size.width -= 40
             hosted.surface.layoutIfNeeded()
             now = 2_000
