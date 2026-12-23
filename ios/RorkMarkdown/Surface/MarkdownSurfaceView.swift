@@ -428,6 +428,10 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
+    /// The heights of the enclosing collection view cell and of the view at the first change of the
+    /// reply since the cell took its height, or `nil` before a reply has changed in a cell.
+    private var heightsBeforeGrowth: (cell: CGFloat, view: CGFloat)?
+
     /// The reader's place in the enclosing scroll view, or `nil` while
     /// ``keepsVisibleContentInPlace`` is off.
     ///
@@ -900,10 +904,13 @@ package final class MarkdownSurfaceView: UIView {
     /// view has the reply's height.
     ///
     /// Until the host gives the view its new height, the content below the view has not moved, so
-    /// scrolling earlier would move the visible text for a frame.
+    /// scrolling earlier would move the visible text for a frame. A collection view that scrolled
+    /// for the new height itself also has to take the height into its content first, because the
+    /// end of the content is not known before.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale,
+            readerPlace?.awaitsContentSize != true,
             let shift = pendingShift
         else {
             return
@@ -912,6 +919,34 @@ package final class MarkdownSurfaceView: UIView {
         if let scrollView, let readerPlace {
             readerPlace.scroll(scrollView, by: shift, isHeld: isHeld(scrollView))
         }
+    }
+
+    /// The points that the view has grown and the enclosing collection view cell has not, or 0 if no
+    /// cell holds the view.
+    ///
+    /// The view gets its new height before the cell does. Once the cell takes another height, the
+    /// growth is over, so a later change of other content in the cell does not count.
+    fileprivate var growthBeforeCell: CGFloat {
+        guard let heightsBeforeGrowth, enclosingCell?.bounds.height == heightsBeforeGrowth.cell
+        else {
+            return 0
+        }
+        return bounds.height - heightsBeforeGrowth.view
+    }
+
+    /// The collection view cell that holds the view, or a header or footer that does.
+    fileprivate var enclosingCell: UICollectionReusableView? {
+        var ancestor = superview
+        while let view = ancestor, !(view is UICollectionReusableView) {
+            ancestor = view.superview
+        }
+        return ancestor as? UICollectionReusableView
+    }
+
+    /// Scrolls to the reader's place in the next layout pass at the reply's height.
+    fileprivate func returnToReaderPlace() {
+        pendingShift = pendingShift ?? 0
+        setNeedsLayout()
     }
 
     /// Whether the view sets the offset of the enclosing scroll view after a change of the reply.
@@ -1064,6 +1099,11 @@ package final class MarkdownSurfaceView: UIView {
                 startsOver: startsOver,
                 isHeld: isHeld(scrollView)
             )
+            if scrollView is UICollectionView, let cell = enclosingCell,
+                cell.bounds.height != heightsBeforeGrowth?.cell
+            {
+                heightsBeforeGrowth = (cell.bounds.height, bounds.height)
+            }
             pendingShift = (pendingShift ?? 0) + anchorShift
         }
         anchorShiftDuringWait += anchorShift
@@ -1820,6 +1860,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingShift = nil
+            heightsBeforeGrowth = nil
         }
         scrollView = enclosing
         updateReaderPlace()
@@ -1831,6 +1872,12 @@ package final class MarkdownSurfaceView: UIView {
                     self?.readerPlace?.takeUnobservedScroll(in: scrollView)
                 }
                 self?.readerPlace?.isResizing = isPrior
+                if !isPrior, let self {
+                    self.readerPlace?.awaitsContentSize = false
+                    if self.pendingShift != nil {
+                        self.setNeedsLayout()
+                    }
+                }
             }
         }
         offsetObservation = enclosing?.observe(\.contentOffset, options: [.old, .new]) {
@@ -4963,6 +5010,10 @@ private final class ReaderPlace {
     /// Whether the content size of the scroll view is changing.
     var isResizing = false
 
+    /// Whether a collection view has scrolled for the new heights of its rows and has not changed
+    /// the size of its content since.
+    var awaitsContentSize = false
+
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
 
@@ -5023,14 +5074,51 @@ private final class ReaderPlace {
 
     /// Takes the place from the scroll view after the reader or the app scrolled it.
     ///
-    /// A move that UIKit makes while the content size changes and a scroll by a Markdown view do
-    /// not count.
+    /// A move that UIKit makes while the content size changes or because a row takes a new height
+    /// does not count, and neither does a scroll by a Markdown view.
     func offsetDidMove(in scrollView: UIScrollView) {
         defer { observedOffset = scrollView.contentOffset.y }
-        guard !isResizing, !isScrolling else {
+        guard !isResizing, !isScrolling, !movedWithRowHeights(scrollView) else {
             return
         }
         take(from: scrollView)
+    }
+
+    /// Returns whether the latest move of the offset is the one that a collection view makes when
+    /// rows that begin above the visible area take new heights.
+    ///
+    /// UIKit moves the offset by the whole difference of the heights before it resizes the rows, as
+    /// if the change were above the reader. In a long reply, the change can lie below them. The
+    /// views know where it lies, so they return to the reader's place and scroll by the distance
+    /// that the text there moved.
+    ///
+    /// Every view reports each move. After the first report the offset has not moved any more, so
+    /// the other reports return `true` and change nothing.
+    private func movedWithRowHeights(_ scrollView: UIScrollView) -> Bool {
+        guard scrollView is UICollectionView, let observedOffset else {
+            return false
+        }
+        let distance = scrollView.contentOffset.y - observedOffset
+        guard distance != 0 else {
+            return true
+        }
+        let top = observedOffset + scrollView.adjustedContentInset.top
+        let resized = views.allObjects.filter { view in
+            guard let cell = view.enclosingCell, !cell.isHidden else {
+                return false
+            }
+            return view.growthBeforeCell != 0 && cell.frame.minY < top
+                && cell.frame.maxY > observedOffset
+        }
+        let growth = resized.reduce(0) { $0 + $1.growthBeforeCell }
+        guard !resized.isEmpty, abs(distance - growth) <= 1 else {
+            return false
+        }
+        awaitsContentSize = true
+        for view in resized {
+            view.returnToReaderPlace()
+        }
+        return true
     }
 
     /// Updates the place for a change of a reply, before the host gives the views their new
