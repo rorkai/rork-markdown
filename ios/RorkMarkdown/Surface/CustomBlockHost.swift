@@ -22,7 +22,7 @@ final class CustomBlockHost {
     /// The size that ``layoutIfNeeded(at:)`` last laid the view out at, or `nil` if it has not.
     private(set) var laidOutSize: CGSize?
 
-    let controller: UIHostingController<AnyView>?
+    let controller: RendererHostingController?
     private let root: AnyView?
     private let renderer: CodeBlockRenderer?
 
@@ -50,7 +50,7 @@ final class CustomBlockHost {
         self.serial = serial
         switch content {
         case .swiftUI(let root):
-            let controller = UIHostingController(
+            let controller = RendererHostingController(
                 rootView: Self.rootView(root, environment: environment)
             )
             controller.sizingOptions = []

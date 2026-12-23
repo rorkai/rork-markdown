@@ -317,6 +317,34 @@ func pageIsParentOfImageControllers() async throws {
 }
 
 @MainActor
+@Test("An image view's controller stays while something it presents is open")
+func presentedControllerKeepsItsPresenter() async throws {
+    let document = await imageReply("![a](a.png)", renderer: BoxRenderer())
+    let window = try makeWindow()
+    let page = UIViewController()
+    window.rootViewController = page
+    window.isHidden = false
+    weak var presenter: UIViewController?
+    var cover: UIViewController? = UIViewController()
+    try autoreleasepool {
+        let surface = MarkdownSurfaceView(frame: window.bounds)
+        page.view.addSubview(surface)
+        surface.reply = document.layout
+        surface.layoutIfNeeded()
+        presenter = page.children.first
+        surface.removeFromSuperview()
+        try #require(presenter).present(#require(cover), animated: false)
+    }
+    #expect(presenter != nil)
+    #expect(page.children.isEmpty)
+
+    autoreleasepool {
+        cover = nil
+    }
+    #expect(presenter == nil)
+}
+
+@MainActor
 @Test("The controller of an image view in a navigation bar is not a page of the navigation stack")
 func navigationStackKeepsItsPages() async throws {
     let document = await imageReply("![a](a.png)", renderer: BoxRenderer())

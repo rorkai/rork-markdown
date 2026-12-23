@@ -13,7 +13,7 @@ package final class ImageHost {
         controller.view
     }
 
-    let controller: UIHostingController<AnyView>
+    let controller: RendererHostingController
     private var image: MarkdownImage
     private var renderer: ImageRenderer
     private var environment: EnvironmentValues?
@@ -30,7 +30,7 @@ package final class ImageHost {
         image = placed.image
         renderer = placed.renderer
         self.environment = environment
-        controller = UIHostingController(
+        controller = RendererHostingController(
             rootView: Self.rootView(of: image, renderer: renderer, environment: environment)
         )
         controller.sizingOptions = []
