@@ -1,4 +1,4 @@
-@_spi(Math) import RorkMarkdown
+import RorkMarkdown
 import Testing
 import UIKit
 
@@ -35,6 +35,8 @@ private func mathReply(
         ("```math\na", "```math\na\n```"),
         ("> A \\(b\n> c\\) d\n>\n> $$\n> x\n> $$", "A \\(b\nc\\) d\n$$\nx\n$$"),
         ("- One $a$\n- Two $b$", "•\tOne $a$\n•\tTwo $b$"),
+        ("- $$x^2$$\n- \\[\n  y\n  \\]", "•\t$$x^2$$\n•\t\\[\ny\n\\]"),
+        ("| Norm |\n| --- |\n| $\\|x\\|$ |", "Norm\n$|x|$"),
         ("$" + String(repeating: "{", count: 200) + String(repeating: "}", count: 200) + "$", nil),
     ] as [(String, String?)]
 )

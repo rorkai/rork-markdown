@@ -1,5 +1,5 @@
 import IOSurface
-@_spi(Math) import RorkMarkdown
+import RorkMarkdown
 import Testing
 import UIKit
 

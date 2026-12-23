@@ -103,6 +103,25 @@ func imageBoxesWrap() throws {
     }
 }
 
+@MainActor
+@Test(
+    "A formula beside an image is typeset, with a renderer for images and without",
+    arguments: [false, true]
+)
+func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true
+    )
+    document.layout.setImageRenderer(drawsImages ? ImageRenderer(BoxRenderer()) : nil)
+    document.update(text: "An area ![chart](a.png) of $x^2$", isComplete: true)
+    await document.layout.laidOut()
+    let layout = try #require(document.layout.allUnits().first).layout
+    #expect(layout.text.contains("chart") != drawsImages)
+    #expect(layout.formulas.map(\.showsSource) == [false])
+}
+
 @Test("A box wider than its line shrinks to the line, and a size that is not positive gives no box")
 func imageBoxesFitTheirLines() throws {
     let source = "- ![a](a.png)"

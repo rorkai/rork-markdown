@@ -256,6 +256,50 @@ enum SampleReplies {
         Set `tip_volume` to 0.2 for the bucket, and compare it with a manual gauge once a month.
         """
 
+    static let readingsQuestion = "How many readings do I need before I can trust the gauge?"
+
+    static let readingsAnswer = #"""
+        ## How many readings are enough
+
+        Each reading $x_i$ misses the true rain $\mu$ by a little. The average of $n$ readings is
+
+        $$
+        \bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i
+        $$
+
+        and its error shrinks with $\sqrt{n}$, so four times as many readings halve it.
+
+        ### Working it out
+
+        1. Find the spread $\sigma$ of the readings:
+
+           \[
+           \sigma = \sqrt{\frac{1}{n - 1} \sum_{i=1}^{n} (x_i - \bar{x})^2}
+           \]
+
+        2. Divide it by \(\sqrt{n}\) to get the error of the average.
+        3. Choose $n$ so that twice that error stays below the error $e$ that you accept.
+
+        > With $\sigma = 0.4$ mm and $e = 0.1$ mm, that takes
+        >
+        > $$n \ge \left(\frac{2\sigma}{e}\right)^2 = 64$$
+        >
+        > readings, a little over five hours at one reading every five minutes.
+
+        The true rain then lies within twice the error of the average about 95% of the time:
+
+        ```math
+        P\left(\bar{x} - \frac{2\sigma}{\sqrt{n}} \le \mu \le \bar{x} + \frac{2\sigma}{\sqrt{n}}\right)
+        = \frac{1}{\sqrt{2\pi}} \int_{-2}^{2} e^{-t^2/2}\,dt \approx 0.954
+        ```
+
+        ### Getting there sooner
+
+        A second gauge costs $45 and its bracket $12. Two gauges side by side divide the error by \#
+        $\sqrt{2}$ in the same time. The station keeps its readings in $HOME/rain, or in \#
+        $RAIN_DIR/readings if you set it.
+        """#
+
     static let trailQuestion = "What will I see on the way to the lake?"
 
     static let trailAnswer = """

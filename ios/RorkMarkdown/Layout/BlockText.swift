@@ -814,6 +814,22 @@ package struct BlockText {
         return (opening, closing)
     }
 
+    /// Returns a formula's source with its delimiters, as a copy of a typeset formula gives it.
+    ///
+    /// An escaped pipe in a table cell is the `|` that TeX reads.
+    private func formulaSource(at index: Int) -> String {
+        let record = records[index]
+        let content = segmentText(of: index)
+        let delimiters = delimiters(ofFormulaAt: index, content: content)
+        guard record.kind == .math else {
+            let isolated = content.dropFirst()
+            let tex = record.isOpenFormula ? isolated : isolated.dropLast()
+            return delimiters.opening + tex + delimiters.closing
+        }
+        let lines = Self.lines(of: content).drop { $0.allSatisfy(\.isWhitespace) }
+        return delimiters.opening + lines.joined(separator: "\n") + delimiters.closing
+    }
+
     /// Returns the source that the core holds back at the end of an open formula without the
     /// indents and the `>` markers of its lines.
     ///
@@ -840,6 +856,9 @@ package struct BlockText {
 
     /// Appends each line of a block's segments as its own paragraph.
     ///
+    /// A display formula gets its delimiters too, so that a copy of its source is a formula again.
+    /// One in a fence shows as the code block that it is without math.
+    ///
     /// A block that splits into runs of lines then lays out the same unit by unit as it does
     /// whole.
     private mutating func appendLines(at index: Int, context: Context) {
@@ -851,6 +870,8 @@ package struct BlockText {
             if let first = lines.first?.record, let last = lines.last?.record {
                 text = segmentText(in: first..<(last + max(1, Int(records[last].size))))
             }
+        } else if records[index].kind == .math, records[index].values.first != 5 {
+            text = formulaSource(at: index)
         } else {
             text = segmentText(of: index)
         }
@@ -1162,7 +1183,7 @@ package struct BlockText {
             source.isCode = true
             attributes = runAttributes(source, text)
             attributes[.foregroundColor] = color
-            appendSource(of: record, attributes: attributes)
+            append(formulaSource(at: index), attributes: attributes)
             return
         }
         attributes[.font] = text.font
