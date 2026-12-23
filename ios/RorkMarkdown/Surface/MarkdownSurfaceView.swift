@@ -4129,20 +4129,18 @@ package final class MarkdownSurfaceView: UIView {
     /// - Parameters:
     ///   - card: The card that the rectangle lies on.
     ///   - rect: The rectangle in the view's coordinates while the card is not scrolled.
-    /// - Returns: Whether the card had to scroll.
-    func scroll(_ card: CardInterior, toShow rect: CGRect) -> Bool {
+    func scroll(_ card: CardInterior, toShow rect: CGRect) {
         let current = cardOffsets[card.id] ?? 0
         guard let offset = reply?.offset(toShow: rect, on: card, scrolledBy: current),
             abs(offset - current) > 0.5
         else {
-            return false
+            return
         }
         if let view = cardViews[card.id] {
             view.scrollView.contentOffset.x += offset - current
         } else {
             cardOffsets[card.id] = offset
         }
-        return true
     }
 
     /// Returns what VoiceOver reads for a block that a renderer's view shows.

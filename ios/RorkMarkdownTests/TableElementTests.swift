@@ -50,6 +50,7 @@ func tableElementsFollowRowsAndColumns() async throws {
     #expect(cell.accessibilityColumnRange() == NSRange(location: 1, length: 1))
     #expect(table.accessibilityHeaderElements(forColumn: 1)?.first === elements[1])
     #expect(table.accessibilityDataTableCellElement(forRow: 3, column: 0) == nil)
+    #expect(table.accessibilityHeaderElements(forColumn: 1 << 31) == nil)
 }
 
 @MainActor

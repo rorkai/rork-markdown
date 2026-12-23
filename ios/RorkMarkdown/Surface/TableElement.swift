@@ -321,15 +321,18 @@ package class TablePartElement: CardContentElement {
 
     /// Scrolls the table sideways to the element, which VoiceOver can reach although the table
     /// hides it.
+    ///
+    /// The scroll posts no notification, because VoiceOver finds the new frame of the element on
+    /// its own. After a `layoutChanged` notification with the element, VoiceOver moved back to it
+    /// once the reader had scrolled the table and then the reply, and the table scrolled back
+    /// (iOS 27.0.1, 2026-12-23).
     package override func accessibilityElementDidBecomeFocused() {
         let areas = areas
         guard let surface, let card = areas.first?.card else {
             return
         }
         let frame = areas.reduce(CGRect.null) { $0.union($1.rect) }
-        if surface.scroll(card, toShow: frame) {
-            UIAccessibility.post(notification: .layoutChanged, argument: self)
-        }
+        surface.scroll(card, toShow: frame)
     }
 
     package override func accessibilityActivate() -> Bool {
