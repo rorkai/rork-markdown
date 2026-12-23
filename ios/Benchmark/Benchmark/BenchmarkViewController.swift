@@ -1375,6 +1375,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             phaseSquare.isHidden = true
         }
         let footprint = Footprint()
+        var heap = malloc_statistics_t()
+        malloc_zone_statistics(nil, &heap)
         let conditions = DeviceConditions(start: conditionsAtStart, end: DeviceConditions.Reading())
         updateLink?.isEnabled = false
         updateLink = nil
@@ -1422,6 +1424,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 imageViews: imageViews,
                 strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
                 footprint: footprint,
+                heapBytes: heap.size_in_use,
                 conditions: conditions,
                 rows: rows,
                 highlighter: highlighter?.calls,
@@ -1487,6 +1490,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
         /// The process's memory when the run ended.
         var footprint: Footprint?
+
+        /// The bytes that `malloc` had handed out when the run ended, which leave out the pixels of
+        /// tiles and strips.
+        var heapBytes: Int
 
         var conditions: DeviceConditions
 
@@ -1998,10 +2005,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The largest footprint since the process launched.
         var peakMegabytes: Double
 
-        /// The bytes that `malloc` has handed out, which leave out tiles, strips and code.
-        var heapBytes: Int
-
-        /// Reads the ledger and the heap, or returns `nil` if `task_info` fails.
+        /// Reads the ledger, or returns `nil` if `task_info` fails.
         init?() {
             var info = task_vm_info_data_t()
             var count = mach_msg_type_number_t(
@@ -2017,9 +2021,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             megabytes = Double(info.phys_footprint) / 1_048_576
             peakMegabytes = Double(info.ledger_phys_footprint_peak) / 1_048_576
-            var heap = malloc_statistics_t()
-            malloc_zone_statistics(nil, &heap)
-            heapBytes = heap.size_in_use
         }
     }
 
