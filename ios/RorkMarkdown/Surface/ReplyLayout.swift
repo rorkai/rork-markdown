@@ -1737,6 +1737,8 @@ package final class ReplyLayout {
         self.isComplete = isComplete
         let anchorLocation = locateAnchor()
         let lastBlock = blockCount > 0 ? entries[blockCount - 1].key : nil
+        let earlierHeight = height
+        var newParts: Set<UInt64> = []
         var firstMoved = 0
         var replacedBlocks = false
         if changes.startsNewGeneration {
@@ -1749,10 +1751,10 @@ package final class ReplyLayout {
         } else {
             var parts = split(blocks, after: changes, source: source)
             changedParts = Array(parts.changed.keys)
-            let inserted = Set(parts.changed.keys.filter { positions[Key(id: $0)] == nil })
+            newParts = Set(parts.changed.keys.filter { positions[Key(id: $0)] == nil })
             firstMoved = min(
                 removeBlocks(parts.removed),
-                insertBlocks(inserted, from: &parts.blocks, source: source)
+                insertBlocks(newParts, from: &parts.blocks, source: source)
             )
             let changed = parts.changed.compactMap { id, record in
                 positions[Key(id: id)].map { (index: $0, record: record) }
@@ -1764,7 +1766,7 @@ package final class ReplyLayout {
                 })
             {
                 for (index, record) in changed
-                where !inserted.contains(entries[index].key.id) {
+                where !newParts.contains(entries[index].key.id) {
                     let framedInk = framesInk(entries[index])
                     update(
                         at: index,
@@ -1794,6 +1796,9 @@ package final class ReplyLayout {
             )
         )
         restack(from: firstMoved)
+        if height < earlierHeight {
+            estimateHeights(ofNewParts: newParts)
+        }
         if let awaitedHeight {
             keepHeight(awaitedHeight)
             arrivedWithEstimates = !entries.isEmpty
@@ -1819,6 +1824,25 @@ package final class ReplyLayout {
         }
         startJob()
         resumeIdleWaiters()
+    }
+
+    /// Gives new parts of the reply estimated heights after a change made the reply shorter.
+    ///
+    /// Otherwise a new part has no height until a job lays it out. A part that takes the place of
+    /// text on the screen, as a table does once the line below its header row arrives, would then
+    /// leave a gap for a frame. With an estimate, the frame that shows the change lays the part
+    /// out.
+    private func estimateHeights(ofNewParts parts: Set<UInt64>) {
+        let indexes = parts.compactMap { positions[Key(id: $0)] }
+        for index in indexes where entries[index].units.isEmpty && !entries[index].isCustom {
+            entries[index].estimate = estimateHeight(
+                of: entries[index],
+                units: 0..<entries[index].plan.count
+            )
+        }
+        if let first = indexes.min() {
+            restack(from: first)
+        }
     }
 
     /// Drops every block, and keeps a height estimated from a text until the blocks of the text
@@ -3611,7 +3635,8 @@ package final class ReplyLayout {
     /// only an estimated height.
     ///
     /// A block that is not laid out at all counts only if its estimated height is more than zero.
-    /// A block that a patch adds after the first layout has no height until a job lays it out.
+    /// A block that a patch adds after the first layout has no height until a job lays it out,
+    /// unless it takes the place of text that showed.
     private func showsEstimate(_ entry: Entry, in visible: Range<CGFloat>) -> Bool {
         guard !entry.isCustom else {
             return false

@@ -541,6 +541,25 @@ func scrollUpLaysOutAFewWideRows() throws {
 }
 
 @MainActor
+@Test("Text that turns into a table leaves no gap while the table waits for its layout")
+func tableKeepsThePlaceOfItsText() async {
+    let text = "Text\n\nDay | Rain\n--- | ---\nOne | 4.2"
+    let document = document(engine: .core)
+    document.update(text: "Text", isComplete: false)
+    await document.layout.laidOut()
+    var heights = [document.layout.height]
+    document.layout.onChange = { [weak document] _ in
+        heights.append(document?.layout.height ?? 0)
+    }
+    for end in text.indices.dropFirst(5) {
+        document.update(text: String(text[..<end]), isComplete: false)
+        await document.layout.laidOut()
+    }
+    #expect(rows(of: document.layout).count == 2)
+    #expect(heights == heights.sorted())
+}
+
+@MainActor
 @Test(
     "A copied table row stays on one line, and a copied cell keeps its lines",
     arguments: [
