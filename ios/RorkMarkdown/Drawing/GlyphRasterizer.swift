@@ -72,10 +72,10 @@ package struct ImageSubpixelPosition: Hashable, Sendable {
     }
 }
 
-/// Identifies the coverage bitmap of a task box or a check mark at one place within a pixel and
-/// one scale.
-package struct TaskBoxKey: Hashable, Sendable {
-    /// What the bitmap draws, which is a task box or a check mark.
+/// Identifies the coverage bitmap of a task box, a check mark or a bullet at one place within a
+/// pixel and one scale.
+package struct ListMarkerKey: Hashable, Sendable {
+    /// What the bitmap draws, which is a task box, a check mark or a bullet.
     package var kind: TextRectangle.Kind
 
     /// The width of the rectangle that the bitmap draws in, in points.
@@ -94,7 +94,7 @@ package struct TaskBoxKey: Hashable, Sendable {
     /// The number of device pixels in a point.
     package var scale: UInt8
 
-    /// Creates the key of a task box's bitmap.
+    /// Creates the key of the bitmap of a list item's marker.
     package init(
         kind: TextRectangle.Kind,
         width: CGFloat,
@@ -214,7 +214,7 @@ package struct GlyphBitmap: Sendable {
     }
 }
 
-/// Rasterizes glyphs with Core Text, and task boxes with Core Graphics, on any thread.
+/// Rasterizes glyphs with Core Text, and task boxes and bullets with Core Graphics, on any thread.
 package enum GlyphRasterizer {
     /// The largest width or height of a bitmap in device pixels, which is the longest side of a
     /// texture that Metal creates on every device that the package supports.
@@ -723,8 +723,8 @@ package enum GlyphRasterizer {
         )
     }
 
-    /// Returns the coverage of a task box or a check mark as
-    /// ``TextRectangle/Kind/drawTaskBox(in:color:context:)`` draws it at a key's place within a
+    /// Returns the coverage of a task box, a check mark or a bullet as
+    /// ``TextRectangle/Kind/drawMarker(in:color:context:)`` draws it at a key's place within a
     /// pixel.
     ///
     /// The bitmap covers every pixel that the key's rectangle touches, with ``padding`` around it.
@@ -733,7 +733,7 @@ package enum GlyphRasterizer {
     /// - Returns: The bitmap, or `nil` if it would not fit within ``maximumSide`` and
     ///   ``maximumByteCount`` or Core Graphics cannot create its context. Its origin is the pixel
     ///   that holds the rectangle's top-left corner.
-    package static func bitmap(for key: TaskBoxKey) -> GlyphBitmap? {
+    package static func bitmap(for key: ListMarkerKey) -> GlyphBitmap? {
         let scale = CGFloat(key.scale)
         let right = (key.x + key.width * scale).rounded(.up)
         let bottom = (key.y + key.height * scale).rounded(.up)
@@ -770,7 +770,7 @@ package enum GlyphRasterizer {
                 width: key.width,
                 height: key.height
             )
-            key.kind.drawTaskBox(in: frame, color: CGColor(gray: 1, alpha: 1), context: context)
+            key.kind.drawMarker(in: frame, color: CGColor(gray: 1, alpha: 1), context: context)
             return true
         }
         guard isDrawn else {

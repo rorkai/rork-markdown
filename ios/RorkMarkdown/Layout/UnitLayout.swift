@@ -281,7 +281,8 @@ package protocol UnitLayout: AnyObject {
     /// Returns whether the paragraph that holds an offset runs right to left.
     func isRightToLeft(at offset: Int) -> Bool
 
-    /// Draws some of the lines, with the parts of quote rules and task boxes beside them.
+    /// Draws some of the lines, with the parts of quote rules, the task boxes and the bullets
+    /// beside them.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.

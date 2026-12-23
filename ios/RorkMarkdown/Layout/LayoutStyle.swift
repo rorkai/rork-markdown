@@ -121,10 +121,6 @@ package struct TaskBoxStyle: Sendable {
             TextRectangle(kind: .checkMark, frame: frame, color: checkColor),
         ]
     }
-
-    /// The colors of the rectangles that ``rectangles(in:isChecked:)`` returns for either kind of
-    /// task.
-    var colors: [UIColor] { [borderColor, fillColor, checkColor] }
 }
 
 /// The space in points that a block keeps between its edges and its text.
@@ -515,6 +511,60 @@ package struct LayoutStyle: Sendable {
             height: thematicBreakHeight
         )
         return TextRectangle(kind: .rule, frame: frame, color: thematicBreakColor)
+    }
+
+    /// Returns the marker of a list item that draws as a shape.
+    ///
+    /// A bullet has the center that the marker's font gives the disc's character, as
+    /// ``Bullet/discBounds(in:)`` returns it. In a paragraph that runs right to left, the center is
+    /// as far from the right edge of the character.
+    ///
+    /// - Parameters:
+    ///   - span: The marker.
+    ///   - character: The left and right edges of the tab or the character that holds the marker,
+    ///     in the block's coordinates.
+    ///   - baseline: The line's baseline, in the block's coordinates.
+    ///   - line: The index of the marker's line.
+    ///   - isRightToLeft: Whether the line's paragraph runs right to left.
+    /// - Returns: The marker, in the block's coordinates.
+    func listMarker(
+        _ span: ListMarkerSpan,
+        at character: ClosedRange<CGFloat>,
+        baseline: CGFloat,
+        line: Int,
+        isRightToLeft: Bool
+    ) -> ListMarker {
+        switch span.kind {
+        case let .taskBox(isChecked):
+            let frame = taskBox.frame(
+                onTab: character,
+                baseline: baseline,
+                font: span.font,
+                isRightToLeft: isRightToLeft
+            )
+            return ListMarker(
+                frame: frame,
+                line: line,
+                rectangles: taskBox.rectangles(in: frame, isChecked: isChecked)
+            )
+        case let .bullet(bullet):
+            let bounds = Bullet.discBounds(in: span.font)
+            let size = max(bounds.width, bounds.height) * bullet.relativeWidth
+            let center =
+                isRightToLeft
+                ? character.upperBound - bounds.midX : character.lowerBound + bounds.midX
+            let frame = CGRect(
+                x: center - size / 2,
+                y: baseline - bounds.midY - size / 2,
+                width: size,
+                height: size
+            )
+            return ListMarker(
+                frame: frame,
+                line: line,
+                rectangles: [TextRectangle(kind: .bullet(bullet), frame: frame, color: markerColor)]
+            )
+        }
     }
 
     /// Returns the style of a heading level, where levels outside 1 to 6 take the nearest one.
