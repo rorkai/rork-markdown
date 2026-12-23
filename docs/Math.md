@@ -1,6 +1,6 @@
 # Math
 
-This document designs TeX math in rork-markdown, from the parser to what each platform draws, reads aloud and copies. It is a proposal, and the steps in [Steps](#steps) build it. It builds on the text engine that [TextEngine.md](TextEngine.md) designs in [#76](https://github.com/rorkai/rork-markdown/pull/76), the display list that [DisplayList.md](DisplayList.md) specifies, and the first formula parser in [#82](https://github.com/rorkai/rork-markdown/pull/82).
+This document designs TeX math in rork-markdown, from the parser to what each platform draws, reads aloud and copies. iOS typesets the first tier of its commands. The second tier, which holds macros, `\cancel` and chemistry, and math on the web and on Android are not built yet, and [Steps](#steps) gives their order. It builds on the text engine that [TextEngine.md](TextEngine.md) designs in [#76](https://github.com/rorkai/rork-markdown/pull/76), the display list that [DisplayList.md](DisplayList.md) specifies, and the first formula parser in [#82](https://github.com/rorkai/rork-markdown/pull/82).
 
 It is written for a reader who knows TeX and how math fonts work but does not know this repository. Each section states a decision and the alternatives it rejects. Every observation of another project or of a platform carries the date it was made.
 
@@ -11,7 +11,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 | [Syntax](#syntax) | `$…$` and `\(…\)` inline, and `$$…$$`, `\[…\]` and fenced code blocks whose info string is `math` as blocks that start a line. A single `$` follows Pandoc's rule with extra guards for prices and shell parameters. |
 | [Turning math on](#turning-math-on-and-off) | Each platform takes a set of delimiters, whose empty value turns math off. Every delimiter is on by default wherever typesetting, copy and accessibility ship together, because Claude, Gemini and Llama write 88% to 98% of their formulas with a single `$`. |
 | [Streaming](#streaming) | A formula typesets as it streams. Text after a single `$` that may be a price is marked in the patch, and the platform leaves it out of layout until 64 code units have arrived after it, the wait is decided, or 400 ms have passed. |
-| [TeX subset](#the-tex-subset) | The commands that KaTeX supports, delivered in tiers by how often replies use them, with TeX's own atom classes. |
+| [TeX subset](#the-tex-subset) | The commands that KaTeX supports, in tiers by how often replies use them, with TeX's own atom classes. Only the first tier is built. |
 | [Errors](#errors) | A command or token that cannot be typeset shows as its source in the color of the formula, and the rest of the formula typesets. |
 | [Parser and patches](#parser-and-patch-format) | Display math is a block in any container. A formula's identity is the source offset of its opening delimiter. Each state of a formula has one rendered text, with isolate characters around an inline formula. |
 | [Math lists](#math-lists) | A new crate, `rork-markdown-math`, parses TeX into TeX's math lists and writes MathML and the accessibility tree. It has no dependencies and builds for WebAssembly. |
@@ -292,7 +292,7 @@ A horizontal rule spans the whole alignment. amsmath builds its matrices other t
 
 `subarray` has one column, centered when its specification is `c` and aligned to the left otherwise, and `\substack` is a centered `subarray` (amsmath 2.18f, read 2026-12-20). Its cells are in script style, and a `&` in a row shows as an error, because there is only one column. amsmath puts the baselines of its rows as far apart as the two parts of `\atop` in script style and keeps the rows no closer than the least gap between those parts. Under LuaTeX it reads both from the math font's `StackTopShiftUp`, `StackBottomShiftDown` and `StackGapMin`, and so does the layout.
 
-The second tier adds `\newcommand` and `\def`, the `\cancel` family, colors and chemistry with `\ce` and `\pu`. A macro lives only in the formula that defines it, so each formula typesets without the formulas before it, as streaming and reuse of a closed formula need. A named color maps to a color role that the platform resolves, so `red` follows dark mode and Increase Contrast, and `black` and `white` take the text color. A hex color has no role, so its content takes the text color. Until the second tier, a color command typesets its content in the text color. KaTeX's commands that link or load content, `\href`, `\url` and `\includegraphics`, and its commands that write HTML stay out.
+The second tier is not built yet. It adds `\newcommand` and `\def`, the `\cancel` family, colors and chemistry with `\ce` and `\pu`. A macro lives only in the formula that defines it, so each formula typesets without the formulas before it, as streaming and reuse of a closed formula need. A named color maps to a color role that the platform resolves, so `red` follows dark mode and Increase Contrast, and `black` and `white` take the text color. A hex color has no role, so its content takes the text color. Until the second tier, a color command typesets its content in the text color. KaTeX's commands that link or load content, `\href`, `\url` and `\includegraphics`, and its commands that write HTML stay out.
 
 ### Commands and atom classes
 
@@ -331,7 +331,7 @@ These limits bound the work of one formula, whatever its input. A formula past a
 | Boxes, glyphs and rules that layout produces | 65,536 |
 | Bytes of MathML for one formula | 1 MiB |
 
-Each count is checked before the memory it measures is allocated. Rows are stored as they are written, so a short row next to a long one costs no padding. The longest measured formula, 1,520 code units, sits well inside these bounds. KaTeX has no nesting limit, and 3,000 nested braces made it throw a `RangeError` even when told not to throw (KaTeX 0.19.1, 2026-12-15).
+The three limits on expansion belong to the macros of the second tier. Each count is checked before the memory it measures is allocated. Rows are stored as they are written, so a short row next to a long one costs no padding. The longest measured formula, 1,520 code units, sits well inside these bounds. KaTeX has no nesting limit, and 3,000 nested braces made it throw a `RangeError` even when told not to throw (KaTeX 0.19.1, 2026-12-15).
 
 ## Errors
 
@@ -436,7 +436,7 @@ Layout gives a box with a width, a height above the baseline and a depth below i
 
 - The glyphs of each font instance and text style form a run whose glyphs have vertical offsets.
 - Fraction bars, the bars of radicals, `\overline`, `\underline`, rules in arrays and the frame of `\boxed` are rectangles of the rule kind.
-- The diagonal strokes of `\cancel`, `\bcancel` and `\xcancel` are lines with two end points and a thickness.
+- The diagonal strokes of `\cancel`, `\bcancel` and `\xcancel`, which belong to the second tier, are lines with two end points and a thickness.
 - Each piece of a formula on a line has an entry in the line's pieces, which request 5 describes.
 
 A formula's runs can overlap, as a numerator does its denominator. The piece's box edges, not its glyphs, give its caret positions and hit area, so spacing, italics correction and an invisible `\quad` count. A formula with no content, such as one whose content has not arrived or an empty math fence, has no piece and no caret stop. A piece with rules but no glyphs, such as `\boxed{\quad}`, has a piece entry and no run.

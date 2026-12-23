@@ -265,6 +265,30 @@ enum SampleReplies {
         Set `tip_volume` to 0.2 for the bucket, and compare it with a manual gauge once a month.
         """
 
+    static let pendulumQuestion = "How long is a pendulum that swings once a second?"
+
+    static let pendulumAnswer = #"""
+        About **25 cm**. The time of one swing follows from the length $L$:
+
+        $$T = 2\pi \sqrt{\frac{L}{g}}$$
+
+        | Length | One swing | Swings per minute |
+        | ---: | ---: | ---: |
+        | 0.25 m | 1.00 s | 60 |
+        | 1.00 m | 2.01 s | 30 |
+
+        This function gives you the length for a time:
+
+        ```swift
+        func length(_ t: Double) -> Double {
+            9.81 * pow(t / (2 * .pi), 2)
+        }
+        ```
+
+        1. Measure from the pivot to the center of the weight.
+        2. Keep the swing below 15°, so that the formula stays [within 0.5%](https://example.com).
+        """#
+
     static let readingsQuestion = "How many readings do I need before I can trust the gauge?"
 
     static let readingsAnswer = #"""

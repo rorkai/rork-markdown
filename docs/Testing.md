@@ -71,8 +71,13 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `code` | A reply with Swift and Python code that streams in, colored by a small highlighter. |
 | `blocks` | A reply that streams in with a bar chart and a terminal, which the app's own views draw in place of two code blocks. |
 | `tables` | A reply that streams in with a table of wrapped text, a table of aligned numbers and a table that scrolls sideways. |
+| `math` | A reply that streams in with formulas in its text, in a list and in a quote, and with prices that stay text. |
+| `images` | A reply that streams in with images that a view of the app draws. |
+| `readme` | A short finished reply with a formula, a table, a code block and a list, which is the picture in the README. |
 
 The sample replies are invented, and their links point only to example.com.
+
+`StreamingReply.swift` is the example that the README and the overview of the DocC documentation quote. It is a file of the app so that it always compiles. A change to it goes into both of them as well.
 
 ## Benchmarks
 

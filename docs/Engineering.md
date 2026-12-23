@@ -12,7 +12,7 @@ This document holds the standards that every change meets. It records what is se
 - The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The C header that cbindgen generates from the FFI crate is one exception, and it holds only declarations. The other is the Metal Shading Language source of the iOS renderer's shaders, which [Shaders](TextEngine.md#shaders) explains.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
-- The core lays out paragraphs, headings, quotes, lists, the cells of tables and thematic breaks. TextKit 2 lays out what the core does not support yet, such as code blocks, HTML tags and table cells with a formula or an image. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
+- The core lays out paragraphs, headings, quotes, lists, the cells of tables and thematic breaks. TextKit 2 lays out what the core does not support yet, such as code blocks, HTML tags and table cells with an image. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
 
 ## Safety
 
@@ -136,7 +136,7 @@ The core parser also has absolute budgets on the shared documents in `fixtures/d
 - An append into a 318 KB reply, `mixed`, `steps` or `math`, takes at most 50 µs at the median and 250 µs at the 99th percentile, with math off or on.
 - An append into the 400-line code block of `code-400` takes at most 20 µs at the median and 100 µs at the 99th percentile.
 - A 318 KB reply parses in at most 10 ms when it arrives in one append.
-- The core adds at most 800 KB to a stripped app.
+- The parser adds at most 800 KB to a stripped app, and the layout at most another 2 MB.
 
 `make benchmark-core` checks the first three on the machine that builds it and fails when a document goes over one. The benchmark app's `core-appends` scenario checks them on an iPhone through the C ABI, as [Testing.md](Testing.md#benchmarks) describes. On an iPhone 17 Pro with iOS 27.0.1, every document kept every budget with math off and on in three launches (2026-12-19). The slowest was `mixed` with math on, at 1.3 µs per append at the median, 3.8 µs at the 99th percentile and 5.3 ms in one append. The link map of that build puts the core at 2,477,459 bytes of the app, of which 548,716 lie within reach of the parser's functions, as [Testing.md](Testing.md#binary-size) describes.
 

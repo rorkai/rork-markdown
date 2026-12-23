@@ -7,7 +7,9 @@ Show a chat transcript that opens at its latest message.
 Put the messages of a conversation in a `VStack` inside a `ScrollView`, and give the scroll view
 a bottom anchor for its initial offset. The transcript then opens at the latest message. While a
 reply streams in, each ``Markdown`` view keeps the transcript at its end if the reader is there,
-and otherwise keeps the text that the reader sees in place.
+and otherwise keeps the text that the reader sees in place. In the examples, `Conversation` is an
+observable model of your app that holds the messages, and `MessageRow` shows one of them, with a
+``Markdown`` view for each reply.
 
 ```swift
 struct TranscriptView: View {
@@ -104,3 +106,11 @@ SwiftUI applies the initial anchor again when the content changes, until the rea
 scroll view (2026-12-13). Without the change, a reader who reaches the top with a tap on the
 status bar would land back at the latest message. The iOS 27.2 simulator keeps the offset either
 way.
+
+### Let the reader select text while a reply streams
+
+A Markdown view stops following the end of a growing reply while the reader selects text. A scroll
+view with a bottom anchor for its initial offset still follows the end by itself until the reader
+drags it. On the iOS 26.5 and 27.2 simulators, text that the reader selects at the end of a streaming
+reply then moves up with each update (2026-12-13). Selecting text above the end works as usual, and
+so does selecting text once the reply is complete.

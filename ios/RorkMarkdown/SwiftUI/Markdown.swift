@@ -34,8 +34,7 @@ import UIKit
 /// code block. If the library does not have that language, iOS picks another one the way it does for
 /// its own menus. It takes the next language of the reader that the library has, or English.
 ///
-/// The parser reads block structure, such as headings, lists and code blocks, and the inline
-/// syntax of CommonMark, such as emphasis, links and code spans. The view loads no images. An
+/// ``RorkMarkdown`` lists what the view shows and what it leaves out. The view loads no images. An
 /// image shows its alternative text, or a view of your own if you pass a renderer to
 /// ``SwiftUICore/View/markdownImageRenderer(_:)``.
 ///
