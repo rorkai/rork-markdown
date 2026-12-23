@@ -93,6 +93,79 @@ enum BenchmarkDocuments {
         return TestDocument(blocks)
     }
 
+    /// The Markdown source of a reply with 150 formulas, 135 of them in its text.
+    ///
+    /// Its formulas, list items and paragraphs are about as many and as long as those of the
+    /// Claude attempt with the most formulas in s1K, one of the datasets of `docs/Math.md`.
+    static func mathReply() -> String {
+        String(decoding: resource("math-reply", extension: "txt"), as: UTF8.self)
+    }
+
+    /// The Markdown source of eight replies with 150 formulas each.
+    ///
+    /// Each is the text of ``mathReply()`` with the letters of its formulas moved along the
+    /// alphabet by another distance, because the replies of a chat rarely repeat a formula and the
+    /// library lays out a repeated one only once.
+    static func mathChat() -> [String] {
+        let reply = Array(mathReply().utf8)
+        let distances: Range<UInt8> = 0..<8
+        return distances.map { distance in
+            var shifted = reply
+            var isInFormula = false
+            for (index, byte) in reply.enumerated() {
+                if byte == UInt8(ascii: "$") {
+                    if reply[index - 1] != byte {
+                        isInFormula.toggle()
+                    }
+                } else if isInFormula, isLetter(byte), !isLetter(reply[index - 1]),
+                    reply[index - 1] != UInt8(ascii: "\\"), !isLetter(reply[index + 1])
+                {
+                    let first = byte < UInt8(ascii: "a") ? UInt8(ascii: "A") : UInt8(ascii: "a")
+                    shifted[index] = first + (byte - first + distance) % 26
+                }
+            }
+            return String(decoding: shifted, as: UTF8.self)
+        }
+    }
+
+    private static func isLetter(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte | 0x20)
+    }
+
+    /// The Markdown source of the `math` document in `fixtures/documents`.
+    static func mathDocument() -> String {
+        String(
+            decoding: resource("math", extension: "md", subdirectory: "documents"),
+            as: UTF8.self
+        )
+    }
+
+    /// The Markdown source of a paragraph with 50 formulas in its text, followed by an alignment
+    /// with as many rows as fit into a formula.
+    static func mathAtLimits() -> String {
+        let sentences = (1...50).map {
+            "Step \($0) takes $t_{\($0)} = \\frac{\($0)}{\($0 + 1)}$ of the time."
+        }
+        var alignment = "\n\\begin{aligned}\n"
+        let end = "\\end{aligned}\n"
+        var row = 1
+        while true {
+            let next =
+                "S_{\(row)} &= \\sum_{i=1}^{\(row)} i = "
+                + "\\frac{\(row)(\(row) + 1)}{2} = \(row * (row + 1) / 2) \\\\\n"
+            guard alignment.utf16.count + next.utf16.count + end.utf16.count <= longestFormula
+            else {
+                break
+            }
+            alignment += next
+            row += 1
+        }
+        return sentences.joined(separator: " ") + "\n\n$$" + alignment + end + "$$\n"
+    }
+
+    /// The length in UTF-16 code units of the longest formula that typesets.
+    private static let longestFormula = 8_192
+
     /// The Markdown source of release notes of about `length` UTF-8 bytes.
     ///
     /// Each section has a heading and a paragraph with struck text and bare links. A table of 12

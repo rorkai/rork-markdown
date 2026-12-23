@@ -60,7 +60,7 @@ use crate::{
 /// The state also keeps the box of each closed formula that it typeset, under its content, its
 /// kind, its math font and its text fonts, and with a fallback provider under that provider and
 /// the paragraph's language too. A later layout of the same formula takes the box without
-/// typesetting it again. The boxes take at most 1 MiB, and the box used least recently goes
+/// typesetting it again. The boxes take at most 256 KiB, and the box used least recently goes
 /// first.
 #[derive(Debug)]
 pub struct RmdFontState {

@@ -677,15 +677,21 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Removes the cards that the view does not show from its container before the view leaves
     /// its window, as ``CardPool`` describes.
+    ///
+    /// The view controller of the page also lets go of the hosting controllers of the renderers'
+    /// views. It would otherwise keep them after a list drops the row with this view.
     package override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if window != nil, newWindow !== window {
             removeHiddenCards()
+            setParentOfHostingControllers(nil)
         }
     }
 
     /// Finds the enclosing scroll view and asks for a layout pass, which draws the visible tiles.
     ///
+    /// The hosting controllers of the renderers' views become children of the page's controller
+    /// again.
     /// The text interaction follows at the next frame if ``allowsTextSelection`` is on.
     package override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -693,6 +699,8 @@ package final class MarkdownSurfaceView: UIView {
             endStripWait(.other)
             removeStrips()
             removeHiddenCards()
+        } else {
+            setParentOfHostingControllers(pageController)
         }
         observeScrollView()
         setNeedsLayout()
@@ -743,6 +751,7 @@ package final class MarkdownSurfaceView: UIView {
             prepareCards(for: reply)
         }
         if window != nil {
+            setParentOfHostingControllers(pageController)
             reply?.didDraw()
         }
     }
@@ -2457,10 +2466,8 @@ package final class MarkdownSurfaceView: UIView {
         return (pixels - CGFloat(index) * StripCache.stripHeight * scale) / scale
     }
 
-    /// Returns whether no layout job replaces a unit that a strip draws, on a card or not.
-    ///
-    /// The method looks only at those units, so a block that the strip does not draw can still
-    /// wait for its layout, and so can the units of a block after the ones that the strip draws.
+    /// Returns whether the reply still shows every unit that a strip draws, on a card or not, in
+    /// the current style.
     private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
         plan.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
             && plan.cards.allSatisfy { card in
@@ -2679,13 +2686,20 @@ package final class MarkdownSurfaceView: UIView {
         scale: CGFloat,
         traits: UITraitCollection
     ) -> StripContent {
+        let reach = ReplyLayout.lineReach
+        let heights = -reach..<plan.signature.height + reach
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
         for (unit, lines, offset) in plan.units {
-            for run in unit.layout.glyphRuns(lines: lines) {
+            let band = heights.lowerBound - offset..<heights.upperBound - offset
+            for run in unit.layout.glyphRuns(lines: lines, drawingIn: band) {
                 runs.append(run.offsetBy(dx: 0, dy: offset))
             }
-            for var rectangle in unit.layout.rectangles(lines: lines, scale: scale) {
+            for var rectangle in unit.layout.rectangles(
+                lines: lines,
+                drawingIn: band,
+                scale: scale
+            ) {
                 rectangle.frame = rectangle.frame.offsetBy(dx: 0, dy: offset)
                 rectangles.append(rectangle)
             }
@@ -2696,6 +2710,7 @@ package final class MarkdownSurfaceView: UIView {
                 of: card.units,
                 movedBy: -card.contentOffset,
                 in: card.frame.minX..<card.frame.maxX,
+                drawingIn: heights,
                 scale: scale
             )
             return StripContent.Card(
@@ -2728,12 +2743,14 @@ package final class MarkdownSurfaceView: UIView {
     ///     the unit's top.
     ///   - dx: How far the content moves to the right from where it lies before a scroll.
     ///   - columns: The horizontal range that shows the content, from the drawn area's left edge.
+    ///   - heights: The band of heights to draw, from the drawn area's top.
     ///   - scale: The number of pixels in a point.
     /// - Returns: The runs and rectangles of the content, moved into the drawn area.
     private static func cardContent(
         of units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)],
         movedBy dx: CGFloat,
         in columns: Range<CGFloat>,
+        drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> (runs: [GlyphRun], rectangles: [TextRectangle]) {
         let margin = StripRenderer.horizontalMargin
@@ -2742,12 +2759,17 @@ package final class MarkdownSurfaceView: UIView {
         var runs: [GlyphRun] = []
         var rectangles: [TextRectangle] = []
         for (unit, lines, offset) in units {
-            for run in unit.layout.glyphRuns(lines: lines) {
+            let band = heights.lowerBound - offset..<heights.upperBound - offset
+            for run in unit.layout.glyphRuns(lines: lines, drawingIn: band) {
                 if let run = run.trimmingGlyphs(outside: unmoved)?.offsetBy(dx: dx, dy: offset) {
                     runs.append(run)
                 }
             }
-            for var rectangle in unit.layout.rectangles(lines: lines, scale: scale) {
+            for var rectangle in unit.layout.rectangles(
+                lines: lines,
+                drawingIn: band,
+                scale: scale
+            ) {
                 rectangle.frame = rectangle.frame.offsetBy(dx: dx, dy: offset)
                 if rectangle.frame.maxX > reach.lowerBound, rectangle.frame.minX < reach.upperBound
                 {
@@ -3035,15 +3057,80 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
-        host.view.isHidden = true
-        cardContainer.addSubview(host.view)
+        addHidden(host.view, of: host.controller)
         imageHosts[image.id] = host
-        cachedElements = nil
         return host
     }
 
     private func removeImageHost(of id: UInt32) {
-        imageHosts.removeValue(forKey: id)?.view.removeFromSuperview()
+        guard let host = imageHosts.removeValue(forKey: id) else {
+            return
+        }
+        remove(host.view, of: host.controller)
+    }
+
+    /// The hosting controllers of the SwiftUI views that renderers draw.
+    private var hostingControllers: [UIViewController] {
+        customHosts.values.compactMap(\.controller) + imageHosts.values.map(\.controller)
+    }
+
+    /// The view controller that holds this view, or `nil` if none can be a parent.
+    ///
+    /// A navigation, tab bar or split view controller shows each child as a page, so a view that sits
+    /// directly in one, such as a title in a navigation bar, has no parent to offer.
+    private var pageController: UIViewController? {
+        let nearest = sequence(first: self as UIResponder, next: \.next).lazy
+            .compactMap { $0 as? UIViewController }.first
+        if nearest is UINavigationController || nearest is UITabBarController
+            || nearest is UISplitViewController
+        {
+            return nil
+        }
+        return nearest
+    }
+
+    /// Moves the hosting controllers of the renderers' views to a parent.
+    ///
+    /// Each layout pass calls this as well, because UIKit does not tell a view that a view around it
+    /// moved to another page of the same window.
+    ///
+    /// - Parameter parent: The new parent, or `nil` to leave the controllers without one.
+    private func setParentOfHostingControllers(_ parent: UIViewController?) {
+        for controller in hostingControllers where controller.parent !== parent {
+            if let parent {
+                parent.addChild(controller)
+                controller.didMove(toParent: parent)
+            } else {
+                controller.willMove(toParent: nil)
+                controller.removeFromParent()
+            }
+        }
+    }
+
+    /// Adds the view of a renderer to the container and hides it until its place is known.
+    ///
+    /// UIKit supports a sheet or a cover only from a controller in the hierarchy of the page, so
+    /// ``pageController`` becomes the parent while this view is in a window.
+    ///
+    /// - Parameters:
+    ///   - view: The view to add.
+    ///   - controller: The hosting controller of a SwiftUI view, or `nil` for a UIKit view.
+    private func addHidden(_ view: UIView, of controller: UIViewController?) {
+        view.isHidden = true
+        if let controller, window != nil, let parent = pageController {
+            parent.addChild(controller)
+            cardContainer.addSubview(view)
+            controller.didMove(toParent: parent)
+        } else {
+            cardContainer.addSubview(view)
+        }
+        cachedElements = nil
+    }
+
+    private func remove(_ view: UIView, of controller: UIViewController?) {
+        controller?.willMove(toParent: nil)
+        view.removeFromSuperview()
+        controller?.removeFromParent()
         cachedElements = nil
     }
 
@@ -3236,10 +3323,8 @@ package final class MarkdownSurfaceView: UIView {
             serial: block.serial,
             environment: rendererEnvironment
         )
-        host.view.isHidden = true
-        cardContainer.addSubview(host.view)
+        addHidden(host.view, of: host.controller)
         customHosts[block.id] = host
-        cachedElements = nil
         return host
     }
 
@@ -3247,8 +3332,7 @@ package final class MarkdownSurfaceView: UIView {
         guard let host = customHosts.removeValue(forKey: id) else {
             return
         }
-        host.view.removeFromSuperview()
-        cachedElements = nil
+        remove(host.view, of: host.controller)
     }
 
     /// Where the tiles of a part of a unit go, and which columns of the part they draw.

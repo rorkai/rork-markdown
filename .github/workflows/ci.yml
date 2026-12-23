@@ -155,19 +155,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Find the iPhone 17 simulator
-        run: |
-          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
-          until udid=$(xcrun simctl list devices available --json | jq -r --arg runtime "$runtime" '[.devices[$runtime][]? | select(.name == "iPhone 17")][0].udid // empty') && [ -n "$udid" ]; do
-            if [ "$SECONDS" -ge 300 ]; then
-              xcrun simctl runtime list
-              echo "No iPhone 17 simulator on iOS $IOS was listed within $SECONDS seconds." >&2
-              exit 1
-            fi
-            sleep 10
-          done
-          echo "The iPhone 17 simulator on iOS $IOS was listed after $SECONDS seconds."
-          echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+        uses: ./.github/actions/simulator
+        with:
+          ios: ${{ matrix.ios }}
       - name: Prepare the xcframework
         uses: ./.github/actions/xcframework
         with:

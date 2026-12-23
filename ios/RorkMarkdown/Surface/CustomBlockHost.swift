@@ -4,9 +4,9 @@ import UIKit
 /// The view of a code block that a renderer of the app draws, while the block is near the
 /// visible area of a ``MarkdownSurfaceView``.
 ///
-/// A SwiftUI view sits in a hosting controller that the surface measures and places without
-/// adding it as a child view controller. A UIKit view is the renderer's own, and the host gives
-/// it the block's code as the code arrives.
+/// A SwiftUI view sits in a hosting controller, which the surface makes a child of the nearest
+/// view controller. A UIKit view is the renderer's own, and the host gives it the block's code as
+/// the code arrives.
 @MainActor
 final class CustomBlockHost {
     /// The view that the surface places.
@@ -22,7 +22,7 @@ final class CustomBlockHost {
     /// The size that ``layoutIfNeeded(at:)`` last laid the view out at, or `nil` if it has not.
     private(set) var laidOutSize: CGSize?
 
-    private let controller: UIHostingController<AnyView>?
+    let controller: RendererHostingController?
     private let root: AnyView?
     private let renderer: CodeBlockRenderer?
 
@@ -50,7 +50,7 @@ final class CustomBlockHost {
         self.serial = serial
         switch content {
         case .swiftUI(let root):
-            let controller = UIHostingController(
+            let controller = RendererHostingController(
                 rootView: Self.rootView(root, environment: environment)
             )
             controller.sizingOptions = []

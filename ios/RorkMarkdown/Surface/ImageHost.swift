@@ -4,8 +4,8 @@ package import UIKit
 /// The view of an image that a renderer of the app draws, while the image is near the visible area
 /// of a ``MarkdownSurfaceView``.
 ///
-/// The view sits in a hosting controller that the surface places over the image's box without
-/// adding it as a child view controller.
+/// The surface places the view over the image's box and makes its hosting controller a child of
+/// the nearest view controller.
 @MainActor
 package final class ImageHost {
     /// The view that the surface places.
@@ -13,7 +13,7 @@ package final class ImageHost {
         controller.view
     }
 
-    private let controller: UIHostingController<AnyView>
+    let controller: RendererHostingController
     private var image: MarkdownImage
     private var renderer: ImageRenderer
     private var environment: EnvironmentValues?
@@ -30,7 +30,7 @@ package final class ImageHost {
         image = placed.image
         renderer = placed.renderer
         self.environment = environment
-        controller = UIHostingController(
+        controller = RendererHostingController(
             rootView: Self.rootView(of: image, renderer: renderer, environment: environment)
         )
         controller.sizingOptions = []

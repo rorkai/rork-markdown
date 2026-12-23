@@ -508,18 +508,18 @@ package final class ReplyLayout {
 
     /// The height in points of the area that a view shows, from ``anchor`` down.
     ///
-    /// When the blocks of a parse off the main actor arrive, a job lays out this area and a
-    /// screen above and below it ahead of the rest of the reply. A reply that no view has shown
-    /// keeps 0.
+    /// Layout jobs lay out the blocks in this area and a screen above and below it ahead of the
+    /// rest of the reply. A reply that no view has shown keeps 0, and a job then takes every
+    /// block that waits.
     package var visibleHeight: CGFloat = 0
 
     /// The heights in points from the top of the reply that a view shows when its scroll view
     /// shows the end of its content, or `nil` when the view then shows none of the reply.
     ///
     /// A scroll view that keeps its end in view, such as one anchored at the bottom, can move
-    /// there in the frame that gives the reply its exact height. The job that lays out the
-    /// visible area when the blocks of a parse off the main actor arrive lays out this area too,
-    /// so that the move does not show blocks that still have estimated heights.
+    /// there in the frame that gives the reply its exact height. Layout jobs lay out this area
+    /// together with the visible one, so that the move does not show blocks that still have
+    /// estimated heights or an earlier width.
     package var scrollEndArea: Range<CGFloat>?
 
     /// Called after the layout changes, with the distance in points that the content at
@@ -1715,7 +1715,7 @@ package final class ReplyLayout {
             pointSize: font.pointSize
         )
         let spacing = CGFloat(max(0, counts.paragraphs - 1)) * style.blockSpacing
-        let paragraphSpacing = CGFloat(counts.lines) * style.paragraphSpacing
+        let paragraphSpacing = CGFloat(counts.paragraphs) * style.paragraphSpacing
         return (lines * font.lineHeight + paragraphSpacing + spacing).rounded(.up)
     }
 
@@ -3081,7 +3081,8 @@ package final class ReplyLayout {
     ///
     /// After a new width, a block keeps showing units of the earlier width until a layout job
     /// lays it out again. A change to the block's text after the job started does not count
-    /// here, so a block that streams while the job runs passes once the job's units arrive.
+    /// here, so a block that streams while the job runs passes once the job's units arrive. A
+    /// block that was added after the job started shows nothing yet, so it passes too.
     ///
     /// - Parameters:
     ///   - width: The width in points.
@@ -3092,7 +3093,8 @@ package final class ReplyLayout {
         var index = entries.partitioningIndex { $0.top + $0.height > visible.lowerBound }
         while index < entries.count, entries[index].top < visible.upperBound {
             let entry = entries[index]
-            if !entry.isCustom, entry.unitsWidth != width || showsEstimate(entry, in: visible) {
+            let showsOtherWidth = !entry.units.isEmpty && entry.unitsWidth != width
+            if !entry.isCustom, showsOtherWidth || showsEstimate(entry, in: visible) {
                 return false
             }
             index += 1
@@ -3114,29 +3116,25 @@ package final class ReplyLayout {
         return entries[index].unitsWidth == width
     }
 
-    /// Returns whether a unit shows its block's current text in the current style, so that no
-    /// layout job replaces it.
+    /// Returns whether the reply still shows a unit, in the current style.
     ///
-    /// If a change to the block leaves the unit's text as it was, the unit stays current while a
-    /// job waits to lay out the units after it. While a job lays out the block, the unit counts
-    /// as current only if the block's latest revision is laid out.
+    /// A unit stays current while a job waits to lay out newer text of its block. The last
+    /// paragraph of a fast stream always waits for such a job, and the reply shows the unit until
+    /// that job replaces it.
     ///
     /// - Parameter unit: A unit that the reply returned.
-    /// - Returns: `false` if a job waits to lay out the unit or a unit before it, if the unit is
-    ///   in an earlier style, or if its block is gone.
+    /// - Returns: `false` if the unit is in an earlier style, if another layout replaced it, or if
+    ///   its block is gone.
     package func hasCurrentLayout(_ unit: PlacedUnit) -> Bool {
         let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
         guard let index = positions[key], entries[index].version == unit.id.version else {
             return false
         }
         let entry = entries[index]
-        guard styleReference(of: entry) === styleReference else {
-            return false
-        }
-        if let first = pending[key] {
-            return unit.id.index < first
-        }
-        return entry.laidOutRevision == entry.revision
+        let position = unit.id.index - entry.firstUnitIndex
+        return styleReference(of: entry) === styleReference
+            && entry.units.indices.contains(position)
+            && entry.units[position].serial == unit.serial
     }
 
     /// Returns whether the visible area shows units of a block that are not laid out and so have
@@ -4264,7 +4262,10 @@ package final class ReplyLayout {
         style: LayoutStyle
     ) async -> sending [LaidOutBlock] {
         var results: [LaidOutBlock] = []
-        for block in work where !Task.isCancelled {
+        for block in work {
+            guard !Task.isCancelled else {
+                break
+            }
             results.append(layout(block, width: width, style: style) { _ in !Task.isCancelled })
         }
         return results
