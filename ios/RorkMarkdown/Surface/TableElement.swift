@@ -15,10 +15,8 @@ package import UIKit
 /// A reply that opens at its end shows the last rows of a long table before the rows above them
 /// are laid out. The headers of the columns then read the text of the first row.
 package final class TableElement: UIAccessibilityElement, UIAccessibilityContainerDataTable {
-    fileprivate weak var surface: MarkdownSurfaceView?
-
-    /// The reply that the table belongs to, because the rows of another reply can have the same IDs.
-    private weak var reply: ReplyLayout?
+    /// The view that shows the table, or `nil` once the view has let go of the container.
+    fileprivate private(set) weak var surface: MarkdownSurfaceView?
 
     /// The rows that are laid out, from top to bottom.
     private var rows: [ReplyUnitID] = []
@@ -28,6 +26,9 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     private var rowCount = 0
     private var columnCount = 0
     private var parts: [TablePart] = []
+
+    /// The position in ``parts`` of the first cell of each row.
+    private var rowStarts: [Int] = []
     private var positions: [TablePart: Int] = [:]
 
     /// The links in the cells, and the link of each cell whose whole text is one.
@@ -37,10 +38,17 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     /// Creates the container of a table in the reply that a view shows.
     init(surface: MarkdownSurfaceView) {
         self.surface = surface
-        reply = surface.reply
         super.init(accessibilityContainer: surface)
         isAccessibilityElement = false
         accessibilityContainerType = .dataTable
+    }
+
+    /// Empties the container for good, because the view no longer shows its table.
+    ///
+    /// Another reply can have rows with the same IDs, so the elements that VoiceOver still holds
+    /// must not look for them there.
+    func retire() {
+        surface = nil
     }
 
     /// Returns whether the container belongs to the table of a row.
@@ -50,7 +58,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
 
     /// Takes the rows of the latest layout and keeps the elements of the cells that are still there.
     ///
-    /// A long table above the text that streams in takes no time beyond a look at each row.
+    /// The rows above the first one that changed take no time beyond a look at each of them.
     ///
     /// - Parameters:
     ///   - rows: The rows that are laid out, from top to bottom.
@@ -58,25 +66,35 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     func update(rows: ArraySlice<PlacedUnit>, rowCount: Int) {
         self.rowCount = rowCount
         let serials = rows.map(\.serial)
-        guard serials != self.serials else {
+        let kept = zip(serials, self.serials).prefix { $0 == $1 }.count
+        guard kept < max(serials.count, self.serials.count) else {
             return
         }
         self.serials = serials
         self.rows = rows.map(\.id)
         columnCount = (rows.first?.layout as? TableRowLayout)?.columns.widths.count ?? 0
-        parts = []
-        links = [:]
-        for row in rows {
+        let end = kept < rowStarts.count ? rowStarts[kept] : parts.count
+        let replaced = Array(parts[end...])
+        for part in replaced {
+            positions[part] = nil
+            links[part] = nil
+        }
+        parts.removeSubrange(end...)
+        rowStarts.removeSubrange(kept...)
+        for row in rows.dropFirst(kept) {
+            rowStarts.append(parts.count)
             guard let layout = row.layout as? TableRowLayout else {
                 continue
             }
             for (part, link) in TablePart.parts(of: layout, row: row.id.index) {
-                parts.append(part)
+                positions[part] = parts.count
                 links[part] = link
+                parts.append(part)
             }
         }
-        positions = Dictionary(uniqueKeysWithValues: zip(parts, parts.indices))
-        elements = elements.filter { positions[$0.key] != nil || isHeader($0.key) }
+        for part in replaced where positions[part] == nil && !isHeader(part) {
+            elements[part] = nil
+        }
     }
 
     /// Where the table shows on the screen, with the part of a wide table that its card hides.
@@ -173,11 +191,10 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     /// Returns the text of a header cell, which can come before the layout of its row, or `nil` for
     /// any other part and for a table that is gone.
     fileprivate func headerText(of part: TablePart) -> String? {
-        guard isHeader(part), let row = rows.first, let reply, surface?.reply === reply else {
+        guard isHeader(part), let row = rows.first else {
             return nil
         }
-        let texts = reply.headerTexts(ofTableWithRow: row)
-        return texts.indices.contains(part.column) ? texts[part.column] : nil
+        return surface?.reply?.headerText(ofColumn: part.column, inTableWithRow: row)
     }
 
     /// Returns the link of a part in the latest layout of the reply, or `nil` if the part has none
@@ -192,8 +209,7 @@ package final class TableElement: UIAccessibilityElement, UIAccessibilityContain
     fileprivate func row(_ index: Int) -> (unit: PlacedUnit, layout: TableRowLayout)? {
         takeLatestRows()
         guard let first = rows.first?.index, rows.indices.contains(index - first),
-            let reply, surface?.reply === reply,
-            let unit = reply.unit(rows[index - first]),
+            let unit = surface?.reply?.unit(rows[index - first]),
             let layout = unit.layout as? TableRowLayout
         else {
             return nil

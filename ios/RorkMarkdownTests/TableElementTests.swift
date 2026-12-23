@@ -90,7 +90,7 @@ func tableElementsStayWhileTextStreamsIn() async throws {
 }
 
 @MainActor
-@Test("The elements of a table read and open nothing once the view shows another reply")
+@Test("The elements of a table read and open nothing after the view has shown another reply")
 func tableElementsOfAnotherReplyAreEmpty() async throws {
     let hosted = try await HostedSurface(
         text: "| Gauge | Notes |\n| --- | --- |\n| Tipping | [Guide](https://example.com/1) |",
@@ -109,6 +109,10 @@ func tableElementsOfAnotherReplyAreEmpty() async throws {
     #expect(cells.map(\.accessibilityLabel) == ["Tipping", "Guide"])
 
     hosted.surface.reply = other.document.layout
+    #expect(cells.map(\.accessibilityLabel) == [nil, nil])
+    #expect(cells.allSatisfy { !$0.accessibilityActivate() })
+
+    hosted.surface.reply = hosted.document.layout
     #expect(cells.map(\.accessibilityLabel) == [nil, nil])
     #expect(cells.allSatisfy { !$0.accessibilityActivate() })
     #expect(opened.isEmpty)

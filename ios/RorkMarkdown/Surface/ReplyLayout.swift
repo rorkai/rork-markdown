@@ -2908,18 +2908,21 @@ package final class ReplyLayout {
         positions[Key(id: id)].map { entries[$0].plan.count } ?? 0
     }
 
-    /// Returns the text of each cell in the first row of a table, which may not be laid out.
+    /// Returns the text of a cell in the first row of a table, which may not be laid out.
     ///
-    /// - Parameter id: The id of any row of the table.
-    /// - Returns: The texts, as ``TableRowLayout/text(ofColumn:)`` gives them once the row is laid
-    ///   out, or no texts if the reply removed or replaced the table.
-    func headerTexts(ofTableWithRow id: ReplyUnitID) -> [String] {
+    /// - Parameters:
+    ///   - column: The index of the cell's column.
+    ///   - id: The id of any row of the table.
+    /// - Returns: The text, as ``TableRowLayout/text(ofColumn:)`` gives it once the row is laid out,
+    ///   or `nil` if the row has no such cell or the reply removed or replaced the table.
+    func headerText(ofColumn column: Int, inTableWithRow id: ReplyUnitID) -> String? {
         guard let index = entryIndex(of: id),
             let header = entries[index].plan.sharedUnits(from: 0, to: 1).first
         else {
-            return []
+            return nil
         }
-        return TableRow.texts(of: header, style: styleReference(of: entries[index]).style)
+        let style = styleReference(of: entries[index]).style
+        return TableRow.text(ofColumn: column, in: header, style: style)
     }
 
     /// Finds out how far the card of a code block or a table scrolls to show a rectangle of its

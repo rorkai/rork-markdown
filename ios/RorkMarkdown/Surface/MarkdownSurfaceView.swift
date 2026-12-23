@@ -537,7 +537,13 @@ package final class MarkdownSurfaceView: UIView {
     private var spokenUnits: [UInt64: SpokenUnit] = [:]
 
     /// The VoiceOver containers of the tables, by the cards of the tables.
-    private var tableElements: [CardID: TableElement] = [:]
+    private var tableElements: [CardID: TableElement] = [:] {
+        didSet {
+            for (id, table) in oldValue where tableElements[id] !== table {
+                table.retire()
+            }
+        }
+    }
 
     /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
     /// a layout pass, which updates the tiles and the strips.

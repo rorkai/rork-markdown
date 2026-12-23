@@ -42,17 +42,26 @@ package struct TableRow {
         (cells, isHeader) = Self.cells(of: unit)
     }
 
-    /// Builds the text of each cell of a row without laying out the row.
+    /// Builds the text of a cell without laying out its row.
     ///
     /// - Parameters:
+    ///   - column: The index of the cell's column.
     ///   - unit: A unit of a table, which holds the table's record and one row.
     ///   - style: The look of the text.
-    /// - Returns: The texts, as ``TableRowLayout/text(ofColumn:)`` gives them for the row's layout.
-    package static func texts(of unit: LayoutUnit, style: LayoutStyle) -> [String] {
-        cells(of: unit).cells.map { cell in
-            let text = BlockText(block: cell.block, source: unit.source, style: style, width: 0)
-            return TableRowLayout.shownText(of: text.string.string)
+    /// - Returns: The text, as ``TableRowLayout/text(ofColumn:)`` gives it for the row's layout, or
+    ///   `nil` if the row has no such cell.
+    package static func text(
+        ofColumn column: Int,
+        in unit: LayoutUnit,
+        style: LayoutStyle
+    ) -> String? {
+        let cells = cells(of: unit).cells
+        guard cells.indices.contains(column) else {
+            return nil
         }
+        let block = cells[column].block
+        let text = BlockText(block: block, source: unit.source, style: style, width: 0)
+        return TableRowLayout.shownText(of: text.string.string)
     }
 
     private static func cells(of unit: LayoutUnit) -> (cells: [Cell], isHeader: Bool) {
