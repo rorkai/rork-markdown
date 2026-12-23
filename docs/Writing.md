@@ -94,7 +94,7 @@ An issue tells someone who has never read the code what goes wrong. One problem 
 
 - Use words that someone who uses an app would use, not the names that the code gives its parts.
 - Describe a behavior by what it does, never by the number of the pull request that added it.
-- Keep related problems in one issue, as a list in its body with one item for each. When you find another one, edit that list instead of adding a comment, so the body alone says what is still wrong.
+- Keep related problems in one issue, as a list in its body with one item for each. When you find another one, edit that list instead of adding a comment, so the body alone says what is still wrong. If you cannot edit the issue, leave a comment, and a maintainer moves the problem into the list.
 - Take an item out of the list when its fix lands.
 
 The problems in these two examples are invented. The first one describes a quote that folds.
@@ -113,7 +113,7 @@ It becomes one more item of that list, and nobody has to read the thread to unde
 
 > - [ ] While a reply is still arriving, a tap on a footnote number can open the next footnote.
 
-[Issue #101](https://github.com/rorkai/rork-markdown/issues/101) has this form for a list of problems, and [issue #248](https://github.com/rorkai/rork-markdown/issues/248) for a single one.
+[Issue #101](https://github.com/rorkai/rork-markdown/issues/101) has this form for a list of problems. [Issue #248](https://github.com/rorkai/rork-markdown/issues/248) describes a single one. It opens with what someone sees and when, and only then gives the cause and the fix, in the words of the code, for the person who works on it.
 
 ## Documents
 
