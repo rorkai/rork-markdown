@@ -251,7 +251,7 @@ enum SampleReplies {
         | Shop | Bucket | Optical | Spare funnel | Delivery | In stock |
         | :-- | --: | --: | --: | :-- | :-: |
         | Acme Garden | 40 € | 85 € | 6 € | 3 to 5 days | yes |
-        | Weather & Co. | 44 € | 79 € | 9 € | Tomorrow, if you order before noon | no |
+        | Weather & Co. | 44 € | 79 € | | Tomorrow, if you order before noon | no |
 
         Set `tip_volume` to 0.2 for the bucket, and compare it with a manual gauge once a month.
         """

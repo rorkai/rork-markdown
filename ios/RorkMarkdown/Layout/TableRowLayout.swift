@@ -594,6 +594,47 @@ package final class TableRowLayout: UnitLayout {
         }
     }
 
+    /// The number of cells, which is at most the number of the table's columns.
+    package var cellCount: Int { cells.count }
+
+    /// Returns the text of a cell, which is empty for a cell without text.
+    package func text(ofColumn column: Int) -> String {
+        Self.shownText(of: cells[column].layout.text)
+    }
+
+    /// Returns what a reader sees of a cell's text, which is a zero-width space in a cell without
+    /// text.
+    static func shownText(of text: String) -> String {
+        text == "\u{200B}" ? "" : text
+    }
+
+    /// Returns the box of a cell with its padding, in the coordinates of the row.
+    package func frame(ofColumn column: Int) -> CGRect {
+        let padding = columns.padding
+        return CGRect(
+            x: cells[column].origin.x - padding.left,
+            y: 0,
+            width: padding.left + cells[column].width + padding.right,
+            height: height
+        )
+    }
+
+    /// Returns the links of a cell that have text to show.
+    package func links(ofColumn column: Int) -> [LinkArea] {
+        let first = links.partitioningIndex { $0.range.lowerBound >= cells[column].start }
+        let end =
+            column + 1 < cells.count
+            ? links.partitioningIndex { $0.range.lowerBound >= cells[column + 1].start }
+            : links.count
+        return links[first..<end].filter { !$0.frames.isEmpty }
+    }
+
+    /// Returns the link whose text is the whole text of a cell, or `nil` for any other cell.
+    package func link(fillingColumn column: Int) -> LinkArea? {
+        let links = links(ofColumn: column)
+        return links.count == 1 && links[0].text == text(ofColumn: column) ? links[0] : nil
+    }
+
     package func top(ofLines range: Range<Int>) -> CGFloat { 0 }
 
     package func bottom(ofLines range: Range<Int>) -> CGFloat { height }
