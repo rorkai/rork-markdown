@@ -19,8 +19,7 @@ final class StreamingReply {
 }
 
 struct StreamingReplyView: View {
-    let pieces: AsyncThrowingStream<String, any Error>
-    @State private var reply = StreamingReply()
+    let reply: StreamingReply
 
     var body: some View {
         ScrollView {
@@ -28,8 +27,5 @@ struct StreamingReplyView: View {
                 .padding()
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .task {
-            try? await reply.receive(pieces)
-        }
     }
 }

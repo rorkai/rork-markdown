@@ -42,7 +42,7 @@ The line resolves once 0.1.0 is released. Until then, clone the repository, set 
 
 ## Usage
 
-Show a reply with the `Markdown` view. Pass the whole text each time it grows, and set `isComplete` once it stops. In this example, a model collects the pieces of the reply as they arrive, and the view shows them. The code is [a file of the demo app](ios/Demo/Demo/StreamingReply.swift).
+Show a reply with the `Markdown` view. Pass the whole text each time it grows, and set `isComplete` once it stops. In this example, a model collects the pieces of the reply as they arrive, and the view shows them. Call `receive(_:)` with the stream of your language model where your app sends the question. The code is [a file of the demo app](ios/Demo/Demo/StreamingReply.swift).
 
 ```swift
 import RorkMarkdown
@@ -66,8 +66,7 @@ final class StreamingReply {
 }
 
 struct StreamingReplyView: View {
-    let pieces: AsyncThrowingStream<String, any Error>
-    @State private var reply = StreamingReply()
+    let reply: StreamingReply
 
     var body: some View {
         ScrollView {
@@ -75,9 +74,6 @@ struct StreamingReplyView: View {
                 .padding()
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .task {
-            try? await reply.receive(pieces)
-        }
     }
 }
 ```
@@ -86,7 +82,7 @@ struct StreamingReplyView: View {
 - Code blocks have the name of their language and a copy button, and a highlighter that you write colors the code.
 - The reader can select and copy the text, open or share a link from its menu, and listen to the reply with VoiceOver.
 - Styles change the look of each kind of block, and your own views can draw images and code blocks.
-- The text that the reader sees stays in place while a reply grows.
+- A reader at the end follows the reply as it grows, and a reader who has scrolled up keeps their place.
 
 The [overview of the documentation](ios/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) lists everything that the view shows and what it leaves out, and names the API for each. To read it with all of its links, add the package and choose Product › Build Documentation in Xcode. `make demo` opens the demo app on a simulator.
 
@@ -127,7 +123,7 @@ An append can end in the middle of syntax, such as the opening `**` of bold text
 
 The app applies the patches to the reply that it shows and gives the core the text and the fonts of each paragraph that changed. The core breaks the lines, places the glyphs and returns a display list, which the app draws. Formulas go through the core in the same way.
 
-The core has hard limits on its input, so that no reply can stall the app. Once a reply nests more than 61 quotes or 30 lists in one another, the rest of it shows as plain text.
+The core has hard limits on its input. Once a reply nests about 60 quotes or 30 lists in one another, for example, the rest of it shows as plain text.
 
 ## Requirements
 

@@ -30,8 +30,7 @@ final class StreamingReply {
 }
 
 struct StreamingReplyView: View {
-    let pieces: AsyncThrowingStream<String, any Error>
-    @State private var reply = StreamingReply()
+    let reply: StreamingReply
 
     var body: some View {
         ScrollView {
@@ -39,14 +38,12 @@ struct StreamingReplyView: View {
                 .padding()
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .task {
-            try? await reply.receive(pieces)
-        }
     }
 }
 ```
 
-If the stream fails, the example leaves the text that arrived on the screen. A chat of several
+Call `receive(_:)` with the stream of your language model where your app sends the question. If the
+stream fails, the function throws, and the text that arrived stays on the screen. A chat of several
 messages is in <doc:ShowingAConversation>.
 
 ### What the view shows
@@ -102,9 +99,8 @@ and `.tint(_:)`, so these have no effect on the text. Set its colors in one of t
 - A ``MarkdownListStyle`` sets the indent, the markers and the spacing of lists at each level, and a
   ``MarkdownBlockQuoteStyle`` sets the text, the indent and the line of quotes.
 - A ``MarkdownMathBlockStyle`` changes formulas on lines of their own.
-- Text attributes for a ``MarkdownInlineElement`` color or underline text inside the blocks, such as
-  links, code spans and formulas in a line. Pass them to
-  ``SwiftUICore/View/markdownTextAttributes(_:for:)``.
+- Text attributes for a ``MarkdownInlineElement`` set the look of links, code spans and formulas in a
+  line, such as their color. Pass them to ``SwiftUICore/View/markdownTextAttributes(_:for:)``.
 - ``SwiftUICore/View/markdownBlockSpacing(_:)`` sets the space between blocks.
 
 To color code by its syntax, write a ``MarkdownCodeHighlighter`` and pass it to
@@ -118,9 +114,10 @@ renderer to pick.
 ### What the view leaves out
 
 - HTML shows as its tags. Only a `<br>` in a table cell starts a new line.
-- Footnotes show as the text they are written in.
+- Footnotes are not read. A mark such as `[^1]` shows as text, or as a link if its note is only an
+  address.
 - An image in a table cell always shows its alternative text.
-- Once a text nests more than 61 quotes or 30 lists in one another, the rest of it shows as plain text.
+- Once a text nests about 60 quotes or 30 lists in one another, the rest of it shows as plain text.
 - A text of 40 KB or more that opens at once, such as a long finished reply, has an estimated height
   until its layout is done.
 
