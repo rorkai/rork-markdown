@@ -176,7 +176,7 @@ package struct BlockBackground: Equatable, Sendable {
     /// a box, as in a rounded rectangle of SwiftUI.
     ///
     /// With a larger radius, Core Animation draws the sides of a short box with a point in the
-    /// middle.
+    /// middle (iOS 27.2 simulator, 2026-12-24).
     ///
     /// - Parameter size: The size of the box in points.
     /// - Returns: The background to draw in the box.
