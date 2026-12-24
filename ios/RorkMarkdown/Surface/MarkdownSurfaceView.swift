@@ -5251,14 +5251,19 @@ private final class ReaderPlace {
         }
     }
 
-    /// Returns to the end in the next layout pass if the last finger lifted without leaving it.
+    /// Returns to the end in the next layout pass if the content grew under the last finger and the
+    /// reader did not leave the end.
+    ///
+    /// No view scrolls if the reader is still at the end. A scroll while text is selected would end
+    /// following, although the reply has not changed.
     private func readerLetGo(of scrollView: UIScrollView) {
         let end = Self.end(of: scrollView, growth: 0)
         isAboveEndAfterTouch = scrollView.contentOffset.y < end - 1
-        if !isAboveEndAfterTouch {
+        if isAboveEndAfterTouch {
+            returnToEnd()
+        } else {
             lastEnd = end
         }
-        returnToEnd()
     }
 
     /// Returns whether a finger is on the scroll view.

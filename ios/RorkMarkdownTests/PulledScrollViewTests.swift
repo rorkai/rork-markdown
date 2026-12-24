@@ -138,6 +138,20 @@ func readerWhoFlicksUpAfterTheReplyOutgrewThePullLeavesTheEnd() async throws {
     #expect(chat.scrollView.contentOffset.y == end + 80)
 }
 
+extension SelectionTests {
+    @Test("A reader still follows the end after a selection during which nothing changed")
+    func selectionWithoutAChangeKeepsFollowing() async throws {
+        let chat = try await PulledChat()
+        chat.touchDown()
+        try chat.selectText()
+        chat.lift(decelerates: false)
+        chat.clearSelection()
+        await chat.stream(paragraphs: 40)
+
+        #expect(chat.scrollView.contentOffset.y == chat.end)
+    }
+}
+
 /// A scroll view that counts as touched or as bouncing while a test says so, because a test cannot
 /// make a touch.
 private final class PulledScrollView: UIScrollView {
@@ -166,6 +180,7 @@ private struct PulledChat {
         window = try makeWindow()
         scrollView.contentInsetAdjustmentBehavior = .never
         surface.keepsVisibleContentInPlace = true
+        surface.allowsTextSelection = true
         surface.reply = document.layout
         scrollView.addSubview(surface)
         window.addSubview(scrollView)
@@ -217,6 +232,17 @@ private struct PulledChat {
             recognizer.touchesBegan([touch], with: UIEvent())
         }
         scrollView.isTouched = true
+    }
+
+    /// Selects the first characters of the reply.
+    func selectText() throws {
+        let start = try #require(document.layout.textStart)
+        surface.selection = (start, ReplyTextPosition(unit: start.unit, offset: 5))
+    }
+
+    func clearSelection() {
+        surface.selection = nil
+        surface.layoutIfNeeded()
     }
 
     /// Ends the touch, after which the scroll view comes to rest or decelerates.
