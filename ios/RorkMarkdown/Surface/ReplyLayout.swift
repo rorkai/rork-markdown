@@ -873,6 +873,16 @@ package final class ReplyLayout {
     /// counts as ended even without a line break.
     package private(set) var isComplete = false
 
+    /// How many times the reply has got more text or has ended since its first text, as a reply
+    /// that streams does.
+    ///
+    /// A new layout of the same text does not count. A text that replaces another, as in a cell that
+    /// a list uses again, counts only if it ends the reply.
+    package private(set) var updateCount: UInt64 = 0
+
+    /// Whether the reply has got a text.
+    private var hasText = false
+
     private var entries: [Entry] = []
     private var positions: [Key: Int] = [:]
 
@@ -1847,6 +1857,10 @@ package final class ReplyLayout {
         awaitedText = nil
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
+        if hasText, completes || !changes.startsNewGeneration {
+            updateCount += 1
+        }
+        hasText = true
         let anchorLocation = locateAnchor()
         let lastBlock = blockCount > 0 ? entries[blockCount - 1].key : nil
         let earlierHeight = height

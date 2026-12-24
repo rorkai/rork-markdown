@@ -29,6 +29,15 @@ struct TranscriptView: View {
 }
 ```
 
+Once a reply has got more text or has ended, the transcript also stays at its end when your app adds
+other content, such as a row of buttons below the finished reply. That ends when the reader touches
+the transcript, so a section that opens under a tap does not move away. It starts again when a reply
+gets more text. If your app scrolls as it adds the content, the transcript goes where your app
+scrolls.
+
+A `LazyVStack` does not stay at its end when a row appears with an animation, because it first
+estimates the height of that row (iOS 27.2 simulator, 2026-12-24).
+
 ### Use a stack that lays out every message
 
 A `LazyVStack` creates only the rows near the visible area, and it estimates the height of the

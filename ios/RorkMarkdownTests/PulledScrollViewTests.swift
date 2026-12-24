@@ -154,6 +154,98 @@ func readerWhoFlicksUpAfterTheReplyOutgrewThePullLeavesTheEnd() async throws {
     #expect(chat.scrollView.contentOffset.y == end + 80)
 }
 
+@MainActor
+@Test("A reader at the end stays there when the app adds content below a finished reply")
+func readerAtTheEndSeesWhatTheAppAddsBelowAReply() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 40)
+    let end = chat.end
+    chat.addContentBelow(50)
+
+    #expect(chat.scrollView.contentOffset.y == end + 50)
+}
+
+@MainActor
+@Test("A reader above the end stays there when the app adds content below a finished reply")
+func readerAboveTheEndStaysThereWhenTheAppAddsContent() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 40)
+    let offset = chat.end - 30
+    chat.scrollView.contentOffset.y = offset
+    chat.addContentBelow(50)
+
+    #expect(chat.scrollView.contentOffset.y == offset)
+}
+
+@MainActor
+@Test("Content that opens after a tap leaves a reader at the end where they are")
+func contentThatOpensAfterATapDoesNotScroll() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 40)
+    let end = chat.end
+    chat.touchDown()
+    chat.lift(decelerates: false)
+    await chat.layOutAgain()
+    chat.addContentBelow(50)
+
+    #expect(chat.scrollView.contentOffset.y == end)
+}
+
+@MainActor
+@Test("Content that loads below a text that has not changed leaves the reader where they are")
+func contentBelowATextThatHasNotChangedDoesNotScroll() async throws {
+    let chat = try await PulledChat()
+    let end = chat.end
+    chat.addContentBelow(50)
+
+    #expect(chat.scrollView.contentOffset.y == end)
+}
+
+@MainActor
+@Test("Content that loads below a text that replaced another leaves the reader where they are")
+func contentBelowATextThatReplacedAnotherDoesNotScroll() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 40, of: "Line")
+    chat.scrollView.contentOffset.y = chat.end
+    let end = chat.end
+    chat.addContentBelow(50)
+
+    #expect(chat.scrollView.contentOffset.y == end)
+}
+
+@MainActor
+@Test("An animated scroll that the app starts as it adds content below a reply goes on")
+func appScrollsAsItAddsContentBelowAReply() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 40)
+    chat.addContentBelow(50, scrolls: false)
+    chat.scrollView.setContentOffset(.zero, animated: true)
+    try #require(chat.scrollView.isScrollAnimating)
+    chat.layOut()
+
+    #expect(chat.scrollView.isScrollAnimating)
+    #expect(chat.scrollView.contentOffset.y < chat.end - 1)
+}
+
+@MainActor
+@Test("Views stop following content whose height shrinks again as soon as they scroll to its end")
+func contentWithAnEstimatedHeightIsNotFollowedForEver() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 40)
+    let end = chat.end
+    chat.addContentBelow(1_000)
+    try #require(chat.scrollView.contentOffset.y == end + 1_000)
+    chat.addContentBelow(-1_000)
+    let offset = chat.scrollView.contentOffset.y
+    chat.addContentBelow(1_000)
+    #expect(chat.scrollView.contentOffset.y == offset)
+
+    chat.scrollView.contentOffset.y = chat.end
+    await chat.stream(paragraphs: 41)
+    chat.addContentBelow(50)
+    #expect(chat.scrollView.contentOffset.y == chat.end)
+}
+
 extension SelectionTests {
     @Test("A reader still follows the end after a selection during which nothing changed")
     func selectionWithoutAChangeKeepsFollowing() async throws {
@@ -213,15 +305,18 @@ private struct PulledChat {
 
     /// Changes the reply to a number of short paragraphs and gives the view the reply's height.
     ///
+    /// Another `name` at the start of the paragraphs replaces the text that the reply had.
+    ///
     /// With `showsNewEnd`, the scroll view goes to its new end while its content size changes, as a
     /// SwiftUI `List` at its end does. Without `scrolls`, the view does not get the layout pass in
     /// which it scrolls.
     func stream(
         paragraphs count: Int,
+        of name: String = "Paragraph",
         showsNewEnd: Bool = false,
         scrolls: Bool = true
     ) async {
-        let text = (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+        let text = (0..<count).map { "\(name) \($0)" }.joined(separator: "\n\n")
         document.update(text: text, isComplete: false)
         await document.layout.laidOut()
         surface.frame.size.height = surface.intrinsicContentSize.height
@@ -229,6 +324,28 @@ private struct PulledChat {
         if scrolls {
             surface.layoutIfNeeded()
         }
+    }
+
+    /// Makes the content taller below the reply, as an app does with a row of buttons.
+    ///
+    /// Without `scrolls`, the reply's view does not get the layout pass in which it scrolls.
+    func addContentBelow(_ height: CGFloat, scrolls: Bool = true) {
+        scrollView.contentSize.height += height
+        if scrolls {
+            layOut()
+        }
+    }
+
+    /// Lays out the same text of the reply again, as a change of its style does.
+    func layOutAgain() async {
+        document.layout.setStyle(TextSize.standard.style)
+        await document.layout.laidOut()
+        surface.layoutIfNeeded()
+    }
+
+    /// Gives the reply's view a layout pass.
+    func layOut() {
+        surface.layoutIfNeeded()
     }
 
     private func resizeContent(showsNewEnd: Bool) {

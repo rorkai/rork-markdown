@@ -5,10 +5,13 @@ extension View {
     ///
     /// When a reply changes, its Markdown view sets the content offset of the scroll view so that
     /// the reader keeps following the end, or so that the text at the top of the visible area
-    /// stays in place. Disable this if the host sets the content offset itself, as a chat does
-    /// whose collection view layout keeps the end in place, because two owners would undo each
-    /// other's moves. Following the end is then the host's job, and so is keeping text in place
-    /// that the reader has selected.
+    /// stays in place. The views also follow the end when the host adds other content below a reply
+    /// that has changed, such as a row of buttons, until the reader touches the scroll view.
+    ///
+    /// Disable this if the host sets the content offset itself, as a chat does whose collection
+    /// view layout keeps the end in place, because two owners would undo each other's moves.
+    /// Following the end is then the host's job, and so is keeping text in place that the reader
+    /// has selected.
     ///
     /// In a `UITableView`, the Markdown views only follow the end, once the reader or your app has
     /// scrolled to it. A chat that is too short to scroll therefore stays at its top as a reply
