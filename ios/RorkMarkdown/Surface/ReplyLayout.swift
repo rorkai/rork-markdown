@@ -273,8 +273,16 @@ package struct PlacedCard {
     package let style: LayoutStyle
 
     /// The color, the corners and the border of the card, or `nil` for a card without them.
+    ///
+    /// The corner radius is at most half the height and half the width of the card, as in a rounded
+    /// rectangle of SwiftUI. With a larger one, Core Animation draws the sides of a short card with
+    /// a point in the middle.
     package var background: BlockBackground? {
-        kind.background(in: style)
+        guard var background = kind.background(in: style) else {
+            return nil
+        }
+        background.cornerRadius = min(background.cornerRadius, frame.width / 2, frame.height / 2)
+        return background
     }
 
     /// The look of the row with the language and the copy button, which only code blocks have.

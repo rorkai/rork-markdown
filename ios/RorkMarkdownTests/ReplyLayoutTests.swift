@@ -805,6 +805,21 @@ func codeCardKeepsEarlierStyleUntilTheTextChanges() async throws {
 }
 
 @MainActor
+@Test("A card shorter than twice its corner radius rounds its corners by half its height")
+func shortCardRoundsItsCornersByHalfItsHeight() async throws {
+    var style = TextSize.standard.style
+    style.codeHeader = nil
+    style.codeBlockPadding = LayoutStyle.codeBlockInsets
+    let reply = unlaidOut(codeBetweenParagraphs, style: style)
+    await reply.laidOut()
+    let card = try #require(reply.cards(in: .infinite).first)
+    let radius = try #require(style.codeBlockBackground?.cornerRadius)
+    try #require(card.frame.height < 2 * radius)
+
+    #expect(card.background?.cornerRadius == card.frame.height / 2)
+}
+
+@MainActor
 @Test("A style set before the first layout places the code cards in that style at once")
 func styleBeforeFirstLayoutPlacesCodeCardsInIt() async throws {
     let whole = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 10_000)
