@@ -5727,6 +5727,7 @@ private final class ReaderPlace {
         noteAnimation(of: scrollView)
         if animationWasPastEnd, scrollView is UICollectionView || scrollView is UITableView {
             scrollView.stopScrollingAndZooming()
+            animationWasPastEnd = false
         }
         if movedToEndInBounce, scrollView.isDecelerating {
             scrollView.stopScrollingAndZooming()
