@@ -5734,6 +5734,10 @@ private final class ReaderPlace {
             offset = scrollView.contentOffset.y
             return
         }
+        if movedToEndInBounce, scrollView.isDecelerating {
+            scrollView.stopScrollingAndZooming()
+        }
+        movedToEndInBounce = false
         let target = target(in: scrollView, shift: shift, growth: 0, hasSelection: hasSelection)
         if isTouched(scrollView) || isAboveEndAfterTouch && scrollView.isDecelerating {
             offset += shift
@@ -5750,10 +5754,6 @@ private final class ReaderPlace {
             scrollView.stopScrollingAndZooming()
             animationWasPastEnd = false
         }
-        if movedToEndInBounce, scrollView.isDecelerating {
-            scrollView.stopScrollingAndZooming()
-        }
-        movedToEndInBounce = false
         guard scrollView.contentOffset.y != target else {
             return
         }
