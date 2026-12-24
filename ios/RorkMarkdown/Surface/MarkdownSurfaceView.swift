@@ -431,8 +431,11 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
-    /// The heights of the enclosing collection view cell and of the view at the first change of the
-    /// reply since the cell took its height, or `nil` before a reply has changed in a cell.
+    /// Whether the view scrolls to the end again when the size of the content changes.
+    private var scrollsAfterContentGrows = false
+
+    /// The heights of the enclosing cell and of the view at the first change of the reply since the
+    /// cell took its height, or `nil` before a reply has changed in a cell.
     private var heightsBeforeGrowth: (cell: CGFloat, view: CGFloat)?
 
     /// The reader's place in the enclosing scroll view, or `nil` while
@@ -941,6 +944,10 @@ package final class MarkdownSurfaceView: UIView {
     /// scrolling earlier would move the visible text for a frame. A collection view that scrolled
     /// for the new height itself also has to take the height into its content first, because the
     /// end of the content is not known before.
+    ///
+    /// A cell can take the height later than its view. If the reader follows the end, the view then
+    /// scrolls again once the content has grown. It must not scroll again before, because a table
+    /// view that inserts rows ignores the scroll and still asks for another layout pass.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale,
@@ -956,6 +963,8 @@ package final class MarkdownSurfaceView: UIView {
                 by: isInHiddenCell ? 0 : shift,
                 isHeld: isHeld(scrollView)
             )
+            scrollsAfterContentGrows =
+                readerPlace.followsEnd && growthBeforeCell != 0 && !isInHiddenCell
         }
     }
 
@@ -967,8 +976,8 @@ package final class MarkdownSurfaceView: UIView {
         scrollView is UICollectionView && enclosingCell?.isHidden == true
     }
 
-    /// The points that the view has grown and the enclosing collection view cell has not, or 0 if no
-    /// cell holds the view.
+    /// The points that the view has grown and the enclosing cell has not, or 0 if no cell holds the
+    /// view.
     ///
     /// The view gets its new height before the cell does. Once the cell takes another height, the
     /// growth is over, so a later change of other content in the cell does not count.
@@ -993,13 +1002,17 @@ package final class MarkdownSurfaceView: UIView {
         return growthBeforeCell / 2
     }
 
-    /// The collection view cell that holds the view, or a header or footer that does.
-    fileprivate var enclosingCell: UICollectionReusableView? {
+    /// The cell of a collection view or a table view that holds the view, or a header or footer of a
+    /// collection view that does.
+    fileprivate var enclosingCell: UIView? {
         var ancestor = superview
-        while let view = ancestor, !(view is UICollectionReusableView) {
+        while let view = ancestor, view !== scrollView {
+            if view is UICollectionReusableView || view is UITableViewCell {
+                return view
+            }
             ancestor = view.superview
         }
-        return ancestor as? UICollectionReusableView
+        return nil
     }
 
     /// Scrolls to the reader's place in the next layout pass at the reply's height.
@@ -1158,9 +1171,7 @@ package final class MarkdownSurfaceView: UIView {
                 startsOver: startsOver,
                 isHeld: isHeld(scrollView)
             )
-            if scrollView is UICollectionView, let cell = enclosingCell,
-                cell.bounds.height != heightsBeforeGrowth?.cell
-            {
+            if let cell = enclosingCell, cell.bounds.height != heightsBeforeGrowth?.cell {
                 heightsBeforeGrowth = (cell.bounds.height, bounds.height)
             }
             pendingShift = (pendingShift ?? 0) + (isInHiddenCell ? 0 : anchorShift)
@@ -1944,6 +1955,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingShift = nil
+            scrollsAfterContentGrows = false
             heightsBeforeGrowth = nil
         }
         scrollView = enclosing
@@ -1958,6 +1970,10 @@ package final class MarkdownSurfaceView: UIView {
                 self?.readerPlace?.contentSizeChanges(in: scrollView, isPrior: isPrior)
                 if !isPrior, let self {
                     self.readerPlace?.awaitsContentSize = false
+                    if self.scrollsAfterContentGrows {
+                        self.scrollsAfterContentGrows = false
+                        self.pendingShift = self.pendingShift ?? 0
+                    }
                     if self.pendingShift != nil || self.readerPlace?.movesWithText(of: self) == true
                     {
                         self.setNeedsLayout()
@@ -5087,7 +5103,7 @@ private final class ReaderPlace {
     private var offset: CGFloat = 0
 
     /// Whether the reader follows the end of the content.
-    private var followsEnd = false
+    private(set) var followsEnd = false
 
     /// Whether the next change of a reply takes the place from the scroll view.
     ///

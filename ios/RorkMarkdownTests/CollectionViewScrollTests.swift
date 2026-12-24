@@ -139,6 +139,18 @@ func readerAtTheEndFollowsAReplyAfterRowsChanged(growth: [Int: CGFloat]) async t
 }
 
 @MainActor
+@Test("A reader at the end sees each new line of a reply that begins on the screen")
+func readerAtTheEndFollowsAReplyThatBeginsOnScreen() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+
+    for count in 9...12 {
+        await list.stream(titled(count))
+        #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    }
+}
+
+@MainActor
 @Test("A reader who scrolls away from the end of a collection view stays there as rows grow")
 func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
     let list = try await ListWithRowsAroundAReply()
@@ -339,12 +351,18 @@ private final class ListWithRowsAroundAReply {
 
     /// Changes the text of the reply and gives its view and its row the new height.
     func stream(_ text: String) async {
-        document.update(text: text, isComplete: false)
+        await change { $0.update(text: text, isComplete: false) }
+    }
+
+    /// Changes the reply and gives its view the new height, and then its row.
+    ///
+    /// The view of a row that sizes itself lays out at its new height before the row takes it.
+    func change(_ update: (ReplyDocument) -> Void) async {
+        update(document)
         await document.layout.laidOut()
         surface.frame.size.height = document.layout.height
-        layout.heights[2] = document.layout.height
-        layout.invalidateLayout()
-        window.layoutIfNeeded()
+        surface.layoutIfNeeded()
+        grow([2: document.layout.height - layout.heights[2]])
     }
 }
 
