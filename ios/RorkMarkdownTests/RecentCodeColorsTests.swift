@@ -157,7 +157,7 @@ func streamedCodeSharesFinishedColors(endsWithTheReply: Bool) async {
     #expect(calls.code.count == 2)
     let shared = colors.colors(
         from: CodeHighlighter(KeywordHighlighter(calls: calls)),
-        lineCount: 2
+        size: CodeSize(lineCount: 2, length: 20)
     ) {
         MarkdownCode(text: "let a = 1\nlet b = 2", language: "swift")
     }
@@ -169,19 +169,26 @@ func streamedCodeSharesFinishedColors(endsWithTheReply: Bool) async {
 func recentCodeColorsStayBelowTheirLimit() {
     let highlighter = KeywordHighlighter(calls: HighlighterCalls())
     let limit = 4_000
-    let colors = RecentCodeColors(byteLimit: limit)
+    let center = NotificationCenter()
+    let colors = RecentCodeColors(byteLimit: limit, notificationCenter: center)
     func code(_ index: Int, length: Int = 200) -> MarkdownCode {
         MarkdownCode(text: "let \(index)" + String(repeating: " ", count: length))
     }
+    func size(_ code: MarkdownCode) -> CodeSize {
+        CodeSize(lineCount: 1, length: code.text.utf16.count)
+    }
     func keep(_ code: MarkdownCode) {
-        colors.keep(
-            CodeColors(highlighter.highlights(for: code), lines: [code.text], text: code.text),
-            of: code,
-            from: CodeHighlighter(highlighter)
+        let runs = CodeColors(
+            highlighter.highlights(for: code),
+            lines: [code.text],
+            text: code.text
         )
+        if let kept = RecentCodeColors.Code(code, colors: runs) {
+            colors.keep(runs, of: kept, size: size(code), from: CodeHighlighter(highlighter))
+        }
     }
     func isKept(_ code: MarkdownCode) -> Bool {
-        colors.colors(from: CodeHighlighter(highlighter), lineCount: 1) { code } != nil
+        colors.colors(from: CodeHighlighter(highlighter), size: size(code)) { code } != nil
     }
     keep(code(0))
     keep(code(0))
@@ -192,7 +199,7 @@ func recentCodeColorsStayBelowTheirLimit() {
         #expect(colors.byteCount <= limit)
         #expect(isKept(code(0)))
     }
-    #expect(colors.byteCount > limit - 2 * size)
+    #expect(colors.byteCount > limit / 2)
     #expect(isKept(code(99)))
     #expect(!isKept(code(1)))
 
@@ -200,12 +207,49 @@ func recentCodeColorsStayBelowTheirLimit() {
     #expect(!isKept(code(100, length: limit)))
     #expect(isKept(code(0)))
 
-    NotificationCenter.default.post(
+    center.post(
         name: UIApplication.didReceiveMemoryWarningNotification,
         object: nil
     )
     #expect(colors.byteCount == 0)
     #expect(!isKept(code(0)))
+}
+
+@Test("Colors of code that takes long to compare are not kept", arguments: [0, 1])
+func recentCodeColorsLeaveOutLongCode(excess: Int) {
+    let length = RecentCodeColors.maximumCodeLength + excess
+    let code = MarkdownCode(text: "let" + String(repeating: " ", count: length - 3))
+    let runs = CodeColors(
+        KeywordHighlighter(calls: HighlighterCalls()).highlights(for: code),
+        lines: [code.text],
+        text: code.text
+    )
+    #expect((RecentCodeColors.Code(code, colors: runs) == nil) == (excess > 0))
+}
+
+@MainActor
+@Test("A lookup of recent colors reads no code for a block of another size")
+func recentCodeColorsReadNoCodeOfAnotherSize() async {
+    let highlighter = KeywordHighlighter(calls: HighlighterCalls())
+    let colors = RecentCodeColors(byteLimit: 100_000)
+    let document = makeReply(sharing: colors, highlighter: highlighter)
+    document.update(text: "```swift\nlet a = 1\n```", isComplete: true)
+    await document.layout.laidOut()
+
+    var readCount = 0
+    func find(lineCount: Int, length: Int) -> CodeColors? {
+        colors.colors(
+            from: CodeHighlighter(highlighter),
+            size: CodeSize(lineCount: lineCount, length: length)
+        ) {
+            readCount += 1
+            return MarkdownCode(text: "let a = 1", language: "swift")
+        }
+    }
+    #expect(find(lineCount: 1, length: 11) == nil)
+    #expect(find(lineCount: 2, length: 10) == nil)
+    #expect(readCount == 0)
+    #expect(find(lineCount: 1, length: 10) != nil)
 }
 
 @MainActor

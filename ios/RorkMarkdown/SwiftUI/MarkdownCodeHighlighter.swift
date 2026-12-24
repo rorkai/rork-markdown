@@ -28,10 +28,12 @@ public import SwiftUI
 /// provider, never equals the one before, and the whole block then lays out again.
 ///
 /// A view compares highlighters with `==` and colors its code again only when the highlighter
-/// changes. Markdown views also share the colors of finished code that they showed recently. A
-/// new view of the same text and language with an equal highlighter then shows the code in its
-/// colors from the start, without a call. Equal highlighters must therefore return the same runs
-/// for the same code. When a highlighter returns no runs, the next view calls it again.
+/// changes. Markdown views also share the colors of finished code that they showed recently, as
+/// long as the code is not very long and the colors take little memory. A new view of the same
+/// text and language with an equal highlighter then takes them without a call. The built-in code
+/// block shows them in its first frame, unless the document was laid out before it had a view.
+/// Equal highlighters must therefore return the same runs for the same code. When a highlighter
+/// returns no runs, the next view calls it again.
 ///
 /// ```swift
 /// struct TodoHighlighter: MarkdownCodeHighlighter {

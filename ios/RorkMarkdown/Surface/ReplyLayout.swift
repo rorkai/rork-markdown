@@ -1092,7 +1092,7 @@ package final class ReplyLayout {
 
         /// The code that the latest highlighter call received, once ``codeColors`` holds its colors
         /// and until the finished block shares them.
-        var coloredCode: MarkdownCode?
+        var coloredCode: RecentCodeColors.Code?
 
         /// Whether a highlighter call for the block has not returned yet.
         var isHighlighting = false
@@ -1559,8 +1559,8 @@ package final class ReplyLayout {
     }
 
     private struct HighlightResult: Sendable {
-        /// The code that the highlighter colored, or `nil` if it returned no runs.
-        let code: MarkdownCode?
+        /// The code that the highlighter colored, or `nil` if its colors are not shared.
+        let code: RecentCodeColors.Code?
         let colors: CodeColors
 
         /// The first line whose colors changed, or `nil` if none did.
@@ -5506,7 +5506,7 @@ package final class ReplyLayout {
         else {
             return false
         }
-        let colors = recentCodeColors.colors(from: highlighter, lineCount: lineCount) {
+        let colors = recentCodeColors.colors(from: highlighter, size: plan.codeSize) {
             MarkdownCode(
                 text: plan.codeLines(0..<lineCount).joined(separator: "\n"),
                 language: plan.codeLanguage
@@ -5532,7 +5532,12 @@ package final class ReplyLayout {
             return
         }
         entries[index].coloredCode = nil
-        recentCodeColors?.keep(entry.codeColors, of: code, from: codeHighlighter)
+        recentCodeColors?.keep(
+            entry.codeColors,
+            of: code,
+            size: entry.plan.codeSize,
+            from: codeHighlighter
+        )
     }
 
     /// Returns whether a later block or the end of the reply closed a block.
@@ -5640,13 +5645,13 @@ package final class ReplyLayout {
         if lines.count > request.lineCount {
             lines.removeSubrange(request.lineCount...)
         }
-        var code: MarkdownCode?
+        var code: RecentCodeColors.Code?
         var colors = CodeColors()
         if !lines.isEmpty {
             let text = lines.joined(separator: "\n")
             let received = MarkdownCode(text: text, language: request.language)
             colors = CodeColors(highlighter.highlights(for: received), lines: lines, text: text)
-            code = colors.hasRuns ? received : nil
+            code = RecentCodeColors.Code(received, colors: colors)
         }
         let firstChange = colors.firstDifference(from: request.previous)
         return HighlightResult(
