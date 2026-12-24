@@ -32,14 +32,16 @@ let row = UICollectionView.CellRegistration<UICollectionViewCell, Message> { cel
 }
 ```
 
-Dequeue the cell with this registration in your data source, and pass it the message of the row.
+Create the registration once, such as in `viewDidLoad()`. Dequeue the cell with it in your data
+source, and pass it the message of the row.
 Use a layout whose rows size themselves, such as a list layout or a compositional layout with
 estimated heights.
 
 ### Update a reply without a new snapshot
 
-Change the text of the message. The message is observable, so SwiftUI updates the row that shows it,
-and the cell takes its new height by itself. Apply a snapshot only when a message comes or goes.
+Change the text of the message, and set `isComplete` when the reply ends. The message is observable,
+so SwiftUI updates the row that shows it, and the cell takes its new height by itself. Apply a
+snapshot only when a message comes or goes.
 
 ### Open at the latest message
 
@@ -55,15 +57,16 @@ grows. Scroll to the last row again when the reader sends a message.
 
 ### Keep the reader's place
 
-A reader who is at the end follows it as a reply grows. A reader who is anywhere else keeps the text
-that they see, also when the width of the collection view changes, such as when the phone turns.
+A reader who is at the end follows it as a reply grows. A reader who is anywhere else stays at the
+same paragraph, also when the width of the collection view changes, such as when the phone turns.
 None of this needs code of yours.
 
 A tap on the chat or a pull past its end while a reply grows can stop the chat from following that
 reply. It follows the next one if the reader scrolls to the end after the reply has ended.
 
-A `UITableView` whose rows size themselves works the same way, except that a new width can move the
-text of a reader who isn't at the end.
+In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A
+chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
+view sets the content offset in all other cases, and a new width can move the text on the screen.
 
 ### Set styles inside the configuration
 
@@ -93,9 +96,11 @@ list past its end or while an animated scroll takes the reader away from the end
 shorter, UIKit scrolls back to the end with an animation and adds the rest of it to every other
 move, so the collection view stops that animation first (iOS 26.5 and 27.2 simulators, 2026-12-24).
 
-It differs from the Markdown views in two ways. It goes on following the end while the reader
-selects text. At a new width, it keeps the place of a reader at the end only, because it doesn't
-know which text another reader sees.
+The Markdown views keep the place better, because they know where the text is. The collection view
+knows only the height of a row. If a picture above the reader in the streaming reply gets a larger
+box, the text on the screen moves down. At a new width, only a reader at the end stays in place. The
+collection view also goes on following the end while the reader selects text, which the Markdown
+views don't.
 
 ```swift
 final class ChatCollectionView: UICollectionView {
@@ -147,7 +152,7 @@ final class ChatCollectionView: UICollectionView {
             }
             contentOffset.y = end
         } else if !isScrollAnimating, let distanceFromTop, let topOfStreamingRow {
-            contentOffset.y = topOfStreamingRow + distanceFromTop
+            contentOffset.y = min(topOfStreamingRow + distanceFromTop, end)
         }
     }
 
