@@ -884,11 +884,16 @@ extension ReplyLayout {
     }
 
     /// Returns whether a UTF-16 code unit belongs to a letter, a digit, an emoji or another
-    /// character that a long press can select by itself, unlike a space or punctuation.
+    /// character that a long press can select by itself, unlike a space, punctuation or an
+    /// invisible character.
     private static func isPartOfWord(_ character: unichar) -> Bool {
-        guard let character = Unicode.Scalar(character).map(Character.init) else {
+        guard let scalar = Unicode.Scalar(character) else {
             return true
         }
+        guard !scalar.properties.isDefaultIgnorableCodePoint else {
+            return false
+        }
+        let character = Character(scalar)
         return character.isASCII
             ? character.isLetter || character.isNumber
             : !character.isWhitespace && !character.isPunctuation

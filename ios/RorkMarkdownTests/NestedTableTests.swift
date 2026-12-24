@@ -221,6 +221,22 @@ func longPressBesideAScrolledCardFindsShownWord(text: String, engine: TextEngine
 
 @MainActor
 @Test(
+    "A touch beside a card reaches the bracket before an invisible character",
+    arguments: TextEngine.allCases
+)
+func touchBesideACardReachesTheLastBracket(engine: TextEngine) async throws {
+    let text = "> | Price (USD)\u{200B} |\n> | --- |\n> | 20 |"
+    let reply = await laidOutReply(text, engine: engine).layout
+    let card = try #require(cards(of: reply).first)
+    let header = try #require(reply.allUnits().first { $0.card == card.id })
+    let y = header.top + header.layout.height / 2
+    let caret = try #require(reply.closestPosition(to: CGPoint(x: reply.width, y: y))).offset
+    #expect(card.frame.maxX < reply.width)
+    #expect(caret >= "Price (USD)".utf16.count)
+}
+
+@MainActor
+@Test(
     "The marker of an item that starts with a table sits on the baseline of the header row",
     arguments: TextEngine.allCases
 )
