@@ -792,6 +792,14 @@ package final class ReplyLayout {
         }
     }
 
+    /// The colors of finished code that this reply shares with other views, or `nil` to always
+    /// call the highlighter.
+    ///
+    /// A finished block that gets its first colors takes them from here in the same turn of the
+    /// main actor if another view had the same code. The colors of a block that is still
+    /// streaming never go in.
+    package var recentCodeColors: RecentCodeColors?
+
     /// The renderers of the app that draw code blocks in place of the built-in block, the first one
     /// to try first.
     ///
@@ -1082,6 +1090,10 @@ package final class ReplyLayout {
         /// first call.
         var highlightedLines: Int?
 
+        /// The code that the latest highlighter call received, once ``codeColors`` holds its colors
+        /// and until the finished block shares them.
+        var coloredCode: RecentCodeColors.Code?
+
         /// Whether a highlighter call for the block has not returned yet.
         var isHighlighting = false
 
@@ -1218,6 +1230,7 @@ package final class ReplyLayout {
         mutating func dropCodeColors() -> Bool {
             colorGeneration += 1
             highlightedLines = nil
+            coloredCode = nil
             guard codeColors != CodeColors() else {
                 return false
             }
@@ -1546,6 +1559,8 @@ package final class ReplyLayout {
     }
 
     private struct HighlightResult: Sendable {
+        /// The code that the highlighter colored, or `nil` if its colors are not shared.
+        let code: RecentCodeColors.Code?
         let colors: CodeColors
 
         /// The first line whose colors changed, or `nil` if none did.
@@ -1900,12 +1915,16 @@ package final class ReplyLayout {
             if replacedBlocks || completes {
                 for index in 0..<blockCount {
                     highlightIfNeeded(at: index)
+                    shareColorsIfFinished(at: index)
                 }
             } else {
                 for id in changedParts {
                     if let index = positions[Key(id: id)] {
                         highlightIfNeeded(at: index)
                     }
+                }
+                if let index = lastBlock.flatMap({ positions[$0] }) {
+                    shareColorsIfFinished(at: index)
                 }
             }
         }
@@ -5425,6 +5444,8 @@ package final class ReplyLayout {
 
     /// Calls the code highlighter for a code block if lines of the block ended since the last
     /// call, or marks the block for another call once the running one returns.
+    ///
+    /// A block whose colors another view shared takes those and needs no call.
     private func highlightIfNeeded(at index: Int) {
         guard let codeHighlighter, entries[index].plan.rootKind == .code,
             entries[index].showsCodeColors
@@ -5433,7 +5454,9 @@ package final class ReplyLayout {
         }
         let counts = entries[index].plan.codeLineCounts
         let lines = isComplete ? counts.all : counts.ended
-        guard lines != entries[index].highlightedLines ?? 0 else {
+        guard lines != entries[index].highlightedLines ?? 0,
+            !takeRecentColors(at: index, lineCount: lines, from: codeHighlighter)
+        else {
             return
         }
         guard !entries[index].isHighlighting else {
@@ -5441,6 +5464,7 @@ package final class ReplyLayout {
             return
         }
         entries[index].highlightedLines = lines
+        entries[index].coloredCode = nil
         entries[index].isHighlighting = true
         runningHighlights += 1
         let entry = entries[index]
@@ -5468,6 +5492,59 @@ package final class ReplyLayout {
         }
     }
 
+    /// Gives a finished block without colors those that another view shared for the same code.
+    ///
+    /// - Returns: Whether the block has the colors now.
+    private func takeRecentColors(
+        at index: Int,
+        lineCount: Int,
+        from highlighter: CodeHighlighter
+    ) -> Bool {
+        let plan = entries[index].plan
+        guard let recentCodeColors, isFinished(at: index), lineCount == plan.codeLineCounts.all,
+            entries[index].highlightedLines == nil
+        else {
+            return false
+        }
+        let colors = recentCodeColors.colors(from: highlighter, size: plan.codeSize) {
+            MarkdownCode(
+                text: plan.codeLines(0..<lineCount).joined(separator: "\n"),
+                language: plan.codeLanguage
+            )
+        }
+        guard let colors else {
+            return false
+        }
+        entries[index].highlightedLines = lineCount
+        entries[index].needsHighlight = false
+        entries[index].codeColors = colors
+        colorsDidChange(at: index, fromLine: 0)
+        return true
+    }
+
+    /// Shares the colors of a block with other views if its code is final and the highlighter
+    /// received all of it.
+    private func shareColorsIfFinished(at index: Int) {
+        let entry = entries[index]
+        guard let code = entry.coloredCode, isFinished(at: index),
+            entry.highlightedLines == entry.plan.codeLineCounts.all, let codeHighlighter
+        else {
+            return
+        }
+        entries[index].coloredCode = nil
+        recentCodeColors?.keep(
+            entry.codeColors,
+            of: code,
+            size: entry.plan.codeSize,
+            from: codeHighlighter
+        )
+    }
+
+    /// Returns whether a later block or the end of the reply closed a block.
+    private func isFinished(at index: Int) -> Bool {
+        index < blockCount - 1 || isComplete
+    }
+
     /// Returns whether a block still holds the code and the highlighter of a call that has not
     /// started yet.
     ///
@@ -5491,6 +5568,7 @@ package final class ReplyLayout {
         entries[index].isHighlighting = false
         entries[index].needsHighlight = false
         highlightIfNeeded(at: index)
+        startJob()
     }
 
     /// Shows the colors of a highlighter call, then waits as long as the call took before the
@@ -5508,6 +5586,8 @@ package final class ReplyLayout {
         }
         if generation == entries[index].colorGeneration {
             entries[index].codeColors = result.colors
+            entries[index].coloredCode = result.code
+            shareColorsIfFinished(at: index)
             if let line = result.firstChange {
                 colorsDidChange(at: index, fromLine: line)
                 startJob()
@@ -5532,6 +5612,7 @@ package final class ReplyLayout {
         if entries[index].needsHighlight {
             entries[index].needsHighlight = false
             highlightIfNeeded(at: index)
+            startJob()
         }
     }
 
@@ -5564,14 +5645,17 @@ package final class ReplyLayout {
         if lines.count > request.lineCount {
             lines.removeSubrange(request.lineCount...)
         }
+        var code: RecentCodeColors.Code?
         var colors = CodeColors()
         if !lines.isEmpty {
             let text = lines.joined(separator: "\n")
-            let code = MarkdownCode(text: text, language: request.language)
-            colors = CodeColors(highlighter.highlights(for: code), lines: lines, text: text)
+            let received = MarkdownCode(text: text, language: request.language)
+            colors = CodeColors(highlighter.highlights(for: received), lines: lines, text: text)
+            code = RecentCodeColors.Code(received, colors: colors)
         }
         let firstChange = colors.firstDifference(from: request.previous)
         return HighlightResult(
+            code: code,
             colors: colors,
             firstChange: firstChange,
             duration: clock.now - start
@@ -5878,7 +5962,7 @@ extension ReplyLayout {
             return dropCustomBlock(at: index)
         }
         let wasClosed = entries[index].isClosed
-        if index < blockCount - 1 || isComplete {
+        if isFinished(at: index) {
             entries[index].isClosed = true
         }
         let language = entries[index].plan.codeLanguage

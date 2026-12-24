@@ -109,6 +109,20 @@ package struct CodeColors: Equatable, Sendable {
         return parts
     }
 
+    /// Whether a line has a run.
+    package var hasRuns: Bool {
+        lines.contains { !$0.isEmpty }
+    }
+
+    /// The memory in bytes that the runs take, without what their color values refer to.
+    package var byteCount: Int {
+        let arrayHeader = 32
+        return lines.reduce(arrayHeader + lines.capacity * MemoryLayout<[CodeColorRun]>.stride) {
+            $1.isEmpty
+                ? $0 : $0 + arrayHeader + $1.capacity * MemoryLayout<CodeColorRun>.stride
+        }
+    }
+
     /// Returns the index of the first line whose runs differ from those of other colors, or
     /// `nil` if every line has the same runs.
     ///
@@ -183,6 +197,20 @@ private struct MaximumHeap {
     }
 }
 
+/// The size of a code block, which tells most blocks apart without reading their text.
+package struct CodeSize: Hashable, Sendable {
+    /// The number of lines, including a last line without a line break.
+    package let lineCount: Int
+
+    /// The number of UTF-16 code units in the lines, with their line breaks.
+    package let length: Int
+
+    package init(lineCount: Int, length: Int) {
+        self.lineCount = lineCount
+        self.length = length
+    }
+}
+
 extension LayoutUnits {
     /// The language that the info string of a code block names, or `nil` for another block or a
     /// code block without one.
@@ -217,6 +245,20 @@ extension LayoutUnits {
         }
         let before = (count - 1) * Self.linesPerUnit
         return (before + ended + (isLastLineOpen ? 1 : 0), before + ended)
+    }
+
+    /// The size of a code block, which is the same for every block with the same source.
+    ///
+    /// It reads no text, so the time it takes grows with the lines of the block and not with their
+    /// lengths.
+    package var codeSize: CodeSize {
+        var length = 0
+        for index in 0..<count {
+            for record in self[index].block.records.dropFirst() {
+                length += LayoutUnit.codeLength(of: record)
+            }
+        }
+        return CodeSize(lineCount: codeLineCounts.all, length: length)
     }
 
     /// Returns the index of the line of a code block that holds one of its records.
