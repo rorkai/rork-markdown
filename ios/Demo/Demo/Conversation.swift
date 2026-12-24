@@ -106,6 +106,9 @@ final class Conversation {
         case .images:
             add(.reader, SampleReplies.trailQuestion)
             streamReply(SampleReplies.trailAnswer)
+        case .readme:
+            add(.reader, SampleReplies.pendulumQuestion)
+            add(.assistant, SampleReplies.pendulumAnswer)
         }
     }
 

@@ -8,7 +8,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 
 | Budget | Bar |
 | --- | --- |
-| Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the core's 800 KB |
+| Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the parser's 800 KB |
 | Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply |
 | Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, judged by five alternating pairs against `main` before Metal becomes the only renderer at step 6 of the [migration](TextEngine.md#migration). Steps 3 and 4 ship behind the runtime switch, so the bar does not gate them. In preliminary pairs on the phone, the Metal layer of `main` at 2b84d66 ended 83.6 MB above `main`'s tiles, and 61.7 MB above them once the layer shrank to 370 by 1,311 points (2026-12-16). Both miss the bar. Strips replaced the layer, and in five pairs they ended 36.2 MB above the tiles and peaked 43.0 MB above them (2026-12-17). Both arms of these runs still hold TextKit's layouts, which the Metal arm keeps until step 5. The bar includes the 25.7 to 26.1 MB that the GPU driver keeps for a process that draws with Metal. [Footprint on the phone](#footprint-on-the-phone) and [Strips on the phone](#strips-on-the-phone) have the runs and the parts of the footprint. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |

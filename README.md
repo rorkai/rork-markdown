@@ -2,7 +2,7 @@
 
 # rork-markdown
 
-<p><strong>Native Markdown rendering for streaming text on iOS and Android.</strong><br>
+<p><strong>Native Markdown rendering for streaming text on iOS.</strong><br>
 For chat apps that show replies a few characters at a time.</p>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/rorkai/rork-markdown/ci.yml?branch=main&label=CI&style=flat)](https://github.com/rorkai/rork-markdown/actions/workflows/ci.yml)
@@ -13,54 +13,82 @@ For chat apps that show replies a few characters at a time.</p>
 
 [Overview](#overview) · [Status](#status) · [Installation](#installation) · [Usage](#usage) · [Goals](#what-its-built-for) · [Architecture](#architecture) · [How it works](#how-it-works) · [Contributing](#contributing)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/73594d93-4897-4f47-924d-fa56bff8c852">
+  <img src="https://github.com/user-attachments/assets/4becba4e-f5a3-43da-ac5f-be220d3a33c6" width="380" alt="A question about a pendulum and its reply, with a formula, a table, a code block with a copy button and a numbered list.">
+</picture>
+
 </div>
 
 ## Overview
 
 Chat apps show an AI reply a few characters at a time. Rendering that text as native Markdown while it arrives is hard. Syntax arrives half-written, and text the reader has already seen must not jump as more lands. Code blocks can run to thousands of lines, and math has to be typeset.
 
-rork-markdown parses the text in one Rust core that reads each new piece as it arrives. Each platform then updates only the blocks that changed. On iOS, the core also lays out most of the text, and TextKit 2 lays out the rest, such as code. On Android, the platform's own views do.
+rork-markdown parses the text in one Rust core that reads each new piece as it arrives. The app then updates only the blocks that changed. The core also typesets math and lays out most of the text, and TextKit 2 lays out the rest, such as code.
 
 ## Status
 
-The library is in early development, and nothing is released yet. The first step checks that the design holds up on real devices. Android support is planned.
+The library is in early development, and nothing is released yet. It renders replies on iPhone and iPad today. Android support is planned.
 
 ## Installation
 
-Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product. The line resolves once 0.1.0 is released.
+Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product.
 
 ```swift
 .package(url: "https://github.com/rorkai/rork-markdown", from: "0.1.0"),
 ```
 
+The line resolves once 0.1.0 is released. Until then, clone the repository, set it up as [CONTRIBUTING.md](CONTRIBUTING.md#set-up) describes, run `make xcframework` and add the folder to your app as a local package.
+
 ## Usage
 
-Show a reply with the `Markdown` view. Pass the whole text each time it grows, and set `isComplete` once it stops.
+Show a reply with the `Markdown` view. Pass the whole text each time it grows, and set `isComplete` once it stops. In this example, a model collects the pieces of the reply as they arrive, and the view shows them. Call `receive(_:)` with the stream of your language model where your app sends the question. The code is [a file of the demo app](ios/Demo/Demo/StreamingReply.swift).
 
 ```swift
 import RorkMarkdown
 import SwiftUI
 
-struct ReplyView: View {
-    let text: String
-    let isWriting: Bool
+/// A reply that collects the pieces of text as they arrive.
+@MainActor
+@Observable
+final class StreamingReply {
+    private(set) var text = ""
+    private(set) var isComplete = false
+
+    func receive(_ pieces: some AsyncSequence<String, any Error>) async throws {
+        defer {
+            isComplete = true
+        }
+        for try await piece in pieces {
+            text += piece
+        }
+    }
+}
+
+struct StreamingReplyView: View {
+    let reply: StreamingReply
 
     var body: some View {
         ScrollView {
-            Markdown(text, isComplete: !isWriting)
+            Markdown(reply.text, isComplete: reply.isComplete)
                 .padding()
         }
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
     }
 }
 ```
 
-The view takes its font and line height from the environment and follows Dynamic Type. Code blocks show their language and a copy button, and their long lines scroll sideways, as wide tables do. Both work the same way inside lists and quotes. An app can style headings, code blocks and tables, and it can set the attributes of inline text and the spacing between blocks. A code highlighter colors code blocks by their syntax as their lines arrive. An app can also draw a code block with a view of its own, such as a chart of the data the block holds. The demo app in `ios/Demo` shows each of them, and `make demo` opens it on a simulator. The parser reads block structure and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task list items, and strikethrough and links for bare URLs and email addresses. The view loads no image by itself. An app that gives it an image renderer shows each image in a view of its own, in a box whose size the app chooses before the image loads, so the text does not move when it arrives. Without a renderer, and in a table cell, an image shows its alternative text. Selected text copies as plain text and as HTML, so a table pastes as a table into an app that pastes formatted text.
+- The view shows CommonMark with the tables, task lists and strikethrough of GitHub Flavored Markdown, and it typesets TeX math.
+- Code blocks have the name of their language and a copy button, and a highlighter that you write colors the code.
+- The reader can select and copy the text, open or share a link from its menu, and listen to the reply with VoiceOver.
+- Styles change the look of each kind of block, and your own views can draw images and code blocks.
+- A reader at the end follows the reply as it grows, and a reader who has scrolled up keeps their place.
 
-TeX math is typeset in place, between `$…$` or `\(…\)` in a line, between `$$…$$` or `\[…\]` on lines of its own, and in fenced code blocks whose info string is `math`. A price such as `$5` stays text. `markdownMathDelimiters(_:)` picks the delimiters that count, and an empty set turns math off. A formula copies as its TeX source, and VoiceOver reads it in words. [Math.md](docs/Math.md) lists the commands that typeset.
+The [overview of the documentation](ios/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) lists everything that the view shows and what it leaves out, and names the API for each. To read it with all of its links, add the package and choose Product › Build Documentation in Xcode. `make demo` opens the demo app on a simulator.
 
 ## What it's built for
 
-These are the goals the design works toward. None of them ships yet.
+The design works toward these goals.
 
 - **Streaming first.** An update changes only the blocks that the new text touches, so its cost grows with the update, not with the document.
 - **A steady page.** Text the reader has already seen stays where it is while new text arrives.
@@ -77,8 +105,9 @@ flowchart LR
     PARSER["Parser"]
     STATE["Streaming state"]
     MATH["TeX math"]
+    LAYOUT["Text layout"]
   end
-  ABI["C ABI<br/>hands out patches"]
+  ABI["C ABI<br/>hands out patches<br/>and display lists"]
   IOS["Swift package<br/>iOS"]
   ANDROID["Kotlin layer<br/>Android, planned"]
   CORE --> ABI
@@ -92,7 +121,9 @@ The app hands the core each new piece of text, so the core only ever receives ap
 
 An append can end in the middle of syntax, such as the opening `**` of bold text or a link without its target. The core holds those markers back briefly while later text shows what they are, so raw syntax rarely flashes on screen before it becomes formatting.
 
-The core has hard limits on the input it parses. A document past one of them shows as plain text instead of stalling the app.
+The app applies the patches to the reply that it shows and gives the core the text and the fonts of each paragraph that changed. The core breaks the lines, places the glyphs and returns a display list, which the app draws. Formulas go through the core in the same way.
+
+The core has hard limits on its input. Once a reply nests about 60 quotes or 30 lists in one another, for example, the rest of it shows as plain text.
 
 ## Requirements
 

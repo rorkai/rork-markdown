@@ -6,15 +6,35 @@ Show Markdown that streams in, such as a reply from a language model, in SwiftUI
 
 ``Markdown`` shows Markdown text in a SwiftUI view. Pass the whole text each time it grows, and
 set `isComplete` once it stops. Until then, the view parses and lays out only the text that an
-update adds.
+update adds. In this example, a model collects the pieces of a reply as they arrive.
 
 ```swift
-struct ReplyView: View {
-    let reply: Reply
+import RorkMarkdown
+import SwiftUI
+
+/// A reply that collects the pieces of text as they arrive.
+@MainActor
+@Observable
+final class StreamingReply {
+    private(set) var text = ""
+    private(set) var isComplete = false
+
+    func receive(_ pieces: some AsyncSequence<String, any Error>) async throws {
+        defer {
+            isComplete = true
+        }
+        for try await piece in pieces {
+            text += piece
+        }
+    }
+}
+
+struct StreamingReplyView: View {
+    let reply: StreamingReply
 
     var body: some View {
         ScrollView {
-            Markdown(reply.text, isComplete: !reply.isWriting)
+            Markdown(reply.text, isComplete: reply.isComplete)
                 .padding()
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -22,58 +42,88 @@ struct ReplyView: View {
 }
 ```
 
-The view takes its font and line height from the environment, so `.font(_:)` and
-`.lineHeight(_:)` work as they do for `Text`. It follows Dynamic Type and Bold Text. A line is
-never shorter than the natural height of its fonts, so a smaller line height than that has no
-effect.
+Call `receive(_:)` with the stream of your language model where your app sends the question. If the
+stream fails, the function throws, and the text that arrived stays on the screen. A chat of several
+messages is in <doc:ShowingAConversation>.
 
-Code blocks show their language and a button that copies the code, and their long lines scroll
-sideways. Tables fit their columns to the text of the cells, and a table that is wider than the
-view scrolls sideways. Inside a list or a quote, the card of a code block and a table start where
-the text around them does, and neither goes past the edge of the view.
+### What the view shows
 
-To change how headings, code blocks and thematic breaks look, write a ``MarkdownHeadingStyle``, a
-``MarkdownCodeBlockStyle`` or a ``MarkdownThematicBreakStyle``. A block style can set a font, a
-color, the space around the block and a background box with a border. A code block style can also
-set the font, the color and the line of the row with the language, or hide the row. A
-``MarkdownTableStyle`` sets the look of the text, the background and the border of tables. It also
-sets how much space each cell leaves around its text.
+The view reads CommonMark. From GitHub Flavored Markdown it also reads tables, task list items,
+strikethrough, and links for bare URLs and email addresses.
 
-A ``MarkdownListStyle`` sets the indent, the markers and the spacing of lists at each level, and a
-``MarkdownBlockQuoteStyle`` sets the text, the indent and the line of quotes. To color or underline
-text inside the blocks, such as links and code spans, pass text attributes for a
-``MarkdownInlineElement``. Set the space between blocks with `markdownBlockSpacing(_:)`.
+- Code blocks show the name of their language and a button that copies the code, and their long
+  lines scroll sideways.
+- Tables fit their columns to the text of the cells, and a table that is wider than the view scrolls
+  sideways.
+- Inside a list or a quote, a code block and a table start where the text around them does, and
+  neither goes past the edge of the view.
+- TeX math is typeset in place. A formula stands between `$…$` or `\(…\)` in a line of text, and
+  between `$$…$$` or `\[…\]` or in a fenced code block whose info string is `math` on lines of its
+  own. A price such as `$5` stays text. Pass ``MarkdownMathDelimiters`` to
+  ``SwiftUICore/View/markdownMathDelimiters(_:)`` to choose the delimiters that count, or an empty
+  set to turn math off.
+- An image shows its alternative text until you pass a ``MarkdownImageRenderer`` to
+  ``SwiftUICore/View/markdownImageRenderer(_:)``, as <doc:ShowingImages> describes.
 
-TeX math is typeset in place. The view reads formulas between `$…$` or `\(…\)` in a line of text,
-between `$$…$$` or `\[…\]` on lines of their own, and in fenced code blocks whose info string is
-`math`. A price such as `$5` stays text. To choose the delimiters that count, pass
-``MarkdownMathDelimiters`` to `markdownMathDelimiters(_:)`. An empty set turns math off. Write a
-``MarkdownMathBlockStyle`` to change how formulas on lines of their own look, and pass text
-attributes for ``MarkdownInlineElement/math`` to color the ones in a line.
+### Reading, copying and opening links
 
-The reader can select the text with a long press and copy it. Turn selection off with
-`markdownTextSelection(_:)`. A long press on a link opens a menu that can open, copy and share it.
-Add a preview of web pages to that menu with `markdownLinkPreviews(_:)`.
+The reader can select the text with a long press and copy it as plain text and as HTML, so a table
+pastes as a table into an app that takes formatted text. A formula copies as its TeX. Turn selection
+off with ``SwiftUICore/View/markdownTextSelection(_:)``.
+
+A tap on a link opens it with the `openURL` action of the environment. A long press opens a menu
+that can open, copy and share it, and ``SwiftUICore/View/markdownLinkPreviews(_:)`` adds a preview of
+web pages to that menu. The menu is in the language of your app.
+
+The view follows Dynamic Type, Bold Text and Increase Contrast. VoiceOver reads headings, links,
+lists, tables and formulas as what they are.
 
 A Markdown view moves the scroll view around it so that the reader keeps following the end of a
 growing reply, or keeps the text in place that they read. If your app sets the content offset
-itself, turn this off with `markdownScrollAdjustmentDisabled(_:)`.
+itself, turn this off with ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
 
-To color code by its syntax, pass a ``MarkdownCodeHighlighter`` to
-`markdownCodeHighlighter(_:)`. The view calls it off the main actor as the lines of a code block
-arrive.
+### Changing the look
 
-To show a code block as a view of your own, such as a chart of the data it holds, pass a renderer
-to `markdownCodeBlockRenderer(_:)`. <doc:DrawingCodeBlocksWithYourOwnViews> explains which kind
-of renderer to pick.
+The view takes its font and line height from the environment, so `.font(_:)` and `.lineHeight(_:)`
+work as they do for `Text`. A line is never shorter than the natural height of its fonts, so a
+smaller line height than that has no effect. SwiftUI does not let a view read `.foregroundStyle(_:)`
+and `.tint(_:)`, so these have no effect on the text. Set its colors in one of these ways instead.
 
-To load and draw the images of a reply, pass a ``MarkdownImageRenderer`` to
-`markdownImageRenderer(_:)`, as <doc:ShowingImages> describes. Without one, an image shows its
-alternative text.
+- A style changes one kind of block, such as a ``MarkdownHeadingStyle`` or a
+  ``MarkdownThematicBreakStyle``. It can set a font, a color, the space around the block and a
+  background box with a border.
+- A ``MarkdownCodeBlockStyle`` can also set the font, the color and the line of the row with the
+  language, or hide the row.
+- A ``MarkdownTableStyle`` sets the look of the text, the background and the border of tables, and how
+  much space each cell leaves around its text.
+- A ``MarkdownListStyle`` sets the indent, the markers and the spacing of lists at each level, and a
+  ``MarkdownBlockQuoteStyle`` sets the text, the indent and the line of quotes.
+- A ``MarkdownMathBlockStyle`` changes formulas on lines of their own.
+- Text attributes for a ``MarkdownInlineElement`` set the look of links, code spans and formulas in a
+  line, such as their color. Pass them to ``SwiftUICore/View/markdownTextAttributes(_:for:)``.
+- ``SwiftUICore/View/markdownBlockSpacing(_:)`` sets the space between blocks.
 
-The library is in early development, and its API can change. The parser reads block structure
-and the inline syntax of CommonMark. From GitHub Flavored Markdown it also reads tables and task
-list items, and strikethrough and links for bare URLs and email addresses.
+To color code by its syntax, write a ``MarkdownCodeHighlighter`` and pass it to
+``SwiftUICore/View/markdownCodeHighlighter(_:)``. The library brings none of its own. The view calls it
+off the main actor as the lines of a code block arrive.
+
+To show a code block as a view of your own, such as a chart of the data it holds, pass a renderer to
+`markdownCodeBlockRenderer(_:)`. <doc:DrawingCodeBlocksWithYourOwnViews> explains which kind of
+renderer to pick.
+
+### What the view leaves out
+
+- HTML shows as its tags. Only a `<br>` in a table cell starts a new line.
+- Footnotes are not read. A mark such as `[^1]` shows as text, or as a link if its note is only an
+  address.
+- An image in a table cell always shows its alternative text.
+- Once a text nests about 60 quotes or 30 lists in one another, the rest of it shows as plain text.
+- A text of 40 KB or more that opens at once, such as a long finished reply, has an estimated height
+  until its layout is done.
+
+The library runs on iPhone and iPad. It builds for Mac Catalyst, but nothing tests it there, and it
+does not build for macOS, visionOS, tvOS or watchOS. It is in early development, and its API can
+change.
 
 ## Topics
 
@@ -81,43 +131,57 @@ list items, and strikethrough and links for bare URLs and email addresses.
 
 - ``Markdown``
 - <doc:ShowingAConversation>
+- ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``
+- ``SwiftUICore/View/markdownTextSelection(_:)``
 
 ### Styling Blocks
 
+- ``SwiftUICore/View/markdownHeadingStyle(_:)``
 - ``MarkdownHeadingStyle``
 - ``MarkdownHeadingStyleConfiguration``
+- ``SwiftUICore/View/markdownCodeBlockStyle(_:)``
 - ``MarkdownCodeBlockStyle``
 - ``MarkdownCodeBlockStyleConfiguration``
 - ``MarkdownCodeBlock``
+- ``SwiftUICore/View/markdownThematicBreakStyle(_:)``
 - ``MarkdownThematicBreakStyle``
 - ``MarkdownThematicBreakStyleConfiguration``
 - ``MarkdownBlock``
+- ``SwiftUICore/View/markdownListStyle(_:)``
 - ``MarkdownListStyle``
 - ``MarkdownListStyleConfiguration``
 - ``MarkdownList``
+- ``SwiftUICore/View/markdownBlockQuoteStyle(_:)``
 - ``MarkdownBlockQuoteStyle``
 - ``MarkdownBlockQuoteStyleConfiguration``
 - ``MarkdownBlockQuote``
+- ``SwiftUICore/View/markdownTableStyle(_:)``
 - ``MarkdownTableStyle``
 - ``MarkdownTableStyleConfiguration``
 - ``MarkdownTable``
+- ``SwiftUICore/View/markdownBlockSpacing(_:)``
 
 ### Showing Math
 
+- ``SwiftUICore/View/markdownMathDelimiters(_:)``
 - ``MarkdownMathDelimiters``
+- ``SwiftUICore/View/markdownMathBlockStyle(_:)``
 - ``MarkdownMathBlockStyle``
 - ``MarkdownMathBlockStyleConfiguration``
 
 ### Styling Text
 
+- ``SwiftUICore/View/markdownTextAttributes(_:for:)``
 - ``MarkdownInlineElement``
 
 ### Previewing Links
 
+- ``SwiftUICore/View/markdownLinkPreviews(_:)``
 - ``MarkdownLinkPreviewBehavior``
 
 ### Coloring Code
 
+- ``SwiftUICore/View/markdownCodeHighlighter(_:)``
 - ``MarkdownCodeHighlighter``
 - ``MarkdownCode``
 - ``MarkdownCodeHighlight``
@@ -134,6 +198,7 @@ list items, and strikethrough and links for bare URLs and email addresses.
 ### Showing Images
 
 - <doc:ShowingImages>
+- ``SwiftUICore/View/markdownImageRenderer(_:)``
 - ``MarkdownImageRenderer``
 - ``MarkdownImage``
 - ``MarkdownImageContext``
