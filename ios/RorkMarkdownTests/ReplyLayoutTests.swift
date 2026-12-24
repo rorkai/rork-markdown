@@ -565,6 +565,104 @@ func drawnReplyKeepsLayoutAtProposedWidth() async {
 }
 
 @MainActor
+@Test("A drawn reply that estimates new widths takes the height it answered and keeps the place")
+func drawnReplyEstimatesItsHeightAtANewWidth() async throws {
+    let jobs = HeldJobs()
+    let (reply, visible) = await drawnLongReply(jobs: jobs)
+    let unit = try #require(reply.allUnits().first { $0.top > visible.lowerBound })
+    reply.anchor = unit.top + unit.layout.height / 2
+    reply.estimatesNewWidths = true
+    let height = reply.height(forProposedWidth: 150)
+    #expect(reply.width == LayoutSample.width)
+
+    reply.setWidth(150)
+    #expect(abs(reply.height - height) < 1)
+    reply.ensureLayout(in: reply.anchor..<(reply.anchor + 600), followsAnchor: true)
+    func unitAtPlace() -> ReplyUnitID? {
+        reply.units(in: CGRect(x: 0, y: reply.anchor, width: 1, height: 1)).first?.id
+    }
+    #expect(unitAtPlace() == unit.id)
+
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    #expect(unitAtPlace() == unit.id)
+}
+
+@MainActor
+@Test("A new width keeps the anchor at the same part of a paragraph once its height is exact")
+func newWidthKeepsThePartOfAParagraphAtTheAnchor() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let reply = unlaidOut(paragraphAboveItems(), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    let wide = try #require(reply.allUnits().first)
+    let place = wide.top + wide.layout.height * 0.75
+    ensureLayoutAsAView(reply, in: place..<(place + 400))
+    jobs.isHolding = true
+    reply.estimatesNewWidths = true
+
+    reply.setWidth(150)
+    reply.ensureLayout(in: reply.anchor..<(reply.anchor + 400), followsAnchor: true)
+    let narrow = try #require(reply.allUnits().first)
+    #expect(abs(reply.anchor - narrow.top - narrow.layout.height * 0.75) < 1)
+}
+
+@MainActor
+@Test(
+    "A new width keeps a paragraph on screen that is too long to lay out within a frame",
+    arguments: [false, true]
+)
+func newWidthKeepsALongParagraphOnScreen(isLongLink: Bool) async {
+    let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let paragraph = isLongLink ? longLink() : [.text(long)]
+    let reply = unlaidOut(TestDocument([.paragraph(paragraph)]), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    jobs.isHolding = true
+    reply.estimatesNewWidths = true
+
+    reply.setWidth(150)
+    reply.ensureLayout(in: 0..<600)
+    #expect(reply.allUnits().map(\.layout.text) == [isLongLink ? "Link" : long])
+}
+
+@MainActor
+@Test("The selected text is complete while the reply lays out at a new width")
+func selectedTextIsCompleteWhileTheReplyLaysOutAtANewWidth() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let paragraphs = ["First", "Second", "Third"].map { TestBlock.paragraph([.text($0)]) }
+    let reply = unlaidOut(TestDocument(paragraphs), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    let text = reply.text(from: start, to: end)
+    reply.selectedUnits = (start.unit, end.unit)
+    jobs.isHolding = true
+    reply.estimatesNewWidths = true
+
+    reply.setWidth(150)
+    #expect(reply.text(from: start, to: end) == text)
+}
+
+@MainActor
+@Test("A reply whose blocks are unknown takes the height it answered at a new width")
+func replyWithUnknownBlocksTakesTheHeightItAnswered() async {
+    let reply = await laidOutAtOnce(TestDocument([.paragraph([.text("Row")])]))
+    reply.didDraw()
+    reply.estimatesNewWidths = true
+    reply.waitForBlocks(of: String(repeating: "Words that wrap across lines. ", count: 60))
+    let height = reply.height(forProposedWidth: 150)
+    reply.setWidth(150)
+    #expect(reply.height == height)
+}
+
+@MainActor
 @Test("A first screen inside a block that the first layout could not finish shows its units")
 func firstScreenInsideUnfinishedBlock() async throws {
     let long = String(repeating: "A sentence that keeps the item going. ", count: 80)

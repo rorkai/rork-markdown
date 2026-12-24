@@ -563,6 +563,15 @@ package final class ReplyLayout {
     /// laid out yet.
     package private(set) var height: CGFloat = 0
 
+    /// Whether a new width gives every block an estimated height at once, also after a view has
+    /// drawn the reply.
+    ///
+    /// Turn it on for a reply in a collection view. The collection view asks each row for its
+    /// height as soon as the row's width changes, and places the reader by the answer. Without
+    /// it, the reply keeps its height and its layouts at the old width until a layout job has laid
+    /// it out at the new one.
+    package var estimatesNewWidths = false
+
     /// How long the first layout may run on the main actor beyond the visible units.
     ///
     /// Replies that first appear within a frame of each other share this time, so that a
@@ -575,6 +584,18 @@ package final class ReplyLayout {
     /// Each change that moves this content also moves the anchor with it. Several changes before
     /// the view sets the anchor again then report the distance of the same content.
     package var anchor: CGFloat = 0
+
+    /// The first and the last unit of the text that the reader selected, or `nil` without a
+    /// selection.
+    ///
+    /// Their blocks and those in between keep their layouts at a new width until the new ones are
+    /// ready, so the selection stays and a copy meanwhile has all of its text.
+    package var selectedUnits: (first: ReplyUnitID, last: ReplyUnitID)?
+
+    /// Where the anchor is in a unit that has no layout at the reply's width yet, or `nil`.
+    ///
+    /// It keeps the anchor at the same part of the unit from the estimated height to the exact one.
+    private var anchorInUnitPart: AnchorLocation?
 
     /// The height in points of the area that a view shows, from ``anchor`` down.
     ///
@@ -1158,7 +1179,12 @@ package final class ReplyLayout {
             if isCustom, let height = custom?.height {
                 return height
             }
-            return (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
+            return unitsHeight
+        }
+
+        /// The height of the laid-out units and the estimated height of the units below them.
+        var unitsHeight: CGFloat {
+            (units.last.map { $0.offset + $0.layout.height } ?? 0) + estimate
         }
 
         /// Returns whether the block's height can change once a layout job or a measurement of a
@@ -1592,6 +1618,13 @@ package final class ReplyLayout {
             isInInk: Bool
         )
 
+        /// The anchor is inside a laid-out unit whose estimated height takes its place, at a part
+        /// of the unit's height from 0 to 1.
+        ///
+        /// The text moves within the unit about as the unit's height changes, so the anchor stays
+        /// close to its text while only the estimate is known.
+        case insidePart(y: CGFloat, key: Key, version: UInt64, unit: Int, part: CGFloat)
+
         /// The anchor is above the text of a block, at a distance below the top of the block's
         /// padding.
         ///
@@ -1607,7 +1640,7 @@ package final class ReplyLayout {
         /// moves.
         var isInText: Bool {
             switch self {
-            case .inside, .aboveText: true
+            case .inside, .insidePart, .aboveText: true
             case .below: false
             }
         }
@@ -1615,7 +1648,9 @@ package final class ReplyLayout {
         /// The block whose place the anchor follows, or `nil` if the anchor is below the reply.
         var key: Key? {
             switch self {
-            case let .inside(_, key, _, _, _, _, _), let .aboveText(_, key, _, _): key
+            case let .inside(_, key, _, _, _, _, _), let .insidePart(_, key, _, _, _),
+                let .aboveText(_, key, _, _):
+                key
             case .below: nil
             }
         }
@@ -1769,7 +1804,7 @@ package final class ReplyLayout {
         isComplete: Bool = false,
         plan: ReplyPlan? = nil
     ) {
-        let awaitedHeight = awaitedText.map(estimateHeight(of:))
+        let awaitedHeight = awaitedText.map { estimateHeight(of: $0) }
         awaitedText = nil
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
@@ -1923,12 +1958,12 @@ package final class ReplyLayout {
 
     /// Returns the height of a text estimated the way the height of its blocks is estimated, as
     /// if each run of lines between blank lines were one block.
-    private func estimateHeight(of counts: TextCounts) -> CGFloat {
+    private func estimateHeight(of counts: TextCounts, width: CGFloat? = nil) -> CGFloat {
         let font = style.body.font
         let lines = HeightEstimator.lineCount(
             starts: counts.lines,
             halfEms: counts.halfEms,
-            width: width,
+            width: width ?? self.width,
             pointSize: font.pointSize
         )
         let spacing = CGFloat(max(0, counts.paragraphs - 1)) * style.blockSpacing
@@ -1986,15 +2021,21 @@ package final class ReplyLayout {
     /// Until a view has drawn the reply, the call also drops the layouts at the old width and
     /// estimates each block's height at the new one. A view that measures the reply at several
     /// widths before it shows it, as a SwiftUI stack does, then gets the first layout at the
-    /// width it shows. The call reports how far those heights moved the text at the anchor. A
-    /// negative width counts as 0.
+    /// width it shows. If ``estimatesNewWidths`` is on, the call does so for a reply that a view
+    /// has drawn too, with the heights that ``height(forProposedWidth:)`` gave for the width. The
+    /// call reports how far the new heights moved the text at the anchor. A negative width counts
+    /// as 0.
     package func setWidth(_ width: CGFloat) {
         let width = max(0, width)
         guard width != self.width else {
             return
         }
+        let estimates =
+            hasBeenDrawn && estimatesNewWidths
+            ? entries.map { estimateHeight(of: $0, atNewWidth: width) } : nil
+        let dropsLayouts = !hasBeenDrawn || estimates != nil
+        let anchorLocation = estimates == nil ? locateAnchor() : locateAnchorInUnitPart()
         self.width = width
-        let anchorLocation = locateAnchor()
         var firstResized = entries.count
         for index in entries.indices {
             guard let custom = entries[index].custom else {
@@ -2017,10 +2058,14 @@ package final class ReplyLayout {
         if firstResized < entries.count {
             restack(from: firstResized)
         }
-        if !hasBeenDrawn {
+        if dropsLayouts {
             var dropped: [Unit] = []
             inkReach = InkReach()
             for index in entries.indices where !entries[index].isCustom {
+                if estimates != nil, keepsUnitsAtNewWidth(entries[index]) {
+                    measureUnits(at: index)
+                    continue
+                }
                 dropped.append(contentsOf: entries[index].units)
                 entries[index].units = []
                 measureUnits(at: index)
@@ -2028,18 +2073,19 @@ package final class ReplyLayout {
                 entries[index].laidOutRevision = nil
                 entries[index].unitsWidth = nil
                 entries[index].isPartial = false
-                entries[index].estimate = estimateHeight(
-                    of: entries[index],
-                    units: 0..<entries[index].plan.count
-                )
+                entries[index].estimate =
+                    estimates?[index]
+                    ?? estimateHeight(of: entries[index], units: 0..<entries[index].plan.count)
             }
             Self.release(consume dropped)
-            hasLaidOut = false
-            hasLaidOutFirstScreen = false
-            leftBlocksForFirstScreen = false
+            if !hasBeenDrawn {
+                hasLaidOut = false
+                hasLaidOutFirstScreen = false
+                leftBlocksForFirstScreen = false
+            }
             restack(from: 0)
         }
-        if firstResized < entries.count || !hasBeenDrawn {
+        if firstResized < entries.count || dropsLayouts {
             report(anchorLocation)
         }
         for index in entries.indices where !entries[index].isCustom {
@@ -2053,15 +2099,67 @@ package final class ReplyLayout {
     ///
     /// Until a view draws the reply, the reply takes the proposed width and lays out what it can
     /// with ``layoutFromTop()``, so that the first frame has exact heights. After that, a proposal
-    /// of another width returns the height at the current width and keeps the layout, because a
-    /// parent can measure a view at several widths before it chooses one. The view then sets the
-    /// width it is drawn at with ``setWidth(_:)``.
+    /// of another width keeps the layout, because a parent can measure a view at several widths
+    /// before it chooses one. It returns the height at the current width, or an estimate for the
+    /// proposed one if ``estimatesNewWidths`` is on. The view then sets the width it is drawn at
+    /// with ``setWidth(_:)``.
     package func height(forProposedWidth proposedWidth: CGFloat) -> CGFloat {
         if !hasBeenDrawn || proposedWidth == width {
             setWidth(proposedWidth)
             layoutFromTop()
+        } else if estimatesNewWidths {
+            return estimateHeight(atNewWidth: max(0, proposedWidth))
         }
         return shownHeight
+    }
+
+    /// Estimates the height of the reply at another width from its height at the current one.
+    private func estimateHeight(atNewWidth newWidth: CGFloat) -> CGFloat {
+        if entries.isEmpty, let awaitedText {
+            return estimateHeight(of: awaitedText, width: newWidth)
+        }
+        return entries.reduce(height) { height, entry in
+            guard !entry.isCustom, !entry.isMarker else {
+                return height
+            }
+            return height + estimateHeight(of: entry, atNewWidth: newWidth)
+                - entry.unitsHeight
+        }
+    }
+
+    /// Estimates the height of a block's units at another width.
+    ///
+    /// The estimate is off by about as much at one width as at another. The height at the current
+    /// width therefore scales it, so that the text moves little when its exact height arrives. A
+    /// block that ``keepsUnitsAtNewWidth(_:)`` keeps its height with its units.
+    private func estimateHeight(of entry: Entry, atNewWidth newWidth: CGFloat) -> CGFloat {
+        let units = 0..<entry.plan.count
+        let estimate = estimateHeight(of: entry, units: units)
+        guard estimate > 0, !keepsUnitsAtNewWidth(entry) else {
+            return entry.unitsHeight
+        }
+        let newEstimate = estimateHeight(of: entry, units: units, width: newWidth)
+        return entry.unitsHeight * newEstimate / estimate
+    }
+
+    /// Returns whether a drawn block keeps its units at a new width until a job has laid it out.
+    ///
+    /// A block with a unit too long for the main actor does, because nothing would show in its
+    /// place until the job ends. So does a selected block, because a copy reads its units.
+    private func keepsUnitsAtNewWidth(_ entry: Entry) -> Bool {
+        isSelected(entry)
+            || entry.units.contains { $0.shown.sourceLength > Self.largestSynchronousUnit }
+    }
+
+    /// Returns whether a block holds a part of the selection.
+    private func isSelected(_ entry: Entry) -> Bool {
+        guard let selectedUnits, let index = positions[entry.key],
+            let first = entryIndex(of: selectedUnits.first),
+            let last = entryIndex(of: selectedUnits.last)
+        else {
+            return false
+        }
+        return first <= index && index <= last
     }
 
     /// Records that a view drew the reply.
@@ -3179,7 +3277,7 @@ package final class ReplyLayout {
                 height += Self.clearance(overlap: ink + Self.drawingShift - height)
             }
         } else {
-            height = awaitedText.map(estimateHeight(of:)) ?? 0
+            height = awaitedText.map { estimateHeight(of: $0) } ?? 0
         }
     }
 
@@ -4438,7 +4536,7 @@ package final class ReplyLayout {
     private func unitTop(_ unit: Int, ofEntryAt index: Int) -> CGFloat {
         let estimator = styleReference(of: entries[index]).estimator(of: entries[index].plan)
         entries[index].sumEstimatedHeights(
-            width: estimateWidth(of: entries[index]),
+            width: estimateWidth(of: entries[index], inWidth: width),
             estimator: estimator,
             imageRenderer: imageRenderer
         )
@@ -4467,19 +4565,24 @@ package final class ReplyLayout {
         Self.release(install(consume result, at: index))
     }
 
-    private func estimateHeight(of entry: Entry, units: Range<Int>) -> CGFloat {
+    private func estimateHeight(
+        of entry: Entry,
+        units: Range<Int>,
+        width: CGFloat? = nil
+    ) -> CGFloat {
         styleReference(of: entry).estimator(of: entry.plan).height(
             of: entry.plan,
             units: units,
-            width: estimateWidth(of: entry),
+            width: estimateWidth(of: entry, inWidth: width ?? self.width),
             imageRenderer: imageRenderer
         )
     }
 
-    /// Returns the width in points that the text of a block wraps at in an estimate of its height.
+    /// Returns the width in points that the text of a block wraps at in an estimate of its height,
+    /// for a reply of a width.
     ///
     /// It is that of the reply, or what lists and quotes leave of it to a table inside them.
-    private func estimateWidth(of entry: Entry) -> CGFloat {
+    private func estimateWidth(of entry: Entry, inWidth width: CGFloat) -> CGFloat {
         entry.plan.rootKind == .table ? width - shownCardInsets(of: entry).leading : width
     }
 
@@ -5491,6 +5594,11 @@ package final class ReplyLayout {
         guard anchor < height else {
             return .below(height: height)
         }
+        if let anchorInUnitPart, case let .insidePart(y, _, _, _, _) = anchorInUnitPart,
+            y == anchor, awaitsUnit(of: anchorInUnitPart)
+        {
+            return anchorInUnitPart
+        }
         if let location = locateAnchorInInkOutsideBox() {
             return location
         }
@@ -5532,6 +5640,35 @@ package final class ReplyLayout {
             distanceBelowBlock: anchor - entry.top,
             isInInk: false
         )
+    }
+
+    /// Returns where the anchor is, as a part of the height of the unit that holds it, or the
+    /// place that ``locateAnchor(visibleBottom:)`` gives if no laid-out unit does or the latest
+    /// records of the block have no such unit.
+    private func locateAnchorInUnitPart() -> AnchorLocation? {
+        let location = locateAnchor()
+        guard case let .inside(y, key, version, unit?, distance, _, _) = location,
+            let index = positions[key], unit < entries[index].plan.count
+        else {
+            return location
+        }
+        let height = entries[index].units[unit - entries[index].firstUnitIndex].layout.height
+        let part = height > 0 ? min(max(distance / height, 0), 1) : 0
+        return .insidePart(y: y, key: key, version: version, unit: unit, part: part)
+    }
+
+    /// Returns whether an anchor in a part of a unit waits for the unit's layout at the reply's
+    /// width.
+    private func awaitsUnit(of location: AnchorLocation) -> Bool {
+        guard case let .insidePart(_, key, version, unit, _) = location,
+            let index = positions[key], entries[index].version == version,
+            unit < entries[index].plan.count
+        else {
+            return false
+        }
+        let entry = entries[index]
+        return entry.unitsWidth != width
+            || !entry.units.indices.contains(unit - entry.firstUnitIndex)
     }
 
     /// Returns the place of the anchor in a laid-out unit whose ink reaches above or below its box
@@ -5624,6 +5761,20 @@ package final class ReplyLayout {
             }
             let entry = entries[index]
             shift = entry.top - padding(of: entry).top + distanceBelowPadding - y
+        case let .insidePart(y, key, version, unit, part):
+            guard let index = positions[key], entries[index].version == version,
+                unit < entries[index].plan.count
+            else {
+                break
+            }
+            let entry = entries[index]
+            if let placed = entry.units[safe: unit - entry.firstUnitIndex] {
+                shift = entry.top + placed.offset + part * placed.layout.height - y
+            } else {
+                let top = unitTop(unit, ofEntryAt: index)
+                let height = unitTop(unit + 1, ofEntryAt: index) - top
+                shift = entry.top + top + part * height - y
+            }
         case let .inside(y, key, version, unit, distanceBelowUnit, distanceBelowBlock, isInInk):
             guard let index = positions[key], entries[index].version == version else {
                 break
@@ -5640,6 +5791,17 @@ package final class ReplyLayout {
             }
         }
         anchor += shift
+        anchorInUnitPart = nil
+        if case let .insidePart(_, key, version, unit, part) = location {
+            let moved = AnchorLocation.insidePart(
+                y: anchor,
+                key: key,
+                version: version,
+                unit: unit,
+                part: part
+            )
+            anchorInUnitPart = awaitsUnit(of: moved) ? moved : nil
+        }
         if location?.isInText == true {
             stripOrigin += shift
         }
