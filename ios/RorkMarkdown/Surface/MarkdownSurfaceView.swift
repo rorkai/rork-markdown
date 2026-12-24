@@ -238,6 +238,9 @@ package final class MarkdownSurfaceView: UIView {
     /// than ``stripWaitLimit`` after the view first asked for the strips of the latest layout.
     private var showsLatestLayoutInNextPass = false
 
+    /// The cell that measures its content again at the next frame, or `nil` if none does.
+    private weak var cellToMeasure: UIView?
+
     /// Ends a wait for strips at ``stripWaitLimit`` unless the strips end it first.
     private var stripWaitTimer: Timer?
 
@@ -777,6 +780,7 @@ package final class MarkdownSurfaceView: UIView {
         super.layoutSubviews()
         isUpdatingLayers = true
         defer { isUpdatingLayers = false }
+        let heightBeforePass = intrinsicContentSize.height
         if let scrollView {
             readerPlace?.takeNewWidth(of: scrollView)
             readerPlace?.moveWithText(of: self, in: scrollView)
@@ -823,6 +827,35 @@ package final class MarkdownSurfaceView: UIView {
                 reply?.estimatesNewWidths = scrollView is UICollectionView
             }
             layer.setNeedsDisplay()
+        }
+        if intrinsicContentSize.height != heightBeforePass {
+            measureCellAtNextFrame()
+        }
+    }
+
+    /// Makes the enclosing cell measure its content again at the next frame.
+    ///
+    /// After a jump, a collection view can lay a cell out several times in one layout pass, and
+    /// it then misses the last heights that the content reports in that pass (iOS 26.5 and 27.2
+    /// simulators, 2026-12-24). The cell keeps an earlier height until something else makes it
+    /// measure its content. A list whose `selfSizingInvalidation` is off ignores the call.
+    private func measureCellAtNextFrame() {
+        guard window != nil, let reply, let cell = enclosingCell else {
+            return
+        }
+        let isScheduled = cellToMeasure != nil
+        cellToMeasure = cell
+        guard !isScheduled else {
+            return
+        }
+        reply.nextFrame { [weak self] in
+            guard let self, let cell = cellToMeasure else {
+                return
+            }
+            cellToMeasure = nil
+            if window != nil, enclosingCell === cell {
+                cell.invalidateIntrinsicContentSize()
+            }
         }
     }
 
