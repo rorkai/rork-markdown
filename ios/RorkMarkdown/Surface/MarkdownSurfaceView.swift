@@ -124,6 +124,7 @@ package final class MarkdownSurfaceView: UIView {
                 return
             }
             pendingShift = nil
+            scrollsAfterContentGrows = false
             updateReaderPlace()
             updateAnchor()
         }
