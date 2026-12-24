@@ -1,7 +1,7 @@
 package import UIKit
 
 /// The look of a list at one level.
-package struct ListLevelStyle: Sendable {
+package struct ListLevelStyle: Equatable, Sendable {
     /// How far in points the list moves its text from the leading edge of the text around it.
     ///
     /// An item moves its text further when its marker and ``markerSpacing`` need the room. The
@@ -96,7 +96,7 @@ package struct ListLevelStyle: Sendable {
 }
 
 /// The looks of bulleted and of ordered lists at each level.
-package struct ListStyles: Sendable {
+package struct ListStyles: Equatable, Sendable {
     /// The number of levels with a look of their own.
     ///
     /// A deeper list has the look of the last of them.

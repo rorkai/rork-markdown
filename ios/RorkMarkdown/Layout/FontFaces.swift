@@ -6,11 +6,16 @@ package import UIKit
 ///
 /// The faces stay picked for as long as the style lives, because a reply can hold thousands of
 /// strong runs and picking a face takes several microseconds.
-package final class FontFaces: Sendable {
+package final class FontFaces: Equatable, Sendable {
     private let picked = Mutex<[FaceRequest: UIFont]>([:])
 
     /// Creates an empty set of faces.
     package init() {}
+
+    /// Returns whether both are one set of faces, which a style and its copies share.
+    package static func == (first: FontFaces, second: FontFaces) -> Bool {
+        first === second
+    }
 
     /// Returns the face of a font that strong text, emphasized text or both take.
     ///

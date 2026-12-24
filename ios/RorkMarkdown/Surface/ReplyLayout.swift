@@ -800,6 +800,10 @@ package final class ReplyLayout {
     /// streaming never go in.
     package var recentCodeColors: RecentCodeColors?
 
+    /// The blocks that this reply shares with the other views of a frame before it first shows, or
+    /// `nil` to lay out every block itself.
+    package var recentBlockLayouts: RecentBlockLayouts?
+
     /// The renderers of the app that draw code blocks in place of the built-in block, the first one
     /// to try first.
     ///
@@ -1000,7 +1004,9 @@ package final class ReplyLayout {
     private static let plainTextLinesPerBlock = 32
 
     /// The end of the time that first layouts share, or `nil` before the first one.
-    private static var sharedFirstLayoutDeadline: ContinuousClock.Instant?
+    ///
+    /// Tests set it to `nil` to give a layout all of its own time.
+    static var sharedFirstLayoutDeadline: ContinuousClock.Instant?
 
     /// Names a block of the reply or a block of its plain text tail, whose ids could match.
     private struct Key: Hashable {
@@ -1571,7 +1577,7 @@ package final class ReplyLayout {
     }
 
     /// A unit with its layout and the runs of lines that its tiles draw.
-    private typealias LaidOutUnit = (
+    typealias LaidOutUnit = (
         shown: LayoutUnit, layout: any UnitLayout, lineRuns: [Range<Int>]
     )
 
@@ -1607,6 +1613,22 @@ package final class ReplyLayout {
             cardInsets = work.cardInsets
             isComplete =
                 firstUnit + units.count == work.unitCount && table?.fitsEveryRow ?? true
+        }
+
+        /// Gives a block of the reply the layout that another reply made for the same work.
+        init(_ work: Work, _ block: RecentBlockLayouts.Block) {
+            key = work.key
+            version = work.version
+            revision = work.revision
+            previousRevision = work.previousRevision
+            unitCount = work.unitCount
+            firstUnit = work.firstUnit
+            units = zip(work.units, block.units).map { unit, laidOut in
+                (shown: unit, layout: laidOut.layout, lineRuns: laidOut.lineRuns)
+            }
+            table = block.table
+            cardInsets = work.cardInsets
+            isComplete = true
         }
 
         /// Whether the block needs no other layout, because every unit is laid out and the columns
@@ -1787,7 +1809,7 @@ package final class ReplyLayout {
     }
 
     /// Hands layouts that the reply dropped to ``BackgroundRelease``.
-    private static func release(_ dropped: consuming [any UnitLayout]) {
+    static func release(_ dropped: consuming [any UnitLayout]) {
         BackgroundRelease.shared.release(consume dropped) { $0.retainedBytes }
     }
 
@@ -3890,9 +3912,12 @@ package final class ReplyLayout {
     /// first, the rest of the reply keeps its estimated height, and the view's first draw still
     /// lays out the visible area with ``ensureLayout(in:followsAnchor:)``. A block that the
     /// budget ends inside keeps its estimated height as well, so that the first draw can lay out
-    /// the part of it that is visible. After the first layout, this does nothing, and neither does
-    /// it for blocks that came from a parse off the main actor, whose estimated heights add up to
-    /// the height that the reply kept while it waited for them.
+    /// the part of it that is visible. A block from ``recentBlockLayouts`` takes none of the
+    /// budget.
+    ///
+    /// After the first layout, this does nothing, and neither does it for blocks that came from a
+    /// parse off the main actor, whose estimated heights add up to the height that the reply kept
+    /// while it waited for them.
     package func layoutFromTop() {
         guard needsFirstLayout, !arrivedWithEstimates else {
             return
@@ -3900,24 +3925,28 @@ package final class ReplyLayout {
         let anchorLocation = locateAnchor()
         let clock = ContinuousClock()
         let deadline = firstLayoutDeadline(from: clock.now)
-        var index = 0
-        while index < entries.count, clock.now < deadline {
-            if pending[entries[index].key] != nil, entries[index].laidOutRevision == nil,
-                !entries[index].isCustom
-            {
-                let result = Self.layout(
-                    work(at: index, fromUnit: 0, sharesUnits: true, measuring: .none),
-                    width: width,
-                    style: style,
-                    maximumUnitLength: Self.largestSynchronousUnit
-                ) { _ in clock.now < deadline }
-                guard result.isComplete else {
-                    break
-                }
-                pending[entries[index].key] = nil
-                Self.release(install(consume result, at: index))
+        let recentBlocks = recentBlockLayouts?.blocks(
+            under: RecentBlockLayouts.Conditions(
+                width: width,
+                style: style,
+                laysOutTextWithCore: laysOutTextWithCore,
+                sourceFormulas: formulasShownAsSource,
+                imageRenderer: imageRenderer
+            )
+        )
+        for index in entries.indices
+        where pending[entries[index].key] != nil && entries[index].laidOutRevision == nil
+            && !entries[index].isCustom
+        {
+            let work = work(at: index, fromUnit: 0, sharesUnits: true, measuring: .none)
+            guard
+                let result = Self.recentLayout(work, in: recentBlocks)
+                    ?? firstLayout(work, sharingWith: recentBlocks, while: { clock.now < deadline })
+            else {
+                break
             }
-            index += 1
+            pending[work.key] = nil
+            Self.release(install(consume result, at: index))
         }
         leftBlocksForFirstScreen = entries.contains {
             !$0.isCustom && ($0.laidOutRevision == nil || $0.isPartial)
@@ -3925,6 +3954,61 @@ package final class ReplyLayout {
         restack(from: 0)
         report(anchorLocation)
         startJob()
+    }
+
+    /// Returns the layout that another view of the frame made for the same work, or `nil` without
+    /// one.
+    ///
+    /// The columns of a table can depend on its earlier rows, so a table that this reply measured
+    /// before has none.
+    private static func recentLayout(
+        _ work: Work,
+        in blocks: RecentBlockLayouts.Blocks?
+    ) -> LaidOutBlock? {
+        guard let blocks, work.table?.measured == nil else {
+            return nil
+        }
+        return blocks.block(
+            units: work.units,
+            codeColors: work.codeColors,
+            cardInsets: work.cardInsets,
+            tableRoom: work.table?.room
+        ).map { LaidOutBlock(work, $0) }
+    }
+
+    /// Lays out a whole block for the first frame and keeps it for the other views of the frame.
+    ///
+    /// - Returns: The layout, or `nil` if the time ends before the last unit or if a unit is too
+    ///   long to lay out on the main actor.
+    private func firstLayout(
+        _ work: Work,
+        sharingWith blocks: RecentBlockLayouts.Blocks?,
+        while hasTime: () -> Bool
+    ) -> LaidOutBlock? {
+        guard hasTime() else {
+            return nil
+        }
+        let result = Self.layout(
+            work,
+            width: width,
+            style: style,
+            maximumUnitLength: Self.largestSynchronousUnit
+        ) { _ in hasTime() }
+        guard result.isComplete else {
+            return nil
+        }
+        if work.table?.measured == nil {
+            blocks?.keep(
+                RecentBlockLayouts.Block(
+                    units: result.units,
+                    table: result.table,
+                    tableRoom: work.table?.room,
+                    codeColors: work.codeColors,
+                    cardInsets: work.cardInsets
+                )
+            )
+        }
+        return result
     }
 
     /// Lays out the units in the visible area on the main actor.

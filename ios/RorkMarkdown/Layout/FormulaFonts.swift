@@ -6,7 +6,7 @@ package import UIKit
 ///
 /// The fonts stay picked for as long as the style lives, because every paragraph with a formula
 /// needs them again.
-package final class FormulaFonts: Sendable {
+package final class FormulaFonts: Equatable, Sendable {
     /// The fonts that a formula typesets in.
     package struct Faces: Sendable {
         /// The font of the formula's symbols, a font with a `MATH` table.
@@ -31,6 +31,11 @@ package final class FormulaFonts: Sendable {
 
     /// Creates an empty set of fonts.
     package init() {}
+
+    /// Returns whether both are one set of fonts, which a style and its copies share.
+    package static func == (first: FormulaFonts, second: FormulaFonts) -> Bool {
+        first === second
+    }
 
     /// Starts to pick the fonts of formulas beside text in a font off the main thread, unless an
     /// earlier call did.

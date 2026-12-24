@@ -10,7 +10,7 @@ package import UIKit
 /// style, because a reply lays out each of its units apart and finding a marker lays out a line
 /// of text. The style outlives a reply, so the set keeps the markers of at most ``capacity``
 /// fonts and forgets them all when it reaches that number.
-package final class ListMarkers: Sendable {
+package final class ListMarkers: Equatable, Sendable {
     private struct Key: Hashable, Sendable {
         var font: UIFont
         var delimiter: String
@@ -45,6 +45,11 @@ package final class ListMarkers: Sendable {
 
     /// Creates an empty set of markers.
     package init() {}
+
+    /// Returns whether both are one set of markers, which a style and its copies share.
+    package static func == (first: ListMarkers, second: ListMarkers) -> Bool {
+        first === second
+    }
 
     /// Returns the width of the widest marker with as many digits as a list's last number, and
     /// the width of the list's last marker.

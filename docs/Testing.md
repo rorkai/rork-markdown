@@ -19,7 +19,7 @@ Add a test when it fails without your change, such as a regression test for a bu
 
 Swift tests use Swift Testing. Kotlin tests use kotlin-test with JUnit Jupiter and run on the JVM. Every test is deterministic. A test never waits for a fixed time. Inject the clock or the queue that the code uses instead. Swift Testing runs tests at the same time on one main actor, so tests that share state of the process, such as the strip cache, go in one suite with the `.serialized` trait. A test that looks at a view while it waits for its strips does so in `withHeldStrips`, because the strips can otherwise finish first. A time limit fails a test that only waited its turn, so a test bounds its wait by a count of events instead. A test's name states the behavior it protects, such as `@Test("A tap on the last column of a link in a table cell opens the link")`.
 
-Check the heights of cells with a `UIHostingConfiguration` in an app. In the test runner such a cell follows only the first two height changes of its content, even if that is a plain SwiftUI view. In an app it follows every change (iOS 26.5 and 27.2, 2026-12-23).
+Check the heights of cells with a `UIHostingConfiguration` in an app. In the test runner such a cell follows only the first two height changes of its content, even if that is a plain SwiftUI view. In an app it follows them while the list rests (iOS 26.5 and 27.2, 2026-12-23). When a row appears, it can miss a change that falls into the layout pass of the cell. After 20 instant jumps, 116 of 159 rows kept an earlier height if a wrapped UIKit view changed its height three times in that pass (iOS 26.5, 2026-12-24).
 
 ## Test categories
 

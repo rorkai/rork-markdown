@@ -2,7 +2,7 @@ package import SwiftUI
 package import UIKit
 
 /// The font, color and line height of a run of text.
-package struct TextStyle: Sendable {
+package struct TextStyle: Equatable, Sendable {
     package var font: UIFont
 
     /// The color of the text, which may be dynamic.
@@ -21,7 +21,7 @@ package struct TextStyle: Sendable {
 /// What an inline element such as a link or a code span changes about the text around it.
 ///
 /// A property that is `nil` keeps the value of the surrounding text.
-package struct InlineStyle: Sendable {
+package struct InlineStyle: Equatable, Sendable {
     package var font: UIFont?
     package var color: UIColor?
     package var background: UIColor?
@@ -42,7 +42,7 @@ package struct InlineStyle: Sendable {
 }
 
 /// The look of the box that marks a task in a list.
-package struct TaskBoxStyle: Sendable {
+package struct TaskBoxStyle: Equatable, Sendable {
     /// The length of the box's side in points.
     package var side: CGFloat
 
@@ -229,7 +229,7 @@ struct BlockValues<Value: Sendable>: Sendable {
 }
 
 /// The look of a table.
-package struct TableStyle: Sendable {
+package struct TableStyle: Equatable, Sendable {
     /// The font of the text, or `nil` for that of the text around the table.
     package var font: UIFont?
 
@@ -334,7 +334,7 @@ package struct CodeHeaderStyle: Equatable, Sendable {
 ///
 /// Colors may be dynamic. A ``BlockLayout`` resolves them with the traits it draws for, so a
 /// change of appearance or contrast needs no new layout. A change of a font or a length does.
-package struct LayoutStyle: Sendable {
+package struct LayoutStyle: Equatable, Sendable {
     /// The style of paragraphs, list items and quotes.
     package var body: TextStyle
 

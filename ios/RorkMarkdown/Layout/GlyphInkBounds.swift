@@ -7,7 +7,7 @@ package import UIKit
 /// The bounds stay with the style, because a reply lays out each of its units apart and finding a
 /// glyph's bounds creates the glyph's outline. The style outlives a reply, so the set keeps the
 /// bounds of at most ``capacity`` glyphs and forgets them all when it reaches that number.
-package final class GlyphInkBounds: Sendable {
+package final class GlyphInkBounds: Equatable, Sendable {
     private struct State {
         var bounds: [SharedFont: [CGGlyph: CGRect]] = [:]
         var count = 0
@@ -20,6 +20,11 @@ package final class GlyphInkBounds: Sendable {
 
     /// Creates an empty set of bounds.
     package init() {}
+
+    /// Returns whether both are one set of bounds, which a style and its copies share.
+    package static func == (first: GlyphInkBounds, second: GlyphInkBounds) -> Bool {
+        first === second
+    }
 
     /// Returns ``GlyphRasterizer/inkBounds(of:in:)`` for a glyph, and keeps the bounds the first
     /// time.
