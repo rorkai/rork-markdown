@@ -10,7 +10,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | --- | --- |
 | Binary size that the layout crate and its dependencies add to a stripped arm64 app | At most 2 MB, on top of the parser's 800 KB |
 | Memory that a laid-out reply keeps | At most a third of TextKit's estimate for the same reply, for the 318 KB reply, the tables reply and a CJK reply |
-| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, judged by five alternating pairs against `main` before Metal becomes the only renderer at step 6 of the [migration](TextEngine.md#migration). Steps 3 and 4 ship behind the runtime switch, so the bar does not gate them. In preliminary pairs on the phone, the Metal layer of `main` at 2b84d66 ended 83.6 MB above `main`'s tiles, and 61.7 MB above them once the layer shrank to 370 by 1,311 points (2026-12-16). Both miss the bar. Strips replaced the layer, and in five pairs they ended 36.2 MB above the tiles and peaked 43.0 MB above them (2026-12-17). Both arms of these runs still hold TextKit's layouts, which the Metal arm keeps until step 5. The bar includes the 25.7 to 26.1 MB that the GPU driver keeps for a process that draws with Metal. [Footprint on the phone](#footprint-on-the-phone) and [Strips on the phone](#strips-on-the-phone) have the runs and the parts of the footprint. |
+| Process footprint while the 318 KB reply scrolls | At most `main` on the same run plus 40 MB, judged by five alternating pairs against `main` before Metal becomes the only renderer at step 7 of the [migration](TextEngine.md#migration). Steps 3 and 4 ship behind the runtime switch, so the bar does not gate them. In preliminary pairs on the phone, the Metal layer of `main` at 2b84d66 ended 83.6 MB above `main`'s tiles, and 61.7 MB above them once the layer shrank to 370 by 1,311 points (2026-12-16). Both miss the bar. Strips replaced the layer, and in five pairs they ended 36.2 MB above the tiles and peaked 43.0 MB above them (2026-12-17). Both arms of these runs still hold TextKit's layouts, which the Metal arm keeps until step 5. The bar includes the 25.7 to 26.1 MB that the GPU driver keeps for a process that draws with Metal. [Footprint on the phone](#footprint-on-the-phone) and [Strips on the phone](#strips-on-the-phone) have the runs and the parts of the footprint. |
 | Process footprint with several long replies open | At most `main` on the same run. The drawables and the atlas do not grow with the number of open documents. |
 | One append to an open paragraph of 6,225 characters, the longest one in 31,482 public replies, laid out whole | At most 20 ms on the phone, a quarter of the 80 ms between appends. [Streaming](TextEngine.md#streaming) says why an append lays out the whole paragraph. |
 | Main-thread time of the renderer in a frame with ten visible documents | At most 0.5 ms at the median for encoding. At most 2 ms at the 99th percentile for the whole `display()`, which includes the wait for a drawable, atlas copies and rasterizing after eviction. |
@@ -602,21 +602,21 @@ The footprint while the reply scrolls includes this memory, so the bar counts it
 
 After the release, the next draw waits longer for the GPU. On the phone, the first redraw of a scroll that began after 3 seconds at rest waited 2.5 to 3.3 ms at the median until the GPU completed it. If the layer drew once at the touch that began the scroll, the wait fell to 1.3 to 1.5 ms. An empty render pass that cleared a 64 by 64 texture at the touch did not shorten the wait, and neither did a blit (2026-12-17). These runs therefore do not show which part of the draw the GPU prepares again.
 
-The path to the bar is a projection, not a measurement, and it covers step 6, where the bar is judged. Three changes before then move the 61.7 MB gap of the second run.
+The path to the bar is a projection, not a measurement, and it covers step 7, where the bar is judged. Three changes before then move the 61.7 MB gap of the second run.
 
 - Step 4 draws code cards in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own. While a card scrolls sideways, tiles of its visible rows draw it.
-- Step 5 takes TextKit's 29.8 MB of layouts out for every unit that the layer draws, when selection, hit testing and VoiceOver move to the core's geometry. Step 6 deletes the rest with the tiles.
+- Step 5 takes TextKit's 29.8 MB of layouts out for every unit that the layer draws, when selection, hit testing and VoiceOver move to the core's geometry. Step 6 deletes the rest.
 - The core's layouts take their place. The memory budget caps them at a third of the 29.8 MB, 9.9 MB, and the cap is a limit, not an estimate.
 
 At the whole cap, the gap ends at 33.8 MB, within the bar. A margin only on the side that the scroll moves toward would lower it further. It saves a sixth of the drawables, about 5.7 MB with the two drawable surfaces that the capture found mapped at the end, or 8.3 MB if all three hold memory. It also changes when the layer draws again, because with no margin behind the scroll, the layer has to draw again whenever the scroll reverses.
 
-| Margin | Projected gap at step 6 |
+| Margin | Projected gap at step 7 |
 | --- | --- |
 | On both sides, as today | 33.8 MB |
 | Only ahead of the scroll, with two drawable surfaces mapped | 28.1 MB |
 | Only ahead of the scroll, with all three holding memory | 25.5 MB |
 
-The phone runs before step 6 decide whether the bar needs the margin change.
+The phone runs before step 7 decide whether the bar needs the margin change.
 
 ## Color atlas
 
