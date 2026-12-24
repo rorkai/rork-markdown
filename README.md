@@ -11,14 +11,14 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat)](LICENSE)
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/3bab4cc9-eb2d-4729-881c-c2972fad8537">
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="https://github.com/user-attachments/assets/39277d0b-0b75-476e-b4cb-71b68219651c">
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/99aa16dd-0a74-4da8-ae20-c5b07a753314">
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/user-attachments/assets/92ce3f06-2ac6-4f55-9db6-8da2583e2698">
-  <source media="(max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/4a9fb4af-75f9-427d-a68d-bfb58d5a0df6">
-  <source media="(max-width: 600px)" srcset="https://github.com/user-attachments/assets/63382119-f6de-4384-9d60-f146962f5956">
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/2ffa2711-7125-4ade-b356-9352b0ca8bb9">
-  <img src="https://github.com/user-attachments/assets/393ffbd4-d905-489b-90cd-432d7186e4a3" width="838" alt="Markdown arrives a few characters at a time, and beside it a phone shows them as text, a formula, a table and a code block.">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/a407ceae-0c9b-4886-97d3-4b0f39e79e6a">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="https://github.com/user-attachments/assets/25837ecf-405f-48fc-ba7f-17da4a7ee714">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/0fa8efdb-b1f7-40e4-812e-da198578af16">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/user-attachments/assets/a66aaa8b-170d-48e4-a114-27dced073a0d">
+  <source media="(max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/ad206a6e-f66a-41a6-9e5b-94ba3bbebc21">
+  <source media="(max-width: 600px)" srcset="https://github.com/user-attachments/assets/7a8ac284-c477-4e87-86cd-f1153c68ebcc">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/eff0fa8a-5811-4150-8256-35fc08a10b6e">
+  <img src="https://github.com/user-attachments/assets/deb999d4-1c10-4dac-8542-a0e078b338cb" width="838" alt="Markdown arrives a few characters at a time, and beside it a phone shows them as text, a formula, a table and a code block.">
 </picture>
 
 </div>
@@ -52,8 +52,8 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
   <tr>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/30858850-3104-4ac7-8e74-3672b3dfd6ce">
-        <img src="https://github.com/user-attachments/assets/c1c58095-47c8-4ed2-8c62-57237dec6a72" alt="A Swift function in color, below the name of its language and a copy button.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/d7a5d6ef-1968-4515-a87a-b9aead51f440">
+        <img src="https://github.com/user-attachments/assets/d200f3b1-ca05-4259-b46e-366954cd849a" alt="A Swift function in color, below the name of its language and a copy button.">
       </picture>
       <p>Code in the colors of your highlighter</p>
     </td>
