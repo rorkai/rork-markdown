@@ -116,9 +116,11 @@ package final class BlockLayout: UnitLayout {
 
     package let tasks: [TaskBoxSpan]
 
-    package let headings: [Range<Int>]
+    package let headings: [HeadingSpan]
 
-    package let listItemStarts: [Int]
+    package let listItemStarts: [ListItemStart]
+
+    package let quotedText: [QuotedText]
 
     package let inkCanLeaveItsLine = false
 
@@ -413,8 +415,9 @@ package final class BlockLayout: UnitLayout {
         self.text = string.string
         thematicBreakParagraphs = text.thematicBreakParagraphs
         tasks = text.taskBoxes
-        headings = text.headings.map { $0.location..<NSMaxRange($0) }
+        headings = text.headings
         listItemStarts = text.listItemStarts
+        quotedText = text.quotedText
         textLength = string.length
         let fullRange = NSRange(location: 0, length: string.length)
         var styleFonts: Set<String> = []

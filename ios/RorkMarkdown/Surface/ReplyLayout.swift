@@ -23,8 +23,8 @@ package struct PlacedUnit {
     /// The distance in points from the top of the reply to the top of the unit.
     package let top: CGFloat
 
-    /// Whether the unit belongs to a heading.
-    package let isHeading: Bool
+    /// The level of the heading that the unit belongs to, or `nil` for a unit of another block.
+    package let headingLevel: Int?
 
     /// Whether the unit is only the markers of the list items that start with the card in the next
     /// unit, which lies beside it.
@@ -2862,7 +2862,7 @@ package final class ReplyLayout {
             layout: unit.layout,
             lineRuns: unit.lineRuns,
             top: entry.top + unit.offset,
-            isHeading: entry.plan.rootKind == .heading,
+            headingLevel: entry.plan.headingLevel,
             isMarker: entry.isMarker,
             card: entry.card
         )

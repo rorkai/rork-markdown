@@ -80,9 +80,11 @@ package final class CoreBlockLayout: UnitLayout {
 
     package let tasks: [TaskBoxSpan]
 
-    package let headings: [Range<Int>]
+    package let headings: [HeadingSpan]
 
-    package let listItemStarts: [Int]
+    package let listItemStarts: [ListItemStart]
+
+    package let quotedText: [QuotedText]
 
     package let inkCanLeaveItsLine = true
 
@@ -339,8 +341,9 @@ package final class CoreBlockLayout: UnitLayout {
         text = string.string
         thematicBreakParagraphs = blockText.thematicBreakParagraphs
         tasks = blockText.taskBoxes
-        headings = blockText.headings.map { $0.location..<NSMaxRange($0) }
+        headings = blockText.headings
         listItemStarts = blockText.listItemStarts
+        quotedText = blockText.quotedText
         textLength = string.length
         guard !text.utf16.contains(0x0B) else {
             return nil

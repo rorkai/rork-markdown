@@ -12,6 +12,10 @@ extend-exclude = [
   "**/ios/RorkMarkdown/Drawing/GlyphShaderLibraries.swift",
 ]
 
+[type.xcstrings]
+extend-glob = ["*.xcstrings"]
+extend-ignore-re = ['"value" : ".*"']
+
 [default]
 locale = "en-us"
 

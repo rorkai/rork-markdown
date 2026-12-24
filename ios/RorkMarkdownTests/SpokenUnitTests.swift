@@ -203,12 +203,70 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
     )
     #expect(
         elements.map(\.accessibilityValue) == [
-            "checked", "not checked", nil, nil, "not checked", "checked", nil, nil,
+            "checked", "not checked, Level 2", "Level 2", nil, "not checked",
+            "checked, Level 2", "Blockquote", nil,
         ]
     )
     #expect(elements.last?.accessibilityTraits == .header)
     let tops = elements.map(\.accessibilityFrameInContainerSpace.minY)
     #expect(zip(tops, tops.dropFirst()).allSatisfy { $0 < $1 })
+}
+
+@MainActor
+@Test(
+    "VoiceOver tells the level of a heading and where a quote starts, also inside an item",
+    arguments: TextEngine.allCases
+)
+func voiceOverReadsHeadingLevelsAndQuotes(engine: TextEngine) async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: engine.laysOutTextWithCore
+    )
+    let plan = """
+        ## Plan
+
+        > ### Pack
+        >
+        > First the tent.
+        >
+        > Then the stove.
+        >
+        > > Bring gas.
+        >
+        > Then leave.
+
+        - Call home
+
+          > We are fine.
+
+          Then sleep.
+        """
+    document.update(text: plan, isComplete: true)
+    await document.layout.laidOut()
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
+    )
+    surface.reply = document.layout
+    let elements = elements(of: surface)
+    #expect(
+        elements.map(\.accessibilityLabel) == [
+            "Plan", "Pack", "First the tent.\nThen the stove.", "Bring gas.", "Then leave.",
+            "•\tCall home", "We are fine.", "Then sleep.",
+        ]
+    )
+    #expect(
+        elements.map(\.accessibilityValue) == [
+            nil, "Blockquote", nil, "Blockquote", nil, nil, "Blockquote", nil,
+        ]
+    )
+    let headings = elements.prefix { $0.accessibilityTraits == .header }
+        .compactMap(\.accessibilityAttributedLabel)
+    #expect(headings.map(\.string) == ["Plan", "Pack"])
+    let levels = headings.map {
+        $0.attribute(.accessibilityTextHeadingLevel, at: 0, effectiveRange: nil) as? Int
+    }
+    #expect(levels == [2, 3])
 }
 
 @MainActor

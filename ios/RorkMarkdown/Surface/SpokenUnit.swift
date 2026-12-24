@@ -37,17 +37,32 @@ final class SpokenUnit {
         var text: String
     }
 
+    /// What VoiceOver says about a part of a text after its words, which the reader sees as a box,
+    /// an indent or a rule.
+    struct Description {
+        /// Whether the task that the part starts is done, or `nil` for any other part.
+        var isChecked: Bool?
+
+        /// The number of lists around the item that the part starts, or `nil` for any other part
+        /// and for an item of a list that no other list holds.
+        var listLevel: Int?
+
+        /// Whether the part starts a quote.
+        var startsQuote = false
+    }
+
     /// A part of the unit's text that VoiceOver reads as one element.
     private struct Part {
         /// The UTF-16 offsets of the part in the text of the unit.
         var range: Range<Int>
-        var isHeading = false
+
+        /// The level of the heading that the part is, or `nil` for any other part.
+        var headingLevel: Int?
 
         /// Whether the part shares none of its lines with a formula or with another part.
         var fillsLines = false
 
-        /// Whether the task that the part starts is done, or `nil` for any other part.
-        var isChecked: Bool?
+        var description = Description()
     }
 
     /// The unit's own words, or `nil` for a unit without words.
@@ -73,15 +88,17 @@ final class SpokenUnit {
     private var serial: UInt64
     private var text: SpokenText
     private var characters: NSString
-    private var headings: [Range<Int>] = []
+    private var headings: [HeadingSpan] = []
     private var tasks: [TaskBoxSpan] = []
-    private var listItemStarts: [Int] = []
+    private var listItemStarts: [ListItemStart] = []
+    private var quotedText: [QuotedText] = []
     private var language: FormulaAccessibility.Language?
     private var textElements: [SpokenUnitElement] = []
 
     /// The element of the first part that the latest layout no longer has.
     private var spareElement: SpokenUnitElement?
     private var linkNames: [LinkName] = []
+    private var linkRanges: [Range<Int>] = []
     private var linkElements: [LinkName: SpokenUnitElement] = [:]
 
     /// Creates what VoiceOver reads for a unit in a view.
@@ -118,7 +135,7 @@ final class SpokenUnit {
     /// Returns the elements of the unit, placed where the unit lies in the view.
     ///
     /// A heading is one element, so that the rotor finds it once and VoiceOver reads it whole. The
-    /// text of a list item is one element up to a formula, a heading or a nested list in it.
+    /// text of a list item is one element up to a formula, a heading, a quote or a nested list in it.
     ///
     /// - Parameters:
     ///   - unit: The unit, as the latest layout places it.
@@ -154,7 +171,11 @@ final class SpokenUnit {
         characters = layout.text as NSString
         tasks = layout.tasks
         listItemStarts = layout.listItemStarts
-        headings = unit.isHeading && layout.headings.isEmpty ? [0..<text.length] : layout.headings
+        quotedText = layout.quotedText
+        headings = layout.headings
+        if headings.isEmpty, let level = unit.headingLevel {
+            headings = [HeadingSpan(range: 0..<text.length, level: level)]
+        }
         let plainText = layout.textBesideFormulas
         ownWords =
             Self.hasWords(plainText) ? Words(serials: [unit.serial], text: plainText) : nil
@@ -171,12 +192,14 @@ final class SpokenUnit {
             element.show(
                 part.range,
                 at: place,
-                traits: part.isHeading ? .header : .staticText,
-                isChecked: part.isChecked
+                traits: part.headingLevel == nil ? .staticText : .header,
+                headingLevel: part.headingLevel,
+                description: part.description
             )
         }
         let links = layout.links.filter { !$0.frames.isEmpty }
         linkNames = LinkName.names(of: links)
+        linkRanges = links.map(\.range)
         var linksThatAreGone = linkElements
         linkElements = [:]
         for (name, link) in zip(linkNames, links) {
@@ -187,7 +210,7 @@ final class SpokenUnit {
             element.show(
                 link.range,
                 at: .rectangles(link.frames),
-                traits: .link,
+                traits: holdsOnlyImages(link.range) ? [.link, .image] : .link,
                 destination: link.destination
             )
         }
@@ -244,11 +267,50 @@ final class SpokenUnit {
         return language
     }
 
+    /// Returns whether the element of a link reads an image, which then needs none of its own.
+    func isInLink(_ image: LaidOutImage) -> Bool {
+        let index = linkRanges.partitioningIndex { $0.upperBound > image.offset }
+        return linkRanges.indices.contains(index) && linkRanges[index].contains(image.offset)
+    }
+
+    private func holdsOnlyImages(_ range: Range<Int>) -> Bool {
+        !text.images.within(range).isEmpty
+            && characters.rangeOfCharacter(
+                from: Self.imagesAndSpaces.inverted,
+                options: [],
+                range: NSRange(range)
+            ).location == NSNotFound
+    }
+
+    /// Returns the runs of the text between the places where a list item or a quote starts or ends,
+    /// each with what VoiceOver says about its start apart from the state of a task.
+    private func sections() -> [(range: Range<Int>, description: Description)] {
+        var descriptions = [0: Description()]
+        for item in listItemStarts {
+            descriptions[item.location, default: Description()].listLevel =
+                item.level.flatMap { $0 > 1 ? $0 : nil }
+        }
+        for quote in quotedText {
+            if quote.isStart {
+                descriptions[quote.range.lowerBound, default: Description()].startsQuote = true
+            }
+            descriptions[quote.range.upperBound] =
+                descriptions[quote.range.upperBound] ?? Description()
+        }
+        let starts = descriptions.sorted { $0.key < $1.key }
+        let ends = starts.dropFirst().map(\.key) + [text.length]
+        return zip(starts, ends).map { start, end in
+            (range: start.key..<max(start.key, end), description: start.value)
+        }
+    }
+
     /// Returns the headings, the formulas outside them and the runs of text between them, in order.
     ///
-    /// A run ends where another list item starts. The first part of a task says whether it is done,
-    /// and a task without text has an empty part for that. A task that starts with a nested list
-    /// has its box beside the first item there, which says so unless it is a task itself.
+    /// A run ends where another list item or a quote starts and where a quote ends. The first part
+    /// of a nested item says its level, and that of a quote says that the quote starts. The first
+    /// part of a task says whether it is done. A task or a quote without text has an empty part for
+    /// that. A task that starts with a nested list has its box beside the first item there, which
+    /// says so unless it is a task itself.
     ///
     /// In a unit with formulas or images, a run of only spaces, bullets and the punctuation of a
     /// sentence, such as the period after a formula, is no part, because it would be a stop where
@@ -259,16 +321,16 @@ final class SpokenUnit {
         var headings = headings[...]
         var formulas = text.formulas[...]
         var tasks = tasks[...]
-        var start = 0
-        for end in listItemStarts + [text.length] {
-            let task = tasks.prefix { $0.location < end }.last
-            tasks = tasks.drop { $0.location < end }
-            appendParts(of: start..<end, isChecked: task?.isChecked)
-            start = end
+        for (section, description) in sections() {
+            var description = description
+            description.isChecked =
+                tasks.prefix { $0.location < section.upperBound }.last?.isChecked
+            tasks = tasks.drop { $0.location < section.upperBound }
+            appendParts(of: section, description: description)
         }
         return parts
 
-        func appendParts(of section: Range<Int>, isChecked: Bool?) {
+        func appendParts(of section: Range<Int>, description: Description) {
             let first = parts.count
             var end = section.lowerBound
             var followsFormula = false
@@ -279,18 +341,23 @@ final class SpokenUnit {
                 end = max(end, limit)
             }
             func appendHeadings(upTo limit: Int) {
-                while let heading = headings.first, heading.lowerBound <= limit,
-                    heading.lowerBound < section.upperBound
+                while let heading = headings.first, heading.range.lowerBound <= limit,
+                    heading.range.lowerBound < section.upperBound
                 {
                     headings.removeFirst()
-                    appendText(upTo: heading.lowerBound, fillsLines: true)
-                    if let range = run(in: heading)
-                        ?? (words(in: heading).isEmpty ? nil : heading)
+                    appendText(upTo: heading.range.lowerBound, fillsLines: true)
+                    if let range = run(in: heading.range)
+                        ?? (words(in: heading.range).isEmpty ? nil : heading.range)
                     {
-                        let holdsFormula = !text.formulas.touching(heading).isEmpty
-                        parts.append(Part(range: range, isHeading: true, fillsLines: !holdsFormula))
+                        parts.append(
+                            Part(
+                                range: range,
+                                headingLevel: heading.level,
+                                fillsLines: text.formulas.touching(heading.range).isEmpty
+                            )
+                        )
                     }
-                    end = heading.upperBound
+                    end = heading.range.upperBound
                     followsFormula = false
                 }
             }
@@ -307,11 +374,11 @@ final class SpokenUnit {
             }
             appendHeadings(upTo: section.upperBound)
             appendText(upTo: section.upperBound, fillsLines: true)
-            if isChecked != nil, first == parts.count {
+            if description.isChecked != nil || description.startsQuote, first == parts.count {
                 parts.append(Part(range: section.lowerBound..<section.lowerBound, fillsLines: true))
             }
             if first < parts.count {
-                parts[first].isChecked = isChecked
+                parts[first].description = description
             }
         }
     }
@@ -333,6 +400,9 @@ final class SpokenUnit {
         let last = characters.rangeOfCharacter(from: visible, options: .backwards, range: range)
         return first.lowerBound..<last.upperBound
     }
+
+    private static let imagesAndSpaces = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn: "\u{FFFC}"))
 
     private static let silentCharacters = CharacterSet.whitespacesAndNewlines
         .union(
@@ -372,8 +442,11 @@ final class SpokenUnitElement: CardContentElement {
     /// The UTF-16 offsets of the part in the text of the unit.
     private var range = 0..<0
 
-    /// Whether the task that the part starts is done, or `nil` for any other part.
-    private var isChecked: Bool?
+    /// The level of the heading that the part is, or `nil` for any other part.
+    private var headingLevel: Int?
+
+    /// What VoiceOver says about the part after its words.
+    private var spokenDescription = SpokenUnit.Description()
 
     /// The words of the part once VoiceOver has asked for them.
     private var label: String?
@@ -389,12 +462,14 @@ final class SpokenUnitElement: CardContentElement {
         _ range: Range<Int>,
         at place: Place,
         traits: UIAccessibilityTraits,
-        isChecked: Bool? = nil,
+        headingLevel: Int? = nil,
+        description: SpokenUnit.Description = SpokenUnit.Description(),
         destination: String? = nil
     ) {
         self.range = range
         self.place = place
-        self.isChecked = isChecked
+        self.headingLevel = headingLevel
+        spokenDescription = description
         self.destination = destination
         accessibilityTraits = traits
         label = nil
@@ -431,13 +506,37 @@ final class SpokenUnitElement: CardContentElement {
         set {}
     }
 
+    /// The words of a heading with its level, which VoiceOver says in its own language.
+    override var accessibilityAttributedLabel: NSAttributedString? {
+        get {
+            guard let label = accessibilityLabel, let headingLevel else {
+                return super.accessibilityAttributedLabel
+            }
+            return NSAttributedString(
+                string: label,
+                attributes: [.accessibilityTextHeadingLevel: headingLevel]
+            )
+        }
+        set {}
+    }
+
     override var accessibilityValue: String? {
         get {
             takeLatestText()
-            guard let isChecked, spoken != nil else {
+            guard spoken != nil, let surface else {
                 return nil
             }
-            return surface?.state(ofTaskThatIsDone: isChecked)
+            var words: [String] = []
+            if let isChecked = spokenDescription.isChecked {
+                words.append(surface.state(ofTaskThatIsDone: isChecked))
+            }
+            if let level = spokenDescription.listLevel {
+                words.append(String(localized: "Level \(level)", bundle: #bundle))
+            }
+            if spokenDescription.startsQuote {
+                words.append(String(localized: "Blockquote", bundle: #bundle))
+            }
+            return words.isEmpty ? nil : words.joined(separator: ", ")
         }
         set {}
     }

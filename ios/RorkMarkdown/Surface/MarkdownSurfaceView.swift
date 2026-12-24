@@ -4497,7 +4497,8 @@ package final class MarkdownSurfaceView: UIView {
             hasTasks = hasTasks || spoken.hasTasks
             elements += spoken.elements(of: unit, in: self, frame: accessibilityFrame(of: unit))
             elements += unit.layout.images.compactMap { image in
-                imageElement(for: PlacedImage(image, unitTop: unit.top))
+                spoken.isInLink(image)
+                    ? nil : imageElement(for: PlacedImage(image, unitTop: unit.top))
             }
         }
         self.spokenUnits = spokenUnits
