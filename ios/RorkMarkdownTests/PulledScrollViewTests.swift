@@ -90,6 +90,22 @@ func bounceOfAListEndsWhereItMoved() async throws {
 }
 
 @MainActor
+@Test("A bounce ends at the new end even if it moves on before the reply's view scrolls")
+func bounceThatMovesOnAfterTheListMovedEndsAtTheEnd() async throws {
+    let chat = try await PulledChat()
+    let end = chat.end
+    chat.touchDown()
+    chat.scrollView.contentOffset.y = end + 80
+    chat.lift(decelerates: true)
+    await chat.stream(paragraphs: 21, showsNewEnd: true, scrolls: false)
+    chat.scrollView.contentOffset.y = chat.end + 30
+    chat.scrollView.layoutIfNeeded()
+
+    #expect(!chat.scrollView.isBouncing)
+    #expect(chat.scrollView.contentOffset.y == chat.end)
+}
+
+@MainActor
 @Test("A flick away from the end goes on after a bounce whose list moved to its new end")
 func flickAfterABounceThatMovedToTheEndGoesOn() async throws {
     let chat = try await PulledChat()

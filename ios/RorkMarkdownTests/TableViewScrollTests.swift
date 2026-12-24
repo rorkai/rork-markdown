@@ -115,6 +115,21 @@ func readerFollowsATableViewThatGrowsForAHiddenReply() async throws {
 }
 
 @MainActor
+@Test("A reader follows the end of a table view that puts its offset back before its content grows")
+func readerFollowsATableViewThatPutsItsOffsetBack() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    let offset = table.end
+    table.view.contentOffset.y = offset
+    await table.layOut(paragraphs(7))
+    table.resizeReply()
+    try #require(table.view.contentOffset.y > offset)
+
+    table.view.bounds.origin.y = offset
+    table.resize(row: 0, to: 420)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
 @Test("A bounce at the end of a table view moves with the end when a reply grows")
 func bounceOfATableViewMovesWithItsEnd() async throws {
     let table = try await TableWithReplyInARow(text: paragraphs(6))
