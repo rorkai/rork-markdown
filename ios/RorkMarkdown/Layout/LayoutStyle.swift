@@ -813,7 +813,7 @@ extension LayoutStyle {
 
     /// The space in points between the edges of a code block and its code, before the row at its
     /// top.
-    package static let codeBlockInsets = BlockPadding(top: 8, left: 16, bottom: 20, right: 16)
+    package static let codeBlockInsets = BlockPadding(top: 12, left: 16, bottom: 12, right: 16)
 
     /// The space in points between the edges of a display formula's block and the formula.
     package static let mathBlockInsets = BlockPadding(top: 4, bottom: 4)
