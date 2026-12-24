@@ -109,6 +109,14 @@ func formulaWithoutRoomShowsItsSource() async throws {
 }
 
 @MainActor
+@Test("A cell typesets a formula beside an HTML tag")
+func cellTypesetsAFormulaBesideATag() async throws {
+    let reply = await mathReply("| <u>Area</u> $x^2$ |\n| --- |")
+    let row = try #require(rows(of: reply).first)
+    #expect(row.formulas.map(\.showsSource) == [false])
+}
+
+@MainActor
 @Test("An open formula in a cell keeps the line separator at its end")
 func openFormulaKeepsItsLineSeparator() async throws {
     let reply = await mathReply("| a |\n| --- |\n| b<br>\\(x\u{2028}", isComplete: false)

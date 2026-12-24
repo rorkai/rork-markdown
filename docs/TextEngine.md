@@ -20,7 +20,7 @@ Approving this design approves the decisions in the first table and the budgets 
 | [Selection](#selection-hit-testing-and-accessibility) | The system's selection and `UITextInput` stay, on geometry from the core. |
 | [Math](#math) | Formulas lay out in the core as pieces that the line breaker never splits, with the engine's own analysis off inside them, as the requests in Math.md ask. |
 | [Embedding in a host](#embedding-in-a-host) | Documents, a renderer and geometry, which the `Markdown` view is built on. |
-| [Migration](#migration) | Seven steps behind a runtime switch. Once Metal draws everything, step 6 deletes the switch, TextKit and the tiles, so Metal becomes the only renderer. |
+| [Migration](#migration) | Eight steps behind two runtime switches. Step 6 deletes TextKit once the core lays out everything. Step 7 deletes the tiles once Metal draws everything, so Metal becomes the only renderer. |
 
 ### Open decisions
 
@@ -29,12 +29,12 @@ Approving this design approves the decisions in the first table and the budgets 
 | Shaper on iOS, HarfRust or Core Text, or a split by font | Advances for every sample and size, the pixel matrix, fallback differences, layout time and binary size for each | Step 2 |
 | What made TextKit break a Latin sample earlier than the core in a first check | The advance comparison with Core Text's axis values applied | Step 2 |
 | Whether strips stay in step with the views when an animation moves the content farther than the strips drawn ahead | The five motions at 0 frames apart and with no visible strip missing, on a camera that films every refresh | Step 3 |
-| What a view shows once step 6 deletes the tiles, when a wait ends at its limit or a fling outruns the strips of a change | Frames apart in the relayout capture for keeping the earlier strips until the new ones are ready and for showing the new layout with the strips that are ready, recorded in [#101](https://github.com/rorkai/rork-markdown/issues/101) | Step 6 |
+| What a view shows once step 7 deletes the tiles, when a wait ends at its limit or a fling outruns the strips of a change | Frames apart in the relayout capture for keeping the earlier strips until the new ones are ready and for showing the new layout with the strips that are ready, recorded in [#101](https://github.com/rorkai/rork-markdown/issues/101) | Step 7 |
 | How strips come within the footprint bar at the peak. Five scroll pairs at 0e027c1 miss it by 1.8 MB. Five pairs of text size switches miss it by 18.1 MB at 523b88f and by 15.8 MB at cb536bb, where new strips wait in hidden layers, and the strips of `main` peak about 13 MB higher in the same switches | Five alternating pairs of the footprint run and of `restyle-long` against the budget once step 5 takes TextKit's layouts out of the strips arm, or a fix of its own if those pairs still miss | Step 5 |
 | What the main thread's budget for drawing measures once strips replace `display()` | The main-thread time to build strip content and install strips in a frame with ten visible documents | Step 3 |
 | Whether a host draws into a Metal layer of its own or shows strips as the surface does | Frame times and footprint of a host with ten visible documents both ways | Step 5 |
-| How a wide code block, table or formula follows a sideways scroll once step 6 deletes the tiles, and how one without an opaque background draws at rest, where it has tiles too | Reversals of a fast scroll without a blank frame for columns of the content that the strip renderer draws ahead of the scroll, recorded in [#101](https://github.com/rorkai/rork-markdown/issues/101) | Step 6 |
-| Whether a new width needs a cache of shaped words | Layout time of the 318 KB reply on all cores | Step 6 |
+| How a wide code block, table or formula follows a sideways scroll once step 7 deletes the tiles, and how one without an opaque background draws at rest, where it has tiles too | Reversals of a fast scroll without a blank frame for columns of the content that the strip renderer draws ahead of the scroll, recorded in [#101](https://github.com/rorkai/rork-markdown/issues/101) | Step 7 |
+| Whether a new width needs a cache of shaped words | Layout time of the 318 KB reply on all cores | Step 7 |
 
 ## The renderer today
 
@@ -338,7 +338,7 @@ With the sizes in the [display list](#display-list)'s table, Latin text costs ab
 
 Drawing has costs of its own that do not grow with the text. A strip takes 4 bytes for each pixel of its view's width and of its 128 points. The strips that layers show cover the visible area, the lead ahead of the scroll and 128 points behind it, as [Frames](#frames) describes, so they stay near that area at the screen's width however many documents are open. The strip cache keeps other strips up to a budget sized from the screen, and while no layer shows a strip, the system may discard its pixels and does not count them in the app's footprint. The atlas stays near its bound, as [Atlas](#atlas) describes. The Metal device and its pipelines, font tables, the shaping state of each font and the fallback cache add to this, and the prototype measures each.
 
-The measurements keep two numbers apart. Retained layout counts what laid-out replies keep. Process footprint counts everything while the long reply scrolls, including strips, the atlas and fonts. [TextEngineMeasurements.md](TextEngineMeasurements.md#budgets) sets a bar for each, and step 6 of the migration needs both bars met before Metal becomes the only renderer.
+The measurements keep two numbers apart. Retained layout counts what laid-out replies keep. Process footprint counts everything while the long reply scrolls, including strips, the atlas and fonts. [TextEngineMeasurements.md](TextEngineMeasurements.md#budgets) sets a bar for each, and step 7 of the migration needs both bars met before Metal becomes the only renderer.
 
 Freeing a reply drops its display lists, which are a few arrays for each paragraph, so it costs far less than releasing TextKit's objects. The platform still drops them off the main thread, as it does today.
 
@@ -429,7 +429,7 @@ The frame meter cannot show text and views apart. It measures gaps between displ
 
 ### Blocks that keep their tiles
 
-Strips draw a block only when the runs and rectangles that the block's layout gives hold everything TextKit draws for it. Any other block keeps drawing in tiles with TextKit. Step 6 of the [migration](#migration) deletes the tiles, so each block below has to draw in strips before that step. A unit that holds a formula, or a single `$` record that waits, draws in strips even when this list names it, as [Math](#math) describes. These keep their tiles:
+Strips draw a block only when the runs and rectangles that the block's layout gives hold everything TextKit draws for it. Any other block keeps drawing in tiles, from whichever layout it has. Step 7 of the [migration](#migration) deletes the tiles, so each block below has to draw in strips before that step. A unit that holds a formula, or a single `$` record that waits, draws in strips even when this list names it, as [Math](#math) describes. These keep their tiles:
 
 - A block with struck text in a font whose x-height is not positive, because a strikethrough sits at half the x-height. On Mac Catalyst, Tibetan falls back to Kokonor, whose x-height is −6.695 points at 17 points, and TextKit still drew the strikethrough above the baseline (macOS 27.0.1, 2026-12-20). On the iOS 27.2 simulator, Tibetan falls back to Kailasa, whose x-height is positive (2026-12-20).
 - A block where Core Text draws an outline glyph from a font with color glyphs, such as the first regional indicator of a flag that is still streaming in, or a digit with U+FE0F and no keycap mark. Core Graphics puts such a glyph on whole pixels of the drawing instead of keeping its line's fraction of a pixel, at a point within the pixel that differs from glyph to glyph. A lone regional indicator drew a pixel away from its bitmap's place in most lines (iOS 27.2 simulator, 2026-12-19).
@@ -447,7 +447,7 @@ A strip spans the view's width. If the ink that it draws crosses a side of the v
 
 A unit draws in strips only if what it draws stays within those 64 points, which is decided before any bitmap exists. The rendering surface that TextKit gives each line settles it when the surfaces stay within them. In the 318 KB reply, the surfaces of the drawn lines reached 47 points past the right side and 15 past the left (iOS 27.2 simulator, 2026-12-16). A surface reaches past the ink, the farther the larger the text. At the largest accessibility text size, the surfaces of the demo's replies reached 142 points past the right side while the glyph bounds stayed within the view (iOS 27.2 simulator, 2026-12-20). For a unit whose surfaces reach farther, the layout measures the ink. It places the bounds that the rasterizer first draws each glyph into at the glyph's position, adds the block's rectangles, and widens the result by 2 points on each side, out to whole points, for the pixels that antialiasing and placing bitmaps on whole pixels touch. With that measure, strips drew all 49 text units of those replies rather than 11. A unit whose ink reaches farther than 64 points keeps its tiles, as a heading in Zapfino at 80 points does with the swash of an f.
 
-A whole view keeps its tiles when strips cannot draw it. That happens at a display scale that is not a whole number, because glyph bitmaps are keyed by whole scales. It also happens when a strip that reaches past both sides would be wider than 8,192 pixels, the widest texture that Metal creates in the simulator (iOS 27.2 simulator, 2026-12-17), which only a very wide view reaches. A view's height never keeps its tiles. Step 6 also needs strips to draw these views.
+A whole view keeps its tiles when strips cannot draw it. That happens at a display scale that is not a whole number, because glyph bitmaps are keyed by whole scales. It also happens when a strip that reaches past both sides would be wider than 8,192 pixels, the widest texture that Metal creates in the simulator (iOS 27.2 simulator, 2026-12-17), which only a very wide view reaches. A view's height never keeps its tiles. Step 7 also needs strips to draw these views.
 
 ### Code blocks
 
@@ -633,7 +633,13 @@ A `Markdown` view in a scroll view keeps the reader's place when its reply chang
 
 A host that sets the content offset itself turns this off with `markdownScrollAdjustmentDisabled(_:)`, because two owners would undo each other's moves. The views in it then never set the offset. The host decides whether to follow the end, and when a reply changes above the text that the reader sees, only the host can keep that text in place. The host sees how much the row grew but not where. A change inside the reader's own reply, such as an estimated height above them that becomes exact, therefore moves the text on screen. Such views do not share the record, and the record ends with the last view that does. If the host lets the views set the offset again, they start a new one, because the host can have moved the text in the meantime.
 
+The app can also change the height of the content itself, for example with a row of buttons that it adds below a finished reply, in the reply's row or in a row of its own. Once a reply has got more text or has ended, the views go to the end then too if the reader follows it. A touch in the scroll view ends this until a reply gets more text again. A section that opens under a tap, or a feed that loads its next page, would otherwise move away from the reader. For the same reason, a text that replaces another does not count, because a list also gives a cell that it uses again another text. If the app scrolls in the same turn of the main actor, its scroll wins.
+
+A `LazyVStack` gives a row that appears with an animation the height of an average row. A scroll to that end builds the row, the content shrinks at once, and the row leaves the screen again. The stack then goes back to its estimate, so it never settles, and with plain SwiftUI text it does not either (iOS 27.2 simulator, 2026-12-24). Content that shrinks as soon as the views have scrolled to its end shows such an estimate, and they leave its end alone until a reply changes.
+
 A `UITableView` moves its offset itself when the height of a row above the reader changes from an estimate to the real one (iOS 27.2 simulator, 2026-12-23). In a table view, the views therefore set the offset only for a reader who follows the end, and leave it alone for a reader who is anywhere else. A table view that opens can look as if it were at its end, because its rows with estimated heights do not fill it yet. So a table view at its top never counts as being at its end. A table view moves its offset before it changes the size of its content, both when rows above the reader take their real heights and when it scrolls to a row below others that it has only estimated (iOS 27.2 simulator, 2026-12-24). In between, the reader can seem to be away from the end or past it. The views therefore look at the offset again when the content has its new size.
+
+While a table view inserts rows, it sets its offset several times and undoes every scroll that a view makes in between (iOS 27.2 simulator, 2026-12-24). It keeps the first visible row where it is on screen, or moves it by the height that the content lost, and a scroll by the app moves it by some other distance. The views therefore wait until the main actor has finished its turn and the table view has laid out its rows. They then compare where that row is, and go to the end only if the app has not scrolled. UIKit can put the offset back once more in the next layout pass, so the views ask for that pass at once and then go to the end again. An app that restores the offset at any other time has scrolled. UIKit also starts an animated scroll of its own while the size of the content changes, which the views stop. Any other animated scroll is the app's, and the views leave it alone.
 
 A `UICollectionView` whose rows size themselves moves its offset itself when a row that begins above the visible area takes a new height. It moves the offset by the whole difference, as if the row had changed above the reader (iOS 26.1, 26.5 and 27.2 simulators, 2026-12-23). A streaming reply grows below them. The views know this move by its distance, which is the growth of a view that its cell has not taken yet. A view can scroll for its new height first and leave its row above the screen, and the row still counts if its bottom is back on the screen once it has grown. The move leaves the record as it is. The views scroll to the reader's place once the collection view has taken the new height into its content size, because the end of the content is not known before. If other content of the row changes its height at the same time, the distance differs, and the move counts as a scroll by the reader or the app.
 
@@ -801,21 +807,27 @@ Once TextKit leaves the library, the comparison with TextKit becomes a report th
 
 ## Migration
 
-The new renderer arrives in seven steps. Each step can be verified on its own and leaves the library releasable.
+The new renderer arrives in eight steps. Each step can be verified on its own and leaves the library releasable.
 
 1. Dependencies. Each dependency arrives in a pull request of its own with the part of the layout crate that uses it, so this step is several pull requests. Each is verified by its build, its size and its license. Nothing links the crate yet.
 2. Layout. The display lists, the geometry queries, and the iOS font provider and break iterator land with their Rust tests. Engineering.md names the exception for the work of an append to an open paragraph, with its bound. The golden tests compare line ranges, advances and carets with TextKit, but no pixels, because nothing draws yet. The FFI crate links the crate, and the renderer does not call it.
 3. Drawing. The decisions that block this step close first. The Metal renderer, the Core Graphics path and the shaders land behind a runtime switch in SPI, `Markdown.drawsTextWithMetal` in the `TextEngine` SPI, which is off by default, together with the pixel goldens and the drawing baseline test. Code cards keep their tiles through this step. The Metal arm also keeps TextKit's layouts, because selection, hit testing and VoiceOver still read them. Until step 5, a unit draws from the core's layout only where its lines break where TextKit's do, so that TextKit's geometry stays over the drawn glyphs. Any other unit keeps its tiles until then.
 4. Code cards. Strips draw code cards behind the same switch, as [Code blocks](#code-blocks) describes. A card that strips can draw has tiles only while its code scrolls sideways.
 5. Interaction. The core's layout becomes the default for paragraphs, headings, quotes, lists and thematic breaks, whether tiles or strips draw them, and selection, hit testing and accessibility move to its geometry. The embedding API lands as SPI. The TextKit layouts of the units that strips draw leave in this step, because nothing reads them after it. The selection tests run against both engines.
-6. Metal only. Metal becomes the only renderer once four conditions hold.
+6. TextKit leaves. The core takes over what TextKit 2 still lays out, in this order.
+   - HTML.
+   - Code blocks.
+   - Table cells with an image, and the rare text that the core refuses today.
+
+   One release then ships with the core laying out everything and the switch in SPI, `Markdown.laysOutTextWithCore`, still in place. The release after it deletes TextKit and that switch. AGENTS.md and Engineering.md stop naming TextKit 2. The comparison with TextKit becomes a report, and the engine's own goldens gate. The Core Text shaper stays as a runtime fallback if HarfRust shapes on iOS.
+7. Metal only. Metal becomes the only renderer once four conditions hold.
    - Strips draw every block and view that [Blocks that keep their tiles](#blocks-that-keep-their-tiles) lists.
    - The work in [#101](https://github.com/rorkai/rork-markdown/issues/101) is done.
    - The phone run passes the matrix and the budgets of [TextEngineMeasurements.md](TextEngineMeasurements.md).
    - Each accessibility setting works with it.
 
-   The runtime switch, TextKit and the tiles leave in one release, so no release ships Metal as a default that an app can switch back from. AGENTS.md and Engineering.md stop naming TextKit 2. The comparison with TextKit becomes a report, and the engine's own goldens gate. The Core Text shaper stays as a runtime fallback if HarfRust shapes on iOS.
-7. Tables. Each cell lays out as a paragraph, with a measurement of how often a streamed row moves the columns.
+   The switch between the renderers and the tiles leave in one release, so no release ships Metal as a default that an app can switch back from.
+8. Tables. Each cell lays out as a paragraph, with a measurement of how often a streamed row moves the columns.
 
 ## Alternatives to a new engine
 

@@ -31,9 +31,7 @@ Markdown(reply.text, isComplete: !reply.isWriting)
 
 A box wraps with the text around it, inside lists and quotes too. An image between words that is no
 higher than ``MarkdownImageContext/lineHeight`` lies in the middle of the letters and leaves its line
-as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative text,
-and so does one whose paragraph, list item or quote also holds an HTML tag, unless a code block or a
-table lies between the two.
+as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative text.
 
 ### Choose the size before the image loads
 

@@ -4,9 +4,8 @@ import RorkMarkdown
 import Testing
 import UIKit
 
-/// An inline HTML tag, which keeps the unit that holds it with TextKit 2 in the font of the text
-/// around it.
-private let textKitTag = "<b>"
+/// A vertical tab, which keeps the unit that holds it with TextKit 2 and changes no line.
+private let textKitMark = "\u{0B}"
 
 @MainActor
 private func laidOutReply(_ text: String, engine: TextEngine) async -> ReplyLayout {
@@ -27,7 +26,7 @@ private func allUnits(of reply: ReplyLayout) -> [PlacedUnit] {
 
 @MainActor
 @Test(
-    "The core lays out paragraphs, headings, quotes and list items, and TextKit 2 the rest",
+    "The core lays out paragraphs, headings, quotes, list items and HTML, and TextKit 2 the rest",
     arguments: TextEngine.allCases
 )
 func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
@@ -42,7 +41,7 @@ func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
         - An item
         - [ ] A task
 
-        Some ~~struck~~ text.
+        Some ~~struck~~ and <u>underlined</u> text.
 
         ภาษาไทยไม่มีช่องว่าง
 
@@ -66,7 +65,8 @@ func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
             == (engine == .core
                 ? [
                     "Heading", "Some bold, italics, code and a link.", "A quote", "•\tAn item",
-                    "\tA task", "Some struck text.", "ภาษาไทยไม่มีช่องว่าง",
+                    "\tA task", "Some struck and <u>underlined</u> text.", "ภาษาไทยไม่มีช่องว่าง",
+                    "<div>html</div>",
                 ] : [])
     )
 }
@@ -177,7 +177,7 @@ func coreInkStaysClearOfCardsAndEmptyUnits() async throws {
     let below = "g\(String(repeating: "\u{0316}", count: 12)) sinks."
     let above = "A\(String(repeating: "\u{0301}", count: 8)) rises."
     let mixed = allUnits(
-        of: await laidOutReply("\(below) \(textKitTag)\n\n\(above)", engine: .core)
+        of: await laidOutReply("\(below) \(textKitMark)\n\n\(above)", engine: .core)
     )
     try #require(mixed.count == 2)
     #expect(mixed[0].layout is BlockLayout)
@@ -928,7 +928,7 @@ func anchorInRisingInkStaysWithinItsReplacement() async throws {
     let inkTop = max(try ink(of: units[1]).lowerBound, try ink(of: units[0]).upperBound)
     try #require(inkTop < boxBottom - 1)
     reply.anchor = (inkTop + boxBottom) / 2
-    document.update(text: text + " \(textKitTag) words.", isComplete: false)
+    document.update(text: text + " \(textKitMark) words.", isComplete: false)
     await reply.laidOut()
     let replacement = try #require(reply.allUnits().last)
     try #require(replacement.layout is BlockLayout)
@@ -1229,7 +1229,7 @@ func lineSpacingBelowATextKitUnitKeepsNoRoom() async throws {
             style: style,
             laysOutTextWithCore: laysOutTextWithCore
         )
-        document.update(text: "- # Head \(textKitTag)\n- next", isComplete: true)
+        document.update(text: "- # Head \(textKitMark)\n- next", isComplete: true)
         await document.layout.laidOut()
         let units = document.layout.allUnits()
         let head = try #require(units.first { $0.layout.text.contains("Head") })
@@ -1254,7 +1254,7 @@ func risingInkStaysClearOfAQuoteRuleAbove() async throws {
         laysOutTextWithCore: true
     )
     let marked = "i" + String(repeating: "\u{0301}", count: 6)
-    document.update(text: "> quote \(textKitTag)\n\n\(marked)", isComplete: true)
+    document.update(text: "> quote \(textKitMark)\n\n\(marked)", isComplete: true)
     await document.layout.laidOut()
     let units = document.layout.allUnits()
     let quote = try #require(units.first { $0.layout.text.contains("quote") })
@@ -1320,7 +1320,7 @@ func markInOneParagraphLeavesTheSpacingOfOthersOut() async throws {
             style: style,
             laysOutTextWithCore: true
         )
-        document.update(text: "- \(letter) \(textKitTag)\n  # Head\n- next", isComplete: true)
+        document.update(text: "- \(letter) \(textKitMark)\n  # Head\n- next", isComplete: true)
         await document.layout.laidOut()
         let units = document.layout.allUnits()
         let item = try #require(units.first { $0.layout.text.contains("Head") })

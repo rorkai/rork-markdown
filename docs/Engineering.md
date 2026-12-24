@@ -21,7 +21,7 @@ This document holds the standards that every change meets. It records what is se
 - The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The C header that cbindgen generates from the FFI crate is one exception, and it holds only declarations. The other is the Metal Shading Language source of the iOS renderer's shaders, which [Shaders](TextEngine.md#shaders) explains.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
-- The core lays out paragraphs, headings, quotes, lists, the cells of tables and thematic breaks. TextKit 2 lays out what the core does not support yet, such as code blocks, HTML tags and table cells with an image. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
+- The core lays out paragraphs, headings, quotes, lists, the cells of tables, thematic breaks and HTML. TextKit 2 lays out what the core does not support yet, such as code blocks and table cells with an image. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
 
 ## Safety
 

@@ -105,7 +105,7 @@ func imageBoxesWrap() throws {
 
 @MainActor
 @Test(
-    "A formula beside an image is typeset, with a renderer for images and without",
+    "A formula beside an image and an HTML tag is typeset, with a renderer for images and without",
     arguments: [false, true]
 )
 func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
@@ -115,7 +115,7 @@ func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
         laysOutTextWithCore: true
     )
     document.layout.setImageRenderer(drawsImages ? ImageRenderer(BoxRenderer()) : nil)
-    document.update(text: "An area ![chart](a.png) of $x^2$", isComplete: true)
+    document.update(text: "An <b>area</b> ![chart](a.png) of $x^2$", isComplete: true)
     await document.layout.laidOut()
     let layout = try #require(document.layout.allUnits().first).layout
     #expect(layout.text.contains("chart") != drawsImages)

@@ -873,6 +873,16 @@ package final class ReplyLayout {
     /// counts as ended even without a line break.
     package private(set) var isComplete = false
 
+    /// How many times the reply has got more text or has ended since its first text, as a reply
+    /// that streams does.
+    ///
+    /// A new layout of the same text does not count. A text that replaces another, as in a cell that
+    /// a list uses again, counts only if it ends the reply.
+    package private(set) var updateCount: UInt64 = 0
+
+    /// Whether the reply has got a text.
+    private var hasText = false
+
     private var entries: [Entry] = []
     private var positions: [Key: Int] = [:]
 
@@ -1707,8 +1717,8 @@ package final class ReplyLayout {
     /// Whether the core lays out the reply's paragraphs, headings, quotes, list items, table cells
     /// and thematic breaks instead of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds a code block or HTML. Each cell of a table has its
-    /// own engine. An image keeps a cell with TextKit 2, and a `<br>` in it does not count as HTML.
+    /// A unit stays with TextKit 2 when it holds a code block. Each cell of a table has its own
+    /// engine, and an image keeps a cell with TextKit 2.
     ///
     /// A unit also stays when the core refuses its text, as
     /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
@@ -1847,6 +1857,10 @@ package final class ReplyLayout {
         awaitedText = nil
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
+        if hasText, completes || !changes.startsNewGeneration {
+            updateCount += 1
+        }
+        hasText = true
         let anchorLocation = locateAnchor()
         let lastBlock = blockCount > 0 ? entries[blockCount - 1].key : nil
         let earlierHeight = height
@@ -5462,7 +5476,8 @@ package final class ReplyLayout {
     /// image, which a table cell cannot.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .inlineMath, .row, .cell,
+        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .inlineMath, .html, .inlineHTML,
+        .row, .cell,
     ]
 
     private nonisolated static func isCell(_ block: PatchBlock) -> Bool {
@@ -5470,14 +5485,10 @@ package final class ReplyLayout {
     }
 
     /// Returns whether a unit or a table cell holds only what the core can lay out.
-    nonisolated static func hasCoreText(_ block: PatchBlock, source: SourceSpan) -> Bool {
+    nonisolated static func hasCoreText(_ block: PatchBlock) -> Bool {
         let isCell = isCell(block)
         return block.records.allSatisfy { record in
-            switch record.kind {
-            case .inlineHTML: isCell && BlockText.isLineBreak(record, in: source)
-            case .image: !isCell
-            default: coreRecordKinds.contains(record.kind)
-            }
+            record.kind == .image ? !isCell : coreRecordKinds.contains(record.kind)
         }
     }
 
@@ -5494,7 +5505,7 @@ package final class ReplyLayout {
         imageRenderer: ImageRenderer? = nil,
         wrapsLines: Bool = true
     ) -> CoreBlockLayout? {
-        guard hasCoreText(block, source: source), let fonts = CoreFontState.shared,
+        guard hasCoreText(block), let fonts = CoreFontState.shared,
             let layout = try? CoreBlockLayout(
                 block: block,
                 source: source,
