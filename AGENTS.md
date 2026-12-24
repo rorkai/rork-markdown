@@ -1,6 +1,6 @@
 # rork-markdown
 
-rork-markdown is a native Markdown renderer for streaming text on iOS and Android, written from scratch. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
+rork-markdown renders streaming Markdown and is written from scratch on one Rust core. It runs on iOS today, and Android, web and desktop versions are planned. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
 
 These choices are settled. A Rust core under `crates/` holds the parser, the streaming state, TeX math and the text layout, and exposes them through a C ABI. The core lays out the text, and TextKit 2 still lays out what the core cannot, such as code blocks and HTML tags. The Swift package renders on top of the core, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. The Android library builds with Gradle and the Android Gradle Plugin into an AAR, and its renderer can use the same core later.
 

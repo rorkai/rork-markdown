@@ -9,11 +9,11 @@ This document holds the standards that every change meets. It records what is se
 - Text keeps the platform's selection, Dynamic Type and accessibility.
 - A code block of thousands of lines scrolls without stalling the main thread.
 - TeX math is typeset in place, next to the text around it.
-- iOS and Android share the core, so a document reads the same on both.
+- Every platform shares the core, so a document reads the same on all of them. iOS has the only renderer today. Android, web and desktop renderers are planned.
 
 ## Language and platform
 
-- A Rust core in the crates under `crates/` holds the parser, the streaming state, TeX math and the text layout. One of those crates exposes the core through a C ABI, and the Swift package under `ios/` calls it. Drawing stays in Swift, and the Android library under `android/` can use the same core later.
+- A Rust core in the crates under `crates/` holds the parser, the streaming state, TeX math and the text layout. One of those crates exposes the core through a C ABI, and the Swift package under `ios/` calls it. Drawing stays in Swift. Renderers for the other platforms can use the same core later, and the Android library under `android/` is where one of them goes.
 - The Swift package uses the Swift 6 language mode with complete strict concurrency checking, and every warning is an error. The Makefile makes warnings errors with a build setting, not in `Package.swift`, because Xcode 26.6 suppresses the warnings of a package that an app depends on and fails when the package also makes them errors (2026-12-12). `Package.swift` turns on `ExistentialAny`, `MemberImportVisibility` and `InternalImportsByDefault`.
 - iOS 26 is the minimum. Code needs no availability checks for older systems.
 - Swift Package Manager builds the Swift package from the `Package.swift` at the root, Cargo builds the crates, and Gradle with the Android Gradle Plugin builds the Android library into an AAR. The library ships no Xcode project. The benchmark app in `ios/Benchmark` and the demo app in `ios/Demo` each have one, because they run as apps on a simulator or a device, and so does the link check app in `ios/LinkCheck`, because only an app build shows how Xcode links the core next to another library.

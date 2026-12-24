@@ -273,7 +273,7 @@ enum SampleReplies {
         $$T = 2\pi \sqrt{\frac{L}{g}}$$
 
         | Length | One swing | Swings per minute |
-        | ---: | ---: | ---: |
+        | --- | --- | --- |
         | 0.25 m | 1.00 s | 60 |
         | 1.00 m | 2.01 s | 30 |
 
