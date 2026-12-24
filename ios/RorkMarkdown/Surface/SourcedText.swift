@@ -8,13 +8,10 @@ struct SourcedText {
 
     /// The UTF-16 offset in the source that each code unit of the text comes from.
     ///
-    /// The offsets never decrease. A formula, an image, a character reference and the marker of a
-    /// list item show their source only as a whole, so all of their text comes from its start. The
-    /// break before a paragraph comes from where the text after it does.
+    /// The offsets never decrease. The break before a paragraph and the marker of a list item come
+    /// from the start of the paragraph and of the item. A paragraph without text shows a zero-width
+    /// space, which also comes from the paragraph's start.
     private var sources: [Int] = []
-
-    /// The offset in the source where the text ends, or `nil` when the unit shows no text.
-    private(set) var sourceEnd: Int?
 
     /// The grapheme clusters of the text, or `nil` when every code unit is one.
     private let clusters: GraphemeClusterBoundaries?
@@ -22,6 +19,15 @@ struct SourcedText {
     /// The length of the text in UTF-16 code units.
     var length: Int {
         text.count
+    }
+
+    /// The offset in the source after the last code unit that the text comes from, or `nil` when
+    /// the unit shows no text.
+    ///
+    /// The parser holds back the end of a text that can still change its meaning, such as the text
+    /// of a link without an address. This offset lies before the text that waits.
+    var sourceEnd: Int? {
+        sources.last.map { $0 + 1 }
     }
 
     /// Finds where the text of a unit comes from.
@@ -48,27 +54,43 @@ struct SourcedText {
         var index = 0
         while index < records.count {
             let record = records[index]
+            let start = Int(record.start)
             let end = min(records.count, index + max(1, Int(record.size)))
             guard let content = ranges[index], !content.isEmpty else {
                 index += 1
                 continue
             }
-            let showsWhole = self.showsWhole(record, in: content)
-            if !showsWhole, nextShown[index] < end {
+            fill(upTo: content.lowerBound, from: start)
+            if showsWhole(record, in: content) {
+                fill(upTo: content.upperBound, from: Self.source(ofWhole: start))
+                index = end
+                continue
+            }
+            guard nextShown[index] >= end else {
                 if record.kind == .item, let child = ranges[nextShown[index]] {
-                    fill(upTo: child.lowerBound, from: Int(record.start))
+                    fill(upTo: child.lowerBound, from: start)
                 }
                 index += 1
                 continue
             }
-            let segments = showsWhole ? [] : records[index..<end].filter { $0.kind == .text }
-            if !append(segments, of: unit.source, shownAt: content) {
-                fill(upTo: content.upperBound, from: Int(record.start))
-            }
-            sourceEnd = Int(max(record.start, record.end))
+            append(records[index..<end], of: unit.source, shownAt: content)
+            fill(upTo: content.upperBound, from: start)
             index = end
         }
         fill(upTo: length, from: sources.last ?? 0)
+    }
+
+    /// Returns the offset in the source that a formula or an image comes from, which shows its
+    /// source only as a whole.
+    ///
+    /// A paragraph that waits for the end of its first formula or image shows no text yet, and what
+    /// it shows comes from its first code unit. The formula or the image comes from the one after
+    /// that, so it is new when it shows.
+    ///
+    /// - Parameter start: The offset in the source where the formula or the image starts.
+    /// - Returns: A UTF-16 offset in the source.
+    static func source(ofWhole start: Int) -> Int {
+        start + 1
     }
 
     /// Returns whether a record shows a typeset formula or the box of an image.
@@ -85,25 +107,27 @@ struct SourcedText {
         sources += repeatElement(source, count: max(0, end - sources.count))
     }
 
-    /// Notes where the text of some segments comes from, or returns `false` when it is not the text
-    /// of the segments.
+    /// Notes where the text of the segments among some records comes from, and nothing when it is
+    /// not the text of the segments.
     ///
     /// The text has one code unit for a CRLF. Code shows a zero-width space for an empty line and
-    /// leaves out the last line break.
+    /// leaves out the last line break. A segment with other text than its source comes from its
+    /// start.
     private mutating func append(
-        _ segments: [PatchRecord],
+        _ records: ArraySlice<PatchRecord>,
         of source: SourceSpan,
         shownAt content: Range<Int>
-    ) -> Bool {
-        guard let first = segments.first else {
-            return false
-        }
+    ) {
         var shown: [Int] = []
-        for segment in segments {
-            let units = source.units(from: segment.start, to: segment.end)
+        for record in records where record.kind == .text || record.kind == .replaced {
+            let isReplaced = record.kind == .replaced
+            let units =
+                isReplaced
+                ? Array((record.strings.first ?? "").utf16)
+                : source.units(from: record.start, to: record.end)
             var index = 0
             while index < units.count, shown.count < content.count {
-                shown.append(Int(segment.start) + index)
+                shown.append(Int(record.start) + (isReplaced ? 0 : index))
                 let unit = text[content.lowerBound + shown.count - 1]
                 if unit == 0x200B, units[index] != unit {
                     continue
@@ -111,12 +135,15 @@ struct SourcedText {
                 index += units[index...].starts(with: [0x0D, 0x0A]) ? 2 : 1
             }
             guard units[index...].allSatisfy(Self.isWhitespace) else {
-                return false
+                return
             }
         }
-        fill(upTo: content.lowerBound, from: Int(first.start))
         sources += shown
-        return true
+    }
+
+    /// Returns whether a code unit of the text ends a paragraph.
+    func isParagraphBreak(at offset: Int) -> Bool {
+        text[offset] == 0x0A
     }
 
     /// Returns where the text starts that comes from an offset in the source or after it.
@@ -142,8 +169,9 @@ struct SourcedText {
 
     /// Returns where the words start that come from an offset in the source or after it.
     ///
-    /// A word ends at whitespace. A formula or an image belongs to one word. If the offset lies
-    /// inside a word, the rest of that word counts as the first one.
+    /// A word ends at whitespace. The first word of a paragraph starts with the break before it. A
+    /// formula or an image belongs to one word. If the offset lies inside a word, the rest of that
+    /// word counts as the first one.
     ///
     /// - Parameter offset: The offset in the source.
     /// - Returns: Offsets in the source, in order.
@@ -153,10 +181,11 @@ struct SourcedText {
         }
         var starts: [Int] = []
         for index in first..<length where starts.last != sources[index] {
-            let startsParagraph = index == 0 || text[index - 1] == 0x0A
-            let followsSpace = startsParagraph || Self.isWhitespace(text[index - 1])
-            let startsWord = !Self.isWhitespace(text[index]) && (followsSpace || starts.isEmpty)
-            if startsParagraph || startsWord {
+            let isFirst = index == first
+            let followsSpace = isFirst || Self.isWhitespace(text[index - 1])
+            let followsBreak = !isFirst && isParagraphBreak(at: index - 1)
+            let startsWord = !Self.isWhitespace(text[index]) && followsSpace && !followsBreak
+            if isParagraphBreak(at: index) || startsWord {
                 starts.append(sources[index])
             }
         }

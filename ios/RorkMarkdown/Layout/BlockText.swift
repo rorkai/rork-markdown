@@ -232,8 +232,8 @@ package struct BlockText {
     /// record, or no elements when the text was built without them.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
-    /// after the item's marker. No range splits a grapheme cluster. A record that shows nothing has
-    /// `nil`.
+    /// after the item's marker. A range can start or end inside a grapheme cluster. A record that
+    /// shows nothing has `nil`.
     private(set) var recordRanges: [Range<Int>?] = []
 
     /// The offsets at which each list marker of a paragraph ends, outermost first, by the offset of
@@ -384,7 +384,6 @@ package struct BlockText {
             appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
-        alignRecordsToClusters()
         if cuts.isMarker, cuts.isRightToLeft {
             runMarkersRightToLeft()
         }
@@ -565,24 +564,6 @@ package struct BlockText {
                 string.attributes(at: cluster.lowerBound, effectiveRange: nil),
                 range: NSRange(cluster)
             )
-        }
-    }
-
-    /// Moves each end of ``recordRanges`` that lies inside a grapheme cluster to the end of the
-    /// cluster, which looks like the record that it starts in.
-    private mutating func alignRecordsToClusters() {
-        let text = string.string
-        guard !recordRanges.isEmpty, text.utf8.count > string.length else {
-            return
-        }
-        let boundaries = GraphemeClusterBoundaries(of: text)
-        func aligned(_ offset: Int) -> Int {
-            boundaries.contains(offset) ? offset : boundaries.cluster(containing: offset).upperBound
-        }
-        recordRanges = recordRanges.map { range in
-            let start = aligned(range?.lowerBound ?? 0)
-            let end = aligned(range?.upperBound ?? 0)
-            return start < end ? start..<end : nil
         }
     }
 

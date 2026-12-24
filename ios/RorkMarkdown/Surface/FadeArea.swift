@@ -10,21 +10,25 @@ struct FadeArea: Equatable {
 
     /// Returns the areas of a unit that fade in.
     ///
-    /// The area of a word is as tall as its line. If all of a line's text is new, the areas at the
-    /// ends of the line reach to the sides, so that the rule of a quote, a thematic break or the
-    /// box of a task fades in with the text beside it.
+    /// The area of a word is as tall as its line. If a line is new, the areas at its ends reach to
+    /// the sides, and all of them reach up to the line above. The rule of a quote, a thematic break
+    /// or the box of a task then fades in with the text beside it. The first line is as old as the
+    /// unit, and the first line of a paragraph as the break before it, because an empty paragraph
+    /// shows these already.
     ///
     /// - Parameters:
     ///   - ranges: The parts of the text that fade in, in order, with their starts.
     ///   - unitStart: The time at which everything else in the unit starts to fade in, or `nil` when
     ///     it shows already.
     ///   - layout: The unit's layout.
+    ///   - text: The text of the layout.
     /// - Returns: The areas in the coordinates of the unit.
     @MainActor
     static func areas(
         of ranges: [(range: Range<Int>, start: CFTimeInterval)],
         unitStart: CFTimeInterval?,
-        in layout: any UnitLayout
+        in layout: any UnitLayout,
+        text: SourcedText
     ) -> [FadeArea] {
         let ranges = ranges.filter { $0.start != unitStart }
         var areas: [FadeArea] = []
@@ -42,7 +46,17 @@ struct FadeArea: Equatable {
                 guard !onLine.isEmpty else {
                     continue
                 }
-                append(onLine, onLine: line, from: start..<end, of: layout, to: &areas)
+                let startsParagraph = start > 0 && text.isParagraphBreak(at: start - 1)
+                let firstNew = startsParagraph ? start - 1 : start
+                let isNew = line > 0 && onLine[0].range.lowerBound <= firstNew
+                append(
+                    onLine,
+                    onLine: line,
+                    from: start..<end,
+                    isNew: isNew,
+                    of: layout,
+                    to: &areas
+                )
             }
         }
         if let unitStart {
@@ -59,10 +73,15 @@ struct FadeArea: Equatable {
         _ ranges: [(range: Range<Int>, start: CFTimeInterval)],
         onLine line: Int,
         from text: Range<Int>,
+        isNew: Bool,
         of layout: any UnitLayout,
         to areas: inout [FadeArea]
     ) {
-        let heights = layout.heights(ofLine: line)
+        var heights = layout.heights(ofLine: line)
+        if isNew {
+            let bottom = layout.heights(ofLine: line - 1).upperBound
+            heights = min(bottom, heights.lowerBound)..<heights.upperBound
+        }
         func area(_ extent: ClosedRange<CGFloat>, start: CFTimeInterval) -> FadeArea {
             FadeArea(
                 frame: CGRect(
@@ -77,7 +96,8 @@ struct FadeArea: Equatable {
         let extents = layout.extents(of: ranges.map { $0.range.clamped(to: text) }, onLine: line)
         var pieces: [(extent: ClosedRange<CGFloat>, start: CFTimeInterval)] = []
         for piece in zip(ranges, extents).flatMap({ range, extents in
-            extents.map { (extent: $0, start: range.start) }
+            extents.filter { $0.lowerBound < $0.upperBound }
+                .map { (extent: $0, start: range.start) }
         }).sorted(by: { $0.extent.lowerBound < $1.extent.lowerBound }) {
             if let last = pieces.last, last.start == piece.start,
                 piece.extent.lowerBound <= last.extent.upperBound + touchingDistance
@@ -88,7 +108,7 @@ struct FadeArea: Equatable {
                 pieces.append(piece)
             }
         }
-        guard ranges[0].range.lowerBound <= text.lowerBound else {
+        guard isNew else {
             areas += pieces.map { area($0.extent, start: $0.start) }
             return
         }
@@ -110,14 +130,26 @@ struct FadeArea: Equatable {
     }
 
     /// Returns rectangles that cover a box except for some frames.
+    ///
+    /// The rectangles lie between the tops and bottoms of the frames. The search goes down through
+    /// these edges once, so its time grows with the number of frames as long as only a few of them
+    /// lie side by side.
     static func frames(of box: CGRect, around frames: [CGRect]) -> [CGRect] {
         let edges = Set(frames.flatMap { [$0.minY, $0.maxY] } + [box.minY, box.maxY]).sorted()
-        return zip(edges, edges.dropFirst()).flatMap { top, bottom in
+        let frames = frames.sorted { $0.minY < $1.minY }
+        var next = 0
+        var covered: [CGRect] = []
+        var rest: [CGRect] = []
+        for (top, bottom) in zip(edges, edges.dropFirst()) {
+            covered.removeAll { $0.maxY <= top }
+            while next < frames.count, frames[next].minY <= top {
+                if frames[next].maxY > top {
+                    covered.append(frames[next])
+                }
+                next += 1
+            }
             var left = box.minX
-            var rest: [CGRect] = []
-            let covered = frames.filter { $0.minY <= top && $0.maxY >= bottom }
-                .sorted { $0.minX < $1.minX }
-            for frame in covered + [CGRect(x: box.maxX, y: top, width: 0, height: 0)] {
+            for frame in covered.sorted(by: { $0.minX < $1.minX }) {
                 if frame.minX > left {
                     rest.append(
                         CGRect(x: left, y: top, width: frame.minX - left, height: bottom - top)
@@ -125,8 +157,11 @@ struct FadeArea: Equatable {
                 }
                 left = max(left, frame.maxX)
             }
-            return rest
+            if box.maxX > left {
+                rest.append(CGRect(x: left, y: top, width: box.maxX - left, height: bottom - top))
+            }
         }
+        return rest
     }
 
     /// A box around everything that a unit can draw, in the coordinates of the unit.
@@ -223,8 +258,7 @@ private final class FadeMask: CALayer {
 
     /// Sets the areas that fade in.
     ///
-    /// The layers of a start that fades already stay with their running animations, so an update
-    /// costs only what it adds.
+    /// The mask uses its layers again for areas with the same start, so their animations go on.
     ///
     /// - Parameter areas: Areas inside the bounds of the mask.
     func setAreas(_ areas: [FadeArea]) {

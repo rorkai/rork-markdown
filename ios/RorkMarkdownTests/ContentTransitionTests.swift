@@ -23,13 +23,16 @@ func wordsStartInOrderAndInTime(updates: [(delay: CFTimeInterval, words: Int)]) 
         now += update.delay
         let first = schedule.shownEnd
         let words = (0..<update.words).map { first + 6 * $0 }
-        schedule.add(words, through: first + 6 * update.words, at: now)
+        let end = first + 6 * update.words
+        schedule.add(words, through: end, at: now)
+        schedule.show(through: end)
         for (word, start) in starts.enumerated() where start + FadeSchedule.duration > now {
             #expect(schedule.start(at: 6 * word, now: now) == start)
         }
         let added = words.compactMap { schedule.start(at: $0, now: now) }
         #expect(added.count == words.count)
         #expect(added.allSatisfy { $0 >= now && $0 <= now + 0.25 })
+        #expect(schedule.start(at: end, now: now) == nil, "Text that never faded in got a start.")
         starts += added
     }
     #expect(starts == starts.sorted())
@@ -61,6 +64,18 @@ private let growths = [
         text: "See [the",
         added: " notes](https://example.com) now",
         newText: "the notes now"
+    ),
+    Growth(
+        testDescription: "a quote whose first link waited",
+        text: "> [the",
+        added: " notes](https://example.com) now",
+        newText: "the notes now"
+    ),
+    Growth(
+        testDescription: "an accent after a link",
+        text: "[a](https://example.com)\u{301} swing",
+        added: " grows",
+        newText: " grows"
     ),
     Growth(
         testDescription: "a paragraph that becomes a heading",
@@ -111,6 +126,12 @@ private let growths = [
         newText: " & peas"
     ),
     Growth(
+        testDescription: "indented code with a tab",
+        text: "  ```\n\tlet width = 1\n\tlet h",
+        added: "eight = 2",
+        newText: "eight = 2"
+    ),
+    Growth(
         testDescription: "code with an empty line",
         text: "```\nlet width = 1\n\nlet h",
         added: "eight = 2\nlet area = 2\n```",
@@ -142,12 +163,19 @@ private func findsAddedText(growth: Growth) async throws {
 /// A surface in a window that shows a growing reply with a clock of its own.
 @MainActor
 private final class FadingReply {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let jobs = HeldJobs()
+    let document: ReplyDocument
     let surface: MarkdownSurfaceView
     let window: UIWindow
     private var now: CFTimeInterval = 1_000_000_000
 
     init() throws {
+        jobs.isHolding = false
+        document = ReplyDocument(
+            width: LayoutSample.width,
+            style: TextSize.standard.style,
+            schedule: jobs.schedule
+        )
         window = try makeWindow()
         surface = MarkdownSurfaceView(frame: window.bounds)
         surface.currentTime = { [unowned self] in now }
@@ -163,6 +191,10 @@ private final class FadingReply {
 
     func layOut() async {
         await document.layout.laidOut()
+        layOutSurface()
+    }
+
+    func layOutSurface() {
         surface.setNeedsLayout()
         surface.layoutIfNeeded()
     }
@@ -191,9 +223,9 @@ private final class FadingReply {
 @Test("Only what a reply gains on screen while it streams fades in")
 func onlyGainedContentFadesIn() async throws {
     let reply = try FadingReply()
-    await reply.show("The period of")
+    await reply.show("The period of [one")
     #expect(reply.fades() == 0, "The first text of a reply faded in.")
-    await reply.show("The period of one swing")
+    await reply.show("The period of [one swing](https://example.com)")
     #expect(reply.fades() > 0)
 
     let other = MarkdownSurfaceView(frame: reply.window.bounds)
@@ -210,12 +242,57 @@ func onlyGainedContentFadesIn() async throws {
     await reply.layOut()
     #expect(reply.fades() == 0, "Text faded in again at a new width.")
     reply.surface.removeFromSuperview()
-    reply.document.update(text: "The period of one swing grows", isComplete: false)
+    reply.document.update(
+        text: "The period of [one swing](https://example.com) grows",
+        isComplete: false
+    )
     reply.window.addSubview(reply.surface)
     await reply.layOut()
     #expect(reply.fades() == 0, "Text that arrived off screen faded in.")
-    await reply.show("The period of one swing grows with its length")
+    await reply.show("The period of [one swing](https://example.com) grows with its length")
     #expect(reply.fades() > 0)
     await reply.show("Another reply", isComplete: true)
     #expect(reply.fades() == 0, "Another reply in the same view faded in.")
+}
+
+/// Draws code blocks in views that show each line as it arrives.
+private struct LineCountRenderer: MarkdownCodeBlockUIViewRepresentable {
+    func drawsBlocks(in language: String?) -> Bool {
+        true
+    }
+
+    func makeUIView(language: String?) -> UIView {
+        UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 10))
+    }
+
+    func append(_ code: String, to view: UIView) {
+        view.frame.size.height += 40
+    }
+}
+
+@MainActor
+@Test("Text above a view that shows first and an image that waits for its address still fade in")
+func waitingContentFadesIn() async throws {
+    let reply = try FadingReply()
+    reply.document.layout.codeBlockRenderers = [CodeBlockRenderer(LineCountRenderer())]
+    reply.document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
+    await reply.show("The period")
+    reply.wait()
+
+    reply.jobs.isHolding = true
+    reply.document.update(text: "The period of a swing\n\n```\nlet width = 1\n", isComplete: false)
+    reply.layOutSurface()
+    #expect(reply.fades() > 0, "The view of the code block appeared at once.")
+    reply.wait()
+    reply.jobs.isHolding = false
+    reply.jobs.startNext()
+    await reply.layOut()
+    #expect(reply.fades() > 0, "The text above the code block appeared at once.")
+    reply.wait()
+
+    let code = "The period of a swing\n\n```\nlet width = 1\n```\n\n"
+    await reply.show(code + "![Swing](https://exam")
+    reply.wait()
+    await reply.show(code + "![Swing](https://example.com/swing.png)")
+    #expect(reply.fades() > 0, "The image appeared at once.")
 }

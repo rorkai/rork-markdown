@@ -20,16 +20,18 @@ struct FadeSchedule {
     /// If an update adds more words than that leaves room for, some of them start together.
     static let shortestWordDelay: CFTimeInterval = 1.0 / 60
 
-    /// The text from an offset in the source on, up to the next step.
+    /// The text of some offsets in the source, which starts to fade in at one time.
     private struct Step {
-        let offset: Int
+        let source: Range<Int>
         let start: CFTimeInterval
     }
 
-    /// The steps that still fade in, in the order of the source and of their starts.
+    /// The steps that still fade in, in the order of their starts.
     private var steps: [Step] = []
 
-    /// The offset in the source where the text ends that the view has shown.
+    /// The offset in the source up to which the view has shown the reply.
+    ///
+    /// Only text after it fades in.
     private(set) var shownEnd: Int
 
     private var latestStart: CFTimeInterval = -.infinity
@@ -56,11 +58,10 @@ struct FadeSchedule {
     /// - Parameters:
     ///   - words: The offsets in the source where the new words start, in order. All of them lie
     ///     at or after ``shownEnd``.
-    ///   - end: The offset in the source where the text ends that the view shows now.
+    ///   - end: The offset in the source where the last word ends.
     ///   - now: The time at which the view shows the update.
     mutating func add(_ words: [Int], through end: Int, at now: CFTimeInterval) {
         steps.removeAll { !Self.isRunning($0.start, at: now) }
-        shownEnd = max(shownEnd, end)
         guard !words.isEmpty else {
             return
         }
@@ -72,10 +73,17 @@ struct FadeSchedule {
         let continues = latestStart > now
         for group in 0..<groups {
             let start = first + delay * Double(continues ? group + 1 : group)
-            steps.append(Step(offset: words[group * words.count / groups], start: start))
+            let word = words[group * words.count / groups]
+            let next = group + 1 < groups ? words[(group + 1) * words.count / groups] : end
+            steps.append(Step(source: word..<max(word, next), start: start))
             latestStart = start
         }
         latestUpdate = now
+    }
+
+    /// Notes that the view has shown the reply up to an offset in the source.
+    mutating func show(through end: Int) {
+        shownEnd = max(shownEnd, end)
     }
 
     /// Returns whether content that starts to fade in at a time has not faded in yet.
@@ -90,8 +98,13 @@ struct FadeSchedule {
     ///   - now: The current time.
     /// - Returns: `nil` when the text shows already.
     func start(at offset: Int, now: CFTimeInterval) -> CFTimeInterval? {
-        let step = steps.last { $0.offset <= offset }
+        let step = steps.last { $0.source.contains(offset) }
         return step.flatMap { Self.isRunning($0.start, at: now) ? $0.start : nil }
+    }
+
+    /// Returns whether any text of some offsets in the source still fades in.
+    func isFading(_ source: Range<Int>, now: CFTimeInterval) -> Bool {
+        steps.contains { $0.source.overlaps(source) && Self.isRunning($0.start, at: now) }
     }
 
     /// Returns the parts of a unit's text that still fade in.
@@ -108,9 +121,10 @@ struct FadeSchedule {
         var ranges: [(range: Range<Int>, start: CFTimeInterval)] = []
         var upper = text.length
         for step in steps.reversed() {
-            let lower = text.textOffset(from: step.offset) ?? text.length
-            if lower < upper, Self.isRunning(step.start, at: now) {
-                ranges.append((lower..<upper, step.start))
+            let lower = text.textOffset(from: step.source.lowerBound) ?? text.length
+            let end = min(upper, text.textOffset(from: step.source.upperBound) ?? text.length)
+            if lower < end, Self.isRunning(step.start, at: now) {
+                ranges.append((lower..<end, step.start))
             }
             upper = min(upper, lower)
         }
