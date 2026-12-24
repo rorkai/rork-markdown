@@ -62,6 +62,21 @@ func replyScrollsOnceWhileATableViewIgnoresIt() async throws {
 }
 
 @MainActor
+@Test(
+    "A reader follows the end of a table view that moved there before its content changed",
+    arguments: [100, -12] as [CGFloat]
+)
+func readerFollowsATableViewThatMovedBeforeItsContent(growth: CGFloat) async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end + growth
+    table.resize(row: 0, to: 400 + growth)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+
+    await table.stream(paragraphs(7))
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
 @Test("A table view stops following its end when the reader touches it while a reply grows")
 func touchEndsFollowingInATableView() async throws {
     let table = try await TableWithReply()

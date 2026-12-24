@@ -5413,6 +5413,10 @@ private final class ReaderPlace {
     /// the visible area. It then changes the size of the content by the growth of every row. A
     /// reader who followed the end before the move still does.
     ///
+    /// A table view moves its offset first too, when rows above the reader take new heights and when
+    /// it scrolls to a row below others that it has only estimated. Whether the reader is at its end
+    /// shows only at the new size, so the place looks again there.
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
@@ -5426,6 +5430,11 @@ private final class ReaderPlace {
         }
         self.heightBeforeResize = nil
         defer { noteWhetherAtEnd(of: scrollView) }
+        if scrollView is UITableView, !followsEnd, !takesNextChange,
+            scrollView.contentOffset.y == offset
+        {
+            take(from: scrollView)
+        }
         if let place = placeBeforeMove, let list = scrollView as? UICollectionView {
             placeBeforeMove = nil
             let top = list.contentOffset.y - place.distance + list.adjustedContentInset.top
@@ -5574,8 +5583,8 @@ private final class ReaderPlace {
     /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
     ///
     /// If ``movesOffset(of:isHeld:)`` returns `false`, the place only takes the current offset. A
-    /// scroll to the end of a collection view stops the animation with which UIKit returns to the
-    /// end, because UIKit adds the rest of that animation to every other move.
+    /// scroll to the end of a collection view or a table view stops the animation with which UIKit
+    /// returns to the end, because UIKit adds the rest of that animation to every other move.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
@@ -5594,7 +5603,7 @@ private final class ReaderPlace {
         isScrolling = true
         defer { isScrolling = false }
         if scrollView.isScrollAnimating, isPastEnd(of: scrollView) || followsEnd,
-            scrollView is UICollectionView
+            scrollView is UICollectionView || scrollView is UITableView
         {
             scrollView.stopScrollingAndZooming()
         }
