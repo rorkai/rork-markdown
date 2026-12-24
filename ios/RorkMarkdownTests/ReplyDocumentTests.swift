@@ -1,7 +1,7 @@
-import CoreGraphics
 import Foundation
 import RorkMarkdown
 import Testing
+import UIKit
 
 @MainActor
 private func shownText(of document: ReplyDocument) async -> [String] {
@@ -42,10 +42,12 @@ func replyShowsLatestText() async {
 )
 func streamedWordsStayOnTheirLines(text: String, engine: TextEngine) async throws {
     let words = text.split(separator: " ")
+    var style = TextSize.standard.style
+    style.body.font = .systemFont(ofSize: 17)
     for width in stride(from: CGFloat(120), through: 360, by: 12) {
         let document = ReplyDocument(
             width: width,
-            style: TextSize.standard.style,
+            style: style,
             laysOutTextWithCore: engine.laysOutTextWithCore
         )
         var tops: [[CGFloat]] = []
