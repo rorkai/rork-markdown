@@ -31,7 +31,7 @@ struct ScenarioStyle: ViewModifier {
                 )
         case .rightToLeft:
             content.environment(\.layoutDirection, .rightToLeft)
-        case .code:
+        case .code, .readme:
             content.markdownCodeHighlighter(DemoCodeHighlighter())
         case .blocks:
             content
@@ -39,7 +39,7 @@ struct ScenarioStyle: ViewModifier {
                 .markdownCodeBlockRenderer(ConsoleRenderer())
         case .images:
             content.markdownImageRenderer(DemoImageRenderer())
-        case .chat, .streaming, .long, .history, .tables, .math, .readme:
+        case .chat, .streaming, .long, .history, .tables, .math:
             content
         }
     }

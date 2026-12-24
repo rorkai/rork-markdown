@@ -25,7 +25,7 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
 
 ## What it does
 
-- **Streaming built in.** Pass the whole text each time it grows. The view lays out only the blocks that change, and bold text, code and display formulas look right before their closing marks arrive.
+- **Streaming built in.** Pass the whole text each time it grows. The view lays out only the blocks that change, and bold text, code and display formulas usually look right before their closing marks arrive.
 - **120 Hz scrolling.** On an iPhone 17 Pro, a chat of 30 messages with formulas and wide tables scrolls [without a dropped frame](docs/Math.md#budgets).
 - **One selection.** It runs through text, lists and tables, and it copies as formatted text.
 - **GitHub Flavored Markdown.** Tables, task lists, strikethrough and bare links work on top of CommonMark.
@@ -93,7 +93,7 @@ You need iOS 26 and Xcode 26 or later. Add the package in `Package.swift`, or by
 .package(url: "https://github.com/rorkai/rork-markdown", from: "0.1.0"),
 ```
 
-The line resolves once 0.1.0 is released. Until then, [build the package from a clone](CONTRIBUTING.md#set-up).
+The line resolves once 0.1.0 is released. Until then, [set up a clone](CONTRIBUTING.md#set-up), run `make xcframework` in it and add its folder to your app as a local package.
 
 ## Usage
 
