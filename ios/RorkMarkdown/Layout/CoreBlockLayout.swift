@@ -2358,6 +2358,23 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
+    /// Returns the glyphs that ``draw(_:in:for:)`` draws into a band of heights for a card.
+    package func glyphRuns(
+        on card: FormulaCard,
+        drawingIn heights: Range<CGFloat>
+    ) -> [GlyphRun] {
+        blockDrawing.glyphRuns(onLine: card.line, drawingIn: heights)
+    }
+
+    /// Returns the rectangles that ``draw(_:in:for:)`` draws into a band of heights for a card.
+    package func rectangles(
+        on card: FormulaCard,
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle] {
+        blockDrawing.textRectangles(onLine: card.line, drawingIn: heights, scale: scale)
+    }
+
     /// Draws the formula of a card with Core Graphics where it lies before a scroll, with the
     /// strikethroughs and underlines of its line.
     ///
@@ -2371,12 +2388,12 @@ package final class CoreBlockLayout: UnitLayout {
         for traits: UITraitCollection
     ) {
         let heights = Self.heightsDrawn(in: context)
-        let rectangles = blockDrawing.textRectangles(
-            onLine: card.line,
+        let rectangles = rectangles(
+            on: card,
             drawingIn: heights,
             scale: Self.scale(of: context)
         )
-        let runs = blockDrawing.glyphRuns(onLine: card.line, drawingIn: heights)
+        let runs = glyphRuns(on: card, drawingIn: heights)
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
         }

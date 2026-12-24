@@ -181,7 +181,7 @@ reply-geometry: benchmark-build
 	mkdir -p "$(GEOMETRY)"
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
-	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark -scenario reply-geometry -output "$(abspath $(GEOMETRY))" $(BENCHMARK_ARGUMENTS) | grep '^Wrote'
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark -scenario reply-geometry -output "$$(cd "$(GEOMETRY)" && pwd)" $(BENCHMARK_ARGUMENTS) | grep '^Wrote'
 
 demo-build: xcframework
 	xcodebuild build -quiet -project $(DEMO_PROJECT) -scheme RorkMarkdownDemo -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DEMO_DATA)

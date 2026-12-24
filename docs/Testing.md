@@ -216,6 +216,7 @@ These are the rows of a file. Distances are in points from the top left of the u
 | `line` | The box and the baseline of a line, with the offsets of its text |
 | `rectangle` | A background, rule, underline, strikethrough or list marker |
 | `link`, `image`, `formula`, `formula-card` | The items of these kinds in the text |
+| `card-rectangle` | A rule or underline of a formula that scrolls on a card of its own |
 | `selection` | The rectangles of a selection of each line |
 | `caret` | The caret before each character and after the last one |
 | `glyph` | Each glyph of a line from the left, with its font and color |

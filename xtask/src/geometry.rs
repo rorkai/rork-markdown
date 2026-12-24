@@ -16,6 +16,12 @@ const SHOWN_WORDS: usize = 5;
 /// The most characters of those words, for text without spaces.
 const SHOWN_CHARACTERS: usize = 40;
 
+/// The values that are no distances, so a tolerance does not apply to them.
+const COUNTS: [&str; 3] = ["end", "id", "units"];
+
+/// Half of the last digit that a file writes, which is more than the error of a subtraction.
+const HALF_DIGIT: f64 = 0.000_000_5;
+
 /// Runs the command and returns its exit status, which is 1 when the folders differ.
 pub fn run(options: &HashMap<String, String>, paths: &[String]) -> Result<u8, String> {
     let [before, after] = paths else {
@@ -235,6 +241,11 @@ fn changes(old: &Row, new: &Row, tolerance: f64) -> Vec<String> {
     let mut changes = Vec::new();
     for (name, value) in &old.values {
         let other = new.value(name).unwrap_or("nothing");
+        let tolerance = if COUNTS.contains(name) {
+            0.0
+        } else {
+            tolerance
+        };
         if !is_same(value, other, tolerance) {
             changes.push(format!("{name} {value} -> {other}"));
         }
@@ -250,7 +261,7 @@ fn changes(old: &Row, new: &Row, tolerance: f64) -> Vec<String> {
 fn is_same(old: &str, new: &str, tolerance: f64) -> bool {
     old == new
         || match (old.parse::<f64>(), new.parse::<f64>()) {
-            (Ok(old), Ok(new)) => (old - new).abs() <= tolerance,
+            (Ok(old), Ok(new)) => (old - new).abs() <= tolerance + HALF_DIGIT,
             _ => false,
         }
 }
@@ -298,6 +309,19 @@ mod tests {
         assert_eq!(
             shown(BEFORE, &after, 0.0),
             [r#"line 1/20 "say \"x = 1\" and": x 0 -> 0.01"#]
+        );
+    }
+
+    #[test]
+    fn a_number_that_differs_by_the_tolerance_is_the_same() {
+        assert_eq!(shown("line 0/0 x=1", "line 0/0 x=1.01", 0.01), [""; 0]);
+    }
+
+    #[test]
+    fn a_count_differs_whatever_the_tolerance() {
+        assert_eq!(
+            shown("glyph 0/0/0 id=42 x=1", "glyph 0/0/0 id=43 x=2", 5.0),
+            ["glyph 0/0/0: id 42 -> 43"]
         );
     }
 

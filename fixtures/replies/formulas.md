@@ -20,5 +20,9 @@ $$
 - \(\alpha + \beta\)
 
 > A quote with $x \in \mathbb{R}$ in it.
+>
+> $$
+> \frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10} + a_{11} + a_{12} + a_{13} + a_{14}}{b_1 + b_2 + b_3} = \sqrt{c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8 + c_9 + c_{10} + c_{11} + c_{12} + c_{13}}
+> $$
 
 **A strong $v = \frac{s}{t}$** and a command that TeX does not know, $\unknown{x}$, end the reply.

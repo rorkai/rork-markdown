@@ -14,10 +14,10 @@ import UIKit
 /// ```
 ///
 /// The place is the number of a unit, then a UTF-16 offset in the unit's text, then a count where
-/// one offset holds several items. A rectangle has only a count. Distances are in points from the top left of the unit, so a unit
-/// that changes its height leaves the rows of the units below it alone. The numbers are rounded to
-/// six digits after the point, which keeps multiples of 1/64 point exact and hides what adding
-/// floating-point numbers in another order changes.
+/// one offset holds several items. A rectangle has only a count. Distances are in points from the
+/// top left of the unit, so a unit that changes its height leaves the rows of the units below it
+/// alone. The numbers are rounded to six digits after the point, which keeps multiples of 1/64
+/// point exact and hides what adding floating-point numbers in another order changes.
 ///
 /// `docs/Testing.md` lists the kinds of rows.
 @MainActor
@@ -81,6 +81,8 @@ enum ReplyGeometry {
     ///
     /// A longer reply of `fixtures/replies` has them only in the standard setting.
     private static let detailedLength = 2_000
+
+    private static let allHeights = -CGFloat.infinity..<CGFloat.infinity
 
     /// The pixels per point that the rectangles are placed for.
     private static let scale: CGFloat = 3
@@ -177,12 +179,13 @@ enum ReplyGeometry {
     ///
     /// While a reply streams, text after a single `$` stays hidden for at most 400 ms. How many
     /// appends fall into that time differs between runs, so the text stays hidden until the
-    /// parser knows what it is.
+    /// parser knows what it is. A reply also waits after each call of the highlighter, for as long
+    /// as the call took, and that wait ends at once.
     private nonisolated static func pause(
         for duration: Duration,
         whileStreaming isStreaming: Bool
     ) async {
-        if isStreaming, duration >= .milliseconds(400) {
+        if isStreaming, duration == .milliseconds(400) {
             try? await Task.sleep(for: .seconds(86_400))
         }
     }
@@ -209,20 +212,18 @@ enum ReplyGeometry {
                     ("from", .number(card.content.lowerBound)),
                     ("to", .number(card.content.upperBound)),
                     ("language", .text(card.languageName ?? "")),
-                ] + Rows.fields(of: frame)
+                ] + Rows.fields(of: card.background) + Rows.fields(of: frame)
             )
         }
-        for background in reply.backgrounds(in: whole) {
+        let backgrounds = reply.backgrounds(in: whole).sorted {
+            ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX)
+        }
+        for background in backgrounds {
             let (unit, frame) = place(background.frame, among: units)
             rows.add(
                 "background",
                 "\(unit)",
-                [
-                    ("color", .color(background.background.color)),
-                    ("radius", .number(background.background.cornerRadius)),
-                    ("border", .number(background.background.borderWidth)),
-                    ("border-color", .color(background.background.borderColor)),
-                ] + Rows.fields(of: frame)
+                Rows.fields(of: background.background) + Rows.fields(of: frame)
             )
         }
         var bottom: CGFloat = 0
@@ -277,16 +278,9 @@ enum ReplyGeometry {
                     + [("baseline", .number(layout.lines[line].baseline))]
             )
         }
-        for (index, rectangle) in layout.rectangles(
-            lines: layout.lines.indices,
-            scale: scale
-        ).enumerated() {
-            rows.add(
-                "rectangle",
-                "\(unit)/\(index)",
-                [("kind", .text("\(rectangle.kind)")), ("color", .color(rectangle.color))]
-                    + Rows.fields(of: rectangle.frame)
-            )
+        let rectangles = layout.rectangles(lines: layout.lines.indices, scale: scale)
+        for (index, rectangle) in rectangles.enumerated() {
+            rows.add("rectangle", "\(unit)/\(index)", Rows.fields(of: rectangle))
         }
         for link in layout.links {
             for (index, frame) in link.frames.enumerated() {
@@ -309,14 +303,20 @@ enum ReplyGeometry {
             )
         }
         for card in layout.formulaCards {
+            let place = "\(unit)/\(layout.start(ofLine: card.line))"
             rows.add(
                 "formula-card",
-                "\(unit)/\(layout.start(ofLine: card.line))",
+                place,
                 [
                     ("from", .number(card.content.lowerBound)),
                     ("to", .number(card.content.upperBound)),
                 ] + Rows.fields(of: card.frame)
             )
+            let rectangles = (layout as? CoreBlockLayout)?
+                .rectangles(on: card, drawingIn: allHeights, scale: scale)
+            for (index, rectangle) in (rectangles ?? []).enumerated() {
+                rows.add("card-rectangle", "\(place)/\(index)", Rows.fields(of: rectangle))
+            }
         }
         for image in layout.images {
             rows.add(
@@ -350,14 +350,16 @@ enum ReplyGeometry {
                     ("size", .number(glyph.font.pointSize)),
                     ("color", .color(glyph.color)),
                     ("x", .number(glyph.position.x)),
-                    ("y", .number(glyph.position.y))
+                    ("y", .number(glyph.position.y)),
+                    ("line-x", .number(glyph.lineOrigin.x)),
+                    ("line-y", .number(glyph.lineOrigin.y))
                 )
             }
         }
         var offset = 0
-        for character in layout.text {
+        while offset < layout.textLength {
             rows.add("caret", "\(unit)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
-            offset += character.utf16.count
+            offset = max(offset + 1, layout.characterRange(containing: offset).upperBound)
         }
         rows.add("caret", "\(unit)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
     }
@@ -373,13 +375,30 @@ enum ReplyGeometry {
         var font: UIFont
         var color: UIColor
         var position: CGPoint
+
+        /// The point that an emoji's image keeps its fraction of a pixel from.
+        var lineOrigin: CGPoint
     }
 
     /// Returns the glyphs of a line from the left, whatever runs the layout draws them in.
+    ///
+    /// They count the glyphs of a formula that scrolls on a card of its own.
     private static func glyphs(of layout: any UnitLayout, onLine line: Int) -> [Glyph] {
-        layout.glyphRuns(lines: line..<line + 1).flatMap { run in
+        var runs = layout.glyphRuns(lines: line..<line + 1)
+        if let card = layout.formulaCards.first(where: { $0.line == line }),
+            let layout = layout as? CoreBlockLayout
+        {
+            runs += layout.glyphRuns(on: card, drawingIn: allHeights)
+        }
+        return runs.flatMap { run in
             zip(run.glyphs, run.positions).map { glyph, position in
-                Glyph(id: glyph, font: run.font, color: run.color, position: position)
+                Glyph(
+                    id: glyph,
+                    font: run.font,
+                    color: run.color,
+                    position: CGPoint(x: Rows.rounded(position.x), y: Rows.rounded(position.y)),
+                    lineOrigin: run.lineOrigin
+                )
             }
         }
         .sorted {
@@ -424,6 +443,31 @@ enum ReplyGeometry {
             ]
         }
 
+        /// Returns the look of a box, or no fields for a box that draws nothing.
+        static func fields(of background: BlockBackground?) -> [(String, Value)] {
+            background.map { background in
+                [
+                    ("color", .color(background.color)),
+                    ("radius", .number(background.cornerRadius)),
+                    ("border", .number(background.borderWidth)),
+                    ("border-color", .color(background.borderColor)),
+                ]
+            } ?? []
+        }
+
+        static func fields(of rectangle: TextRectangle) -> [(String, Value)] {
+            let kind: [(String, Value)] =
+                switch rectangle.kind {
+                case let .checkedTaskBox(cornerRadius):
+                    [("kind", .name("checkedTaskBox")), ("radius", .number(cornerRadius))]
+                case let .uncheckedTaskBox(cornerRadius):
+                    [("kind", .name("uncheckedTaskBox")), ("radius", .number(cornerRadius))]
+                default:
+                    [("kind", .text("\(rectangle.kind)"))]
+                }
+            return kind + [("color", .color(rectangle.color))] + fields(of: rectangle.frame)
+        }
+
         private static func written(_ value: Value) -> String {
             switch value {
             case let .number(number): written(number)
@@ -434,12 +478,17 @@ enum ReplyGeometry {
             }
         }
 
+        /// Returns a number as exact as the file holds it.
+        static func rounded(_ number: CGFloat) -> CGFloat {
+            (number * 1_000_000).rounded() / 1_000_000
+        }
+
         private static func written(_ number: CGFloat) -> String {
-            let rounded = Double((number * 1_000_000).rounded() / 1_000_000)
-            if rounded == rounded.rounded(), abs(rounded) < 1e15 {
-                return "\(Int(rounded))"
+            let value = Double(rounded(number))
+            if value == value.rounded(), abs(value) < 1e15 {
+                return "\(Int(value))"
             }
-            return "\(rounded)"
+            return "\(value)"
         }
 
         /// Returns a color as its eight digits in sRGB in light mode, with the alpha last.
