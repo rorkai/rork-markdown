@@ -5487,7 +5487,8 @@ private final class ReaderPlace {
     /// that the text there moved.
     ///
     /// A view can scroll for its new height before the row takes it, which can leave the row above
-    /// the screen until it grows. The row still counts, by the bottom it will have.
+    /// the screen until it grows. The row still counts, by the bottom it will have. A row that is
+    /// about to shrink counts by the bottom it has.
     ///
     /// Every view reports each move. After the first report the offset has not moved any more, so
     /// the other reports return `true` and change nothing.
@@ -5505,7 +5506,7 @@ private final class ReaderPlace {
                 return false
             }
             return view.growthBeforeCell != 0 && cell.frame.minY < top
-                && cell.frame.maxY + view.growthBeforeCell > observedOffset
+                && cell.frame.maxY + max(0, view.growthBeforeCell) > observedOffset
         }
         let growth = resized.reduce(0) { $0 + $1.growthBeforeCell }
         guard !resized.isEmpty, abs(distance - growth) <= 1 else {
