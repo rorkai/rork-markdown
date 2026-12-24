@@ -33,6 +33,11 @@ public struct MarkdownList: Hashable, Sendable {
     /// needs more room together with the ``markerSpacing(_:)`` starts its text further in. In an
     /// ordered list, all items start as far in as the widest number needs.
     ///
+    /// So when a list reaches its tenth item while it streams in, the text of all its items moves
+    /// further in, and some lines can wrap again. A width with room for a number of two digits and
+    /// the ``markerSpacing(_:)`` keeps the text in place. At the default text size and spacing,
+    /// that takes 32 points.
+    ///
     /// Indents stop growing at half the width of the reply, so that a deep list keeps room for its
     /// text.
     ///
