@@ -163,6 +163,23 @@ func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
     #expect(abs(list.view.contentOffset.y - offset - 16) < 1)
 }
 
+@MainActor
+@Test("A reader keeps their text when a reply grows above its last lines on the screen")
+func readerBelowTheLastLinesOfAReplyKeepsTheirText() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.grow([3: 600])
+    list.scrollToEnd(of: 2, showing: 20)
+    let offset = list.view.contentOffset.y
+    let height = list.view.contentSize.height
+
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 72
+    await list.change { $0.layout.setStyle(style) }
+    let growth = list.view.contentSize.height - height
+    #expect(growth > 60)
+    #expect(abs(list.view.contentOffset.y - offset - growth) < 1)
+}
+
 extension SelectionTests {
     @Test("A selection stays when a collection view gets another width")
     func selectionStaysAtANewWidth() async throws {
@@ -330,6 +347,12 @@ private final class ListWithRowsAroundAReply {
         view.contentOffset.y = end - 50
         window.layoutIfNeeded()
         view.contentOffset.y = end
+        window.layoutIfNeeded()
+    }
+
+    /// Scrolls until only the last points of a row show at the top of the screen.
+    func scrollToEnd(of row: Int, showing points: CGFloat) {
+        view.contentOffset.y = layout.top(ofRow: row + 1) - points
         window.layoutIfNeeded()
     }
 

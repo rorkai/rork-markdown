@@ -5468,6 +5468,9 @@ private final class ReaderPlace {
     /// views know where it lies, so they return to the reader's place and scroll by the distance
     /// that the text there moved.
     ///
+    /// A view can scroll for its new height before the row takes it, which can leave the row above
+    /// the screen until it grows. The row still counts, by the bottom it will have.
+    ///
     /// Every view reports each move. After the first report the offset has not moved any more, so
     /// the other reports return `true` and change nothing.
     private func movedWithRowHeights(_ scrollView: UIScrollView) -> Bool {
@@ -5484,7 +5487,7 @@ private final class ReaderPlace {
                 return false
             }
             return view.growthBeforeCell != 0 && cell.frame.minY < top
-                && cell.frame.maxY > observedOffset
+                && cell.frame.maxY + view.growthBeforeCell > observedOffset
         }
         let growth = resized.reduce(0) { $0 + $1.growthBeforeCell }
         guard !resized.isEmpty, abs(distance - growth) <= 1 else {
