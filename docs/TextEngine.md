@@ -497,7 +497,7 @@ Xcode builds `.metal` sources only with the Metal Toolchain, which has been a se
 
 On the phone, compiling the source took 62 ms on the first launch after an install and 0.5 ms once Metal's shader cache held the shaders, and building the pipelines took 24 ms more on that first launch (iOS 27.0.1, 2026-12-17). The compiled library removes that first compile. In five pairs of the footprint run it saved no memory, as [Strips on the phone](TextEngineMeasurements.md#strips-on-the-phone) records.
 
-Compiling the source at run time was the alternative, and it costs those 62 ms on the first launch after an install. A resource bundle was the other way to carry the libraries. The benchmark and demo apps build the library as a static library, which carries no resources, so a Swift file serves every build. A test fails if the source changed after `make shaders` last ran, so CI needs no Metal Toolchain to keep the libraries current.
+Compiling the source at run time was the alternative, and it costs those 62 ms on the first launch after an install. A resource bundle was the other way to carry the libraries. The check of the C ABI builds the library as a static library, which carries no resources, so a Swift file serves every build. A test fails if the source changed after `make shaders` last ran, so CI needs no Metal Toolchain to keep the libraries current.
 
 Metal Shading Language is a dialect of C++, so [AGENTS.md](../AGENTS.md) names the shader source as an exception to its rule against C and C++. A test draws glyphs with the shaders and compares every pixel with the rasterizer's bitmaps. It passes on the simulators of the hosted CI runner as it does on a local Mac (2026-12-16).
 
