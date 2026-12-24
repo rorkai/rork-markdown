@@ -9,8 +9,7 @@
 //! where UAX #14 keeps a tab with the text after it, and after the combining marks that follow a
 //! tab, such as a right-to-left mark, which take the tab's class by UAX #14. Before a tab where
 //! UAX #14 has no opportunity, the analysis adds one that a line takes only when the tab's stop
-//! does not fit or when TextKit 2's push-out moves a tab that ends the line to the next line, as
-//! [`BreakOpportunity::before_tab`] tells.
+//! does not fit, as [`BreakOpportunity::before_tab`] tells.
 //!
 //! Every opportunity lies between grapheme clusters but one. A combining mark or a joiner right
 //! after a space shares the space's grapheme cluster, yet UAX #14 gives it the class of a letter
@@ -111,8 +110,7 @@ pub struct BreakOpportunity {
     /// Whether the line before it must end there, as after a line feed.
     pub mandatory: bool,
     /// Whether it lies before a tab where UAX #14 has no opportunity, so that a line ends there
-    /// only when the tab's stop does not fit after the line or when push-out moves a tab that ends
-    /// the line to the next line, as in TextKit 2.
+    /// only when the tab's stop does not fit after the line, as in TextKit 2.
     pub before_tab: bool,
 }
 

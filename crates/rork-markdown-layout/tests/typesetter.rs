@@ -993,67 +993,6 @@ fn lines_end_after_the_last_word_that_fits_and_their_spaces_hang()
 }
 
 #[test]
-fn a_first_line_ends_one_break_earlier_when_the_rest_is_a_single_short_word()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [latin_and_hebrew()?];
-    let ranges = |text: &str, width: f64| {
-        laid_out(text, &one_run(text), &fonts, &self::width(width))
-            .map(|groups| line_ranges(&groups))
-    };
-    assert_eq!(ranges("ab cd ef", 25.0)?, [(0, 3), (3, 5)]);
-    assert_eq!(ranges("ab cde fg", 30.0)?, [(0, 7), (7, 2)]);
-    assert_eq!(ranges("abcde fg h i", 40.0)?, [(0, 9), (9, 3)]);
-    assert_eq!(ranges("ab cd _e", 25.0)?, [(0, 6), (6, 2)]);
-    assert_eq!(ranges("ab cd ef gh ij", 25.0)?, [(0, 6), (6, 6), (12, 2)]);
-    assert_eq!(
-        ranges("ab cd ef\nab cd ef", 25.0)?,
-        [(0, 3), (3, 6), (9, 3), (12, 5)]
-    );
-    assert_eq!(
-        ranges("abcdefghij k lmnopqrstu", 60.0)?,
-        [(0, 11), (11, 12)]
-    );
-    assert_eq!(
-        ranges("abcdefghij k lmnopqrstuv", 60.0)?,
-        [(0, 13), (13, 11)]
-    );
-    let ranges = |text: &str, font: TestFont, width: f64| {
-        let fonts = [font.instance()?];
-        Ok::<_, Box<dyn std::error::Error>>(line_ranges(&laid_out(
-            text,
-            &one_run(text),
-            &fonts,
-            &self::width(width),
-        )?))
-    };
-    let within = TestFont::new(&[("a ", 500), ("b", 100), ("c", 1_550)]);
-    assert_eq!(ranges("aa b c", within, 22.0)?, [(0, 3), (3, 3)]);
-    let beyond = TestFont::new(&[("a ", 500), ("b", 100), ("c", 1_700)]);
-    assert_eq!(ranges("aa b c", beyond, 22.0)?, [(0, 5), (5, 1)]);
-    let on_the_bound = TestFont::new(&[("ab ", 500)]);
-    let text = "aaaaaaaa bbbb bbbbbbbbbb";
-    assert_eq!(ranges(text, on_the_bound, 66.0)?, [(0, 14), (14, 10)]);
-    let hyphen = TestFont::new(&[("abcdef \u{2010}", 500)]);
-    assert_eq!(ranges("ab cd\u{AD}ef", hyphen, 30.0)?, [(0, 6), (6, 2)]);
-    let marked = || TestFont::new(&[("abc ", 500), ("\u{301}", 0)]);
-    assert_eq!(ranges("ab ab \u{301}", marked(), 25.0)?, [(0, 3), (3, 4)]);
-    assert_eq!(ranges("ab ab c \u{301}", marked(), 25.0)?, [(0, 6), (6, 3)]);
-    let even = || TestFont::new(&[("abcdefgh ", 600), ("\u{200D}", 0)]);
-    let text = "abcdefgh b cccccccc\t";
-    assert_eq!(ranges(text, even(), 87.0)?, [(0, 11), (11, 9)]);
-    assert_eq!(ranges("aa \u{200D}b c", even(), 25.0)?, [(0, 3), (3, 4)]);
-    let narrow = || TestFont::new(&[("ab\u{2010}", 500), ("i", 200), (" ", 250)]);
-    assert_eq!(ranges("ab\u{AD}i ab", narrow(), 14.0)?, [(0, 5), (5, 2)]);
-    assert_eq!(ranges("ab\u{AD}i ab", narrow(), 15.0)?, [(0, 3), (3, 4)]);
-    let kana = TestFont::new(&[("これはペン", 1_000)]);
-    assert_eq!(ranges("これはペン", kana, 45.0)?, [(0, 3), (3, 2)]);
-    let tab = || TestFont::new(&[("ab ", 500), ("\u{301}", 0)]);
-    assert_eq!(ranges("aaaa a\tbb", tab(), 60.0)?, [(0, 6), (6, 3)]);
-    assert_eq!(ranges("aaaa a\t\u{301}bb", tab(), 60.0)?, [(0, 5), (5, 5)]);
-    Ok(())
-}
-
-#[test]
 fn content_fits_up_to_a_thousandth_of_a_point_past_the_width()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [latin_and_hebrew()?];
@@ -5515,7 +5454,7 @@ fn right_to_left_text_that_fills_its_room_up_to_rounding_starts_at_a_left_aligne
     };
     assert_eq!(
         line_ranges(&laid_out(&after, &one_run(&after), &fonts, &style)?),
-        [(0, 132), (132, 5)]
+        [(0, 133), (133, 4)]
     );
     Ok(())
 }
@@ -5611,39 +5550,6 @@ fn a_tab_takes_a_stop_of_the_interval_that_lies_past_the_pen_by_more_than_roundi
         )?),
         [(0, 8)]
     );
-    Ok(())
-}
-
-#[test]
-fn push_out_measures_tabs_from_the_left_edge_of_the_width_whatever_the_indents()
--> Result<(), Box<dyn std::error::Error>> {
-    let fonts = [latin_and_hebrew()?];
-    let text = "abc\txyz";
-    let ranges = |style: &ParagraphStyle| {
-        laid_out(text, &one_run(text), &fonts, style).map(|groups| line_ranges(&groups))
-    };
-    let one = natural_stops(&[50.0]);
-    let continued = ParagraphStyle {
-        head_indent: 40.0,
-        tab_stops: &one,
-        ..width(60.0)
-    };
-    assert_eq!(ranges(&continued)?, [(0, 4), (4, 3)]);
-    let late = natural_stops(&[48.0, 70.0]);
-    let indented = ParagraphStyle {
-        first_line_head_indent: 40.0,
-        head_indent: 40.0,
-        tab_stops: &late,
-        ..width(84.0)
-    };
-    assert_eq!(ranges(&indented)?, [(0, 4), (4, 3)]);
-    let early = natural_stops(&[5.0, 70.0]);
-    let first_line = ParagraphStyle {
-        first_line_head_indent: 40.0,
-        tab_stops: &early,
-        ..width(84.0)
-    };
-    assert_eq!(ranges(&first_line)?, [(0, 3), (3, 4)]);
     Ok(())
 }
 
@@ -5861,8 +5767,8 @@ fn an_interval_stop_that_the_text_reaches_within_rounding_takes_no_tab()
             .map(|groups| line_ranges(&groups))
             .map_err(Box::<dyn std::error::Error>::from)
     };
-    assert_eq!(ranges("accost\tx", 18.0, 18.0, 72.0)?, [(0, 6), (6, 2)]);
-    assert_eq!(ranges("a\tbear\tx", 10.0, 20.0, 62.0)?, [(0, 6), (6, 2)]);
+    assert_eq!(ranges("accost\tx", 18.0, 18.0, 72.0)?, [(0, 7), (7, 1)]);
+    assert_eq!(ranges("a\tbear\tx", 10.0, 20.0, 62.0)?, [(0, 7), (7, 1)]);
     Ok(())
 }
 
@@ -5880,7 +5786,7 @@ fn an_interval_that_f32_cannot_hold_takes_no_stop_that_the_text_reaches()
     };
     let text = "    \tx";
     let groups = laid_out(text, &one_run(text), &fonts, &style)?;
-    assert_eq!(line_ranges(&groups), [(0, 4), (4, 2)]);
+    assert_eq!(line_ranges(&groups), [(0, 5), (5, 1)]);
     Ok(())
 }
 
@@ -5987,10 +5893,10 @@ fn a_right_to_left_tab_fills_a_left_stop_only_when_the_text_after_it_ends_short_
     let fonts = [thousandths(14.0)?];
     let text = "after\tdate";
     let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(70.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 5), (5, 5)]);
+    assert_eq!(line_ranges(&groups), [(0, 6), (6, 4)]);
     let text = "dot\tx";
     let groups = laid_out(text, &one_run(text), &fonts, &right_to_left(29.0))?;
-    assert_eq!(line_ranges(&groups), [(0, 3), (3, 2)]);
+    assert_eq!(line_ranges(&groups), [(0, 4), (4, 1)]);
     Ok(())
 }
 

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import RorkMarkdown
 import Testing
@@ -27,6 +28,44 @@ func replyShowsLatestText() async {
     document.update(text: "Another reply\n\nWith more", isComplete: true)
     let extended = await shownText(of: document)
     #expect(extended == ["Another reply", "With more"])
+}
+
+@MainActor
+@Test(
+    "A word stays on its line while the words after it stream in",
+    arguments: [
+        "A long pendulum takes its time, and the period of one swing follows from the length of the string.",
+        "긴 진자는 천천히 움직이고 한 번 흔들리는 시간은 줄의 길이에 따라 정해집니다.",
+        "למטוטלת ארוכה לוקח זמן, ומשך התנודה נקבע לפי אורך החוט בלבד.",
+    ],
+    TextEngine.allCases
+)
+func streamedWordsStayOnTheirLines(text: String, engine: TextEngine) async throws {
+    let words = text.split(separator: " ")
+    for width in stride(from: CGFloat(120), through: 360, by: 12) {
+        let document = ReplyDocument(
+            width: width,
+            style: TextSize.standard.style,
+            laysOutTextWithCore: engine.laysOutTextWithCore
+        )
+        var tops: [[CGFloat]] = []
+        for count in 1...words.count {
+            let shown = words[..<count].joined(separator: " ")
+            document.update(text: shown, isComplete: false)
+            await document.layout.laidOut()
+            let layout = try #require(document.layout.allUnits().first).layout
+            try #require(layout.text == shown)
+            var end = -1
+            let ranges = words[..<count].map { word in
+                let start = end + 1
+                end = start + word.utf16.count
+                return start..<end
+            }
+            let newTops = layout.frames(of: ranges).map { $0.map(\.minY) }
+            #expect(newTops.starts(with: tops), "A word of \"\(shown)\" moved at \(width) points.")
+            tops = newTops
+        }
+    }
 }
 
 /// Text with every kind of block that keeps records of its own.

@@ -1516,7 +1516,7 @@ package struct BlockText {
         paragraph.defaultTabInterval = context.tabInterval
         paragraph.paragraphSpacingBefore = spacingBefore
         paragraph.baseWritingDirection = context.isLeftToRight ? .leftToRight : .natural
-        paragraph.lineBreakStrategy = .standard
+        paragraph.lineBreakStrategy = .hangulWordPriority
         paragraph.alignment = context.alignment
         Self.applyLineHeight(context.text, to: paragraph)
         let range = NSRange(location: start, length: string.length - start)
