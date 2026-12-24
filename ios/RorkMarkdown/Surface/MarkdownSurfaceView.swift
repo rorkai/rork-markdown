@@ -124,6 +124,7 @@ package final class MarkdownSurfaceView: UIView {
                 return
             }
             pendingShift = nil
+            scrollsAfterContentGrows = false
             updateReaderPlace()
             updateAnchor()
         }
@@ -431,8 +432,11 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
-    /// The heights of the enclosing collection view cell and of the view at the first change of the
-    /// reply since the cell took its height, or `nil` before a reply has changed in a cell.
+    /// Whether the view scrolls to the end again when the size of the content changes.
+    private var scrollsAfterContentGrows = false
+
+    /// The heights of the enclosing cell and of the view at the first change of the reply since the
+    /// cell took its height, or `nil` before a reply has changed in a cell.
     private var heightsBeforeGrowth: (cell: CGFloat, view: CGFloat)?
 
     /// The reader's place in the enclosing scroll view, or `nil` while
@@ -941,6 +945,10 @@ package final class MarkdownSurfaceView: UIView {
     /// scrolling earlier would move the visible text for a frame. A collection view that scrolled
     /// for the new height itself also has to take the height into its content first, because the
     /// end of the content is not known before.
+    ///
+    /// A cell can take the height later than its view. If the reader follows the end, the view then
+    /// scrolls again once the content has grown. It must not scroll again before, because a table
+    /// view that inserts rows ignores the scroll and still asks for another layout pass.
     private func performPendingScroll() {
         let scale = max(1, traitCollection.displayScale)
         guard abs(bounds.height - intrinsicContentSize.height) <= 1.01 / scale,
@@ -956,6 +964,8 @@ package final class MarkdownSurfaceView: UIView {
                 by: isInHiddenCell ? 0 : shift,
                 isHeld: isHeld(scrollView)
             )
+            scrollsAfterContentGrows =
+                readerPlace.followsEnd && growthBeforeCell != 0 && !isInHiddenCell
         }
     }
 
@@ -967,8 +977,8 @@ package final class MarkdownSurfaceView: UIView {
         scrollView is UICollectionView && enclosingCell?.isHidden == true
     }
 
-    /// The points that the view has grown and the enclosing collection view cell has not, or 0 if no
-    /// cell holds the view.
+    /// The points that the view has grown and the enclosing cell has not, or 0 if no cell holds the
+    /// view.
     ///
     /// The view gets its new height before the cell does. Once the cell takes another height, the
     /// growth is over, so a later change of other content in the cell does not count.
@@ -993,13 +1003,17 @@ package final class MarkdownSurfaceView: UIView {
         return growthBeforeCell / 2
     }
 
-    /// The collection view cell that holds the view, or a header or footer that does.
-    fileprivate var enclosingCell: UICollectionReusableView? {
+    /// The cell of a collection view or a table view that holds the view, or a header or footer of a
+    /// collection view that does.
+    fileprivate var enclosingCell: UIView? {
         var ancestor = superview
-        while let view = ancestor, !(view is UICollectionReusableView) {
+        while let view = ancestor, view !== scrollView {
+            if view is UICollectionReusableView || view is UITableViewCell {
+                return view
+            }
             ancestor = view.superview
         }
-        return ancestor as? UICollectionReusableView
+        return nil
     }
 
     /// Scrolls to the reader's place in the next layout pass at the reply's height.
@@ -1158,9 +1172,7 @@ package final class MarkdownSurfaceView: UIView {
                 startsOver: startsOver,
                 isHeld: isHeld(scrollView)
             )
-            if scrollView is UICollectionView, let cell = enclosingCell,
-                cell.bounds.height != heightsBeforeGrowth?.cell
-            {
+            if let cell = enclosingCell, cell.bounds.height != heightsBeforeGrowth?.cell {
                 heightsBeforeGrowth = (cell.bounds.height, bounds.height)
             }
             pendingShift = (pendingShift ?? 0) + (isInHiddenCell ? 0 : anchorShift)
@@ -1944,6 +1956,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingShift = nil
+            scrollsAfterContentGrows = false
             heightsBeforeGrowth = nil
         }
         scrollView = enclosing
@@ -1958,6 +1971,10 @@ package final class MarkdownSurfaceView: UIView {
                 self?.readerPlace?.contentSizeChanges(in: scrollView, isPrior: isPrior)
                 if !isPrior, let self {
                     self.readerPlace?.awaitsContentSize = false
+                    if self.scrollsAfterContentGrows {
+                        self.scrollsAfterContentGrows = false
+                        self.pendingShift = self.pendingShift ?? 0
+                    }
                     if self.pendingShift != nil || self.readerPlace?.movesWithText(of: self) == true
                     {
                         self.setNeedsLayout()
@@ -5088,7 +5105,7 @@ private final class ReaderPlace {
     private var offset: CGFloat = 0
 
     /// Whether the reader follows the end of the content.
-    private var followsEnd = false
+    private(set) var followsEnd = false
 
     /// Whether the next change of a reply takes the place from the scroll view.
     ///
@@ -5131,6 +5148,10 @@ private final class ReaderPlace {
 
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
+
+    /// Whether the animation that scrolls the scroll view has been past the end of the content, as
+    /// UIKit's return to the end is.
+    private var animationWasPastEnd = false
 
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
@@ -5299,6 +5320,7 @@ private final class ReaderPlace {
         else {
             return
         }
+        noteAnimation(of: scrollView)
         let place = placeBeforeMove(in: scrollView)
         guard !(followsEnd || takesNextChange) || !isPastEnd(of: scrollView) else {
             offset = scrollView.contentOffset.y
@@ -5318,6 +5340,18 @@ private final class ReaderPlace {
     private func isPastEnd(of scrollView: UIScrollView) -> Bool {
         scrollView is UICollectionView && !scrollView.isTracking && !scrollView.isDecelerating
             && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
+    }
+
+    /// Notes whether the animation that scrolls the scroll view has been past the end.
+    ///
+    /// An app's scroll from the end to an earlier message never is, so the views tell it from
+    /// UIKit's return to the end and leave it alone. A move that UIKit makes before the content
+    /// grows can look as if the offset were past the end, so it must not count here.
+    private func noteAnimation(of scrollView: UIScrollView) {
+        animationWasPastEnd =
+            scrollView.isScrollAnimating
+            && (animationWasPastEnd
+                || scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1)
     }
 
     /// Returns the number of rows in a collection view, which is 0 for any other scroll view.
@@ -5398,6 +5432,10 @@ private final class ReaderPlace {
     /// the visible area. It then changes the size of the content by the growth of every row. A
     /// reader who followed the end before the move still does.
     ///
+    /// A table view moves its offset first too, when rows above the reader take new heights and when
+    /// it scrolls to a row below others that it has only estimated. Whether the reader is at its end
+    /// shows only at the new size, so the place looks again there.
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
@@ -5410,7 +5448,13 @@ private final class ReaderPlace {
             return
         }
         self.heightBeforeResize = nil
+        noteAnimation(of: scrollView)
         defer { noteWhetherAtEnd(of: scrollView) }
+        if scrollView is UITableView, !followsEnd, !takesNextChange,
+            scrollView.contentOffset.y == offset
+        {
+            take(from: scrollView)
+        }
         if let place = placeBeforeMove, let list = scrollView as? UICollectionView {
             placeBeforeMove = nil
             let top = list.contentOffset.y - place.distance + list.adjustedContentInset.top
@@ -5444,6 +5488,10 @@ private final class ReaderPlace {
     /// views know where it lies, so they return to the reader's place and scroll by the distance
     /// that the text there moved.
     ///
+    /// A view can scroll for its new height before the row takes it, which can leave the row above
+    /// the screen until it grows. The row still counts, by the bottom it will have. A row that is
+    /// about to shrink counts by the bottom it has.
+    ///
     /// Every view reports each move. After the first report the offset has not moved any more, so
     /// the other reports return `true` and change nothing.
     private func movedWithRowHeights(_ scrollView: UIScrollView) -> Bool {
@@ -5460,7 +5508,7 @@ private final class ReaderPlace {
                 return false
             }
             return view.growthBeforeCell != 0 && cell.frame.minY < top
-                && cell.frame.maxY > observedOffset
+                && cell.frame.maxY + max(0, view.growthBeforeCell) > observedOffset
         }
         let growth = resized.reduce(0) { $0 + $1.growthBeforeCell }
         guard !resized.isEmpty, abs(distance - growth) <= 1 else {
@@ -5559,8 +5607,8 @@ private final class ReaderPlace {
     /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
     ///
     /// If ``movesOffset(of:isHeld:)`` returns `false`, the place only takes the current offset. A
-    /// scroll to the end of a collection view stops the animation with which UIKit returns to the
-    /// end, because UIKit adds the rest of that animation to every other move.
+    /// scroll to the end of a collection view or a table view stops the animation with which UIKit
+    /// returns to the end, because UIKit adds the rest of that animation to every other move.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
@@ -5578,9 +5626,8 @@ private final class ReaderPlace {
         offset = followsEnd ? target : offset + shift
         isScrolling = true
         defer { isScrolling = false }
-        if scrollView.isScrollAnimating, isPastEnd(of: scrollView) || followsEnd,
-            scrollView is UICollectionView
-        {
+        noteAnimation(of: scrollView)
+        if animationWasPastEnd, scrollView is UICollectionView || scrollView is UITableView {
             scrollView.stopScrollingAndZooming()
         }
         guard scrollView.contentOffset.y != target else {

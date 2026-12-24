@@ -36,6 +36,62 @@ func readerAtTheEndOfATableViewFollowsIt() async throws {
 }
 
 @MainActor
+@Test("A reader at the end of a table view sees each new line of a reply in a row")
+func readerAtTheEndOfATableViewFollowsAReplyInARow() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+
+    for count in 7...9 {
+        await table.stream(paragraphs(count))
+        #expect(abs(table.view.contentOffset.y - table.end) < 1)
+    }
+}
+
+@MainActor
+@Test("A reply does not scroll in every layout pass while a table view ignores its scrolls")
+func replyScrollsOnceWhileATableViewIgnoresIt() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    try #require(abs(table.view.contentOffset.y - table.end) < 1)
+    table.view.contentInset.bottom = 40
+    table.view.ignoresScrolls = true
+    await table.layOut(paragraphs(8))
+    table.resizeReplyView()
+
+    #expect(table.view.ignoredScrolls < 10)
+}
+
+@MainActor
+@Test(
+    "A reader follows the end of a table view that moved there before its content changed",
+    arguments: [100, -12] as [CGFloat]
+)
+func readerFollowsATableViewThatMovedBeforeItsContent(growth: CGFloat) async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end + growth
+    table.resize(row: 0, to: 400 + growth)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+
+    await table.stream(paragraphs(7))
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("A reply that grows leaves an animated scroll away from the end of a table view alone")
+func replyLeavesAnAnimatedScrollFromTheEndOfATableViewAlone() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    await table.layOut(paragraphs(8))
+
+    table.view.setContentOffset(.zero, animated: true)
+    try #require(table.view.isScrollAnimating)
+    table.resizeReply()
+    #expect(table.view.isScrollAnimating)
+}
+
+@MainActor
 @Test("A table view stops following its end when the reader touches it while a reply grows")
 func touchEndsFollowingInATableView() async throws {
     let table = try await TableWithReply()
@@ -111,6 +167,118 @@ private struct TableWithReply {
         view.tableHeaderView = surface
         view.layoutIfNeeded()
         surface.layoutIfNeeded()
+    }
+}
+
+/// A table view that ignores scrolls while a test says so, as UIKit does while it inserts rows.
+///
+/// It still reports them. It ignores at most 100, so a view that never stops cannot hang the test.
+private final class StillTableView: UITableView {
+    var ignoresScrolls = false
+    private(set) var ignoredScrolls = 0
+
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set {
+            guard ignoresScrolls, ignoredScrolls < 100 else {
+                super.contentOffset = newValue
+                return
+            }
+            ignoredScrolls += 1
+        }
+    }
+}
+
+/// A table view with an empty row and a streaming reply below it, which begins on the screen at the
+/// end of the table view.
+@MainActor
+private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITableViewDelegate {
+    let view = StillTableView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+    private var heights: [CGFloat] = [400, 0]
+    private let window: UIWindow
+    private let document = ReplyDocument(width: 320, style: TextSize.standard.style)
+    private let surface = MarkdownSurfaceView()
+
+    init(text: String) async throws {
+        window = try makeWindow()
+        super.init()
+        view.contentInsetAdjustmentBehavior = .never
+        view.separatorStyle = .none
+        surface.keepsVisibleContentInPlace = true
+        surface.reply = document.layout
+        document.update(text: text, isComplete: false)
+        await document.layout.laidOut()
+        heights[1] = document.layout.height
+        view.dataSource = self
+        view.delegate = self
+        window.addSubview(view)
+        window.isHidden = false
+        window.layoutIfNeeded()
+        try #require(end > 0 && end < 400)
+    }
+
+    /// The largest content offset at which the table view rests.
+    var end: CGFloat {
+        view.contentSize.height - view.bounds.height
+    }
+
+    /// Changes the text of the reply and gives its view and its row the new height.
+    func stream(_ text: String) async {
+        await layOut(text)
+        resizeReply()
+    }
+
+    /// Changes the text of the reply and waits for its layout, but leaves its view and its row as
+    /// they are.
+    func layOut(_ text: String) async {
+        document.update(text: text, isComplete: false)
+        await document.layout.laidOut()
+    }
+
+    /// Gives the view of the reply the height of its layout, and then its row.
+    ///
+    /// The view of a row that sizes itself lays out at its new height before the row takes it.
+    func resizeReply() {
+        resizeReplyView()
+        resize(row: 1, to: document.layout.height)
+    }
+
+    /// Gives the view of the reply the height of its layout, but not its row.
+    func resizeReplyView() {
+        surface.frame.size.height = document.layout.height
+        window.layoutIfNeeded()
+    }
+
+    /// Gives a row another height without a move of the offset.
+    func resize(row: Int, to height: CGFloat) {
+        heights[row] = height
+        UIView.performWithoutAnimation {
+            view.performBatchUpdates(nil)
+        }
+        window.layoutIfNeeded()
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        heights.count
+    }
+
+    func tableView(
+        _ tableView: UITableView,
+        heightForRowAt indexPath: IndexPath
+    ) -> CGFloat {
+        heights[indexPath.row]
+    }
+
+    func tableView(
+        _ tableView: UITableView,
+        cellForRowAt indexPath: IndexPath
+    ) -> UITableViewCell {
+        let cell = UITableViewCell()
+        if indexPath.row == 1 {
+            surface.frame = CGRect(x: 0, y: 0, width: 320, height: heights[1])
+            cell.contentView.addSubview(surface)
+        }
+        return cell
     }
 }
 

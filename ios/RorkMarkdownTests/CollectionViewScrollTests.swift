@@ -139,6 +139,18 @@ func readerAtTheEndFollowsAReplyAfterRowsChanged(growth: [Int: CGFloat]) async t
 }
 
 @MainActor
+@Test("A reader at the end sees each new line of a reply that begins on the screen")
+func readerAtTheEndFollowsAReplyThatBeginsOnScreen() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+
+    for count in 9...12 {
+        await list.stream(titled(count))
+        #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    }
+}
+
+@MainActor
 @Test("A reader who scrolls away from the end of a collection view stays there as rows grow")
 func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
     let list = try await ListWithRowsAroundAReply()
@@ -149,6 +161,55 @@ func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
     list.grow([0: 16, 3: 16])
     await list.stream(titled(12))
     #expect(abs(list.view.contentOffset.y - offset - 16) < 1)
+}
+
+@MainActor
+@Test("A reader keeps their text when a reply grows above its last lines on the screen")
+func readerBelowTheLastLinesOfAReplyKeepsTheirText() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.grow([3: 600])
+    list.scrollToEnd(of: 2, showing: 20)
+    let offset = list.view.contentOffset.y
+    let height = list.view.contentSize.height
+
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 72
+    await list.change { $0.layout.setStyle(style) }
+    let growth = list.view.contentSize.height - height
+    #expect(growth > 60)
+    #expect(abs(list.view.contentOffset.y - offset - growth) < 1)
+}
+
+@MainActor
+@Test("A reader keeps their text when a reply shrinks above its last lines on the screen")
+func readerBelowTheLastLinesOfAShrinkingReplyKeepsTheirText() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 72
+    await list.change { $0.layout.setStyle(style) }
+    list.grow([3: 600])
+    list.scrollToEnd(of: 2, showing: 20)
+    let offset = list.view.contentOffset.y
+    let height = list.view.contentSize.height
+
+    await list.change({ $0.layout.setStyle(TextSize.standard.style) }, rowMovesFirst: true)
+    let growth = list.view.contentSize.height - height
+    #expect(growth < -60)
+    #expect(abs(list.view.contentOffset.y - offset - growth) < 1)
+}
+
+@MainActor
+@Test("A reply that grows leaves an animated scroll away from the end of a collection view alone")
+func replyLeavesAnAnimatedScrollFromTheEndAlone() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+    await list.stream(titled(9))
+    await list.layOut { $0.update(text: titled(10), isComplete: false) }
+
+    list.view.setContentOffset(.zero, animated: true)
+    try #require(list.view.isScrollAnimating)
+    list.resizeReply()
+    #expect(list.view.isScrollAnimating)
 }
 
 extension SelectionTests {
@@ -321,6 +382,12 @@ private final class ListWithRowsAroundAReply {
         window.layoutIfNeeded()
     }
 
+    /// Scrolls until only the last points of a row show at the top of the screen.
+    func scrollToEnd(of row: Int, showing points: CGFloat) {
+        view.contentOffset.y = layout.top(ofRow: row + 1) - points
+        window.layoutIfNeeded()
+    }
+
     /// Changes the heights of rows by the given points as UIKit does for rows that size themselves.
     ///
     /// UIKit first moves the offset by the growth of the rows that begin above the visible area.
@@ -339,12 +406,31 @@ private final class ListWithRowsAroundAReply {
 
     /// Changes the text of the reply and gives its view and its row the new height.
     func stream(_ text: String) async {
-        document.update(text: text, isComplete: false)
+        await change { $0.update(text: text, isComplete: false) }
+    }
+
+    /// Changes the reply and gives its view and its row the new height.
+    func change(_ update: (ReplyDocument) -> Void, rowMovesFirst: Bool = false) async {
+        await layOut(update)
+        resizeReply(rowMovesFirst: rowMovesFirst)
+    }
+
+    /// Changes the reply and waits for its layout, but leaves its view and its row as they are.
+    func layOut(_ update: (ReplyDocument) -> Void) async {
+        update(document)
         await document.layout.laidOut()
+    }
+
+    /// Gives the view of the reply the height of its layout, and then its row.
+    ///
+    /// The view of a row that sizes itself lays out at its new height before the row takes it. UIKit
+    /// can also move the offset for the row before that.
+    func resizeReply(rowMovesFirst: Bool = false) {
         surface.frame.size.height = document.layout.height
-        layout.heights[2] = document.layout.height
-        layout.invalidateLayout()
-        window.layoutIfNeeded()
+        if !rowMovesFirst {
+            surface.layoutIfNeeded()
+        }
+        grow([2: document.layout.height - layout.heights[2]])
     }
 }
 
