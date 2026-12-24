@@ -404,7 +404,7 @@ package struct LayoutUnits: Sendable {
 
 /// One part of a block that lays out on its own, with its own copy of the records and source that
 /// it reads.
-package struct LayoutUnit: Sendable {
+package struct LayoutUnit: Equatable, Sendable {
     /// The block's root followed by the records of the unit's children, or the whole block when the
     /// block is one unit.
     ///

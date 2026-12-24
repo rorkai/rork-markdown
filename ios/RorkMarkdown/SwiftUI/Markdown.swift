@@ -349,6 +349,7 @@ private final class MarkdownSurfaceCoordinator {
             }
         }
         document.layout.recentCodeColors = .shared
+        document.layout.recentBlockLayouts = .shared
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
         document.layout.setImageRenderer(environment.markdownImageRenderer)
