@@ -197,6 +197,126 @@ func tableViewFollowsItsEndAfterATouch(drag: CGFloat) async throws {
     #expect(table.view.contentOffset.y == (drag < 0 ? end + drag : table.end))
 }
 
+@MainActor
+@Test("A reader at the end of a table view stays there when the app adds a row below a reply")
+func readerAtTheEndOfATableViewSeesARowBelowTheReply() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    let end = table.end
+    await table.addRow(height: 44)
+
+    try #require(table.end == end + 44)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("A reader stays at the end of a table view with estimated rows when the app adds a row")
+func readerAtTheEndOfAHostedTableSeesARowBelowTheReply() async throws {
+    let table = try await HostedTable()
+    for _ in 0..<2 {
+        table.view.scrollToRow(
+            at: IndexPath(row: HostedTable.rowCount - 1, section: 0),
+            at: .bottom,
+            animated: false
+        )
+        try await table.settle()
+    }
+    try await table.change(row: HostedTable.rowCount - 1) { $0 + "\n\nMore" }
+    try #require(abs(table.view.contentOffset.y - table.end) < 1)
+    let end = table.end
+    await table.addButtons()
+
+    #expect(table.end > end)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("A reader above the end of a table view stays there when the app adds a row below a reply")
+func readerAboveTheEndOfATableViewKeepsTheirPlaceWhenARowIsAdded() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    let offset = table.end - 50
+    table.view.contentOffset.y = offset
+    await table.addRow(height: 44)
+
+    #expect(abs(table.view.contentOffset.y - offset) < 1)
+}
+
+@MainActor
+@Test("An app that adds a row to a table view and scrolls elsewhere stays there")
+func appScrollsATableViewAsItAddsARow() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    try #require(table.end > 20)
+    await table.addRow(height: 44) {
+        $0.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+    }
+
+    #expect(table.view.contentOffset.y == 0)
+}
+
+@MainActor
+@Test("An animated scroll that the app starts as it adds a row to a table view goes on")
+func appScrollsATableViewWithAnAnimationAsItAddsARow() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    await table.addRow(height: 44) { $0.setContentOffset(.zero, animated: true) }
+
+    #expect(table.view.isScrollAnimating || table.view.contentOffset.y == 0)
+    #expect(table.view.contentOffset.y < table.end - 1)
+}
+
+@MainActor
+@Test("A reader stays at the end of a table view that moves twice for one change of its height")
+func readerStaysAtTheEndOfATableViewThatMovesTwice() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(30))
+    await Task {}.value
+    try #require(table.end > 400)
+    table.resize(row: 0, to: 340)
+    table.view.contentOffset.y = table.end - 60
+    await Task {}.value
+    table.view.layoutIfNeeded()
+
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("A reader stays at the end of a table view that puts its offset back once it has added a row")
+func readerStaysAtTheEndOfATableViewThatPutsItsOffsetBackAfterARow() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6), textAbove: paragraphs(3))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    let offset = table.view.contentOffset.y
+    table.view.offsetInNextLayout = offset
+    await table.addRow(height: 44)
+
+    try #require(table.end == offset + 44)
+    try #require(table.view.offsetInNextLayout == nil)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("An app that puts the offset of a table view back after a reply has grown stays there")
+func appPutsTheOffsetOfATableViewBack() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    let offset = table.end
+    table.view.contentOffset.y = offset
+    await table.layOut(paragraphs(7))
+    table.resizeReply()
+    try #require(table.view.contentOffset.y > offset)
+
+    table.view.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+    await Task {}.value
+    table.view.layoutIfNeeded()
+    #expect(table.view.contentOffset.y == offset)
+}
+
 /// Returns text with a number of short paragraphs.
 private func paragraphs(_ count: Int) -> String {
     (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
@@ -276,7 +396,19 @@ private final class StillTableView: UITableView {
     /// Whether the table view counts as bouncing back from past its end.
     var isBouncing = false
 
+    /// The offset that the table view goes back to in the first layout pass after a scroll, as UIKit
+    /// does after it has inserted a row, or `nil` to keep its offset.
+    var offsetInNextLayout: CGFloat?
+
     override var isDecelerating: Bool { isBouncing }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let offset = offsetInNextLayout, offset != contentOffset.y {
+            offsetInNextLayout = nil
+            setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+        }
+    }
 
     override var contentOffset: CGPoint {
         get { super.contentOffset }
@@ -376,6 +508,19 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         window.layoutIfNeeded()
     }
 
+    /// Adds an empty row at the end, and lets the app scroll in the same turn of the main actor.
+    func addRow(height: CGFloat, scroll: (UITableView) -> Void = { _ in }) async {
+        heights.append(height)
+        UIView.performWithoutAnimation {
+            view.performBatchUpdates {
+                view.insertRows(at: [IndexPath(row: heights.count - 1, section: 0)], with: .none)
+            }
+        }
+        scroll(view)
+        await Task {}.value
+        window.layoutIfNeeded()
+    }
+
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         heights.count
     }
@@ -421,9 +566,13 @@ private final class HostedTable {
         view.register(UITableViewCell.self, forCellReuseIdentifier: "reply")
         source = UITableViewDiffableDataSource(tableView: view) { [weak self] table, path, row in
             let cell = table.dequeueReusableCell(withIdentifier: "reply", for: path)
-            let text = self?.replies[row] ?? ""
+            let text = row < Self.rowCount ? self?.replies[row] : nil
             cell.contentConfiguration = UIHostingConfiguration {
-                Markdown(text, isComplete: false)
+                if let text {
+                    Markdown(text, isComplete: false)
+                } else {
+                    Text("Copy").frame(height: 44)
+                }
             }
             return cell
         }
@@ -445,6 +594,22 @@ private final class HostedTable {
             await source?.apply(snapshot, animatingDifferences: false)
         }
         try await settle { self.view.contentSize.height != height }
+    }
+
+    /// The largest content offset at which the table view rests.
+    var end: CGFloat {
+        view.contentSize.height - view.bounds.height
+    }
+
+    /// Adds a row of buttons below the replies.
+    func addButtons() async {
+        if var snapshot = source?.snapshot() {
+            snapshot.appendItems([Self.rowCount])
+            await source?.apply(snapshot, animatingDifferences: false)
+        }
+        window.layoutIfNeeded()
+        await Task {}.value
+        window.layoutIfNeeded()
     }
 
     /// Lays the window out until a condition holds and every row on screen is as tall as its reply.
