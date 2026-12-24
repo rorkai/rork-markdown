@@ -298,6 +298,7 @@ private final class MarkdownSurfaceCoordinator {
             self.document = document
             inputs = nil
             style = nil
+            document.layout.recentCodeColors = .shared
             document.layout.codeHighlighter = environment.markdownCodeHighlighter
             document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
         case .text(let text, let isComplete):
@@ -347,6 +348,7 @@ private final class MarkdownSurfaceCoordinator {
                 self.style = style
             }
         }
+        document.layout.recentCodeColors = .shared
         document.layout.codeHighlighter = environment.markdownCodeHighlighter
         document.layout.codeBlockRenderers = environment.markdownCodeBlockRenderers
         document.layout.setImageRenderer(environment.markdownImageRenderer)

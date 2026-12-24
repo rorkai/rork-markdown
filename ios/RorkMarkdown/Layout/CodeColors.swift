@@ -109,6 +109,20 @@ package struct CodeColors: Equatable, Sendable {
         return parts
     }
 
+    /// Whether a line has a run.
+    package var hasRuns: Bool {
+        lines.contains { !$0.isEmpty }
+    }
+
+    /// The memory in bytes that the runs take, without what their color values refer to.
+    package var byteCount: Int {
+        let arrayHeader = 32
+        return lines.reduce(arrayHeader + lines.capacity * MemoryLayout<[CodeColorRun]>.stride) {
+            $1.isEmpty
+                ? $0 : $0 + arrayHeader + $1.capacity * MemoryLayout<CodeColorRun>.stride
+        }
+    }
+
     /// Returns the index of the first line whose runs differ from those of other colors, or
     /// `nil` if every line has the same runs.
     ///
