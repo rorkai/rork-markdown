@@ -5117,6 +5117,13 @@ private final class ReaderPlace {
     /// Only the direction in which the scroll view then decelerates tells whether they leave.
     private var isAboveEndAfterTouch = false
 
+    /// The offset before the last move that a view made to the reader's place or UIKit made for the
+    /// new height of a row, or `nil` if the reader or the app has scrolled since.
+    private var offsetBeforeMove: CGFloat?
+
+    /// The height of the content when a scroll view last undid such a move.
+    private var heightAtUndoneMove: CGFloat?
+
     /// The recognizer that tells when a finger lands on the scroll view and when the last one lifts.
     private weak var touchRecognizer: TouchDownRecognizer?
 
@@ -5384,7 +5391,7 @@ private final class ReaderPlace {
             noteWhetherAtEnd(of: scrollView)
         }
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
-            !movedWithRowHeights(scrollView)
+            !movedWithRowHeights(scrollView), !undidMove(scrollView, isReported: true)
         else {
             return
         }
@@ -5615,8 +5622,39 @@ private final class ReaderPlace {
             return false
         }
         awaitsContentSize = true
+        offsetBeforeMove = observedOffset
         for view in resized {
             view.returnToReaderPlace()
+        }
+        return true
+    }
+
+    /// Returns whether a list or a table view has put its offset back to where it was before the last
+    /// move, although the reader follows the end and has no finger on it.
+    ///
+    /// If so, the views scroll to the end again. Both kinds do it while their rows take a new width, for
+    /// example when the phone turns back (iOS 27.2 simulator, 2026-12-24). A SwiftUI `List` moves
+    /// after its content has grown, and UIKit reports the move. A second move back at the same height
+    /// of the content counts as a scroll by the app.
+    ///
+    /// A table view moves without a report before its content grows, sometimes twice. The views do
+    /// not answer the second move at once, because that could go on forever. They scroll again after
+    /// the content has grown.
+    private func undidMove(_ scrollView: UIScrollView, isReported: Bool) -> Bool {
+        guard isReported ? scrollView is UICollectionView : scrollView is UITableView,
+            followsEnd, !isTouched(scrollView), !scrollView.isDecelerating,
+            scrollView.contentOffset.y == offsetBeforeMove
+        else {
+            return false
+        }
+        if scrollView.contentSize.height != heightAtUndoneMove {
+            heightAtUndoneMove = scrollView.contentSize.height
+            returnToEnd()
+        } else if isReported {
+            return false
+        }
+        if !isReported {
+            scrollsAfterContentGrows = true
         }
         return true
     }
@@ -5757,6 +5795,7 @@ private final class ReaderPlace {
         guard scrollView.contentOffset.y != target else {
             return
         }
+        offsetBeforeMove = scrollView.contentOffset.y
         scrollView.contentOffset.y = target
     }
 
@@ -5786,6 +5825,7 @@ private final class ReaderPlace {
         takesNextChange = false
         viewWithText = nil
         placeBeforeMove = nil
+        offsetBeforeMove = nil
         width = scrollView.bounds.width
     }
 
@@ -5796,7 +5836,7 @@ private final class ReaderPlace {
     /// change of a reply sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
         if let observedOffset, scrollView.contentOffset.y != observedOffset,
-            !isAtOtherWidth(than: scrollView)
+            !isAtOtherWidth(than: scrollView), !undidMove(scrollView, isReported: false)
         {
             take(from: scrollView)
         }

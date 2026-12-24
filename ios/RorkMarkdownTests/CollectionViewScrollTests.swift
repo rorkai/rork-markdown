@@ -213,6 +213,31 @@ func replyLeavesAnAnimatedScrollFromTheEndAlone() async throws {
 }
 
 @MainActor
+@Test(
+    "A reader follows the end of a list that puts its offset back once, but not twice",
+    arguments: [false, true]
+)
+func readerFollowsAListThatPutsItsOffsetBack(rowMovesFirst: Bool) async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    let offset = list.view.contentOffset.y
+    await list.change(
+        { $0.update(text: titled(41), isComplete: false) },
+        rowMovesFirst: rowMovesFirst
+    )
+    try #require(list.view.contentOffset.y > offset)
+
+    list.view.contentOffset.y = offset
+    list.view.layoutIfNeeded()
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+
+    list.view.contentOffset.y = offset
+    await list.stream(titled(42))
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
+@MainActor
 @Test("A reply that stopped a return to the end leaves the next animated scroll alone")
 func replyLeavesAnAnimatedScrollAfterAReturnToTheEndAlone() async throws {
     let list = try await ListWithRowsAroundAReply()
