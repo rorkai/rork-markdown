@@ -392,9 +392,16 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     ///
     /// If new text joined a selection's end to the character after it, such as a skin tone
     /// after an emoji, the selection grows to cover the whole character. The view asks UIKit to
-    /// draw the selection again once it shows the latest layout.
+    /// draw the selection again once it shows the latest layout. A selection whose text waits for
+    /// its layout at a new width stays, and the view compares its text after that layout.
     func selectionDidMove() {
         guard let selection else {
+            return
+        }
+        if let reply,
+            reply.awaitsLayout(of: selection.start.unit)
+                || reply.awaitsLayout(of: selection.end.unit)
+        {
             return
         }
         guard let reply, selectionKeepsItsText(),

@@ -274,6 +274,36 @@ func textDoesNotShowBesideItsTable(text: String, shown: [String]) async {
 }
 
 @MainActor
+@Test("A reply takes a new width while the item that the reader sees turns into a table")
+func newWidthArrivesWhileAnItemTurnsIntoATable() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        laysOutTextWithCore: true,
+        schedule: jobs.schedule
+    )
+    let reply = document.layout
+    let text = "- First\n- Day | Rain\n"
+    document.update(text: text, isComplete: false)
+    await reply.laidOut()
+    reply.didDraw()
+    reply.estimatesNewWidths = true
+    jobs.isHolding = true
+    document.update(text: text + "  --- | ---\n", isComplete: false)
+    let item = try #require(reply.allUnits().last)
+    reply.anchor = item.top + 1
+
+    reply.setWidth(LayoutSample.width / 2)
+    jobs.isHolding = false
+    jobs.startNext()
+    await reply.laidOut()
+    #expect(parts(of: reply).map(\.text).last?.hasSuffix("Rain") == true)
+    #expect(reply.anchor > 0 && reply.anchor < reply.height)
+}
+
+@MainActor
 @Test("A layout of the text before a table came does not show when it ends after the table came")
 func lateLayoutDoesNotShowBesideItsTable() async {
     let jobs = HeldJobs()
