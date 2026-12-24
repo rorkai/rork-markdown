@@ -120,7 +120,8 @@ func readerFollowsATableViewThatPutsItsOffsetBack() async throws {
     let table = try await TableWithReplyInARow(text: paragraphs(6))
     let offset = table.end
     table.view.contentOffset.y = offset
-    await table.stream(paragraphs(7))
+    await table.layOut(paragraphs(7))
+    table.resizeReply()
     try #require(table.view.contentOffset.y > offset)
 
     table.view.bounds.origin.y = offset

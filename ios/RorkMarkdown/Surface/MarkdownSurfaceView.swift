@@ -5118,10 +5118,14 @@ private final class ReaderPlace {
     private var isAboveEndAfterTouch = false
 
     /// The offset before the last move that a view made to the reader's place or UIKit made for the
-    /// new height of a row, or `nil` if the reader or the app has scrolled since.
+    /// new height of a view's row.
+    ///
+    /// It is `nil` if the reader or the app has scrolled since, and once the main actor has finished
+    /// the work in which the move happened.
     private var offsetBeforeMove: CGFloat?
 
-    /// The height of the content when a scroll view last undid such a move.
+    /// The height of the content when a scroll view last undid a move in that work, or `nil` if it
+    /// undid none.
     private var heightAtUndoneMove: CGFloat?
 
     /// The recognizer that tells when a finger lands on the scroll view and when the last one lifts.
@@ -5622,11 +5626,26 @@ private final class ReaderPlace {
             return false
         }
         awaitsContentSize = true
-        offsetBeforeMove = observedOffset
+        noteMove(from: observedOffset)
         for view in resized {
             view.returnToReaderPlace()
         }
         return true
+    }
+
+    /// Remembers the offset before a move until the main actor has finished its current work.
+    ///
+    /// A list that undoes a move does so in the same work (iOS 27.2 simulator, 2026-12-24). The app
+    /// can choose that offset at any later time, such as for a jump to the top, and that counts as a
+    /// scroll.
+    private func noteMove(from offset: CGFloat) {
+        if offsetBeforeMove == nil {
+            Task { [weak self] in
+                self?.offsetBeforeMove = nil
+                self?.heightAtUndoneMove = nil
+            }
+        }
+        offsetBeforeMove = offset
     }
 
     /// Returns whether a list or a table view has put its offset back to where it was before the last
@@ -5795,7 +5814,7 @@ private final class ReaderPlace {
         guard scrollView.contentOffset.y != target else {
             return
         }
-        offsetBeforeMove = scrollView.contentOffset.y
+        noteMove(from: scrollView.contentOffset.y)
         scrollView.contentOffset.y = target
     }
 
