@@ -4,167 +4,163 @@
 /// list items and the breaks between paragraphs. The unit's records tell which part of the source
 /// each part of the text shows.
 struct SourcedText {
-    /// What one record of the unit shows.
-    private struct Part {
-        /// The UTF-16 offset in the text where the part starts, with a marker or a break before it.
-        let start: Int
+    private let text: [UInt16]
 
-        /// The UTF-16 offsets in the text of what the record shows.
-        let content: Range<Int>
+    /// The UTF-16 offset in the source that each code unit of the text comes from.
+    ///
+    /// The offsets never decrease. A formula, an image, a character reference and the marker of a
+    /// list item show their source only as a whole, so all of their text comes from its start. The
+    /// break before a paragraph comes from where the text after it does.
+    private var sources: [Int] = []
 
-        /// The UTF-16 offsets in the source of the record, or of the whole formula that holds it.
-        let source: Range<Int>
+    /// The offset in the source where the text ends, or `nil` when the unit shows no text.
+    private(set) var sourceEnd: Int?
 
-        /// Whether the text is the source, one code unit for one.
-        ///
-        /// A formula, an image or a character reference shows only as a whole.
-        let isVerbatim: Bool
-    }
+    /// The grapheme clusters of the text, or `nil` when every code unit is one.
+    private let clusters: GraphemeClusterBoundaries?
 
     /// The length of the text in UTF-16 code units.
-    let length: Int
+    var length: Int {
+        text.count
+    }
 
-    private let text: [UInt16]
-    private var parts: [Part] = []
-
-    /// The longest marker or break between the texts of two records, in UTF-16 code units.
-    private static let longestGap = 64
-
-    /// Finds what the records of a unit show in its text.
-    ///
-    /// A record whose text the unit does not show, such as text after a single `$` that waits,
-    /// gives no part.
+    /// Finds where the text of a unit comes from.
     ///
     /// - Parameters:
-    ///   - unit: The records and the source that the layout shows.
     ///   - text: The text of the layout.
-    init(of unit: LayoutUnit, text: String) {
+    ///   - unit: The records and the source that the layout shows.
+    ///   - ranges: The UTF-16 offsets in the text of what each record shows, or `nil` for a record
+    ///     that shows nothing.
+    init(_ text: String, of unit: LayoutUnit, ranges: [Range<Int>?]) {
         self.text = Array(text.utf16)
-        length = self.text.count
+        clusters =
+            text.utf8.count > self.text.count
+            ? GraphemeClusterBoundaries(of: text) : nil
         let records = unit.block.records
-        var formula: (end: Int, source: Range<Int>)?
-        var end = 0
-        var reach = Self.longestGap
-        for (index, record) in records.enumerated() {
-            let source = Int(record.start)..<Int(max(record.start, record.end))
-            if let current = formula, index >= current.end {
-                formula = nil
+        var nextShown = Array(repeating: records.count, count: records.count)
+        var next = records.count
+        for index in records.indices.reversed() {
+            nextShown[index] = next
+            if ranges[index]?.isEmpty == false {
+                next = index
             }
-            let shown: [UInt16]
-            switch record.kind {
-            case .text:
-                shown = unit.source.units(from: record.start, to: record.end)
-            case .replaced:
-                shown = Array((record.strings.first ?? "").utf16)
-            case .image:
-                shown = [0xFFFC]
-            case .thematicBreak:
-                shown = [0x200B]
-            case .math, .inlineMath:
-                formula = (index + max(1, Int(record.size)), source)
-                continue
-            default:
+        }
+        var index = 0
+        while index < records.count {
+            let record = records[index]
+            let end = min(records.count, index + max(1, Int(record.size)))
+            guard let content = ranges[index], !content.isEmpty else {
+                index += 1
                 continue
             }
-            guard !shown.isEmpty else {
+            let showsWhole = self.showsWhole(record, in: content)
+            if !showsWhole, nextShown[index] < end {
+                if record.kind == .item, let child = ranges[nextShown[index]] {
+                    fill(upTo: child.lowerBound, from: Int(record.start))
+                }
+                index += 1
                 continue
             }
-            guard let start = Self.offset(of: shown, in: self.text, from: end, reach: reach)
-            else {
-                reach += shown.count
-                continue
+            let segments = showsWhole ? [] : records[index..<end].filter { $0.kind == .text }
+            if !append(segments, of: unit.source, shownAt: content) {
+                fill(upTo: content.upperBound, from: Int(record.start))
             }
-            let content = start..<min(length, start + shown.count)
-            parts.append(
-                Part(
-                    start: end,
-                    content: content,
-                    source: formula?.source ?? source,
-                    isVerbatim: formula == nil && record.kind == .text
-                )
-            )
-            end = content.upperBound
-            reach = Self.longestGap
+            sourceEnd = Int(max(record.start, record.end))
+            index = end
+        }
+        fill(upTo: length, from: sources.last ?? 0)
+    }
+
+    /// Returns whether a record shows a typeset formula or the box of an image.
+    private func showsWhole(_ record: PatchRecord, in content: Range<Int>) -> Bool {
+        switch record.kind {
+        case .math, .inlineMath: !record.isWaitingFormula
+        case .image: content.count == 1 && text[content.lowerBound] == 0xFFFC
+        default: false
         }
     }
 
-    /// The offset in the source where the text ends, or `nil` when no record shows text.
-    var sourceEnd: Int? {
-        parts.last?.source.upperBound
+    /// Notes that all of the text up to an offset that has no source yet comes from one place.
+    private mutating func fill(upTo end: Int, from source: Int) {
+        sources += repeatElement(source, count: max(0, end - sources.count))
+    }
+
+    /// Notes where the text of some segments comes from, or returns `false` when it is not the text
+    /// of the segments.
+    ///
+    /// The text has one code unit for a CRLF. Code shows a zero-width space for an empty line and
+    /// leaves out the last line break.
+    private mutating func append(
+        _ segments: [PatchRecord],
+        of source: SourceSpan,
+        shownAt content: Range<Int>
+    ) -> Bool {
+        guard let first = segments.first else {
+            return false
+        }
+        var shown: [Int] = []
+        for segment in segments {
+            let units = source.units(from: segment.start, to: segment.end)
+            var index = 0
+            while index < units.count, shown.count < content.count {
+                shown.append(Int(segment.start) + index)
+                let unit = text[content.lowerBound + shown.count - 1]
+                if unit == 0x200B, units[index] != unit {
+                    continue
+                }
+                index += units[index...].starts(with: [0x0D, 0x0A]) ? 2 : 1
+            }
+            guard units[index...].allSatisfy(Self.isWhitespace) else {
+                return false
+            }
+        }
+        fill(upTo: content.lowerBound, from: Int(first.start))
+        sources += shown
+        return true
     }
 
     /// Returns where the text starts that comes from an offset in the source or after it.
     ///
     /// - Parameter offset: The offset in the source.
     /// - Returns: A UTF-16 offset in the text, or `nil` when all of the text comes from before the
-    ///   offset.
+    ///   offset. If the text starts inside a grapheme cluster, the text after the cluster counts,
+    ///   because a layout draws a cluster only as a whole.
     func textOffset(from offset: Int) -> Int? {
-        for part in parts where part.source.upperBound > offset {
-            if part.source.lowerBound >= offset {
-                return part.start
-            }
-            if part.isVerbatim {
-                return min(
-                    part.content.lowerBound + offset - part.source.lowerBound,
-                    part.content.upperBound
-                )
-            }
+        var range = sources.startIndex..<sources.endIndex
+        while !range.isEmpty {
+            let middle = (range.lowerBound + range.upperBound) / 2
+            range =
+                sources[middle] < offset
+                ? (middle + 1)..<range.upperBound : range.lowerBound..<middle
         }
-        return nil
+        var start = range.lowerBound
+        if start < length, let clusters, !clusters.contains(start) {
+            start = clusters.cluster(containing: start).upperBound
+        }
+        return start < length ? start : nil
     }
 
     /// Returns where the words start that come from an offset in the source or after it.
     ///
-    /// A word ends at whitespace. A formula, an image and a list marker belong to one word. If the
-    /// offset lies inside a word, the rest of that word counts as the first one.
+    /// A word ends at whitespace. A formula or an image belongs to one word. If the offset lies
+    /// inside a word, the rest of that word counts as the first one.
     ///
     /// - Parameter offset: The offset in the source.
     /// - Returns: Offsets in the source, in order.
     func wordStarts(from offset: Int) -> [Int] {
+        guard let first = textOffset(from: offset) else {
+            return []
+        }
         var starts: [Int] = []
-        for part in parts where part.source.upperBound > offset {
-            guard part.isVerbatim || part.source.lowerBound >= offset else {
-                continue
-            }
-            let source = part.source.lowerBound
-            let first = max(source, offset)
-            let followsBreak =
-                part.start < part.content.lowerBound || part.start == 0
-                || Self.isWhitespace(text[part.start - 1])
-            if starts.isEmpty || (followsBreak && first == source) {
-                starts.append(first)
-            }
-            guard part.isVerbatim else {
-                continue
-            }
-            let lower = part.content.lowerBound + first - source + 1
-            for index in lower..<max(lower, part.content.upperBound)
-            where Self.isWhitespace(text[index - 1]) && !Self.isWhitespace(text[index]) {
-                starts.append(source + index - part.content.lowerBound)
+        for index in first..<length where starts.last != sources[index] {
+            let startsParagraph = index == 0 || text[index - 1] == 0x0A
+            let followsSpace = startsParagraph || Self.isWhitespace(text[index - 1])
+            let startsWord = !Self.isWhitespace(text[index]) && (followsSpace || starts.isEmpty)
+            if startsParagraph || startsWord {
+                starts.append(sources[index])
             }
         }
         return starts
-    }
-
-    /// Finds a record's text in the unit's text, where any whitespace matches any other.
-    ///
-    /// The layout shows a line break of the source as a space, and leaves out the last one.
-    private static func offset(
-        of shown: [UInt16],
-        in text: [UInt16],
-        from start: Int,
-        reach: Int
-    ) -> Int? {
-        (start..<min(text.count, start + reach)).first { offset in
-            shown.indices.allSatisfy { index in
-                let other = offset + index
-                guard other < text.count else {
-                    return isWhitespace(shown[index])
-                }
-                return shown[index] == text[other]
-                    || (isWhitespace(shown[index]) && isWhitespace(text[other]))
-            }
-        }
     }
 
     private static func isWhitespace(_ unit: UInt16) -> Bool {

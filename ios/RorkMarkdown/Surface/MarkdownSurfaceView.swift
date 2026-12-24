@@ -352,7 +352,7 @@ package final class MarkdownSurfaceView: UIView {
     package var fadesNewContent = false {
         didSet {
             if fadesNewContent != oldValue {
-                fades = nil
+                removeFades()
                 setNeedsLayout()
             }
         }
@@ -363,6 +363,10 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The changes and the resets of the reply that ``fades`` counts in.
     private var fadesVersion: (revision: UInt64, resets: UInt64) = (0, 0)
+
+    /// The texts of the units that fade in with their places in the source, and the layouts that
+    /// they belong to.
+    private var sourcedTexts: [ReplyUnitID: (layout: any UnitLayout, text: SourcedText)] = [:]
 
     private var fadeEndTimer: Timer?
 
@@ -773,7 +777,7 @@ package final class MarkdownSurfaceView: UIView {
             setParentOfHostingControllers(pageController)
         }
         observeScrollView()
-        fades = nil
+        removeFades()
         latestPassArea = nil
         areaBeforeResize = nil
         if window == nil || scrollView == nil {
@@ -2282,9 +2286,10 @@ package final class MarkdownSurfaceView: UIView {
                         )
                         tile.frame = frame
                         if part.run != nil {
-                            let areas = fadingAreas ?? self.fadingAreas(of: unit, in: reply)
-                            fadingAreas = areas
-                            tile.fadeIn(areas)
+                            fadingAreas = fadingAreas ?? self.fadingAreas(of: unit, in: reply)
+                            if let fadingAreas {
+                                tile.fadeIn(fadingAreas)
+                            }
                         }
                         if distance == 0, !waitsForMove {
                             tile.drawInNextCommit()
@@ -2381,32 +2386,35 @@ package final class MarkdownSurfaceView: UIView {
         let isReplaced =
             fadesVersion.resets != reply.resets || (fades?.shownEnd == 0 && reply.isComplete)
         if isReplaced {
-            fades = nil
+            removeFades()
         }
-        guard fades == nil || fadesVersion.revision != reply.revision else {
+        guard var schedule = fades else {
+            fades = FadeSchedule(shownEnd: reply.sourceEnd)
+            fadesVersion = (reply.revision, reply.resets)
+            return
+        }
+        guard fadesVersion.revision != reply.revision else {
             return
         }
         fadesVersion = (reply.revision, reply.resets)
-        let isFirst = fades == nil
-        var schedule = fades ?? FadeSchedule(shownEnd: 0)
         let shownEnd = schedule.shownEnd
         var end = shownEnd
         var words: [Int] = []
         for unit in reply.units(drawingIn: area) {
-            guard let shown = reply.shownUnit(unit.id)?.unit, let root = shown.block.records.first,
-                root.end > shownEnd || root.start >= shownEnd
+            guard let root = reply.shownUnit(unit.id)?.unit.block.records.first,
+                root.end > shownEnd, let text = sourcedText(of: unit, in: reply)
             else {
                 continue
             }
             let start = Int(root.start)
-            let text = SourcedText(of: shown, text: unit.layout.text)
-            end = max(end, text.sourceEnd ?? start)
+            let isRow = unit.layout is TableRowLayout
+            end = max(end, isRow ? Int(root.end) : text.sourceEnd ?? shownEnd)
             if let card = unit.card, cardViews[card] == nil,
                 let cardStart = reply.sourceRange(ofBlock: card.block)?.lowerBound,
                 cardStart >= shownEnd
             {
                 words.append(cardStart)
-            } else if start >= shownEnd, unit.layout is TableRowLayout || text.sourceEnd == nil {
+            } else if isRow, start >= shownEnd {
                 words.append(start)
             } else {
                 var starts = text.wordStarts(from: shownEnd)
@@ -2428,14 +2436,29 @@ package final class MarkdownSurfaceView: UIView {
         if area.maxY < reply.height {
             end = max(end, reply.sourceEnd)
         }
-        let now = currentTime()
-        schedule.add(isFirst ? [] : Set(words).sorted(), through: end, at: now)
+        schedule.add(Set(words).sorted(), through: end, at: currentTime())
         fades = schedule
         removeEndedFades()
         waitForFadeEnd()
     }
 
+    /// Returns the text of a unit with its places in the source, or `nil` while a new style waits
+    /// for the layout.
+    private func sourcedText(of unit: PlacedUnit, in reply: ReplyLayout) -> SourcedText? {
+        if let known = sourcedTexts[unit.id], known.layout === unit.layout {
+            return known.text
+        }
+        guard let (shown, ranges) = reply.locatedRecords(of: unit) else {
+            return nil
+        }
+        let text = SourcedText(unit.layout.text, of: shown, ranges: ranges)
+        sourcedTexts[unit.id] = (unit.layout, text)
+        return text
+    }
+
     /// Removes the masks once the last word has faded in, however many updates come until then.
+    ///
+    /// The timer is only ever added to the main run loop, so it fires on the main actor.
     private func waitForFadeEnd() {
         let now = currentTime()
         guard fadeEndTimer == nil, let end = fades?.end, end > now else {
@@ -2460,10 +2483,32 @@ package final class MarkdownSurfaceView: UIView {
         for tile in tiles.values {
             tile.removeEndedFade(at: now)
         }
-        if fades?.end.map({ $0 <= now }) ?? true {
-            for strip in stripLayers.values where strip.mask != nil {
-                strip.fadeIn([], scale: 1)
-            }
+        guard fades?.end.map({ $0 <= now }) ?? true else {
+            return
+        }
+        sourcedTexts = [:]
+        for strip in stripLayers.values where strip.mask != nil {
+            strip.fadeIn([], scale: 1)
+        }
+    }
+
+    /// Shows everything that still fades in, and forgets what the view has shown.
+    private func removeFades() {
+        fades = nil
+        sourcedTexts = [:]
+        for tile in tiles.values {
+            tile.removeFade()
+        }
+        for card in cardViews.values {
+            card.fadeStart = nil
+        }
+        let views = imageHosts.values.map(\.view) + customHosts.values.map(\.view)
+        let boxes = Array(backgrounds.values) + Array(placeholders.values)
+        for layer in views.map(\.layer) + boxes {
+            layer.fadeIn(from: nil)
+        }
+        for strip in stripLayers.values {
+            strip.fadeIn([], scale: 1)
         }
     }
 
@@ -2482,24 +2527,29 @@ package final class MarkdownSurfaceView: UIView {
         return fadeStart(at: start)
     }
 
-    /// Returns the areas of a unit's text that fade in, in the coordinates of the unit.
+    /// Returns the areas of a unit that fade in, in the coordinates of the unit.
     ///
-    /// Text that starts with its card fades in with the card, so it gives no area.
-    private func fadingAreas(of unit: PlacedUnit, in reply: ReplyLayout) -> [FadeArea] {
-        guard let fades, fades.end != nil, let shown = reply.shownUnit(unit.id)?.unit,
-            let root = shown.block.records.first, fadeStart(at: Int(root.end)) != nil
+    /// A unit that is new fades in with its first word, except for the words that start later. What
+    /// starts with the unit's card fades in with the card, so it gives no area.
+    ///
+    /// - Returns: `nil` while a new style waits for the layout, which then shows what it showed
+    ///   before.
+    private func fadingAreas(of unit: PlacedUnit, in reply: ReplyLayout) -> [FadeArea]? {
+        guard let fades, let root = reply.shownUnit(unit.id)?.unit.block.records.first,
+            fadeStart(at: Int(root.end)) != nil
         else {
             return []
         }
-        let now = currentTime()
-        var ranges = fades.fadingRanges(
-            in: SourcedText(of: shown, text: unit.layout.text),
-            now: now
-        )
+        guard let text = sourcedText(of: unit, in: reply) else {
+            return nil
+        }
+        var ranges = fades.fadingRanges(in: text, now: currentTime())
+        var unitStart = fadeStart(at: Int(root.start))
         if let card = unit.card, let start = cardViews[card]?.fadeStart {
             ranges.removeAll { $0.start == start }
+            unitStart = unitStart == start ? nil : unitStart
         }
-        return FadeArea.areas(of: ranges, in: unit.layout)
+        return FadeArea.areas(of: ranges, unitStart: unitStart, in: unit.layout)
     }
 
     /// Fades in the text that strips draw.
@@ -2507,11 +2557,15 @@ package final class MarkdownSurfaceView: UIView {
     /// A strip also draws the background of a card, which an area would hide. Text that joins a card
     /// therefore appears at once, and only a new card fades in, as a whole.
     private func fadeStrips(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
-        guard let fades, fades.end != nil else {
+        let now = currentTime()
+        guard let end = fades?.end, end > now else {
             return
         }
-        var areas = cardViews.values.compactMap { card in
-            card.fadeStart.map { FadeArea(frame: card.frame, start: $0) }
+        var areas: [FadeArea] = []
+        for card in cardViews.values {
+            if let start = card.fadeStart, FadeSchedule.isRunning(start, at: now) {
+                areas.append(FadeArea(frame: card.frame, start: start))
+            }
         }
         for unit in reply.units(drawingIn: area) where unit.card == nil {
             let extent = unit.verticalExtent
@@ -2521,7 +2575,7 @@ package final class MarkdownSurfaceView: UIView {
                 width: bounds.width,
                 height: extent.upperBound - extent.lowerBound
             )
-            areas += fadingAreas(of: unit, in: reply).map { area in
+            areas += (fadingAreas(of: unit, in: reply) ?? []).map { area in
                 FadeArea(
                     frame: area.frame.offsetBy(dx: 0, dy: unit.top).intersection(box),
                     start: area.start
@@ -3667,7 +3721,9 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
-        host.view.layer.fadeIn(from: fadeStart(at: Int(image.id)))
+        if let start = fadeStart(at: Int(image.id)) {
+            host.view.layer.fadeIn(from: start)
+        }
         addHidden(host.view, of: host.controller)
         imageHosts[image.id] = host
         return host
@@ -3945,7 +4001,9 @@ package final class MarkdownSurfaceView: UIView {
             serial: block.serial,
             environment: rendererEnvironment
         )
-        host.view.layer.fadeIn(from: fadeStart(ofBlock: block.id))
+        if let start = fadeStart(ofBlock: block.id) {
+            host.view.layer.fadeIn(from: start)
+        }
         addHidden(host.view, of: host.controller)
         customHosts[block.id] = host
         return host
@@ -4585,7 +4643,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     private func removeAllLayers() {
-        fades = nil
+        removeFades()
         presentation = nil
         removeStrips()
         for tile in tiles.values {
@@ -5249,7 +5307,8 @@ final class TileLayer: CALayer {
         removeFade()
     }
 
-    private func removeFade() {
+    /// Shows all of the tile at once.
+    func removeFade() {
         guard !fadingAreas.isEmpty else {
             return
         }

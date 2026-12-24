@@ -187,6 +187,9 @@ public struct Markdown: View {
     /// A whole view keeps its tiles at a display scale that is not a whole number, and when its
     /// width with 64 points on each side is more than 8,192 pixels.
     ///
+    /// With ``MarkdownContentTransition/opacity``, a card that draws with Metal fades in as a whole
+    /// when it is new. The rows and the lines of code that join it later appear at once.
+    ///
     /// The switch lets you compare the two renderers. Set it before the first Markdown view
     /// appears, for example in your app's initializer.
     @_spi(TextEngine) @MainActor public static var drawsTextWithMetal: Bool {

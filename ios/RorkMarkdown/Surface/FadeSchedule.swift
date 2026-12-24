@@ -59,7 +59,7 @@ struct FadeSchedule {
     ///   - end: The offset in the source where the text ends that the view shows now.
     ///   - now: The time at which the view shows the update.
     mutating func add(_ words: [Int], through end: Int, at now: CFTimeInterval) {
-        steps.removeAll { $0.start + Self.duration <= now }
+        steps.removeAll { !Self.isRunning($0.start, at: now) }
         shownEnd = max(shownEnd, end)
         guard !words.isEmpty else {
             return
@@ -78,6 +78,11 @@ struct FadeSchedule {
         latestUpdate = now
     }
 
+    /// Returns whether content that starts to fade in at a time has not faded in yet.
+    static func isRunning(_ start: CFTimeInterval, at now: CFTimeInterval) -> Bool {
+        start + duration > now
+    }
+
     /// Returns when the text at an offset in the source starts to fade in.
     ///
     /// - Parameters:
@@ -86,7 +91,7 @@ struct FadeSchedule {
     /// - Returns: `nil` when the text shows already.
     func start(at offset: Int, now: CFTimeInterval) -> CFTimeInterval? {
         let step = steps.last { $0.offset <= offset }
-        return step.flatMap { $0.start + Self.duration > now ? $0.start : nil }
+        return step.flatMap { Self.isRunning($0.start, at: now) ? $0.start : nil }
     }
 
     /// Returns the parts of a unit's text that still fade in.
@@ -104,7 +109,7 @@ struct FadeSchedule {
         var upper = text.length
         for step in steps.reversed() {
             let lower = text.textOffset(from: step.offset) ?? text.length
-            if lower < upper, step.start + Self.duration > now {
+            if lower < upper, Self.isRunning(step.start, at: now) {
                 ranges.append((lower..<upper, step.start))
             }
             upper = min(upper, lower)

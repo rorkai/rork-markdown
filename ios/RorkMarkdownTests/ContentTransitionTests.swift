@@ -75,6 +75,30 @@ private let growths = [
         newText: "day\n•\tMonday"
     ),
     Growth(
+        testDescription: "a task whose box shows before its text",
+        text: "- [ ] ",
+        added: "Saturday",
+        newText: "Saturday"
+    ),
+    Growth(
+        testDescription: "a line that ends with CRLF",
+        text: "The period\r\nof a sw",
+        added: "ing\r\ngrows",
+        newText: "ing\u{2028}grows"
+    ),
+    Growth(
+        testDescription: "an accent on the last letter",
+        text: "A cafe",
+        added: "\u{301} opens",
+        newText: " opens"
+    ),
+    Growth(
+        testDescription: "a line break in a cell",
+        text: "| Day |\n| --- |\n| Saturday<br>",
+        added: "Sunday |",
+        newText: "Sunday"
+    ),
+    Growth(
         testDescription: "a formula that closes",
         text: "It is $x$ and \\(y",
         added: "^2\\) here",
@@ -87,8 +111,8 @@ private let growths = [
         newText: " & peas"
     ),
     Growth(
-        testDescription: "code",
-        text: "```\nlet width = 1\nlet h",
+        testDescription: "code with an empty line",
+        text: "```\nlet width = 1\n\nlet h",
         added: "eight = 2\nlet area = 2\n```",
         newText: "eight = 2\nlet area = 2"
     ),
@@ -102,9 +126,9 @@ private func findsAddedText(growth: Growth) async throws {
         document.update(text: text, isComplete: false)
         await document.layout.laidOut()
         return try document.layout.allUnits().map { unit in
-            let shown = try #require(document.layout.shownUnit(unit.id))
+            let (shown, ranges) = try #require(document.layout.locatedRecords(of: unit))
             let text = unit.layout.text
-            return (text, SourcedText(of: shown.unit, text: text))
+            return (text, SourcedText(text, of: shown, ranges: ranges))
         }
     }
     let shownEnd = try await show(growth.text).compactMap(\.source.sourceEnd).max() ?? 0
@@ -190,6 +214,8 @@ func onlyGainedContentFadesIn() async throws {
     reply.window.addSubview(reply.surface)
     await reply.layOut()
     #expect(reply.fades() == 0, "Text that arrived off screen faded in.")
+    await reply.show("The period of one swing grows with its length")
+    #expect(reply.fades() > 0)
     await reply.show("Another reply", isComplete: true)
     #expect(reply.fades() == 0, "Another reply in the same view faded in.")
 }
