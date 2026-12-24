@@ -402,6 +402,26 @@ package final class CoreBlockLayout: UnitLayout {
     /// states.
     private static let maximumTabsOnLine = 256
 
+    /// Returns whether the core places every tab of a range of a text on the line that it belongs
+    /// to.
+    ///
+    /// A line separator does not start the count again, because one inside an inline formula breaks
+    /// no line.
+    private static func placesTabs(in range: NSRange, of characters: NSString) -> Bool {
+        var count = 0
+        for unit in characters.substring(with: range).utf16 {
+            if endsParagraph(unit) {
+                count = 0
+            } else if unit == 0x09 {
+                count += 1
+                if count > maximumTabsOnLine {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
     /// Returns whether a UTF-16 code unit ends a line, so that a paragraph that holds nothing but
     /// it is empty to TextKit 2.
     ///
@@ -414,21 +434,42 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
+    /// The most UTF-16 code units of a paragraph that several lines of code share.
+    private static let longestSharedParagraph = 4_096
+
     /// Returns the UTF-16 ranges of the paragraphs of ``text``, each with the separator that ends
     /// it.
     ///
     /// Text that ends with a separator has no paragraph after it, because the core gives the empty
     /// line that TextKit 2 shows there. Empty text has no paragraphs.
+    ///
+    /// The lines of a code block at the root share paragraphs. They all have one style, one
+    /// direction and no space between them, so the core places them alike either way, and one text
+    /// for 32 lines takes about 600 bytes a line less than a text for each. A shared paragraph
+    /// holds at most ``longestSharedParagraph`` code units, not counting empty lines at its end,
+    /// because the core holds the glyphs of a whole text at once while it lays it out. A longer
+    /// line has a paragraph of its own.
     private func paragraphRanges() -> [NSRange] {
         let characters = text as NSString
         var ranges: [NSRange] = []
         var start = 0
+        func addLine(endingAt end: Int) {
+            let length = end - start
+            let isEmpty = Self.endsParagraph(characters.character(at: start))
+            if rootKind == .code, let last = ranges.last,
+                isEmpty || last.length + length <= Self.longestSharedParagraph
+            {
+                ranges[ranges.count - 1].length += length
+            } else {
+                ranges.append(NSRange(location: start, length: length))
+            }
+            start = end
+        }
         for offset in 0..<textLength where Self.endsParagraph(characters.character(at: offset)) {
-            ranges.append(NSRange(location: start, length: offset + 1 - start))
-            start = offset + 1
+            addLine(endingAt: offset + 1)
         }
         if start < textLength {
-            ranges.append(NSRange(location: start, length: textLength - start))
+            addLine(endingAt: textLength)
         }
         return ranges
     }
@@ -477,10 +518,10 @@ package final class CoreBlockLayout: UnitLayout {
             formulas = formulas.dropFirst(paragraphFormulas.count)
             let paragraphAttachments = attachments.prefix { $0.location < NSMaxRange(range) }
             attachments = attachments.dropFirst(paragraphAttachments.count)
-            var paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
-            if paragraphText.utf16.count(where: { $0 == 0x09 }) > Self.maximumTabsOnLine {
+            guard Self.placesTabs(in: range, of: characters) else {
                 return false
             }
+            var paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
             var coreStyle = Self.coreStyle(of: paragraphStyle, width: wrappingWidth)
             let coreAttachments = Self.coreAttachments(
                 paragraphAttachments,
