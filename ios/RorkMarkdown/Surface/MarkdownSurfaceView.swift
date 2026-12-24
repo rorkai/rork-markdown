@@ -5113,6 +5113,7 @@ private final class ReaderPlace {
         var distance: CGFloat
         let offset: CGFloat
         let followsEnd: Bool
+        let takesNextChange: Bool
         weak var viewWithText: MarkdownSurfaceView?
         let anchor: CGFloat
     }
@@ -5271,8 +5272,24 @@ private final class ReaderPlace {
             return
         }
         let place = placeBeforeMove(in: scrollView)
+        guard !(followsEnd || takesNextChange) || !isPastEnd(of: scrollView) else {
+            offset = scrollView.contentOffset.y
+            placeBeforeMove = scrollView.isScrollAnimating ? nil : place
+            return
+        }
         take(from: scrollView)
         placeBeforeMove = place
+    }
+
+    /// Returns whether a collection view that the reader does not hold has its offset past the end
+    /// of the content.
+    ///
+    /// Rows that take new heights leave the offset there in two cases. UIKit moves the offset
+    /// before it changes the size of the content, and it scrolls back to the end with an animation
+    /// after a row on screen got shorter. A reader who followed the end makes neither move.
+    private func isPastEnd(of scrollView: UIScrollView) -> Bool {
+        scrollView is UICollectionView && !scrollView.isTracking && !scrollView.isDecelerating
+            && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
     }
 
     /// Returns the number of rows in a collection view, which is 0 for any other scroll view.
@@ -5320,23 +5337,38 @@ private final class ReaderPlace {
             place.distance += distance
             return place
         }
-        guard followsEnd || viewWithText != nil else {
+        guard followsEnd || takesNextChange || viewWithText != nil else {
             return nil
         }
         return PlaceBeforeMove(
             distance: distance,
             offset: offset,
             followsEnd: followsEnd,
+            takesNextChange: takesNextChange,
             viewWithText: viewWithText,
             anchor: viewWithText?.reply?.anchor ?? 0
         )
     }
 
+    /// Returns the points by which the rows on screen that begin below a height grow in the layout
+    /// that the collection view shows next.
+    private static func growthOfRows(below top: CGFloat, in list: UICollectionView) -> CGFloat {
+        list.visibleCells.reduce(0) { growth, cell in
+            guard cell.frame.minY > top, let indexPath = list.indexPath(for: cell),
+                let row = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)
+            else {
+                return growth
+            }
+            return growth + row.size.height - cell.bounds.height
+        }
+    }
+
     /// Notes a change of the scroll view's content size, and restores the place if the collection
     /// view moved its offset only because rows above the reader took new heights.
     ///
-    /// UIKit moves the offset first, and then changes the size of the content by the same distance.
-    /// The text on screen does not move, so a reader who followed the end still does.
+    /// UIKit moves the offset first, by the growth of the rows that begin at or above the top of
+    /// the visible area. It then changes the size of the content by the growth of every row. A
+    /// reader who followed the end before the move still does.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
@@ -5350,12 +5382,17 @@ private final class ReaderPlace {
             return
         }
         self.heightBeforeResize = nil
-        if let place = placeBeforeMove {
+        if let place = placeBeforeMove, let list = scrollView as? UICollectionView {
             placeBeforeMove = nil
-            let growth = scrollView.contentSize.height - heightBeforeResize
-            if abs(place.distance - growth) < 1 {
+            let top = list.contentOffset.y - place.distance + list.adjustedContentInset.top
+            let growth = list.contentSize.height - heightBeforeResize
+            let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
+            if (place.followsEnd || place.takesNextChange) && isAtEnd
+                || abs(place.distance - growth + Self.growthOfRows(below: top, in: list)) < 1
+            {
                 offset = place.offset + place.distance
                 followsEnd = place.followsEnd
+                takesNextChange = place.takesNextChange
                 viewWithText = place.viewWithText
                 viewWithText?.reply?.anchor = place.anchor
             }
@@ -5424,6 +5461,7 @@ private final class ReaderPlace {
             takesNextChange = true
         } else if takesNextChange {
             take(from: scrollView)
+            followsEnd = followsEnd || isPastEnd(of: scrollView)
         } else {
             takeUnobservedScroll(in: scrollView)
         }
@@ -5491,7 +5529,9 @@ private final class ReaderPlace {
 
     /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
     ///
-    /// If ``movesOffset(of:isHeld:)`` returns `false`, the place only takes the current offset.
+    /// If ``movesOffset(of:isHeld:)`` returns `false`, the place only takes the current offset. A
+    /// scroll to the end of a collection view stops the animation with which UIKit returns to the
+    /// end, because UIKit adds the rest of that animation to every other move.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
@@ -5507,11 +5547,16 @@ private final class ReaderPlace {
         let target = target(in: scrollView, shift: shift, growth: 0, isHeld: isHeld)
         followsEnd = followsEnd && !isHeld
         offset = followsEnd ? target : offset + shift
+        isScrolling = true
+        defer { isScrolling = false }
+        if scrollView.isScrollAnimating, isPastEnd(of: scrollView) || followsEnd,
+            scrollView is UICollectionView
+        {
+            scrollView.stopScrollingAndZooming()
+        }
         guard scrollView.contentOffset.y != target else {
             return
         }
-        isScrolling = true
-        defer { isScrolling = false }
         scrollView.contentOffset.y = target
     }
 

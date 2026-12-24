@@ -104,6 +104,40 @@ func selectionStaysAtANewWidth() async throws {
     #expect(list.surface.selection?.end == end)
 }
 
+@MainActor
+@Test(
+    "A reader at the end still follows a reply after rows around it changed their heights",
+    arguments: [
+        [0: 16], [1: 16], [3: 16], [0: 16, 3: 16],
+        [0: -16], [1: -16], [3: -16], [0: -16, 3: 16],
+    ] as [[Int: CGFloat]]
+)
+func readerAtTheEndFollowsAReplyAfterRowsChanged(growth: [Int: CGFloat]) async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+
+    list.grow(growth)
+    await list.stream(titled(12))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    #expect(!list.view.isScrollAnimating)
+
+    await list.stream(titled(16))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test("A reader who scrolls away from the end of a collection view stays there as rows grow")
+func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 60
+    let offset = list.view.contentOffset.y
+
+    list.grow([0: 16, 3: 16])
+    await list.stream(titled(12))
+    #expect(abs(list.view.contentOffset.y - offset - 16) < 1)
+}
+
 /// Returns text with a title and a number of short paragraphs.
 private func titled(_ count: Int) -> String {
     "# Title\n\n" + (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
@@ -198,5 +232,121 @@ private final class ListWithReply {
         context.contentOffsetAdjustment.y = movesOffset ? growth : 0
         layout.invalidateLayout(with: context)
         window.layoutIfNeeded()
+    }
+}
+
+/// A collection view with a streaming reply in row 2, whose other rows are empty.
+///
+/// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the reply.
+@MainActor
+private final class ListWithRowsAroundAReply {
+    let view: UICollectionView
+    private let layout = RowLayout()
+    private let surface = MarkdownSurfaceView()
+    private let window: UIWindow
+    private let document = ReplyDocument(width: 320, style: TextSize.standard.style)
+    private let source: UICollectionViewDiffableDataSource<Int, Int>
+
+    init() async throws {
+        window = try makeWindow()
+        view = UICollectionView(
+            frame: CGRect(x: 0, y: 0, width: 320, height: 480),
+            collectionViewLayout: layout
+        )
+        view.contentInsetAdjustmentBehavior = .never
+        surface.keepsVisibleContentInPlace = true
+        surface.reply = document.layout
+        let cell = UICollectionView.CellRegistration<UICollectionViewCell, Int> {
+            [surface] cell, _, row in
+            if row == 2 {
+                surface.frame = cell.contentView.bounds
+                cell.contentView.addSubview(surface)
+            }
+        }
+        source = UICollectionViewDiffableDataSource(collectionView: view) {
+            $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
+        }
+        window.addSubview(view)
+        window.isHidden = false
+        document.update(text: titled(8), isComplete: false)
+        await document.layout.laidOut()
+        layout.heights = [200, 400, document.layout.height, 100]
+        var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(Array(0..<4))
+        await source.apply(snapshot, animatingDifferences: false)
+        window.layoutIfNeeded()
+        try #require(end > 200 && end < 600)
+    }
+
+    /// The largest content offset at which the collection view rests.
+    var end: CGFloat {
+        view.contentSize.height - view.bounds.height
+    }
+
+    /// Scrolls to the end once the reply shows, so that its view sees the reader get there.
+    func scrollToEnd() {
+        view.contentOffset.y = end - 50
+        window.layoutIfNeeded()
+        view.contentOffset.y = end
+        window.layoutIfNeeded()
+    }
+
+    /// Changes the heights of rows by the given points as UIKit does for rows that size themselves.
+    ///
+    /// UIKit first moves the offset by the growth of the rows that begin above the visible area.
+    func grow(_ growth: [Int: CGFloat]) {
+        let context = UICollectionViewLayoutInvalidationContext()
+        context.contentOffsetAdjustment.y =
+            growth
+            .filter { layout.top(ofRow: $0.key) <= view.contentOffset.y }
+            .reduce(0) { $0 + $1.value }
+        for (row, points) in growth {
+            layout.heights[row] += points
+        }
+        layout.invalidateLayout(with: context)
+        window.layoutIfNeeded()
+    }
+
+    /// Changes the text of the reply and gives its view and its row the new height.
+    func stream(_ text: String) async {
+        document.update(text: text, isComplete: false)
+        await document.layout.laidOut()
+        surface.frame.size.height = document.layout.height
+        layout.heights[2] = document.layout.height
+        layout.invalidateLayout()
+        window.layoutIfNeeded()
+    }
+}
+
+/// A layout that puts rows of given heights below each other.
+private final class RowLayout: UICollectionViewLayout {
+    var heights: [CGFloat] = []
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: 320, height: top(ofRow: heights.count))
+    }
+
+    /// Returns the distance from the top of the content to a row, or to its end for the number of
+    /// rows.
+    func top(ofRow row: Int) -> CGFloat {
+        heights[..<row].reduce(0, +)
+    }
+
+    override func layoutAttributesForItem(
+        at indexPath: IndexPath
+    ) -> UICollectionViewLayoutAttributes? {
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
+        let row = indexPath.item
+        attributes.frame = CGRect(x: 0, y: top(ofRow: row), width: 320, height: heights[row])
+        return attributes
+    }
+
+    override func layoutAttributesForElements(
+        in rect: CGRect
+    ) -> [UICollectionViewLayoutAttributes]? {
+        heights.indices
+            .compactMap { layoutAttributesForItem(at: IndexPath(item: $0, section: 0)) }
+            .filter { $0.frame.intersects(rect) }
     }
 }
