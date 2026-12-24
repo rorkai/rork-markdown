@@ -45,20 +45,24 @@ snapshot only when a message comes or goes.
 
 ### Open at the latest message
 
-Scroll to the last row after you apply the first snapshot.
+Scroll to the end of the content after you apply the first snapshot.
 
 ```swift
 dataSource.apply(snapshot, animatingDifferences: false)
-collectionView.scrollToItem(at: lastRow, at: .bottom, animated: false)
+collectionView.layoutIfNeeded()
+let end = CGRect(x: 0, y: collectionView.contentSize.height - 1, width: 1, height: 1)
+collectionView.scrollRectToVisible(end, animated: false)
 ```
 
 The Markdown views then keep the chat at its end while the rows take their heights and while a reply
-grows. Scroll to the last row again when the reader sends a message.
+grows. Scroll to the end again when the reader sends a message. A scroll to the last row is not
+enough if your layout has space below that row, such as a section inset or a footer. The chat then
+stops above its end and does not follow the reply.
 
 ### Keep the reader's place
 
-A reader who is at the end follows it as a reply grows. A reader who is anywhere else stays at the
-same paragraph, also when the width of the collection view changes, such as when the phone turns.
+A reader who is at the end follows it as a reply grows. A reader who is anywhere else keeps their
+place in the text, also when the width of the collection view changes, such as when the phone turns.
 None of this needs code of yours.
 
 A tap on the chat or a pull past its end while a reply grows can stop the chat from following that
@@ -128,15 +132,22 @@ final class ChatCollectionView: UICollectionView {
 
     override func adjustedContentInsetDidChange() {
         super.adjustedContentInsetDidChange()
-        keepPlace()
+        followEnd()
     }
 
     override func layoutSubviews() {
+        if bounds.size == latestSize {
+            notePlace()
+        }
         super.layoutSubviews()
         if bounds.size != latestSize {
             latestSize = bounds.size
-            keepPlace()
+            followEnd()
         }
+        notePlace()
+    }
+
+    private func notePlace() {
         wasAtEnd = contentOffset.y >= end - 1
         let isFirst = streamingRow?() == indexPathsForVisibleItems.min()
         distanceFromTop = isFirst ? topOfStreamingRow.map { contentOffset.y - $0 } : nil
@@ -144,16 +155,20 @@ final class ChatCollectionView: UICollectionView {
 
     private func keepPlace() {
         if wasAtEnd {
-            guard !isPulledPastEnd else {
-                return
-            }
-            if isScrollAnimating, contentOffset.y > end {
-                stopScrollingAndZooming()
-            }
-            contentOffset.y = end
+            followEnd()
         } else if !isScrollAnimating, let distanceFromTop, let topOfStreamingRow {
             contentOffset.y = min(topOfStreamingRow + distanceFromTop, end)
         }
+    }
+
+    private func followEnd() {
+        guard wasAtEnd, !isPulledPastEnd else {
+            return
+        }
+        if isScrollAnimating, contentOffset.y > end {
+            stopScrollingAndZooming()
+        }
+        contentOffset.y = end
     }
 
     private var isPulledPastEnd: Bool {
