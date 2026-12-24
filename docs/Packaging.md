@@ -1,10 +1,6 @@
 # Packaging
 
-An app adds the library with one line in `Package.swift`, or by its URL in Xcode, and depends on the `RorkMarkdown` product. No version is released yet.
-
-```swift
-.package(url: "https://github.com/rorkai/rork-markdown", from: "0.1.0"),
-```
+An app adds the library with one line in `Package.swift`, or by its URL in Xcode, and depends on the `RorkMarkdown` product. The [README](../README.md#installation) has the line with the current version.
 
 The core ships as a static xcframework that hides its own Rust runtime. Its build prelinks the core's Rust code with `ld -r` into one object that exports only the C API, keeps the Rust runtime local and leaves no Rust symbol undefined, and it fails when a release exports anything else. An app can then link the core next to any other Rust library without knowing it is there.
 

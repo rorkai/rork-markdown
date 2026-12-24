@@ -90,10 +90,10 @@ The [overview](ios/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) lists everyth
 You need iOS 26 and Xcode 26 or later. Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product.
 
 ```swift
-.package(url: "https://github.com/rorkai/rork-markdown", from: "0.1.0"),
+.package(url: "https://github.com/rorkai/rork-markdown", exact: "0.1.0-beta.1"),
 ```
 
-The line resolves once 0.1.0 is released. Until then, [set up a clone](CONTRIBUTING.md#set-up), run `make xcframework` in it and add its folder to your app as a local package.
+The API can still change before 0.1.0, so pin the exact version.
 
 ## Usage
 
