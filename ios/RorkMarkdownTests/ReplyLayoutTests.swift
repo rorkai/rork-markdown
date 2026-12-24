@@ -610,12 +610,16 @@ func newWidthKeepsThePartOfAParagraphAtTheAnchor() async throws {
 }
 
 @MainActor
-@Test("A new width keeps a paragraph on screen that is too long to lay out within a frame")
-func newWidthKeepsALongParagraphOnScreen() async {
+@Test(
+    "A new width keeps a paragraph on screen that is too long to lay out within a frame",
+    arguments: [false, true]
+)
+func newWidthKeepsALongParagraphOnScreen(isLongLink: Bool) async {
     let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let reply = unlaidOut(TestDocument([.paragraph([.text(long)])]), jobs: jobs)
+    let paragraph = isLongLink ? longLink() : [.text(long)]
+    let reply = unlaidOut(TestDocument([.paragraph(paragraph)]), jobs: jobs)
     await reply.laidOut()
     reply.didDraw()
     jobs.isHolding = true
@@ -623,7 +627,7 @@ func newWidthKeepsALongParagraphOnScreen() async {
 
     reply.setWidth(150)
     reply.ensureLayout(in: 0..<600)
-    #expect(reply.allUnits().map(\.layout.text) == [long])
+    #expect(reply.allUnits().map(\.layout.text) == [isLongLink ? "Link" : long])
 }
 
 @MainActor

@@ -5211,6 +5211,7 @@ private final class ReaderPlace {
     /// width and moved its rows.
     ///
     /// The reply is the first one that the reader saw, and it stays at its distance from the place.
+    /// Its view scrolls there even if the reply keeps its width, as one at its largest width does.
     /// Without such a reply, the place becomes the offset that UIKit chose. A reader who followed
     /// the end still does.
     func takeNewWidth(of scrollView: UIScrollView) {
@@ -5226,6 +5227,7 @@ private final class ReaderPlace {
             offset = nearest.view.offsetOfReaderPlace(in: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
             rowCount = Self.rowCount(of: scrollView)
+            nearest.view.returnToReaderPlace()
         } else if !followsEnd {
             take(from: scrollView)
         }

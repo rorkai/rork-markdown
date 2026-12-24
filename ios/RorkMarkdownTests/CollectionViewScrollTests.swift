@@ -90,18 +90,15 @@ func textThatLeavesTheScreenAfterANewWidthStays() async throws {
 }
 
 @MainActor
-@Test("A selection stays when a collection view gets another width")
-func selectionStaysAtANewWidth() async throws {
+@Test("A reader in a reply that keeps its width stays there when the collection view gets wider")
+func readerInAReplyThatKeepsItsWidthStaysAtANewWidth() async throws {
     let list = try await ListWithReply()
-    list.surface.allowsTextSelection = true
-    let title = try #require(list.surface.reply?.textStart)
-    let end = ReplyTextPosition(unit: title.unit, offset: 5)
-    list.surface.selection = (title, end)
     list.view.contentOffset.y = list.end / 2
+    let offset = list.view.contentOffset.y
 
-    await list.setWidth(300)
-    #expect(list.surface.selection?.start == title)
-    #expect(list.surface.selection?.end == end)
+    list.view.frame.size.width = 400
+    list.growAboveTheReply(by: 200, movesOffset: false)
+    #expect(abs(list.view.contentOffset.y - offset - 200) < 1)
 }
 
 @MainActor
@@ -136,6 +133,22 @@ func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
     list.grow([0: 16, 3: 16])
     await list.stream(titled(12))
     #expect(abs(list.view.contentOffset.y - offset - 16) < 1)
+}
+
+extension SelectionTests {
+    @Test("A selection stays when a collection view gets another width")
+    func selectionStaysAtANewWidth() async throws {
+        let list = try await ListWithReply()
+        list.surface.allowsTextSelection = true
+        let title = try #require(list.surface.reply?.textStart)
+        let end = ReplyTextPosition(unit: title.unit, offset: 5)
+        list.surface.selection = (title, end)
+        list.view.contentOffset.y = list.end / 2
+
+        await list.setWidth(300)
+        #expect(list.surface.selection?.start == title)
+        #expect(list.surface.selection?.end == end)
+    }
 }
 
 /// Returns text with a title and a number of short paragraphs.

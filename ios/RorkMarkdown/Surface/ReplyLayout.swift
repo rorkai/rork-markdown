@@ -2140,7 +2140,7 @@ package final class ReplyLayout {
     /// A block with a unit too long for the main actor does, because nothing would show in its
     /// place until the job ends.
     private func keepsUnitsAtNewWidth(_ entry: Entry) -> Bool {
-        entry.units.contains { $0.layout.textLength > Self.largestSynchronousUnit }
+        entry.units.contains { $0.shown.sourceLength > Self.largestSynchronousUnit }
     }
 
     /// Records that a view drew the reply.
