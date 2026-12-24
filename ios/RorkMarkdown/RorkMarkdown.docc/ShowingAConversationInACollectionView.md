@@ -35,7 +35,8 @@ let row = UICollectionView.CellRegistration<UICollectionViewCell, Message> { cel
 Create the registration once, such as in `viewDidLoad()`. Dequeue the cell with it in your data
 source, and pass it the message of the row.
 Use a layout whose rows size themselves, such as a list layout or a compositional layout with
-estimated heights.
+estimated heights. Keep `selfSizingInvalidation` on, which is its default. If you turn it off, a cell
+keeps the height that it has when it appears.
 
 ### Update a reply without a new snapshot
 
