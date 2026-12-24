@@ -585,15 +585,25 @@ private final class HostedTable {
         try await settle()
     }
 
-    /// Changes the text of a row and waits until the row has its new height.
+    /// Changes the text of a row on screen and waits until its reply has its new height.
+    ///
+    /// The height of the content does not have to change. A row that just came on screen can still be
+    /// taller than its reply, so it can have room for the new text already.
     func change(row: Int, _ update: (String) -> String) async throws {
-        let height = view.contentSize.height
+        let height = try #require(replyHeight(inRow: row))
         replies[row] = update(replies[row])
         if var snapshot = source?.snapshot() {
             snapshot.reconfigureItems([row])
             await source?.apply(snapshot, animatingDifferences: false)
         }
-        try await settle { self.view.contentSize.height != height }
+        try await settle { (self.replyHeight(inRow: row) ?? height) != height }
+    }
+
+    /// Returns the height of the reply in a row, or `nil` if the row is not on screen.
+    private func replyHeight(inRow row: Int) -> CGFloat? {
+        view.cellForRow(at: IndexPath(row: row, section: 0)).flatMap {
+            surfaces(in: $0).first?.intrinsicContentSize.height
+        }
     }
 
     /// The largest content offset at which the table view rests.
@@ -612,18 +622,26 @@ private final class HostedTable {
         window.layoutIfNeeded()
     }
 
-    /// Lays the window out until a condition holds and every row on screen is as tall as its reply.
+    /// Lays the window out until a condition holds and every reply on screen shows whole.
+    ///
+    /// A reply that gets another height in a layout pass asks its cell to measure it again at the
+    /// next frame, so each round lasts until then.
     func settle(until condition: () -> Bool = { true }) async throws {
-        for _ in 0..<1_000 {
+        for _ in 0..<100 {
             window.layoutIfNeeded()
             for surface in shownSurfaces {
                 await surface.reply?.laidOut()
             }
             window.layoutIfNeeded()
+            await withCheckedContinuation { continuation in
+                NextFrame.main.schedule {
+                    continuation.resume()
+                }
+            }
+            window.layoutIfNeeded()
             if condition(), showsWholeReplies {
                 return
             }
-            await Task.yield()
         }
         try #require(condition() && showsWholeReplies)
     }
