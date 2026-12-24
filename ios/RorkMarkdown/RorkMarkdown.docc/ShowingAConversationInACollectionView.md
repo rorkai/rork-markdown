@@ -48,11 +48,16 @@ snapshot only when a message comes or goes.
 Scroll to the end of the content after you apply the first snapshot.
 
 ```swift
-dataSource.apply(snapshot, animatingDifferences: false)
-collectionView.layoutIfNeeded()
-let end = CGRect(x: 0, y: collectionView.contentSize.height - 1, width: 1, height: 1)
-collectionView.scrollRectToVisible(end, animated: false)
+func scrollToEnd() {
+    collectionView.layoutIfNeeded()
+    let end = CGRect(x: 0, y: collectionView.contentSize.height - 1, width: 1, height: 1)
+    collectionView.scrollRectToVisible(end, animated: false)
+}
 ```
+
+If you apply that snapshot in `viewDidLoad()`, scroll in the first `viewIsAppearing(_:)`. A
+scroll in `viewDidLoad()` comes too early, and the chat then opens far above its end (iOS 26.5 and
+27.2 simulators, 2026-12-24).
 
 The Markdown views then keep the chat at its end while the rows take their heights and while a reply
 grows. Scroll to the end again when the reader sends a message. A scroll to the last row is not
