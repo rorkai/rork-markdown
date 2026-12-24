@@ -602,7 +602,7 @@ The footprint while the reply scrolls includes this memory, so the bar counts it
 
 After the release, the next draw waits longer for the GPU. On the phone, the first redraw of a scroll that began after 3 seconds at rest waited 2.5 to 3.3 ms at the median until the GPU completed it. If the layer drew once at the touch that began the scroll, the wait fell to 1.3 to 1.5 ms. An empty render pass that cleared a 64 by 64 texture at the touch did not shorten the wait, and neither did a blit (2026-12-17). These runs therefore do not show which part of the draw the GPU prepares again.
 
-The path to the bar is a projection, not a measurement, and it covers step 7, where the bar is judged. Three changes before then move the 61.7 MB gap of the second run.
+The path to the bar is a projection, not a measurement, and it covers step 7, where the bar is judged. It compares the layer with the `main` of these runs, which holds TextKit's layouts. From step 6 on, `main` holds the core's layouts too, as the renderer does, so the runs in [Strips on the phone](#strips-on-the-phone), whose two arms hold the same layouts, are closer to the final comparison. Three changes before then move the 61.7 MB gap of the second run.
 
 - Step 4 draws code cards in the surface's text layer, as [Code blocks](TextEngine.md#code-blocks) describes. At rest and while the reply scrolls vertically, that takes the card's 8.0 MB tile out without drawables of its own. While a card scrolls sideways, tiles of its visible rows draw it.
 - Step 5 takes TextKit's 29.8 MB of layouts out for every unit that the layer draws, when selection, hit testing and VoiceOver move to the core's geometry. Step 6 deletes the rest.
