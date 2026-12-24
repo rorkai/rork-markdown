@@ -3547,6 +3547,7 @@ package final class MarkdownSurfaceView: UIView {
             backgroundContainer.addSublayer(box)
             placeholders[id] = box
         }
+        let card = card.limitingCornerRadius(to: frame.size)
         if box.background != card {
             box.configure(card, traits: traitCollection)
         }

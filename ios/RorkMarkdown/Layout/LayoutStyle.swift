@@ -171,6 +171,20 @@ package struct BlockBackground: Equatable, Sendable {
         self.borderColor = borderColor
         self.borderWidth = borderWidth
     }
+
+    /// Returns the background with a corner radius of at most half the width and half the height of
+    /// a box, as in a rounded rectangle of SwiftUI.
+    ///
+    /// With a larger radius, Core Animation draws the sides of a short box with a point in the
+    /// middle.
+    ///
+    /// - Parameter size: The size of the box in points.
+    /// - Returns: The background to draw in the box.
+    package func limitingCornerRadius(to size: CGSize) -> BlockBackground {
+        var background = self
+        background.cornerRadius = min(cornerRadius, size.width / 2, size.height / 2)
+        return background
+    }
 }
 
 /// The values that a style gives the blocks that the reply stacks, by the kind of the block.

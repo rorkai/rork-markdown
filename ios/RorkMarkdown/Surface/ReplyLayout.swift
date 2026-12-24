@@ -274,15 +274,9 @@ package struct PlacedCard {
 
     /// The color, the corners and the border of the card, or `nil` for a card without them.
     ///
-    /// The corner radius is at most half the height and half the width of the card, as in a rounded
-    /// rectangle of SwiftUI. With a larger one, Core Animation draws the sides of a short card with
-    /// a point in the middle.
+    /// Its corner radius is at most half the width and half the height of the card.
     package var background: BlockBackground? {
-        guard var background = kind.background(in: style) else {
-            return nil
-        }
-        background.cornerRadius = min(background.cornerRadius, frame.width / 2, frame.height / 2)
-        return background
+        kind.background(in: style)?.limitingCornerRadius(to: frame.size)
     }
 
     /// The look of the row with the language and the copy button, which only code blocks have.
@@ -2293,16 +2287,17 @@ package final class ReplyLayout {
                     of: entry.plan
                 )
             {
+                let frame = CGRect(
+                    x: 0,
+                    y: top,
+                    width: width,
+                    height: padding.top + entry.height + padding.bottom
+                )
                 placed.append(
                     PlacedBackground(
                         id: PlacedBackground.ID(block: entry.key.id),
-                        frame: CGRect(
-                            x: 0,
-                            y: top,
-                            width: width,
-                            height: padding.top + entry.height + padding.bottom
-                        ),
-                        background: background
+                        frame: frame,
+                        background: background.limitingCornerRadius(to: frame.size)
                     )
                 )
             }
