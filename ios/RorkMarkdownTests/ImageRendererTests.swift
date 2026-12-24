@@ -240,7 +240,7 @@ private func imageViews(in view: UIView) -> [UIView] {
 }
 
 @MainActor
-@Test("VoiceOver reads an image in its sentence and then reaches the image itself")
+@Test("VoiceOver reaches an image after its sentence, or its link when it is in one")
 func voiceOverReachesImages() async throws {
     let document = await imageReply(
         """
@@ -266,21 +266,25 @@ func voiceOverReachesImages() async throws {
     }
     let link = "https://example.com/e"
     let sentence = ["Tap Share or Save.", "Save"]
-    #expect(labels() == sentence + ["Share", "Save", "A cat", link, "Logo", "Logo"])
-    let headings = (surface.accessibilityElements ?? []).compactMap {
+    #expect(labels() == sentence + ["Share", "A cat", link, "Logo", "Logo"])
+    let elements = (surface.accessibilityElements ?? []).compactMap {
         $0 as? UIAccessibilityElement
     }
-    .filter { $0.accessibilityTraits.contains(.header) }
+    let headings = elements.filter { $0.accessibilityTraits.contains(.header) }
     #expect(headings.map(\.accessibilityLabel) == ["Logo"])
+    let links = elements.filter { $0.accessibilityTraits.contains(.link) }
+    #expect(links.map(\.accessibilityLabel) == ["Save", link])
+    #expect(links.allSatisfy { $0.accessibilityTraits == [.link, .image] })
 
     window.addSubview(surface)
     window.isHidden = false
     surface.layoutIfNeeded()
     #expect(
-        labels() == sentence + ["view", "view", "view", "view", link, "view", "Logo", "view"]
+        labels() == sentence + ["view", "view", "view", link, "Logo", "view"]
     )
     let views = (surface.accessibilityElements ?? []).compactMap { $0 as? UIView }
-    let boxes = document.layout.allImages.map { $0.frame.minY.rounded() }
+    let boxes = document.layout.allImages.filter { $0.image.linkDestination == nil }
+        .map { $0.frame.minY.rounded() }
     #expect(views.map { $0.frame.minY.rounded() } == boxes)
 }
 

@@ -147,18 +147,18 @@ A pull request that claims a speedup or touches code that runs for every streame
 Every feature works with these settings, and a pull request that changes rendering says which of them it checked.
 
 - Dynamic Type at every size, from the smallest to the largest accessibility size. Text, line heights, spacing and images scale together.
-- VoiceOver. Headings are headings, links can be activated, lists and tables can be navigated, images read their alternative text, and code reads as text.
+- VoiceOver. Headings are headings and tell their level, links can be activated, lists and tables can be navigated, a nested list tells its level, a quote tells where it starts, images read their alternative text, and code reads as text. What VoiceOver adds to the text is the value of an element. The label stays the text that the reader sees and copies.
 - Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Formulas keep their regular weight under Bold Text, because the system's math font has no bold face. Animations such as fading in streamed text stop when Reduce Motion is on, and images keep their colors under Smart Invert.
 - Light and dark appearance, switched while the view is on screen.
 - Selection and copy, which return the text the reader sees. A formula is the exception, because it copies as its TeX source with the delimiters of the reply.
 
 ## Languages
 
-The commands of a link's menu and what VoiceOver reads for a copy button are in `ios/RorkMarkdown/Localizable.xcstrings`. Code reads them with `String(localized: "Copy Link", bundle: #bundle)`. iOS takes their language from the app and not from the phone, so an app that exists only in English keeps an English menu on a German phone, as it does for the system's own menus.
+The commands of a link's menu and what VoiceOver reads for a copy button, a nested list and the start of a quote are in `ios/RorkMarkdown/Localizable.xcstrings`. Code reads them with `String(localized: "Copy Link", bundle: #bundle)`. iOS takes their language from the app and not from the phone, so an app that exists only in English keeps an English menu on a German phone, as it does for the system's own menus.
 
-- Use the word that iOS shows for the same command. The catalog has the words of iOS 27.2 (2026-12-23), where a code block's button reads "Copy" and then "Copied".
+- Use the word that iOS shows for the same command. The catalog has the words of iOS 27.2 (2026-12-23), where a code block's button reads "Copy" and then "Copied". The word for a quote is that of VoiceOver's rotor, and the words for a level are those that VoiceOver reads for a folder inside another in the Files app (iOS 27.2, 2026-12-24).
 - Add a language only if iOS has every word of the catalog in it. In an app in any other language, iOS takes the reader's next language that the catalog has, or English, as it does for its own menus. A catalog with a part of the words would give a menu in two languages.
-- A word that belongs to the reply, such as "checked" for a task, follows the reply's language and stays out of the catalog.
+- A word that belongs to the reply, such as "checked" for a task, follows the reply's language and stays out of the catalog. A level and the start of a quote describe the layout, so they are in the catalog. VoiceOver says the level of a heading in its own words.
 - A regional variant with the same words as its language, such as Canadian French, needs no entry.
 
 ## Text correctness

@@ -158,10 +158,12 @@ with `lineHeight(nil)` on a view that holds text of its own, such as a notice.
 
 VoiceOver reads the alternative text of an image as part of the sentence around it. It then reaches
 the links of the paragraph and the elements of your view, so a button in your view can be activated.
-Give your view the alternative text as its label. If an image is in a link and your view has no
-control of its own, hide the view with `accessibilityHidden(_:)`, because VoiceOver already finds
-the link. While an image is far from the visible area, your view does not exist yet, and VoiceOver
-finds an element with the alternative text in its place. An image without alternative text has no
-such element, and VoiceOver reads the address of a link around it.
+Give your view the alternative text as its label. While an image is far from the visible area, your
+view does not exist yet, and VoiceOver finds an element with the alternative text in its place. An
+image without alternative text has no such element.
+
+An image in a link is one element with the link, which reads the alternative text and opens the
+link. VoiceOver does not find the controls of your view there. If the image has no alternative text,
+VoiceOver reads the address of the link.
 
 Smart Invert leaves the colors of your view as they are.

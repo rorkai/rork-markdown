@@ -25,6 +25,34 @@ struct QuoteSpan {
     var isOpen: Bool
 }
 
+/// A heading in a text, whose level VoiceOver reads.
+package struct HeadingSpan: Equatable, Sendable {
+    /// The UTF-16 range of the heading in ``BlockText/string``.
+    package var range: Range<Int>
+
+    /// The level of the heading, from 1 to 6.
+    package var level: Int
+}
+
+/// The place where the text of another list item starts, or where text goes on after a list.
+package struct ListItemStart: Equatable, Sendable {
+    /// The UTF-16 offset in ``BlockText/string`` of the first paragraph, which starts with the
+    /// item's marker.
+    package var location: Int
+
+    /// The number of lists around the item, or `nil` for text that goes on after a list.
+    package var level: Int?
+}
+
+/// The part of a quote that a text holds, which VoiceOver reads apart from the text around it.
+package struct QuotedText: Equatable, Sendable {
+    /// The UTF-16 range of the part in ``BlockText/string``.
+    package var range: Range<Int>
+
+    /// Whether the quote starts here and not above a card that splits it.
+    package var isStart: Bool
+}
+
 /// A thematic break, which the layout draws as a rule on a line without other text than the markers
 /// of list items that start with the break.
 struct ThematicBreakSpan {
@@ -153,6 +181,9 @@ package struct BlockText {
     /// The text with its fonts, colors, paragraph styles and link destinations.
     package private(set) var string = NSMutableAttributedString()
     private(set) var quotes: [QuoteSpan] = []
+
+    /// The text of each quote, also of those in a unit of markers, which draws no rules.
+    private(set) var quotedText: [QuotedText] = []
     private(set) var thematicBreaks: [ThematicBreakSpan] = []
 
     /// The UTF-16 offsets in ``string`` of the paragraphs that hold only a thematic break.
@@ -174,12 +205,11 @@ package struct BlockText {
         }
     }
 
-    /// The UTF-16 ranges in ``string`` of the headings, in the order of the text.
-    private(set) var headings: [NSRange] = []
+    /// The headings in the order of the text.
+    private(set) var headings: [HeadingSpan] = []
 
-    /// The UTF-16 offsets in ``string`` where the text of another list item starts, in the order of
-    /// the text.
-    private(set) var listItemStarts: [Int] = []
+    /// The places where the text of another list item starts, in the order of the text.
+    private(set) var listItemStarts: [ListItemStart] = []
 
     /// The record of the list item that the last paragraph lies in, or `nil` outside lists.
     private var latestListItem: Int?
@@ -742,13 +772,14 @@ package struct BlockText {
         case .paragraph:
             appendText(of: index, context: context)
         case .heading:
+            let level = Int(record.values.first ?? 1)
             var heading = context
-            heading.text = style.heading(level: Int(record.values.first ?? 1))
+            heading.text = style.heading(level: level)
             if context.isQuoted {
                 heading.text.color = context.text.color
             }
             appendText(of: index, context: heading)
-            headings.append(NSRange(location: start, length: string.length - start))
+            headings.append(HeadingSpan(range: start..<string.length, level: level))
         case .quote:
             appendQuote(at: index, context: context)
         case .list:
@@ -809,6 +840,9 @@ package struct BlockText {
         if isFirst {
             appendParagraph(context: inner) { _ in }
         }
+        quotedText.append(
+            QuotedText(range: start..<string.length, isStart: cuts.containers[index] == nil)
+        )
         guard !cuts.isMarker else {
             return
         }
@@ -1485,7 +1519,12 @@ package struct BlockText {
         }
         if context.listItem != latestListItem {
             latestListItem = context.listItem
-            listItemStarts.append(start)
+            listItemStarts.append(
+                ListItemStart(
+                    location: start,
+                    level: context.marker == nil ? nil : context.listLevel
+                )
+            )
         }
         let markerStart = context.marker == nil ? indent : context.markerStart
         let outerMarkers = fittingOuterMarkers(context.outerMarkers, before: markerStart)

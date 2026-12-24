@@ -169,8 +169,9 @@ package final class TableRowLayout: UnitLayout {
     package let textLength: Int
     package let thematicBreakParagraphs: Set<Int> = []
     package let tasks: [TaskBoxSpan] = []
-    package let headings: [Range<Int>] = []
-    package let listItemStarts: [Int] = []
+    package let headings: [HeadingSpan] = []
+    package let listItemStarts: [ListItemStart] = []
+    package let quotedText: [QuotedText] = []
     package let lines: [LaidOutLine]
     package let links: [LinkArea]
     package let formulas: [LaidOutFormula]

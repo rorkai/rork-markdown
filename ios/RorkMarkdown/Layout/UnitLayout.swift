@@ -48,14 +48,17 @@ package protocol UnitLayout: AnyObject {
     /// The text has only a tab in the place of a box.
     var tasks: [TaskBoxSpan] { get }
 
-    /// The offsets in ``text`` of the headings, in the order of the text.
-    var headings: [Range<Int>] { get }
+    /// The headings in ``text``, in the order of the text.
+    var headings: [HeadingSpan] { get }
 
-    /// The offsets in ``text`` where the text of another list item starts, in the order of the text.
+    /// The places in ``text`` where the text of another list item starts, in the order of the text.
     ///
     /// Text that goes on in an item after a nested list starts there anew, and so does text that
     /// follows a list in a quote.
-    var listItemStarts: [Int] { get }
+    var listItemStarts: [ListItemStart] { get }
+
+    /// The quotes in ``text``, where a quote inside another comes before it.
+    var quotedText: [QuotedText] { get }
 
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
