@@ -35,7 +35,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         case .tables: "Tables"
         case .math: "Math"
         case .images: "Images"
-        case .readme: "README picture"
+        case .readme: "README"
         }
     }
 

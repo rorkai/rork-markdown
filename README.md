@@ -2,144 +2,115 @@
 
 # rork-markdown
 
-<p><strong>Native Markdown rendering for streaming text on iOS.</strong><br>
-For chat apps that show replies a few characters at a time.</p>
+<p><strong>Streaming Markdown on one Rust core.</strong></p>
+
+Renders text, tables, code and math as they arrive. Runs on iOS today. Android, web and desktop are planned.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/rorkai/rork-markdown/ci.yml?branch=main&label=CI&style=flat)](https://github.com/rorkai/rork-markdown/actions/workflows/ci.yml)
+[![iOS](https://img.shields.io/badge/iOS-26%2B-000000?style=flat)](#installation)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat)](LICENSE)
-[![iOS](https://img.shields.io/badge/iOS-26%2B-000000?style=flat)](#requirements)
-[![Swift](https://img.shields.io/badge/Swift-6-F05138?style=flat)](Package.swift)
-[![Rust](https://img.shields.io/badge/core-Rust-B7410E?style=flat)](#architecture)
-
-[Overview](#overview) · [Status](#status) · [Installation](#installation) · [Usage](#usage) · [Goals](#what-its-built-for) · [Architecture](#architecture) · [How it works](#how-it-works) · [Contributing](#contributing)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/73594d93-4897-4f47-924d-fa56bff8c852">
-  <img src="https://github.com/user-attachments/assets/4becba4e-f5a3-43da-ac5f-be220d3a33c6" width="380" alt="A question about a pendulum and its reply, with a formula, a table, a code block with a copy button and a numbered list.">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/3bab4cc9-eb2d-4729-881c-c2972fad8537">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="https://github.com/user-attachments/assets/39277d0b-0b75-476e-b4cb-71b68219651c">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/99aa16dd-0a74-4da8-ae20-c5b07a753314">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/user-attachments/assets/92ce3f06-2ac6-4f55-9db6-8da2583e2698">
+  <source media="(max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/4a9fb4af-75f9-427d-a68d-bfb58d5a0df6">
+  <source media="(max-width: 600px)" srcset="https://github.com/user-attachments/assets/63382119-f6de-4384-9d60-f146962f5956">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/2ffa2711-7125-4ade-b356-9352b0ca8bb9">
+  <img src="https://github.com/user-attachments/assets/393ffbd4-d905-489b-90cd-432d7186e4a3" width="838" alt="Markdown arrives a few characters at a time, and beside it a phone shows them as text, a formula, a table and a code block.">
 </picture>
 
 </div>
 
-## Overview
+## What it does
 
-Chat apps show an AI reply a few characters at a time. Rendering that text as native Markdown while it arrives is hard. Syntax arrives half-written, and text the reader has already seen must not jump as more lands. Code blocks can run to thousands of lines, and math has to be typeset.
+- **Streaming built in.** Pass the whole text each time it grows. The view lays out only the blocks that change, and bold text, code and display formulas usually look right before their closing marks arrive.
+- **120 Hz scrolling.** On an iPhone 17 Pro, a chat of 30 messages with formulas and wide tables scrolls [without a dropped frame](docs/Math.md#budgets).
+- **One selection.** It runs through text, lists and tables, and it copies as formatted text.
+- **GitHub Flavored Markdown.** Tables, task lists, strikethrough and bare links work on top of CommonMark.
+- **Its own text engine.** The Rust core parses the text, breaks the lines and typesets the math, and the platform draws the result. On iOS, TextKit still lays out what the core does not support yet, such as code blocks.
+- **Native text.** Dynamic Type, dark mode, VoiceOver and right-to-left text work without any setup.
 
-rork-markdown parses the text in one Rust core that reads each new piece as it arrives. The app then updates only the blocks that changed. The core also typesets math and lays out most of the text, and TextKit 2 lays out the rest, such as code.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/34630663-3e79-4b14-8faa-62f3c6a6f1d7">
+        <img src="https://github.com/user-attachments/assets/c38ec84d-ea12-4f6f-8739-cb95930e46c8" alt="A formula for the spread of readings, between two lines of text with formulas in them.">
+      </picture>
+      <p>TeX in a line of text and on its own</p>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/afa99cf4-ff75-47e6-8c4a-f7a4e9dfc66f">
+        <img src="https://github.com/user-attachments/assets/8b557158-0a2d-4407-afac-f215ee2604ff" alt="A table of rain gauges with a link, bold text and formulas in its cells.">
+      </picture>
+      <p>Links and formulas in the cells of a table</p>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/30858850-3104-4ac7-8e74-3672b3dfd6ce">
+        <img src="https://github.com/user-attachments/assets/c1c58095-47c8-4ed2-8c62-57237dec6a72" alt="A Swift function in color, below the name of its language and a copy button.">
+      </picture>
+      <p>Code in the colors of your highlighter</p>
+    </td>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/bb2129c7-f719-4be7-9837-263417a40ab6">
+        <img src="https://github.com/user-attachments/assets/7a7dde04-5b83-4f29-8aaf-0238f6ecfb5e" alt="A selection with its two handles, which runs from a paragraph through a list into a table.">
+      </picture>
+      <p>A selection from a paragraph into a table</p>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e1dc4573-3cac-4392-998b-9aa1589d039d">
+        <img src="https://github.com/user-attachments/assets/30834715-d64b-4c0d-980c-2cd51b68ada9" alt="A reply with indigo headings, teal bullets and an orange line beside a quote.">
+      </picture>
+      <p>Your own fonts, colors and bullets</p>
+    </td>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/3ec75017-212f-484e-8c8b-97209b582dc5">
+        <img src="https://github.com/user-attachments/assets/1f3ce964-77f5-4270-9086-411108038646" alt="An Arabic reply whose heading, list and quote start on the right.">
+      </picture>
+      <p>Arabic text, with its bullets on the right</p>
+    </td>
+  </tr>
+</table>
 
-## Status
-
-The library is in early development, and nothing is released yet. It renders replies on iPhone and iPad today. Android support is planned.
+The [overview](ios/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) lists everything that the view shows and what it leaves out, and [Showing Math](ios/RorkMarkdown/RorkMarkdown.docc/ShowingMath.md) lists the TeX commands. `make demo` opens the demo app on a simulator.
 
 ## Installation
 
-Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product.
+You need iOS 26 and Xcode 26 or later. Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product.
 
 ```swift
 .package(url: "https://github.com/rorkai/rork-markdown", from: "0.1.0"),
 ```
 
-The line resolves once 0.1.0 is released. Until then, clone the repository, set it up as [CONTRIBUTING.md](CONTRIBUTING.md#set-up) describes, run `make xcframework` and add the folder to your app as a local package.
+The line resolves once 0.1.0 is released. Until then, [set up a clone](CONTRIBUTING.md#set-up), run `make xcframework` in it and add its folder to your app as a local package.
 
 ## Usage
 
-Show a reply with the `Markdown` view. Pass the whole text each time it grows, and set `isComplete` once it stops. In this example, a model collects the pieces of the reply as they arrive, and the view shows them. Call `receive(_:)` with the stream of your language model where your app sends the question. The code is [a file of the demo app](ios/Demo/Demo/StreamingReply.swift).
-
 ```swift
-import RorkMarkdown
-import SwiftUI
-
-/// A reply that collects the pieces of text as they arrive.
-@MainActor
-@Observable
-final class StreamingReply {
-    private(set) var text = ""
-    private(set) var isComplete = false
-
-    func receive(_ pieces: some AsyncSequence<String, any Error>) async throws {
-        defer {
-            isComplete = true
-        }
-        for try await piece in pieces {
-            text += piece
-        }
-    }
-}
-
-struct StreamingReplyView: View {
-    let reply: StreamingReply
-
-    var body: some View {
-        ScrollView {
-            Markdown(reply.text, isComplete: reply.isComplete)
-                .padding()
-        }
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-    }
-}
+Markdown(text, isComplete: isComplete)
 ```
 
-- The view shows CommonMark with the tables, task lists and strikethrough of GitHub Flavored Markdown, and it typesets [the math of TeX](ios/RorkMarkdown/RorkMarkdown.docc/ShowingMath.md).
-- Code blocks have the name of their language and a copy button, and a highlighter that you write colors the code.
-- The reader can select and copy the text, open or share a link from its menu, and listen to the reply with VoiceOver.
-- Styles change the look of each kind of block, and your own views can draw images and code blocks.
-- A reader at the end follows the reply as it grows, and a reader who has scrolled up keeps their place.
+`Markdown` is a SwiftUI view. Pass it the whole text so far, and set `isComplete` once the text stops growing. For a document that is already whole, `Markdown(text)` is enough. In a `ScrollView`, a reader at the end follows the text as it grows.
 
-The [overview of the documentation](ios/RorkMarkdown/RorkMarkdown.docc/RorkMarkdown.md) lists everything that the view shows and what it leaves out, and names the API for each. To read it with all of its links, add the package and choose Product › Build Documentation in Xcode. `make demo` opens the demo app on a simulator.
-
-## What it's built for
-
-The design works toward these goals.
-
-- **Streaming first.** An update changes only the blocks that the new text touches, so its cost grows with the update, not with the document.
-- **A steady page.** Text the reader has already seen stays where it is while new text arrives.
-- **Native text.** Text keeps the platform's selection, Dynamic Type and accessibility.
-- **Long code blocks.** A code block of thousands of lines scrolls without stalling the main thread.
-- **Math.** TeX math is typeset in place, next to the text around it.
-- **One core.** iOS and Android share the parser, so a document reads the same on both.
-
-## Architecture
-
-```mermaid
-flowchart LR
-  subgraph CORE["Rust core"]
-    PARSER["Parser"]
-    STATE["Streaming state"]
-    MATH["TeX math"]
-    LAYOUT["Text layout"]
-  end
-  ABI["C ABI<br/>hands out patches<br/>and display lists"]
-  IOS["Swift package<br/>iOS"]
-  ANDROID["Kotlin layer<br/>Android, planned"]
-  CORE --> ABI
-  ABI --> IOS
-  ABI -.-> ANDROID
-```
+The usual source is the reply of a language model. [StreamingReply.swift](ios/Demo/Demo/StreamingReply.swift) in the demo app collects one from a stream.
 
 ## How it works
 
-The app hands the core each new piece of text, so the core only ever receives appends. In return it hands out patches. A patch inserts or removes a block, or replaces or updates one in place, and gives its positions as UTF-16 offsets, the unit TextKit uses.
+Text passes through three layers. The parser keeps it as blocks and reports the ones that a new piece changed. The layout turns their paragraphs into glyphs and lines at exact positions. The platform draws them, and it answers selection and VoiceOver from the same positions. The first two layers are the Rust core, so another platform can reuse them. Only iOS has the third one today.
 
-An append can end in the middle of syntax, such as the opening `**` of bold text or a link without its target. The core holds those markers back briefly while later text shows what they are, so raw syntax rarely flashes on screen before it becomes formatting.
-
-The app applies the patches to the reply that it shows and gives the core the text and the fonts of each paragraph that changed. The core breaks the lines, places the glyphs and returns a display list, which the app draws. Formulas go through the core in the same way.
-
-The core has hard limits on its input. Once a reply nests about 60 quotes or 30 lists in one another, for example, the rest of it shows as plain text.
-
-## Requirements
-
-- iOS 26 or later
-- Xcode 26 or later
-
-The package builds for Mac Catalyst, but nothing tests it there yet.
-
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open an issue or a pull request.
-
-## Security
-
-Report a security problem privately, as [SECURITY.md](SECURITY.md) explains.
+[Engineering.md](docs/Engineering.md) describes the design and its rules, and [CONTRIBUTING.md](CONTRIBUTING.md) helps you to make a change. Report a security problem as [SECURITY.md](SECURITY.md) explains.
 
 ## License
 
-rork-markdown is available under the Apache License 2.0. See [LICENSE](LICENSE) for the full text. The core includes Unicode and HTML data, and its C library compiles in the Rust standard library and crates such as HarfRust and ICU4X. Each comes under its own license, which [NOTICE](NOTICE) gives, and `make xcframework` copies `NOTICE` into the XCFramework. An app that ships the library reproduces `NOTICE`, for example on an acknowledgments screen.
+rork-markdown is available under the [Apache License 2.0](LICENSE). It includes code and data under other licenses, so an app that ships it reproduces [NOTICE](NOTICE), for example on an acknowledgments screen.

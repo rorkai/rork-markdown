@@ -108,7 +108,7 @@ final class Conversation {
             streamReply(SampleReplies.trailAnswer)
         case .readme:
             add(.reader, SampleReplies.pendulumQuestion)
-            add(.assistant, SampleReplies.pendulumAnswer)
+            streamReply(SampleReplies.pendulumAnswer)
         }
     }
 
