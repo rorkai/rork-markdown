@@ -336,6 +336,23 @@ One run of each arm read the parts of the footprint one second into the scroll. 
 
 The heap holds 8.3 MB more. Layout prepares glyph runs only when strips draw, and the glyph bitmap cache keeps up to 4 MB, but this run does not split the 8.3 MB between them. The strips arm keeps one tile, for a code block, as the layer's runs did. Both arms still hold TextKit's layouts, which step 5 takes out of the strips arm.
 
+## Energy of tiles and strips in a chat
+
+A chat that shows its replies in SwiftUI rows ran with tiles and with strips at 7531b260 on the iPhone 17 Pro with iOS 27.0.1, connected to power and at a nominal thermal state (2026-12-24). The runs come from a separate test app that is not in this repository. In the stream, a reply grows to 20 KB of text in 30 seconds, with 20 updates a second. In the fling, eight flings in 12 seconds move about 24,000 points up through a conversation of 24 replies, which is 100,000 points tall. The energy is what the kernel counts for the CPU time of the app's process (`proc_pid_rusage`), so the work of the GPU and of the render server is not in it. A late frame is a refresh of the screen for which the display link did not call the app. Each cell gives two runs, which alternated in the order tiles, strips, strips, tiles.
+
+| Measure | Tiles | Strips |
+| --- | --- | --- |
+| Energy of the stream | 2.24 J, 2.24 J | 3.11 J, 3.03 J |
+| Late frames in the stream | 2, 1 | 0, 1 |
+| Longest gap between two frames in the stream | 21.4 ms, 14.3 ms | 11.8 ms, 16.7 ms |
+| Cycles of the stream on the fast cores | 0.05 billion, 0.01 billion | 2.29 billion, 1.94 billion |
+| Cycles of the stream on the other cores | 27.7 billion, 27.8 billion | 29.1 billion, 29.7 billion |
+| Energy of the flings | 232 mJ, 237 mJ | 296 mJ, 296 mJ |
+| Late frames in the flings | 11, 10 | 11, 10 |
+| Longest gap between two frames in the flings | 25.0 ms, 25.0 ms | 25.0 ms, 25.0 ms |
+
+In these runs, both have about the same number of late frames and no gap over 25 ms, but the strips cost 35% to 39% more energy in the stream and 25% to 28% more in the flings. Two runs of each are a first result, not the five pairs that a budget needs. With the tiles, almost all of the stream runs on the slower cores, where a cycle costs 0.08 nJ. If a cycle costs the strips the same there, one on the fast cores costs about 0.33 nJ, and the fast cores account for 81% to 88% of the difference. The main thread runs 71% to 72% of the cycles on the fast cores, although it runs only about 2% more instructions than with the tiles. The queue that draws the strips has the quality of service `.userInteractive`, like the main thread. Whether a lower one keeps the main thread on the slower cores is an open check.
+
 ## Rows sized from documents
 
 From 419ade4 on, the benchmark keeps a `MarkdownDocument` for each message, sizes its rows from the documents and resizes a row in the document's change handler, as [Sizing rows](TextEngine.md#sizing-rows) describes. No cell sizes itself, and no patch fixes the heights. The runs below used 419ade4 on the iPhone 17 Pro with iOS 27.0.1, with the scenarios of the sections above (2026-12-18). Each cell gives two runs of 20 seconds in rotated order.
