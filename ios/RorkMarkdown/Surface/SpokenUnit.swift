@@ -269,7 +269,8 @@ final class SpokenUnit {
 
     /// Returns whether the element of a link reads an image, which then needs none of its own.
     func isInLink(_ image: LaidOutImage) -> Bool {
-        linkRanges.contains { $0.contains(image.offset) }
+        let index = linkRanges.partitioningIndex { $0.upperBound > image.offset }
+        return linkRanges.indices.contains(index) && linkRanges[index].contains(image.offset)
     }
 
     private func holdsOnlyImages(_ range: Range<Int>) -> Bool {
