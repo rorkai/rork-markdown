@@ -2,6 +2,15 @@
 
 This document holds the standards that every change meets. It records what is settled. How the library is built from these parts is a design decision that lives in the code and its pull requests.
 
+## Goals
+
+- An update changes only the blocks that the new text touches, so its cost grows with the update and not with the document.
+- Text that the reader has already seen stays where it is while new text arrives.
+- Text keeps the platform's selection, Dynamic Type and accessibility.
+- A code block of thousands of lines scrolls without stalling the main thread.
+- TeX math is typeset in place, next to the text around it.
+- iOS and Android share the core, so a document reads the same on both.
+
 ## Language and platform
 
 - A Rust core in the crates under `crates/` holds the parser, the streaming state, TeX math and the text layout. One of those crates exposes the core through a C ABI, and the Swift package under `ios/` calls it. Drawing stays in Swift, and the Android library under `android/` can use the same core later.

@@ -73,11 +73,11 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 | `tables` | A reply that streams in with a table of wrapped text, a table of aligned numbers and a table that scrolls sideways. |
 | `math` | A reply that streams in with formulas in its text, in a list and in a quote, and with prices that stay text. |
 | `images` | A reply that streams in with images that a view of the app draws. |
-| `readme` | A short finished reply with a formula, a table, a code block and a list, which is the picture in the README. |
+| `readme` | The reply at the top of the README, which streams in with a formula, a table and a code block. |
 
 The sample replies are invented, and their links point only to example.com.
 
-`StreamingReply.swift` is the example that the README and the overview of the DocC documentation quote. It is a file of the app so that it always compiles. A change to it goes into both of them as well.
+`StreamingReply.swift` is the example that the overview of the DocC documentation quotes and the README links to. It is a file of the app so that it always compiles. A change to it goes into the overview as well.
 
 ## Benchmarks
 

@@ -277,16 +277,13 @@ enum SampleReplies {
         | 0.25 m | 1.00 s | 60 |
         | 1.00 m | 2.01 s | 30 |
 
-        This function gives you the length for a time:
+        This function gives the length for a time:
 
         ```swift
         func length(_ t: Double) -> Double {
             9.81 * pow(t / (2 * .pi), 2)
         }
         ```
-
-        1. Measure from the pivot to the center of the weight.
-        2. Keep the swing below 15°, so that the formula stays [within 0.5%](https://example.com).
         """#
 
     static let readingsQuestion = "How many readings do I need before I can trust the gauge?"
