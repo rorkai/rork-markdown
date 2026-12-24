@@ -282,11 +282,11 @@
 //! keeps its U+2066 and U+2069 and reads every character between them as a neutral one, so the
 //! isolate characters take the level that the text around them gives and the content takes the
 //! level inside the isolate. Formulas side by side therefore keep the order of the text around
-//! them, as two words do. The content has no word boundary and no tab, and it has a grapheme
-//! boundary only where a line can break inside the formula. Font fallback never looks inside it.
-//! The formula is one item that the layout does not shape. Each of its pieces stands for a glyph
-//! whose advance is the piece's width and the space before it, so the search for a line's end
-//! measures pieces as it measures text.
+//! them, as two words do. The content has no tab, and it has a grapheme boundary only where a line
+//! can break inside the formula. Font fallback never looks inside it. The formula is one item that
+//! the layout does not shape. Each of its pieces stands for a glyph whose advance is the piece's
+//! width and the space before it, so the search for a line's end measures pieces as it measures
+//! text.
 //!
 //! A display formula, which [`DisplayFormula`] describes, is a paragraph of its own whose text is
 //! the formula's content without isolates. The layout reads that text as the content of an inline
@@ -1068,10 +1068,10 @@ impl Typesetter {
         self.indents = Indents::new(style);
     }
 
-    /// Takes each object that [`Self::objects`] holds as one word and one grapheme cluster at the
-    /// bidi level of its content in the analysis, except that a line can start at each piece of a
-    /// formula that is wider than a line that starts with it. The content of a formula is a
-    /// left-to-right isolate, so its level is even.
+    /// Takes each object that [`Self::objects`] holds as one grapheme cluster at the bidi level of
+    /// its content in the analysis, except that a line can start at each piece of a formula that is
+    /// wider than a line that starts with it. The content of a formula is a left-to-right isolate,
+    /// so its level is even.
     fn hold_objects_in_analysis(&mut self, text: &str) {
         if self.objects.held.is_empty() {
             return;

@@ -1,5 +1,5 @@
 //! Text analysis with `parley_engine`, which finds where the lines of a text can break, the bidi
-//! level and script of each character, and the text's grapheme clusters and words.
+//! level and script of each character, and the text's grapheme clusters.
 //!
 //! Break opportunities follow UAX #14 through ICU4X's line segmenter, with two changes. One keeps
 //! a Korean word whole, as TextKit's Hangul word priority does. A Hangul character has no
@@ -57,17 +57,6 @@
 //! place. By UAX #29, a combining mark after it would join it, and so would a character before it
 //! that joins the next one, such as the Arabic number sign U+0600.
 //!
-//! Words follow UAX #29 through ICU4X's word segmenter for scripts that need no dictionary, with
-//! two changes that TextKit 2 makes on macOS 27.0.1 and on the iOS 27.2 simulator (2026-12-18).
-//! A colon ends a word, as in `key:value`, where UAX #29 and the iOS 26.5 simulator let the colon
-//! join two letters, and a Hangul character and a letter or number of another script next to it
-//! belong to different words, as in `USB포트`. The colons are U+003A, U+FE55 and U+FF1A. Han and
-//! Hiragana text has no word boundaries of that kind, so each of its grapheme clusters is a word of
-//! its own, while a run of Katakana is one word. Between two characters of the class SA, the words
-//! are the pieces between the opportunities that the [`BreakIterator`] finds, and such a character
-//! and a letter or number beside it belong to one word unless that is a Han, Hiragana, Katakana or
-//! Hangul character. Without a break iterator, each grapheme cluster of the class SA is a word.
-//!
 //! Bidi levels follow UAX #9. A line feed, a carriage return or the paragraph separator U+2029
 //! ends a paragraph, as in TextKit, and each paragraph takes its own direction. UAX #9 bounds its
 //! own work, with at most 125 levels of embedding and 63 bracket pairs open at once. The analysis
@@ -86,8 +75,7 @@
 //! Every behavior of `parley_engine` and ICU4X that this module describes is that of
 //! `parley_engine` 0.14.0 and `icu_segmenter` 2.4.0, and TextKit's paragraphs are those that
 //! `NSString` finds on macOS 27.0.1, all observed on 2026-12-16. TextKit 2's breaks around tabs
-//! are those of macOS 27.0.1, observed on 2026-12-17. The word boundaries were observed on
-//! 2026-12-17.
+//! are those of macOS 27.0.1, observed on 2026-12-17.
 
 use std::iter::{Peekable, from_fn};
 use std::ops::Range;
@@ -187,7 +175,6 @@ pub struct Analysis {
     grapheme_boundaries: Vec<u64>,
     tab_marks: Vec<u64>,
     joined_clusters: Vec<u64>,
-    word_boundaries: Vec<u64>,
 }
 
 impl Analysis {
@@ -265,19 +252,6 @@ impl Analysis {
         has_bit(&self.joined_clusters, offset)
     }
 
-    /// Whether a word starts or ends at `offset`, a byte offset in the analyzed text, by the word
-    /// boundaries of UAX #29 with the changes that the module describes.
-    ///
-    /// The analysis carries no dictionary, so every grapheme cluster of Han or Hiragana text
-    /// starts a word of its own, and so does every grapheme cluster of a script such as Thai when
-    /// the analyzer has no [`BreakIterator`]. Both ends of the text and of each paragraph are
-    /// boundaries, and an offset past the end of the text is none. Empty text has no words and so
-    /// no boundaries.
-    #[must_use]
-    pub fn is_word_boundary(&self, offset: u32) -> bool {
-        has_bit(&self.word_boundaries, offset)
-    }
-
     /// Adds the character in `character`, of the paragraph that starts at `paragraph_start`, to
     /// the script runs. `code` is the script that the character gives its grapheme cluster, which
     /// starts at `cluster_start`, or `None` when it gives none, and a cluster that takes a script
@@ -348,13 +322,9 @@ impl Analysis {
         set_bit(&mut self.joined_clusters, offset);
     }
 
-    fn mark_word_boundary(&mut self, offset: u32) {
-        set_bit(&mut self.word_boundaries, offset);
-    }
-
     /// Takes the text in each range of `objects` as an inline formula or an attachment, which is
-    /// one word and one grapheme cluster, except that a line can start at each offset of `breaks`,
-    /// which also starts a grapheme cluster there.
+    /// one grapheme cluster, except that a line can start at each offset of `breaks`, which also
+    /// starts a grapheme cluster there.
     ///
     /// The objects lie in the order of the text without overlapping, and `breaks` lie inside them
     /// in increasing order. The bidi levels stay as the analysis resolved them.
@@ -372,7 +342,6 @@ impl Analysis {
                 clear_bit(&mut self.grapheme_boundaries, offset);
                 clear_bit(&mut self.tab_marks, offset);
                 clear_bit(&mut self.joined_clusters, offset);
-                clear_bit(&mut self.word_boundaries, offset);
             }
         }
         for &offset in breaks {
@@ -563,11 +532,9 @@ impl Analyzer {
         analysis.grapheme_boundaries.clear();
         analysis.tab_marks.clear();
         analysis.joined_clusters.clear();
-        analysis.word_boundaries.clear();
         if !text.is_empty() {
             analysis.grapheme_boundaries.resize(text.len() / 64 + 1, 0);
             analysis.tab_marks.resize(text.len() / 64 + 1, 0);
-            analysis.word_boundaries.resize(text.len() / 64 + 1, 0);
         }
         let mut start = 0;
         while start < text.len() {
@@ -577,7 +544,6 @@ impl Analyzer {
             start = end;
         }
         analysis.mark_grapheme_boundary(byte_offset(text.len()));
-        analysis.mark_word_boundary(byte_offset(text.len()));
         Ok(())
     }
 
@@ -691,7 +657,6 @@ impl Analyzer {
             analysis.add_to_level_runs(offset..end, level, grapheme_start);
             index += 1;
         }
-        self.mark_word_boundaries(paragraph, range.start, analysis);
     }
 
     /// Returns where lines can start in the paragraph that [`Self::find_dictionary_breaks`] read.
@@ -737,59 +702,6 @@ impl Analyzer {
             });
         }
     }
-
-    /// Marks in `analysis` each word boundary that `parley_engine` found in `paragraph`, the
-    /// paragraph that starts at byte `start` of the analyzed text, and each one that the module
-    /// adds around a colon and between Hangul and another script. Between two characters of the
-    /// class SA that the break iterator read, the offsets that it found are the boundaries. A mark
-    /// or a format character stays with the character before it.
-    fn mark_word_boundaries(&self, paragraph: &str, start: usize, analysis: &mut Analysis) {
-        let categories = CodePointMapData::<GeneralCategory>::new();
-        let infos = self.analysis.char_info();
-        let mut dictionary_breaks = self.dictionary_breaks.iter().copied().peekable();
-        let mut part_before = WordPart::Other;
-        let mut before = None;
-        for ((offset, character), info) in paragraph.char_indices().zip(infos) {
-            let category = categories.get(character);
-            let letter = GeneralCategoryGroup::Letter.contains(category)
-                || GeneralCategoryGroup::Number.contains(category);
-            let part = if self.has_dictionary_breaks && is_complex_context(character) {
-                WordPart::Dictionary
-            } else if letter && !joins_no_dictionary_word(info.script) {
-                WordPart::Letter
-            } else {
-                WordPart::Other
-            };
-            while dictionary_breaks.next_if(|&at| at < offset).is_some() {}
-            let word_boundary = match (part_before, part) {
-                (WordPart::Dictionary, WordPart::Dictionary) => {
-                    dictionary_breaks.next_if_eq(&offset).is_some() && info.is_grapheme_start()
-                }
-                (WordPart::Dictionary, WordPart::Letter)
-                | (WordPart::Letter, WordPart::Dictionary) => false,
-                _ => info.is_word_boundary(),
-            };
-            if GeneralCategoryGroup::Mark.contains(category) || category == GeneralCategory::Format
-            {
-                if part == WordPart::Dictionary || character == '\u{200B}' {
-                    part_before = part;
-                }
-                if word_boundary {
-                    analysis.mark_word_boundary(byte_offset(start + offset));
-                }
-                continue;
-            }
-            part_before = part;
-            let hangul = letter && info.script == Script::Hangul;
-            let splits = before.is_some_and(|(colon, letter_before, hangul_before)| {
-                colon || is_colon(character) || letter && letter_before && hangul != hangul_before
-            });
-            if word_boundary || splits {
-                analysis.mark_word_boundary(byte_offset(start + offset));
-            }
-            before = Some((is_colon(character), letter, hangul));
-        }
-    }
 }
 
 /// Prints none of the analyzer's buffers, so that text from an earlier analysis never reaches a
@@ -798,26 +710,6 @@ impl fmt::Debug for Analyzer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Analyzer").finish_non_exhaustive()
     }
-}
-
-/// What a character adds to a word of a paragraph that the break iterator read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WordPart {
-    /// A character of the class SA, whose words the break iterator found.
-    Dictionary,
-    /// A letter or number that forms one word with a character of the class SA beside it.
-    Letter,
-    /// Any other character.
-    Other,
-}
-
-/// Returns whether a letter of `script` never belongs to the word of a character of the class SA
-/// beside it.
-fn joins_no_dictionary_word(script: Script) -> bool {
-    matches!(
-        script,
-        Script::Han | Script::Hiragana | Script::Katakana | Script::Hangul
-    )
 }
 
 /// Returns whether a grapheme cluster starts with the character at `offset` in `paragraph`, given
@@ -882,11 +774,6 @@ fn script_code(names: PropertyNamesShortBorrowed<'static, Script>, script: Scrip
         .get(script)
         .and_then(|name| name.as_bytes().try_into().ok())
         .unwrap_or(COMMON)
-}
-
-/// Returns whether `character` is a colon that ends a word, as the module describes.
-fn is_colon(character: char) -> bool {
-    matches!(character, ':' | '\u{FE55}' | '\u{FF1A}')
 }
 
 /// The most isolates that the directional overrides of one paragraph can hold before the
