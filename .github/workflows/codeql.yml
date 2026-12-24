@@ -70,8 +70,9 @@ jobs:
         env:
           XCODE_XCCONFIG_FILE: ${{ github.workspace }}/ios/CodeQL.xcconfig
         run: |
-          time make -o xcframework test-build DESTINATION='generic/platform=iOS Simulator' \
-            TEST_BUILD_SETTINGS="-resultBundlePath $RUNNER_TEMP/package.xcresult"
+          time xcodebuild build-for-testing -quiet -workspace ios/RorkMarkdown.xcworkspace -scheme rork-markdown \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode \
+            -resultBundlePath "$RUNNER_TEMP/package.xcresult"
       - name: Build the checker and its tests
         if: github.event_name != 'pull_request'
         run: xcrun swift build --package-path ios/CheckSwift --build-tests
@@ -79,7 +80,11 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           XCODE_XCCONFIG_FILE: ${{ github.workspace }}/ios/CodeQL.xcconfig
-        run: make -o xcframework benchmark-build demo-build
+        run: |
+          for app in RorkMarkdownBenchmark RorkMarkdownDemo; do
+            time xcodebuild build -quiet -workspace ios/RorkMarkdown.xcworkspace -scheme "$app" -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/xcode
+          done
       - name: Analyze Swift
         id: analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

@@ -128,6 +128,7 @@ change.
 
 - ``Markdown``
 - <doc:ShowingAConversation>
+- <doc:ShowingAConversationInACollectionView>
 - ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``
 - ``SwiftUICore/View/markdownTextSelection(_:)``
 

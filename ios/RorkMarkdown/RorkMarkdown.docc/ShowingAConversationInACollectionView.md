@@ -1,0 +1,199 @@
+# Showing a Conversation in a Collection View
+
+Put Markdown views in the cells of a UIKit chat, and keep the reader's place while a reply streams.
+
+## Overview
+
+A `UICollectionView` creates only the rows near the visible area, so it suits a chat with more
+messages than a `VStack` can lay out when it opens. Give each cell a `UIHostingConfiguration` that
+holds a ``Markdown`` view. The cell takes its height from the view and grows with a streaming reply.
+
+```swift
+@Observable
+final class Message: Identifiable {
+    let id = UUID()
+    var text = ""
+    var isComplete = false
+}
+
+struct MessageRow: View {
+    let message: Message
+
+    var body: some View {
+        Markdown(message.text, isComplete: message.isComplete)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+let row = UICollectionView.CellRegistration<UICollectionViewCell, Message> { cell, _, message in
+    cell.contentConfiguration = UIHostingConfiguration {
+        MessageRow(message: message)
+    }
+}
+```
+
+Create the registration once, such as in `viewDidLoad()`. Dequeue the cell with it in your data
+source, and pass it the message of the row.
+Use a layout whose rows size themselves, such as a list layout or a compositional layout with
+estimated heights.
+
+### Update a reply without a new snapshot
+
+Change the text of the message, and set `isComplete` when the reply ends. The message is observable,
+so SwiftUI updates the row that shows it, and the cell takes its new height by itself. Apply a
+snapshot only when a message comes or goes.
+
+### Open at the latest message
+
+Scroll to the end of the content after you apply the first snapshot.
+
+```swift
+func scrollToEnd() {
+    collectionView.layoutIfNeeded()
+    let end = CGRect(x: 0, y: collectionView.contentSize.height - 1, width: 1, height: 1)
+    collectionView.scrollRectToVisible(end, animated: false)
+}
+```
+
+If you apply that snapshot in `viewDidLoad()`, scroll in the first `viewIsAppearing(_:)`. A
+scroll in `viewDidLoad()` comes too early, and the chat then opens far above its end (iOS 26.5 and
+27.2 simulators, 2026-12-24).
+
+The Markdown views then keep the chat at its end while the rows take their heights and while a reply
+grows. Scroll to the end again when the reader sends a message. A scroll to the last row is not
+enough if your layout has space below that row, such as a section inset or a footer. The chat then
+stops above its end and does not follow the reply.
+
+### Keep the reader's place
+
+A reader who is at the end follows it as a reply grows. A reader who is anywhere else keeps their
+place in the text, also when the width of the collection view changes, such as when the phone turns.
+None of this needs code of yours.
+
+A tap on the chat or a pull past its end while a reply grows can stop the chat from following that
+reply. It follows the next one if the reader scrolls to the end after the reply has ended.
+
+In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A
+chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
+view sets the content offset in all other cases, and a new width can move the text on the screen.
+
+### Set styles inside the configuration
+
+Put the modifiers of a Markdown view inside the `UIHostingConfiguration`. In a UIKit app, no SwiftUI
+view around the collection view can pass them on. If your view of an image or a code block opens a
+sheet, let the page present it, as <doc:ShowingImages> describes.
+
+### Set the content offset yourself
+
+If your layout or your app sets the content offset, turn off the scrolling of the Markdown views
+with ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)`` inside the configuration. Your app
+then keeps the reader's place itself.
+
+A row can change its height more than once after it appears, because a long reply starts with an
+estimated height that becomes exact in steps. If the row begins above the visible area, UIKit moves
+the content offset by the whole difference (iOS 26.5 and 27.2 simulators, 2026-12-24). That keeps
+the text on the screen where it is if the row changed above the reader. Two cases are left for your
+app each time the `contentSize` of the collection view changes.
+
+- If the reader was at the end before the change, scroll to the new end.
+- If the first visible row is a reply that still streams, it grows below the reader. Set the content
+  offset back to the distance from the top of that row that it had before the change.
+
+This collection view does both. It also stays at the end when its size or its insets change, such as
+when the phone turns or the keyboard opens. It leaves the offset alone while the reader pulls the
+list past its end or while an animated scroll takes the reader away from the end. When a row gets
+shorter, UIKit scrolls back to the end with an animation and adds the rest of it to every other
+move, so the collection view stops that animation first (iOS 26.5 and 27.2 simulators, 2026-12-24).
+
+The Markdown views keep the place better, because they know where the text is. The collection view
+knows only the height of a row. If a picture above the reader in the streaming reply gets a larger
+box, the text on the screen moves down. At a new width, only a reader at the end stays in place. The
+collection view also goes on following the end while the reader selects text, which the Markdown
+views don't.
+
+```swift
+final class ChatCollectionView: UICollectionView {
+    /// Returns the row of the reply that streams.
+    ///
+    /// Set it when a reply starts and leave it when the reply ends, because the last text can
+    /// arrive together with the end.
+    var streamingRow: (() -> IndexPath?)? {
+        didSet {
+            distanceFromTop = nil
+        }
+    }
+
+    private var wasAtEnd = true
+    private var distanceFromTop: CGFloat?
+    private var latestSize = CGSize.zero
+
+    override var contentSize: CGSize {
+        didSet {
+            if contentSize.height != oldValue.height {
+                keepPlace()
+            }
+        }
+    }
+
+    override func adjustedContentInsetDidChange() {
+        super.adjustedContentInsetDidChange()
+        followEnd()
+    }
+
+    override func layoutSubviews() {
+        if bounds.size == latestSize {
+            notePlace()
+        }
+        super.layoutSubviews()
+        if bounds.size != latestSize {
+            latestSize = bounds.size
+            followEnd()
+        }
+        notePlace()
+    }
+
+    private func notePlace() {
+        wasAtEnd = contentOffset.y >= end - 1
+        let isFirst = streamingRow?() == indexPathsForVisibleItems.min()
+        distanceFromTop = isFirst ? topOfStreamingRow.map { contentOffset.y - $0 } : nil
+    }
+
+    private func keepPlace() {
+        if wasAtEnd {
+            followEnd()
+        } else if !isScrollAnimating, let distanceFromTop, let topOfStreamingRow {
+            contentOffset.y = min(topOfStreamingRow + distanceFromTop, end)
+        }
+    }
+
+    private func followEnd() {
+        guard wasAtEnd, !isPulledPastEnd else {
+            return
+        }
+        if isScrollAnimating, contentOffset.y > end {
+            stopScrollingAndZooming()
+        }
+        contentOffset.y = end
+    }
+
+    private var isPulledPastEnd: Bool {
+        (isTracking || isDecelerating) && contentOffset.y > end
+    }
+
+    private var end: CGFloat {
+        let end = contentSize.height + adjustedContentInset.bottom - bounds.height
+        return max(-adjustedContentInset.top, end)
+    }
+
+    private var topOfStreamingRow: CGFloat? {
+        streamingRow?().flatMap(layoutAttributesForItem(at:))?.frame.minY
+    }
+}
+```
+
+Tell it which row streams when a reply starts. With a diffable data source, the ID of the message
+finds the row also after other rows come or go.
+
+```swift
+chatView.streamingRow = { dataSource.indexPath(for: reply.id) }
+```

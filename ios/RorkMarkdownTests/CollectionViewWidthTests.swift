@@ -16,16 +16,31 @@ func readerAboveAReplyKeepsItAtANewWidth() async throws {
 }
 
 @MainActor
-@Test("A reader at the end of a collection view stays there when it gets another width")
-func readerAtTheEndOfACollectionViewStaysAtANewWidth() async throws {
-    let list = try await ListOfReplies()
+@Test(
+    "A reader at the end of a collection view stays there when it gets another width",
+    arguments: ReplyLength.allCases
+)
+private func readerAtTheEndOfACollectionViewStaysAtANewWidth(length: ReplyLength) async throws {
+    let list = try await ListOfReplies(length)
     try await list.scroll(toRow: 5, distanceFromTop: 0)
     list.view.contentOffset.y = list.end
     list.turn()
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
-/// A collection view whose rows size themselves, with a short question above each long reply.
+/// How much text the replies of a list have.
+///
+/// Both kinds are taller than the list. The turn makes them shorter by more than the list's height,
+/// so the reader at the end is past the new end until a view scrolls.
+private enum ReplyLength: CaseIterable {
+    /// So much that a reply first shows with an estimated height.
+    case long
+
+    /// So little, in a large font, that a reply has its exact height in its first frame.
+    case short
+}
+
+/// A collection view whose rows size themselves, with a short question above each tall reply.
 ///
 /// A test turns it only once, because `docs/Testing.md` says that its cells follow only the first
 /// two changes of their height in the test runner.
@@ -35,7 +50,7 @@ private final class ListOfReplies {
     private let window: UIWindow
     private let source: UICollectionViewDiffableDataSource<Int, Int>
 
-    init() async throws {
+    init(_ length: ReplyLength = .long) async throws {
         window = try makeWindow()
         view = UICollectionView(
             frame: CGRect(x: 0, y: 0, width: 320, height: 640),
@@ -46,7 +61,8 @@ private final class ListOfReplies {
         view.contentInsetAdjustmentBehavior = .never
         let cell = UICollectionView.CellRegistration<UICollectionViewCell, Int> { cell, _, row in
             cell.contentConfiguration = UIHostingConfiguration {
-                Markdown(Self.text(ofRow: row))
+                Markdown(Self.text(ofRow: row, length))
+                    .font(length == .short ? .system(size: 60) : .body)
             }
         }
         source = UICollectionViewDiffableDataSource(collectionView: view) {
@@ -61,11 +77,15 @@ private final class ListOfReplies {
         await settle()
     }
 
-    private static func text(ofRow row: Int) -> String {
+    private static func text(ofRow row: Int, _ length: ReplyLength) -> String {
         guard !row.isMultiple(of: 2) else {
             return "Question \(row) about the gauge at the lake?"
         }
-        let sentences = String(repeating: "The gauge was clean at the visit. ", count: 12)
+        let sentence = "The gauge was clean at the visit. "
+        guard length == .long else {
+            return String(repeating: sentence, count: 8)
+        }
+        let sentences = String(repeating: sentence, count: 12)
         return (0..<8).map { "Paragraph \($0) of reply \(row). " + sentences }
             .joined(separator: "\n\n")
     }
