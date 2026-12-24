@@ -962,7 +962,7 @@ package final class MarkdownSurfaceView: UIView {
             readerPlace.scroll(
                 scrollView,
                 by: isInHiddenCell ? 0 : shift,
-                isHeld: isHeld(scrollView)
+                hasSelection: hasSelection(in: scrollView)
             )
             scrollsAfterContentGrows =
                 readerPlace.followsEnd && growthBeforeCell != 0 && !isInHiddenCell
@@ -1027,14 +1027,12 @@ package final class MarkdownSurfaceView: UIView {
         guard keepsVisibleContentInPlace, let scrollView, let readerPlace else {
             return false
         }
-        return readerPlace.movesOffset(of: scrollView, isHeld: isHeld(scrollView))
+        return readerPlace.movesOffset(of: scrollView, hasSelection: hasSelection(in: scrollView))
     }
 
-    /// Returns whether the reader holds the scroll view, by dragging it, by a deceleration that
-    /// has not ended or by a selection in one of its Markdown views.
-    private func isHeld(_ scrollView: UIScrollView) -> Bool {
-        scrollView.isTracking || scrollView.isDecelerating
-            || Self.selectingView?.scrollView === scrollView
+    /// Returns whether the reader has selected text in one of the scroll view's Markdown views.
+    private func hasSelection(in scrollView: UIScrollView) -> Bool {
+        Self.selectingView?.scrollView === scrollView
     }
 
     /// Returns whether a gesture can begin where it is.
@@ -1170,7 +1168,7 @@ package final class MarkdownSurfaceView: UIView {
             readerPlace.changeDidArrive(
                 in: scrollView,
                 startsOver: startsOver,
-                isHeld: isHeld(scrollView)
+                hasSelection: hasSelection(in: scrollView)
             )
             if let cell = enclosingCell, cell.bounds.height != heightsBeforeGrowth?.cell {
                 heightsBeforeGrowth = (cell.bounds.height, bounds.height)
@@ -1526,7 +1524,7 @@ package final class MarkdownSurfaceView: UIView {
                 in: scrollView,
                 shift: shift,
                 growth: reply.height - (presentation?.height ?? reply.height),
-                isHeld: isHeld(scrollView)
+                hasSelection: hasSelection(in: scrollView)
             )
             visible.origin.y += target - scrollView.contentOffset.y
         } else if onAnchorShift != nil {
@@ -1548,7 +1546,7 @@ package final class MarkdownSurfaceView: UIView {
             in: scrollView,
             shift: pendingShift ?? 0,
             growth: pendingShift == nil ? 0 : reply.height - (presentation?.height ?? reply.height),
-            isHeld: isHeld(scrollView)
+            hasSelection: hasSelection(in: scrollView)
         )
     }
 
@@ -5105,7 +5103,28 @@ private final class ReaderPlace {
     private var offset: CGFloat = 0
 
     /// Whether the reader follows the end of the content.
+    ///
+    /// It stays `true` while a finger holds the scroll view, although no view scrolls to the end
+    /// then.
     private(set) var followsEnd = false
+
+    /// The end of the content when the reader was last at it or past it.
+    ///
+    /// The content can grow later, before a view has scrolled for it. A growth under a finger does
+    /// not raise it, even if the scroll view is at the new end, because SwiftUI moves a `List` there
+    /// for a moment before the finger moves it back (iOS 27.2 simulator, 2026-12-24).
+    private var lastEnd: CGFloat = 0
+
+    /// Whether a scroll view that bounces back has moved to its new end as its content grew.
+    private var movedToEndInBounce = false
+
+    /// Whether the content had grown past a reader who follows the end when the last finger lifted.
+    ///
+    /// Only the direction in which the scroll view then decelerates tells whether they leave.
+    private var isAboveEndAfterTouch = false
+
+    /// The recognizer that tells when a finger lands on the scroll view and when the last one lifts.
+    private weak var touchRecognizer: TouchDownRecognizer?
 
     /// Whether the next change of a reply takes the place from the scroll view.
     ///
@@ -5205,6 +5224,12 @@ private final class ReaderPlace {
                 self?.readerTookHold(in: scrollView)
             }
         }
+        recognizer.onTouchUp = { [weak self, weak scrollView] in
+            if let self, let scrollView {
+                readerLetGo(of: scrollView)
+            }
+        }
+        touchRecognizer = recognizer
         if recognizer.view !== scrollView {
             scrollView.addGestureRecognizer(recognizer)
         }
@@ -5219,10 +5244,41 @@ private final class ReaderPlace {
     /// Takes the place from the scroll view when the reader takes hold of it by a touch or by
     /// starting a selection, and moves the anchor of every Markdown view to that place.
     func readerTookHold(in scrollView: UIScrollView) {
+        isAboveEndAfterTouch = false
+        movedToEndInBounce = false
         take(from: scrollView)
         observedOffset = scrollView.contentOffset.y
         for view in views.allObjects {
             view.readerTookHold()
+        }
+    }
+
+    /// Returns to the end in the next layout pass if the last finger lifted without leaving it.
+    private func readerLetGo(of scrollView: UIScrollView) {
+        let end = Self.end(of: scrollView, growth: 0)
+        isAboveEndAfterTouch = scrollView.contentOffset.y < end - 1
+        if !isAboveEndAfterTouch {
+            lastEnd = end
+        }
+        returnToEnd()
+    }
+
+    /// Returns whether a finger is on the scroll view.
+    ///
+    /// UIKit ends the tracking of a finger that starts a selection before the text is selected.
+    private func isTouched(_ scrollView: UIScrollView) -> Bool {
+        scrollView.isTracking || touchRecognizer?.isTouched == true
+    }
+
+    /// Scrolls to the end in the next layout pass if the reader has not left it.
+    ///
+    /// The content can grow under a finger, and no later change has to come after the finger lifts.
+    private func returnToEnd() {
+        guard followsEnd else {
+            return
+        }
+        for view in views.allObjects {
+            view.returnToReaderPlace()
         }
     }
 
@@ -5266,9 +5322,7 @@ private final class ReaderPlace {
             nearest.view.returnToReaderPlace()
         } else if followsEnd {
             offset = scrollView.contentOffset.y
-            for view in views.allObjects {
-                view.returnToReaderPlace()
-            }
+            returnToEnd()
         } else {
             take(from: scrollView)
         }
@@ -5337,6 +5391,11 @@ private final class ReaderPlace {
         }
         take(from: scrollView)
         placeBeforeMove = place
+        if followsEnd, isAboveEndAfterTouch, scrollView.isDecelerating {
+            isAboveEndAfterTouch = false
+            lastEnd = offset
+            returnToEnd()
+        }
     }
 
     /// Returns whether a collection view that the reader does not hold has its offset past the end
@@ -5388,7 +5447,7 @@ private final class ReaderPlace {
             - cell.frame.minY
         isScrolling = true
         defer { isScrolling = false }
-        list.contentOffset.y = target(in: list, shift: 0, growth: 0, isHeld: false)
+        list.contentOffset.y = target(in: list, shift: 0, growth: 0, hasSelection: false)
         observedOffset = list.contentOffset.y
     }
 
@@ -5444,6 +5503,10 @@ private final class ReaderPlace {
     /// it scrolls to a row below others that it has only estimated. Whether the reader is at its end
     /// shows only at the new size, so the place looks again there.
     ///
+    /// A table view or a SwiftUI `List` that bounces back from farther past its end than the content
+    /// grows moves to the new end itself. The rest of the bounce would then push it out again, so the
+    /// next scroll ends the bounce (iOS 27.2 simulator, 2026-12-24).
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
@@ -5462,6 +5525,14 @@ private final class ReaderPlace {
             scrollView.contentOffset.y == offset
         {
             take(from: scrollView)
+        }
+        let end = Self.end(of: scrollView, growth: 0)
+        if followsEnd, scrollView.isDecelerating, offset > lastEnd + 1,
+            abs(scrollView.contentOffset.y - end) < 1
+        {
+            offset = end
+            lastEnd = end
+            movedToEndInBounce = true
         }
         if let place = placeBeforeMove, let list = scrollView as? UICollectionView {
             placeBeforeMove = nil
@@ -5537,8 +5608,8 @@ private final class ReaderPlace {
     ///   - startsOver: Whether the reply that holds the place starts over, which leaves the
     ///     reader no place in it. The scroll after this change starts from the current offset and
     ///     does not follow the end, and the next change takes the place from the scroll view.
-    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
-    func changeDidArrive(in scrollView: UIScrollView, startsOver: Bool, isHeld: Bool) {
+    ///   - hasSelection: Whether the reader has selected text, which ends following the end.
+    func changeDidArrive(in scrollView: UIScrollView, startsOver: Bool, hasSelection: Bool) {
         let current = scrollView.contentOffset.y
         if startsOver {
             offset = current
@@ -5550,21 +5621,22 @@ private final class ReaderPlace {
         } else {
             takeUnobservedScroll(in: scrollView)
         }
-        followsEnd = followsEnd && !isHeld
+        followsEnd = followsEnd && !hasSelection
         observedOffset = current
     }
 
     /// Returns whether the Markdown views set the offset of the scroll view after their changes.
     ///
     /// A table view moves its own offset as the estimated heights of its rows become exact, so the
-    /// views move it only for a reader who follows the end.
+    /// views move it only for a reader who follows the end and has no finger on it.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
-    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
+    ///   - hasSelection: Whether the reader has selected text, which ends following the end.
     /// - Returns: `true` for every scroll view that is not a table view.
-    func movesOffset(of scrollView: UIScrollView, isHeld: Bool) -> Bool {
-        !(scrollView is UITableView) || (followsEnd && !isHeld)
+    func movesOffset(of scrollView: UIScrollView, hasSelection: Bool) -> Bool {
+        !(scrollView is UITableView)
+            || (followsEnd && !hasSelection && !isTouched(scrollView))
     }
 
     /// Returns the content offset that the Markdown views scroll to after their changes.
@@ -5573,19 +5645,25 @@ private final class ReaderPlace {
     ///   - scrollView: The scroll view.
     ///   - shift: The distance that the changes moved the text at the anchor.
     ///   - growth: The points by which the content will have grown when the view scrolls.
-    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
-    /// - Returns: The end of the content if the reader follows the end. Otherwise the place moved
-    ///   by `shift`, which stops at the top and at the end of the content unless the reader drags
-    ///   the scroll view or it decelerates, so that UIKit bounces it back.
+    ///   - hasSelection: Whether the reader has selected text, which ends following the end.
+    /// - Returns: The end of the content if the reader follows the end and has no finger on the
+    ///   scroll view, or as far past it as the offset is while UIKit bounces it back. Otherwise the
+    ///   place moved by `shift`, which stops at the top and at the end of the content unless the
+    ///   reader drags the scroll view or it decelerates.
     func target(
         in scrollView: UIScrollView,
         shift: CGFloat,
         growth: CGFloat,
-        isHeld: Bool
+        hasSelection: Bool
     ) -> CGFloat {
         let end = Self.end(of: scrollView, growth: growth)
-        if followsEnd, !isHeld {
-            return end
+        if followsEnd, !hasSelection, !isTouched(scrollView) {
+            guard scrollView.isDecelerating else {
+                return end
+            }
+            if !isAboveEndAfterTouch {
+                return end + max(0, offset - lastEnd)
+            }
         }
         if scrollView.isTracking || scrollView.isDecelerating {
             return offset + shift
@@ -5593,7 +5671,7 @@ private final class ReaderPlace {
         return max(-scrollView.adjustedContentInset.top, min(offset + shift, end))
     }
 
-    /// Returns how far the place moved by `shift` lies below ``target(in:shift:growth:isHeld:)``,
+    /// Returns how far the place moved by `shift` lies below ``target(in:shift:growth:hasSelection:)``,
     /// or 0 if the place is not on screen below it.
     ///
     /// The distance is more than 0 only while the end of shorter content keeps the offset above
@@ -5602,58 +5680,90 @@ private final class ReaderPlace {
         in scrollView: UIScrollView,
         shift: CGFloat,
         growth: CGFloat,
-        isHeld: Bool
+        hasSelection: Bool
     ) -> CGFloat {
-        guard !takesNextChange, !followsEnd || isHeld else {
+        guard !takesNextChange, !followsEnd || hasSelection else {
             return 0
         }
-        let target = target(in: scrollView, shift: shift, growth: growth, isHeld: isHeld)
+        let target = target(
+            in: scrollView,
+            shift: shift,
+            growth: growth,
+            hasSelection: hasSelection
+        )
         let distance = offset + shift - target
         return distance > 0 && distance < scrollView.bounds.height ? distance : 0
     }
 
     /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
     ///
-    /// If ``movesOffset(of:isHeld:)`` returns `false`, the place only takes the current offset. A
+    /// If ``movesOffset(of:hasSelection:)`` returns `false`, the place only takes the current offset. A
     /// scroll to the end of a collection view or a table view stops the animation with which UIKit
-    /// returns to the end, because UIKit adds the rest of that animation to every other move.
+    /// returns to the end, because UIKit adds the rest of that animation to every other move. The
+    /// bounce ends too if the scroll view has already moved to its new end by itself.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - shift: The distance that the changes moved the text at the anchor.
-    ///   - isHeld: Whether the reader holds the scroll view, which ends following the end.
-    func scroll(_ scrollView: UIScrollView, by shift: CGFloat, isHeld: Bool) {
+    ///   - hasSelection: Whether the reader has selected text, which ends following the end.
+    func scroll(_ scrollView: UIScrollView, by shift: CGFloat, hasSelection: Bool) {
         takeUnobservedScroll(in: scrollView)
-        guard movesOffset(of: scrollView, isHeld: isHeld) else {
+        followsEnd = followsEnd && !hasSelection
+        guard movesOffset(of: scrollView, hasSelection: hasSelection) else {
             offset = scrollView.contentOffset.y
-            followsEnd = false
             return
         }
-        let target = target(in: scrollView, shift: shift, growth: 0, isHeld: isHeld)
-        followsEnd = followsEnd && !isHeld
-        offset = followsEnd ? target : offset + shift
+        let target = target(in: scrollView, shift: shift, growth: 0, hasSelection: hasSelection)
+        if isTouched(scrollView) || isAboveEndAfterTouch && scrollView.isDecelerating {
+            offset += shift
+            lastEnd += shift
+        } else {
+            offset = followsEnd ? target : offset + shift
+            lastEnd = Self.end(of: scrollView, growth: 0)
+            isAboveEndAfterTouch = false
+        }
         isScrolling = true
         defer { isScrolling = false }
         noteAnimation(of: scrollView)
         if animationWasPastEnd, scrollView is UICollectionView || scrollView is UITableView {
             scrollView.stopScrollingAndZooming()
         }
+        if movedToEndInBounce, scrollView.isDecelerating {
+            scrollView.stopScrollingAndZooming()
+        }
+        movedToEndInBounce = false
         guard scrollView.contentOffset.y != target else {
             return
         }
         scrollView.contentOffset.y = target
     }
 
-    /// Takes the place from the scroll view, and follows the end if the scroll view is there.
+    /// Takes the place from the scroll view, and follows the end if the scroll view is there or the
+    /// reader pulls it past the end.
+    ///
+    /// The content can grow under a finger or during a bounce, so a reader who followed the end can
+    /// be above it without having moved. They leave the end once the scroll view moves above the
+    /// last end that they were at. A reader who was above the end when the finger lifted also
+    /// leaves it once the scroll view decelerates upward.
     ///
     /// A table view at its top does not count as being at its end, because its estimated rows can
-    /// be too short to fill it when it opens. Both checks allow for a point, because UIKit rounds
+    /// be too short to fill it when it opens. All checks allow for a point, because UIKit rounds
     /// the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         offset = scrollView.contentOffset.y
-        let isAtEnd = abs(offset - Self.end(of: scrollView, growth: 0)) <= 1
+        let end = Self.end(of: scrollView, growth: 0)
         let isAtTop = offset <= 1 - scrollView.adjustedContentInset.top
-        followsEnd = isAtEnd && !(isAtTop && scrollView is UITableView)
+        let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
+        if offset >= end - 1, isMovedByReader || offset <= end + 1 {
+            followsEnd = !(isAtTop && scrollView is UITableView)
+            lastEnd = end
+            isAboveEndAfterTouch = false
+        } else if isAboveEndAfterTouch {
+            followsEnd =
+                followsEnd && scrollView.isDecelerating && offset >= observedOffset ?? offset
+        } else {
+            followsEnd = followsEnd && isMovedByReader && offset >= lastEnd - 1
+        }
         takesNextChange = false
         viewWithText = nil
         placeBeforeMove = nil
@@ -5700,6 +5810,11 @@ package final class TouchDownRecognizer: UIGestureRecognizer {
     /// lands.
     var onTouchUp: (() -> Void)?
 
+    /// Whether a finger is on the view, if ``onTouchUp`` is not `nil`.
+    var isTouched: Bool {
+        touchCount > 0
+    }
+
     private var touchCount = 0
 
     init() {
@@ -5709,12 +5824,13 @@ package final class TouchDownRecognizer: UIGestureRecognizer {
     }
 
     package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        onTouchDown?(touches)
-        guard onTouchUp != nil else {
-            state = .failed
-            return
+        if onTouchUp != nil {
+            touchCount += touches.count
         }
-        touchCount += touches.count
+        onTouchDown?(touches)
+        if onTouchUp == nil {
+            state = .failed
+        }
     }
 
     package override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {

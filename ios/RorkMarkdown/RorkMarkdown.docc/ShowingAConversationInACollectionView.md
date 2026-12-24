@@ -70,9 +70,6 @@ A reader who is at the end follows it as a reply grows. A reader who is anywhere
 place in the text, also when the width of the collection view changes, such as when the phone turns.
 None of this needs code of yours.
 
-A tap on the chat or a pull past its end while a reply grows can stop the chat from following that
-reply. It follows the next one if the reader scrolls to the end after the reply has ended.
-
 In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A
 chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
 view sets the content offset in all other cases, and a new width can move the text on the screen.

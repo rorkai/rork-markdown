@@ -78,6 +78,39 @@ func readerFollowsATableViewThatMovedBeforeItsContent(growth: CGFloat) async thr
 }
 
 @MainActor
+@Test("A bounce at the end of a table view moves with the end when a reply grows")
+func bounceOfATableViewMovesWithItsEnd() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    table.view.isBouncing = true
+    let end = table.end
+    table.view.contentOffset.y = end + 20
+
+    await table.stream(paragraphs(8))
+    #expect(table.end > end + 20)
+    #expect(abs(table.view.contentOffset.y - table.end - 20) < 1)
+}
+
+@MainActor
+@Test("A bounce of a table view ends at the new end if the table view moved there itself")
+func bounceOfATableViewEndsWhereItMoved() async throws {
+    let table = try await TableWithReply()
+    let end = table.end
+    table.view.contentOffset.y = end
+    table.view.isBouncing = true
+    table.view.contentOffset.y = end + 80
+    await table.change {
+        $0.update(text: paragraphs(19), isComplete: false)
+    } beforeResize: {
+        table.view.bounds.origin.y = table.nextEnd
+    }
+
+    #expect(table.end > end && table.end < end + 80)
+    #expect(table.view.contentOffset.y == table.end)
+}
+
+@MainActor
 @Test("A reply that grows leaves an animated scroll away from the end of a table view alone")
 func replyLeavesAnAnimatedScrollFromTheEndOfATableViewAlone() async throws {
     let table = try await TableWithReplyInARow(text: paragraphs(6))
@@ -92,22 +125,24 @@ func replyLeavesAnAnimatedScrollFromTheEndOfATableViewAlone() async throws {
 }
 
 @MainActor
-@Test("A table view stops following its end when the reader touches it while a reply grows")
-func touchEndsFollowingInATableView() async throws {
+@Test(
+    "A table view stays still under a finger, and follows its end again unless the finger left it",
+    arguments: [0, 60, -40] as [CGFloat]
+)
+func tableViewFollowsItsEndAfterATouch(drag: CGFloat) async throws {
     let table = try await TableWithReply()
     table.view.contentOffset.y = table.end
     let end = table.end
-    await table.change {
-        $0.update(text: paragraphs(30), isComplete: false)
-    } beforeResize: {
-        table.view.touchDown()
-    }
+    table.view.touchDown()
+    table.view.contentOffset.y = end + drag
+    await table.change { $0.update(text: paragraphs(30), isComplete: false) }
+    #expect(table.view.contentOffset.y == end + drag)
     table.view.isTouched = false
     await table.change { $0.update(text: paragraphs(40), isComplete: false) }
 
-    #expect(end > 0)
+    #expect(end + drag > 0)
     #expect(table.end > end)
-    #expect(table.view.contentOffset.y == end)
+    #expect(table.view.contentOffset.y == (drag < 0 ? end + drag : table.end))
 }
 
 /// Returns text with a number of short paragraphs.
@@ -119,7 +154,11 @@ private func paragraphs(_ count: Int) -> String {
 private final class TouchedTableView: UITableView {
     var isTouched = false
 
+    /// Whether the table view counts as bouncing back from past its end.
+    var isBouncing = false
+
     override var isTracking: Bool { isTouched }
+    override var isDecelerating: Bool { isBouncing }
 
     /// Starts a touch that lands in the table view and stays there.
     func touchDown() {
@@ -155,6 +194,11 @@ private struct TableWithReply {
         max(0, view.contentSize.height - view.bounds.height)
     }
 
+    /// The end of the table view once the header has the height of the reply's layout.
+    var nextEnd: CGFloat {
+        max(0, surface.intrinsicContentSize.height - view.bounds.height)
+    }
+
     /// Changes the reply, waits for its layout and gives the header the reply's new height.
     func change(
         _ update: (ReplyDocument) -> Void,
@@ -176,6 +220,11 @@ private struct TableWithReply {
 private final class StillTableView: UITableView {
     var ignoresScrolls = false
     private(set) var ignoredScrolls = 0
+
+    /// Whether the table view counts as bouncing back from past its end.
+    var isBouncing = false
+
+    override var isDecelerating: Bool { isBouncing }
 
     override var contentOffset: CGPoint {
         get { super.contentOffset }
