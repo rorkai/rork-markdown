@@ -56,7 +56,8 @@ func replyScrollsOnceWhileATableViewIgnoresIt() async throws {
     try #require(abs(table.view.contentOffset.y - table.end) < 1)
     table.view.contentInset.bottom = 40
     table.view.ignoresScrolls = true
-    await table.growBeforeItsRow(paragraphs(8))
+    await table.layOut(paragraphs(8))
+    table.resizeReplyView()
 
     #expect(table.view.ignoredScrolls < 10)
 }
@@ -82,10 +83,11 @@ func replyLeavesAnAnimatedScrollFromTheEndOfATableViewAlone() async throws {
     let table = try await TableWithReplyInARow(text: paragraphs(6))
     table.view.contentOffset.y = table.end
     await table.stream(paragraphs(7))
+    await table.layOut(paragraphs(8))
+
     table.view.setContentOffset(.zero, animated: true)
     try #require(table.view.isScrollAnimating)
-
-    await table.stream(paragraphs(8))
+    table.resizeReply()
     #expect(table.view.isScrollAnimating)
 }
 
@@ -220,18 +222,29 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         view.contentSize.height - view.bounds.height
     }
 
-    /// Changes the text of the reply and gives its view the new height, and then its row.
+    /// Changes the text of the reply and gives its view and its row the new height.
+    func stream(_ text: String) async {
+        await layOut(text)
+        resizeReply()
+    }
+
+    /// Changes the text of the reply and waits for its layout, but leaves its view and its row as
+    /// they are.
+    func layOut(_ text: String) async {
+        document.update(text: text, isComplete: false)
+        await document.layout.laidOut()
+    }
+
+    /// Gives the view of the reply the height of its layout, and then its row.
     ///
     /// The view of a row that sizes itself lays out at its new height before the row takes it.
-    func stream(_ text: String) async {
-        await growBeforeItsRow(text)
+    func resizeReply() {
+        resizeReplyView()
         resize(row: 1, to: document.layout.height)
     }
 
-    /// Changes the text of the reply and gives its view the new height, but not its row.
-    func growBeforeItsRow(_ text: String) async {
-        document.update(text: text, isComplete: false)
-        await document.layout.laidOut()
+    /// Gives the view of the reply the height of its layout, but not its row.
+    func resizeReplyView() {
         surface.frame.size.height = document.layout.height
         window.layoutIfNeeded()
     }

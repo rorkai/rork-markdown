@@ -204,10 +204,11 @@ func replyLeavesAnAnimatedScrollFromTheEndAlone() async throws {
     let list = try await ListWithRowsAroundAReply()
     list.scrollToEnd()
     await list.stream(titled(9))
+    await list.layOut { $0.update(text: titled(10), isComplete: false) }
+
     list.view.setContentOffset(.zero, animated: true)
     try #require(list.view.isScrollAnimating)
-
-    await list.stream(titled(10))
+    list.resizeReply()
     #expect(list.view.isScrollAnimating)
 }
 
@@ -408,13 +409,23 @@ private final class ListWithRowsAroundAReply {
         await change { $0.update(text: text, isComplete: false) }
     }
 
-    /// Changes the reply and gives its view the new height, and then its row.
+    /// Changes the reply and gives its view and its row the new height.
+    func change(_ update: (ReplyDocument) -> Void, rowMovesFirst: Bool = false) async {
+        await layOut(update)
+        resizeReply(rowMovesFirst: rowMovesFirst)
+    }
+
+    /// Changes the reply and waits for its layout, but leaves its view and its row as they are.
+    func layOut(_ update: (ReplyDocument) -> Void) async {
+        update(document)
+        await document.layout.laidOut()
+    }
+
+    /// Gives the view of the reply the height of its layout, and then its row.
     ///
     /// The view of a row that sizes itself lays out at its new height before the row takes it. UIKit
     /// can also move the offset for the row before that.
-    func change(_ update: (ReplyDocument) -> Void, rowMovesFirst: Bool = false) async {
-        update(document)
-        await document.layout.laidOut()
+    func resizeReply(rowMovesFirst: Bool = false) {
         surface.frame.size.height = document.layout.height
         if !rowMovesFirst {
             surface.layoutIfNeeded()
