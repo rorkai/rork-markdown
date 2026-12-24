@@ -90,6 +90,22 @@ func textThatLeavesTheScreenAfterANewWidthStays() async throws {
 }
 
 @MainActor
+@Test("A reader at the end stays there at a new width before any reply has changed")
+func readerAtTheEndStaysAtANewWidthBeforeAnyChange() async throws {
+    let list = try await ListWithReply()
+    list.surface.keepsVisibleContentInPlace = false
+    list.view.contentOffset.y = list.end
+    list.surface.keepsVisibleContentInPlace = true
+    list.view.layoutIfNeeded()
+
+    list.view.frame.size.width = 260
+    list.surface.frame.size.width = 260
+    list.growAboveTheReply(by: 200, movesOffset: false)
+    await list.setWidth(260)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
 @Test("A reader in a reply that keeps its width stays there when the collection view gets wider")
 func readerInAReplyThatKeepsItsWidthStaysAtANewWidth() async throws {
     let list = try await ListWithReply()

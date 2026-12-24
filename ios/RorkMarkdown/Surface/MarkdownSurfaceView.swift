@@ -70,6 +70,7 @@ package final class MarkdownSurfaceView: UIView {
             let change = oldValue.map(placeChange(replacing:)) ?? (shift: 0, removesPlace: false)
             oldValue?.removeChangeObserver(self)
             oldValue?.releaseHeight(for: self)
+            oldValue?.selectedUnits = nil
             reply?.addChangeObserver(self) { [weak self] shift in
                 self?.replyDidChange(anchorShift: shift)
             }
@@ -348,6 +349,7 @@ package final class MarkdownSurfaceView: UIView {
     var selection: (start: ReplyTextPosition, end: ReplyTextPosition)? {
         didSet {
             holdSelectedUnitTexts()
+            reply?.selectedUnits = selection.map { ($0.start.unit, $0.end.unit) }
             if selection != nil {
                 let takesHold = Self.selectingView !== self
                 Self.selectingView = self
@@ -5132,6 +5134,10 @@ private final class ReaderPlace {
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
 
+    /// Whether a collection view was at the end of its content when the place last saw it at
+    /// ``width``, or `nil` if all of the content fits.
+    private var wasAtEnd: Bool?
+
     /// The Markdown view whose text the place moves with, or `nil` if the place is an offset.
     ///
     /// After a collection view took a new width, its rows take their heights in several steps, and
@@ -5213,11 +5219,16 @@ private final class ReaderPlace {
     /// The reply is the first one that the reader saw, and it stays at its distance from the place.
     /// Its view scrolls there even if the reply keeps its width, as one at its largest width does.
     /// Without such a reply, the place becomes the offset that UIKit chose. A reader who followed
-    /// the end still does.
+    /// the end still does, and so does one who was there before any reply changed.
     func takeNewWidth(of scrollView: UIScrollView) {
         guard isAtOtherWidth(than: scrollView) else {
             width = scrollView.bounds.width
+            noteWhetherAtEnd(of: scrollView)
             return
+        }
+        if takesNextChange, let wasAtEnd {
+            followsEnd = wasAtEnd
+            takesNextChange = false
         }
         let distances = views.allObjects.compactMap { view in
             view.distanceBelowReaderPlace.map { (view: view, distance: $0) }
@@ -5233,6 +5244,17 @@ private final class ReaderPlace {
         }
         width = scrollView.bounds.width
         observedOffset = scrollView.contentOffset.y
+    }
+
+    /// Notes whether a collection view is at the end of its content, unless it is taking a new
+    /// width.
+    private func noteWhetherAtEnd(of scrollView: UIScrollView) {
+        guard scrollView is UICollectionView, !isAtOtherWidth(than: scrollView) else {
+            return
+        }
+        let end = Self.end(of: scrollView, growth: 0)
+        let fits = end <= -scrollView.adjustedContentInset.top
+        wasAtEnd = fits ? nil : scrollView.contentOffset.y >= end - 1
     }
 
     /// Returns whether the place moves with the text of a view.
@@ -5267,7 +5289,10 @@ private final class ReaderPlace {
     /// width or because a row takes a new height does not count, and neither does a scroll by a
     /// Markdown view.
     func offsetDidMove(in scrollView: UIScrollView) {
-        defer { observedOffset = scrollView.contentOffset.y }
+        defer {
+            observedOffset = scrollView.contentOffset.y
+            noteWhetherAtEnd(of: scrollView)
+        }
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
             !movedWithRowHeights(scrollView)
         else {
@@ -5384,6 +5409,7 @@ private final class ReaderPlace {
             return
         }
         self.heightBeforeResize = nil
+        defer { noteWhetherAtEnd(of: scrollView) }
         if let place = placeBeforeMove, let list = scrollView as? UICollectionView {
             placeBeforeMove = nil
             let top = list.contentOffset.y - place.distance + list.adjustedContentInset.top

@@ -631,6 +631,26 @@ func newWidthKeepsALongParagraphOnScreen(isLongLink: Bool) async {
 }
 
 @MainActor
+@Test("The selected text is complete while the reply lays out at a new width")
+func selectedTextIsCompleteWhileTheReplyLaysOutAtANewWidth() async throws {
+    let jobs = HeldJobs()
+    jobs.isHolding = false
+    let paragraphs = ["First", "Second", "Third"].map { TestBlock.paragraph([.text($0)]) }
+    let reply = unlaidOut(TestDocument(paragraphs), jobs: jobs)
+    await reply.laidOut()
+    reply.didDraw()
+    let start = try #require(reply.textStart)
+    let end = try #require(reply.textEnd)
+    let text = reply.text(from: start, to: end)
+    reply.selectedUnits = (start.unit, end.unit)
+    jobs.isHolding = true
+    reply.estimatesNewWidths = true
+
+    reply.setWidth(150)
+    #expect(reply.text(from: start, to: end) == text)
+}
+
+@MainActor
 @Test("A reply whose blocks are unknown takes the height it answered at a new width")
 func replyWithUnknownBlocksTakesTheHeightItAnswered() async {
     let reply = await laidOutAtOnce(TestDocument([.paragraph([.text("Row")])]))

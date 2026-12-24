@@ -585,6 +585,13 @@ package final class ReplyLayout {
     /// the view sets the anchor again then report the distance of the same content.
     package var anchor: CGFloat = 0
 
+    /// The first and the last unit of the text that the reader selected, or `nil` without a
+    /// selection.
+    ///
+    /// Their blocks and those in between keep their layouts at a new width until the new ones are
+    /// ready, so the selection stays and a copy meanwhile has all of its text.
+    package var selectedUnits: (first: ReplyUnitID, last: ReplyUnitID)?
+
     /// Where the anchor is in a unit that has no layout at the reply's width yet, or `nil`.
     ///
     /// It keeps the anchor at the same part of the unit from the estimated height to the exact one.
@@ -2138,9 +2145,21 @@ package final class ReplyLayout {
     /// Returns whether a drawn block keeps its units at a new width until a job has laid it out.
     ///
     /// A block with a unit too long for the main actor does, because nothing would show in its
-    /// place until the job ends.
+    /// place until the job ends. So does a selected block, because a copy reads its units.
     private func keepsUnitsAtNewWidth(_ entry: Entry) -> Bool {
-        entry.units.contains { $0.shown.sourceLength > Self.largestSynchronousUnit }
+        isSelected(entry)
+            || entry.units.contains { $0.shown.sourceLength > Self.largestSynchronousUnit }
+    }
+
+    /// Returns whether a block holds a part of the selection.
+    private func isSelected(_ entry: Entry) -> Bool {
+        guard let selectedUnits, let index = positions[entry.key],
+            let first = entryIndex(of: selectedUnits.first),
+            let last = entryIndex(of: selectedUnits.last)
+        else {
+            return false
+        }
+        return first <= index && index <= last
     }
 
     /// Records that a view drew the reply.
@@ -2692,23 +2711,6 @@ package final class ReplyLayout {
         let entry = entries[index]
         let unit = id.index - entry.firstUnitIndex
         return entry.units.indices.contains(unit) ? place(unit, of: entry) : nil
-    }
-
-    /// Returns whether a unit has no layout yet, although the reply still has its block.
-    ///
-    /// A new width can drop the units of a block until the block is laid out again. The text of
-    /// such a unit has not changed as far as the reply knows.
-    ///
-    /// - Parameter id: The unit's id.
-    /// - Returns: `false` for a unit with a layout, and for one that the reply no longer has.
-    package func awaitsLayout(of id: ReplyUnitID) -> Bool {
-        guard let index = entryIndex(of: id), !entries[index].isCustom else {
-            return false
-        }
-        let entry = entries[index]
-        return id.index < entry.plan.count
-            && (entry.laidOutRevision == nil || entry.isPartial)
-            && !entry.units.indices.contains(id.index - entry.firstUnitIndex)
     }
 
     /// Returns the records and the source that the layout of a unit shows, with their style.
