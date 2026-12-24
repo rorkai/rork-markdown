@@ -57,11 +57,8 @@ strikethrough, and links for bare URLs and email addresses.
   sideways.
 - Inside a list or a quote, a code block and a table start where the text around them does, and
   neither goes past the edge of the view.
-- TeX math is typeset in place. A formula stands between `$…$` or `\(…\)` in a line of text, and
-  between `$$…$$` or `\[…\]` or in a fenced code block whose info string is `math` on lines of its
-  own. A price such as `$5` stays text. Pass ``MarkdownMathDelimiters`` to
-  ``SwiftUICore/View/markdownMathDelimiters(_:)`` to choose the delimiters that count, or an empty
-  set to turn math off.
+- TeX math is typeset in place, in a line of text and on lines of its own. <doc:ShowingMath> gives the
+  delimiters and the commands.
 - An image shows its alternative text until you pass a ``MarkdownImageRenderer`` to
   ``SwiftUICore/View/markdownImageRenderer(_:)``, as <doc:ShowingImages> describes.
 
@@ -163,6 +160,7 @@ change.
 
 ### Showing Math
 
+- <doc:ShowingMath>
 - ``SwiftUICore/View/markdownMathDelimiters(_:)``
 - ``MarkdownMathDelimiters``
 - ``SwiftUICore/View/markdownMathBlockStyle(_:)``
