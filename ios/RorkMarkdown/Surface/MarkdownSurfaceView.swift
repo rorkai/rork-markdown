@@ -5147,6 +5147,10 @@ private final class ReaderPlace {
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
 
+    /// Whether the animation that scrolls the scroll view has been past the end of the content, as
+    /// UIKit's return to the end is.
+    private var animationWasPastEnd = false
+
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
 
@@ -5314,6 +5318,7 @@ private final class ReaderPlace {
         else {
             return
         }
+        noteAnimation(of: scrollView)
         let place = placeBeforeMove(in: scrollView)
         guard !(followsEnd || takesNextChange) || !isPastEnd(of: scrollView) else {
             offset = scrollView.contentOffset.y
@@ -5333,6 +5338,18 @@ private final class ReaderPlace {
     private func isPastEnd(of scrollView: UIScrollView) -> Bool {
         scrollView is UICollectionView && !scrollView.isTracking && !scrollView.isDecelerating
             && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
+    }
+
+    /// Notes whether the animation that scrolls the scroll view has been past the end.
+    ///
+    /// An app's scroll from the end to an earlier message never is, so the views tell it from
+    /// UIKit's return to the end and leave it alone. A move that UIKit makes before the content
+    /// grows can look as if the offset were past the end, so it must not count here.
+    private func noteAnimation(of scrollView: UIScrollView) {
+        animationWasPastEnd =
+            scrollView.isScrollAnimating
+            && (animationWasPastEnd
+                || scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1)
     }
 
     /// Returns the number of rows in a collection view, which is 0 for any other scroll view.
@@ -5429,6 +5446,7 @@ private final class ReaderPlace {
             return
         }
         self.heightBeforeResize = nil
+        noteAnimation(of: scrollView)
         defer { noteWhetherAtEnd(of: scrollView) }
         if scrollView is UITableView, !followsEnd, !takesNextChange,
             scrollView.contentOffset.y == offset
@@ -5605,9 +5623,8 @@ private final class ReaderPlace {
         offset = followsEnd ? target : offset + shift
         isScrolling = true
         defer { isScrolling = false }
-        if scrollView.isScrollAnimating, isPastEnd(of: scrollView) || followsEnd,
-            scrollView is UICollectionView || scrollView is UITableView
-        {
+        noteAnimation(of: scrollView)
+        if animationWasPastEnd, scrollView is UICollectionView || scrollView is UITableView {
             scrollView.stopScrollingAndZooming()
         }
         guard scrollView.contentOffset.y != target else {

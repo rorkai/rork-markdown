@@ -77,6 +77,19 @@ func readerFollowsATableViewThatMovedBeforeItsContent(growth: CGFloat) async thr
 }
 
 @MainActor
+@Test("A reply that grows leaves an animated scroll away from the end of a table view alone")
+func replyLeavesAnAnimatedScrollFromTheEndOfATableViewAlone() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    table.view.setContentOffset(.zero, animated: true)
+    try #require(table.view.isScrollAnimating)
+
+    await table.stream(paragraphs(8))
+    #expect(table.view.isScrollAnimating)
+}
+
+@MainActor
 @Test("A table view stops following its end when the reader touches it while a reply grows")
 func touchEndsFollowingInATableView() async throws {
     let table = try await TableWithReply()

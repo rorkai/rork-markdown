@@ -180,6 +180,19 @@ func readerBelowTheLastLinesOfAReplyKeepsTheirText() async throws {
     #expect(abs(list.view.contentOffset.y - offset - growth) < 1)
 }
 
+@MainActor
+@Test("A reply that grows leaves an animated scroll away from the end of a collection view alone")
+func replyLeavesAnAnimatedScrollFromTheEndAlone() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+    await list.stream(titled(9))
+    list.view.setContentOffset(.zero, animated: true)
+    try #require(list.view.isScrollAnimating)
+
+    await list.stream(titled(10))
+    #expect(list.view.isScrollAnimating)
+}
+
 extension SelectionTests {
     @Test("A selection stays when a collection view gets another width")
     func selectionStaysAtANewWidth() async throws {
