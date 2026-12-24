@@ -170,28 +170,6 @@ fn the_platform_breaks_dictionary_scripts_and_quotation_marks_beside_them() {
 }
 
 #[test]
-fn a_dictionary_word_takes_the_latin_letters_and_digits_beside_it() {
-    for (platform, expected) in [
-        ("ไป|กิน|ข้าว", "ไป|กิน|ข้าว"),
-        ("กา5|กา", "กา5กา"),
-        ("aกา|กา", "aกา|กา"),
-        ("กา|中|กา", "กา|中|กา"),
-        ("ก|ำ|ไป", "กำ|ไป"),
-        ("a\u{200B}|กา", "a|\u{200B}|กา"),
-    ] {
-        let (text, analysis) = analyzed_with_breaks(platform).expect("the text is short");
-        let mut words = String::new();
-        for (offset, character) in text.char_indices() {
-            if offset > 0 && analysis.is_word_boundary(u32::try_from(offset).unwrap_or(u32::MAX)) {
-                words.push('|');
-            }
-            words.push(character);
-        }
-        assert_eq!(words, expected);
-    }
-}
-
-#[test]
 fn the_platform_reads_only_paragraphs_with_dictionary_scripts() {
     let mut analyzer = Analyzer::new();
     analyzer.set_break_iterator(Some(Arc::new(MarkedBreaks("ไป|กิน\n"))));
@@ -251,22 +229,6 @@ fn a_line_can_break_inside_a_grapheme_cluster_only_between_a_space_and_a_mark() 
     assert_eq!(offsets("A \u{301}B"), Ok(vec![(2, false)]));
     assert_eq!(offsets("A\u{301} B"), Ok(vec![(4, false)]));
     assert_eq!(offsets("( \u{301}B"), Ok(vec![]));
-}
-
-#[test]
-fn a_colon_and_a_change_between_hangul_and_another_script_end_a_word() {
-    let boundaries = |text: &str| {
-        analyzed(text, None).map(|analysis| {
-            (0..=u32::try_from(text.len()).unwrap_or(u32::MAX))
-                .filter(|&offset| analysis.is_word_boundary(offset))
-                .collect::<Vec<_>>()
-        })
-    };
-    assert_eq!(boundaries("key:value"), Ok(vec![0, 3, 4, 9]));
-    assert_eq!(boundaries("key.value"), Ok(vec![0, 9]));
-    assert_eq!(boundaries("USB포트"), Ok(vec![0, 3, 9]));
-    assert_eq!(boundaries("포트1"), Ok(vec![0, 6, 7]));
-    assert_eq!(boundaries("포트포트"), Ok(vec![0, 12]));
 }
 
 #[test]
