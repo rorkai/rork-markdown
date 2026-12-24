@@ -166,7 +166,7 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
             firstLineHeadIndent: 30
         ),
         ParagraphStyleSample(
-            name: "a tab that push-out could move to an indented line",
+            name: "a tab that ends the line before an indented one",
             text: "abc\txyz",
             width: 60,
             headIndent: 30,
@@ -391,11 +391,11 @@ struct ParagraphStyleSample: CustomTestStringConvertible, Sendable {
         ),
     ]
 
-    /// The paragraph style that TextKit lays the sample out with, which breaks lines with the
-    /// standard strategy as the renderer does.
+    /// The paragraph style that TextKit lays the sample out with, which breaks lines with the same
+    /// strategy as the renderer.
     var paragraphStyle: NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.lineBreakStrategy = .standard
+        style.lineBreakStrategy = .hangulWordPriority
         style.baseWritingDirection = direction
         style.firstLineHeadIndent = firstLineHeadIndent
         style.headIndent = headIndent
