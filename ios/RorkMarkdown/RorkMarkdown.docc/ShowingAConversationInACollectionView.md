@@ -74,6 +74,20 @@ In a `UITableView`, the views only follow the end, once the reader or your app h
 chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
 view sets the content offset in all other cases, and a new width can move the text on the screen.
 
+A table view also ignores a finger that lands on a growing row while it animates the new height of
+that row, so a reader often cannot scroll during a reply (iPhone 17 Pro with iOS 27.0.1 and iOS 27.2
+simulator, 2026-12-24). Use a cell that takes its height without the animation.
+
+```swift
+final class ReplyCell: UITableViewCell {
+    override func invalidateIntrinsicContentSize() {
+        UIView.performWithoutAnimation {
+            super.invalidateIntrinsicContentSize()
+        }
+    }
+}
+```
+
 ### Set styles inside the configuration
 
 Put the modifiers of a Markdown view inside the `UIHostingConfiguration`. In a UIKit app, no SwiftUI
