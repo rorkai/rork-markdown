@@ -492,8 +492,9 @@ extension ReplyLayout {
     /// select a word that is scrolled out of view, it is the position at the nearest word that shows
     /// in the same line of code or row of a table instead.
     ///
-    /// UIKit asks for the position again during a long press and extends the selection to it. The
-    /// answer is therefore the same for a long press and for a handle of the selection.
+    /// UIKit asks for the position again during a long press and extends the selection to it (iOS
+    /// 27.2 simulator, 2026-12-23). The answer is therefore the same for a long press and for a
+    /// handle of the selection.
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the reply.
