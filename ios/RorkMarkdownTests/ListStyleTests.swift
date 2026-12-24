@@ -58,7 +58,7 @@ extension UnitLayout {
 private struct ChatListStyle: MarkdownListStyle {
     func makeBody(configuration: Configuration) -> MarkdownList {
         configuration.content
-            .indentationWidth(configuration.level > 1 ? 22 : configuration.isOrdered ? 30 : 16)
+            .indentationWidth(configuration.level > 1 ? 22 : configuration.isOrdered ? 40 : 16)
             .markerSpacing(9.7)
             .bulletSize(6.3)
             .markerForegroundStyle(.red)
@@ -82,11 +82,11 @@ func listStylePlacesItems(engine: TextEngine) async throws {
         let unit = units.first { $0.layout.text.contains(word) }
         return try #require(unit).layout.start(of: word)
     }
-    #expect(zip(starts, [16, 38, 25, 25, 30, 52]).allSatisfy { abs($0 - $1) < 0.01 }, "\(starts)")
+    #expect(zip(starts, [16, 38, 25, 25, 40, 62]).allSatisfy { abs($0 - $1) < 0.01 }, "\(starts)")
     let shapes = units.flatMap(\.layout.shapes)
     let markers = shapes.map { [$0.frame.minX, $0.frame.width] }
     let expected: [[CGFloat]] = [
-        [0, 6.3], [16, 6.93], [0, 15], [0, 15], [0, 15], [30, 6.93],
+        [0, 6.3], [16, 6.93], [0, 15], [0, 15], [0, 15], [40, 6.93],
     ]
     #expect(
         zip(markers.joined(), expected.joined()).allSatisfy { abs($0 - $1) < 0.01 },

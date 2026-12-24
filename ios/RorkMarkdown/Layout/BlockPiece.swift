@@ -37,7 +37,7 @@ package struct BlockPiece: Sendable {
         /// The number of items in the whole list, which sets the width of its markers.
         package var itemCount: Int
 
-        /// The number of digits in the largest number of the list.
+        /// The number of digits that the list keeps room for.
         var markerDigits: Int
     }
 
@@ -503,10 +503,10 @@ extension PatchRecord {
         Int(values.first ?? 1) + max(0, itemCount - 1)
     }
 
-    /// Returns the number of digits in the largest number of an ordered list with a number of
-    /// items, which sets the width of its markers.
+    /// Returns the number of digits that an ordered list with a number of items keeps room for,
+    /// which are those of its largest number and at least ``ListMarkers/minimumDigits``.
     func markerDigits(itemCount: Int) -> Int {
-        String(lastNumber(itemCount: itemCount)).count
+        max(ListMarkers.minimumDigits, String(lastNumber(itemCount: itemCount)).count)
     }
 
     /// The text that follows each number of an ordered list.

@@ -11,7 +11,7 @@ import UIKit
 /// struct ChatListStyle: MarkdownListStyle {
 ///     func makeBody(configuration: Configuration) -> MarkdownList {
 ///         configuration.content
-///             .indentationWidth(configuration.isOrdered ? 30 : 16)
+///             .indentationWidth(configuration.isOrdered ? 36 : 16)
 ///             .markerSpacing(10)
 ///             .bulletSize(6)
 ///             .tint(.accentColor)
@@ -29,14 +29,15 @@ public struct MarkdownList: Hashable, Sendable {
     /// Returns the list with a distance from the leading edge of the text around it to the text of
     /// its items.
     ///
-    /// Markers start at the leading edge. The width is the least distance, and an item whose marker
-    /// needs more room together with the ``markerSpacing(_:)`` starts its text further in. In an
-    /// ordered list, all items start as far in as the widest number needs.
+    /// The width is the least distance, and an item whose marker needs more room together with the
+    /// ``markerSpacing(_:)`` starts its text further in. In a bulleted list, markers start at the
+    /// leading edge. In an ordered list, they end right before the text.
     ///
-    /// So when a list reaches its tenth item while it streams in, the text of all its items moves
-    /// further in, and some lines can wrap again. A width with room for a number of two digits and
-    /// the ``markerSpacing(_:)`` keeps the text in place. At the default text size and spacing,
-    /// that takes 32 points.
+    /// All items of an ordered list start their text at the same place. The list keeps room for
+    /// numbers of two digits from its first item, so the text stays in place when the tenth item
+    /// streams in. At the default text size and spacing, that takes 32 points, also if the width is
+    /// smaller. When the numbers of a list that streams in reach 100 and the width has no room for
+    /// three digits, the text of all its items moves further in once, and some lines can wrap again.
     ///
     /// Indents stop growing at half the width of the reply, so that a deep list keeps room for its
     /// text.
@@ -51,8 +52,10 @@ public struct MarkdownList: Hashable, Sendable {
 
     /// Returns the list with a space between each marker and the text of its item.
     ///
-    /// The spacing is the least space, and it is larger where the marker needs less room than the
-    /// ``indentationWidth(_:)`` leaves. A marker that needs more moves the text of its item.
+    /// In an ordered list, every number stands this far from its text, and at least one point. In a
+    /// bulleted list, the spacing is the least space, and it is larger where the marker needs less
+    /// room than the ``indentationWidth(_:)`` leaves. A marker that needs more moves the text of its
+    /// item.
     ///
     /// - Parameter spacing: The space in points.
     /// - Returns: A copy of the list with the space.

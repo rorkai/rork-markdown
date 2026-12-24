@@ -103,6 +103,69 @@ func itemMarkerBeforeQuote(isNested: Bool) throws {
     #expect(markers.last == (isNested ? listIndent : 0), "\(markers)")
 }
 
+@Test(
+    "The numbers of a list end right before its text, in a quote and in another list too",
+    arguments: [false, true],
+    [6, 0] as [CGFloat]
+)
+func numbersEndRightBeforeTheText(isNested: Bool, spacing: CGFloat) throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "AmericanTypewriter", size: 17))
+    style.lists.updateEach { $0.markerSpacing = spacing }
+    let item = (task: Bool?.none, blocks: [TestBlock.paragraph([.text("a")])])
+    let items = Array(repeating: item, count: 99)
+    var block = TestBlock.list(TestList(isOrdered: true, items: items))
+    if isNested {
+        block = .list(TestList(items: [(nil, [.paragraph([.text("b")]), .quote([block])])]))
+    }
+    let document = TestDocument([block])
+    let string = BlockText(
+        block: document.blocks[0],
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width
+    ).string
+    var indents: Set<CGFloat> = []
+    for number in 1...99 {
+        let marker = (string.string as NSString).range(of: "\(number).\ta")
+        let paragraph = try #require(
+            string.attribute(.paragraphStyle, at: marker.location, effectiveRange: nil)
+                as? NSParagraphStyle
+        )
+        let text = string.attributedSubstring(
+            from: NSRange(location: marker.location, length: marker.length - 2)
+        )
+        let line = CTLineCreateWithAttributedString(text as CFAttributedString)
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let space = paragraph.headIndent - paragraph.firstLineHeadIndent - width
+        #expect(abs(space - max(1, spacing)) < 0.01, "\(number) has \(space) points after it.")
+        indents.insert(paragraph.headIndent)
+    }
+    #expect(indents.count == 1, "\(indents)")
+}
+
+@Test("The number beside a heading ends right before the heading")
+func numberBesideAHeadingEndsRightBeforeIt() throws {
+    let style = TextSize.standard.style
+    let heading = TestBlock.heading(1, [.text("a")])
+    let document = TestDocument([.list(TestList(isOrdered: true, items: [(nil, [heading])]))])
+    let string = BlockText(
+        block: document.blocks[0],
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width
+    ).string
+    let paragraph = try #require(
+        string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    )
+    let marker = string.attributedSubstring(from: NSRange(location: 0, length: 2))
+    let line = CTLineCreateWithAttributedString(marker as CFAttributedString)
+    let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    let space = paragraph.headIndent - paragraph.firstLineHeadIndent - width
+    #expect(marker.string == "1.")
+    #expect(abs(space - style.lists[level: 1, isOrdered: true].markerSpacing) < 0.01, "\(space)")
+}
+
 @Test("Every three-digit last number indents an ordered list as far, so streamed items line up")
 func orderedListIndentKeepsToTheDigitCount() throws {
     var style = TextSize.standard.style
@@ -192,6 +255,13 @@ func outerMarkersKeepTheirRoomUnderTheIndentLimit() throws {
         width: 128
     )
     #expect(ordered.string.string == "111.\t◦\tx")
+    style.body.font = TextSize.standard.style.body.font
+    let doneTask = TestBlock.list(TestList(items: [(task: true, blocks: [bullet])]))
+    let numberedTask = blockText(
+        of: .list(TestList(isOrdered: true, items: [(nil, [doneTask])])),
+        width: 140
+    )
+    #expect(numberedTask.string.string == "1.\t\t▪\u{FE0E}\tx")
     style.body.font = try #require(UIFont(name: "Georgia", size: 32))
     let numbered = TestBlock.list(
         TestList(isOrdered: true, items: [(nil, [.paragraph([.text("a")])])])

@@ -106,15 +106,17 @@ func removalAtTheEndOfAnItemStartsAtThatItem() throws {
     #expect(try firstChangedUnit(from: before, to: after, fromRecord: changed) == 0)
 }
 
-@Test("A numbered list builds every item again when its largest number gains a digit")
+@Test("A numbered list builds every item again when its largest number gets a third digit")
 func widerNumbersRestartTheList() throws {
-    let nine = list(9, isOrdered: true)
-    let ten = list(10, isOrdered: true)
-    let eleven = list(11, isOrdered: true)
-    let nineRecords = try #require(nine.blocks.first).records.count
-    let tenRecords = try #require(ten.blocks.first).records.count
-    #expect(try firstChangedUnit(from: nine, to: ten, fromRecord: nineRecords) == 0)
-    #expect(try firstChangedUnit(from: ten, to: eleven, fromRecord: tenRecords) == 9)
+    func firstChangedUnit(whenItemsFollow count: Int) throws -> Int {
+        let before = list(count, isOrdered: true)
+        let records = try #require(before.blocks.first).records.count
+        let after = list(count + 1, isOrdered: true)
+        return try RorkMarkdownTests.firstChangedUnit(from: before, to: after, fromRecord: records)
+    }
+    #expect(try firstChangedUnit(whenItemsFollow: 9) == 8)
+    #expect(try firstChangedUnit(whenItemsFollow: 10) == 9)
+    #expect(try firstChangedUnit(whenItemsFollow: 99) == 0)
 }
 
 @Test("A code block splits into runs of 32 whole lines when a line has more than one segment")

@@ -6,7 +6,8 @@ package struct ListLevelStyle: Equatable, Sendable {
     ///
     /// An item moves its text further when its marker and ``markerSpacing`` need the room. The
     /// items of an ordered list all move as far as the widest number with as many digits as the
-    /// last one needs, as ``ListMarkers`` finds it, or as the last number needs when that is more.
+    /// last one needs, and with at least two, as ``ListMarkers`` finds it, or as the last number
+    /// needs when that is more.
     package var indent: CGFloat
 
     /// The smallest space in points between a marker and the text of its item.
