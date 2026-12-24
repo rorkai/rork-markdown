@@ -40,6 +40,8 @@ Some shapes turn sentences into notes that the reader has to rebuild, so they st
 
 The README is the one exception to the rule on bold. An item of a list there may open with a short bold phrase, as READMEs on GitHub often do, and the prose check allows that in a README list item only.
 
+The pictures of the README are uploads to the pull request that added them. GitHub shows an upload to everyone only while an issue, a pull request or a comment links to it (2026-12-24). A comment on that pull request therefore links to every picture, and nobody deletes it.
+
 `make lint` and the pull request check reject semicolons, dashes, bold lead-ins and label pairs. They parse the Markdown and read only the text a reader sees, so code, link destinations and HTML never trip them. Someone else's words keep their own punctuation when you put them in quotation marks or a block quote. Whether a sentence reads well in one pass is for the author and the reviewer.
 
 ## Doc comments

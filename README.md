@@ -11,14 +11,14 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat)](LICENSE)
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/05c59c96-354f-4278-aad2-ccf835cca1fa">
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="https://github.com/user-attachments/assets/d140985e-3339-476e-8f13-89384b505ebd">
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/6cf079cf-b72f-491d-b135-25c574be7206">
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/user-attachments/assets/a0a9d0a9-3699-4415-ae25-5d80771a2e28">
-  <source media="(max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/9942cebb-41ca-4de3-9a0a-812a64b2ebd9">
-  <source media="(max-width: 600px)" srcset="https://github.com/user-attachments/assets/b6c9c62f-0616-48e7-a570-eaafb4095687">
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/85f73e9b-df4b-4e63-b5f1-69b50a44bc30">
-  <img src="https://github.com/user-attachments/assets/f82adf47-d141-41db-9980-22cd9ee3a532" width="838" alt="Markdown arrives a few characters at a time, and beside it a phone shows them as text, a formula, a table and a code block.">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/3bab4cc9-eb2d-4729-881c-c2972fad8537">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="https://github.com/user-attachments/assets/39277d0b-0b75-476e-b4cb-71b68219651c">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/99aa16dd-0a74-4da8-ae20-c5b07a753314">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/user-attachments/assets/92ce3f06-2ac6-4f55-9db6-8da2583e2698">
+  <source media="(max-width: 600px) and (prefers-color-scheme:dark)" srcset="https://github.com/user-attachments/assets/4a9fb4af-75f9-427d-a68d-bfb58d5a0df6">
+  <source media="(max-width: 600px)" srcset="https://github.com/user-attachments/assets/63382119-f6de-4384-9d60-f146962f5956">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/2ffa2711-7125-4ade-b356-9352b0ca8bb9">
+  <img src="https://github.com/user-attachments/assets/393ffbd4-d905-489b-90cd-432d7186e4a3" width="838" alt="Markdown arrives a few characters at a time, and beside it a phone shows them as text, a formula, a table and a code block.">
 </picture>
 
 </div>
@@ -36,15 +36,15 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/c07cb17a-82db-40fe-98ec-df72d9debdba">
-        <img src="https://github.com/user-attachments/assets/821c4dd8-feac-4c00-9e17-94fc49d90ed8" alt="A formula for the spread of readings, between two lines of text with formulas in them.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/34630663-3e79-4b14-8faa-62f3c6a6f1d7">
+        <img src="https://github.com/user-attachments/assets/c38ec84d-ea12-4f6f-8739-cb95930e46c8" alt="A formula for the spread of readings, between two lines of text with formulas in them.">
       </picture>
       <p>TeX in a line of text and on its own</p>
     </td>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/23287155-aaf1-413c-9c1d-90f5efa4c43c">
-        <img src="https://github.com/user-attachments/assets/1f39d043-22c5-46fa-a943-0e1167dc5749" alt="A table of rain gauges with a link, bold text and formulas in its cells.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/afa99cf4-ff75-47e6-8c4a-f7a4e9dfc66f">
+        <img src="https://github.com/user-attachments/assets/8b557158-0a2d-4407-afac-f215ee2604ff" alt="A table of rain gauges with a link, bold text and formulas in its cells.">
       </picture>
       <p>Links and formulas in the cells of a table</p>
     </td>
@@ -52,15 +52,15 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
   <tr>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/397f7426-ff4c-4301-b4cf-f1cb6b1ce028">
-        <img src="https://github.com/user-attachments/assets/8bb7a7e1-b460-411a-96cf-b08fc4a908cc" alt="A Swift function in color, below the name of its language and a copy button.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/30858850-3104-4ac7-8e74-3672b3dfd6ce">
+        <img src="https://github.com/user-attachments/assets/c1c58095-47c8-4ed2-8c62-57237dec6a72" alt="A Swift function in color, below the name of its language and a copy button.">
       </picture>
       <p>Code in the colors of your highlighter</p>
     </td>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/9de40344-568c-4770-9502-9d75863d2bb0">
-        <img src="https://github.com/user-attachments/assets/17b71ced-53c6-4b25-b044-68614acff114" alt="A selection with its two handles, which runs from a paragraph through a list into a table.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/bb2129c7-f719-4be7-9837-263417a40ab6">
+        <img src="https://github.com/user-attachments/assets/7a7dde04-5b83-4f29-8aaf-0238f6ecfb5e" alt="A selection with its two handles, which runs from a paragraph through a list into a table.">
       </picture>
       <p>A selection from a paragraph into a table</p>
     </td>
@@ -68,15 +68,15 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
   <tr>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/38cf1b75-c0b9-4a90-b52e-dff743ca0223">
-        <img src="https://github.com/user-attachments/assets/fa249d1f-59d3-4cbc-823f-3ef0ac70f487" alt="A reply with indigo headings, teal bullets and an orange line beside a quote.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e1dc4573-3cac-4392-998b-9aa1589d039d">
+        <img src="https://github.com/user-attachments/assets/30834715-d64b-4c0d-980c-2cd51b68ada9" alt="A reply with indigo headings, teal bullets and an orange line beside a quote.">
       </picture>
       <p>Your own fonts, colors and bullets</p>
     </td>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/60e3e8a3-cc0b-4184-b0fc-77123d0f5f56">
-        <img src="https://github.com/user-attachments/assets/cbd95a69-c6c5-412c-8aef-57248c2dd401" alt="An Arabic reply whose heading, list and quote start on the right.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/3ec75017-212f-484e-8c8b-97209b582dc5">
+        <img src="https://github.com/user-attachments/assets/1f3ce964-77f5-4270-9086-411108038646" alt="An Arabic reply whose heading, list and quote start on the right.">
       </picture>
       <p>Arabic text, with its bullets on the right</p>
     </td>
