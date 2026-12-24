@@ -190,6 +190,29 @@ func onlyAWideDisplayFormulaHasACard() async throws {
 }
 
 @MainActor
+@Test("The box of a display formula keeps its round corners when the formula gets too wide")
+func displayFormulaKeepsItsRoundCornersInACard() async throws {
+    var style = TextSize.standard.style
+    style.mathBlockBackground = BlockBackground(color: .yellow, cornerRadius: 200)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: style,
+        laysOutTextWithCore: true,
+        mathDelimiters: .all
+    )
+    let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
+    document.update(text: "$$a_{0} x^{0}", isComplete: false)
+    await document.layout.laidOut()
+    let box = try #require(document.layout.backgrounds(in: area).first)
+    #expect(box.background.cornerRadius == box.frame.height / 2)
+
+    document.update(text: "$$\(sum)$$", isComplete: true)
+    await document.layout.laidOut()
+    let card = try #require(document.layout.cards(in: area).first)
+    #expect(card.background?.cornerRadius == card.frame.height / 2)
+}
+
+@MainActor
 @Test("A wide matrix scrolls with the ends of its rules, and a selection takes in all of it")
 func wideMatrixKeepsItsRules() async throws {
     let cells = Array(repeating: "a_{0} + a_{1} x + a_{2} x^{2}", count: 5)

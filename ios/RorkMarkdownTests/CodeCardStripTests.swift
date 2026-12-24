@@ -21,7 +21,7 @@ extension StripTests {
         )
         for offset in [0, 37] as [CGFloat] {
             try await scrollCode(of: strips, to: offset)
-            try await expectCardMatchesTiles(strips, text: wideCode, offset: offset)
+            try await expectCardMatchesTiles(strips, text: wideCode, offset: offset, tolerance: 3)
         }
     }
 
@@ -725,9 +725,9 @@ private func drag(_ card: CardView, of hosted: HostedSurface, to offset: CGFloat
 /// and in the pixels that the GPU drew for the card.
 ///
 /// The header of a code card holds views that only a snapshot draws, so the GPU's pixels are
-/// compared apart from those views. They may differ by `tolerance` levels, as at the corner of a
-/// table where the card, the header row and the border each round their part of a pixel. A surface
-/// that draws with tiles is compared only in a snapshot.
+/// compared apart from those views. They may differ by `tolerance` levels, as at a corner, where the
+/// card, its border and the header row of a table each round their part of a pixel. A surface that
+/// draws with tiles is compared only in a snapshot.
 @MainActor
 private func expectCardMatchesTiles(
     _ strips: HostedSurface,

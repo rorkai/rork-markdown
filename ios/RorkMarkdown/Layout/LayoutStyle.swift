@@ -171,6 +171,20 @@ package struct BlockBackground: Equatable, Sendable {
         self.borderColor = borderColor
         self.borderWidth = borderWidth
     }
+
+    /// Returns the background with a corner radius of at most half the width and half the height of
+    /// a box, as in a rounded rectangle of SwiftUI.
+    ///
+    /// With a larger radius, Core Animation draws the sides of a short box with a point in the
+    /// middle (iOS 27.2 simulator, 2026-12-24).
+    ///
+    /// - Parameter size: The size of the box in points.
+    /// - Returns: The background to draw in the box.
+    package func limitingCornerRadius(to size: CGSize) -> BlockBackground {
+        var background = self
+        background.cornerRadius = min(cornerRadius, size.width / 2, size.height / 2)
+        return background
+    }
 }
 
 /// The values that a style gives the blocks that the reply stacks, by the kind of the block.
@@ -813,7 +827,7 @@ extension LayoutStyle {
 
     /// The space in points between the edges of a code block and its code, before the row at its
     /// top.
-    package static let codeBlockInsets = BlockPadding(top: 8, left: 16, bottom: 20, right: 16)
+    package static let codeBlockInsets = BlockPadding(top: 12, left: 16, bottom: 12, right: 16)
 
     /// The space in points between the edges of a display formula's block and the formula.
     package static let mathBlockInsets = BlockPadding(top: 4, bottom: 4)

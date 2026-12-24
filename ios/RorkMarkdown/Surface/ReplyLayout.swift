@@ -273,8 +273,10 @@ package struct PlacedCard {
     package let style: LayoutStyle
 
     /// The color, the corners and the border of the card, or `nil` for a card without them.
+    ///
+    /// Its corner radius is at most half the width and half the height of the card.
     package var background: BlockBackground? {
-        kind.background(in: style)
+        kind.background(in: style)?.limitingCornerRadius(to: frame.size)
     }
 
     /// The look of the row with the language and the copy button, which only code blocks have.
@@ -2285,16 +2287,17 @@ package final class ReplyLayout {
                     of: entry.plan
                 )
             {
+                let frame = CGRect(
+                    x: 0,
+                    y: top,
+                    width: width,
+                    height: padding.top + entry.height + padding.bottom
+                )
                 placed.append(
                     PlacedBackground(
                         id: PlacedBackground.ID(block: entry.key.id),
-                        frame: CGRect(
-                            x: 0,
-                            y: top,
-                            width: width,
-                            height: padding.top + entry.height + padding.bottom
-                        ),
-                        background: background
+                        frame: frame,
+                        background: background.limitingCornerRadius(to: frame.size)
                     )
                 )
             }
