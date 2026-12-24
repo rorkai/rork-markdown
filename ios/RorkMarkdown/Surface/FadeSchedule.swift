@@ -1,0 +1,114 @@
+import QuartzCore
+
+/// When each word that a reply gains while it streams starts to fade in.
+///
+/// The schedule names a word by its place in the reply's source. The source only grows while the
+/// reply streams, so a word keeps its time in every new layout, and also when later text turns it
+/// into a link or a heading.
+struct FadeSchedule {
+    /// The time in seconds that a word takes to fade in.
+    static let duration: CFTimeInterval = 0.25
+
+    /// The longest time in seconds from an update to the start of its last word.
+    static let longestDelay: CFTimeInterval = 0.25
+
+    /// The longest time in seconds between the starts of two words.
+    static let longestWordDelay: CFTimeInterval = 0.03
+
+    /// The shortest time in seconds between the starts of two words, which is one frame of a fade.
+    ///
+    /// If an update adds more words than that leaves room for, some of them start together.
+    static let shortestWordDelay: CFTimeInterval = 1.0 / 60
+
+    /// The text from an offset in the source on, up to the next step.
+    private struct Step {
+        let offset: Int
+        let start: CFTimeInterval
+    }
+
+    /// The steps that still fade in, in the order of the source and of their starts.
+    private var steps: [Step] = []
+
+    /// The offset in the source where the text ends that the view has shown.
+    private(set) var shownEnd: Int
+
+    private var latestStart: CFTimeInterval = -.infinity
+    private var latestUpdate: CFTimeInterval = -.infinity
+
+    /// Creates a schedule for a view that already shows text, which does not fade in.
+    ///
+    /// - Parameter shownEnd: The offset in the source where that text ends.
+    init(shownEnd: Int) {
+        self.shownEnd = shownEnd
+    }
+
+    /// The time at which the last word has faded in, or `nil` when no word fades in.
+    var end: CFTimeInterval? {
+        steps.last.map { $0.start + Self.duration }
+    }
+
+    /// Schedules the words that an update adds.
+    ///
+    /// The words start one after another, and after the words of the updates before. They spread
+    /// over the time that passed since the last update, which is about when the next one comes.
+    /// Words that still wait for their start then never pile up while updates keep coming.
+    ///
+    /// - Parameters:
+    ///   - words: The offsets in the source where the new words start, in order. All of them lie
+    ///     at or after ``shownEnd``.
+    ///   - end: The offset in the source where the text ends that the view shows now.
+    ///   - now: The time at which the view shows the update.
+    mutating func add(_ words: [Int], through end: Int, at now: CFTimeInterval) {
+        steps.removeAll { $0.start + Self.duration <= now }
+        shownEnd = max(shownEnd, end)
+        guard !words.isEmpty else {
+            return
+        }
+        let first = max(now, latestStart)
+        let last = now + min(Self.longestDelay, now - latestUpdate)
+        let span = max(0, last - first)
+        let groups = min(words.count, max(1, Int((span / Self.shortestWordDelay).rounded())))
+        let delay = min(Self.longestWordDelay, span / Double(groups))
+        let continues = latestStart > now
+        for group in 0..<groups {
+            let start = first + delay * Double(continues ? group + 1 : group)
+            steps.append(Step(offset: words[group * words.count / groups], start: start))
+            latestStart = start
+        }
+        latestUpdate = now
+    }
+
+    /// Returns when the text at an offset in the source starts to fade in.
+    ///
+    /// - Parameters:
+    ///   - offset: The offset in the source.
+    ///   - now: The current time.
+    /// - Returns: `nil` when the text shows already.
+    func start(at offset: Int, now: CFTimeInterval) -> CFTimeInterval? {
+        let step = steps.last { $0.offset <= offset }
+        return step.flatMap { $0.start + Self.duration > now ? $0.start : nil }
+    }
+
+    /// Returns the parts of a unit's text that still fade in.
+    ///
+    /// - Parameters:
+    ///   - text: The unit's text with its places in the source.
+    ///   - now: The current time.
+    /// - Returns: Ranges of UTF-16 offsets in the order of the text with their starts, which never
+    ///   overlap.
+    func fadingRanges(
+        in text: SourcedText,
+        now: CFTimeInterval
+    ) -> [(range: Range<Int>, start: CFTimeInterval)] {
+        var ranges: [(range: Range<Int>, start: CFTimeInterval)] = []
+        var upper = text.length
+        for step in steps.reversed() {
+            let lower = text.textOffset(from: step.offset) ?? text.length
+            if lower < upper, step.start + Self.duration > now {
+                ranges.append((lower..<upper, step.start))
+            }
+            upper = min(upper, lower)
+        }
+        return ranges.reversed()
+    }
+}

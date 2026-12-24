@@ -326,7 +326,7 @@ package final class MarkdownSurfaceView: UIView {
             velocity: CGFloat
         )?
 
-    /// The clock in seconds that the view measures the scroll's speed with.
+    /// The clock in seconds that the view measures the scroll's speed and starts fades with.
     ///
     /// The default reads `CACurrentMediaTime()`. Tests replace it to scroll at a known speed.
     package var currentTime: () -> CFTimeInterval = CACurrentMediaTime
@@ -347,6 +347,24 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Whether the menu of a link to a web page shows a preview, which loads the page.
     package var showsLinkPreviews = false
+
+    /// Whether content fades in that the reply gains after the view first shows it.
+    package var fadesNewContent = false {
+        didSet {
+            if fadesNewContent != oldValue {
+                fades = nil
+                setNeedsLayout()
+            }
+        }
+    }
+
+    /// When the content that the reply gained fades in, or `nil` before the view shows the reply.
+    private var fades: FadeSchedule?
+
+    /// The changes and the resets of the reply that ``fades`` counts in.
+    private var fadesVersion: (revision: UInt64, resets: UInt64) = (0, 0)
+
+    private var fadeEndTimer: Timer?
 
     /// The selected text, from its start to its end.
     var selection: (start: ReplyTextPosition, end: ReplyTextPosition)? {
@@ -755,6 +773,7 @@ package final class MarkdownSurfaceView: UIView {
             setParentOfHostingControllers(pageController)
         }
         observeScrollView()
+        fades = nil
         latestPassArea = nil
         areaBeforeResize = nil
         if window == nil || scrollView == nil {
@@ -2165,8 +2184,13 @@ package final class MarkdownSurfaceView: UIView {
         var area = nearArea(of: visible, in: reply)
         guard !area.isNull, !area.isEmpty else {
             removeAllLayers()
+            if fadesNewContent, reply.height == 0, !reply.isComplete {
+                fades = FadeSchedule(shownEnd: 0)
+                fadesVersion = (reply.revision, reply.resets)
+            }
             return
         }
+        updateFades(of: reply, in: area)
         let scale = max(1, traitCollection.displayScale)
         if let presentation, !Self.drawsAlike(presentation.traits, traitCollection) {
             redrawTiles()
@@ -2182,6 +2206,9 @@ package final class MarkdownSurfaceView: UIView {
         placeCards(in: area, of: reply, scale: scale)
         updateCardScrolls()
         let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
+        if stripsDraw {
+            fadeStrips(in: area, of: reply, scale: scale)
+        }
         removeEndedCardScrolls(visible: visible, stripsDraw: stripsDraw)
         let viewScrolls = isScrollingView
         var needed: Set<TileKey> = []
@@ -2195,6 +2222,7 @@ package final class MarkdownSurfaceView: UIView {
             if !stripsDraw || !isInStrips || cardScroll != nil {
                 parts += TilePart.lines(of: unit)
             }
+            var fadingAreas: [FadeArea]?
             let waitsForMove = stripsDraw && cardScroll?.hasMoved == false
             let area = cardScroll == nil || viewScrolls ? area : visible
             let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
@@ -2253,6 +2281,11 @@ package final class MarkdownSurfaceView: UIView {
                             scale: scale
                         )
                         tile.frame = frame
+                        if part.run != nil {
+                            let areas = fadingAreas ?? self.fadingAreas(of: unit, in: reply)
+                            fadingAreas = areas
+                            tile.fadeIn(areas)
+                        }
                         if distance == 0, !waitsForMove {
                             tile.drawInNextCommit()
                         } else {
@@ -2329,6 +2362,184 @@ package final class MarkdownSurfaceView: UIView {
             area: drawn,
             strips: shownStrips
         )
+    }
+
+    /// Finds the content that the reply gained since the last pass, and schedules its fade.
+    ///
+    /// The first pass that shows the reply only notes where its text ends, because nothing in it is
+    /// new to the reader. The same holds for text that arrives while the end of the reply lies
+    /// further than half a screen from the visible area. A row that joins a table fades in as one
+    /// piece, and so does a card that the view did not show before.
+    ///
+    /// - Parameters:
+    ///   - reply: The reply that the view shows.
+    ///   - area: The part of the reply that the view draws.
+    private func updateFades(of reply: ReplyLayout, in area: CGRect) {
+        guard fadesNewContent else {
+            return
+        }
+        let isReplaced =
+            fadesVersion.resets != reply.resets || (fades?.shownEnd == 0 && reply.isComplete)
+        if isReplaced {
+            fades = nil
+        }
+        guard fades == nil || fadesVersion.revision != reply.revision else {
+            return
+        }
+        fadesVersion = (reply.revision, reply.resets)
+        let isFirst = fades == nil
+        var schedule = fades ?? FadeSchedule(shownEnd: 0)
+        let shownEnd = schedule.shownEnd
+        var end = shownEnd
+        var words: [Int] = []
+        for unit in reply.units(drawingIn: area) {
+            guard let shown = reply.shownUnit(unit.id)?.unit, let root = shown.block.records.first,
+                root.end > shownEnd || root.start >= shownEnd
+            else {
+                continue
+            }
+            let start = Int(root.start)
+            let text = SourcedText(of: shown, text: unit.layout.text)
+            end = max(end, text.sourceEnd ?? start)
+            if let card = unit.card, cardViews[card] == nil,
+                let cardStart = reply.sourceRange(ofBlock: card.block)?.lowerBound,
+                cardStart >= shownEnd
+            {
+                words.append(cardStart)
+            } else if start >= shownEnd, unit.layout is TableRowLayout || text.sourceEnd == nil {
+                words.append(start)
+            } else {
+                var starts = text.wordStarts(from: shownEnd)
+                if start >= shownEnd, !starts.isEmpty {
+                    starts[0] = start
+                }
+                words += starts
+            }
+        }
+        for block in reply.customBlocks(in: area) where block.isShown {
+            guard let source = reply.sourceRange(ofBlock: block.id) else {
+                continue
+            }
+            if source.lowerBound >= shownEnd, customHosts[block.id] == nil {
+                words.append(source.lowerBound)
+            }
+            end = max(end, source.upperBound)
+        }
+        if area.maxY < reply.height {
+            end = max(end, reply.sourceEnd)
+        }
+        let now = currentTime()
+        schedule.add(isFirst ? [] : Set(words).sorted(), through: end, at: now)
+        fades = schedule
+        removeEndedFades()
+        waitForFadeEnd()
+    }
+
+    /// Removes the masks once the last word has faded in, however many updates come until then.
+    private func waitForFadeEnd() {
+        let now = currentTime()
+        guard fadeEndTimer == nil, let end = fades?.end, end > now else {
+            return
+        }
+        let timer = Timer(timeInterval: end - now, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.fadeEndTimer = nil
+                self?.removeEndedFades()
+                self?.waitForFadeEnd()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fadeEndTimer = timer
+    }
+
+    /// Removes the masks of the layers whose content has faded in.
+    ///
+    /// A layer with a mask draws off screen first, so masks that stay would slow a scroll down.
+    private func removeEndedFades() {
+        let now = currentTime()
+        for tile in tiles.values {
+            tile.removeEndedFade(at: now)
+        }
+        if fades?.end.map({ $0 <= now }) ?? true {
+            for strip in stripLayers.values where strip.mask != nil {
+                strip.fadeIn([], scale: 1)
+            }
+        }
+    }
+
+    /// Returns when the text at an offset in the source starts to fade in, or `nil` when it shows
+    /// already.
+    private func fadeStart(at offset: Int) -> CFTimeInterval? {
+        fades?.start(at: offset, now: currentTime())
+    }
+
+    /// Returns when a block that the view starts to show fades in, or `nil` when it appears at
+    /// once.
+    private func fadeStart(ofBlock id: UInt64) -> CFTimeInterval? {
+        guard fades?.end != nil, let start = reply?.sourceRange(ofBlock: id)?.lowerBound else {
+            return nil
+        }
+        return fadeStart(at: start)
+    }
+
+    /// Returns the areas of a unit's text that fade in, in the coordinates of the unit.
+    ///
+    /// Text that starts with its card fades in with the card, so it gives no area.
+    private func fadingAreas(of unit: PlacedUnit, in reply: ReplyLayout) -> [FadeArea] {
+        guard let fades, fades.end != nil, let shown = reply.shownUnit(unit.id)?.unit,
+            let root = shown.block.records.first, fadeStart(at: Int(root.end)) != nil
+        else {
+            return []
+        }
+        let now = currentTime()
+        var ranges = fades.fadingRanges(
+            in: SourcedText(of: shown, text: unit.layout.text),
+            now: now
+        )
+        if let card = unit.card, let start = cardViews[card]?.fadeStart {
+            ranges.removeAll { $0.start == start }
+        }
+        return FadeArea.areas(of: ranges, in: unit.layout)
+    }
+
+    /// Fades in the text that strips draw.
+    ///
+    /// A strip also draws the background of a card, which an area would hide. Text that joins a card
+    /// therefore appears at once, and only a new card fades in, as a whole.
+    private func fadeStrips(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
+        guard let fades, fades.end != nil else {
+            return
+        }
+        var areas = cardViews.values.compactMap { card in
+            card.fadeStart.map { FadeArea(frame: card.frame, start: $0) }
+        }
+        for unit in reply.units(drawingIn: area) where unit.card == nil {
+            let extent = unit.verticalExtent
+            let box = CGRect(
+                x: 0,
+                y: extent.lowerBound,
+                width: bounds.width,
+                height: extent.upperBound - extent.lowerBound
+            )
+            areas += fadingAreas(of: unit, in: reply).map { area in
+                FadeArea(
+                    frame: area.frame.offsetBy(dx: 0, dy: unit.top).intersection(box),
+                    start: area.start
+                )
+            }
+        }
+        for strip in stripLayers.values {
+            let origin = strip.frame.origin
+            strip.fadeIn(
+                areas.map {
+                    FadeArea(
+                        frame: $0.frame.offsetBy(dx: -origin.x, dy: -origin.y),
+                        start: $0.start
+                    )
+                },
+                scale: scale
+            )
+        }
     }
 
     /// Shows the strips of the reply around the visible area, and returns whether they draw the
@@ -3456,6 +3667,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
+        host.view.layer.fadeIn(from: fadeStart(at: Int(image.id)))
         addHidden(host.view, of: host.controller)
         imageHosts[image.id] = host
         return host
@@ -3568,6 +3780,7 @@ package final class MarkdownSurfaceView: UIView {
             box = existing
         } else {
             box = BackgroundLayer()
+            box.fadeIn(from: fadeStart(ofBlock: id))
             backgroundContainer.addSublayer(box)
             placeholders[id] = box
         }
@@ -3732,6 +3945,7 @@ package final class MarkdownSurfaceView: UIView {
             serial: block.serial,
             environment: rendererEnvironment
         )
+        host.view.layer.fadeIn(from: fadeStart(ofBlock: block.id))
         addHidden(host.view, of: host.controller)
         customHosts[block.id] = host
         return host
@@ -4067,6 +4281,8 @@ package final class MarkdownSurfaceView: UIView {
         card.onCopy = { [weak self] in
             self?.copyCode(of: id.block)
         }
+        card.fadeStart =
+            id.formulaPiece.map { fadeStart(at: $0.formula) } ?? fadeStart(ofBlock: id.block)
         addGestureRecognizer(card.scrollView.panGestureRecognizer)
         addGestureRecognizer(card.touchRecognizer)
         cardViews[id] = card
@@ -4266,6 +4482,7 @@ package final class MarkdownSurfaceView: UIView {
                 box = existing
             } else {
                 box = BackgroundLayer()
+                box.fadeIn(from: fadeStart(ofBlock: placed.id.block))
                 backgroundContainer.addSublayer(box)
                 backgrounds[placed.id] = box
             }
@@ -4368,6 +4585,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     private func removeAllLayers() {
+        fades = nil
         presentation = nil
         removeStrips()
         for tile in tiles.values {
@@ -4941,6 +5159,9 @@ final class TileLayer: CALayer {
     /// A waiting tile has no contents yet.
     var waitsToDraw = false
 
+    /// The parts of the unit that fade in, in the unit's coordinates.
+    private var fadingAreas: [FadeArea] = []
+
     override init() {
         super.init()
         isOpaque = false
@@ -4987,16 +5208,53 @@ final class TileLayer: CALayer {
     ///   - frame: The frame in the coordinates of the tile's superlayer.
     ///   - origin: The point of the unit's coordinates at the tile's top-left corner.
     func setFrame(_ frame: CGRect, origin: CGPoint) {
+        let changesUnit = self.origin != origin
+        let changesMask = changesUnit || self.frame.size != frame.size
         if self.frame != frame {
             self.frame = frame
         }
-        guard self.origin != origin else {
+        self.origin = origin
+        if changesMask, !fadingAreas.isEmpty {
+            fadeIn(fadingAreas)
+        }
+        guard changesUnit else {
             return
         }
-        self.origin = origin
         if !waitsToDraw {
             setNeedsDisplay()
         }
+    }
+
+    /// Fades some areas of the unit in, while the rest of the tile shows.
+    ///
+    /// - Parameter areas: The areas in the unit's coordinates.
+    func fadeIn(_ areas: [FadeArea]) {
+        fadingAreas = areas
+        guard !areas.isEmpty else {
+            return
+        }
+        fadeIn(
+            areas.map {
+                FadeArea(frame: $0.frame.offsetBy(dx: -origin.x, dy: -origin.y), start: $0.start)
+            },
+            scale: contentsScale
+        )
+    }
+
+    /// Removes the mask of the fade once all areas have faded in.
+    func removeEndedFade(at now: CFTimeInterval) {
+        guard let last = fadingAreas.map(\.start).max(), last + FadeSchedule.duration <= now else {
+            return
+        }
+        removeFade()
+    }
+
+    private func removeFade() {
+        guard !fadingAreas.isEmpty else {
+            return
+        }
+        fadingAreas = []
+        fadeIn([], scale: contentsScale)
     }
 
     /// Draws the tile again with new traits.
@@ -5026,6 +5284,7 @@ final class TileLayer: CALayer {
 
     /// Lets go of the layout and the drawn contents.
     func clear() {
+        removeFade()
         layout = nil
         contents = nil
         waitsToDraw = false

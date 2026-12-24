@@ -491,6 +491,16 @@ The content of a card lies in the coordinates of the reply. The columns of a tab
 
 A table has no background color by default, because the color behind the reply belongs to the app. Tiles therefore draw a table that is wider than the reply unless a style gives it an opaque background, for the reason that [Code blocks](#code-blocks) gives. Strips draw every other table, unless a cell near the visible area cannot draw from glyph runs. Tiles then draw the whole table.
 
+### Fading in new text
+
+A view can fade in the words that a reply gains while it streams. The view notes where in the source the text ends that it shows, and what a later update adds after that place is new. It gives each new word the time at which its fade starts, by the word's place in the source. The source only grows while a reply streams, so a word keeps its time in every new layout, and when a closing mark turns it into a link or a heading. The records of a unit say which part of the source each part of its text shows.
+
+Core Animation runs the fade, so nothing draws again and the main thread does nothing meanwhile. The layer of a tile gets a mask. The mask has one layer for each word that fades, with an opacity that goes from 0 to 1, and opaque layers around those. An update adds the layers of its own words and leaves the others running. A layer with a mask draws off screen first, so the view removes the mask once the last word has faded in. If a tile holds only new text, as that of a new table row does, the whole layer fades and needs no mask. The background of a card, an image and a view of the host fade the same way.
+
+A strip gets the same kind of mask, with one difference. It draws the background of a card together with the text, and a mask would hide both. While strips draw, a new code block or table therefore fades in as a whole, and what joins it later appears at once.
+
+Changing the alpha of the glyphs in the drawing was the alternative. It draws the tile or the strip again in every frame of the fade, on the main thread for a tile.
+
 ### Shaders
 
 Xcode builds `.metal` sources only with the Metal Toolchain, which has been a separate download since Xcode 26 ([Apple](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components), read 2026-12-15). An app that adds the package must not need it. The shaders are therefore Metal Shading Language source in a Swift string, and `make shaders` compiles that source for iOS devices and for the simulator and writes both libraries into a Swift file as Base64. When the first renderer is created, it loads the library for its platform off the main thread and builds the pipelines. It compiles the source only if the device does not load the library, which is always the case in Mac Catalyst. Until the pipelines are ready, a surface draws with the Core Graphics path. A host learns that text can draw when the renderer's asynchronous initializer returns, as [Drawing](#drawing) shows.

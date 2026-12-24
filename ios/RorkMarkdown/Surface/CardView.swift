@@ -69,6 +69,14 @@ package final class CardView: UIView, UIScrollViewDelegate {
         }
     }
 
+    /// The time at which the card started to fade in with its content, or `nil` when it appeared at
+    /// once.
+    var fadeStart: CFTimeInterval? {
+        didSet {
+            layer.fadeIn(from: fadeStart)
+        }
+    }
+
     /// How long the copy button shows a check mark after a copy.
     static let copyConfirmation = Duration.seconds(2.5)
 
@@ -268,6 +276,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
         showsCopied = false
         isTouched = false
         drawsCard = true
+        fadeStart = nil
         contentView.isHidden = false
         scrollToStart()
         let pan = scrollView.panGestureRecognizer

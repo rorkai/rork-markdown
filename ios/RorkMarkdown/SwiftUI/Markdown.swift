@@ -56,6 +56,9 @@ import UIKit
 /// hidden. Until the whole address is there, a tap on the link does nothing and VoiceOver reads it
 /// as plain text.
 ///
+/// The text that an update adds appears at once. To fade it in instead, pass `.opacity` to
+/// ``SwiftUICore/View/markdownContentTransition(_:)``.
+///
 /// Unlike `Text`, a line is never shorter than the natural height of its fonts, whatever line
 /// height the environment asks for. A smaller line height leaves the natural height, so the
 /// glyphs of one line never reach into the next.
@@ -227,6 +230,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
         view.showsLinkPreviews = context.environment.markdownLinkPreviewBehavior == .enabled
+        view.fadesNewContent = context.environment.markdownContentTransition.fadesNewContent
     }
 
     /// Returns the environment that the views of renderers read.
