@@ -116,35 +116,6 @@ public struct Markdown: View {
         MarkdownSurface(content: content)
     }
 
-    /// Whether the library's core, instead of TextKit, lays out the text of the Markdown views and
-    /// documents created from now on.
-    ///
-    /// A view's lines, selection, links and VoiceOver elements come from the engine that lays out
-    /// its text. Views and documents that exist keep the engine they started with, and a view that
-    /// shows a ``MarkdownDocument`` uses the document's. The default is `true`. With `false`,
-    /// TextKit lays out everything, math is off, and every image shows its alternative text.
-    ///
-    /// The core draws some rare text more simply than TextKit. A copy, the selection and VoiceOver
-    /// keep the characters of the text in each of these cases.
-    ///
-    /// - A vertical tab is as wide as a space, and so is each tab after the 256th in one paragraph
-    ///   or one line of code.
-    /// - A ligature that a script requires, such as that of an Arabic lam and alef, takes the color
-    ///   of its first letter, also when a link or another style starts inside it. A vowel mark on
-    ///   the later letter takes that color too.
-    /// - Text in a font that the core cannot use, such as one with an OpenType feature set to a
-    ///   value above 255, shows in the system font. Its formulas show their source and its images
-    ///   their alternative text.
-    ///
-    /// With either engine, text in a font that a transform rotates shows in the system font.
-    ///
-    /// The switch lets you compare the two engines. Set it before you create the first Markdown view
-    /// or document, for example in your app's initializer.
-    @_spi(TextEngine) @MainActor public static var laysOutTextWithCore: Bool {
-        get { ReplyLayout.laysOutTextWithCoreByDefault }
-        set { ReplyLayout.laysOutTextWithCoreByDefault = newValue }
-    }
-
     /// Whether Markdown views created from now on draw their text with Metal.
     ///
     /// With Metal, a view draws its text from a glyph atlas once the shaders compile, a moment
@@ -152,21 +123,13 @@ public struct Markdown: View {
     /// default is `false`.
     ///
     /// The view makes the choice for each paragraph, heading, quote, list item and table row. One
-    /// that the core lays out draws in tiles when it draws an outline glyph of an emoji font, such
-    /// as half of a flag. One that TextKit lays out still draws in tiles if any of the following
-    /// is true:
+    /// draws in tiles if either of the following is true:
     ///
-    /// - Core Text draws an outline glyph of an emoji font in it, such as half of a flag.
-    /// - It holds struck text in a font whose x-height is not positive.
-    /// - It holds a directional embedding, override or isolate.
-    /// - It holds a code span and a default-ignorable character, such as a zero-width space.
-    /// - Core Text orders its right-to-left text differently from TextKit.
-    /// - TextKit adds a hyphen at one of its line breaks.
-    /// - It is longer than 2,048 UTF-16 code units and lays out on the main thread.
-    ///
-    /// Either one also draws in tiles when its ink reaches more than 64 points past a side of the
-    /// view, as the swash of a script font can. Text on a card does not, because the card cuts
-    /// its ink off.
+    /// - It draws an outline glyph of an emoji font, such as half of a flag.
+    /// - One of its glyphs is too large for the glyph atlas, such as an emoji more than 340
+    ///   points tall at 3x.
+    /// - Its ink reaches more than 64 points past a side of the view, as the swash of a script font
+    ///   can. Text on a card does not count here, because the card cuts its ink off.
     ///
     /// The built-in card of a code block or of a table at the top level of the reply draws with
     /// Metal, with its code or its cells, and draws in tiles while the reader scrolls it sideways.

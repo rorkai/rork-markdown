@@ -1441,8 +1441,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                     ? scenario.cardLines : nil,
                 tableColumns: scenario.kind.showsLongTable ? scenario.tableColumns : nil,
                 renderer: scenario.renderer?.rawValue,
-                typesetsMath: scenario.kind.readsMath
-                    ? scenario.typesetsMath && ReplyLayout.laysOutTextWithCoreByDefault : nil,
+                typesetsMath: scenario.kind.readsMath ? scenario.typesetsMath : nil,
                 selectedLength: selectedLength,
                 layoutMilliseconds: layoutMilliseconds,
                 result: result,

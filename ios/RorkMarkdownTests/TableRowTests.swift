@@ -4,18 +4,16 @@ import UIKit
 
 @testable import RorkMarkdown
 
-/// Lays out the rows of a table as a reply does, with TextKit 2 or with the core.
+/// Lays out the rows of a table as a reply does.
 private struct TableSample {
     let units: LayoutUnits
     var style: LayoutStyle
-    let engine: TextEngine
     let width: CGFloat
 
     static let padding = BlockPadding(top: 6, left: 12, bottom: 6, right: 12)
 
     init(
         _ markdown: String,
-        engine: TextEngine,
         size: TextSize = .standard,
         width: CGFloat = 370
     ) throws {
@@ -29,7 +27,6 @@ private struct TableSample {
         var style = size.style
         style.table.cellPadding = Self.padding
         self.style = style
-        self.engine = engine
         self.width = width
     }
 
@@ -38,25 +35,19 @@ private struct TableSample {
         _ source: SourceSpan,
         _ width: CGFloat?
     ) -> any UnitLayout {
-        if engine == .core, let fonts = CoreFontState.shared,
-            let layout = try? CoreBlockLayout(
+        do {
+            return try CoreBlockLayout(
                 block: block,
                 source: source,
                 style: style,
                 width: width ?? 0,
-                fonts: fonts,
+                fonts: #require(CoreFontState.shared),
                 wrapsLines: width != nil
             )
-        {
-            return layout
+        } catch {
+            Issue.record(error)
+            return CoreBlockLayout(emptyWithWidth: width ?? 0, style: style)
         }
-        return BlockLayout(
-            block: block,
-            source: source,
-            style: style,
-            width: width ?? 0,
-            wrapsLines: width != nil
-        )
     }
 
     func table(
@@ -94,8 +85,8 @@ private struct TableSample {
 
 private let sentence = "A long sentence that needs more than one line in every column of a phone"
 
-@Test("A caret and a selection stay in the column of their cell", arguments: TextEngine.allCases)
-func rowPlacesOffsetsInColumns(engine: TextEngine) throws {
+@Test("A caret and a selection stay in the column of their cell")
+func rowPlacesOffsetsInColumns() throws {
     let sample = try TableSample(
         """
         | Name | Notes | Last |
@@ -104,7 +95,6 @@ func rowPlacesOffsetsInColumns(engine: TextEngine) throws {
         | שלום עולם וכל מי שגר בו ועוד | שלום עולם וכל מי שגר בו ועוד מילים | one two |
         |  | [link](https://example.com) and `code` | שלום |
         """,
-        engine: engine,
         width: 700
     )
     let (columns, rows) = try sample.layouts()
@@ -141,15 +131,13 @@ func rowPlacesOffsetsInColumns(engine: TextEngine) throws {
 }
 
 @Test(
-    "A selection that goes on after a line reaches the side of its column",
-    arguments: TextEngine.allCases
+    "A selection that goes on after a line reaches the side of its column"
 )
-func selectionsFillTheirColumn(engine: TextEngine) throws {
+func selectionsFillTheirColumn() throws {
     let hebrew = "שלום עולם וכל מי שגר בו ועוד מילים רבות שממשיכות לשורה הבאה"
     for alignment in [":--", ":-:", "--:"] {
         let sample = try TableSample(
-            "| \(sentence) | \(hebrew) |\n|\(alignment)|\(alignment)|",
-            engine: engine
+            "| \(sentence) | \(hebrew) |\n|\(alignment)|\(alignment)|"
         )
         let (columns, rows) = try sample.layouts()
         let row = rows[0]
@@ -169,14 +157,12 @@ func selectionsFillTheirColumn(engine: TextEngine) throws {
 }
 
 @Test(
-    "A selection that goes on after a line break in a short cell fills the column",
-    arguments: TextEngine.allCases
+    "A selection that goes on after a line break in a short cell fills the column"
 )
-func selectionsFillTheirColumnAfterLineBreaks(engine: TextEngine) throws {
+func selectionsFillTheirColumnAfterLineBreaks() throws {
     for alignment in [":--", ":-:", "--:"] {
         let sample = try TableSample(
-            "| Heading | Heading |\n|\(alignment)|\(alignment)|\n| i<br>word | ו<br>שלום |",
-            engine: engine
+            "| Heading | Heading |\n|\(alignment)|\(alignment)|\n| i<br>word | ו<br>שלום |"
         )
         let (columns, rows) = try sample.layouts()
         let rects = rows[1].selectionRects(in: 0..<rows[1].textLength).map(\.rect)
@@ -188,11 +174,10 @@ func selectionsFillTheirColumnAfterLineBreaks(engine: TextEngine) throws {
 }
 
 @Test(
-    "A selection that ends where a line wraps ends at the text",
-    arguments: TextEngine.allCases
+    "A selection that ends where a line wraps ends at the text"
 )
-func selectionsEndWhereALineWraps(engine: TextEngine) throws {
-    let sample = try TableSample("| i Extraordinary |\n|---|", engine: engine, width: 130)
+func selectionsEndWhereALineWraps() throws {
+    let sample = try TableSample("| i Extraordinary |\n|---|", width: 130)
     let (columns, rows) = try sample.layouts()
     try #require(rows[0].start(ofLine: 1) == 2)
     let middle = columns.textEdge(ofColumn: 0) + columns.widths[0] / 2
@@ -203,17 +188,15 @@ func selectionsEndWhereALineWraps(engine: TextEngine) throws {
 }
 
 @Test(
-    "A link stays inside its column and names its place in the row",
-    arguments: TextEngine.allCases
+    "A link stays inside its column and names its place in the row"
 )
-func linksStayInTheirColumn(engine: TextEngine) throws {
+func linksStayInTheirColumn() throws {
     let spaces = String(repeating: "&#x20;", count: 8)
     let sample = try TableSample(
         """
         | [hello\(spaces)Extraordinary](https://example.com/a) | [b](https://example.com/b) |
         |--:|---|
         """,
-        engine: engine,
         width: 200
     )
     let (columns, rows) = try sample.layouts()
@@ -227,8 +210,7 @@ func linksStayInTheirColumn(engine: TextEngine) throws {
 
 @Test(
     "Spaces at the end of a line keep their background and their caret in the column",
-    arguments: TextEngine.allCases,
-    [
+    arguments: [
         (cell: "`x     `<br>wide word", alignment: "--:", caret: 6),
         (cell: "`x     `<br>wide word", alignment: ":-:", caret: 6),
         (cell: "`hello         Extraordinary`", alignment: "--:", caret: 13),
@@ -238,12 +220,10 @@ func linksStayInTheirColumn(engine: TextEngine) throws {
     ]
 )
 func spacesStayInTheirColumn(
-    engine: TextEngine,
     sample: (cell: String, alignment: String, caret: Int)
 ) throws {
     let table = try TableSample(
         "| A | B |\n|\(sample.alignment)|---|\n| \(sample.cell) | b |",
-        engine: engine,
         width: 190
     )
     let (columns, rows) = try table.layouts()
@@ -277,14 +257,12 @@ func spacesStayInTheirColumn(
 }
 
 @Test(
-    "A touch at the edge of a column finds the end of the line that it is on",
-    arguments: TextEngine.allCases
+    "A touch at the edge of a column finds the end of the line that it is on"
 )
-func touchesAtAnEdgeStayOnTheirLine(engine: TextEngine) throws {
+func touchesAtAnEdgeStayOnTheirLine() throws {
     let word = String(repeating: "A", count: 21)
     let table = try TableSample(
         "| A | B |\n|--:|---|\n| \(word) | b |",
-        engine: engine,
         width: 165
     )
     let (columns, rows) = try table.layouts()
@@ -299,13 +277,11 @@ func touchesAtAnEdgeStayOnTheirLine(engine: TextEngine) throws {
 }
 
 @Test(
-    "Spaces after a letter that leans out of its column leave the letter whole",
-    arguments: TextEngine.allCases
+    "Spaces after a letter that leans out of its column leave the letter whole"
 )
-func spacesLeaveALeaningLetterWhole(engine: TextEngine) throws {
+func spacesLeaveALeaningLetterWhole() throws {
     let table = try TableSample(
-        "| A | B |\n|--:|---|\n| *`W`* | |\n| *`W     `* | |",
-        engine: engine
+        "| A | B |\n|--:|---|\n| *`W`* | |\n| *`W     `* | |"
     )
     let (columns, rows) = try table.layouts()
     let end = columns.textEdge(ofColumn: 0) + columns.widths[0]
@@ -320,12 +296,11 @@ func spacesLeaveALeaningLetterWhole(engine: TextEngine) throws {
 }
 
 @Test(
-    "Parts of a tall row draw what the whole row draws, also ink that leaves its line",
-    arguments: TextEngine.allCases
+    "Parts of a tall row draw what the whole row draws, also ink that leaves its line"
 )
-func partsOfARowDrawTheWholeRow(engine: TextEngine) throws {
+func partsOfARowDrawTheWholeRow() throws {
     let letters = Array(repeating: "Ǻ", count: 24).joined(separator: "<br>")
-    var table = try TableSample("| A | B |\n|---|--:|\n| \(letters) | b |", engine: engine)
+    var table = try TableSample("| A | B |\n|---|--:|\n| \(letters) | b |")
     table.style.body.font = try #require(UIFont(name: "AvenirNext-Regular", size: 17))
     let row = try table.layouts().rows[1]
     let whole = InkCanvas(width: row.contentWidth, height: row.height) { context in
@@ -343,13 +318,11 @@ func partsOfARowDrawTheWholeRow(engine: TextEngine) throws {
 }
 
 @Test(
-    "The background of a line does not cover an accent that rises from the line below",
-    arguments: TextEngine.allCases
+    "The background of a line does not cover an accent that rises from the line below"
 )
-func accentsDrawOverTheBackgroundAbove(engine: TextEngine) throws {
+func accentsDrawOverTheBackgroundAbove() throws {
     var table = try TableSample(
-        "| A | B |\n|--:|---|\n| `W`<br>`Ǻ     ` | |",
-        engine: engine
+        "| A | B |\n|--:|---|\n| `W`<br>`Ǻ     ` | |"
     )
     let font: UIFont = try #require(UIFont(name: "AvenirNext-Regular", size: 36))
     table.style.codeSpan.font = font
@@ -375,7 +348,7 @@ func accentsDrawOverTheBackgroundAbove(engine: TextEngine) throws {
 @Test("Measuring a header cell reads each of its lines from the core once")
 func headerWordsReadTheirLineOnce() throws {
     let header = String(repeating: "数字列", count: 60)
-    let sample = try TableSample("| \(header)<br>Donau 1 |\n|---|", engine: .core)
+    let sample = try TableSample("| \(header)<br>Donau 1 |\n|---|")
     let unit = try #require(sample.units.sharedUnits(from: 0, to: .max).first)
     var layouts: [any UnitLayout] = []
     var row = TableRow(unit: unit) { block, source, width in
@@ -392,11 +365,10 @@ func headerWordsReadTheirLineOnce() throws {
 }
 
 @Test(
-    "A word is as wide as its parts when other text lies between them",
-    arguments: TextEngine.allCases
+    "A word is as wide as its parts when other text lies between them"
 )
-func wordOfBothDirectionsIsNarrow(engine: TextEngine) throws {
-    let sample = try TableSample("| USD:שלום | USD:שלום חברים יקרים |\n|---|---|", engine: engine)
+func wordOfBothDirectionsIsNarrow() throws {
+    let sample = try TableSample("| USD:שלום | USD:שלום חברים יקרים |\n|---|---|")
     let unit = try #require(sample.units.sharedUnits(from: 0, to: .max).first)
     var row = TableRow(unit: unit, layOut: sample.layOut)
     let cells = row.measure().cells
@@ -404,8 +376,8 @@ func wordOfBothDirectionsIsNarrow(engine: TextEngine) throws {
     #expect(cells[1].word < cells[1].text)
 }
 
-@Test("The lines of a cell follow the alignment of its column", arguments: TextEngine.allCases)
-func cellsAlign(engine: TextEngine) throws {
+@Test("The lines of a cell follow the alignment of its column")
+func cellsAlign() throws {
     let thai = Array(repeating: "สวัสดี\u{200B}", count: 12).joined()
     let sample = try TableSample(
         """
@@ -415,7 +387,6 @@ func cellsAlign(engine: TextEngine) throws {
         | a<br>bbbb | a<br>bbbb | a<br>bbbb |
         | \(thai) | \(thai) | \(thai) |
         """,
-        engine: engine,
         width: 700
     )
     let (columns, rows) = try sample.layouts()
@@ -445,17 +416,15 @@ func cellsAlign(engine: TextEngine) throws {
 }
 
 @Test(
-    "The first column of a right-to-left table is the rightmost one",
-    arguments: TextEngine.allCases
+    "The first column of a right-to-left table is the rightmost one"
 )
-func rightToLeftTableStartsAtTheRight(engine: TextEngine) throws {
+func rightToLeftTableStartsAtTheRight() throws {
     let sample = try TableSample(
         """
         | שם | מספר |
         |---|---|
         | תפוח | 12 |
-        """,
-        engine: engine
+        """
     )
     let (columns, rows) = try sample.layouts()
     for row in rows {
@@ -475,14 +444,14 @@ func rightToLeftTableStartsAtTheRight(engine: TextEngine) throws {
     ]
 )
 func breakTagsBreakLines(cell: String, text: String) throws {
-    let sample = try TableSample("| \(cell) |\n|---|", engine: .textKit)
+    let sample = try TableSample("| \(cell) |\n|---|")
     let row = try #require(sample.layouts().rows.first)
     #expect(row.text == text)
     #expect(row.lines.count == text.split(separator: "\u{2028}").count)
 }
 
-@Test("A cell wraps exactly when its text is wider than its column", arguments: TextEngine.allCases)
-func measuresTellWhenACellWraps(engine: TextEngine) throws {
+@Test("A cell wraps exactly when its text is wider than its column")
+func measuresTellWhenACellWraps() throws {
     for size in TextSize.allCases {
         let sample = try TableSample(
             """
@@ -491,7 +460,6 @@ func measuresTellWhenACellWraps(engine: TextEngine) throws {
             | Donaudampfschifffahrt | 你好，世界。`let value = 1` and שלום עולם |
             | *fiancé* 👩‍💻 | https://example.com/docs/a/long/path/index.html |
             """,
-            engine: engine,
             size: size
         )
         for index in 0..<sample.units.count {
@@ -526,8 +494,7 @@ func measuresTellWhenACellWraps(engine: TextEngine) throws {
 @Test("The first lines of a row share a baseline, and a row keeps the height it had")
 func rowsKeepBaselinesAndHeights() throws {
     let sample = try TableSample(
-        "| Name | 名字 | `code` |\n|---|---|---|\n| a | \(sentence) | `b` |",
-        engine: .textKit
+        "| Name | 名字 | `code` |\n|---|---|---|\n| a | \(sentence) | `b` |"
     )
     let table = try sample.table()
     let columns = table.measured.columns
@@ -549,9 +516,9 @@ func rowsKeepBaselinesAndHeights() throws {
 func growingTableKeepsItsMeasures() throws {
     let header = "| Name | Link |\n|---|---|\n| one | two |\n"
     let link = "| a | [link](https://example.com/docs) |"
-    var earlier = try TableSample(header + link.dropLast(3), engine: .textKit).table().measured
+    var earlier = try TableSample(header + link.dropLast(3)).table().measured
     earlier.discardRows(from: 2)
-    let sample = try TableSample(header + link, engine: .textKit)
+    let sample = try TableSample(header + link)
     let mirrored = TableRoom(left: 0, right: sample.width, isFilledFromRight: true)
     let moved = try sample.table(after: earlier, in: mirrored).measured
     #expect(moved.rows[2].cells[1].text == earlier.rows[2].cells[1].text)
@@ -573,7 +540,7 @@ func tableWithTooMuchToMeasureWaits() throws {
         ("a long row", "| \(String(repeating: "word ", count: 500))|", false),
     ]
     for (name, rows, fits) in tables {
-        let sample = try TableSample(header + rows, engine: .core)
+        let sample = try TableSample(header + rows)
         let table = TableLayout(
             units: sample.units.sharedUnits(from: 0, to: .max),
             earlier: nil,
@@ -588,7 +555,7 @@ func tableWithTooMuchToMeasureWaits() throws {
 
 @Test("A row answers points and offsets beside a cell that the core could not lay out")
 func rowWithACellWithoutLines() throws {
-    let sample = try TableSample("| A | B |\n|---|---|\n| refused | c |", engine: .core)
+    let sample = try TableSample("| A | B |\n|---|---|\n| refused | c |")
     let table = try #require(
         TableLayout(
             units: sample.units.sharedUnits(from: 0, to: .max),
@@ -611,12 +578,11 @@ func rowWithACellWithoutLines() throws {
     #expect(row.selectionRects(in: 0..<2).count == 1)
 }
 
-@Test("Every cell of a table with many columns keeps to its column", arguments: TextEngine.allCases)
-func manyColumnsKeepTheirText(engine: TextEngine) throws {
+@Test("Every cell of a table with many columns keeps to its column")
+func manyColumnsKeepTheirText() throws {
     let cells = String(repeating: "word|", count: 20)
     let sample = try TableSample(
-        "|\(cells)\n|\(String(repeating: "-|", count: 20))",
-        engine: engine
+        "|\(cells)\n|\(String(repeating: "-|", count: 20))"
     )
     let (columns, rows) = try sample.layouts()
     let row = try #require(rows.first)
@@ -629,17 +595,16 @@ func manyColumnsKeepTheirText(engine: TextEngine) throws {
 }
 
 @Test(
-    "An estimate of the columns counts the longest text of rows that do not show",
-    arguments: TextEngine.allCases
+    "An estimate of the columns counts the longest text of rows that do not show"
 )
-func estimateCountsLongestText(engine: TextEngine) throws {
+func estimateCountsLongestText() throws {
     let rows = (0..<200).map { row in
         let domain = row == 150 ? "the-longest-name-of-all.example.com" : "example.com"
         return "| \(domain) | \(sentence) \(row) | \(sentence) |"
     }
     let markdown = (["| Domain | Notes | More |", "| --- | --- | --- |"] + rows)
         .joined(separator: "\n")
-    let sample = try TableSample(markdown, engine: engine)
+    let sample = try TableSample(markdown)
     let estimate = try #require(sample.estimate(showing: Array(0..<20)))
     #expect(!estimate.fitsEveryRow)
     #expect(estimate.measured.columns == (try sample.table().measured.columns))
@@ -649,7 +614,7 @@ func estimateCountsLongestText(engine: TextEngine) throws {
 func estimateKeepsEmptyColumnsOpen() throws {
     let rows = (0..<2_100).map { "| \($0) | \($0 == 2_090 ? "Hail" : "") | Dry |" }
     let markdown = (["| No | | Rain |", "| --- | --- | --- |"] + rows).joined(separator: "\n")
-    let sample = try TableSample(markdown, engine: .core)
+    let sample = try TableSample(markdown)
     let estimate = try #require(sample.estimate(showing: Array(0..<20)))
     let em = TextSize.standard.style.tableText.font.pointSize
     #expect(estimate.measured.columns.widths.allSatisfy { $0 >= em })

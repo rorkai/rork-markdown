@@ -21,7 +21,7 @@ This document holds the standards that every change meets. It records what is se
 - The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The C header that cbindgen generates from the FFI crate is one exception, and it holds only declarations. The other is the Metal Shading Language source of the iOS renderer's shaders, which [Shaders](TextEngine.md#shaders) explains.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
-- The core lays out all text. TextKit 2 lays it out only while the switch `Markdown.laysOutTextWithCore` in the `TextEngine` SPI is off. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so the library never touches `NSLayoutManager` or other TextKit 1 API.
+- The core lays out all text, and the library uses no TextKit. Only the tests lay out text with TextKit 2, to compare the core with it. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so nothing touches `NSLayoutManager` or other TextKit 1 API.
 
 ## Safety
 
@@ -31,14 +31,14 @@ This document holds the standards that every change meets. It records what is se
 
 ## Concurrency
 
-- Types that touch UIKit views are isolated to the main actor. A TextKit 2 layout may run off the main actor when one task owns its content storage, layout manager and text container and no view holds them. Many such layouts ran at once against main-thread layouts under the Thread Sanitizer and the Main Thread Checker on iOS 26.5 and 27.2 without a report (2026-12-11). Values that cross between actors are `Sendable`.
+- Types that touch UIKit views are isolated to the main actor. Values that cross between actors are `Sendable`.
 - `@unchecked Sendable`, `nonisolated(unsafe)` and `assumeIsolated` need a doc comment on the declaration that states the invariant that makes them safe. They never exist only to silence a diagnostic.
 - Work is never ordered with fixed delays such as `Task.sleep` or `asyncAfter`. An order that depends on timing breaks on a busy device, and tests cannot control it. Inject the clock or the queue instead.
 - A result computed for older input never replaces the result for newer input.
 
 ## Text layout
 
-- The engine that measures text is the engine that draws it. A frame measured with one engine, such as `boundingRect` or Core Text, and drawn with TextKit 2 misplaces lines and clips glyphs. If two engines are unavoidable, a test compares their results on the text-correctness corpus.
+- The engine that measures text is the engine that draws it. A frame measured with another engine, such as `boundingRect` or Core Text, and drawn with the core misplaces lines and clips glyphs. If two engines are unavoidable, a test compares their results on the text-correctness corpus.
 - Every offset names its unit. UTF-16 offsets, as in `NSRange` and TextKit, Unicode scalar offsets, UTF-8 offsets and `Character` offsets differ for any text outside ASCII. Convert at one boundary, and test the conversion with emoji, combining marks and CJK.
 - A range never splits a grapheme cluster. Streamed chunks, animated ranges, style runs and hit-test results start and end on cluster boundaries. The one exception is a line that starts inside a cluster, between a space and a combining mark or joiner after it, where a hit test can return the line's start.
 - Text identity is compared by Unicode scalars. Swift's `==` on `String` uses canonical equivalence, so some distinct characters compare equal.

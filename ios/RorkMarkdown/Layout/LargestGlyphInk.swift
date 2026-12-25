@@ -31,22 +31,6 @@ package struct LargestGlyphInk: Equatable, Sendable {
         self.colorArea = colorArea
     }
 
-    /// Adds the ink bounds of a glyph.
-    ///
-    /// - Parameters:
-    ///   - bounds: The glyph's ink bounds in points.
-    ///   - isColor: Whether the glyph's font has color glyphs, so that the glyph's bitmap can take
-    ///     four bytes for each pixel.
-    package mutating func add(_ bounds: CGRect, isColor: Bool) {
-        width = max(width, bounds.width)
-        height = max(height, bounds.height)
-        if isColor {
-            colorArea = max(colorArea, bounds.width * bounds.height)
-        } else {
-            outlineArea = max(outlineArea, bounds.width * bounds.height)
-        }
-    }
-
     /// Adds the sizes of another layout's glyphs.
     package mutating func formUnion(_ other: LargestGlyphInk) {
         width = max(width, other.width)

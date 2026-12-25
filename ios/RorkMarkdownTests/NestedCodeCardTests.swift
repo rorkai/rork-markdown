@@ -6,14 +6,12 @@ import UIKit
 @MainActor
 private func laidOutReply(
     _ text: String,
-    engine: TextEngine,
     style: LayoutStyle = TextSize.standard.style,
     isComplete: Bool = true
 ) async -> ReplyDocument {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: style
     )
     document.update(text: text, isComplete: isComplete)
     await document.layout.laidOut()
@@ -157,11 +155,10 @@ private let nestedReplies = [
 @MainActor
 @Test(
     "A streamed list or quote shows its code blocks as the whole one does",
-    arguments: nestedReplies,
-    TextEngine.allCases
+    arguments: nestedReplies
 )
-func streamedCardsMatchWholeOnes(text: String, engine: TextEngine) async {
-    let streamed = await laidOutReply("", engine: engine, isComplete: false)
+func streamedCardsMatchWholeOnes(text: String) async {
+    let streamed = await laidOutReply("", isComplete: false)
     var end = text.startIndex
     var step = 0
     while end < text.endIndex {
@@ -170,7 +167,7 @@ func streamedCardsMatchWholeOnes(text: String, engine: TextEngine) async {
         let shown = String(text[..<end])
         streamed.update(text: shown, isComplete: end == text.endIndex)
         await streamed.layout.laidOut()
-        let whole = await laidOutReply(shown, engine: engine, isComplete: end == text.endIndex)
+        let whole = await laidOutReply(shown, isComplete: end == text.endIndex)
         #expect(parts(of: streamed.layout) == parts(of: whole.layout), "\(shown)")
     }
 }
@@ -178,15 +175,14 @@ func streamedCardsMatchWholeOnes(text: String, engine: TextEngine) async {
 @MainActor
 @Test(
     "The card of a code block in a list or a quote starts at the text and ends at the reply's edge",
-    arguments: [TextSize.standard, .largest],
-    TextEngine.allCases
+    arguments: [TextSize.standard, .largest]
 )
-func nestedCardStartsAtTheText(size: TextSize, engine: TextEngine) async throws {
+func nestedCardStartsAtTheText(size: TextSize) async throws {
     for text in [
         "1. Text\n\n   ```\n   a\n   ```", "> Text\n>\n> ```\n> a\n> ```",
         "- One\n  - Text\n\n    ```\n    a\n    ```",
     ] {
-        let reply = await laidOutReply(text, engine: engine, style: size.style).layout
+        let reply = await laidOutReply(text, style: size.style).layout
         let card = try #require(cards(of: reply).first)
         let units = reply.allUnits()
         let above = try #require(units.first)
@@ -201,27 +197,25 @@ func nestedCardStartsAtTheText(size: TextSize, engine: TextEngine) async throws 
 
 @MainActor
 @Test(
-    "A card nested in many lists keeps three fifths of the reply's width",
-    arguments: TextEngine.allCases
+    "A card nested in many lists keeps three fifths of the reply's width"
 )
-func deeplyNestedCardKeepsItsWidth(engine: TextEngine) async throws {
+func deeplyNestedCardKeepsItsWidth() async throws {
     var text = ""
     for level in 0..<12 {
         text += String(repeating: "  ", count: level) + "- Level\n"
     }
     let indent = String(repeating: "  ", count: 12)
     text += "\n\(indent)```\n\(indent)a\n\(indent)```"
-    let reply = await laidOutReply(text, engine: engine).layout
+    let reply = await laidOutReply(text).layout
     #expect(try #require(cards(of: reply).first).frame.minX == reply.width * 2 / 5)
 }
 
 @MainActor
-@Test("A right-to-left list mirrors the card inside it", arguments: TextEngine.allCases)
-func rightToLeftListMirrorsTheCard(engine: TextEngine) async throws {
-    let leftToRight = await laidOutReply("1. Text\n\n   ```\n   a\n   ```", engine: engine).layout
+@Test("A right-to-left list mirrors the card inside it")
+func rightToLeftListMirrorsTheCard() async throws {
+    let leftToRight = await laidOutReply("1. Text\n\n   ```\n   a\n   ```").layout
     let rightToLeft = await laidOutReply(
-        "1. \u{5D0}\u{5D1}\u{5D2}\n\n   ```\n   a\n   ```\n2. ```\n   b\n   ```",
-        engine: engine
+        "1. \u{5D0}\u{5D1}\u{5D2}\n\n   ```\n   a\n   ```\n2. ```\n   b\n   ```"
     ).layout
     let frame = try #require(cards(of: leftToRight).first).frame
     let mirrored = try #require(cards(of: rightToLeft).first).frame
@@ -238,7 +232,7 @@ func rightToLeftListMirrorsTheCard(engine: TextEngine) async throws {
 @Test("A card takes its side from the letters around a formula, not from those in it")
 func formulaLeavesTheSideOfACardAlone() async throws {
     let text = "> $x$ \u{5D0}\u{5D1}\u{5D2}\n>\n> ```\n> a\n> ```"
-    let reply = await laidOutReply(text, engine: .core).layout
+    let reply = await laidOutReply(text).layout
     #expect(try #require(cards(of: reply).first).frame.minX == 0)
 }
 
@@ -247,8 +241,7 @@ func formulaLeavesTheSideOfACardAlone() async throws {
 func textBesideACardShowsFormulasAndImages() async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(
@@ -268,11 +261,10 @@ func textBesideACardShowsFormulasAndImages() async throws {
         "> Text\n>\n> ```\n> a\n> ```\n>\n> ```\n> b\n> ```\n>\n> More",
         "> \u{5D0}\u{5D1}\n>\n> ```\n> a\n> ```\n>\n> \u{5D0}\u{5D1}",
         "- > ```\n  > a\n  > ```\n  > Text",
-    ],
-    TextEngine.allCases
+    ]
 )
-func quoteRuleRunsBesideItsCards(text: String, engine: TextEngine) async throws {
-    let reply = await laidOutReply(text, engine: engine).layout
+func quoteRuleRunsBesideItsCards(text: String) async throws {
+    let reply = await laidOutReply(text).layout
     let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
     var rules = reply.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }.map(\.frame)
     let beside = rules.count
@@ -292,10 +284,9 @@ func quoteRuleRunsBesideItsCards(text: String, engine: TextEngine) async throws 
 @MainActor
 @Test(
     "The marker of an item that starts with code sits on the baseline of the card's first line",
-    arguments: TextEngine.allCases,
-    [true, false]
+    arguments: [true, false]
 )
-func markerSitsBesideTheFirstLineOfItsCard(engine: TextEngine, showsLanguage: Bool) async throws {
+func markerSitsBesideTheFirstLineOfItsCard(showsLanguage: Bool) async throws {
     var style = TextSize.standard.style
     if !showsLanguage {
         style.codeHeader = nil
@@ -303,8 +294,7 @@ func markerSitsBesideTheFirstLineOfItsCard(engine: TextEngine, showsLanguage: Bo
     let hosted = try await HostedSurface(
         text: "1. ```swift\n   let a = 1\n   ```\n2. Text",
         drawsTextWithMetal: false,
-        style: style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: style
     )
     let units = hosted.document.layout.allUnits()
     try #require(units.map(\.isMarker) == [true, false, false])
@@ -323,9 +313,9 @@ func markerSitsBesideTheFirstLineOfItsCard(engine: TextEngine, showsLanguage: Bo
 }
 
 @MainActor
-@Test("The next item keeps its number after a card", arguments: TextEngine.allCases)
-func copiedListKeepsItsCode(engine: TextEngine) async throws {
-    let reply = await laidOutReply(nestedReplies[0], engine: engine).layout
+@Test("The next item keeps its number after a card")
+func copiedListKeepsItsCode() async throws {
+    let reply = await laidOutReply(nestedReplies[0]).layout
     #expect(
         try copiedText(of: reply) == """
             Steps
@@ -341,21 +331,18 @@ func copiedListKeepsItsCode(engine: TextEngine) async throws {
             """
     )
     let tasks = await laidOutReply(
-        "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d",
-        engine: engine
+        "- [x] a\n  ```\n  b\n  ```\n  c\n- [ ] d"
     ).layout
     #expect(try copiedText(of: tasks) == "\u{2611}\ta\nb\nc\n\u{2610}\td")
 }
 
 @MainActor
 @Test(
-    "A drag from the text of an item into its card selects the text between them",
-    arguments: TextEngine.allCases
+    "A drag from the text of an item into its card selects the text between them"
 )
-func selectionReachesIntoTheCard(engine: TextEngine) async throws {
+func selectionReachesIntoTheCard() async throws {
     let reply = await laidOutReply(
-        "1. ```\n   first\n   second\n   ```\n2. Open the file\n\n   ```\n   let a = 1\n   ```",
-        engine: engine
+        "1. ```\n   first\n   second\n   ```\n2. Open the file\n\n   ```\n   let a = 1\n   ```"
     ).layout
     let units = reply.allUnits()
     try #require(units.map(\.isMarker) == [true, false, false, false])
@@ -489,7 +476,7 @@ func longListKeepsItsHeightWhenItsCardsArrive() async {
 @Test("VoiceOver reads the number of an item that starts with code and skips a bullet")
 func voiceOverReadsNumbersBesideCards() async throws {
     func labels(of text: String) async -> [String] {
-        let document = await laidOutReply(text, engine: .core)
+        let document = await laidOutReply(text)
         let surface = MarkdownSurfaceView(
             frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
         )

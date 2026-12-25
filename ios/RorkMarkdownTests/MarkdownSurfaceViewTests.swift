@@ -174,15 +174,11 @@ func viewLoadsCopySymbolsWithItsReply() throws {
 }
 
 @MainActor
-@Test(
-    "A link whose address still arrives looks like a link but opens nothing and reads as text",
-    arguments: [false, true]
-)
-func linkWithoutAddress(laysOutTextWithCore: Bool) async throws {
+@Test("A link whose address still arrives looks like a link but opens nothing and reads as text")
+func linkWithoutAddress() async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: laysOutTextWithCore
+        style: TextSize.standard.style
     )
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 200)
@@ -223,7 +219,6 @@ func voiceOverPagesACard(text: String) async throws {
     let hosted = try await HostedSurface(
         text: text,
         drawsTextWithMetal: false,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     let card = try #require(hosted.surface.cards.first)
@@ -302,25 +297,24 @@ private func codeCards(in surface: MarkdownSurfaceView) -> [CardView] {
 
 @MainActor
 @Test(
-    "Tiles start and end on device pixels when a right-to-left block of TextKit 2 ends between them"
+    "Tiles start and end on device pixels when the width of a reply ends between them"
 )
-func tilesOfRightToLeftTextEndOnPixels() async throws {
-    let document = ReplyDocument(
-        width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: false
-    )
+func tilesEndOnPixels() async throws {
+    let width = LayoutSample.width + 0.2
+    let document = ReplyDocument(width: width, style: TextSize.standard.style)
     document.update(
         text: """
-            ## قائمة النزهة
+            ## Picnic list
 
-            هذه قائمة بسيطة لنزهة **قصيرة** في نهاية الأسبوع:
+            This is a simple list for a **short** picnic on the weekend:
             """,
         isComplete: true
     )
     await document.layout.laidOut()
     let window = try makeWindow()
-    let surface = MarkdownSurfaceView(frame: window.bounds)
+    let surface = MarkdownSurfaceView(
+        frame: CGRect(x: 0, y: 0, width: width, height: window.bounds.height)
+    )
     window.addSubview(surface)
     window.isHidden = false
     surface.reply = document.layout

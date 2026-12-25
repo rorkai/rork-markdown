@@ -1,5 +1,31 @@
 package import UIKit
 
+/// One line of a laid-out block, in the block's coordinates.
+package struct LaidOutLine: Equatable, Sendable {
+    /// The line's box, with the space that its line height adds above and below the glyphs.
+    ///
+    /// The boxes of consecutive lines in one paragraph touch.
+    package var bounds: CGRect
+
+    /// The distance in points from the top of the block to the line's baseline.
+    package var baseline: CGFloat
+}
+
+/// A link in a laid-out block.
+package struct LinkArea: Equatable, Sendable {
+    /// The destination, with its backslash escapes and character references resolved.
+    package var destination: String
+
+    /// The link's text as the reader sees it, with each formula as its source.
+    package var text: String
+
+    /// The UTF-16 offsets of the link in ``UnitLayout/text``.
+    package var range: Range<Int>
+
+    /// The rectangles that the link's text covers, one for each line, in the block's coordinates.
+    package var frames: [CGRect]
+}
+
 /// A rectangle that a selection covers on a line of a unit.
 package struct UnitSelectionRect {
     /// The rectangle in the unit's coordinates.
@@ -66,7 +92,7 @@ package protocol UnitLayout: AnyObject {
 
     /// Whether ink can reach past the box of its line.
     ///
-    /// It can on lines of the core. TextKit 2 grows its lines to hold their ink.
+    /// It can, except in a table row, whose height holds the ink of its cells.
     var inkCanLeaveItsLine: Bool { get }
 
     /// The height in points, which holds every line.
@@ -125,26 +151,25 @@ package protocol UnitLayout: AnyObject {
     var horizontalInkExtent: ClosedRange<CGFloat>? { get }
 
     /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
-    /// lines, which tell whether a glyph atlas holds their bitmaps, or `nil` until the layout
-    /// measures its ink.
-    var largestGlyphInk: LargestGlyphInk? { get }
+    /// lines, which tell whether a glyph atlas holds their bitmaps.
+    var largestGlyphInk: LargestGlyphInk { get }
 
     /// The heights of the highest and the lowest ink of the lines, or of their boxes when no line
     /// has ink, or `nil` without lines. The ink counts the backgrounds and the rules that the unit
     /// draws as well as its glyphs.
     ///
     /// The ink can reach above the top of the unit and below its ``height``. A reply keeps the
-    /// ink of a unit that the core lays out clear of the ink around it, as ``CoreBlockLayout``
-    /// keeps the ink of its paragraphs apart, and draws and finds the unit wherever its ink lies.
+    /// ink of a unit clear of the ink around it, as ``CoreBlockLayout`` keeps the ink of its
+    /// paragraphs apart, and draws and finds the unit wherever its ink lies.
     var verticalInkExtent: ClosedRange<CGFloat>? { get }
 
     /// The heights of the highest and the lowest ink that the next units of the same block stay
     /// clear of, or `nil` without such ink.
     ///
-    /// This is ``verticalInkExtent``, except in a part of a code block or of HTML that the core
-    /// lays out. There it leaves out what box-drawing characters and the like draw past the box of
-    /// their line to join the lines around them, because the lines go on in the next part. Other
-    /// text can hold links and backgrounds, which such ink must not reach.
+    /// This is ``verticalInkExtent``, except in a part of a code block or of HTML. There it leaves
+    /// out what box-drawing characters and the like draw past the box of their line to join the
+    /// lines around them, because the lines go on in the next part. Other text can hold links and
+    /// backgrounds, which such ink must not reach.
     var clearInkExtent: ClosedRange<CGFloat>? { get }
 
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
@@ -226,10 +251,9 @@ package protocol UnitLayout: AnyObject {
     /// line cover.
     ///
     /// A line covers its box and the ink that it draws past its box where no ink of another line
-    /// lies, as TextKit 2 grows a line to hold the same marks. A line that the ink of other lines
-    /// covers entirely, such as a blank line under rising marks, covers its box with its carets
-    /// and selections but gives no link frame, because a point there finds the line whose ink
-    /// lies there.
+    /// lies. A line that the ink of other lines covers entirely, such as a blank line under rising
+    /// marks, covers its box with its carets and selections but gives no link frame, because a
+    /// point there finds the line whose ink lies there.
     ///
     /// - Parameter line: An index in ``lines``.
     /// - Returns: Distances in points from the top of the unit, which grow with the line's index
@@ -331,18 +355,6 @@ package protocol UnitLayout: AnyObject {
     /// - Returns: The runs in the order of the lines.
     func glyphRuns(lines range: Range<Int>) -> [GlyphRun]
 
-    /// Returns the glyphs of some of the lines that can draw into a band of heights.
-    ///
-    /// A line that holds a formula can be taller than the screen. A layout can leave out the glyphs
-    /// that the band does not show, so that a strip or a tile does not draw the whole formula.
-    ///
-    /// - Parameters:
-    ///   - lines: The indices in ``lines``. Indices outside ``lines`` have no glyphs.
-    ///   - heights: The band in points from the top of the unit.
-    /// - Returns: The runs in the order of the lines, with every glyph whose ink reaches into the
-    ///   band. They can hold glyphs outside it too.
-    func glyphRuns(lines: RangeSet<Int>, drawingIn heights: Range<CGFloat>) -> [GlyphRun]
-
     /// Returns the rectangles of some of the lines, such as the backgrounds and underlines of
     /// their text.
     ///
@@ -356,55 +368,11 @@ package protocol UnitLayout: AnyObject {
     /// - Returns: The rectangles in the unit's coordinates.
     func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle]
 
-    /// Returns the rectangles of some of the lines, which need not follow each other.
-    ///
-    /// They are the ones that ``rectangles(lines:scale:)`` gives for each run of these lines. A
-    /// rectangle that a table row draws behind or between its cells comes once.
-    func rectangles(lines: RangeSet<Int>, scale: CGFloat) -> [TextRectangle]
-
-    /// Returns the rectangles of some of the lines that can draw into a band of heights.
-    ///
-    /// - Parameters:
-    ///   - lines: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
-    ///   - heights: The band in points from the top of the unit.
-    ///   - scale: The pixels per point of the display that the rectangles draw on.
-    /// - Returns: Every rectangle that reaches into the band, in the unit's coordinates. They can
-    ///   hold rectangles outside it too.
-    func rectangles(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle]
-
-    /// The glyphs and rectangles of all lines as a value that any thread can read, or `nil` if only
-    /// the layout itself can collect them.
-    ///
-    /// It is `nil` for a ``BlockLayout`` that has not run ``BlockLayout/prepareGlyphRuns()``.
-    var drawing: (any UnitDrawing)? { get }
+    /// The glyphs and rectangles of all lines as a value that any thread can read.
+    var drawing: any UnitDrawing { get }
 }
 
 extension UnitLayout {
-    package func glyphRuns(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>
-    ) -> [GlyphRun] {
-        lines.ranges.flatMap { glyphRuns(lines: $0) }
-    }
-
-    package func rectangles(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        rectangles(lines: lines, scale: scale)
-    }
-
-    package func rectangles(lines: RangeSet<Int>, scale: CGFloat) -> [TextRectangle] {
-        lines.ranges.flatMap { rectangles(lines: $0, scale: scale) }
-    }
-
-    package var drawing: (any UnitDrawing)? { nil }
-
     package func line(besideLine line: Int, below: Bool) -> Int? {
         let target = below ? line + 1 : line - 1
         return lines.indices.contains(target) ? target : nil
@@ -412,29 +380,6 @@ extension UnitLayout {
 
     package func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int? {
         fromAbove ? lines.indices.first : lines.indices.last
-    }
-
-    /// Returns the character of ``text`` that holds a UTF-16 offset.
-    ///
-    /// A character is a grapheme cluster as Swift counts it. An emoji with a skin tone, or a
-    /// letter with a combining accent or a zero-width non-joiner, is one character.
-    ///
-    /// - Parameter offset: A UTF-16 offset smaller than ``textLength``.
-    /// - Returns: The character's range in UTF-16 code units.
-    package func characterRange(containing offset: Int) -> Range<Int> {
-        let index = String.Index(utf16Offset: offset, in: text)
-        let end = text.index(after: index)
-        let start = text.index(before: end)
-        return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
-    }
-
-    /// The formulas of a layout that has none.
-    package var formulas: [LaidOutFormula] {
-        []
-    }
-
-    package var openFormulasShownAsSource: [UInt32] {
-        []
     }
 
     /// The images of a layout that has none.
@@ -624,26 +569,6 @@ extension UnitLayout {
         }
         let previous = characterRange(containing: offset - 1).lowerBound
         return previous >= start ? previous : offset
-    }
-
-    /// Returns the character of ``text`` under a point, or the one nearest to it.
-    ///
-    /// The point picks the character on its side of the nearest caret, in the direction of the
-    /// caret's paragraph. If that caret is at the start or the end of ``text``, the point picks
-    /// the first or the last character.
-    ///
-    /// - Parameter point: A point in the unit's coordinates.
-    /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
-    package func characterRange(at point: CGPoint) -> Range<Int>? {
-        guard textLength > 0 else {
-            return nil
-        }
-        let caret = offset(closestTo: point)
-        let caretX = caretRect(at: caret).midX
-        let isAfterCaret = isRightToLeft(at: caret) ? point.x < caretX : point.x > caretX
-        return caret == 0 || (isAfterCaret && caret < textLength)
-            ? characterRange(containing: caret)
-            : characterRange(containing: caret - 1)
     }
 
     /// Splits the lines into runs that each span at most a given height, so that a tall unit can

@@ -20,7 +20,6 @@ private func mathReply(
     let document = ReplyDocument(
         width: width,
         style: style,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     document.update(text: text, isComplete: isComplete)
@@ -141,7 +140,6 @@ func rowWaitsForRoomForItsFormula() async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         mathDelimiters: .all,
         schedule: jobs.schedule,
         largeTextLength: .max
@@ -230,7 +228,6 @@ func cellsReadTheirFormulasInWords() async throws {
             Вот величины, которые понадобятся для задачи.
             """,
         drawsTextWithMetal: false,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     let table = try #require(
@@ -264,7 +261,6 @@ extension StripTests {
             try await HostedSurface(
                 text: text,
                 drawsTextWithMetal: drawsTextWithMetal,
-                laysOutTextWithCore: true,
                 mathDelimiters: .all
             )
         }

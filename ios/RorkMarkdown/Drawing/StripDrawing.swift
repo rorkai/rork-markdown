@@ -3,64 +3,31 @@ package import UIKit
 /// What one strip of a view draws, before anything collects its glyphs.
 ///
 /// The view creates it on the main actor, where it takes only references to what the units draw.
-/// ``content()`` then copies the glyphs, which takes longer than a frame allows the main thread when
-/// a long reply streams in. The glyphs of a unit without a ``UnitLayout/drawing`` are the
-/// exception, because the view copies them at once.
+/// ``content()`` then copies the glyphs, which takes longer than a frame allows the main thread
+/// when a long reply streams in.
 package struct StripDrawing: Sendable {
     /// Some lines of a unit, with the place of the unit in the strip.
     package struct Unit: Sendable {
-        private enum Source {
-            case lines(RangeSet<Int>, of: any UnitDrawing)
-            case collected(runs: [GlyphRun], rectangles: [TextRectangle])
-        }
-
-        private let source: Source
+        private let lines: RangeSet<Int>
+        private let drawing: any UnitDrawing
 
         /// The distance in points from the strip's top to the unit's top.
         private let top: CGFloat
 
         /// Describes some lines of a layout.
         ///
-        /// If the layout has no ``UnitLayout/drawing``, this collects the glyphs and rectangles of
-        /// the lines at once.
-        ///
         /// - Parameters:
         ///   - lines: The indices of the lines.
         ///   - layout: The unit's layout.
         ///   - top: The distance in points from the strip's top to the unit's top.
-        ///   - height: The height of the strip in points.
-        ///   - scale: The number of pixels in a point.
-        package init(
-            lines: RangeSet<Int>,
-            of layout: any UnitLayout,
-            top: CGFloat,
-            stripHeight height: CGFloat,
-            scale: CGFloat
-        ) {
+        package init(lines: RangeSet<Int>, of layout: any UnitLayout, top: CGFloat) {
+            self.lines = lines
+            drawing = layout.drawing
             self.top = top
-            if let drawing = layout.drawing {
-                source = .lines(lines, of: drawing)
-            } else {
-                let band = StripDrawing.band(ofStripHeight: height, from: top)
-                source = .collected(
-                    runs: layout.glyphRuns(lines: lines, drawingIn: band),
-                    rectangles: layout.rectangles(lines: lines, drawingIn: band, scale: scale)
-                )
-            }
         }
 
         /// Every color object that the unit's lines draw with.
-        fileprivate var colors: [UIColor] {
-            switch source {
-            case .lines(_, let drawing):
-                return drawing.colors
-            case .collected(let runs, let rectangles):
-                var found = ColorObjects()
-                found.insert(contentsOf: runs.map(\.color))
-                found.insert(contentsOf: rectangles.map(\.color))
-                return found.colors
-            }
-        }
+        fileprivate var colors: [UIColor] { drawing.colors }
 
         /// Returns the lines' glyphs and rectangles in the strip's coordinates.
         ///
@@ -77,17 +44,9 @@ package struct StripDrawing: Sendable {
             movedBy dx: CGFloat,
             shownIn columns: Range<CGFloat>?
         ) -> (runs: [GlyphRun], rectangles: [TextRectangle]) {
-            var runs: [GlyphRun]
-            var rectangles: [TextRectangle]
-            switch source {
-            case .lines(let lines, let drawing):
-                let band = StripDrawing.band(ofStripHeight: height, from: top)
-                runs = drawing.glyphRuns(lines: lines, drawingIn: band)
-                rectangles = drawing.rectangles(lines: lines, drawingIn: band, scale: scale)
-            case .collected(let collectedRuns, let collectedRectangles):
-                runs = collectedRuns
-                rectangles = collectedRectangles
-            }
+            let band = StripDrawing.band(ofStripHeight: height, from: top)
+            var runs = drawing.glyphRuns(lines: lines, drawingIn: band)
+            var rectangles = drawing.rectangles(lines: lines, drawingIn: band, scale: scale)
             if let columns {
                 let unmoved = columns.lowerBound - dx..<columns.upperBound - dx
                 runs = runs.compactMap { $0.trimmingGlyphs(outside: unmoved) }

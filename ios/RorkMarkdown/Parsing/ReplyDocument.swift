@@ -71,10 +71,8 @@ package final class ReplyDocument {
     /// - Parameters:
     ///   - width: The width in points that the text wraps at.
     ///   - style: The fonts, colors and spacing of the reply.
-    ///   - laysOutTextWithCore: Whether the core lays out the reply's paragraphs, headings,
-    ///     quotes and list items, as ``ReplyLayout/laysOutTextWithCore`` describes.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math, where the empty set
-    ///     keeps math off. Math also stays off when TextKit lays out the text.
+    ///     keeps math off.
     ///   - schedule: Runs the start of each layout job later, as ``ReplyLayout`` describes.
     ///   - pause: Waits after each highlighter call, as ``ReplyLayout`` describes, and for the
     ///     longest time that text after a single `$` stays hidden.
@@ -86,7 +84,6 @@ package final class ReplyDocument {
     package init(
         width: CGFloat,
         style: LayoutStyle,
-        laysOutTextWithCore: Bool = ReplyLayout.laysOutTextWithCoreByDefault,
         mathDelimiters: MarkdownMathDelimiters = .all,
         schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } },
         pause: @escaping ReplyLayout.HighlightPause = { duration in
@@ -95,14 +92,12 @@ package final class ReplyDocument {
         nextFrame: @escaping ReplyLayout.FrameScheduler = { NextFrame.main.schedule($0) },
         largeTextLength: Int = 40_960
     ) {
-        let mathDelimiters = laysOutTextWithCore ? mathDelimiters : []
         self.largeTextLength = largeTextLength
         self.mathDelimiters = mathDelimiters
         self.pause = pause
         layout = ReplyLayout(
             width: width,
             style: style,
-            laysOutTextWithCore: laysOutTextWithCore,
             schedule: schedule,
             pause: pause,
             nextFrame: nextFrame

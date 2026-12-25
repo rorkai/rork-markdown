@@ -24,7 +24,6 @@ func geometryFollowsEachScrolledFormula() async throws {
         text: start,
         drawsTextWithMetal: false,
         isComplete: false,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     let surface = hosted.surface
@@ -103,7 +102,6 @@ func linkMovesWithAScrolledFormula() async throws {
     let hosted = try await HostedSurface(
         text: "The [\\(\\frac{\(sum) + \(product)}{2}\\) here](https://example.com) is a link",
         drawsTextWithMetal: false,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     let surface = hosted.surface
@@ -137,7 +135,6 @@ func indentStaysSelectedBesideAScrolledFormula() async throws {
         let hosted = try await HostedSurface(
             text: text,
             drawsTextWithMetal: false,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         let surface = hosted.surface
@@ -168,7 +165,6 @@ func onlyAWideDisplayFormulaHasACard() async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: style,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
@@ -197,7 +193,6 @@ func displayFormulaKeepsItsRoundCornersInACard() async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: style,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
@@ -223,7 +218,6 @@ func wideMatrixKeepsItsRules() async throws {
         let document = ReplyDocument(
             width: LayoutSample.width,
             style: style,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         document.update(text: text, isComplete: true)
@@ -251,7 +245,6 @@ func selectionPastAWideFormulaCoversIt() async throws {
         let document = ReplyDocument(
             width: LayoutSample.width,
             style: TextSize.standard.style,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         document.update(text: text, isComplete: true)
@@ -273,7 +266,6 @@ func scrolledFormulaKeepsItsPlaceAcrossWidths() async throws {
         let hosted = try await HostedSurface(
             text: text,
             drawsTextWithMetal: false,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         let surface = hosted.surface

@@ -14,7 +14,7 @@ private struct WholeCodeHighlighter: MarkdownCodeHighlighter {
 
 /// A value that the layout of a block depends on.
 private enum LayoutInput: CaseIterable {
-    case style, engine, linkAddress, codeColors, images
+    case style, linkAddress, codeColors, images
 }
 
 /// Creates replies with one text that share their blocks until the test ends the frame.
@@ -77,7 +77,6 @@ private final class ViewsOfOneRow {
         let document = ReplyDocument(
             width: 0,
             style: change == .style ? TextSize.largest.style : style,
-            laysOutTextWithCore: change != .engine,
             schedule: schedule
         )
         if change == .codeColors {
@@ -117,7 +116,6 @@ func secondViewHasTheHeightOfTheFirst() {
     "A second view lays out the blocks itself that depend on a value which the first one lacks",
     arguments: [
         (LayoutInput.style, nil),
-        (.engine, nil),
         (.linkAddress, ViewsOfOneRow.lastRow),
         (.codeColors, ViewsOfOneRow.paragraph),
         (.images, nil),

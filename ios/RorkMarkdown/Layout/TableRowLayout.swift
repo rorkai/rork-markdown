@@ -12,9 +12,7 @@ package import UIKit
 /// Lines count in the order of the text, so the lines of the second cell follow those of the first
 /// one although they lie beside them. An empty cell has one line without text.
 ///
-/// The row moves each line to where the alignment of the column puts it, for text of either layout
-/// engine. When TextKit 2 centers a wrapped paragraph itself, a point on its last line finds an
-/// offset up to 61 points away (iOS 27.2 simulator, 2026-12-22).
+/// The row moves each line to where the alignment of the column puts it.
 package final class TableRowLayout: UnitLayout {
     private struct Cell: PlacedTableCell {
         let layout: any UnitLayout
@@ -118,23 +116,6 @@ package final class TableRowLayout: UnitLayout {
             placement.rectangles(lines: lines) { layout.rectangles(lines: $0, scale: scale) }
         }
 
-        /// Returns those of some lines that have a background that reaches past an edge of the
-        /// column's text.
-        func linesWithCutBackgrounds(among lines: RangeSet<Int>) -> RangeSet<Int> {
-            var found = RangeSet<Int>()
-            for run in lines.ranges {
-                for rectangle in layout.rectangles(lines: run, scale: 1)
-                where rectangle.kind == .background {
-                    let line = line(at: rectangle.frame.midY)
-                    let frame = placed(rectangle.frame, onLine: line)
-                    if frame.minX < origin.x || frame.maxX > origin.x + width {
-                        found.insert(contentsOf: line..<line + 1)
-                    }
-                }
-            }
-            return found
-        }
-
         /// The horizontal extent of the cell's ink in the row.
         ///
         /// The layout knows the extent of all lines together. The ink of one line reaches at most
@@ -143,7 +124,7 @@ package final class TableRowLayout: UnitLayout {
             guard let ink = layout.horizontalInkExtent else {
                 return nil
             }
-            let overhang = layout.largestGlyphInk?.width ?? 0
+            let overhang = layout.largestGlyphInk.width
             return TableRowLayout.hull(
                 zip(layout.lines, shifts).map { line, shift in
                     let left = max(ink.lowerBound, line.bounds.minX - overhang)
@@ -155,10 +136,6 @@ package final class TableRowLayout: UnitLayout {
     }
 
     private let cells: [Cell]
-
-    /// The lines that ``linesDrawnFromGlyphs(among:of:)`` looked at in each cell from TextKit 2, and
-    /// those that it found, by the first line of the cell.
-    private var cutLines: [Int: (checked: RangeSet<Int>, found: RangeSet<Int>)] = [:]
 
     private let shapes: TableRowShapes
 
@@ -333,14 +310,11 @@ package final class TableRowLayout: UnitLayout {
 
     /// The characters that can be the last ones of a line when the row aligns it, which are all but
     /// white space.
-    ///
-    /// Foundation counts a zero-width space as white space, but TextKit 2 gives an empty rectangle
-    /// for a line's text up to such a space at its end (iOS 27.2 simulator, 2026-12-22).
     private static let lastCharacters = CharacterSet.whitespacesAndNewlines.inverted
-        .union(CharacterSet(charactersIn: "\u{200B}"))
 
-    /// Returns where the text of a line lies without the white space at its end, which TextKit 2
-    /// counts in the bounds of the line and the core does not.
+    /// Returns where the text of a line lies without the white space at its end.
+    ///
+    /// The bounds of the line leave out most white space there, but they count a tab.
     private static func textEdges(
         ofLine line: Int,
         in layout: any UnitLayout
@@ -369,51 +343,10 @@ package final class TableRowLayout: UnitLayout {
 
     /// Does what the first draw of each cell would do, so that the thread that draws the row does
     /// not have to.
-    ///
-    /// - Parameter preparesGlyphRuns: Whether cells that TextKit 2 lays out also prepare the glyphs
-    ///   that a glyph atlas draws.
-    package func prepareForDrawing(preparesGlyphRuns: Bool) {
+    package func prepareForDrawing() {
         for cell in cells {
-            if let layout = cell.layout as? CoreBlockLayout {
-                layout.prepareForDrawing()
-            } else if preparesGlyphRuns, let layout = cell.layout as? BlockLayout {
-                layout.prepareGlyphRuns()
-            }
-            _ = linesDrawnFromGlyphs(among: RangeSet(cell.layout.lines.indices), of: cell)
+            (cell.layout as? CoreBlockLayout)?.prepareForDrawing()
         }
-    }
-
-    /// Returns those of some lines of a cell that draw from their glyphs and their cut rectangles.
-    ///
-    /// A cell from the core always draws that way. TextKit 2 draws a background together with its
-    /// text, so in its cells only the lines with a background that reaches past the column do. The
-    /// row looks at each of those lines once. The background stays whole in a cell that cannot draw
-    /// from glyph runs.
-    private func linesDrawnFromGlyphs(
-        among lines: RangeSet<Int>,
-        of cell: Cell
-    ) -> RangeSet<Int> {
-        guard let layout = cell.layout as? BlockLayout else {
-            return lines
-        }
-        guard layout.hasBackgrounds else {
-            return RangeSet()
-        }
-        var known = cutLines[cell.firstLine] ?? (checked: RangeSet(), found: RangeSet())
-        let unknown = lines.subtracting(known.checked)
-        if !unknown.isEmpty {
-            let found = cell.linesWithCutBackgrounds(among: unknown)
-            known.checked.formUnion(unknown)
-            known.found.formUnion(found)
-            if !found.isEmpty {
-                layout.prepareGlyphRuns()
-                if !layout.isDrawableFromRuns {
-                    known = (checked: RangeSet(layout.lines.indices), found: RangeSet())
-                }
-            }
-            cutLines[cell.firstLine] = known
-        }
-        return known.found.intersection(lines)
     }
 
     package var isDrawableFromRuns: Bool {
@@ -425,14 +358,8 @@ package final class TableRowLayout: UnitLayout {
         return Self.hull([box] + cells.map(\.horizontalInkExtent))
     }
 
-    package var largestGlyphInk: LargestGlyphInk? {
-        cells.reduce(LargestGlyphInk()) { largest, cell in
-            guard var largest, let ink = cell.layout.largestGlyphInk else {
-                return nil
-            }
-            largest.formUnion(ink)
-            return largest
-        }
+    package var largestGlyphInk: LargestGlyphInk {
+        cells.reduce(into: LargestGlyphInk()) { $0.formUnion($1.layout.largestGlyphInk) }
     }
 
     /// Returns the smallest range that holds every range, or `nil` without ranges.
@@ -773,22 +700,11 @@ package final class TableRowLayout: UnitLayout {
             }
             let drawn = cell.layout.lineIndices(drawingIn: heights, placedAt: cell.origin.y)
                 .intersection(RangeSet(cell.placement.local(lines: range)))
-            let fromGlyphs = linesDrawnFromGlyphs(among: drawn, of: cell)
-            let parts = Array(fromGlyphs.ranges) + drawn.subtracting(fromGlyphs).ranges
-            for lines in parts.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-                if fromGlyphs.contains(lines.lowerBound) {
-                    let runs = cell.glyphRuns(lines: lines)
-                    let rectangles = cell.rectangles(lines: lines, scale: scale)
-                    traits.performAsCurrent {
-                        GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
-                    }
-                } else {
-                    cell.placement.forEachPart(lines: lines) { lines, origin in
-                        context.saveGState()
-                        context.translateBy(x: origin.x, y: origin.y)
-                        cell.layout.draw(lines: lines, in: context, for: traits)
-                        context.restoreGState()
-                    }
+            for lines in drawn.ranges {
+                let runs = cell.glyphRuns(lines: lines)
+                let rectangles = cell.rectangles(lines: lines, scale: scale)
+                traits.performAsCurrent {
+                    GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
                 }
             }
         }
@@ -804,28 +720,19 @@ package final class TableRowLayout: UnitLayout {
     }
 
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        rectangles(lines: RangeSet(range), scale: scale)
-    }
-
-    package func rectangles(lines drawn: RangeSet<Int>, scale: CGFloat) -> [TextRectangle] {
-        guard !drawn.intersection(RangeSet(lines.indices)).isEmpty else {
+        guard range.overlaps(lines.indices) else {
             return []
         }
         var rectangles = shapes.rectangles(from: -.infinity, to: .infinity)
-        cells.forEachCell(lines: drawn) { cell, lines in
+        cells.forEachCell(lines: RangeSet(range)) { cell, lines in
             rectangles += cell.rectangles(lines: lines, scale: scale)
         }
         return rectangles
     }
 
-    package var drawing: (any UnitDrawing)? {
-        let cells = cells.compactMap { cell in
-            cell.layout.drawing.map {
-                TableRowDrawing.Cell(placement: cell.placement, drawing: $0)
-            }
-        }
-        guard cells.count == self.cells.count else {
-            return nil
+    package var drawing: any UnitDrawing {
+        let cells = cells.map {
+            TableRowDrawing.Cell(placement: $0.placement, drawing: $0.layout.drawing)
         }
         return TableRowDrawing(cells: cells, shapes: shapes, lineCount: lines.count)
     }

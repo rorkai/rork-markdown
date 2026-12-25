@@ -28,11 +28,10 @@ private let bodies = #"""
     """#
 
 @MainActor
-private func document(engine: TextEngine) -> ReplyDocument {
+private func document() -> ReplyDocument {
     ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: engine.laysOutTextWithCore,
         mathDelimiters: .all
     )
 }
@@ -47,10 +46,9 @@ private func rows(of reply: ReplyLayout) -> [(row: TableRowLayout, top: CGFloat)
 @MainActor
 private func laidOut(
     _ text: String,
-    engine: TextEngine,
     isComplete: Bool = true
 ) async -> ReplyLayout {
-    let document = document(engine: engine)
+    let document = document()
     document.update(text: text, isComplete: isComplete)
     await document.layout.laidOut()
     return document.layout
@@ -59,10 +57,10 @@ private func laidOut(
 @MainActor
 @Test(
     "A table that streams in gets shorter only where it starts to scroll and ends as a whole one",
-    arguments: [(TextEngine.textKit, gauges), (.core, gauges), (.core, bodies)]
+    arguments: [gauges, bodies]
 )
-func streamingTableOnlyGrows(engine: TextEngine, source: String) async throws {
-    let document = document(engine: engine)
+func streamingTableOnlyGrows(source: String) async throws {
+    let document = document()
     let reply = document.layout
     var heights: [CGFloat] = []
     var firstWidth = CGFloat.infinity
@@ -77,7 +75,7 @@ func streamingTableOnlyGrows(engine: TextEngine, source: String) async throws {
         let shown = table.map(\.row.height)
         let startsToScroll = !scrolls && table.contains { $0.row.columns.scrolls }
         if startsToScroll {
-            let whole = rows(of: await laidOut(text, engine: engine, isComplete: false))
+            let whole = rows(of: await laidOut(text, isComplete: false))
             #expect(shown == whole.map(\.row.height), "at \(length)")
             #expect(try #require(heights.first) > shown[0])
             scrolls = true
@@ -97,7 +95,7 @@ func streamingTableOnlyGrows(engine: TextEngine, source: String) async throws {
     #expect(scrolls)
     document.update(text: source, isComplete: true)
     await reply.laidOut()
-    let whole = await laidOut(source, engine: engine)
+    let whole = await laidOut(source)
     let expected = rows(of: whole)
     let streamed = rows(of: reply)
     try #require(expected.count == 5)
@@ -122,7 +120,7 @@ func tableMeasuresTextThatArrivesDuringAJob() async throws {
     jobs.isHolding = false
     await document.layout.laidOut()
     let streamed = rows(of: document.layout)
-    let whole = rows(of: await laidOut(start + "ellowstone valley |", engine: .core))
+    let whole = rows(of: await laidOut(start + "ellowstone valley |"))
     try #require(streamed.count == 2)
     #expect(streamed.map(\.row.columns) == whole.map(\.row.columns))
 }
@@ -131,7 +129,7 @@ func tableMeasuresTextThatArrivesDuringAJob() async throws {
 @Test("A selection's start handle stays at the start when only the other cells show it")
 func startHandleStaysInItsCell() async throws {
     let lines = (1...80).map { "Line \($0)" }.joined(separator: "<br>")
-    let reply = await laidOut("| \(lines) | \(lines) |\n|---|---|", engine: .core)
+    let reply = await laidOut("| \(lines) | \(lines) |\n|---|---|")
     let unit = try #require(reply.allUnits().first)
     #expect(unit.lineRuns == [unit.layout.lines.indices])
     let start = ReplyTextPosition(unit: unit.id, offset: 0)
@@ -153,7 +151,7 @@ func startHandleStaysInItsCell() async throws {
 @MainActor
 @Test("A selection that starts at the end of a cell has its start handle there")
 func startHandleStaysAtTheEndOfItsCell() async throws {
-    let reply = await laidOut("| a<br>b | c |\n|---|---|", engine: .core)
+    let reply = await laidOut("| a<br>b | c |\n|---|---|")
     let unit = try #require(reply.allUnits().first)
     let start = ReplyTextPosition(unit: unit.id, offset: 3)
     let end = try #require(reply.textEnd)
@@ -165,9 +163,9 @@ func startHandleStaysAtTheEndOfItsCell() async throws {
 }
 
 @MainActor
-@Test("A table takes a new width and a new text as if it were new", arguments: TextEngine.allCases)
-func tableFollowsWidthAndText(engine: TextEngine) async throws {
-    let document = document(engine: engine)
+@Test("A table takes a new width and a new text as if it were new")
+func tableFollowsWidthAndText() async throws {
+    let document = document()
     let reply = document.layout
     document.update(text: gauges, isComplete: true)
     await reply.laidOut()
@@ -182,7 +180,7 @@ func tableFollowsWidthAndText(engine: TextEngine) async throws {
     let short = "| A | B |\n|---|---|\n| 1 | 2 |"
     document.update(text: short, isComplete: true)
     await reply.laidOut()
-    let expected = rows(of: await laidOut(short, engine: engine))
+    let expected = rows(of: await laidOut(short))
     #expect(rows(of: reply).map(\.row.height) == expected.map(\.row.height))
     #expect(rows(of: reply).map(\.row.columns) == expected.map(\.row.columns))
 }
@@ -198,13 +196,13 @@ func resizedTableForgetsWiderText() async throws {
 
         """
     let text = start + "[every-gauge-in-the-shop]: https://example.com"
-    let document = document(engine: .core)
+    let document = document()
     let reply = document.layout
     document.update(text: start, isComplete: false)
     await reply.laidOut()
     document.update(text: text, isComplete: true)
     await reply.laidOut()
-    let whole = rows(of: await laidOut(text, engine: .core))
+    let whole = rows(of: await laidOut(text))
     #expect(rows(of: reply).map(\.row.columns) != whole.map(\.row.columns))
     reply.setWidth(LayoutSample.width + 50)
     await reply.laidOut()
@@ -218,7 +216,7 @@ func resizedTableForgetsWiderText() async throws {
 func rowsMeetBelowTallMarks() async throws {
     let marks = "Z" + String(repeating: "\u{0301}", count: 40)
     let text = "| A | B |\n|---|---|\n| one | \(marks) |\n| two | \(marks) |"
-    let shown = rows(of: await laidOut(text, engine: .core))
+    let shown = rows(of: await laidOut(text))
     try #require(shown.count == 3)
     #expect(shown[1].row.height > shown[0].row.height)
     for (upper, lower) in zip(shown, shown.dropFirst()) {
@@ -229,13 +227,12 @@ func rowsMeetBelowTallMarks() async throws {
 @MainActor
 @Test(
     "A table wider than the reply keeps its selection inside its card",
-    arguments: TextEngine.allCases,
-    ["Prices", "מחירים"]
+    arguments: ["Prices", "מחירים"]
 )
-func scrolledTableKeepsSelectionInsideItsCard(engine: TextEngine, word: String) async throws {
+func scrolledTableKeepsSelectionInsideItsCard(word: String) async throws {
     let row = "|" + String(repeating: " \(word) |", count: 8)
     let separator = "|" + String(repeating: " --- |", count: 8)
-    let reply = await laidOut("\(row)\n\(separator)\n\(row)", engine: engine)
+    let reply = await laidOut("\(row)\n\(separator)\n\(row)")
     let bounds = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
     let card = try #require(reply.cards(in: bounds).first)
     let isRightToLeft = card.content.lowerBound < 0
@@ -263,7 +260,7 @@ func scrolledTableKeepsSelectionInsideItsCard(engine: TextEngine, word: String) 
 @MainActor
 @Test("The visible rows of a table that fits a synchronous layout show in the first frame")
 func firstFrameShowsTable() throws {
-    let document = document(engine: .textKit)
+    let document = document()
     document.update(text: gauges, isComplete: true)
     document.layout.ensureLayout(in: 0..<600)
     let shown = rows(of: document.layout)
@@ -375,7 +372,7 @@ func longTableShowsRowsAtOnce(startsAtTheEnd: Bool) async throws {
     jobs.start(at: 0)
     await reply.laidOut()
     let final = rows(of: reply)
-    let expected = rows(of: await laidOut(longTable, engine: .core))
+    let expected = rows(of: await laidOut(longTable))
     try #require(final.count == 501)
     #expect(final.map(\.row.columns) == expected.map(\.row.columns))
     #expect(final[0].row.columns != estimate)
@@ -550,7 +547,7 @@ func scrollUpLaysOutAFewWideRows() throws {
     ]
 )
 func tableKeepsThePlaceOfItsText(text: String) async {
-    let document = document(engine: .core)
+    let document = document()
     document.update(text: "Text", isComplete: false)
     await document.layout.laidOut()
     var heights = [document.layout.height]
@@ -577,7 +574,7 @@ func tableKeepsThePlaceOfItsText(text: String) async {
     ]
 )
 func copiedRowStaysOnOneLine(selection: String, copy: String) async throws {
-    let reply = await laidOut(gauges, engine: .core)
+    let reply = await laidOut(gauges)
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
     let range = (reply.text(from: start, to: end) as NSString).range(of: selection)

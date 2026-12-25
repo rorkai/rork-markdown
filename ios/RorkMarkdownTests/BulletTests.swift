@@ -37,38 +37,32 @@ func bulletsAreAsHeavyAsTheFontsOwn(size: TextSize, isRightToLeft: Bool) throws 
         context.textPosition = CGPoint(x: 10, y: 30)
         CTLineDraw(line, context)
     }
-    let core = try CoreBlockLayout(
+    let layout = try CoreBlockLayout(
         block: block,
         source: source,
         style: style,
         width: 1_000,
         fonts: CoreFontState()
     )
-    let layouts: [any UnitLayout] = [
-        BlockLayout(block: block, source: source, style: style, width: 1_000),
-        core,
+    let bullets = layout.rectangles(lines: layout.lines.indices, scale: 3)
+    let kinds: [TextRectangle.Kind] = [
+        .bullet(.disc), .bullet(.circle), .bullet(.square), .bullet(.disc),
     ]
-    for layout in layouts {
-        let bullets = layout.rectangles(lines: layout.lines.indices, scale: 3)
-        let kinds: [TextRectangle.Kind] = [
-            .bullet(.disc), .bullet(.circle), .bullet(.square), .bullet(.disc),
-        ]
-        #expect(bullets.map(\.kind) == kinds)
-        #expect(bullets.allSatisfy { $0.color == list.markerColor })
-        for (index, bullet) in bullets.enumerated() {
-            let area = inkArea { context in
-                bullet.kind.drawMarker(
-                    in: CGRect(origin: CGPoint(x: 10, y: 10), size: bullet.frame.size),
-                    color: UIColor.black.cgColor,
-                    context: context
-                )
-            }
-            #expect(abs(area / ownArea - 1) < 0.05, "\(bullet.kind) covers \(area) of \(ownArea)")
-            let end = isRightToLeft ? 1_000 - bullet.frame.minX : bullet.frame.maxX
-            let space = CGFloat(index + 1) * listIndent - end
-            #expect(abs(space - list.markerSpacing) < 0.01, "\(bullet.kind) at \(bullet.frame)")
-            let baseline = layout.lines[index].baseline
-            #expect(abs(baseline - bullet.frame.midY - disc.midY) < 0.01)
+    #expect(bullets.map(\.kind) == kinds)
+    #expect(bullets.allSatisfy { $0.color == list.markerColor })
+    for (index, bullet) in bullets.enumerated() {
+        let area = inkArea { context in
+            bullet.kind.drawMarker(
+                in: CGRect(origin: CGPoint(x: 10, y: 10), size: bullet.frame.size),
+                color: UIColor.black.cgColor,
+                context: context
+            )
         }
+        #expect(abs(area / ownArea - 1) < 0.05, "\(bullet.kind) covers \(area) of \(ownArea)")
+        let end = isRightToLeft ? 1_000 - bullet.frame.minX : bullet.frame.maxX
+        let space = CGFloat(index + 1) * listIndent - end
+        #expect(abs(space - list.markerSpacing) < 0.01, "\(bullet.kind) at \(bullet.frame)")
+        let baseline = layout.lines[index].baseline
+        #expect(abs(baseline - bullet.frame.midY - disc.midY) < 0.01)
     }
 }

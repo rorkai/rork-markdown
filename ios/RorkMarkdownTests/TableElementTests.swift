@@ -152,7 +152,6 @@ private func replyAtItsEnd(
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         mathDelimiters: .all,
         schedule: jobs.schedule
     )
@@ -231,7 +230,6 @@ func silentLinksOfATable() async throws {
             | Space | [$\\quad$](https://example.com/2) |
             """,
         drawsTextWithMetal: false,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     let table = try table(of: hosted)

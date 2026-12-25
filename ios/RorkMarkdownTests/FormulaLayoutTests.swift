@@ -12,7 +12,6 @@ private func mathDocument(
     ReplyDocument(
         width: LayoutSample.width,
         style: style,
-        laysOutTextWithCore: true,
         mathDelimiters: .all,
         pause: pause
     )
@@ -155,9 +154,9 @@ func tallFormulaDrawsInPieces(before text: String, size: TextSize) async throws 
     let strips = canvas { context in
         drawPieces(in: context) { heights in
             let near = heights.lowerBound - 1..<heights.upperBound + 1
-            let runs = layout.glyphRuns(lines: lines, drawingIn: near)
+            let runs = layout.drawing.glyphRuns(lines: lines, drawingIn: near)
             glyphCount += runs.reduce(0) { $0 + $1.glyphs.count }
-            let rectangles = layout.rectangles(
+            let rectangles = layout.drawing.rectangles(
                 lines: lines,
                 drawingIn: near,
                 scale: InkCanvas.scale

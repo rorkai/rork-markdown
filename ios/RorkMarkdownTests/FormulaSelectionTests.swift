@@ -12,7 +12,6 @@ private func mathReply(
     let document = ReplyDocument(
         width: width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     document.update(text: text, isComplete: isComplete)

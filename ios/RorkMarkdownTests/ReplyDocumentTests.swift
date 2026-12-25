@@ -59,18 +59,16 @@ func textStaysInPlaceWhenTheTenthItemStreamsIn() async throws {
         "A long pendulum takes its time, and the period of one swing follows from the length of the string.",
         "긴 진자는 천천히 움직이고 한 번 흔들리는 시간은 줄의 길이에 따라 정해집니다.",
         "למטוטלת ארוכה לוקח זמן, ומשך התנודה נקבע לפי אורך החוט בלבד.",
-    ],
-    TextEngine.allCases
+    ]
 )
-func streamedWordsStayOnTheirLines(text: String, engine: TextEngine) async throws {
+func streamedWordsStayOnTheirLines(text: String) async throws {
     let words = text.split(separator: " ")
     var style = TextSize.standard.style
     style.body.font = .systemFont(ofSize: 17)
     for width in stride(from: CGFloat(120), through: 360, by: 12) {
         let document = ReplyDocument(
             width: width,
-            style: style,
-            laysOutTextWithCore: engine.laysOutTextWithCore
+            style: style
         )
         var tops: [[CGFloat]] = []
         for count in 1...words.count {

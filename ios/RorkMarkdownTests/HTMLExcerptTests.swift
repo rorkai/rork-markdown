@@ -234,7 +234,7 @@ func copiedHTMLFitsTheShownText() async throws {
 func copiedHTMLKeepsTheTagsOfTextInARefusedFont() async throws {
     var style = TextSize.standard.style
     style.body.font = try refusedFont()
-    let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
     document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
     document.update(text: "**bold** ![a cat](/cat.png)", isComplete: true)
     await document.layout.laidOut()

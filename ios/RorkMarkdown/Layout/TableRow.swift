@@ -5,7 +5,7 @@ package import UIKit
 /// The widths of the columns come from cells on lines that do not wrap. A cell whose text fits its
 /// column keeps that layout, so measuring a table lays out twice only the cells that wrap.
 package struct TableRow {
-    /// Lays out the text of one cell with the engine that the reply uses.
+    /// Lays out the text of one cell.
     ///
     /// The block is a row that holds only the cell. The lines wrap at the width, or not at all
     /// when it is `nil`. Lines that do not wrap start at the left edge.
@@ -48,14 +48,11 @@ package struct TableRow {
     ///   - column: The index of the cell's column.
     ///   - unit: A unit of a table, which holds the table's record and one row.
     ///   - style: The look of the text.
-    ///   - fonts: The core's font state that lays out the row, or `nil` when TextKit 2 lays it out
-    ///     and formulas show their source.
     /// - Returns: The text of the cell, or `nil` if the row has no such cell.
     static func spokenText(
         ofColumn column: Int,
         in unit: LayoutUnit,
-        style: LayoutStyle,
-        fonts: CoreFontState?
+        style: LayoutStyle
     ) -> SpokenText? {
         let cells = cells(of: unit).cells
         guard cells.indices.contains(column) else {
@@ -66,8 +63,7 @@ package struct TableRow {
                 block: cells[column].block,
                 source: unit.source,
                 style: style,
-                width: 0,
-                fonts: fonts
+                width: 0
             )
         )
     }

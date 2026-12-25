@@ -38,17 +38,3 @@ func viewFollowsMathDelimiters() throws {
     window.layoutIfNeeded()
     #expect(try formulaCount(in: host.view) == 0)
 }
-
-@MainActor
-@Test("Math stays off in a reply that TextKit lays out")
-func textKitKeepsMathOff() async {
-    let reply = ReplyDocument(
-        width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: false
-    )
-    reply.update(text: "It holds that $a*b*c$ is even.", isComplete: true)
-    await reply.layout.laidOut()
-    let text = reply.layout.allUnits().map(\.layout.text).joined()
-    #expect(text == "It holds that $abc$ is even.")
-}

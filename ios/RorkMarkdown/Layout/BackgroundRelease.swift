@@ -3,11 +3,10 @@ import Synchronization
 
 /// Frees values that the main actor no longer needs on a background queue.
 ///
-/// Freeing the TextKit objects of a long reply takes tens of milliseconds. On the main actor,
-/// that time would land in the frame that lets go of the reply. Freeing many objects also slows
-/// down a parse or a layout that allocates at the same time, even on another core. The queue
-/// therefore frees nothing while such work runs, unless it holds more than its limit or memory
-/// runs low.
+/// On the main actor, the time that it takes to free the layouts of a long reply would land in the
+/// frame that lets go of the reply. Freeing many objects also slows down a parse or a layout that
+/// allocates at the same time, even on another core. The queue therefore frees nothing while such
+/// work runs, unless it holds more than its limit or memory runs low.
 package final class BackgroundRelease: Sendable {
     /// The instance that replies hand the layouts they drop to.
     static let shared = makeShared()

@@ -35,7 +35,7 @@ enum ComparedFamily: String, CaseIterable, Sendable {
     }
 }
 
-/// Where the lines of one block differ between ``BlockLayout`` and ``CoreBlockLayout``.
+/// Where the lines of one block differ between ``TextKitLayout`` and ``CoreBlockLayout``.
 struct LineDifferences {
     /// The lines whose text ranges differ, or the line counts when they differ.
     var ranges: [String] = []
@@ -60,25 +60,26 @@ struct LineDifferences {
     /// mark between an ASCII letter and a Han character.
     var breaksAtLatinQuotationMark = false
 
+    /// Whether each baseline lies at least as far below the one before it as TextKit 2 puts it.
+    var spreadsLines = false
+
     /// Whether every line matches and the bottom of the last line does too, and TextKit 2 rounds
     /// that bottom up to a height one point taller.
     var textKitRoundsHeightPastBottom = false
 }
 
-/// A known cause of differences between ``BlockLayout`` and ``CoreBlockLayout``, which the
+/// A known cause of differences between ``TextKitLayout`` and ``CoreBlockLayout``, which the
 /// comparison accepts until a change removes it.
 ///
-/// The causes come from runs on the iOS 26.5 and 27.2 simulators on 2026-12-20 and 2026-12-21.
+/// The causes come from runs on the iOS 26.5 and 27.2 simulators from 2026-12-20 to 2026-12-25.
 enum KnownDifference: String, CaseIterable, Sendable {
     /// TextKit 2 hyphenates a word wider than its line at a syllable and draws the hyphen, even
     /// with hyphenation off, while the core breaks the word between grapheme clusters. Issue #199
     /// records it.
     case overlongWord = "overlong word"
 
-    /// ``BlockLayout`` raises the lines of a paragraph that holds a combining mark or a font that
-    /// fallback picks until the ink of each line fits inside its box with half a point to spare.
-    /// The core grows a line only where its ink would reach into the ink of the lines above, and
-    /// plain TextKit 2 does neither.
+    /// The core grows a line where its ink would reach into the ink of the lines above, and TextKit
+    /// 2 lets the ink overlap.
     case inkRule = "ink rule"
 
     /// TextKit 2 keeps a composed character sequence of `NSString` on one line even if the line is
@@ -104,11 +105,9 @@ enum KnownDifference: String, CaseIterable, Sendable {
     /// point, such as 253, can end at 253.00000000000006 and round up to a height of 254.
     case roundedHeight = "rounded height"
 
-    /// Scripts whose samples hold combining marks or characters that a font picked by fallback
-    /// draws.
-    private static let scriptsWithInkRule: Set<Substring> = [
-        "tibetan", "persian", "arabic", "chinese", "mixed-direction", "emoji", "thai", "burmese",
-        "words",
+    /// Scripts whose samples hold marks that reach into the line above or below.
+    private static let scriptsWithTallMarks: Set<Substring> = [
+        "persian", "stacked-marks", "tibetan",
     ]
 
     /// Finds the cause of the differences in a block of a sample, or returns `nil` when no known
@@ -116,7 +115,7 @@ enum KnownDifference: String, CaseIterable, Sendable {
     ///
     /// A block whose line ranges differ counts under the cause of its first range difference,
     /// even where another cause moves some of its lines too.
-    init?(sample: String, family: ComparedFamily, differences: LineDifferences) {
+    init?(sample: String, differences: LineDifferences) {
         let script = sample.prefix { $0 != " " }
         if !differences.ranges.isEmpty {
             if differences.breaksEarlierInsideWord {
@@ -134,9 +133,8 @@ enum KnownDifference: String, CaseIterable, Sendable {
             }
         } else if differences.textKitRoundsHeightPastBottom {
             self = .roundedHeight
-        } else if sample.hasPrefix("stacked-marks") || sample == "code line with marks below"
-            || Self.scriptsWithInkRule.contains(script)
-            || (family == .helvetica && sample == "nested bullet list")
+        } else if differences.spreadsLines,
+            Self.scriptsWithTallMarks.contains(script) || sample == "code line with marks below"
         {
             self = .inkRule
         } else {
@@ -158,7 +156,12 @@ func lineDifferences(
     width: CGFloat,
     fonts: CoreFontState
 ) throws -> LineDifferences {
-    let textKit = BlockLayout(block: block, source: SourceSpan(source), style: style, width: width)
+    let textKit = TextKitLayout(
+        block: block,
+        source: SourceSpan(source),
+        style: style,
+        width: width
+    )
     let core = try CoreBlockLayout(
         block: block,
         source: SourceSpan(source),
@@ -224,6 +227,8 @@ func lineDifferences(
             )
         }
     }
+    let shifts = zip(core.lines, textKit.lines).map { $0.baseline - $1.baseline }
+    differences.spreadsLines = zip([0] + shifts, shifts).allSatisfy { $0 <= $1 + 0.01 }
     let advanceMatches = abs(core.advance - textKit.advance) <= 0.01
     if abs(core.height - textKit.height) > 0.01 || !advanceMatches {
         let bottom = core.lines.last?.bounds.maxY ?? 0
@@ -287,33 +292,32 @@ private var widthStep: Int {
 /// text size, at the default width step.
 ///
 /// A block that differs by ``KnownDifference/quotationMarks`` counts as a match, because the
-/// preferred languages decide whether it differs. Runs on the iOS 26.5 and 27.2 simulators, with
-/// English, Spanish and French as the first language, gave at least these counts on 2026-12-22,
-/// each out of 602 compared blocks. The counts of the largest text size come from 2026-12-25 with
-/// English, after every list got room for a number of two digits. Text layout differs between iOS
-/// releases, so each version keeps its own floors.
+/// preferred languages decide whether it differs. A run on the iOS 27.2 simulator with English as
+/// the first language gave these counts on 2026-12-25, each out of 602 compared blocks, and iOS
+/// 26.5 has to match as many. Text layout differs between iOS releases, so each version keeps its
+/// own floors.
 private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
     "26.5": [
-        "system smallest": (602, 498),
-        "system standard": (602, 485),
-        "system largest": (518, 383),
-        "helvetica smallest": (602, 466),
-        "helvetica standard": (602, 452),
-        "helvetica largest": (601, 436),
-        "times smallest": (602, 491),
-        "times standard": (602, 485),
-        "times largest": (600, 470),
+        "system smallest": (602, 573),
+        "system standard": (602, 569),
+        "system largest": (518, 503),
+        "helvetica smallest": (602, 551),
+        "helvetica standard": (602, 540),
+        "helvetica largest": (601, 536),
+        "times smallest": (602, 563),
+        "times standard": (602, 553),
+        "times largest": (600, 545),
     ],
     "27.2": [
-        "system smallest": (602, 498),
-        "system standard": (602, 485),
-        "system largest": (518, 383),
-        "helvetica smallest": (602, 466),
-        "helvetica standard": (602, 452),
-        "helvetica largest": (601, 436),
-        "times smallest": (602, 491),
-        "times standard": (602, 485),
-        "times largest": (600, 470),
+        "system smallest": (602, 573),
+        "system standard": (602, 569),
+        "system largest": (518, 503),
+        "helvetica smallest": (602, 551),
+        "helvetica standard": (602, 540),
+        "helvetica largest": (601, 536),
+        "times smallest": (602, 563),
+        "times standard": (602, 553),
+        "times largest": (600, 545),
     ],
 ]
 
@@ -329,7 +333,7 @@ private var systemVersion: String {
         if: matchFloors[systemVersion] != nil,
         Comment(
             rawValue: "TextKit 2 lays out text differently on each iOS release, and only iOS 26.5 "
-                + "and 27.2 have floors from a real run"
+                + "and 27.2 have floors"
         )
     ),
     arguments: ComparedFamily.allCases
@@ -362,7 +366,6 @@ func coreLinesMatchTextKit(family: ComparedFamily) throws {
                     cases += 1
                     let cause = KnownDifference(
                         sample: sample.name,
-                        family: family,
                         differences: differences
                     )
                     let dependsOnLanguage = cause == .quotationMarks
@@ -447,7 +450,7 @@ func emptyParagraphKeepsItsDirection() throws {
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
     let style = TextSize.standard.style
-    let textKit = BlockLayout(block: block, source: source, style: style, width: 340)
+    let textKit = TextKitLayout(block: block, source: source, style: style, width: 340)
     let core = try CoreBlockLayout(
         block: block,
         source: source,
@@ -520,7 +523,12 @@ func emptyParagraphsTakeLines(lines: [String], kind: LineBlock) throws {
     let document = kind.document(lines: lines)
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
-    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let textKit = TextKitLayout(
+        block: block,
+        source: source,
+        style: style,
+        width: LayoutSample.width
+    )
     let core = try CoreBlockLayout(
         block: block,
         source: source,
@@ -558,7 +566,7 @@ func lineAfterFinalSeparatorTakesParagraphSpacing() throws {
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
     let style = TextSize.standard.style
-    let textKit = BlockLayout(block: block, source: source, style: style, width: 340)
+    let textKit = TextKitLayout(block: block, source: source, style: style, width: 340)
     let core = try CoreBlockLayout(
         block: block,
         source: source,
@@ -747,7 +755,7 @@ func zeroWidthSetsNoLimit() throws {
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
     let style = TextSize.standard.style
-    let textKit = BlockLayout(block: block, source: source, style: style, width: 0)
+    let textKit = TextKitLayout(block: block, source: source, style: style, width: 0)
     let core = try CoreBlockLayout(
         block: block,
         source: source,
@@ -768,7 +776,12 @@ func lineBreakBeforeParagraphTakesWholeLines(lineBreak: String, kind: LineBlock)
     let document = kind.document(lines: [lineBreak, "text"])
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
-    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let textKit = TextKitLayout(
+        block: block,
+        source: source,
+        style: style,
+        width: LayoutSample.width
+    )
     let core = try CoreBlockLayout(
         block: block,
         source: source,
@@ -794,7 +807,12 @@ func manyExactLinesKeepTheirHeight(count: Int, lineHeight: CGFloat) throws {
     let document = TestDocument([.paragraph(Array(lines.dropLast()))])
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
-    let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
+    let textKit = TextKitLayout(
+        block: block,
+        source: source,
+        style: style,
+        width: LayoutSample.width
+    )
     let core = try CoreBlockLayout(
         block: block,
         source: source,

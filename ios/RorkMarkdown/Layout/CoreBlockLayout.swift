@@ -4,11 +4,11 @@ package import UIKit
 
 /// One block laid out by the core at a fixed width, ready to draw, to select in and to hit-test.
 ///
-/// The layout builds the block's text as ``BlockLayout`` does and hands each paragraph of it to
-/// the core with the paragraph's style. The core then stacks the paragraphs as TextKit 2 does. A
-/// line keeps the space that its paragraph's line spacing adds below it, and a paragraph's spacing
-/// before it lies above its first line. The core picks the fonts of characters that the style's
-/// fonts cannot show.
+/// The layout builds the block's text with ``BlockText`` and hands each paragraph of it to the core
+/// with the paragraph's style. The core then stacks the paragraphs as TextKit 2 does. A line keeps
+/// the space that its paragraph's line spacing adds below it, and a paragraph's spacing before it
+/// lies above its first line. The core picks the fonts of characters that the style's fonts cannot
+/// show.
 ///
 /// The core keeps the ink of each line clear of the ink of the lines above it. A line whose ink
 /// would reach into theirs grows by whole points above its glyphs. Only what box-drawing characters
@@ -17,9 +17,9 @@ package import UIKit
 ///
 /// The core places the glyphs, the backgrounds of text such as a code span's, the strikethroughs,
 /// the underlines and the links. The layout adds the rules of quotes and thematic breaks, the task
-/// boxes, the bullets and the images, and draws all of it as ``BlockLayout`` does. It draws each
-/// glyph in the color of its first character. Carets, selections and hit tests come from the core's
-/// geometry of each paragraph, and each is as tall as its line, as in ``BlockLayout``.
+/// boxes, the bullets and the images, and draws all of it. It draws each glyph in the color of its
+/// first character. Carets, selections and hit tests come from the core's geometry of each
+/// paragraph, and each is as tall as its line.
 ///
 /// A font can join letters of different styles in one ligature. Where Core Text draws the letters
 /// apart, as in `f[i](https://example.com)`, the core shapes them apart too. Both keep a ligature
@@ -42,8 +42,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// Whether lines wrap at ``width``.
     ///
     /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
-    /// ``BlockLayout/maximumUnwrappedWidth``. The lines of a table cell do not wrap at all while
-    /// the table measures them.
+    /// ``maximumUnwrappedWidth``. The lines of a table cell do not wrap at all while the table
+    /// measures them.
     package let wrapsLines: Bool
 
     /// The height in points, which holds every line.
@@ -73,11 +73,11 @@ package final class CoreBlockLayout: UnitLayout {
     private var glyphInkThatStaysClear: ClosedRange<CGFloat>?
 
     /// The space in points that belongs above the layout when it is one unit of a block and
-    /// follows another unit, as ``BlockLayout/leadingSpacing`` gives it.
+    /// follows another unit, such as the gap before an item of a loose list.
     package private(set) var leadingSpacing: CGFloat = 0
 
     /// The distance in points from the top of the layout to where the next unit of the same block
-    /// starts, before that unit's ``leadingSpacing``, as ``BlockLayout/advance`` gives it.
+    /// starts, before that unit's ``leadingSpacing``.
     package private(set) var advance: CGFloat = 0
 
     /// The text as the reader sees it, which VoiceOver reads.
@@ -104,9 +104,15 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// It is larger than ``width`` only when lines do not wrap and in a display formula at the root
     /// of the reply that is wider than its line. A line that does not wrap counts the whitespace at
-    /// its end as far as ``BlockLayout/maximumUnwrappedWidth``, as in TextKit 2, though ``lines``
-    /// leave it out of their bounds.
+    /// its end as far as ``maximumUnwrappedWidth``, as in TextKit 2, though ``lines`` leave it out
+    /// of their bounds.
     package private(set) var contentWidth: CGFloat = 0
+
+    /// The width in points at which a line that does not wrap at ``width`` wraps after all.
+    ///
+    /// Core Animation places layers in single precision, which is exact to a hundredth of a
+    /// point up to this width. A line of any length then scrolls and draws in place.
+    package nonisolated static let maximumUnwrappedWidth: CGFloat = 100_000
 
     /// The links in the order of the text.
     ///
@@ -150,21 +156,22 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// It is false when a run draws an outline glyph from a font with color glyphs, such as the
     /// lone regional indicator of a flag that is still streaming in, because Core Graphics puts
-    /// such a glyph on whole pixels by a rule of its own, as ``BlockLayout/isDrawableFromRuns``
-    /// describes.
+    /// such a glyph on whole pixels by a rule of its own. That rule moved a lone regional
+    /// indicator a pixel away from its bitmap's place in most lines (iOS 27.2 simulator,
+    /// 2026-12-19).
     package var isDrawableFromRuns: Bool { !unit.contents.has_outlines_of_color_fonts }
 
     /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
     /// ``rectangles(lines:scale:)`` draw for all lines, in the block's coordinates, or `nil` if
     /// none of its glyphs and rectangles has bounds.
     ///
-    /// It counts the glyphs and rectangles as ``BlockLayout/horizontalInkExtent`` does, and
-    /// reaches as far past them.
+    /// The extent reaches 2 points farther on each side and out to whole points, because
+    /// antialiasing and placing bitmaps on whole pixels move the drawn pixels past the ink.
     package private(set) var horizontalInkExtent: ClosedRange<CGFloat>?
 
     /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
     /// lines.
-    package var largestGlyphInk: LargestGlyphInk? { unit.largestGlyphInk }
+    package var largestGlyphInk: LargestGlyphInk { unit.largestGlyphInk }
 
     /// The rectangle that ``draw(lines:in:for:)`` may paint, in the block's coordinates.
     ///
@@ -272,7 +279,7 @@ package final class CoreBlockLayout: UnitLayout {
         rootKind = kind
         self.wrapsLines = wrapsLines && kind != .code
         if kind == .code {
-            wrappingWidth = BlockLayout.maximumUnwrappedWidth
+            wrappingWidth = Self.maximumUnwrappedWidth
         } else {
             wrappingWidth = wrapsLines && width > 0 ? width : .infinity
         }
@@ -293,7 +300,6 @@ package final class CoreBlockLayout: UnitLayout {
             codeColors: codeColors,
             firstCodeLine: firstCodeLine,
             fonts: fonts,
-            gutterFonts: fonts,
             imageRenderer: simplification == .none ? imageRenderer : nil
         )
         let string = blockText.string
@@ -1234,7 +1240,7 @@ package final class CoreBlockLayout: UnitLayout {
                 blockDrawing.formulaCards = wideFormulas
             }
         } else {
-            let limit = BlockLayout.maximumUnwrappedWidth - trailingPadding
+            let limit = Self.maximumUnwrappedWidth - trailingPadding
             let widestLine =
                 unit.lines.map { max($0.bounds.maxX, min($0.reach, limit)) }.max() ?? 0
             if widestLine + trailingPadding > width {
@@ -1513,7 +1519,7 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Places the rule beside each quote, from the top of its first line to the bottom of its
-    /// last, or of the unit when the quote goes on below it, as ``BlockLayout`` places it.
+    /// last, or of the unit when the quote goes on below it.
     ///
     /// A quote whose lines change direction gets a rule for each stretch of lines in one
     /// direction, on the side where those lines start.
@@ -1929,14 +1935,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Returns: The runs in the order of the lines and of the core's runs on each line, with
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
-        glyphRuns(lines: RangeSet(range), drawingIn: BlockDrawing.allHeights)
-    }
-
-    package func glyphRuns(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>
-    ) -> [GlyphRun] {
-        blockDrawing.glyphRuns(lines: lines, drawingIn: heights)
+        blockDrawing.glyphRuns(lines: RangeSet(range), drawingIn: BlockDrawing.allHeights)
     }
 
     /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
@@ -1955,22 +1954,14 @@ package final class CoreBlockLayout: UnitLayout {
     ///   bullets, with the check mark of a checked box after it. All are in the block's
     ///   coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        rectangles(
+        blockDrawing.rectangles(
             lines: RangeSet(range),
             drawingIn: BlockDrawing.allHeights,
             scale: scale
         )
     }
 
-    package func rectangles(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        blockDrawing.rectangles(lines: lines, drawingIn: heights, scale: scale)
-    }
-
-    package var drawing: (any UnitDrawing)? { blockDrawing }
+    package var drawing: any UnitDrawing { blockDrawing }
 
     /// Draws some of the block's lines with Core Graphics, with the parts of quote rules beside
     /// them.

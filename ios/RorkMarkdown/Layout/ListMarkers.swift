@@ -14,7 +14,6 @@ package final class ListMarkers: Equatable, Sendable {
     private struct Key: Hashable, Sendable {
         var font: UIFont
         var delimiter: String
-        var isMeasuredByCore: Bool
     }
 
     private struct Markers: Sendable {
@@ -42,7 +41,6 @@ package final class ListMarkers: Equatable, Sendable {
     private struct WidthKey: Hashable, Sendable {
         var font: UIFont
         var marker: String
-        var isMeasuredByCore: Bool
     }
 
     private let markers = Mutex<[Key: Markers]>([:])
@@ -76,8 +74,6 @@ package final class ListMarkers: Equatable, Sendable {
     ///   - digits: The number of digits. More than ``maximumDigits`` count as ``maximumDigits``.
     ///   - delimiter: The text that follows each number, such as `.` or `)`.
     ///   - font: The font that the markers draw in.
-    ///   - isMeasuredByCore: Whether `positions` lays out text with the core, which keeps the
-    ///     markers that the core finds apart from those that Core Text finds.
     ///   - positions: Lays out a text of ASCII characters on one line in `font`, and returns for
     ///     each character the distance in points from the line's start to its glyph, or `nil`
     ///     where no glyph starts, with the line's width.
@@ -86,10 +82,9 @@ package final class ListMarkers: Equatable, Sendable {
         digits: Int,
         delimiter: String,
         in font: UIFont,
-        isMeasuredByCore: Bool,
         positions: (String) -> (positions: [CGFloat?], width: CGFloat)
     ) -> CGFloat {
-        let key = Key(font: font, delimiter: delimiter, isMeasuredByCore: isMeasuredByCore)
+        let key = Key(font: font, delimiter: delimiter)
         let index = min(max(digits, 1), Self.maximumDigits) - 1
         let found = markers.withLock { $0[key] }
         if let widest = found?.widths[index] {
@@ -134,17 +129,15 @@ package final class ListMarkers: Equatable, Sendable {
     /// - Parameters:
     ///   - marker: The characters of the marker.
     ///   - font: The font of the item's text.
-    ///   - isMeasuredByCore: Whether `measure` lays out text with the core.
     ///   - measure: Returns the width of the characters in the font that markers have beside text in
     ///     `font`.
     /// - Returns: The width in points.
     package func width(
         of marker: String,
         beside font: UIFont,
-        isMeasuredByCore: Bool,
         measure: () -> CGFloat
     ) -> CGFloat {
-        let key = WidthKey(font: font, marker: marker, isMeasuredByCore: isMeasuredByCore)
+        let key = WidthKey(font: font, marker: marker)
         if let width = markerWidths.withLock({ $0[key] }) {
             return width
         }

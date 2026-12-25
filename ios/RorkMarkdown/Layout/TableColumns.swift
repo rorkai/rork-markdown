@@ -23,8 +23,8 @@ package struct TableCellMeasures: Equatable, Sendable {
 
     /// Measures a cell that is laid out on lines that do not wrap.
     ///
-    /// The core finds the words. The layout measures them, so that the widths come from the engine
-    /// that draws the cell. A formula without spaces is one word of its TeX, but lines can break
+    /// The core finds the words. The layout measures them, so that the widths come from the lines
+    /// that the cell draws. A formula without spaces is one word of its TeX, but lines can break
     /// inside it, so each part of a word between two such breaks counts on its own.
     ///
     /// - Parameters:

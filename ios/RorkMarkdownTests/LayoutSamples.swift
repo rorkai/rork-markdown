@@ -53,13 +53,15 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
     static let width: CGFloat = 340
 
     /// Lays out every block of the sample.
-    func layouts(style: LayoutStyle) -> [BlockLayout] {
-        document.blocks.map { block in
-            BlockLayout(
+    func layouts(style: LayoutStyle) throws -> [CoreBlockLayout] {
+        let fonts = try #require(CoreFontState.shared)
+        return try document.blocks.map { block in
+            try CoreBlockLayout(
                 block: block,
                 source: SourceSpan(document.source),
                 style: style,
-                width: Self.width
+                width: Self.width,
+                fonts: fonts
             )
         }
     }
