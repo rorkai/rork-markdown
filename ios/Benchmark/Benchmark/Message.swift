@@ -176,24 +176,10 @@ final class Message {
         reply.codeHighlighter = highlighter.map(CodeHighlighter.init)
         reply.codeBlockRenderers = renderers
         reply.setImageRenderer(imageRenderer)
-        var changes = PatchChanges()
-        changes.isFullReplacement = true
         if let stream {
-            reply.apply(
-                changes,
-                blocks: stream.blocks,
-                source: stream.source,
-                plainTextFrom: nil,
-                isComplete: isComplete
-            )
+            reply.apply(stream.wholeReply(), startsOver: false, isComplete: isComplete)
         } else {
-            reply.apply(
-                changes,
-                blocks: self.document.blocks,
-                source: self.document.source,
-                plainTextFrom: nil,
-                isComplete: true
-            )
+            reply.apply(self.document.change, startsOver: false, isComplete: true)
         }
         markdownDocument = document
         return document
@@ -209,19 +195,13 @@ final class Message {
             return
         }
         let start = stream.length
-        let changes = stream.reveal(upTo: start + Scenario.unitsPerUpdate)
+        let change = stream.reveal(upTo: start + Scenario.unitsPerUpdate)
         let ended = countCodeLineEnds(in: start..<stream.length)
         if ended > 0 {
             endedCodeLines += ended
             codeLineEnds.append((lines: endedCodeLines, time: ContinuousClock.now))
         }
-        markdownDocument?.reply.layout.apply(
-            changes,
-            blocks: stream.blocks,
-            source: stream.source,
-            plainTextFrom: nil,
-            isComplete: isComplete
-        )
+        markdownDocument?.reply.layout.apply(change, startsOver: false, isComplete: isComplete)
     }
 
     /// Adds the next part of the Markdown text to the message's document, and ends the document
@@ -246,15 +226,9 @@ final class Message {
     /// Shows another text in place of the finished text that the message shows, and changes only
     /// the blocks that differ.
     func replace(with document: TestDocument) {
-        let changes = document.changes(since: self.document)
+        let change = document.change(since: self.document)
         self.document = document
-        markdownDocument?.reply.layout.apply(
-            changes,
-            blocks: document.blocks,
-            source: document.source,
-            plainTextFrom: nil,
-            isComplete: true
-        )
+        markdownDocument?.reply.layout.apply(change, startsOver: false, isComplete: true)
     }
 
     /// Waits until the message's layout and its highlighter calls have finished.

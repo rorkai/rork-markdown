@@ -164,6 +164,26 @@ fn a_change_names_the_first_record_that_changed() {
 }
 
 #[test]
+fn a_replacement_names_the_first_line_that_says_something_else() {
+    let mut host = Host::of("```\nlet a\nlet b\nlet c\n```\n");
+    let mut parser = Parser::new();
+    let _ = parser.push(b"```\nlet a\nvar b\nlet c\n```\n");
+    let _ = parser.finish();
+    let change = host.layout.update(&mut parser);
+    let changed = PartChange::Units { from: 0, record: 2 };
+    assert_eq!(change.parts[0].change, changed);
+}
+
+#[test]
+fn a_card_whose_list_turns_loose_changes_from_the_list_on() {
+    let mut host = Host::of("1. ```\n   code\n   ```\n2. Two\n");
+    let change = host.push("\n3. Three\n");
+    let changed = PartChange::Units { from: 0, record: 0 };
+    assert_eq!(change.parts[1].index, 1);
+    assert_eq!(change.parts[1].change, changed);
+}
+
+#[test]
 fn a_card_splits_the_list_around_it() {
     let host = Host::of("9. One\n10. ```\n    code\n    ```\n    below\n11. Three\n");
     let contents = [

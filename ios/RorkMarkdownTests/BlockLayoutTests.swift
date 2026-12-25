@@ -149,7 +149,7 @@ func drawingResolvesColorsWithTraits() throws {
 )
 func deeplyNestedBlockLaysOut(markdown: String) throws {
     let document = TestDocument(markdown: markdown)
-    let depth = try #require(document.units[0].block.records.map(\.depth).max())
+    let depth = try #require(document.units[0].records.map(\.depth).max())
     try #require(depth > 60, "The block is \(depth) levels deep.")
     var style = TextSize.standard.style
     style.quoteRuleColor = .clear

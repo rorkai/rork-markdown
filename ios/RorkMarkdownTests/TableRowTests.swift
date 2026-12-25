@@ -24,15 +24,10 @@ private struct TableSample {
         self.width = width
     }
 
-    func layOut(
-        _ block: PatchBlock,
-        _ source: SourceSpan,
-        _ width: CGFloat?
-    ) -> any UnitLayout {
+    func layOut(_ cell: UnitRecords, _ width: CGFloat?) -> any UnitLayout {
         do {
             return try CoreBlockLayout(
-                block: block,
-                source: source,
+                records: cell,
                 style: style,
                 width: width ?? 0,
                 fonts: #require(CoreFontState.shared),
@@ -345,8 +340,8 @@ func headerWordsReadTheirLineOnce() throws {
     let sample = try TableSample("| \(header)<br>Donau 1 |\n|---|")
     let unit = try #require(sample.units.sharedUnits(from: 0, to: .max).first)
     var layouts: [any UnitLayout] = []
-    var row = TableRow(unit: unit) { block, source, width in
-        let layout = sample.layOut(block, source, width)
+    var row = TableRow(unit: unit) { cell, width in
+        let layout = sample.layOut(cell, width)
         layouts.append(layout)
         return layout
     }
@@ -556,8 +551,8 @@ func rowWithACellWithoutLines() throws {
             earlier: nil,
             room: TableRoom(width: sample.width),
             style: sample.style
-        ) { block, source, width in
-            let layout = sample.layOut(block, source, width)
+        ) { cell, width in
+            let layout = sample.layOut(cell, width)
             return layout.text == "refused"
                 ? CoreBlockLayout(emptyWithWidth: width ?? 0, style: sample.style) : layout
         }

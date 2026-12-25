@@ -52,7 +52,12 @@ struct TestList {
 /// the text to the parser, so a test lays out only what a reply can hold.
 struct TestDocument: Sendable {
     let source: [UInt16]
-    let blocks: [PatchBlock]
+
+    /// What shows the document in a reply without blocks.
+    let change: ReplyChange
+
+    private let mathDelimiters: MarkdownMathDelimiters
+    private let isComplete: Bool
 
     /// Creates a document from a tree of blocks.
     ///
@@ -62,7 +67,7 @@ struct TestDocument: Sendable {
         var writer = MarkdownWriter()
         writer.write(blocks, isTight: false)
         self.init(markdown: writer.markdown)
-        let shown = self.blocks.map { shownText(of: $0) }
+        let shown = shownTexts
         let expected = blocks.map(\.shownText)
         precondition(
             shown.elementsEqual(expected) { $0.unicodeScalars.elementsEqual($1.unicodeScalars) },
@@ -86,9 +91,10 @@ struct TestDocument: Sendable {
             mathDelimiters: mathDelimiters,
             endsReply: isComplete
         )
-        _ = stream.reveal(upTo: .max)
-        source = stream.source
-        blocks = stream.blocks
+        source = Array(markdown.utf16)
+        change = stream.reveal(upTo: .max)
+        self.mathDelimiters = mathDelimiters
+        self.isComplete = isComplete
     }
 
     /// Returns a document with one paragraph of plain text.
@@ -97,58 +103,54 @@ struct TestDocument: Sendable {
     }
 
     /// Returns what an update of a reply from an earlier document to this one changes.
-    func changes(since earlier: TestDocument) -> PatchChanges {
-        var changes = PatchChanges()
-        for (index, block) in blocks.enumerated() {
-            guard index < earlier.blocks.count, earlier.blocks[index].id == block.id else {
-                changes.changedBlocks[block.id] = 0
-                continue
-            }
-            let old = earlier.blocks[index].records
-            let new = block.records
-            let firstChange = zip(old, new).enumerated().first { _, records in
-                !Self.isSame(records.0, in: earlier.source, as: records.1, in: source)
-            }
-            if let firstChange {
-                changes.changedBlocks[block.id] = firstChange.offset
-            } else if old.count != new.count {
-                changes.changedBlocks[block.id] = min(old.count, new.count)
-            }
+    ///
+    /// The change leaves out the parts that only moved in the source, because a change to a
+    /// streamed reply never moves the text after it.
+    func change(since earlier: TestDocument) -> ReplyChange {
+        let stream = earlier.stream()
+        let parts = stream.reveal(upTo: .max).parts.map { ($0.id, $0.units) }
+        let before = Dictionary(uniqueKeysWithValues: parts)
+        var change = self.stream(after: stream).reveal(upTo: .max)
+        change.parts.removeAll { part in
+            before[part.id]?.elementsEqual(part.units, by: Self.isSame) ?? false
         }
-        changes.removedBlocks = Set(earlier.blocks.map(\.id)).subtracting(blocks.map(\.id))
-        return changes
+        return change
     }
 
-    /// Returns whether two records say the same, although they can lie at different offsets.
-    private static func isSame(
-        _ first: PatchRecord,
-        in firstSource: [UInt16],
-        as second: PatchRecord,
-        in secondSource: [UInt16]
-    ) -> Bool {
-        first.kind == second.kind && first.flags == second.flags && first.depth == second.depth
-            && first.values == second.values && first.strings == second.strings
-            && (first.kind != .text
-                || firstSource[Int(first.start)..<Int(first.end)]
-                    == secondSource[Int(second.start)..<Int(second.end)])
+    /// Returns whether two units say the same, although they can lie at different offsets.
+    private static func isSame(_ first: LayoutUnit, as second: LayoutUnit) -> Bool {
+        let (records, others) = (first.records, second.records)
+        return first.content == second.content
+            && records.text(in: records.indices) == others.text(in: others.indices)
+            && records.elementsEqual(others) { record, other in
+                record.kind == other.kind && record.flags == other.flags
+                    && record.depth == other.depth && record.size == other.size
+                    && record.values == other.values
+                    && records.string(of: record) == others.string(of: other)
+            }
     }
 
-    /// Returns the text of a block without its line endings, which change with the source around
-    /// them.
-    private func shownText(of block: PatchBlock) -> String {
-        var text = ""
-        for record in block.records {
-            switch record.kind {
-            case .text:
-                let range = Int(record.start)..<Int(record.end)
-                text += String(decoding: source[range], as: UTF16.self)
-            case .replaced:
-                text += record.strings.first ?? ""
-            default:
-                break
+    private func stream(after earlier: StreamedDocument? = nil) -> StreamedDocument {
+        StreamedDocument(
+            String(decoding: source, as: UTF16.self),
+            mathDelimiters: mathDelimiters,
+            endsReply: isComplete,
+            after: earlier
+        )
+    }
+
+    /// The text of each block without its line endings, which change with the source around them.
+    private var shownTexts: [String] {
+        var texts: [String] = []
+        var block: UInt64?
+        for unit in change.parts.flatMap(\.units) {
+            if unit.block != block {
+                texts.append("")
+                block = unit.block
             }
+            texts[texts.count - 1] += unit.records.text(in: unit.records.indices)
         }
-        return text.withoutLineEndings
+        return texts.map(\.withoutLineEndings)
     }
 }
 

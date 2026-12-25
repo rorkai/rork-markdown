@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import Foundation
 
 /// Writes the selected part of a reply as HTML, for apps that paste text with its formatting.
@@ -12,17 +13,14 @@ import Foundation
 struct HTMLExcerpt {
     /// The selected part of one laid-out unit.
     struct Unit {
-        /// The containers of the unit's own records, as ``LayoutUnit/containers`` gives them.
-        var containers: [BlockPiece.Container]
-
-        /// The records of the containers, then the unit's own.
-        var records: [PatchRecord]
+        /// The records and the text of the unit.
+        var shown: LayoutUnit
 
         /// The UTF-16 offsets of what each record shows, which never lie inside a grapheme cluster.
+        ///
+        /// Those of the lists, items and quotes around a card come before those of the unit's
+        /// records.
         var ranges: [Range<Int>?]
-
-        /// The index in the block of the first record of the unit's own.
-        var firstRecord: Int
 
         /// The layout that shows the unit.
         var layout: any UnitLayout
@@ -38,7 +36,10 @@ struct HTMLExcerpt {
     }
 
     /// The records of all units, where each container comes once.
-    private var records: [PatchRecord] = []
+    private var records: [UnitRecord] = []
+
+    /// The addresses of the links, by the index of the link in ``records``.
+    private var addresses: [Int: String] = [:]
 
     /// The offsets of what each record shows, in the text of all units with a line break between
     /// them.
@@ -71,27 +72,32 @@ struct HTMLExcerpt {
         length = start + unit.layout.textLength
         parts.append(Part(start: start, layout: unit.layout))
 
-        let shared = zip(openContainers, unit.containers).prefix { $0.record == $1.record }.count
+        let containers = unit.shown.containers
+        let unitRecords = unit.shown.cardContainers + unit.shown.records
+        let shared = zip(openContainers, containers).prefix { $0.record == Int($1.record) }.count
         openContainers.removeSubrange(shared...)
         let shownRanges = unit.ranges.map { range in
             range.map { (start + $0.lowerBound)..<(start + $0.upperBound) }
         }
         for (depth, container) in openContainers.enumerated() {
-            records[container.index].size += unit.records[depth].size - UInt32(shared - depth)
+            records[container.index].size += unitRecords[depth].size - UInt32(shared - depth)
             if let shown = shownRanges[depth] {
                 let first = ranges[container.index]?.lowerBound ?? shown.lowerBound
                 ranges[container.index] = first..<shown.upperBound
             }
         }
-        for (offset, container) in unit.containers[shared...].enumerated() {
-            firstPositions[records.count + offset] = container.position
-            openContainers.append((container.record, records.count + offset))
+        for (offset, container) in containers[shared...].enumerated() {
+            firstPositions[records.count + offset] = Int(container.position)
+            openContainers.append((Int(container.record), records.count + offset))
         }
-        let first = records.count + unit.containers.count - shared
-        records += unit.records[shared...]
+        for (offset, record) in unitRecords[shared...].enumerated() where record.kind == .link {
+            addresses[records.count + offset] = unit.shown.string(at: record.values[0])
+        }
+        let first = records.count + containers.count - shared
+        records += unitRecords[shared...]
         ranges += shownRanges[shared...]
         openContainers.removeAll { $0.index + Int(records[$0.index].size) < records.count }
-        openLastContainers(from: first, startingAt: unit.firstRecord)
+        openLastContainers(from: first, startingAt: unit.shown.firstRecord)
     }
 
     /// Finds the lists, items and quotes that the last record lies in and that a later unit can go
@@ -106,7 +112,7 @@ struct HTMLExcerpt {
     private mutating func openLastContainers(from first: Int, startingAt record: Int) {
         var index = first
         while index < records.count {
-            let next = index + max(1, Int(records[index].size))
+            let next = index + records[index].step
             guard next >= records.count else {
                 index = next
                 continue
@@ -215,7 +221,7 @@ struct HTMLExcerpt {
     ///
     /// The box is a character, because a text view on iOS 27.2 drops the `<input>` of a form when it
     /// pastes HTML (2026-12-23).
-    private func box(ofItem item: PatchRecord) -> String {
+    private func box(ofItem item: UnitRecord) -> String {
         item.flags & 1 != 0
             ? TaskBoxSpan.character(isChecked: item.flags & 2 != 0) + " " : ""
     }
@@ -241,7 +247,7 @@ struct HTMLExcerpt {
         case .strikethrough: name = "s"
         case .codeSpan: return (Self.codeOpening, "</code>")
         case .link:
-            guard let address = record.strings.first, Self.opensElsewhere(address) else {
+            guard let address = addresses[index], Self.opensElsewhere(address) else {
                 return ("", "")
             }
             return ("<a href=\"\(Self.escaped(address, lineBreak: "&#10;"))\">", "</a>")
@@ -290,7 +296,7 @@ struct HTMLExcerpt {
         var child = index + 1
         while child < end {
             children.append(child)
-            child += max(1, Int(records[child].size))
+            child += records[child].step
         }
         return children
     }

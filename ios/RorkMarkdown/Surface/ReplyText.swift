@@ -370,7 +370,7 @@ extension ReplyLayout {
                 if !above.id.isInSameBlock(as: part.unit.id) {
                     text += "\n\n"
                 } else if !above.isMarker
-                    || !ReplyBlocks.isPart(part.unit.id.block, rightAfter: above.id.block)
+                    || !PartID.isPart(part.unit.id.block, rightAfter: above.id.block)
                 {
                     text += "\n"
                 }
@@ -439,10 +439,8 @@ extension ReplyLayout {
             count: shown.cardContainers.count
         )
         return HTMLExcerpt.Unit(
-            containers: shown.containers,
-            records: shown.cardContainers + shown.block.records,
+            shown: shown,
             ranges: outer + Self.wholeClusters(ranges, in: unit.layout.text),
-            firstRecord: shown.firstRecord,
             layout: unit.layout,
             selection: selection
         )
@@ -470,7 +468,7 @@ extension ReplyLayout {
     /// The layout does not keep these places, so the call builds the text of the unit again.
     ///
     /// - Parameter unit: A laid-out unit.
-    /// - Returns: The unit's records with the UTF-16 offsets of what each of them shows, as
+    /// - Returns: The unit with the UTF-16 offsets of what each of its records shows, as
     ///   ``BlockText/recordRanges`` gives them, or `nil` when a new style or image renderer waits
     ///   for the layout and gives another text.
     func locatedRecords(of unit: PlacedUnit) -> (shown: LayoutUnit, ranges: [Range<Int>?])? {
@@ -479,17 +477,14 @@ extension ReplyLayout {
         }
         let row = unit.layout as? TableRowLayout
         let isRow = row != nil
-        let blocks = isRow ? TableRow.cellBlocks(of: shown) : [shown.block]
-        let texts = zip(blocks, row?.cellLayouts ?? [unit.layout]).map { block, layout in
+        let records = isRow ? TableRow.cellRecords(of: shown) : [shown.records]
+        let texts = zip(records, row?.cellLayouts ?? [unit.layout]).map { records, layout in
             let coreLayout = layout as? CoreBlockLayout
             let isSimplified = coreLayout?.isSimplified ?? false
             return BlockText(
-                block: block,
-                source: shown.source,
+                records: records,
                 style: isSimplified ? style.withSystemFonts() : style,
                 width: width,
-                children: isRow ? nil : shown.children,
-                cuts: shown.cuts,
                 imageRenderer: isSimplified ? nil : imageRenderer,
                 locatesRecords: true
             )

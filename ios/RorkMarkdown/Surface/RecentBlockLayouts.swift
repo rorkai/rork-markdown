@@ -68,7 +68,7 @@ package final class RecentBlockLayouts {
 
         /// Adds a block that a reply laid out under these conditions.
         func keep(_ block: Block) {
-            if let id = block.units.first?.shown.block.id {
+            if let id = block.units.first?.shown.block {
                 blocks[id, default: []].append(block)
             }
         }
@@ -88,23 +88,12 @@ package final class RecentBlockLayouts {
             cardInsets: BlockText.CardInsets,
             tableRoom: TableRoom?
         ) -> Block? {
-            units.first.flatMap { blocks[$0.block.id] }?.first { block in
+            units.first.flatMap { blocks[$0.block] }?.first { block in
                 block.units.count == units.count && block.cardInsets == cardInsets
                     && block.tableRoom == tableRoom
-                    && zip(block.units, units).allSatisfy { Self.isSame($0.shown, $1) }
+                    && zip(block.units, units).allSatisfy { $0.shown == $1 }
                     && block.codeColors == codeColors
             }
-        }
-
-        /// Returns whether two units have the same text and records.
-        ///
-        /// A string of a record, such as the address of a link, can come from another part of the
-        /// source, and two strings with different scalars can be equal.
-        private static func isSame(_ first: LayoutUnit, _ second: LayoutUnit) -> Bool {
-            first == second
-                && zip(first.block.records, second.block.records).allSatisfy { first, second in
-                    first.strings.elementsEqual(second.strings) { $0.utf8.elementsEqual($1.utf8) }
-                }
         }
 
         fileprivate func release() {

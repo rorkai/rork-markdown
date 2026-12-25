@@ -278,28 +278,15 @@ impl LayoutUnit {
     }
 
     /// Returns the index in the block of the first record that says something else than the record
-    /// at its place in an earlier unit.
+    /// at its place in an earlier unit, or of the unit's first record when only the room beside the
+    /// records differs.
     ///
     /// The sizes and ends of the records around the unit's own ones follow from those, so they do
     /// not count.
     fn first_difference(&self, earlier: &Self) -> u32 {
-        let is_same = |now: &Record, before: &Record| {
-            let count = now.kind.string_count();
-            let strings = |unit: &Self, record: &Record| {
-                record.values[..count]
-                    .iter()
-                    .map(|&index| unit.string(index).map(str::to_owned))
-                    .collect::<Vec<_>>()
-            };
-            (now.kind, now.flags) == (before.kind, before.flags)
-                && now.values[count..] == before.values[count..]
-                && (count == 0 || strings(self, now) == strings(earlier, before))
-        };
-        let shared = self.containers.len() - self.card_containers.len();
-        let around = self.containers[self.card_containers.len()..].iter();
-        let containers = around.zip(self.records.iter().zip(&earlier.records));
-        for (container, (now, before)) in containers.take(shared) {
-            if !is_same(now, before) {
+        let around = self.records_around().zip(earlier.records_around());
+        for (container, (now, before)) in self.containers.iter().zip(around) {
+            if !self.says_the_same(now, earlier, before) {
                 return container.record;
             }
         }
@@ -310,10 +297,39 @@ impl LayoutUnit {
             .take_while(|(now, before)| {
                 (now.depth, now.size, now.start, now.end)
                     == (before.depth, before.size, before.start, before.end)
-                    && is_same(now, before)
+                    && self.says_the_same(now, earlier, before)
+                    && (now.size > 1 || self.text_of(now) == earlier.text_of(before))
             })
             .count();
+        if same == now.len() && same == before.len() {
+            return self.first_record;
+        }
         self.first_record + narrow(same.min(now.len().saturating_sub(1)))
+    }
+
+    /// Returns the records of [`containers`](Self::containers).
+    fn records_around(&self) -> impl Iterator<Item = &Record> {
+        let shared = self.containers.len() - self.card_containers.len();
+        self.card_containers.iter().chain(&self.records[..shared])
+    }
+
+    /// Returns whether a record has the kind, flags and values of a record of another unit.
+    fn says_the_same(&self, record: &Record, other: &Self, theirs: &Record) -> bool {
+        let count = record.kind.string_count();
+        let (strings, values) = record.values.split_at(count);
+        let (their_strings, their_values) = theirs.values.split_at(count);
+        (record.kind, record.flags) == (theirs.kind, theirs.flags)
+            && values == their_values
+            && strings
+                .iter()
+                .zip(their_strings)
+                .all(|(&ours, &theirs)| self.string(ours) == other.string(theirs))
+    }
+
+    fn text_of(&self, record: &Record) -> Option<&[u16]> {
+        let start = record.start.checked_sub(self.text_start)? as usize;
+        let end = record.end.checked_sub(self.text_start)? as usize;
+        self.text.get(start..end)
     }
 }
 

@@ -232,7 +232,7 @@ extension LayoutUnits {
         let last = self[count - 1]
         var ended = 0
         var isLastLineOpen = false
-        for record in last.block.records.dropFirst() {
+        for record in last.records.dropFirst() {
             guard let lastUnit = last.lastCodeUnit(of: record) else {
                 continue
             }
@@ -254,8 +254,8 @@ extension LayoutUnits {
     package var codeSize: CodeSize {
         var length = 0
         for index in 0..<count {
-            for record in self[index].block.records.dropFirst() {
-                length += LayoutUnit.codeLength(of: record)
+            for record in self[index].records.dropFirst() {
+                length += self[index].codeLength(of: record)
             }
         }
         return CodeSize(lineCount: codeLineCounts.all, length: length)
@@ -278,7 +278,7 @@ extension LayoutUnits {
         let unit = self[index]
         let firstChild = unit.children == nil ? unit.firstRecord + 1 : unit.firstRecord
         var line = index * Self.linesPerUnit
-        for (offset, child) in unit.block.records.dropFirst().enumerated() {
+        for (offset, child) in unit.records.dropFirst().enumerated() {
             guard firstChild + offset < record else {
                 break
             }
@@ -334,23 +334,23 @@ extension LayoutUnits {
         var firstRecord = place.record
         var offset = place.offset
         if let start = place.recordStart {
-            let records = self[place.unit].block.records
+            let records = self[place.unit].records
             guard place.record < records.count, records[place.record].start == start,
-                LayoutUnit.codeLength(of: records[place.record]) >= place.offset
+                self[place.unit].codeLength(of: records[place.record]) >= place.offset
             else {
                 return nil
             }
         }
         for index in place.unit..<count {
             let unit = self[index]
-            let records = unit.block.records
+            let records = unit.records
             for position in firstRecord..<max(firstRecord, records.count) {
                 let record = records[position]
                 switch record.kind {
                 case .text:
-                    text += unit.source.text(from: record.start + UInt32(offset), to: record.end)
+                    text += unit.text(from: record.start + UInt32(offset), to: record.end)
                 case .replaced:
-                    let units = (record.strings.first ?? "").utf16.dropFirst(offset)
+                    let units = records.string(of: record).utf16.dropFirst(offset)
                     text += String(decoding: units, as: UTF16.self)
                 default:
                     continue
@@ -359,7 +359,7 @@ extension LayoutUnits {
                     unit: index,
                     record: position,
                     recordStart: record.start,
-                    offset: LayoutUnit.codeLength(of: record)
+                    offset: unit.codeLength(of: record)
                 )
                 offset = 0
             }
@@ -390,12 +390,12 @@ package struct CodePlace: Equatable, Sendable {
 
 extension LayoutUnit {
     /// Returns the number of UTF-16 code units of code that a segment of a code block shows.
-    fileprivate static func codeLength(of record: PatchRecord) -> Int {
+    fileprivate func codeLength(of record: UnitRecord) -> Int {
         switch record.kind {
         case .text:
             Int(record.end - min(record.start, record.end))
         case .replaced:
-            record.strings.first?.utf16.count ?? 0
+            string(at: record.values[0]).utf16.count
         default:
             0
         }
@@ -403,28 +403,17 @@ extension LayoutUnit {
 
     /// Returns the lines of a code unit as its layout shows them.
     package func codeLines() -> [String] {
-        var text = ""
-        for record in block.records.dropFirst() {
-            switch record.kind {
-            case .text:
-                text += source.text(from: record.start, to: record.end)
-            case .replaced:
-                text += record.strings.first ?? ""
-            default:
-                break
-            }
-        }
-        return BlockText.lines(of: text)
+        BlockText.lines(of: records.text(in: 1..<max(1, records.count)))
     }
 
     /// Returns the last UTF-16 code unit of a record of a code unit, or `nil` if the record shows
     /// no text.
-    fileprivate func lastCodeUnit(of record: PatchRecord) -> UInt16? {
+    fileprivate func lastCodeUnit(of record: UnitRecord) -> UInt16? {
         switch record.kind {
         case .text:
-            record.end > record.start ? source.unit(before: record.end) : nil
+            record.end > record.start ? codeUnit(before: record.end) : nil
         case .replaced:
-            record.strings.first?.utf16.last
+            string(at: record.values[0]).utf16.last
         default:
             nil
         }
