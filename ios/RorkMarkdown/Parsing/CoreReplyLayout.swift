@@ -10,8 +10,12 @@ package final class CoreReplyLayout {
 
     /// Creates the layout of an empty reply.
     ///
-    /// - Throws: ``CoreParser/Failure`` if the core cannot create a layout.
+    /// - Throws: ``CoreParser/Failure`` if the core was built for another version of the C ABI or
+    ///   cannot create a layout.
     package init() throws(CoreParser.Failure) {
+        guard rmd_abi_version() == RMD_ABI_VERSION else {
+            throw CoreParser.Failure(status: RMD_UNSUPPORTED, message: "")
+        }
         let status = rmd_reply_layout_create(&layout)
         guard status == RMD_OK, layout != nil else {
             throw CoreParser.Failure(status: status, message: "")

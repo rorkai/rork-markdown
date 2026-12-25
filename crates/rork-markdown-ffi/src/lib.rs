@@ -43,11 +43,14 @@
 //! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and
 //! returns `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a
 //! call that takes a parser poisons that parser, and a panic in a call that changes a reply layout
-//! empties that layout. A parser and a reply layout are not thread-safe. The host calls each of
-//! them from one thread at a time. Every call that takes a unit of a reply layout, a font state, a
-//! display list or a formula's accessibility, except its free function, may run on several threads
-//! at once. A panic leaves each of them usable, because a layout that panics drops the scratch
-//! memory it used, and a unit and a formula's accessibility never change once they are created.
+//! empties that layout.
+//!
+//! A parser and a reply layout are not thread-safe, so the host calls each of them from one thread
+//! at a time. A unit of a reply layout and a formula's accessibility never change once they are
+//! created, so several threads may read one at once. Several threads may also call into one font
+//! state or display list at once. A panic in such a call leaves the object usable, because a layout
+//! that panics drops the scratch memory it used. A free function is the exception, and the host
+//! calls it only once every other call with the object has returned.
 //!
 //! `rmd_parser_export` checks its arguments and returns `RMD_UNSUPPORTED`, because the core cannot
 //! export yet.
