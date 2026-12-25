@@ -38,6 +38,24 @@ Use a layout whose rows size themselves, such as a list layout or a compositiona
 estimated heights. Keep `selfSizingInvalidation` on, which is its default. If you turn it off, a cell
 keeps the height that it has when it appears.
 
+### Keep the safe area out of the rows
+
+Leave the `contentInsetAdjustmentBehavior` of the collection view at its default, which keeps the
+safe area out of the rows. If you set it to `.never`, a row can lie under the status bar. Its height
+then depends on where it lies, because UIKit adds the safe area to the margins of the hosting
+configuration. At some places UIKit measures such a row again and again until it stops the app (iOS
+26.5 and 27.2 simulators, 2026-12-25). If your chat needs `.never`, register a list cell without a
+safe area.
+
+```swift
+final class MessageCell: UICollectionViewListCell {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+```
+
+The cell also works in a layout that is not a list. Do not make it a subclass of
+`UICollectionViewCell`, because SwiftUI would then still move the text away from the status bar.
+
 ### Update a reply without a new snapshot
 
 Change the text of the message, and set `isComplete` when the reply ends. The message is observable,

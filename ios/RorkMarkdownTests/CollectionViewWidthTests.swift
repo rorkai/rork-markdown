@@ -40,6 +40,13 @@ private enum ReplyLength: CaseIterable {
     case short
 }
 
+/// A cell that looks the same under the status bar as below it.
+///
+/// `ShowingAConversationInACollectionView.md` says why a list without content insets needs it.
+private final class MessageCell: UICollectionViewListCell {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
 /// A collection view whose rows size themselves, with a short question above each tall reply.
 ///
 /// A test turns it only once, because `docs/Testing.md` says that its cells follow only the first
@@ -59,7 +66,7 @@ private final class ListOfReplies {
             )
         )
         view.contentInsetAdjustmentBehavior = .never
-        let cell = UICollectionView.CellRegistration<UICollectionViewCell, Int> { cell, _, row in
+        let cell = UICollectionView.CellRegistration<MessageCell, Int> { cell, _, row in
             cell.contentConfiguration = UIHostingConfiguration {
                 Markdown(Self.text(ofRow: row, length))
                     .font(length == .short ? .system(size: 60) : .body)
