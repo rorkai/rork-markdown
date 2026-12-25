@@ -27,8 +27,8 @@ package final class CoreReplyLayout {
     /// One call can follow several calls of the parser. The work grows with the end of the reply
     /// that changed.
     ///
-    /// - Parameter parser: The parser of the reply. A layout that follows another parser than before
-    ///   compares the whole reply with the one that it had.
+    /// - Parameter parser: The parser of the reply. A layout that moves on to a new parser compares
+    ///   the whole reply with the one that it had, but it cannot go back to an earlier parser.
     /// - Returns: What changed since the last call.
     /// - Throws: ``CoreParser/Failure`` if the core fails. The layout is empty then.
     package func update(to parser: CoreParser) throws(CoreParser.Failure) -> ReplyChange {
@@ -39,8 +39,8 @@ package final class CoreReplyLayout {
 
     /// Shows a whole reply as plain text in place of its blocks, after its parser failed.
     ///
-    /// - Parameter text: The whole text of the reply so far. The call splits only the last part of a
-    ///   text that grew.
+    /// - Parameter text: The whole text of the reply so far, which starts with the text of the last
+    ///   call. The call splits only the last part again.
     /// - Returns: What changed since the last call.
     /// - Throws: ``CoreParser/Failure`` if the core fails.
     package func showPlainText(_ text: String) throws(CoreParser.Failure) -> ReplyChange {

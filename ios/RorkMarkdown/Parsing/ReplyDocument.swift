@@ -27,43 +27,45 @@ package final class ReplyDocument {
 
     /// The core's parser of a text and the layout that follows it.
     private struct Core {
-        /// The parser, or `nil` after a parser failed, when the layout shows the text as plain text.
-        let parser: CoreParser?
+        /// The parser, or `nil` after it failed, when the layout shows the text as plain text.
+        private var parser: CoreParser?
         let layout: CoreReplyLayout
 
-        /// Creates a parser and a layout for a new text.
-        init(mathDelimiters: MarkdownMathDelimiters) throws(CoreParser.Failure) {
-            parser = try CoreParser(mathDelimiters: mathDelimiters)
+        /// Creates a layout for a new text.
+        ///
+        /// - Parameter parser: The parser of the text, or `nil` to show it as plain text.
+        /// - Throws: ``CoreParser/Failure`` if the core cannot create a layout.
+        init(parser: CoreParser?) throws(CoreParser.Failure) {
+            self.parser = parser
             layout = try CoreReplyLayout()
         }
 
-        /// Creates a layout that shows a text as plain text.
-        init() throws(CoreParser.Failure) {
-            parser = nil
-            layout = try CoreReplyLayout()
-        }
-
-        /// Reads what a text got at its end.
+        /// Reads what a text got at its end, or shows the whole text as plain text once its parser
+        /// failed.
         ///
         /// - Parameters:
         ///   - added: The end of the text, which the parser has not read.
         ///   - text: The whole text.
         ///   - isComplete: Whether the text is final.
         /// - Returns: What changed in the parts of the reply.
-        /// - Throws: ``CoreParser/Failure`` if the parser or the layout fails.
-        func read(
+        /// - Throws: ``CoreParser/Failure`` if the layout fails.
+        mutating func read(
             _ added: Substring,
             endOf text: String,
             isComplete: Bool
         ) throws(CoreParser.Failure) -> ReplyChange {
+            do {
+                if !added.isEmpty {
+                    try parser?.append(added)
+                }
+                if isComplete {
+                    try parser?.finish()
+                }
+            } catch {
+                parser = nil
+            }
             guard let parser else {
                 return try layout.showPlainText(text)
-            }
-            if !added.isEmpty {
-                try parser.append(added)
-            }
-            if isComplete {
-                try parser.finish()
             }
             return try layout.update(to: parser)
         }
@@ -143,7 +145,7 @@ package final class ReplyDocument {
         if !mathDelimiters.isEmpty {
             style.formulaFonts.prepare(beside: style.body.font, of: style.faces)
         }
-        core = try? Core(mathDelimiters: mathDelimiters)
+        core = try? Core(parser: try? CoreParser(mathDelimiters: mathDelimiters))
     }
 
     /// Shows new text, and ends the reply if it is complete.
@@ -268,13 +270,14 @@ package final class ReplyDocument {
     /// Reads a whole text with a new parser and a new layout of the core.
     ///
     /// - Returns: The parser and the layout with all parts of the text, which are plain text when
-    ///   the parser fails.
+    ///   the core fails.
     private nonisolated static func read(
         _ text: String,
         isComplete: Bool,
         mathDelimiters: MarkdownMathDelimiters
     ) -> sending ReadText {
-        guard let core = try? Core(mathDelimiters: mathDelimiters),
+        let parser = try? CoreParser(mathDelimiters: mathDelimiters)
+        guard var core = try? Core(parser: parser),
             let change = try? core.read(text[...], endOf: text, isComplete: isComplete)
         else {
             return readPlainText(text)
@@ -282,9 +285,11 @@ package final class ReplyDocument {
         return ReadText(core: core, change: change)
     }
 
-    /// Reads a whole text as plain text, after its parser failed.
+    /// Reads a whole text as plain text with a new layout, after the core failed.
     private nonisolated static func readPlainText(_ text: String) -> sending ReadText {
-        guard let core = try? Core(), let change = try? core.layout.showPlainText(text) else {
+        guard let core = try? Core(parser: nil),
+            let change = try? core.layout.showPlainText(text)
+        else {
             return ReadText(core: nil, change: ReplyChange())
         }
         return ReadText(core: core, change: change)
@@ -329,7 +334,13 @@ package final class ReplyDocument {
     ///
     /// - Parameter added: The end of ``text``, which the parser has not read.
     private func follow(_ added: Substring) {
-        guard let change = try? core?.read(added, endOf: text, isComplete: isComplete) else {
+        show(try? core?.read(added, endOf: text, isComplete: isComplete))
+    }
+
+    /// Shows what changed in the core's layout, or the whole text as plain text if the layout
+    /// failed.
+    private func show(_ change: ReplyChange?) {
+        guard let change else {
             startOver(with: Self.readPlainText(text))
             return
         }
@@ -369,11 +380,10 @@ package final class ReplyDocument {
 
     /// Shows the text of a wait, unless something ended the wait before.
     private func end(_ wait: Wait) {
-        guard textAfterParse == nil, wait.generation == generation, wait.start == waitingStart,
-            let change = try? core?.layout.showWaitingText()
+        guard textAfterParse == nil, wait.generation == generation, wait.start == waitingStart
         else {
             return
         }
-        show(change, startsOver: false)
+        show(try? core?.layout.showWaitingText())
     }
 }

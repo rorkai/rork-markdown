@@ -75,7 +75,8 @@ pub struct LayoutUnit {
     ///
     /// Each record keeps its kind, flags and values, but its size and range cover only the unit, so
     /// the unit stays the same when the block grows after it. A record that references strings
-    /// holds their indexes among the unit's [strings](Self::string) at values 0 and 1.
+    /// holds their indexes among the unit's [strings](Self::string) at values 0 and 1. Only the
+    /// first unit of a code block has its info string, which is empty in the others.
     pub records: Box<[Record]>,
     /// The part of the source that the unit covers, in UTF-16 code units.
     pub text: Box<[u16]>,
@@ -174,7 +175,11 @@ impl LayoutUnit {
                 record.flags |= SHOWS_WAITING_TEXT;
             }
         }
-        let strings = take_strings(block, &mut records);
+        let repeated = match &children {
+            Some(children) if children.start > 0 => places.len(),
+            _ => 0,
+        };
+        let strings = take_strings(block, &mut records, repeated);
         let content = piece.map_or(PartContent::Text, |piece| piece.content);
         let around = piece
             .filter(|piece| piece.content == PartContent::Card)
@@ -277,18 +282,24 @@ impl LayoutUnit {
         &self.records[shared..]
     }
 
-    /// Returns the index in the block of the first record that says something else than the record
-    /// at its place in an earlier unit, or of the unit's first record when only the room beside the
-    /// records differs.
+    /// Returns the index in the block of the first record that differs from the record at its place
+    /// in an earlier unit.
     ///
     /// The sizes and ends of the records around the unit's own ones follow from those, so they do
-    /// not count.
+    /// not count. Another direction changes the innermost record around the own ones, and anything
+    /// else outside the records changes the last own one.
     fn first_difference(&self, earlier: &Self) -> u32 {
-        let around = self.records_around().zip(earlier.records_around());
-        for (container, (now, before)) in self.containers.iter().zip(around) {
-            if !self.says_the_same(now, earlier, before) {
-                return container.record;
+        let around = self.containers.iter().zip(self.records_around());
+        let around_before = earlier.containers.iter().zip(earlier.records_around());
+        for ((place, now), (place_before, before)) in around.zip(around_before) {
+            if place != place_before || !self.says_the_same(now, earlier, before) {
+                return place.record.min(place_before.record);
             }
+        }
+        let level = self.containers.len().min(earlier.containers.len());
+        let (next, next_before) = (self.record_at(level), earlier.record_at(level));
+        if self.containers.len() != earlier.containers.len() || next != next_before {
+            return next.min(next_before);
         }
         let (now, before) = (self.own_records(), earlier.own_records());
         let same = now
@@ -301,10 +312,18 @@ impl LayoutUnit {
                     && (now.size > 1 || self.text_of(now) == earlier.text_of(before))
             })
             .count();
-        if same == now.len() && same == before.len() {
-            return self.first_record;
+        if same == now.len() && same == before.len() && self.direction != earlier.direction {
+            let innermost = self.containers.last();
+            return innermost.map_or(self.first_record, |place| place.record);
         }
         self.first_record + narrow(same.min(now.len().saturating_sub(1)))
+    }
+
+    /// Returns the index in the block of the container at a level, or of the unit's first own
+    /// record below the innermost container.
+    fn record_at(&self, level: usize) -> u32 {
+        let place = self.containers.get(level);
+        place.map_or(self.first_record, |place| place.record)
     }
 
     /// Returns the records of [`containers`](Self::containers).
@@ -339,12 +358,18 @@ fn waits(record: &Record, start: u32) -> bool {
 }
 
 /// Copies the strings that some records reference and points the records at the copies.
-fn take_strings(block: &Block<'_>, records: &mut [Record]) -> Strings {
+///
+/// The first records, as many as `repeated` says, get empty strings, because an earlier unit has
+/// theirs. The info string of a code block can be long, and a copy in each unit would take memory
+/// that grows with the square of the source.
+fn take_strings(block: &Block<'_>, records: &mut [Record], repeated: usize) -> Strings {
     let mut text = String::new();
     let mut ends = Vec::new();
-    for record in records {
+    for (index, record) in records.iter_mut().enumerate() {
         for value in &mut record.values[..record.kind.string_count()] {
-            text.push_str(block.string(*value));
+            if index >= repeated {
+                text.push_str(block.string(*value));
+            }
             *value = narrow(ends.len());
             ends.push(narrow(text.len()));
         }
@@ -552,7 +577,8 @@ impl Units {
             (Some(only), None) | (None, Some(only)) => only.first_record,
             (None, None) => return None,
         };
-        Some((first + same, record as usize))
+        let last = self.items.len().saturating_sub(1);
+        Some(((first + same).min(last), record as usize))
     }
 
     /// Shows the waiting text that starts at an offset, and returns what [`follow`](Self::follow)
@@ -661,7 +687,7 @@ impl Units {
             self.items
                 .push(Arc::new(LayoutUnit::new(block, piece, whole)));
         }
-        self.items.reserve_exact(starts.len());
+        self.items.reserve(starts.len());
         for (index, &start) in starts.iter().enumerate() {
             let next = starts.get(index + 1).copied();
             let first_child = root.first_position + narrow(start);

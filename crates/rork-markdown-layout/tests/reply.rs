@@ -147,12 +147,14 @@ fn a_numbered_list_changes_whole_when_its_numbers_get_a_third_digit() {
 #[test]
 fn code_splits_after_whole_lines_also_when_a_line_has_two_segments() {
     let lines = "\tline\n".repeat(40);
-    let parts = parts(&format!("- text\n\n  ```\n{lines}  ```\n"));
+    let parts = parts(&format!("- text\n\n  ```swift\n{lines}  ```\n"));
     let units = &parts[1].1;
     assert_eq!(units[0].content, PartContent::Card);
     let children: Vec<_> = units.iter().map(|unit| unit.children.clone()).collect();
     assert_eq!(children, [Some(0..64), Some(64..80)]);
     assert_eq!(units[1].counts.paragraphs, 8);
+    let info: Vec<_> = units.iter().map(|unit| unit.string(0)).collect();
+    assert_eq!(info, [Some("swift"), Some("")]);
 }
 
 #[test]
@@ -180,6 +182,31 @@ fn a_card_whose_list_turns_loose_changes_from_the_list_on() {
     let change = host.push("\n3. Three\n");
     let changed = PartChange::Units { from: 0, record: 0 };
     assert_eq!(change.parts[1].index, 1);
+    assert_eq!(change.parts[1].change, changed);
+}
+
+#[test]
+fn a_part_that_loses_its_last_unit_changes_from_the_unit_before_it() {
+    let lines = "a\n".repeat(32);
+    let mut host = Host::of(&format!("```\n{lines}b"));
+    assert_eq!(host.parts[0].1.len(), 2);
+    let mut parser = Parser::new();
+    let _ = parser.push(format!("```\n{lines}").as_bytes());
+    let change = host.layout.update(&mut parser);
+    let changed = PartChange::Units {
+        from: 0,
+        record: 33,
+    };
+    assert_eq!(change.parts[0].change, changed);
+}
+
+#[test]
+fn a_block_that_turns_into_a_list_changes_from_its_root() {
+    let mut host = Host::of("Intro\n$$x\n- item\n");
+    assert_eq!(host.parts[1].1[0].records[0].kind, RecordKind::Math);
+    let _ = host.parser.finish();
+    let change = host.layout.update(&mut host.parser);
+    let changed = PartChange::Units { from: 0, record: 0 };
     assert_eq!(change.parts[1].change, changed);
 }
 
@@ -229,6 +256,8 @@ fn a_card_makes_room_for_another_digit_in_the_list_around_it() {
     let change = host.push("100. Three\n");
     let changed: Vec<_> = change.parts.iter().map(|part| part.index).collect();
     assert_eq!(changed, [0, 1, 2]);
+    let changed = PartChange::Units { from: 0, record: 0 };
+    assert_eq!(change.parts[1].change, changed);
     assert_eq!(digits(&host), 3);
 }
 

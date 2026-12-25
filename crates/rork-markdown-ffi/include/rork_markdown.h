@@ -1517,7 +1517,8 @@ typedef struct {
   RmdPartChange change;
   /**
    * The index of the first unit that changed, or 0 unless `change` is
-   * `RMD_PART_UNITS_CHANGED`.
+   * `RMD_PART_UNITS_CHANGED`. If the part only lost units at its end, it is the index of the
+   * last one that stayed.
    */
   uint32_t first_unit;
   /**
@@ -1530,8 +1531,8 @@ typedef struct {
 /**
  * What changed in the parts of a reply.
  *
- * The pointers stay valid until the next call that takes the reply layout, and each is null when
- * its count is 0.
+ * The pointers stay valid until the next call that changes or frees the reply layout, and each is
+ * null when its count is 0.
  */
 typedef struct {
   /**
@@ -1596,7 +1597,8 @@ typedef struct {
   uint32_t end;
   /**
    * Values whose meaning depends on the kind. A kind with one string holds its index among the
-   * unit's strings at value 0, and a kind with two strings holds the other one at value 1.
+   * unit's strings at value 0, and a kind with two strings holds the other one at value 1. Only
+   * the first unit of a code block has its info string, which is empty in the others.
    */
   uint32_t values[4];
 } RmdRecord;
@@ -3422,10 +3424,11 @@ RmdStatus rmd_reply_layout_create(RmdReplyLayout **out_layout);
  *
  * The host calls it after the calls that change the parser. One call can follow several of them.
  * The work grows with the end of the reply that changed, as long as the layout follows the same
- * parser. A layout that follows another parser reads its whole reply, and finds what differs.
+ * parser. A layout that moves on to a new parser reads its whole reply and finds what differs, but
+ * it cannot go back to a parser that it followed earlier.
  *
  * On `RMD_OK`, `*out_change` holds what changed, which the layout keeps until the next call that
- * takes it. A null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic
+ * changes it. A null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic
  * poisoned returns `RMD_POISONED`. The call reads the parser only while it runs. A panic poisons
  * the parser and leaves the layout empty, without telling which parts are gone.
  *
@@ -3443,10 +3446,11 @@ RmdStatus rmd_reply_layout_update(RmdReplyLayout *layout,
  * Shows a whole reply as plain text in place of its blocks, after its parser failed.
  *
  * `bytes` holds the UTF-8 text of the reply so far. When the reply grows, the host passes all of
- * it again, and the call splits only the last part again.
+ * it again, and the call splits only the last part again. A text that does not start with the text
+ * of the last call needs a new layout.
  *
  * On `RMD_OK`, `*out_change` holds what changed, which the layout keeps until the next call that
- * takes it. `bytes` may be null when `len` is 0. Another null argument returns
+ * changes it. `bytes` may be null when `len` is 0. Another null argument returns
  * `RMD_INVALID_ARGUMENT`. The call keeps no pointer to `bytes`. A panic leaves the layout empty.
  *
  * # Safety
@@ -3468,7 +3472,7 @@ RmdStatus rmd_reply_layout_show_plain_text(RmdReplyLayout *layout,
  * nothing.
  *
  * On `RMD_OK`, `*out_change` holds what changed, which the layout keeps until the next call that
- * takes it. A null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
+ * changes it. A null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
  *
  * # Safety
  *

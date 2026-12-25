@@ -118,7 +118,8 @@ pub enum PartChange {
     Replaced,
     /// The units from one on changed.
     Units {
-        /// The index of the first unit that changed.
+        /// The index of the first unit that changed, or of the last unit that stayed if the part
+        /// only lost units at its end.
         from: usize,
         /// The index in the block of the first record that changed.
         record: usize,
@@ -201,9 +202,10 @@ impl ReplyLayout {
 
     /// Follows the blocks that the parser found and returns what changed.
     ///
-    /// The work grows with the end of the reply that changed since the last call. If the parser is
-    /// another one or told another reader about a change, the layout reads the whole reply again
-    /// and finds what differs.
+    /// The work grows with the end of the reply that changed since the last call. If another reader
+    /// took a change from the parser, the layout reads the whole reply again and finds what
+    /// differs. It does the same for a new parser that takes the place of the one before, but it
+    /// cannot go back to a parser that it followed earlier.
     pub fn update(&mut self, parser: &mut Parser) -> ReplyChange {
         let news = parser.take_change();
         let restarts = parser.generation() != self.generation;
@@ -234,6 +236,9 @@ impl ReplyLayout {
     }
 
     /// Shows a whole text as plain text in place of the blocks, after the parser failed.
+    ///
+    /// When the text grows, the next call takes the whole text again and splits only its last part.
+    /// A text that does not start with the text of the last call needs a new layout.
     pub fn show_plain_text(&mut self, text: &str) -> ReplyChange {
         let mut change = ReplyChange::default();
         change
