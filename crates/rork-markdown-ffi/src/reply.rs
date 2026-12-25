@@ -171,6 +171,8 @@ pub struct RmdContainer {
     pub record: u32,
     /// The position among the container's children of the child that holds the first record.
     pub position: u32,
+    /// The number of digits that an ordered list keeps room for, or 0 for another container.
+    pub marker_digits: u32,
 }
 
 /// A list, an item or a quote of which a unit lacks the children before a card or after it.
@@ -200,6 +202,7 @@ const _: () = {
     assert!(size_of::<RmdContainer>() == size_of::<Container>());
     assert!(offset_of!(RmdContainer, record) == offset_of!(Container, record));
     assert!(offset_of!(RmdContainer, position) == offset_of!(Container, position));
+    assert!(offset_of!(RmdContainer, marker_digits) == offset_of!(Container, marker_digits));
     assert!(size_of::<RmdCutContainer>() == size_of::<CutContainer>());
     assert!(offset_of!(RmdCutContainer, record) == offset_of!(CutContainer, record));
     assert!(

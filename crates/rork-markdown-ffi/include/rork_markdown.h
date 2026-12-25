@@ -1613,6 +1613,10 @@ typedef struct {
    * The position among the container's children of the child that holds the first record.
    */
   uint32_t position;
+  /**
+   * The number of digits that an ordered list keeps room for, or 0 for another container.
+   */
+  uint32_t marker_digits;
 } RmdContainer;
 
 /**

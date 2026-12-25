@@ -25,14 +25,13 @@ pub enum PartContent {
     Card,
 }
 
-/// A list, an item or a quote around the first record of a piece or a unit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(C)]
-pub struct Container {
+/// The place of the first record of a piece in a list, an item or a quote around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ContainerPlace {
     /// The index of the container's record in the block.
-    pub record: u32,
+    pub(super) record: u32,
     /// The position among the container's children of the child that holds the first record.
-    pub position: u32,
+    pub(super) position: u32,
 }
 
 /// An ordered list that a piece holds only a part of.
@@ -58,7 +57,7 @@ pub(super) struct Piece {
     pub(super) records: Range<usize>,
     /// The lists, items and quotes that start before the piece and hold its first record,
     /// outermost first.
-    pub(super) containers: Vec<Container>,
+    pub(super) containers: Vec<ContainerPlace>,
     /// The ordered lists among `containers`, and those that start in the piece and go on after it.
     pub(super) numbered_lists: Vec<NumberedList>,
     /// The indexes in the block of the quotes that hold both the end of a piece of text and the
@@ -77,6 +76,15 @@ pub(super) struct Piece {
 }
 
 impl Piece {
+    /// Returns the number of digits that a list keeps room for when it is one of the numbered
+    /// lists, or 0.
+    pub(super) fn marker_digits(&self, list: usize) -> u32 {
+        let mut lists = self.numbered_lists.iter();
+        lists
+            .find(|numbered| numbered.record == list)
+            .map_or(0, |numbered| numbered.marker_digits)
+    }
+
     /// Whether the piece starts with the block, as the text of a whole block does.
     fn starts_block(&self) -> bool {
         self.content == PartContent::Text && self.records.start == 0
@@ -143,7 +151,7 @@ pub(super) struct SearchStart {
     /// The index of the first record to look at.
     pub(super) record: usize,
     /// The lists, items and quotes that hold the record.
-    pub(super) containers: Vec<Container>,
+    pub(super) containers: Vec<ContainerPlace>,
 }
 
 /// Returns whether a block can hold a card, as lists and quotes do.
@@ -285,10 +293,10 @@ impl<'a> CardSearch<'a> {
         Some(self.found)
     }
 
-    fn containers(&self) -> Vec<Container> {
+    fn containers(&self) -> Vec<ContainerPlace> {
         self.open
             .iter()
-            .map(|open| Container {
+            .map(|open| ContainerPlace {
                 record: narrow(open.record),
                 position: narrow(open.reached.saturating_sub(1)),
             })
@@ -343,7 +351,7 @@ impl<'a> CardSearch<'a> {
         &mut self,
         content: PartContent,
         records: Range<usize>,
-        containers: Vec<Container>,
+        containers: Vec<ContainerPlace>,
         open_quotes: Vec<usize>,
     ) {
         let open = self.open.iter().map(|open| open.record);

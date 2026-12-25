@@ -35,8 +35,8 @@ use rork_markdown_core::{
     Block as CoreBlock, Document, Parser, Record, RecordKind, RecordPosition, Source, Strings,
 };
 
-pub use piece::{Container, PartContent};
-pub use units::{CutContainer, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
+pub use piece::PartContent;
+pub use units::{Container, CutContainer, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
 
 use piece::{Piece, SearchStart};
 use plain_text::PlainText;

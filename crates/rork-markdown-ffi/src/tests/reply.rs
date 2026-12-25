@@ -211,7 +211,8 @@ fn a_unit_outlives_its_layout_and_lends_what_it_holds() {
         containers[0],
         RmdContainer {
             record: 0,
-            position: 1
+            position: 1,
+            marker_digits: 2
         }
     );
     assert_eq!(is_equal(first, first), (RMD_OK, true));

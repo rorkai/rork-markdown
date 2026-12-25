@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use super::piece::{Container, PartContent, Piece, SearchStart};
+use super::piece::{ContainerPlace, PartContent, Piece, SearchStart};
 use super::{Block, SHOWS_WAITING_TEXT, WAITS, is_numbered, marker_digits, narrow, size};
 use crate::display_list::WritingDirection;
 
@@ -28,6 +28,18 @@ pub struct UnitCounts {
     pub paragraphs: u32,
     /// The number of line breaks in the text, hard or soft, with a CRLF as one.
     pub line_breaks: u32,
+}
+
+/// A list, an item or a quote around the first record of a unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct Container {
+    /// The index of the container's record in the block.
+    pub record: u32,
+    /// The position among the container's children of the child that holds the first record.
+    pub position: u32,
+    /// The number of digits that an ordered list keeps room for, or 0 for another container.
+    pub marker_digits: u32,
 }
 
 /// A list, an item or a quote of which a unit lacks the children before a card or after it.
@@ -112,7 +124,7 @@ struct Strings {
 struct Extent<'a> {
     /// The records around the unit's own records, outermost first, or none when the unit's records
     /// start with the root.
-    containers: &'a [Container],
+    containers: &'a [ContainerPlace],
     records: Range<usize>,
     /// The offset in the source where the unit ends.
     end: u32,
@@ -123,7 +135,7 @@ struct Extent<'a> {
 impl LayoutUnit {
     fn new(block: &Block<'_>, piece: Option<&Piece>, extent: Extent<'_>) -> Self {
         let Extent {
-            containers,
+            containers: places,
             records: own,
             end,
             children,
@@ -132,13 +144,13 @@ impl LayoutUnit {
         let start = block.records.get(own.start).map_or(0, |first| first.start);
         let start = if own.is_empty() { 0 } else { start };
         let range = start..end.max(start);
-        let mut records = Vec::with_capacity(containers.len() + own.len());
-        for (level, container) in containers.iter().enumerate() {
-            let index = container.record as usize;
+        let mut records = Vec::with_capacity(places.len() + own.len());
+        for (level, place) in places.iter().enumerate() {
+            let index = place.record as usize;
             let record = block.records[index];
             let end = (index + size(&record)).min(own.end);
             records.push(Record {
-                size: narrow(containers.len() - level + end - own.start),
+                size: narrow(places.len() - level + end - own.start),
                 start: range.start,
                 end: range.end,
                 ..record
@@ -187,9 +199,8 @@ impl LayoutUnit {
                 && records
                     .iter()
                     .any(|record| record.kind == RecordKind::Image),
-            cuts: piece.map_or_else(Box::default, |piece| cuts(piece, containers, &own)),
-            open_quotes: piece
-                .map_or_else(Box::default, |piece| open_quotes(piece, containers, &own)),
+            cuts: piece.map_or_else(Box::default, |piece| cuts(piece, places, &own)),
+            open_quotes: piece.map_or_else(Box::default, |piece| open_quotes(piece, places, &own)),
             records: records.into(),
             strings,
             text: block.text(range.clone()).encode_utf16().collect(),
@@ -197,7 +208,7 @@ impl LayoutUnit {
             children,
             marker_digits,
             first_record: narrow(own.start),
-            containers: [around, containers].concat().into(),
+            containers: containers(piece, around, places, marker_digits),
             card_containers,
             counts,
         }
@@ -328,20 +339,40 @@ fn take_strings(block: &Block<'_>, records: &mut [Record]) -> Strings {
     }
 }
 
-fn cuts(piece: &Piece, containers: &[Container], own: &Range<usize>) -> Box<[CutContainer]> {
+/// Returns the containers around a card, then those that a unit's records start with, the first of
+/// which is the root.
+fn containers(
+    piece: Option<&Piece>,
+    around: &[ContainerPlace],
+    places: &[ContainerPlace],
+    root_digits: u32,
+) -> Box<[Container]> {
+    let mut containers: Box<[Container]> = around
+        .iter()
+        .chain(places)
+        .map(|place| Container {
+            record: place.record,
+            position: place.position,
+            marker_digits: piece.map_or(0, |piece| piece.marker_digits(place.record as usize)),
+        })
+        .collect();
+    if let Some(root) = containers.get_mut(around.len()) {
+        root.marker_digits = root_digits;
+    }
+    containers
+}
+
+fn cuts(piece: &Piece, containers: &[ContainerPlace], own: &Range<usize>) -> Box<[CutContainer]> {
     let mut cuts = Vec::new();
     if piece.content == PartContent::Card {
         return cuts.into();
     }
     if own.start == piece.records.start {
         for (record, container) in (0..).zip(containers) {
-            let mut lists = piece.numbered_lists.iter();
             cuts.push(CutContainer {
                 record,
                 first_position: container.position,
-                marker_digits: lists
-                    .find(|list| list.record == container.record as usize)
-                    .map_or(0, |list| list.marker_digits),
+                marker_digits: piece.marker_digits(container.record as usize),
             });
         }
     }
@@ -356,7 +387,7 @@ fn cuts(piece: &Piece, containers: &[Container], own: &Range<usize>) -> Box<[Cut
     cuts.into()
 }
 
-fn open_quotes(piece: &Piece, containers: &[Container], own: &Range<usize>) -> Box<[u32]> {
+fn open_quotes(piece: &Piece, containers: &[ContainerPlace], own: &Range<usize>) -> Box<[u32]> {
     if own.end != piece.records.end {
         return Box::default();
     }
@@ -538,7 +569,7 @@ impl Units {
         {
             return SearchStart {
                 record: unit.first_record as usize,
-                containers: vec![Container {
+                containers: vec![ContainerPlace {
                     record: 0,
                     position: children.start,
                 }],
@@ -619,7 +650,7 @@ impl Units {
             let next = starts.get(index + 1).copied();
             let first_child = root.first_position + narrow(start);
             let end_child = root.first_position + narrow(next.unwrap_or(root.children.len()));
-            let around = [Container {
+            let around = [ContainerPlace {
                 record: narrow(root.index),
                 position: first_child,
             }];
@@ -651,7 +682,7 @@ struct Root<'a> {
     index: usize,
     /// The records that start before the piece and hold its first record, outermost first, or none
     /// when the piece starts with the root.
-    containers: &'a [Container],
+    containers: &'a [ContainerPlace],
     /// The index of the first record after the piece.
     end: usize,
     /// The offset in the source where the piece ends.
@@ -715,8 +746,6 @@ impl<'a> Root<'a> {
 
     fn shared(&self, block: &Block<'_>, piece: Option<&Piece>) -> Shared {
         let root = self.record;
-        let lists = piece.map_or(&[][..], |piece| &piece.numbered_lists);
-        let cut_list = lists.iter().find(|list| list.record == self.index);
         let count = self.first_position as usize + self.children.len();
         Shared {
             kind: Some(root.kind),
@@ -731,7 +760,7 @@ impl<'a> Root<'a> {
                 _ => "",
             }),
             marker_digits: if is_numbered(root) {
-                let digits = cut_list.map_or(0, |list| list.marker_digits);
+                let digits = piece.map_or(0, |piece| piece.marker_digits(self.index));
                 digits.max(marker_digits(root, count))
             } else {
                 0

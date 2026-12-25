@@ -202,6 +202,17 @@ fn a_card_splits_the_list_around_it() {
 }
 
 #[test]
+fn a_card_makes_room_for_another_digit_in_the_list_around_it() {
+    let mut host = Host::of("98. ```\n    code\n    ```\n99. Two\n");
+    let digits = |host: &Host| host.parts[1].1[0].containers[0].marker_digits;
+    assert_eq!(digits(&host), 2);
+    let change = host.push("100. Three\n");
+    let changed: Vec<_> = change.parts.iter().map(|part| part.index).collect();
+    assert_eq!(changed, [0, 1, 2]);
+    assert_eq!(digits(&host), 3);
+}
+
+#[test]
 fn a_quote_goes_on_beside_a_card() {
     let host = Host::of("> above\n>\n> ```\n> code\n> ```\n>\n> below\n");
     let open: Vec<_> = host
