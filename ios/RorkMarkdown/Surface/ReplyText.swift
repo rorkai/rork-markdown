@@ -431,6 +431,49 @@ extension ReplyLayout {
     /// Finds the records behind a range of a unit's text, or returns `nil` when a new style or image
     /// renderer waits for the layout and gives another text.
     private func htmlExcerpt(_ selection: Range<Int>, of unit: PlacedUnit) -> HTMLExcerpt.Unit? {
+        guard let (shown, ranges) = locatedRecords(of: unit) else {
+            return nil
+        }
+        let outer = [Range<Int>?](
+            repeating: 0..<unit.layout.textLength,
+            count: shown.cardContainers.count
+        )
+        return HTMLExcerpt.Unit(
+            containers: shown.containers,
+            records: shown.cardContainers + shown.block.records,
+            ranges: outer + Self.wholeClusters(ranges, in: unit.layout.text),
+            firstRecord: shown.firstRecord,
+            layout: unit.layout,
+            selection: selection
+        )
+    }
+
+    /// Moves each end of a range that lies inside a grapheme cluster to the end of the cluster,
+    /// which looks like the record that it starts in.
+    private static func wholeClusters(_ ranges: [Range<Int>?], in text: String) -> [Range<Int>?] {
+        guard text.utf8.count > text.utf16.count else {
+            return ranges
+        }
+        let clusters = GraphemeClusterBoundaries(of: text)
+        func aligned(_ offset: Int) -> Int {
+            clusters.contains(offset) ? offset : clusters.cluster(containing: offset).upperBound
+        }
+        return ranges.map { range in
+            let start = aligned(range?.lowerBound ?? 0)
+            let end = aligned(range?.upperBound ?? 0)
+            return start < end ? start..<end : nil
+        }
+    }
+
+    /// Finds what each record of a unit shows in the unit's text.
+    ///
+    /// The layout does not keep these places, so the call builds the text of the unit again.
+    ///
+    /// - Parameter unit: A laid-out unit.
+    /// - Returns: The unit's records with the UTF-16 offsets of what each of them shows, as
+    ///   ``BlockText/recordRanges`` gives them, or `nil` when a new style or image renderer waits
+    ///   for the layout and gives another text.
+    func locatedRecords(of unit: PlacedUnit) -> (shown: LayoutUnit, ranges: [Range<Int>?])? {
         guard let (shown, style) = shownUnit(unit.id) else {
             return nil
         }
@@ -475,15 +518,7 @@ extension ReplyLayout {
         if isRow {
             ranges.replaceSubrange(0..<2, with: [0..<length, 0..<length])
         }
-        let outer = [Range<Int>?](repeating: 0..<length, count: shown.cardContainers.count)
-        return HTMLExcerpt.Unit(
-            containers: shown.containers,
-            records: shown.cardContainers + shown.block.records,
-            ranges: outer + ranges,
-            firstRecord: shown.firstRecord,
-            layout: unit.layout,
-            selection: selection
-        )
+        return (shown, ranges)
     }
 
     /// Returns the position nearest to a point.

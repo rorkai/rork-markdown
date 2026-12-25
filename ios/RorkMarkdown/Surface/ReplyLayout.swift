@@ -2790,6 +2790,48 @@ package final class ReplyLayout {
         return (entry.units[unit].shown, (entry.unitsStyle ?? styleReference).style)
     }
 
+    /// The UTF-16 offset in the source where the last block ends.
+    var sourceEnd: Int {
+        entries.last.map { sourceRange(of: $0).upperBound } ?? 0
+    }
+
+    /// Returns where the first block starts in the source whose latest text waits for its layout.
+    ///
+    /// A code block that a renderer of the app draws can show its latest text before the blocks
+    /// above it do.
+    ///
+    /// - Parameter visible: The heights to look at, in points from the top of the reply.
+    /// - Returns: A UTF-16 offset in the source, or `nil` when every block shows its latest text.
+    func firstWaitingOffset(in visible: Range<CGFloat>) -> Int? {
+        var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
+        while index < entries.count, entries[index].top < visible.upperBound {
+            let entry = entries[index]
+            if !entry.isCustom, entry.laidOutRevision != entry.revision || entry.isPartial {
+                return sourceRange(of: entry).lowerBound
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    /// Returns the part of the source that a block covers.
+    ///
+    /// - Parameter id: The id of a block that a view of the app draws, or that lies on a card or on
+    ///   a background.
+    /// - Returns: UTF-16 offsets in the source, or `nil` if the reply has no such block.
+    func sourceRange(ofBlock id: UInt64) -> Range<Int>? {
+        positions[Key(id: id)].map { sourceRange(of: entries[$0]) }
+    }
+
+    private func sourceRange(of entry: Entry) -> Range<Int> {
+        guard let first = entry.plan[0].block.records.first,
+            let last = entry.plan[entry.plan.count - 1].block.records.first
+        else {
+            return 0..<0
+        }
+        return Int(first.start)..<Int(max(first.start, last.end))
+    }
+
     /// Returns the laid-out unit that comes after a unit in the text.
     ///
     /// - Parameter id: The unit's id.

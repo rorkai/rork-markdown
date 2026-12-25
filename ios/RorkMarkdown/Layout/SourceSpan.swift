@@ -36,6 +36,14 @@ package struct SourceSpan: Equatable, Sendable {
         return String(decoding: units[lower..<upper], as: UTF16.self)
     }
 
+    /// Returns the code units between two offsets of the reply, leaving out the part outside the
+    /// span.
+    func units(from lower: UInt32, to upper: UInt32) -> [UInt16] {
+        let lower = min(max(Int(lower) - start, 0), units.count)
+        let upper = min(max(Int(upper) - start, lower), units.count)
+        return Array(units[lower..<upper])
+    }
+
     /// Returns the text of the segments among some records, in order.
     func text(of records: ArraySlice<PatchRecord>) -> String {
         records.reduce(into: "") { text, record in

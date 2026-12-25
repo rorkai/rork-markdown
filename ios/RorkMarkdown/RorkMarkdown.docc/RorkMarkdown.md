@@ -99,6 +99,8 @@ and `.tint(_:)`, so these have no effect on the text. Set its colors in one of t
 - Text attributes for a ``MarkdownInlineElement`` set the look of links, code spans and formulas in a
   line, such as their color. Pass them to ``SwiftUICore/View/markdownTextAttributes(_:for:)``.
 - ``SwiftUICore/View/markdownBlockSpacing(_:)`` sets the space between blocks.
+- ``SwiftUICore/View/markdownContentTransition(_:)`` fades in the words and blocks that a reply gains
+  while it streams.
 
 To color code by its syntax, write a ``MarkdownCodeHighlighter`` and pass it to
 ``SwiftUICore/View/markdownCodeHighlighter(_:)``. The library brings none of its own. The view calls it
@@ -131,6 +133,11 @@ change.
 - <doc:ShowingAConversationInACollectionView>
 - ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``
 - ``SwiftUICore/View/markdownTextSelection(_:)``
+
+### Fading In New Text
+
+- ``SwiftUICore/View/markdownContentTransition(_:)``
+- ``MarkdownContentTransition``
 
 ### Styling Blocks
 
