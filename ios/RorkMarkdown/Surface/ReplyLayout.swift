@@ -1715,16 +1715,13 @@ package final class ReplyLayout {
         }
     }
 
-    /// Whether the core lays out the reply's paragraphs, headings, quotes, list items, table cells
-    /// and thematic breaks instead of TextKit 2.
+    /// Whether the core lays out the text of the reply instead of TextKit 2.
     ///
-    /// A unit stays with TextKit 2 when it holds a code block. Each cell of a table has its own
-    /// engine, and an image keeps a cell with TextKit 2.
+    /// Each cell of a table has its own engine, and an image keeps a cell with TextKit 2.
     ///
-    /// A unit also stays when the core refuses its text, as
-    /// ``CoreBlockLayout/init(block:source:style:width:fonts:children:codeColors:firstCodeLine:)``
-    /// does for a paragraph with more than 256 tabs. It stays when the color, the background, a
-    /// strikethrough, an underline or a link of its text changes inside a glyph, as
+    /// A unit or a cell also stays with TextKit 2 when the core refuses its text, such as a
+    /// paragraph with more than 256 tabs. It stays when the color, the background, a strikethrough,
+    /// an underline or a link of its text changes inside a glyph, as
     /// ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, when the core would draw a missing
     /// glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes, and when it strikes through a
     /// font without an x-height, as ``CoreBlockLayout/strikesThroughFontWithoutXHeight`` describes.
@@ -3612,30 +3609,39 @@ package final class ReplyLayout {
     /// does not have.
     ///
     /// The core draws ink such as a tall stack of accents past the box of its text. In a block with
-    /// a background and in a display formula on a card, the padding grows by whole points at an
-    /// edge where the ink does so. The background or the card then holds all of the block's ink,
-    /// and the style's padding stays between them. The bottom padding is at least large enough for
-    /// ink that drawing moves down by ``drawingShift``.
+    /// a background and in a code block or a display formula on a card, the padding grows by whole
+    /// points at an edge where the ink does so. The background or the card then holds all of the
+    /// block's ink, and the style's padding stays between them. Ink that joins the lines around it,
+    /// which ``UnitLayout/clearInkExtent`` leaves out, uses the style's padding instead. The bottom
+    /// padding is at least large enough for ink that drawing moves down by ``drawingShift``.
     private func padding(of entry: Entry) -> BlockPadding {
         guard !entry.isCustom else {
             return .zero
         }
         let reference = styleReference(of: entry)
         var padding = reference.blockPadding.value(of: entry.plan)
-        guard hasBackground(entry, in: reference) || entry.wideFormula != nil else {
+        guard
+            hasBackground(entry, in: reference) || entry.cardKind == .code
+                || entry.wideFormula != nil
+        else {
             return padding
         }
         if let first = entry.units.first, first.layout.inkCanLeaveItsLine,
             let ink = first.layout.verticalInkExtent
         {
-            padding.top += Self.clearance(overlap: -(first.offset + ink.lowerBound))
+            let clearInk = first.layout.clearInkExtent?.lowerBound ?? .infinity
+            padding.top += max(
+                Self.clearance(overlap: -(first.offset + clearInk)),
+                Self.clearance(overlap: -(first.offset + ink.lowerBound) - padding.top)
+            )
         }
         if let last = entry.units.last, last.layout.inkCanLeaveItsLine,
             let ink = last.layout.verticalInkExtent
         {
+            let clearInk = last.layout.clearInkExtent?.upperBound ?? -.infinity
             let overlap = last.offset + ink.upperBound - entry.height
             padding.bottom += max(
-                Self.clearance(overlap: overlap),
+                Self.clearance(overlap: last.offset + clearInk - entry.height),
                 Self.clearance(overlap: overlap + Self.drawingShift - padding.bottom)
             )
         }
@@ -5478,8 +5484,8 @@ package final class ReplyLayout {
     /// image, which a table cell cannot.
     private nonisolated static let coreRecordKinds: Set<RecordKind> = [
         .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .link, .thematicBreak, .math, .inlineMath, .html, .inlineHTML,
-        .row, .cell,
+        .strikethrough, .codeSpan, .code, .link, .thematicBreak, .math, .inlineMath, .html,
+        .inlineHTML, .row, .cell,
     ]
 
     private nonisolated static func isCell(_ block: PatchBlock) -> Bool {
@@ -5503,6 +5509,9 @@ package final class ReplyLayout {
         style: LayoutStyle,
         children: UnitChildren? = nil,
         cuts: UnitCuts = UnitCuts(),
+        inset: CGFloat = 0,
+        codeColors: CodeColors = CodeColors(),
+        firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
         imageRenderer: ImageRenderer? = nil,
         wrapsLines: Bool = true
@@ -5516,6 +5525,9 @@ package final class ReplyLayout {
                 fonts: fonts,
                 children: children,
                 cuts: cuts,
+                inset: inset,
+                codeColors: codeColors,
+                firstCodeLine: firstCodeLine,
                 sourceFormulas: sourceFormulas,
                 wrapsLines: wrapsLines,
                 imageRenderer: imageRenderer
@@ -5550,10 +5562,13 @@ package final class ReplyLayout {
             let layout = coreLayout(
                 of: unit.block,
                 source: unit.source,
-                width: width,
+                width: width - work.cardInsets.right,
                 style: style,
                 children: unit.children,
                 cuts: unit.cuts,
+                inset: work.cardInsets.left,
+                codeColors: work.codeColors,
+                firstCodeLine: index * LayoutUnits.linesPerUnit,
                 sourceFormulas: work.sourceFormulas,
                 imageRenderer: work.imageRenderer
             )

@@ -305,6 +305,7 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
     ///     them, or `nil` for the whole block.
     ///   - cuts: What the block lacks of the lists, items and quotes that a card splits.
+    ///   - inset: The space in points between the left edge of the reply and a code block's card.
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
@@ -323,6 +324,7 @@ package final class CoreBlockLayout: UnitLayout {
         fonts: CoreFontState,
         children: UnitChildren? = nil,
         cuts: UnitCuts = UnitCuts(),
+        inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
@@ -352,6 +354,7 @@ package final class CoreBlockLayout: UnitLayout {
             width: width,
             children: children,
             cuts: cuts,
+            inset: inset,
             codeColors: codeColors,
             firstCodeLine: firstCodeLine,
             fonts: fonts,
