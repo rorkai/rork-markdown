@@ -59,8 +59,8 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
     </td>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/bb2129c7-f719-4be7-9837-263417a40ab6">
-        <img src="https://github.com/user-attachments/assets/7a7dde04-5b83-4f29-8aaf-0238f6ecfb5e" alt="A selection with its two handles, which runs from a paragraph through a list into a table.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/623e46b7-9ec7-43fa-888b-2e9962c1310c">
+        <img src="https://github.com/user-attachments/assets/4011e5fb-a712-470e-95cf-b84c5f35e497" alt="A selection with its two handles, which runs from a paragraph through a list into a table.">
       </picture>
       <p>A selection from a paragraph into a table</p>
     </td>
@@ -68,15 +68,15 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
   <tr>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e1dc4573-3cac-4392-998b-9aa1589d039d">
-        <img src="https://github.com/user-attachments/assets/30834715-d64b-4c0d-980c-2cd51b68ada9" alt="A reply with indigo headings, teal bullets and an orange line beside a quote.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/2a1da38c-dbae-4213-a688-9e11d750a264">
+        <img src="https://github.com/user-attachments/assets/595c011f-5409-4d06-b360-90f7f25f5023" alt="A reply with indigo headings, teal bullets and an orange line beside a quote.">
       </picture>
       <p>Your own fonts, colors and bullets</p>
     </td>
     <td valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/3ec75017-212f-484e-8c8b-97209b582dc5">
-        <img src="https://github.com/user-attachments/assets/1f3ce964-77f5-4270-9086-411108038646" alt="An Arabic reply whose heading, list and quote start on the right.">
+        <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/53e9d98b-09e3-4127-96e0-73b85e914b17">
+        <img src="https://github.com/user-attachments/assets/727b7b02-9d0e-4f2b-a4b4-251650b67414" alt="An Arabic reply whose heading, list and quote start on the right.">
       </picture>
       <p>Arabic text, with its bullets on the right</p>
     </td>

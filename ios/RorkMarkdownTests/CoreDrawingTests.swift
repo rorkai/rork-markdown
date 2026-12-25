@@ -528,7 +528,7 @@ func coreDecoratesAClusterAcrossRunsOnce(text: String) throws {
 /// ``BlockLayout`` in a block whose lines match, which the comparison accepts until a change
 /// removes it.
 ///
-/// The causes come from runs on the iOS 26.5 and 27.2 simulators from 2026-12-20 to 2026-12-22.
+/// The causes come from runs on the iOS 26.5 and 27.2 simulators from 2026-12-20 to 2026-12-25.
 private enum KnownGeometryDifference: String, CaseIterable {
     /// TextKit 2 puts the edge between two glyphs that kern where it would lie without the
     /// kerning in some lines, and the core puts it where the kerning moved the second glyph. The
@@ -549,6 +549,11 @@ private enum KnownGeometryDifference: String, CaseIterable {
     /// core gives each grapheme cluster its own. A Burmese sequence can hold several clusters,
     /// such as a letter and the vowel sign U+102C, so the core also has carets inside it.
     case composedSequence
+
+    /// Both break a line inside such a sequence. TextKit 2 keeps the caret at the break at the start
+    /// of the sequence, on the line above, and leaves the part before the break out of a selection.
+    /// The core puts the caret at the start of the next line and selects the whole sequence.
+    case brokenSequence
 
     /// TextKit 2 ends the frame of a link that ends inside a ligature at the link's last
     /// character, and the core ends it after the ligature, which draws in the link's color.
@@ -673,6 +678,14 @@ func coreGeometryMatchesTextKit() throws {
         func isInsideComposedSequence(_ offset: Int) -> Bool {
             offset < core.textLength && composedSequence(at: offset).lowerBound < offset
         }
+        let sequencesBeforeBreaks = zip(core.lines, textKit.lines).compactMap { line, textKitLine in
+            let start = core.textRange(onLinesIn: line.baseline..<(line.baseline + 0.01)).lowerBound
+            let expected = textKit.textRange(
+                onLinesIn: textKitLine.baseline..<(textKitLine.baseline + 0.01)
+            ).lowerBound
+            return start == expected && isInsideComposedSequence(start)
+                ? composedSequence(at: start).lowerBound..<start : nil
+        }
         for (position, offset) in boundaries.enumerated() {
             let caret = core.caretRect(at: offset)
             let expected = textKit.caretRect(at: offset)
@@ -694,6 +707,12 @@ func coreGeometryMatchesTextKit() throws {
             var result = isOnLine ? compare(caret.minX, nearest) : .unexplained
             if result == .unexplained, isOnLine, isInsideComposedSequence(offset) {
                 result = .known(.composedSequence)
+            }
+            if result == .unexplained,
+                let sequence = sequencesBeforeBreaks.first(where: { $0.upperBound == offset }),
+                expected == textKit.caretRect(at: sequence.lowerBound)
+            {
+                result = .known(.brokenSequence)
             }
             record(
                 "caret",
@@ -755,6 +774,16 @@ func coreGeometryMatchesTextKit() throws {
                 [range.lowerBound, range.upperBound].contains(where: isInsideComposedSequence)
             {
                 result = .known(.composedSequence)
+            }
+            let missingParts = sequencesBeforeBreaks.filter { range.contains($0.upperBound) }
+                .flatMap { core.selectionRects(in: $0).map(\.rect) }
+            if result == .unexplained, !missingParts.isEmpty,
+                compareCoverage(
+                    core.selectionRects(in: range).map(\.rect),
+                    textKit.selectionRects(in: range).map(\.rect) + missingParts
+                ) != .unexplained
+            {
+                result = .known(.brokenSequence)
             }
             record("selection", result, "\(block.name) selection of \(range)")
         }

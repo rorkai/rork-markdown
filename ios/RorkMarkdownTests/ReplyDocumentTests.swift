@@ -31,6 +31,28 @@ func replyShowsLatestText() async {
 }
 
 @MainActor
+@Test("The text of a numbered list stays in place when its tenth item streams in")
+func textStaysInPlaceWhenTheTenthItemStreamsIn() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let items = (1...10).map { "\($0). An item whose text is long enough to wrap onto two lines." }
+    func places() async -> [CGRect] {
+        await document.layout.laidOut()
+        return document.layout.allUnits().flatMap { unit in
+            (0..<unit.layout.textLength).map {
+                unit.layout.caretRect(at: $0).offsetBy(dx: 0, dy: unit.top)
+            }
+        }
+    }
+    document.update(text: items.prefix(9).joined(separator: "\n"), isComplete: false)
+    let before = await places()
+    document.update(text: items.joined(separator: "\n"), isComplete: false)
+    let after = await places()
+
+    try #require(after.count > before.count)
+    #expect(Array(after.prefix(before.count)) == before)
+}
+
+@MainActor
 @Test(
     "A word stays on its line while the words after it stream in",
     arguments: [

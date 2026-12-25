@@ -12,7 +12,7 @@ private func inkArea(draw: (CGContext) -> Void) -> CGFloat {
 }
 
 @Test(
-    "Every level of a list has a bullet as heavy as the one that its font draws, around the same center",
+    "Every level of a list has a bullet as heavy as the one that its font draws, right before the text",
     arguments: TextSize.allCases,
     [false, true]
 )
@@ -28,6 +28,7 @@ func bulletsAreAsHeavyAsTheFontsOwn(size: TextSize, isRightToLeft: Bool) throws 
     let list = style.lists[level: 1, isOrdered: false]
     let font = style.body.font
     let disc = Bullet.discBounds(in: font)
+    let listIndent = style.listIndent
     let line = CTLineCreateWithAttributedString(
         NSAttributedString(string: "\u{2022}", attributes: [.font: font])
     )
@@ -63,9 +64,9 @@ func bulletsAreAsHeavyAsTheFontsOwn(size: TextSize, isRightToLeft: Bool) throws 
                 )
             }
             #expect(abs(area / ownArea - 1) < 0.05, "\(bullet.kind) covers \(area) of \(ownArea)")
-            let center = isRightToLeft ? 1_000 - bullet.frame.midX : bullet.frame.midX
-            let start = CGFloat(index) * list.indent
-            #expect(abs(center - start - disc.midX) < 0.01, "\(bullet.kind) at \(bullet.frame)")
+            let end = isRightToLeft ? 1_000 - bullet.frame.minX : bullet.frame.maxX
+            let space = CGFloat(index + 1) * listIndent - end
+            #expect(abs(space - list.markerSpacing) < 0.01, "\(bullet.kind) at \(bullet.frame)")
             let baseline = layout.lines[index].baseline
             #expect(abs(baseline - bullet.frame.midY - disc.midY) < 0.01)
         }

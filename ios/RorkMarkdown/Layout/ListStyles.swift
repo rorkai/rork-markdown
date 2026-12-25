@@ -2,14 +2,15 @@ package import UIKit
 
 /// The look of a list at one level.
 package struct ListLevelStyle: Equatable, Sendable {
-    /// How far in points the list moves its text from the leading edge of the text around it.
+    /// The least distance in points that the list moves its text from the leading edge of the text
+    /// around it, or `nil` for the room of any number with two digits.
     ///
     /// An item moves its text further when its marker and ``markerSpacing`` need the room. The
-    /// items of an ordered list all move as far as the widest number with as many digits as the
-    /// last one needs, as ``ListMarkers`` finds it, or as the last number needs when that is more.
-    package var indent: CGFloat
+    /// numbers of an ordered list always need the room of the widest one with two digits, or with
+    /// as many digits as the last one has, as ``ListMarkers`` finds it.
+    package var indent: CGFloat?
 
-    /// The smallest space in points between a marker and the text of its item.
+    /// The space in points between a marker and the text of its item, which is at least one point.
     package var markerSpacing: CGFloat
 
     /// The color of bullets and numbers.
@@ -26,7 +27,7 @@ package struct ListLevelStyle: Equatable, Sendable {
 
     /// Creates the look of a list whose bullets are those of the font.
     package init(
-        indent: CGFloat,
+        indent: CGFloat? = nil,
         markerSpacing: CGFloat,
         markerColor: UIColor,
         taskBox: TaskBoxStyle
@@ -35,17 +36,6 @@ package struct ListLevelStyle: Equatable, Sendable {
         self.markerSpacing = markerSpacing
         self.markerColor = markerColor
         self.taskBox = taskBox
-    }
-
-    /// Returns how much room a marker that draws as a shape and the space after it need.
-    ///
-    /// - Parameter kind: The marker.
-    /// - Returns: The distance in points from where the marker starts to the end of the space.
-    func room(for kind: ListMarkerSpan.Kind) -> CGFloat {
-        switch kind {
-        case .taskBox: taskBox.side + markerSpacing
-        case let .bullet(_, bounds): bounds.maxX + markerSpacing
-        }
     }
 
     /// Returns the marker that a span of the list's text draws as a shape.

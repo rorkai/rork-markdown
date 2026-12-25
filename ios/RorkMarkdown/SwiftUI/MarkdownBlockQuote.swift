@@ -62,7 +62,7 @@ public struct MarkdownBlockQuote: Hashable, Sendable {
     ///
     /// The line of the ``leadingBorder(_:width:)`` lies inside the distance, which is never less
     /// than the width of the line. Each quote in another quote moves its text by the distance once
-    /// more, up to half the width of the reply.
+    /// more, up to three fifths of the width of the reply.
     ///
     /// - Parameter width: The distance in points.
     /// - Returns: A copy of the quote with the indent.

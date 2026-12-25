@@ -34,8 +34,7 @@ func thematicBreakDrawsARule(engine: TextEngine) async throws {
     #expect(layouts.allSatisfy { ($0 is CoreBlockLayout) == engine.laysOutTextWithCore })
     #expect(layouts.map(\.text) == ["Above", "\u{200B}", "Quoted\n\u{200B}", "•\t"])
 
-    let listIndent = style.lists[level: 1, isOrdered: false].indent
-    for (layout, inset) in zip(layouts.dropFirst(), [0, style.quoteIndent, listIndent]) {
+    for (layout, inset) in zip(layouts.dropFirst(), [0, style.quoteIndent, style.listIndent]) {
         let line = try #require(layout.lines.last).bounds
         let rule = try #require(
             layout.rectangles(lines: layout.lines.indices, scale: 2)
@@ -123,8 +122,7 @@ func thematicBreakStartsAfterAWideMarker(engine: TextEngine) async throws {
 func thematicBreakFollowsRightToLeftText(text: String, engine: TextEngine) async throws {
     let style = TextSize.standard.style
     let (_, rule) = try await layoutAndRule(text, engine: engine)
-    let listIndent = style.lists[level: 1, isOrdered: false].indent
-    let indent = text.hasPrefix(">") ? style.quoteIndent : listIndent
+    let indent = text.hasPrefix(">") ? style.quoteIndent : style.listIndent
     #expect(rule.minX == 0 && rule.maxX == LayoutSample.width - indent)
 }
 

@@ -32,10 +32,10 @@ public protocol MarkdownListStyle {
 public struct MarkdownListStyleConfiguration: Sendable {
     /// The default look of the lists.
     ///
-    /// At the standard text size the text starts 22 points from the leading edge of the list, and
-    /// at least 6 points separate it from the marker. Bullets, numbers and open tasks have the
-    /// secondary label color, and done tasks the label color. The disc is as large as the bullet of
-    /// the text's font.
+    /// At the standard text size, the text of a list starts 33 points from its leading edge, which
+    /// leaves room for a number of two digits. Markers end 6 points before the text. Bullets,
+    /// numbers and open tasks have the secondary label color, and done tasks the label color. The
+    /// disc is as large as the bullet of the text's font.
     public let content: MarkdownList
 
     /// The level of the lists, which is 1 for a list that is in no other list.

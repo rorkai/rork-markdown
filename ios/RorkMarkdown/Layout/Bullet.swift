@@ -44,8 +44,7 @@ package enum Bullet: CaseIterable, Hashable, Sendable {
     /// Returns where the shape lies, from the origin of the bullet's character on the baseline with
     /// the y axis pointing up.
     ///
-    /// Without a size, the shape has the center of the font's own bullet. With one, it starts at the
-    /// origin, as a task's box starts where its tab does.
+    /// It starts at the origin, at the height of the font's own bullet.
     ///
     /// - Parameters:
     ///   - size: The width of a disc in points, or `nil` for that of the font's own bullet.
@@ -54,7 +53,7 @@ package enum Bullet: CaseIterable, Hashable, Sendable {
     package func bounds(size: CGFloat?, disc: CGRect) -> CGRect {
         let width = (size ?? max(disc.width, disc.height)) * relativeWidth
         return CGRect(
-            x: size == nil ? disc.midX - width / 2 : 0,
+            x: 0,
             y: disc.midY - width / 2,
             width: width,
             height: width

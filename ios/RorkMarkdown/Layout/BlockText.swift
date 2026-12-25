@@ -255,9 +255,6 @@ package struct BlockText {
         styleReference.style
     }
 
-    /// The largest distance in points from the block's leading edge to nested text.
-    private let maximumIndent: CGFloat
-
     /// The root's children to build, or `nil` for all of them.
     private let rootChildren: UnitChildren?
 
@@ -299,9 +296,9 @@ package struct BlockText {
     ///   - block: The block, whose ranges count UTF-16 code units of `source`.
     ///   - source: The reply's source as UTF-16 code units.
     ///   - style: The fonts, colors and spacing of the text.
-    ///   - width: The width in points that the text wraps at. Nested quotes and lists stop
-    ///     indenting at half of it, so deeply nested text still has room. A heading or a code
-    ///     block at the root wraps inside the left and right space of its padding.
+    ///   - width: The width in points that the text wraps at. Nested lists stop indenting at two
+    ///     fifths of it and quotes at three fifths, so deeply nested text still has room. A heading
+    ///     or a code block at the root wraps inside the left and right space of its padding.
     ///   - children: The positions among the root's children to build, such as the items of a list
     ///     from the third one on, or `nil` for the whole block. Only lists, code, math and HTML
     ///     build part of their children. Items keep their numbers and markers.
@@ -343,7 +340,6 @@ package struct BlockText {
         recordRanges = locatesRecords ? Array(repeating: nil, count: block.records.count) : []
         self.source = source
         styleReference = StyleReference(style)
-        maximumIndent = max(0, width / 2)
         rootChildren = children
         self.cuts = cuts
         self.codeColors = codeColors
@@ -597,19 +593,14 @@ package struct BlockText {
         /// Where the lines of the paragraphs lie in the width.
         var alignment = NSTextAlignment.natural
 
-        /// The width in points that the item's marker needs before the text, which fits the marker
-        /// and the spacing after it, or those of the last item in an ordered list, and is at least
-        /// the list's indent.
-        var gutter: CGFloat = 0
-
         var spacingBefore: CGFloat = 0
 
         /// The marker of the list item whose first paragraph comes next, if any.
         var marker: Marker?
 
-        /// The distance in points from the block's leading edge to where the marker of the
-        /// innermost list item starts, which a quote inside the item leaves unchanged.
-        var markerStart: CGFloat = 0
+        /// The distance in points from the block's leading edge to the text of the innermost quote,
+        /// or 0 outside of quotes.
+        var quoteIndent: CGFloat = 0
 
         /// The markers of enclosing list items that still wait for their first paragraph,
         /// outermost first, because each item's first block is a list, or a quote that starts
@@ -628,14 +619,14 @@ package struct BlockText {
         /// The distance in points from the block's leading edge to where the marker starts.
         var start: CGFloat
 
-        /// The width in points that the marker needs, as the item's ``Context/gutter`` gives it.
-        var gutter: CGFloat
+        /// The width in points that the marker needs together with the spacing after it.
+        var room: CGFloat
 
         /// The style of the text that the item's list sized its markers for.
         var text: TextStyle
     }
 
-    /// The marker of a list item, behind a reference to keep ``Context`` small.
+    /// The marker of a list item and its place, behind a reference to keep ``Context`` small.
     ///
     /// Each nested block holds several copies of its context on the stack in a debug build.
     private final class Marker {
@@ -643,32 +634,6 @@ package struct BlockText {
             case number(String)
             case bullet(Bullet)
             case task(isChecked: Bool)
-
-            /// Returns the shape that the marker draws as, or `nil` for a number.
-            ///
-            /// - Parameters:
-            ///   - list: The look of the item's list.
-            ///   - font: The font of the marker, whose own bullet gives a bullet its place.
-            ///   - markers: The places of the bullets in the layout style's fonts.
-            /// - Returns: The box of a task or the bullet with its bounds.
-            func shape(
-                in list: ListLevelStyle,
-                font: UIFont,
-                markers: ListMarkers
-            ) -> ListMarkerSpan.Kind? {
-                switch self {
-                case .number:
-                    return nil
-                case let .task(isChecked):
-                    return .taskBox(isChecked: isChecked)
-                case let .bullet(bullet):
-                    let disc = markers.discBounds(in: font)
-                    return .bullet(
-                        bullet,
-                        bounds: bullet.bounds(size: list.bulletSize, disc: disc)
-                    )
-                }
-            }
         }
 
         let kind: Kind
@@ -676,9 +641,18 @@ package struct BlockText {
         /// The look of the item's list.
         let list: ListLevelStyle
 
-        init(kind: Kind, list: ListLevelStyle) {
+        /// The distance in points from the block's leading edge to the text of the item.
+        let textStart: CGFloat
+
+        /// The distance in points from the block's leading edge to the text of the innermost quote
+        /// around the list, which the marker never moves past.
+        let quoteIndent: CGFloat
+
+        init(kind: Kind, list: ListLevelStyle, textStart: CGFloat, quoteIndent: CGFloat) {
             self.kind = kind
             self.list = list
+            self.textStart = textStart
+            self.quoteIndent = quoteIndent
         }
     }
 
@@ -837,11 +811,77 @@ package struct BlockText {
         )
     }
 
+    /// Returns where the text of a list item starts.
+    ///
+    /// Indents of lists stop growing at two fifths of the width, which leaves room for the text of
+    /// deep levels. At the largest text size, a word such as "because" then fits a line of a reply
+    /// that is 330 points wide. In a quote, the marker still gets its room past that limit, as far
+    /// as ``maximumIndent(in:)``, so that it stays clear of the quote's rule. There, every item of a
+    /// numbered list gets the same room, so that the text of the items lines up.
+    ///
+    /// - Parameters:
+    ///   - marker: The marker of the item.
+    ///   - gutter: How far the list moves the text of its items, unless a marker needs more room.
+    ///   - list: The look of the list.
+    ///   - isOrdered: Whether the list numbers its items.
+    ///   - indent: The distance in points from the block's leading edge to the text around the list.
+    ///   - quoteIndent: The distance in points from that edge to the text of the innermost quote
+    ///     around the list, or 0 outside of quotes.
+    ///   - width: The width in points that the text wraps at.
+    ///   - font: The font of the text around the list.
+    ///   - markers: The widths of the markers in the layout style's fonts.
+    ///   - fonts: The core's font state that measures the marker together with Core Text, or `nil`
+    ///     to measure it with Core Text alone.
+    /// - Returns: The distance in points from the block's leading edge.
+    private static func textStart(
+        ofItemWith marker: Marker.Kind,
+        in gutter: CGFloat,
+        of list: ListLevelStyle,
+        isOrdered: Bool,
+        after indent: CGFloat,
+        quoteIndent: CGFloat,
+        width: CGFloat,
+        font: UIFont,
+        markers: ListMarkers,
+        fonts: CoreFontState?
+    ) -> CGFloat {
+        let room = wholePoints(
+            fitting: room(for: marker, in: list, beside: font, markers: markers, fonts: fonts)
+        )
+        let distance = max(gutter, room)
+        let start = min(quoteIndent + (isOrdered ? distance : room), maximumIndent(in: width))
+        return min(indent + distance, max(width * 2 / 5, indent, start))
+    }
+
+    /// Returns where the text of a quote starts.
+    ///
+    /// A quote may move its text past the limit of lists, as far as ``maximumIndent(in:)``, so that
+    /// its rule stays beside the text in a deep list.
+    ///
+    /// - Parameters:
+    ///   - indent: The distance in points from the block's leading edge to the quote's rule.
+    ///   - style: The spacing of the quote.
+    ///   - width: The width in points that the text wraps at.
+    /// - Returns: The distance in points from the block's leading edge.
+    private static func textStart(
+        ofQuoteAt indent: CGFloat,
+        style: LayoutStyle,
+        width: CGFloat
+    ) -> CGFloat {
+        min(indent + style.quoteTextIndent, max(maximumIndent(in: width), indent))
+    }
+
+    /// Returns the largest distance in points from the block's leading edge to nested text.
+    private static func maximumIndent(in width: CGFloat) -> CGFloat {
+        width * 3 / 5
+    }
+
     /// Returns where the text of a quote sits and how it looks.
     private func quotedContext(in context: Context) -> Context {
         var inner = context
         inner.isQuoted = true
-        inner.indent = min(context.indent + style.quoteTextIndent, maximumIndent)
+        inner.indent = Self.textStart(ofQuoteAt: context.indent, style: style, width: width)
+        inner.quoteIndent = inner.indent
         inner.text = style.quotedText(in: context.text)
         return inner
     }
@@ -875,10 +915,11 @@ package struct BlockText {
             var itemContext = context
             itemContext.outerMarkers = []
             if position == 0, let marker = context.marker {
+                let place = place(of: marker, beside: context.text)
                 let outer = OuterMarker(
                     marker: marker,
-                    start: context.markerStart,
-                    gutter: context.gutter,
+                    start: place.start,
+                    room: place.room,
                     text: context.text
                 )
                 itemContext.outerMarkers = context.outerMarkers + [outer]
@@ -893,23 +934,29 @@ package struct BlockText {
             } else {
                 marker = .bullet(Bullet(level: level))
             }
-            let itemGutter = gutter.fitting(
-                marker,
-                in: look,
+            itemContext.listLevel = level
+            itemContext.listItem = item
+            itemContext.indent = Self.textStart(
+                ofItemWith: marker,
+                in: gutter,
+                of: look,
+                isOrdered: list.isOrderedList,
+                after: context.indent,
+                quoteIndent: context.quoteIndent,
+                width: width,
                 font: context.text.font,
                 markers: style.listMarkers,
                 fonts: gutterFonts
             )
-            itemContext.listLevel = level
-            itemContext.listItem = item
             itemContext.marker =
-                cuts.containers[item] == nil ? Marker(kind: marker, list: look) : nil
-            itemContext.indent = min(context.indent + itemGutter.text, maximumIndent)
-            itemContext.gutter = itemGutter.marker
-            itemContext.markerStart = max(
-                0,
-                min(context.indent, itemContext.indent - itemGutter.marker)
-            )
+                cuts.containers[item] == nil
+                ? Marker(
+                    kind: marker,
+                    list: look,
+                    textStart: itemContext.indent,
+                    quoteIndent: context.quoteIndent
+                )
+                : nil
             if position > 0 {
                 itemContext.spacingBefore = spacing
             }
@@ -929,55 +976,34 @@ package struct BlockText {
         }
     }
 
-    /// How far a list moves the text of an item, in points.
-    private struct Gutter {
-        /// The distance from the edge of the text around the list to the text of the item.
-        var text: CGFloat
-
-        /// The part of the distance that the item's marker needs.
-        ///
-        /// Where indents stop growing at half the width, markers start only as far left as this
-        /// needs, which leaves more room for the markers of enclosing items.
-        var marker: CGFloat
-
-        /// Returns the gutter with room for a marker that draws as a shape.
-        ///
-        /// A number has its room already, because the gutter of its list fits every number.
-        ///
-        /// - Parameters:
-        ///   - marker: The marker of an item.
-        ///   - list: The look of the item's list.
-        ///   - font: The font of the text around the list.
-        ///   - markers: The widths of the markers in the layout style's fonts.
-        ///   - fonts: The core's font state that measures the marker together with Core Text, or
-        ///     `nil` to measure it with Core Text alone.
-        /// - Returns: The gutter of the item.
-        func fitting(
-            _ marker: Marker.Kind,
-            in list: ListLevelStyle,
-            font: UIFont,
-            markers: ListMarkers,
-            fonts: CoreFontState?
-        ) -> Gutter {
-            guard let shape = marker.shape(in: list, font: font, markers: markers) else {
-                return self
-            }
-            let room = BlockText.room(
-                for: shape,
-                in: list,
-                font: font,
-                markers: markers,
-                fonts: fonts
-            )
-            return Gutter(text: max(text, room), marker: max(self.marker, room))
-        }
+    /// Returns where the marker of an item starts, and the room that it needs before the text.
+    ///
+    /// Every marker ends right before the text, so it starts later the narrower it is.
+    ///
+    /// - Parameters:
+    ///   - marker: The marker.
+    ///   - text: The style of the item's first paragraph, which draws the marker in its font.
+    /// - Returns: The distance in points from the block's leading edge to the marker, and the width
+    ///   of the marker with the spacing after it.
+    private func place(
+        of marker: Marker,
+        beside text: TextStyle
+    ) -> (start: CGFloat, room: CGFloat) {
+        let room = Self.room(
+            for: marker.kind,
+            in: marker.list,
+            beside: text.font,
+            markers: style.listMarkers,
+            fonts: gutterFonts
+        )
+        return (max(0, marker.textStart - room), room)
     }
 
-    /// Returns how far a list moves the text of its items, before the room of an item's bullet or
-    /// box.
+    /// Returns how far a list moves the text of its items, unless a marker needs more room.
     ///
-    /// An ordered list moves it as far as the widest marker with as many digits as its last number
-    /// needs, so that streamed items line up. Its markers need only the room of its last marker.
+    /// Every list leaves room for any number with two digits, so that the text of all lists starts at
+    /// the same place and streamed items line up. A bulleted list with an indent of its own does not
+    /// need it.
     ///
     /// - Parameters:
     ///   - list: The look of the list.
@@ -986,87 +1012,88 @@ package struct BlockText {
     ///   - markers: The widths of the markers in the layout style's fonts.
     ///   - fonts: The core's font state that measures the numbers together with Core Text, or `nil`
     ///     to measure them with Core Text alone.
-    /// - Returns: The gutter of the list.
+    /// - Returns: The distance in points.
     private static func gutter(
         of list: ListLevelStyle,
         numbers: ListNumbers?,
         font: UIFont,
         markers: ListMarkers,
         fonts: CoreFontState?
-    ) -> Gutter {
-        guard let numbers else {
-            return Gutter(text: list.indent, marker: list.indent)
+    ) -> CGFloat {
+        if numbers == nil, let indent = list.indent {
+            return indent
         }
-        let font = monospacedDigits(font)
-        var widths = markers.widths(
-            lastNumber: numbers.last,
-            delimiter: numbers.delimiter,
-            in: font,
-            isMeasuredByCore: false
-        ) { glyphPositions(of: $0, font: font, in: nil) }
-        if let fonts {
-            let core = markers.widths(
-                lastNumber: numbers.last,
-                delimiter: numbers.delimiter,
-                in: font,
-                isMeasuredByCore: true
-            ) { glyphPositions(of: $0, font: font, in: fonts) }
-            widths = (max(widths.widest, core.widest), max(widths.last, core.last))
+        var widest = [".", ")"].map { (digits: ListMarkers.minimumDigits, delimiter: $0) }
+        if let numbers {
+            widest.append((numbers.last.count, numbers.delimiter))
         }
-        let marker = widths.last > widths.widest + columnTolerance ? widths.last : widths.widest
-        let text = max(list.indent, room(for: marker, spacing: list.markerSpacing))
-        let needed = max(list.indent, room(for: widths.last, spacing: list.markerSpacing))
-        return Gutter(text: text, marker: min(text, needed))
+        lazy var markerFont = monospacedDigits(font)
+        let widths = widest.map { number in
+            largerWidth(fonts: fonts) { fonts in
+                markers.widestWidth(
+                    digits: number.digits,
+                    delimiter: number.delimiter,
+                    in: font,
+                    isMeasuredByCore: fonts != nil
+                ) { glyphPositions(of: $0, font: markerFont, in: fonts) }
+            }
+        }
+        let room = (widths.max() ?? 0) + list.markerSpacing
+        return max(list.indent ?? 0, wholePoints(fitting: room))
     }
 
-    /// Returns how far from the start of a marker's characters the text of its item can start.
-    ///
-    /// The place is on a whole point past the characters even without spacing, or the tab after
-    /// them would skip to the next tab stop.
-    ///
-    /// - Parameters:
-    ///   - width: The width of the characters.
-    ///   - spacing: The space after them.
-    /// - Returns: The distance in whole points.
-    private static func room(for width: CGFloat, spacing: CGFloat) -> CGFloat {
-        max((width + spacing).rounded(.up), width.rounded(.down) + 1)
+    /// Returns the fewest whole points that a distance fits in, up to an error in its last bits.
+    private static func wholePoints(fitting distance: CGFloat) -> CGFloat {
+        (distance - columnTolerance).rounded(.up)
     }
 
-    /// Returns how far from the start of a marker that draws as a shape the text of its item can
-    /// start.
+    /// Returns the width of a marker with the spacing after it.
     ///
-    /// The place is on a whole point past the marker and the spacing after it. It is also past the
-    /// character of a bullet, as ``room(for:spacing:)`` finds it.
+    /// The character that the text holds for a bullet also ends at least a point before the item's
+    /// text, or the tab after it would skip to the next tab stop.
     ///
     /// - Parameters:
-    ///   - shape: The marker.
+    ///   - marker: The marker.
     ///   - list: The look of the list.
-    ///   - font: The font of the text around the list.
+    ///   - font: The font of the text beside the marker.
     ///   - markers: The widths of the markers in the layout style's fonts.
-    ///   - fonts: The core's font state that measures the character together with Core Text, or
-    ///     `nil` to measure it with Core Text alone.
-    /// - Returns: The distance in whole points.
+    ///   - fonts: The core's font state that measures the characters together with Core Text, or
+    ///     `nil` to measure them with Core Text alone.
+    /// - Returns: The distance in points.
     private static func room(
-        for shape: ListMarkerSpan.Kind,
+        for marker: Marker.Kind,
         in list: ListLevelStyle,
-        font: UIFont,
+        beside font: UIFont,
         markers: ListMarkers,
         fonts: CoreFontState?
     ) -> CGFloat {
-        let room = (list.room(for: shape) - columnTolerance).rounded(.up)
-        guard case let .bullet(bullet, _) = shape else {
-            return room
-        }
-        var width = markers.width(of: bullet, in: font, isMeasuredByCore: false) {
-            self.width(of: $0, font: monospacedDigits(font), in: nil)
-        }
-        if let fonts {
-            let core = markers.width(of: bullet, in: font, isMeasuredByCore: true) {
-                self.width(of: $0, font: monospacedDigits(font), in: fonts)
+        func width(of characters: String) -> CGFloat {
+            lazy var markerFont = monospacedDigits(font)
+            return largerWidth(fonts: fonts) { fonts in
+                markers.width(of: characters, beside: font, isMeasuredByCore: fonts != nil) {
+                    glyphPositions(of: characters, font: markerFont, in: fonts).width
+                }
             }
-            width = max(width, core)
         }
-        return max(room, Self.room(for: width, spacing: 0))
+        switch marker {
+        case let .number(number):
+            return width(of: number) + list.markerSpacing
+        case let .bullet(bullet):
+            let shape = bullet.bounds(size: list.bulletSize, disc: markers.discBounds(in: font))
+            return max(shape.width + list.markerSpacing, width(of: bullet.character) + 1)
+        case .task:
+            return list.taskBox.side + list.markerSpacing
+        }
+    }
+
+    /// Returns the larger of the widths that Core Text and the core measure, so that text which
+    /// either of them lays out has the same indent.
+    private static func largerWidth(
+        fonts: CoreFontState?,
+        measuredBy measure: (CoreFontState?) -> CGFloat
+    ) -> CGFloat {
+        let width = measure(nil)
+        return fonts.map { max(width, measure($0)) } ?? width
     }
 
     /// Where a card inside lists and quotes lies, and where the rules of the quotes around it do.
@@ -1096,7 +1123,7 @@ package struct BlockText {
     ///   - containers: The list items and quotes around the card, outermost first.
     ///   - isRightToLeft: Whether the text around the card runs right to left.
     ///   - style: The spacing of the lists and quotes.
-    ///   - width: The width of the reply in points. The card takes at least half of it.
+    ///   - width: The width of the reply in points. The card takes at least two fifths of it.
     ///   - gutterFonts: The core's font state that measures the numbers of lists together with Core
     ///     Text, as the text of the same lists measures them.
     /// - Returns: The space beside the card, and where the rules of the quotes lie.
@@ -1110,12 +1137,13 @@ package struct BlockText {
         var insets = CardInsets(isRightToLeft: isRightToLeft)
         var font = style.body.font
         var level = 0
+        var quoteIndent: CGFloat = 0
         for container in containers {
-            let indent: CGFloat
             switch container {
             case let .quote(record):
                 insets.quoteRules[record] = insets.leading
-                indent = style.quoteTextIndent
+                insets.leading = textStart(ofQuoteAt: insets.leading, style: style, width: width)
+                quoteIndent = insets.leading
                 font = style.quoteFont ?? font
             case let .item(numbers, isTask):
                 level += 1
@@ -1130,17 +1158,21 @@ package struct BlockText {
                 let marker =
                     isTask
                     ? Marker.Kind.task(isChecked: false)
-                    : numbers.map { .number($0.last) } ?? .bullet(Bullet(level: level))
-                indent =
-                    gutter.fitting(
-                        marker,
-                        in: list,
-                        font: font,
-                        markers: style.listMarkers,
-                        fonts: gutterFonts
-                    ).text
+                    : numbers.map { .number($0.last + $0.delimiter) }
+                        ?? .bullet(Bullet(level: level))
+                insets.leading = textStart(
+                    ofItemWith: marker,
+                    in: gutter,
+                    of: list,
+                    isOrdered: numbers != nil,
+                    after: insets.leading,
+                    quoteIndent: quoteIndent,
+                    width: width,
+                    font: font,
+                    markers: style.listMarkers,
+                    fonts: gutterFonts
+                )
             }
-            insets.leading = min(insets.leading + indent, max(0, width / 2))
         }
         return insets
     }
@@ -1400,6 +1432,7 @@ package struct BlockText {
     private mutating func appendMarker(_ marker: Marker, style text: TextStyle) {
         var attributes = runAttributes(Inline(), text)
         let characters: String
+        var shape: ListMarkerSpan.Kind?
         switch marker.kind {
         case let .number(number):
             attributes[.font] = Self.monospacedDigits(text.font)
@@ -1409,14 +1442,15 @@ package struct BlockText {
             attributes[.font] = Self.monospacedDigits(text.font)
             attributes[.foregroundColor] = UIColor.clear
             characters = bullet.character + "\t"
-        case .task:
+            let disc = style.listMarkers.discBounds(in: text.font)
+            var bounds = bullet.bounds(size: marker.list.bulletSize, disc: disc)
+            let room = place(of: marker, beside: text).room
+            bounds.origin.x = room - marker.list.markerSpacing - bounds.width
+            shape = .bullet(bullet, bounds: bounds)
+        case let .task(isChecked):
             characters = "\t"
+            shape = .taskBox(isChecked: isChecked)
         }
-        let shape = marker.kind.shape(
-            in: marker.list,
-            font: text.font,
-            markers: style.listMarkers
-        )
         if let shape {
             listMarkers.append(
                 ListMarkerSpan(
@@ -1433,11 +1467,10 @@ package struct BlockText {
     /// Returns the outer markers that have room on a first line before the marker that starts at
     /// a given distance, outermost first.
     ///
-    /// Each marker sits where its item's marker sits and needs its item's gutter. A number that is
-    /// wider together with the spacing after it needs that width instead, or its tab would skip the
-    /// next marker's stop. Indents stop growing at half the width, so in deep or narrow
-    /// lists the columns of nested items close up. A marker without room is left out rather than
-    /// drawn over the next one.
+    /// Each marker sits where its item's marker sits. Indents stop growing at a share of the width,
+    /// so in deep or narrow lists the columns of nested items close up, and markers move left to
+    /// keep their room. If they do not all fit, the innermost are left out rather than drawn over the
+    /// next one.
     ///
     /// - Parameters:
     ///   - outerMarkers: The markers of the enclosing items, outermost first.
@@ -1448,26 +1481,21 @@ package struct BlockText {
         _ outerMarkers: [OuterMarker],
         before start: CGFloat
     ) -> [OuterMarker] {
-        guard !outerMarkers.isEmpty else {
-            return []
-        }
-        var fitting: [OuterMarker] = []
-        var next = start
-        for outer in outerMarkers.reversed() {
-            var width = outer.gutter
-            if case let .number(number) = outer.marker.kind {
-                let font = Self.monospacedDigits(outer.text.font)
-                width = max(
-                    width,
-                    Self.width(of: number, font: font, in: fonts) + outer.marker.list.markerSpacing
-                )
+        for count in stride(from: outerMarkers.count, to: 0, by: -1) {
+            var fitting = Array(outerMarkers.prefix(count))
+            var next = start
+            for index in fitting.indices.reversed() {
+                next = min(fitting[index].start, next - fitting[index].room)
+                fitting[index].start = next
             }
-            if outer.start + width <= next + Self.columnTolerance {
-                fitting.append(outer)
-                next = outer.start
+            let fits = fitting.allSatisfy {
+                $0.start >= $0.marker.quoteIndent - Self.columnTolerance
+            }
+            if fits {
+                return fitting
             }
         }
-        return fitting.reversed()
+        return []
     }
 
     /// Appends the text of a paragraph or a heading.
@@ -1508,7 +1536,8 @@ package struct BlockText {
                 )
             )
         }
-        let markerStart = context.marker == nil ? indent : context.markerStart
+        let markerStart =
+            context.marker.map { place(of: $0, beside: context.text).start } ?? indent
         let outerMarkers = fittingOuterMarkers(context.outerMarkers, before: markerStart)
         var ends: [Int] = []
         for outer in outerMarkers {
@@ -1884,26 +1913,13 @@ package struct BlockText {
     /// start, which is that column's indent minus the same gutter.
     private static let columnTolerance: CGFloat = 0.001
 
-    /// Returns the typographic width of a single line of text in the fonts that layout draws it
-    /// with.
-    ///
-    /// Layout replaces the font of each character that the font can't draw, so the text is
-    /// measured after the same replacement. The core measures the text when `fonts` is set, and
-    /// Core Text measures it otherwise or when the core cannot.
-    private static func width(
-        of text: String,
-        font: UIFont,
-        in fonts: CoreFontState?
-    ) -> CGFloat {
-        glyphPositions(of: text, font: font, in: fonts).width
-    }
-
     /// Returns where a single line of text places the glyph of each of its UTF-16 offsets, as
-    /// ``ListMarkers/widths(lastNumber:delimiter:in:isMeasuredByCore:positions:)``
-    /// reads them, with the line's typographic width.
+    /// ``ListMarkers/widestWidth(digits:delimiter:in:isMeasuredByCore:positions:)`` reads them, with
+    /// the line's typographic width.
     ///
     /// The core lays out the text when `fonts` is set, and Core Text lays it out otherwise or
-    /// when the core cannot, after the same replacement of fonts as in ``width(of:font:in:)``.
+    /// when the core cannot. Core Text replaces the font of each character that the font can't draw
+    /// first, as the layout does.
     private static func glyphPositions(
         of text: String,
         font: UIFont,

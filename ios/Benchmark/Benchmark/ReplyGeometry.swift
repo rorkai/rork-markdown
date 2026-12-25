@@ -547,7 +547,7 @@ enum ReplyGeometry {
         style.quoteParagraphSpacing = 3
         style.quoteRuleWidth = 6
         style.lists.updateEach { level in
-            level.indent += 9
+            level.indent = 42
             level.markerSpacing = 3
             level.bulletSize = 9
             level.paragraphSpacing = 2

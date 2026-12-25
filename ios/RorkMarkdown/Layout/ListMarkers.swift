@@ -3,13 +3,13 @@ package import UIKit
 
 /// The widths of the markers that size the gutters of lists in a layout style's fonts.
 ///
-/// An ordered list's gutter fits the widest marker of as many digits as its last number. Unless
-/// the font changes the shape of a digit by the digits around it, the gutter then changes only
-/// when the last number gains or loses a digit. The items that a streamed list adds line up with
+/// The gutter of a list fits the widest number of ``minimumDigits`` digits, and that of an ordered
+/// list also the widest with as many digits as its last number. So the gutter changes only when the
+/// last number gains or loses a digit past them. The items that a streamed list adds line up with
 /// the items before them, which keep their layout until that happens. The widths stay with the
-/// style, because a reply lays out each of its units apart and finding a marker lays out a line
-/// of text. The style outlives a reply, so the set keeps the markers of at most ``capacity``
-/// fonts and forgets them all when it reaches that number.
+/// style, because a reply lays out each of its units apart and finding a marker lays out a line of
+/// text. The style outlives a reply, so the set keeps the markers of at most ``capacity`` fonts and
+/// forgets them all when it reaches that number.
 package final class ListMarkers: Equatable, Sendable {
     private struct Key: Hashable, Sendable {
         var font: UIFont
@@ -20,12 +20,15 @@ package final class ListMarkers: Equatable, Sendable {
     private struct Markers: Sendable {
         var numbers: [String]
         var widths: [CGFloat?]
-        var lastMarker: String?
-        var lastWidth: CGFloat = 0
     }
 
     /// The most fonts that a set keeps the markers of, counting each delimiter apart.
     package static let capacity = 64
+
+    /// The fewest digits that a list keeps room for.
+    ///
+    /// It does so from its first item, so its text stays in place when the tenth item streams in.
+    package static let minimumDigits = 2
 
     /// The most digits that a marker is found for.
     ///
@@ -33,14 +36,17 @@ package final class ListMarkers: Equatable, Sendable {
     /// 999,999,999 reaches 10 digits with its second item.
     package static let maximumDigits = 10
 
-    private struct BulletKey: Hashable, Sendable {
+    /// The most widths that a set keeps of single markers, counting each font apart.
+    private static let widthCapacity = 512
+
+    private struct WidthKey: Hashable, Sendable {
         var font: UIFont
-        var bullet: Bullet
+        var marker: String
         var isMeasuredByCore: Bool
     }
 
     private let markers = Mutex<[Key: Markers]>([:])
-    private let bulletWidths = Mutex<[BulletKey: CGFloat]>([:])
+    private let markerWidths = Mutex<[WidthKey: CGFloat]>([:])
     private let discs = Mutex<[UIFont: CGRect]>([:])
 
     /// Creates an empty set of markers.
@@ -51,8 +57,7 @@ package final class ListMarkers: Equatable, Sendable {
         first === second
     }
 
-    /// Returns the width of the widest marker with as many digits as a list's last number, and
-    /// the width of the list's last marker.
+    /// Returns the width of the widest marker with a number of digits.
     ///
     /// The widest marker is the number followed by the delimiter that lays out widest among the
     /// numbers of that many digits, where only a number of one digit starts with 0. The width of
@@ -67,12 +72,8 @@ package final class ListMarkers: Equatable, Sendable {
     /// (2026-12-21), Zapfino at 17 points made `20.` 0.51 points wider than `44.`, and `400000.`
     /// 3.6 points wider than the number of six digits found.
     ///
-    /// The set keeps the last marker that it measured in each font, because every item of a list
-    /// asks for the same one.
-    ///
     /// - Parameters:
-    ///   - lastNumber: The list's last number in decimal digits. A number of more than
-    ///     ``maximumDigits`` digits counts as one of ``maximumDigits``.
+    ///   - digits: The number of digits. More than ``maximumDigits`` count as ``maximumDigits``.
     ///   - delimiter: The text that follows each number, such as `.` or `)`.
     ///   - font: The font that the markers draw in.
     ///   - isMeasuredByCore: Whether `positions` lays out text with the core, which keeps the
@@ -80,49 +81,33 @@ package final class ListMarkers: Equatable, Sendable {
     ///   - positions: Lays out a text of ASCII characters on one line in `font`, and returns for
     ///     each character the distance in points from the line's start to its glyph, or `nil`
     ///     where no glyph starts, with the line's width.
-    /// - Returns: The widths in points that `positions` gives the widest marker, such as `80.`,
-    ///   and the last marker.
-    package func widths(
-        lastNumber: String,
+    /// - Returns: The width in points that `positions` gives the widest marker, such as `80.`.
+    package func widestWidth(
+        digits: Int,
         delimiter: String,
         in font: UIFont,
         isMeasuredByCore: Bool,
         positions: (String) -> (positions: [CGFloat?], width: CGFloat)
-    ) -> (widest: CGFloat, last: CGFloat) {
+    ) -> CGFloat {
         let key = Key(font: font, delimiter: delimiter, isMeasuredByCore: isMeasuredByCore)
-        let index = min(max(lastNumber.count, 1), Self.maximumDigits) - 1
-        let lastMarker = lastNumber + delimiter
+        let index = min(max(digits, 1), Self.maximumDigits) - 1
         let found = markers.withLock { $0[key] }
-        if let found, let widest = found.widths[index], found.lastMarker == lastMarker {
-            return (widest, found.lastWidth)
+        if let widest = found?.widths[index] {
+            return widest
         }
         let numbers =
             found?.numbers
             ?? Self.widestNumbers(delimiter: delimiter, positions: positions)
             ?? Self.repeatedDigitNumbers(delimiter: delimiter, positions: positions)
-        let widest = found?.widths[index] ?? positions(numbers[index] + delimiter).width
-        let last: CGFloat
-        if let found, found.lastMarker == lastMarker {
-            last = found.lastWidth
-        } else {
-            last = positions(lastMarker).width
-        }
+        let widest = positions(numbers[index] + delimiter).width
         markers.withLock { markers in
             if markers[key] == nil, markers.count >= Self.capacity {
                 markers = [:]
             }
-            var entry =
-                markers[key]
-                ?? Markers(
-                    numbers: numbers,
-                    widths: [CGFloat?](repeating: nil, count: Self.maximumDigits)
-                )
-            entry.widths[index] = widest
-            entry.lastMarker = lastMarker
-            entry.lastWidth = last
-            markers[key] = entry
+            let empty = [CGFloat?](repeating: nil, count: Self.maximumDigits)
+            markers[key, default: Markers(numbers: numbers, widths: empty)].widths[index] = widest
         }
-        return (widest, last)
+        return widest
     }
 
     /// Returns where a font draws its own bullet, which the set keeps for each font.
@@ -143,28 +128,29 @@ package final class ListMarkers: Equatable, Sendable {
         }
     }
 
-    /// Returns the width of a bullet's character, which the set keeps for each font.
+    /// Returns the width of a marker's characters, which the set keeps, because every layout of a
+    /// list asks for it again.
     ///
     /// - Parameters:
-    ///   - bullet: The bullet.
+    ///   - marker: The characters of the marker.
     ///   - font: The font of the item's text.
     ///   - isMeasuredByCore: Whether `measure` lays out text with the core.
-    ///   - measure: Returns the width of a line of text in the font that markers have beside text in
+    ///   - measure: Returns the width of the characters in the font that markers have beside text in
     ///     `font`.
     /// - Returns: The width in points.
     package func width(
-        of bullet: Bullet,
-        in font: UIFont,
+        of marker: String,
+        beside font: UIFont,
         isMeasuredByCore: Bool,
-        measure: (String) -> CGFloat
+        measure: () -> CGFloat
     ) -> CGFloat {
-        let key = BulletKey(font: font, bullet: bullet, isMeasuredByCore: isMeasuredByCore)
-        if let width = bulletWidths.withLock({ $0[key] }) {
+        let key = WidthKey(font: font, marker: marker, isMeasuredByCore: isMeasuredByCore)
+        if let width = markerWidths.withLock({ $0[key] }) {
             return width
         }
-        let width = measure(bullet.character)
-        bulletWidths.withLock { widths in
-            if widths.count >= Self.capacity {
+        let width = measure()
+        markerWidths.withLock { widths in
+            if widths.count >= Self.widthCapacity {
                 widths = [:]
             }
             widths[key] = width

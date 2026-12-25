@@ -737,7 +737,6 @@ package struct LayoutStyle: Equatable, Sendable {
             tabInterval: indent(22),
             lists: ListStyles(
                 repeating: ListLevelStyle(
-                    indent: indent(22),
                     markerSpacing: scaled(6),
                     markerColor: .secondaryLabel,
                     taskBox: TaskBoxStyle(

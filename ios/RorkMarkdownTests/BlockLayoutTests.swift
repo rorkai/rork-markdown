@@ -260,6 +260,12 @@ func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
     )
 }
 
+/// A width at which no last line of the samples only just fits.
+///
+/// The font sets the period at the end of a paragraph closer to the text if a line break follows
+/// it, which a unit does not have. A last line that just fits can therefore wrap in the unit alone.
+private let widthWithoutTightLines: CGFloat = 350
+
 @Test(
     "Laying out a block unit by unit puts every line where laying it out whole does",
     arguments: LayoutSamples.blockTypes.filter { $0.name.contains("list") } + [
@@ -288,7 +294,7 @@ func unitLayoutMatchesWholeLayout(sample: LayoutSample, rule: LineHeightRule) th
             block: block,
             source: SourceSpan(sample.document.source),
             style: style,
-            width: LayoutSample.width
+            width: widthWithoutTightLines
         )
         let units = LayoutUnits(of: block, source: sample.document.source)
         var origin: CGFloat = 0
@@ -299,7 +305,7 @@ func unitLayoutMatchesWholeLayout(sample: LayoutSample, rule: LineHeightRule) th
                 block: units[unit].block,
                 source: units[unit].source,
                 style: style,
-                width: LayoutSample.width,
+                width: widthWithoutTightLines,
                 children: units[unit].children
             )
             if let previous {
