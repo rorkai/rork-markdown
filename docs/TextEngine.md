@@ -827,7 +827,7 @@ Atlas tests delay the GPU's completion, draw from more than one queue, scroll co
 
 A run on an iPhone at 120 Hz, with `CADisableMinimumFrameDurationOnPhone` set, gates each step that changes drawing. It records frame counts and presented times as well as the matrix. The simulator cannot stand in for it. It runs at 60 Hz, which hid the starvation with 2 drawables, it reports no presented times (2026-12-15), and its sync results differ from the phone's, as the [measurements](TextEngineMeasurements.md#staying-in-step-with-uikit) record.
 
-Only the tests still use TextKit 2, in a small layout in the test target. The comparison of lines requires as many matching units as an earlier run on the same iOS version counted, and a version without such counts skips it until a run on that version records them. The comparisons of pixels and of geometry run on every version. A change in Apple's text can therefore fail them with nothing to fix on the library's side.
+Only the tests still use TextKit 2, in a small layout in the test target. The comparison of lines requires a number of matching units for each iOS version, which a run on the simulator counted, and a version without such numbers skips it until a run on that version records them. The comparisons of pixels and of geometry run on every version. A change in Apple's text can therefore fail them with nothing to fix on the library's side.
 
 ## Migration
 

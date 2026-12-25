@@ -5,7 +5,7 @@ import UIKit
 extension TestDocument {
     /// The parts that a reply stacks for the document, from top to bottom.
     ///
-    /// A list or a quote with code blocks or tables inside gives several parts, and every other
+    /// A list or a quote with code blocks or tables inside can give several parts, and every other
     /// block gives one.
     var parts: [LayoutUnits] {
         ReplyPlan(blocks: blocks, source: source).parts.map(\.units)

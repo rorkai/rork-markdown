@@ -63,8 +63,9 @@ struct TestDocument: Sendable {
         writer.write(blocks, isTight: false)
         self.init(markdown: writer.markdown)
         let shown = self.blocks.map { shownText(of: $0) }
+        let expected = blocks.map(\.shownText)
         precondition(
-            shown == blocks.map(\.shownText),
+            shown.elementsEqual(expected) { $0.unicodeScalars.elementsEqual($1.unicodeScalars) },
             "The parser reads \(shown) in \(writer.markdown.debugDescription)."
         )
     }
@@ -147,7 +148,7 @@ struct TestDocument: Sendable {
                 break
             }
         }
-        return text.filter { !$0.isNewline }
+        return text.withoutLineEndings
     }
 }
 
@@ -169,7 +170,7 @@ extension TestBlock {
             case .thematicBreak:
                 ""
             }
-        return text.filter { !$0.isNewline }
+        return text.withoutLineEndings
     }
 }
 
@@ -187,6 +188,13 @@ extension TestInline {
         case .lineSeparator:
             "\u{2028}"
         }
+    }
+}
+
+extension String {
+    /// The text without the characters that end a line of Markdown.
+    fileprivate var withoutLineEndings: String {
+        filter { !["\n", "\r", "\r\n"].contains($0) }
     }
 }
 

@@ -453,8 +453,7 @@ enum LineBlock: CaseIterable, Sendable {
 
     /// Returns a document whose last lines are the given ones.
     ///
-    /// HTML starts with a tag on a line of its own, and stays one block at blank lines only inside
-    /// `<pre>`.
+    /// HTML starts with a `<pre>` on a line of its own, so that it stays one block at blank lines.
     func document(lines: [String]) -> TestDocument {
         switch self {
         case .code: TestDocument([.code(info: "", lines: lines)])
