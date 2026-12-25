@@ -2462,7 +2462,9 @@ package final class MarkdownSurfaceView: UIView {
         if waitingStart == nil, area.maxY < reply.height {
             end = max(end, reply.sourceEnd)
         }
-        schedule.add(Set(words).sorted(), through: wordsEnd, at: currentTime())
+        words.sort()
+        let distinct = words.indices.filter { $0 == 0 || words[$0] != words[$0 - 1] }
+        schedule.add(distinct.map { words[$0] }, through: wordsEnd, at: currentTime())
         schedule.show(through: end)
         fades = schedule
         removeEndedFades()

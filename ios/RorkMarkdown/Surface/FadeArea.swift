@@ -197,6 +197,7 @@ extension CALayer {
         }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
+        fade.toValue = opacity
         fade.beginTime = convertTime(start, from: nil)
         fade.duration = FadeSchedule.duration
         fade.fillMode = .backwards

@@ -8,10 +8,10 @@ struct SourcedText {
 
     /// The UTF-16 offset in the source that each code unit of the text comes from.
     ///
-    /// The offsets never decrease. The marker of a list item comes from the start of the item. The
-    /// break before a paragraph comes from the code unit before the paragraph. The same holds for
-    /// what a paragraph or a formula shows before its first letter arrives, so that this letter is
-    /// still new when it shows.
+    /// The offsets never decrease. The marker of a list item comes from the start of the item, as
+    /// does what any other block draws before its text arrives. The break before a paragraph comes
+    /// from the code unit before the paragraph. The same holds for what a paragraph or a formula
+    /// shows before its first letter arrives, so that this letter is still new when it shows.
     private var sources: [Int] = []
 
     /// The offset in the source after the last formula or image that shows.
@@ -74,7 +74,9 @@ struct SourcedText {
                 index += 1
                 continue
             }
-            if record.kind != .thematicBreak, self.text[content].allSatisfy(Self.isInvisible) {
+            if !Self.drawsWithoutText(record.kind),
+                self.text[content].allSatisfy(Self.isInvisible)
+            {
                 fill(upTo: content.upperBound, from: start - 1)
             } else {
                 if isWhole {
@@ -87,6 +89,15 @@ struct SourcedText {
             index = end
         }
         fill(upTo: length, from: sources.last ?? 0)
+    }
+
+    /// Returns whether a block draws something before its text arrives, which is a marker, a line or
+    /// a background.
+    private static func drawsWithoutText(_ kind: RecordKind) -> Bool {
+        switch kind {
+        case .quote, .list, .item, .code, .table, .row, .thematicBreak: true
+        default: false
+        }
     }
 
     /// Returns whether a record shows a typeset formula or the box of an image, which come from the
