@@ -162,6 +162,8 @@ pub(crate) struct DecorationMetrics {
     /// The distance from the baseline up to the center of an underline.
     pub(crate) underline_position: f64,
     pub(crate) underline_thickness: f64,
+    /// The distance from the baseline down to the bottom of the background of the text.
+    pub(crate) descent: f64,
 }
 
 impl FontInstance {
@@ -272,6 +274,7 @@ impl FontInstance {
     /// Returns where the strikethroughs and the underlines of the instance's text lie.
     pub(crate) fn decoration_metrics(&self) -> DecorationMetrics {
         let half_size = decimal(self.point_size) / 2.0;
+        let (_, descent) = self.background_heights();
         if let Some(metrics) = self.metrics {
             return DecorationMetrics {
                 x_height: if metrics.x_height > 0.0 {
@@ -281,6 +284,7 @@ impl FontInstance {
                 },
                 underline_position: metrics.underline_position,
                 underline_thickness: metrics.underline_thickness,
+                descent,
             };
         }
         let scale = self.points_per_unit() * f64::from(self.matrix.d.abs());
@@ -292,6 +296,7 @@ impl FontInstance {
             x_height: self.font.x_height() * scale,
             underline_position: (top - thickness / 2.0) * scale,
             underline_thickness: thickness * scale,
+            descent,
         }
     }
 
