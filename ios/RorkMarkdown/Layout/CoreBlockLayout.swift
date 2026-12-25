@@ -11,8 +11,9 @@ package import UIKit
 ///
 /// The core keeps the ink of each line of a paragraph clear of the ink of the lines above it, and
 /// the layout keeps it clear of the ink of earlier paragraphs by the same rule. A line whose ink
-/// would reach into theirs grows by whole points above its glyphs. Ink can still reach past a
-/// line's box where it touches no other ink, and the layout draws it there.
+/// would reach into theirs grows by whole points above its glyphs. Only what box-drawing characters
+/// and the like draw past their line to join the lines around them may overlap. Ink can still reach
+/// past a line's box where it touches no other ink, and the layout draws it there.
 ///
 /// The layout draws the glyphs of the core's runs, the backgrounds of text such as a code span's,
 /// the rules of quotes and thematic breaks, strikethroughs, underlines, task boxes and bullets as
@@ -60,6 +61,16 @@ package final class CoreBlockLayout: UnitLayout {
     /// The core lets the ink reach past the boxes of the lines, so it can lie above the top of the
     /// layout and below its ``height``.
     package private(set) var verticalInkExtent: ClosedRange<CGFloat>?
+
+    package var clearInkExtent: ClosedRange<CGFloat>? {
+        rootKind == .code || rootKind == .html ? glyphInkThatStaysClear : verticalInkExtent
+    }
+
+    /// The heights of the highest and the lowest ink of the lines' glyphs that the lines around
+    /// stay clear of, as ``LineGroup/Line/clearInkTop`` tells, or `nil` when no glyph has such ink.
+    ///
+    /// Without any ink, the boxes of the lines count instead.
+    private var glyphInkThatStaysClear: ClosedRange<CGFloat>?
 
     /// The space in points that belongs above the layout when it is one unit of a block and
     /// follows another unit, as ``BlockLayout/leadingSpacing`` gives it.
@@ -933,7 +944,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// ink of an earlier line, or its ink into the rectangles of one. Those are its backgrounds,
     /// strikethroughs, underlines, task boxes, bullets and thematic breaks, which
     /// ``paintedExtent(ofLine:)`` spans. A line whose ink has no height holds no glyphs and grows
-    /// only for its rectangles.
+    /// only for its rectangles. What a character draws past its line to join the lines around it
+    /// keeps no other line away, as ``LineGroup/Line/clearInkTop`` tells.
     ///
     /// - Parameter painted: The heights that the rectangles of a line span from its baseline, by
     ///   the line's index. A line without an entry paints none.
@@ -942,19 +954,23 @@ package final class CoreBlockLayout: UnitLayout {
         var typographic: [(bounds: CGRect, baseline: CGFloat)] = []
         var shift: CGFloat = 0
         var lowestInk = -CGFloat.infinity
-        var lowestInkAbove = -CGFloat.infinity
+        var highestClearInk = CGFloat.infinity
+        var lowestClearInk = -CGFloat.infinity
+        var lowestClearInkAbove = -CGFloat.infinity
         var lowestBackground = -CGFloat.infinity
         var currentParagraph = -1
         for parts in lineParts {
             if parts[0].paragraph != currentParagraph {
                 currentParagraph = parts[0].paragraph
-                lowestInkAbove = lowestInk
+                lowestClearInkAbove = lowestClearInk
             }
             let offset = paragraphs[currentParagraph].top + shift
             var left = CGFloat.infinity
             var right = -CGFloat.infinity
             var inkTop = CGFloat.infinity
             var inkBottom = -CGFloat.infinity
+            var clearInkTop = CGFloat.infinity
+            var clearInkBottom = -CGFloat.infinity
             var first: LineGroup.Line?
             var textStart = Int.max
             for part in parts {
@@ -966,6 +982,10 @@ package final class CoreBlockLayout: UnitLayout {
                 if line.inkBottom > line.inkTop {
                     inkTop = min(inkTop, offset + CGFloat(line.inkTop))
                     inkBottom = max(inkBottom, offset + CGFloat(line.inkBottom))
+                }
+                if line.clearInkBottom > line.clearInkTop {
+                    clearInkTop = min(clearInkTop, offset + CGFloat(line.clearInkTop))
+                    clearInkBottom = max(clearInkBottom, offset + CGFloat(line.clearInkBottom))
                 }
             }
             guard let first else {
@@ -979,7 +999,7 @@ package final class CoreBlockLayout: UnitLayout {
                 let baseline = offset + CGFloat(first.baseline)
                 return (baseline + extent.lowerBound)...(baseline + extent.upperBound)
             }
-            var overlap = max(lowestInkAbove, lowestBackground) - inkTop
+            var overlap = max(lowestClearInkAbove - clearInkTop, lowestBackground - inkTop)
             if let background {
                 overlap = max(overlap, lowestInk - background.lowerBound)
             }
@@ -1015,6 +1035,8 @@ package final class CoreBlockLayout: UnitLayout {
                 )
             )
             lowestInk = max(lowestInk, inkBottom + raise)
+            highestClearInk = min(highestClearInk, clearInkTop + raise)
+            lowestClearInk = max(lowestClearInk, clearInkBottom + raise)
             if let background {
                 lowestBackground = max(lowestBackground, background.upperBound + raise)
             }
@@ -1046,8 +1068,11 @@ package final class CoreBlockLayout: UnitLayout {
             let bottom = placements.compactMap(\.inkBottom).max()
         {
             verticalInkExtent = top...bottom
+            glyphInkThatStaysClear =
+                highestClearInk < lowestClearInk ? highestClearInk...lowestClearInk : nil
         } else if let first = lines.first, let bottom = lines.map(\.bounds.maxY).max() {
             verticalInkExtent = first.bounds.minY...max(first.bounds.minY, bottom)
+            glyphInkThatStaysClear = verticalInkExtent
         }
     }
 
@@ -1946,10 +1971,15 @@ package final class CoreBlockLayout: UnitLayout {
                 let inkIsApart = upperInk <= lowerInk + Self.inkTolerance
                 for index in upper..<lower {
                     bottoms[index] =
-                        inkIsApart ? min(bottoms[index], lowerInk) : lines[index].bounds.maxY
+                        inkIsApart
+                        ? min(bottoms[index], lowerInk)
+                        : min(max(lines[index].bounds.maxY, lowerInk), upperInk)
                 }
                 for index in (upper + 1)...lower {
-                    tops[index] = inkIsApart ? max(tops[index], upperInk) : lines[index].bounds.minY
+                    tops[index] =
+                        inkIsApart
+                        ? max(tops[index], upperInk)
+                        : min(max(lines[index].bounds.minY, lowerInk), upperInk)
                 }
             }
             upper = lower
@@ -2511,10 +2541,10 @@ package final class CoreBlockLayout: UnitLayout {
     /// The point's height picks the line that holds it, or the nearest line. A line holds the
     /// heights of its ink and the rest of its box. Where the ink of a line reaches into the box of
     /// another line, the line whose ink it is holds those heights. Where the ink of two lines
-    /// overlaps by more than ``inkTolerance``, which the layout avoids, each line holds its box
-    /// there. The core then
-    /// finds the caret on that line nearest the point's x, at a height that lies above the next
-    /// line of the paragraph where the boxes of the two lines overlap.
+    /// overlaps by more than ``inkTolerance``, as that of box-drawing characters does, each line
+    /// holds its box there. The core then finds the caret on that line nearest the point's x, at a
+    /// height that lies above the next line of the paragraph where the boxes of the two lines
+    /// overlap.
     ///
     /// - Parameter point: A point in the block's coordinates.
     /// - Returns: An offset from 0 to ``textLength``.

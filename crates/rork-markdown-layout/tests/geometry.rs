@@ -117,6 +117,8 @@ fn contents(lines: Vec<TestLine>) -> LineGroupContents {
             baseline: test.top + 16.0,
             ink_top: test.top + 2.0,
             ink_bottom: test.top + 18.0,
+            clear_ink_top: test.top + 2.0,
+            clear_ink_bottom: test.top + 18.0,
             left,
             right,
             text_start: test.text.start,

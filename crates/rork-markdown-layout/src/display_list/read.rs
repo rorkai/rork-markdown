@@ -59,11 +59,13 @@ pub enum Error {
     /// has a text range outside the piece's, or the piece's bidi level is more than
     /// [`MAX_BIDI_LEVEL`].
     PieceText,
-    /// The header's top and bottom do not contain every line, rectangle and stroke, or a size is
-    /// negative, or a piece's box is inverted or reaches outside its line.
+    /// The header's top and bottom do not contain every line, rectangle and stroke, a size is
+    /// negative, or a range of heights is inverted or reaches outside the one that holds it.
     ///
-    /// A size is a line's height, the height of its ink, a rectangle's width or height, or a
-    /// stroke's thickness.
+    /// A size is a line's height, a rectangle's width or height, or a stroke's thickness. The ink
+    /// that the lines around stay clear of lies inside a line's ink, and the boxes of the line's
+    /// pieces lie inside the ink that the lines around stay clear of. A piece's box also lies inside
+    /// the line's content edges when the piece does not scroll.
     Bounds,
 }
 
@@ -470,6 +472,8 @@ impl<'a> LineGroup<'a> {
             baseline: f32_at(bytes, at + 8),
             ink_top: f32_at(bytes, at + 12),
             ink_bottom: f32_at(bytes, at + 16),
+            clear_ink_top: f32_at(bytes, at + 56),
+            clear_ink_bottom: f32_at(bytes, at + 60),
             left: f32_at(bytes, at + 20),
             right: f32_at(bytes, at + 24),
             text_start: u32_at(bytes, at + 28),
@@ -589,6 +593,8 @@ impl<'a> LineGroup<'a> {
                 line.baseline,
                 line.ink_top,
                 line.ink_bottom,
+                line.clear_ink_top,
+                line.clear_ink_bottom,
                 line.left,
                 line.right,
             ]
@@ -829,7 +835,10 @@ impl<'a> LineGroup<'a> {
             (
                 line.top.min(line.ink_top),
                 (line.top + line.height).max(line.ink_bottom),
-                line.height >= 0.0 && line.ink_top <= line.ink_bottom,
+                line.height >= 0.0
+                    && line.ink_top <= line.clear_ink_top
+                    && line.clear_ink_top <= line.clear_ink_bottom
+                    && line.clear_ink_bottom <= line.ink_bottom,
             )
         });
         let rectangles = self.rectangles().map(|rectangle| {
@@ -858,8 +867,8 @@ impl<'a> LineGroup<'a> {
                 let inside_edges = piece.left >= line.left && piece.right <= line.right;
                 piece.left <= piece.right
                     && -piece.height <= piece.depth
-                    && top >= line.ink_top
-                    && bottom <= line.ink_bottom
+                    && top >= line.clear_ink_top
+                    && bottom <= line.clear_ink_bottom
                     && (piece.scrolls || inside_edges)
             })
         });

@@ -165,6 +165,7 @@ fn write_line(bytes: &mut Vec<u8>, line: &Line) {
         WritingDirection::RightToLeft => 1,
     });
     bytes.extend_from_slice(&[0; 3]);
+    write_floats(bytes, [line.clear_ink_top, line.clear_ink_bottom]);
 }
 
 fn write_run(bytes: &mut Vec<u8>, run: &Run) {

@@ -204,6 +204,12 @@
 //! theirs. That 1/64 point covers the rounding of ink positions, so ink that would just meet the
 //! ink above after whole points does not grow the line by one point more.
 //!
+//! Fonts draw box-drawing characters and some others taller than their line on purpose, so that a
+//! vertical line runs on from one line to the next without a gap. What such a character draws past
+//! its line's box does not count as ink here. The end of a stroke may then touch a tall letter such
+//! as `Å` in the next line. It reaches only as far as the font makes the strokes overlap, and
+//! growing the line would leave a gap in every directory tree with such a name.
+//!
 //! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that
 //! the font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a
 //! grapheme cluster that the font of its run cannot show a font that the platform picks, as
@@ -4169,26 +4175,21 @@ impl Typesetter {
             direction
         };
         let (advance, content) = self.stage(fonts, objects, (frame.width, alignment));
-        let (ink_top, piece_box, scrolls) = self.measure_staged(frame.width);
+        let (piece_box, scrolls) = self.measure_pieces(frame.width);
         let (mut height, mut baseline, spacing) =
             line_height.measure((runs, fonts, self.table_metrics), style, top, piece_box);
-        let overlap = self.lowest_ink - (baseline + f64::from(ink_top));
-        if overlap > INK_TOLERANCE {
-            let raise = (overlap - INK_TOLERANCE).ceil();
-            baseline += raise;
-            height += raise;
-        }
-        let mut lowest_ink = self.lowest_ink;
-        for glyph in &mut self.staged_glyphs {
-            if let Some((top, bottom)) = glyph.ink.as_mut() {
-                lowest_ink = lowest_ink.max(baseline + f64::from(*bottom));
-                *top = narrow(baseline + f64::from(*top));
-                *bottom = narrow(baseline + f64::from(*bottom));
-            }
-        }
-        for piece in &self.staged_pieces {
-            lowest_ink = lowest_ink.max(baseline + f64::from(piece.depth));
-        }
+        let glyph_box = (top, top + height + spacing);
+        let clear_ink = self.clear_ink(text, fonts, baseline, glyph_box);
+        let overlap = self.lowest_ink - clear_ink.0;
+        let raise = if overlap > INK_TOLERANCE {
+            (overlap - INK_TOLERANCE).ceil()
+        } else {
+            0.0
+        };
+        baseline += raise;
+        height += raise;
+        self.place_ink(baseline);
+        let lowest_ink = self.lowest_ink.max(clear_ink.1 + raise);
         let (content_left, content_right) = content.unwrap_or(match alignment {
             WritingDirection::LeftToRight => (0.0, 0.0),
             WritingDirection::RightToLeft => (advance, advance),
@@ -4215,6 +4216,7 @@ impl Typesetter {
             left: narrow(origin + content_left),
             right: narrow(right),
             origin,
+            glyph_box: (glyph_box.0 + raise, glyph_box.1 + raise),
             direction,
             scrolls,
         };
@@ -4804,24 +4806,68 @@ impl Typesetter {
         self.utf16.push(units);
     }
 
-    /// Returns the top of the ink of the staged line, which its pieces' boxes reach too, the
-    /// largest height and depth of those boxes, and whether a piece of a formula among them
-    /// scrolls sideways because it is wider than `width`, which it marks so.
-    fn measure_staged(&mut self, width: f64) -> (f32, (f32, f32), bool) {
-        let mut ink_top = self
-            .staged_glyphs
-            .iter()
-            .filter_map(|glyph| glyph.ink)
-            .fold(f32::INFINITY, |highest, (top, _)| highest.min(top));
+    /// Returns the largest height and depth of the boxes of the staged line's pieces, and whether a
+    /// piece of a formula among them scrolls sideways because it is wider than `width`, which it
+    /// marks so.
+    fn measure_pieces(&mut self, width: f64) -> ((f32, f32), bool) {
         let mut piece_box = (0.0_f32, 0.0_f32);
         let mut scrolls = false;
         for piece in &mut self.staged_pieces {
-            ink_top = ink_top.min(-piece.height);
             piece_box = (piece_box.0.max(piece.height), piece_box.1.max(piece.depth));
             piece.scrolls = !piece.is_attachment && !fits_width(piece.right - piece.left, width);
             scrolls |= piece.scrolls;
         }
-        (ink_top, piece_box, scrolls)
+        (piece_box, scrolls)
+    }
+
+    /// Marks the staged glyphs that join the lines around them, as [`StagedGlyph`] tells, and
+    /// returns the top and the bottom of the ink that the lines around stay clear of, which the
+    /// boxes of the line's pieces reach too.
+    ///
+    /// The ink lies where it does with the baseline at `baseline`, and `glyph_box` gives the top
+    /// and the bottom of the line's box. Without such ink, the top is infinite and the bottom
+    /// negatively infinite.
+    fn clear_ink(
+        &mut self,
+        text: &str,
+        fonts: &[FontInstance],
+        baseline: f64,
+        glyph_box: (f64, f64),
+    ) -> (f64, f64) {
+        let mut clear = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut add = |(top, bottom): (f64, f64)| {
+            clear = (clear.0.min(top), clear.1.max(bottom));
+        };
+        for run in &self.staged_runs {
+            let draws_placeholders = fonts[usize::from(run.font)].font.is_last_resort();
+            for position in run.glyphs.clone() {
+                let joins_lines =
+                    !draws_placeholders && glyph_joins_lines(text, &self.staged_glyphs, position);
+                let glyph = &mut self.staged_glyphs[position];
+                glyph.joins_lines = joins_lines;
+                if let Some((top, bottom)) = glyph.ink {
+                    let ink = (baseline + f64::from(top), baseline + f64::from(bottom));
+                    glyph.clear_part(ink, glyph_box).map(&mut add);
+                }
+            }
+        }
+        for piece in &self.staged_pieces {
+            add((
+                baseline - f64::from(piece.height),
+                baseline + f64::from(piece.depth),
+            ));
+        }
+        clear
+    }
+
+    /// Moves the ink of the staged glyphs to where it lies with the baseline at `baseline`.
+    fn place_ink(&mut self, baseline: f64) {
+        for glyph in &mut self.staged_glyphs {
+            if let Some((top, bottom)) = glyph.ink.as_mut() {
+                *top = narrow(baseline + f64::from(*top));
+                *bottom = narrow(baseline + f64::from(*bottom));
+            }
+        }
     }
 
     /// Returns whether every position of the staged line's glyphs, pieces and rules is
@@ -4996,6 +5042,7 @@ impl Typesetter {
                     cluster: cluster_start,
                     cluster_end: end,
                     starts_cluster: nth == 0,
+                    joins_lines: false,
                     pen: pen + advance,
                     content_pen: content_pen + kept,
                     x_offset: glyph.x_offset,
@@ -5210,6 +5257,7 @@ impl Typesetter {
                 cluster: range.start,
                 cluster_end,
                 starts_cluster: nth == 0,
+                joins_lines: false,
                 pen: x,
                 content_pen: x,
                 x_offset: 0.0,
@@ -6168,12 +6216,16 @@ struct StagedRun {
 /// `inside` is the part of `advance` that counts toward the line's content, and `content_pen` is
 /// where `pen` lies without what the glyphs before it reach past the line's box. Both leave out how
 /// far a tab at the end of a left-to-right line reaches past the box, as [`Suffix`] keeps it.
+///
+/// `joins_lines` tells whether the glyph joins the lines around, as [`glyph_joins_lines`] finds once
+/// the whole line is staged.
 #[derive(Clone, Copy, Debug)]
 struct StagedGlyph {
     id: u16,
     cluster: u32,
     cluster_end: u32,
     starts_cluster: bool,
+    joins_lines: bool,
     pen: f64,
     content_pen: f64,
     x_offset: f32,
@@ -6181,6 +6233,21 @@ struct StagedGlyph {
     inside: f64,
     y_offset: f32,
     ink: Option<(f32, f32)>,
+}
+
+impl StagedGlyph {
+    /// Returns the top and the bottom of the part of the glyph's ink that the lines around stay
+    /// clear of, or `None` without such a part.
+    ///
+    /// That is all of `ink`, unless the glyph joins the lines around. Then it is only the part
+    /// inside `glyph_box`, the top and the bottom of the line's box.
+    fn clear_part(&self, ink: (f64, f64), glyph_box: (f64, f64)) -> Option<(f64, f64)> {
+        if !self.joins_lines {
+            return Some(ink);
+        }
+        let part = (ink.0.max(glyph_box.0), ink.1.min(glyph_box.1));
+        (part.0 < part.1).then_some(part)
+    }
 }
 
 /// The ink of a glyph above the baseline, as its highest and lowest y in points, and whether it
@@ -6679,6 +6746,39 @@ const ISOLATE_END: char = '\u{2069}';
 /// The length in bytes of [`ISOLATE_START`] and [`ISOLATE_END`] in UTF-8.
 const ISOLATE_LENGTH: usize = 3;
 
+/// Returns whether the glyph at `position` of a staged line shows only characters that
+/// [`joins_lines`] finds in `text`.
+///
+/// Marks stacked on such a character are glyphs of its cluster too, and the lines around stay clear
+/// of them. A cluster of several glyphs therefore never counts, and neither does the missing glyph.
+fn glyph_joins_lines(text: &str, glyphs: &[StagedGlyph], position: usize) -> bool {
+    let glyph = &glyphs[position];
+    let mut characters = text[bytes(&(glyph.cluster..glyph.cluster_end))].chars();
+    characters.next().is_some_and(joins_lines)
+        && characters.all(joins_lines)
+        && glyph.id != 0
+        && glyph.starts_cluster
+        && glyphs
+            .get(position + 1)
+            .is_none_or(|next| next.starts_cluster)
+}
+
+/// Returns whether fonts draw a character to join the same character or a similar one on the line
+/// above or below.
+///
+/// Such characters draw boxes, bars and tall brackets in text of one width, such as a terminal's.
+fn joins_lines(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2320}'..='\u{2321}'
+            | '\u{239B}'..='\u{23B3}'
+            | '\u{23B7}'..='\u{23B9}'
+            | '\u{23D0}'
+            | '\u{2500}'..='\u{259F}'
+            | '\u{1FB00}'..='\u{1FBEF}'
+    )
+}
+
 /// The geometry of a line before it is written.
 struct LineBox {
     top: f32,
@@ -6687,6 +6787,8 @@ struct LineBox {
     left: f32,
     right: f32,
     origin: f64,
+    /// The top and the bottom of the box without the points by which it grew above its glyphs.
+    glyph_box: (f64, f64),
     direction: WritingDirection,
     /// Whether the line holds a formula piece that scrolls sideways, so that its content edges
     /// stay inside `left` and `right`.
@@ -6722,12 +6824,15 @@ impl LineBox {
             |text| (text, self.left, self.right),
         );
         let (ink_top, ink_bottom) = part.ink.unwrap_or((self.top, self.top));
+        let (clear_ink_top, clear_ink_bottom) = part.clear_ink.unwrap_or((ink_top, ink_top));
         Line {
             top: self.top,
             height: self.height,
             baseline: self.baseline,
             ink_top,
             ink_bottom,
+            clear_ink_top,
+            clear_ink_bottom,
             left,
             right: right.max(left),
             text_start: text.start,
@@ -6915,9 +7020,7 @@ fn write_pieces(
             narrow(line.origin + piece.right),
         );
         let ink = (line.baseline - piece.height, line.baseline + piece.depth);
-        part.ink = Some(part.ink.map_or(ink, |(highest, lowest)| {
-            (highest.min(ink.0), lowest.max(ink.1))
-        }));
+        part.add_ink(ink, Some(ink));
         part.content = Some(part.content.map_or((left, right), |(first, last)| {
             (first.min(left), last.max(right))
         }));
@@ -7042,9 +7145,22 @@ struct Part {
     text: Range<u32>,
     content: Option<(f32, f32)>,
     ink: Option<(f32, f32)>,
+    clear_ink: Option<(f32, f32)>,
 }
 
 impl Part {
+    /// Adds the top and the bottom of ink, and those of the part of it that the lines around stay
+    /// clear of.
+    fn add_ink(&mut self, ink: (f32, f32), clear_ink: Option<(f32, f32)>) {
+        let join = |part: Option<(f32, f32)>, ink: (f32, f32)| {
+            Some(part.map_or(ink, |(top, bottom)| (top.min(ink.0), bottom.max(ink.1))))
+        };
+        self.ink = join(self.ink, ink);
+        if let Some(clear_ink) = clear_ink {
+            self.clear_ink = join(self.clear_ink, clear_ink);
+        }
+    }
+
     /// Ends the content where the glyphs `glyphs` of a run end on a line whose origin lies at
     /// `origin`, leaving out how far they reach past the line's box as [`StagedGlyph`] tells, and
     /// starts it where they start when it is still empty.
@@ -7142,10 +7258,13 @@ fn write_run(
         if has_vertical_offsets {
             group.vertical_offsets.push(-glyph.y_offset);
         }
-        if let Some((top, bottom)) = glyph.ink {
-            part.ink = Some(part.ink.map_or((top, bottom), |(highest, lowest)| {
-                (highest.min(top), lowest.max(bottom))
-            }));
+        if let Some(ink) = glyph.ink {
+            let placed = (f64::from(ink.0), f64::from(ink.1));
+            let clear_ink = glyph.clear_part(placed, line.glyph_box);
+            part.add_ink(
+                ink,
+                clear_ink.map(|(top, bottom)| (narrow(top), narrow(bottom))),
+            );
         }
     }
     group.runs.push(Run {

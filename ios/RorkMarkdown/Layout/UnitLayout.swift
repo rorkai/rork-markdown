@@ -137,6 +137,15 @@ package protocol UnitLayout: AnyObject {
     /// keeps the ink of its paragraphs apart, and draws and finds the unit wherever its ink lies.
     var verticalInkExtent: ClosedRange<CGFloat>? { get }
 
+    /// The heights of the highest and the lowest ink that the next units of the same block stay
+    /// clear of, or `nil` without such ink.
+    ///
+    /// This is ``verticalInkExtent``, except in a part of a code block or of HTML that the core
+    /// lays out. There it leaves out what box-drawing characters and the like draw past the box of
+    /// their line to join the lines around them, because the lines go on in the next part. Other
+    /// text can hold links and backgrounds, which such ink must not reach.
+    var clearInkExtent: ClosedRange<CGFloat>? { get }
+
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
     /// of the unit.
     func top(ofLines range: Range<Int>) -> CGFloat

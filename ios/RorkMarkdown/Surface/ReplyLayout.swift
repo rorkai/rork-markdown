@@ -50,9 +50,10 @@ package struct PlacedUnit {
     /// Returns whether a height that both of two units reach belongs to the upper one.
     ///
     /// The ink of each unit belongs to it, and the rest of the heights that both units reach go by
-    /// their boxes. When the ink of the two units overlaps by more than
-    /// ``CoreBlockLayout/inkTolerance``, as the line boxes that a unit of TextKit 2 counts as its
-    /// ink can, the heights go by their boxes alone.
+    /// their boxes. The ink of the two units can overlap by more than
+    /// ``CoreBlockLayout/inkTolerance``, as that of box-drawing characters does and as the line
+    /// boxes can that a unit of TextKit 2 counts as its ink. The heights of such an overlap go by
+    /// the boxes too.
     ///
     /// - Parameters:
     ///   - y: The height in points from the top of the reply.
@@ -68,7 +69,7 @@ package struct PlacedUnit {
         let (upperInk, lowerInk) = inkEdges(upper: upper, lower: lower)
         let bottom =
             upperInk <= lowerInk + CoreBlockLayout.inkTolerance
-            ? min(max(boxBottom, upperInk), lowerInk) : boxBottom
+            ? min(max(boxBottom, upperInk), lowerInk) : min(max(boxBottom, lowerInk), upperInk)
         return y < bottom
     }
 
@@ -5421,8 +5422,9 @@ package final class ReplyLayout {
     /// The distance is the upper unit's ``UnitLayout/advance`` and the lower unit's
     /// ``UnitLayout/leadingSpacing``. When the core lays out either of them, it grows by whole
     /// points where the lower unit's ink would reach more than 1/64 point into the upper unit's
-    /// ink, as ``CoreBlockLayout`` keeps the ink of its paragraphs apart. Two units that TextKit 2
-    /// lays out keep their distance, because TextKit 2 grows its lines to hold their ink.
+    /// ink, as ``CoreBlockLayout`` keeps the ink of its paragraphs apart. Only the ink in their
+    /// ``UnitLayout/clearInkExtent`` counts. Two units that TextKit 2 lays out keep their distance,
+    /// because TextKit 2 grows its lines to hold their ink.
     private nonisolated static func distance(
         from upper: any UnitLayout,
         to lower: any UnitLayout
@@ -5439,16 +5441,16 @@ package final class ReplyLayout {
     ///   - lower: The unit that moves.
     ///   - distance: The distance in points from the top of the upper unit to the top of the
     ///     lower one before the move.
-    /// - Returns: 0 when the core lays out neither unit, when either has no lines, or when the
-    ///   ink keeps apart already.
+    /// - Returns: 0 when the core lays out neither unit, when either has no ink to keep clear of,
+    ///   or when the ink keeps apart already.
     private nonisolated static func inkClearance(
         from upper: any UnitLayout,
         to lower: any UnitLayout,
         distance: CGFloat
     ) -> CGFloat {
         guard upper.inkCanLeaveItsLine || lower.inkCanLeaveItsLine,
-            let upperInk = upper.verticalInkExtent,
-            let lowerInk = lower.verticalInkExtent
+            let upperInk = upper.clearInkExtent,
+            let lowerInk = lower.clearInkExtent
         else {
             return 0
         }
