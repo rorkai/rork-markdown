@@ -80,8 +80,13 @@ private func pixelsDifferingFromTextKit(_ block: MatchedBlock, size: TextSize) -
 /// The most pixels in which the drawings of a block with Thai text may differ.
 ///
 /// The core puts a tone mark or a vowel sign of the bold heading up to 0.6 points to the right of
-/// where TextKit 2 puts it. In the paragraph, a letter lies 0.002 points from TextKit 2's place and
-/// so rounds to the next quarter of a pixel (iOS 27.2 simulator, 2026-12-25).
+/// where TextKit 2 puts it. The Thai system font is one variable font for every weight, and it moves
+/// the anchors of its marks as the letters get bolder. The core follows the font, so a mark ends at
+/// the right edge of its letter in bold as it does in regular. Core Text keeps the regular anchors
+/// at every weight, so the same mark ends too far left in bold.
+///
+/// In the paragraph, a letter lies 0.002 points from TextKit 2's place and so rounds to the next
+/// quarter of a pixel. Both were measured on the iOS 27.2 simulator (2026-12-25).
 private let differingThaiPixels = [
     "thai heading block 0": 900, "words without spaces block 0": 200,
 ]
