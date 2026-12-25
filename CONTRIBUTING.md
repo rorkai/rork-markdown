@@ -103,7 +103,7 @@ cargo xtask pull-request --title "<title>" --body-file <file>
 
 ## Review
 
-CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust and iOS checks, and a change to the shared patch fixtures runs the Android checks too. An unfamiliar path runs every check.
+CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust and iOS checks, and a change to the shared patch fixtures runs the Rust and Android checks. An unfamiliar path runs every check.
 
 Both required iOS checks report the result of the whole matrix. When iOS checks apply, look at the Tests and Integration jobs for each version to see which step failed. When they do not apply, both required checks confirm that CI skipped the matrix.
 

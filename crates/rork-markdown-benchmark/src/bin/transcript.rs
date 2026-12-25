@@ -75,20 +75,10 @@ fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut Str
         let units = layout
             .part(part.index)
             .map_or(&[][..], |(_, units)| units.units());
-        let _ = write!(transcript, "part {} at {} ", part.id, part.index);
-        let first = match part.change {
-            PartChange::New => {
-                transcript.push_str("new");
-                0
-            }
-            PartChange::Replaced => {
-                transcript.push_str("replaced");
-                0
-            }
-            PartChange::Units { from, record } => {
-                let _ = write!(transcript, "units {from} record {record}");
-                from
-            }
+        let (change, first, record) = match part.change {
+            PartChange::New => ("new", 0, 0),
+            PartChange::Replaced => ("replaced", 0, 0),
+            PartChange::Units { from, record } => ("units", from, record),
         };
         let mut changed = String::new();
         for unit in &units[first..] {
@@ -96,7 +86,9 @@ fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut Str
         }
         let _ = writeln!(
             transcript,
-            " of {} fnv1a={:016x}",
+            "part {} at {} {change} {first} record {record} of {} fnv1a={:016x}",
+            part.id,
+            part.index,
             units.len(),
             fnv1a(changed.bytes().map(u64::from))
         );
@@ -121,9 +113,10 @@ fn write_unit(unit: &LayoutUnit, transcript: &mut String) {
         Some(WritingDirection::RightToLeft) => "right-to-left",
         None => "natural",
     };
+    let (strings, ends) = unit.strings();
     let _ = write!(
         transcript,
-        "unit {} {content} {direction} first={} digits={} counts={},{},{} images={}",
+        "unit {} {content} {direction} first={} digits={} counts={},{},{} images={} strings={},{}",
         unit.block,
         unit.first_record,
         unit.marker_digits,
@@ -131,6 +124,8 @@ fn write_unit(unit: &LayoutUnit, transcript: &mut String) {
         unit.counts.paragraphs,
         unit.counts.line_breaks,
         unit.has_images,
+        ends.len(),
+        strings.len(),
     );
     if let Some(children) = &unit.children {
         let _ = write!(transcript, " children={}..{}", children.start, children.end);
@@ -165,7 +160,6 @@ fn write_unit(unit: &LayoutUnit, transcript: &mut String) {
     for record in &unit.records {
         write_record("record", record, transcript);
     }
-    let (strings, ends) = unit.strings();
     let mut start = 0;
     for &end in ends {
         let string = &strings.as_bytes()[start..end as usize];

@@ -231,7 +231,7 @@ In the build of 2026-12-19 the core took 2,477,459 bytes. Of those, 315,109 were
 
 ## The C ABI
 
-`make check-abi` proves that the C ABI delivers the units of a reply to Swift intact. It links the Swift program in `ios/StreamChecks` with the simulator library of the core's xcframework, so the check runs the prelinked code that ships. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` through the C ABI and reads every unit that changed. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core alone, and the check fails if the two transcripts differ by a byte.
+`make check-abi` proves that the C ABI delivers the units of a reply to Swift intact. It links the Swift program in `ios/StreamChecks` with the simulator library of the core's xcframework, so the check runs the prelinked code that ships. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` and `fixtures/replies` through the C ABI. It reads the units that a change names and keeps the others, as an app does. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core alone, and the check fails if the two transcripts differ by a byte.
 
 Both programs split a document into the same appends. After the finish, each program resets the reply to generation 2 with the whole document and finishes it again. The transcript gives the parts that each call changed with a digest of their changed units, and every field of every unit after the first finish. CI runs the check on iOS 26.5 and 27.2.
 

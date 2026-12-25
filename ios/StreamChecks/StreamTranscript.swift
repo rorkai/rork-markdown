@@ -4,9 +4,9 @@ import CRorkMarkdown
 /// `transcript` program of `crates/rork-markdown-benchmark` writes for the same document.
 ///
 /// The document streams with math on in the appends that the Rust program's `appends` function
-/// returns, and a reply layout follows the parser after each of them. After the finish, the reply is reset to
-/// generation 2 with the whole document and finished again. A call that fails writes its status,
-/// which no Rust transcript holds, and ends the document.
+/// returns, and a reply layout follows the parser after each of them. After the finish, the reply is
+/// reset to generation 2 with the whole document and finished again. A call that fails writes its
+/// status, which no Rust transcript holds, and ends the document.
 enum StreamTranscript {
     static func stream(name: String, text: [UInt8]) -> String {
         let host = Host()
@@ -23,7 +23,7 @@ enum StreamTranscript {
                 try host.update()
             }
             try host.finish()
-            try host.writeUnits()
+            host.writeUnits()
             try host.reset(text)
             try host.finish()
         } catch {
@@ -43,8 +43,11 @@ private struct Failure: Error {
 private final class Host {
     var transcript = ""
 
-    /// The id and the number of units of each part, from top to bottom.
-    private var parts: [(id: UInt64, unitCount: Int)] = []
+    /// The id and the described units of each part, from top to bottom.
+    ///
+    /// Only the units that a change names are read again, as a host app does, so a change that
+    /// names too few of them leaves a stale unit here.
+    private var parts: [(id: UInt64, units: [String])] = []
 
     private var parser: OpaquePointer?
     private var layout: OpaquePointer?
@@ -92,22 +95,26 @@ private final class Host {
         let removed = Array(UnsafeBufferPointer(start: change.removed, count: change.removed_count))
         parts.removeAll { removed.contains($0.id) }
         for part in UnsafeBufferPointer(start: change.parts, count: change.part_count) {
-            transcript += "part \(part.id) at \(part.index) "
-            switch part.change {
-            case RMD_PART_NEW:
-                transcript += "new"
-                parts.insert((part.id, 0), at: part.index)
-            case RMD_PART_REPLACED:
-                transcript += "replaced"
-            default:
-                transcript += "units \(part.first_unit) record \(part.first_record)"
+            let change =
+                switch part.change {
+                case RMD_PART_NEW: "new"
+                case RMD_PART_REPLACED: "replaced"
+                case RMD_PART_UNITS_CHANGED: "units"
+                default: "unknown"
+                }
+            if part.change == RMD_PART_NEW {
+                parts.insert((part.id, []), at: part.index)
             }
-            parts[part.index].unitCount = part.unit_count
-            var changed = ""
-            for index in Int(part.first_unit)..<part.unit_count {
-                changed += try describeUnit(index, ofPart: part.index)
+            let first = Int(part.first_unit)
+            var changed: [String] = []
+            for index in first..<part.unit_count {
+                changed.append(try describeUnit(index, ofPart: part.index))
             }
-            transcript += " of \(part.unit_count) \(fnv1a(changed.utf8))\n"
+            parts[part.index].units.replaceSubrange(first..., with: changed)
+            transcript +=
+                "part \(part.id) at \(part.index) \(change) \(first)"
+                + " record \(part.first_record) of \(part.unit_count)"
+                + " \(fnv1a(changed.joined().utf8))\n"
         }
         for id in removed {
             transcript += "removed \(id)\n"
@@ -117,11 +124,10 @@ private final class Host {
         }
     }
 
-    func writeUnits() throws(Failure) {
-        for (part, held) in parts.enumerated() {
-            for index in 0..<held.unitCount {
-                transcript += try describeUnit(index, ofPart: part)
-            }
+    /// Writes the units that the changes so far leave.
+    func writeUnits() {
+        for part in parts {
+            transcript += part.units.joined()
         }
     }
 
@@ -158,13 +164,14 @@ private func describe(_ unit: RmdLayoutUnitContents) -> String {
         default: "unknown"
         }
     let text = UnsafeBufferPointer(start: unit.text, count: unit.text_length)
+    let hasChildren = unit.first_child != RMD_NO_INDEX || unit.end_child != RMD_NO_INDEX
     var lines = [
         "unit \(unit.block) \(content) \(direction) first=\(unit.first_record)"
             + " digits=\(unit.marker_digits)"
             + " counts=\(unit.half_ems),\(unit.paragraph_count),\(unit.line_break_count)"
             + " images=\(unit.has_images)"
-            + (unit.first_child == RMD_NO_INDEX
-                ? "" : " children=\(unit.first_child)..\(unit.end_child)"),
+            + " strings=\(unit.string_count),\(unit.strings_length)"
+            + (hasChildren ? " children=\(unit.first_child)..\(unit.end_child)" : ""),
         "  source \(unit.text_start)+\(unit.text_length) \(fnv1a(text))",
     ]
     for container in UnsafeBufferPointer(start: unit.containers, count: unit.container_count) {

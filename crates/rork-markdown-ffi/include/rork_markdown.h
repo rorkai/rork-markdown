@@ -1524,7 +1524,7 @@ typedef struct {
   /**
    * The index in the block of the first record that changed, or 0 unless `change` is
    * `RMD_PART_UNITS_CHANGED`. If the part only lost records at its end, it is the index of the
-   * first of them, which can be the number of records that stayed.
+   * last one that stayed or of the first one that is gone, which lies past the end.
    */
   uint32_t first_record;
 } RmdChangedPart;
