@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import CoreText
 import UIKit
 
@@ -6,13 +7,11 @@ import UIKit
 /// The arrays share their storage with the layout, so a copy takes no more memory than the
 /// references. Lines count as in ``UnitLayout/lines``.
 struct BlockDrawing: UnitDrawing {
+    /// The paragraphs of the block's text, in order.
     var paragraphs: [Paragraph] = []
 
-    /// The parts of each line, from the top.
-    var lineParts: [[LinePart]] = []
-
-    /// Where each line lies in the core's layout of its paragraph.
-    var placements: [LinePlacement] = []
+    /// The lines, and what their text draws besides its glyphs.
+    var unit = CoreUnitLayout.empty
 
     /// The fonts of the core's font instances that the runs use.
     var instanceFonts: [UInt16: UIFont] = [:]
@@ -21,15 +20,13 @@ struct BlockDrawing: UnitDrawing {
     /// text.
     var textColors: [(end: Int, color: UIColor)] = []
 
-    /// The backgrounds of the text on each line.
-    var lineBackgrounds: [[TextRectangle]] = []
+    /// The colors of the text and behind it, which the rectangles of ``unit`` name by their
+    /// indices, and then those of ``shapes``.
+    var colors: [UIColor] = []
 
-    /// The strikethroughs and underlines of each line, or no entries when the block's text has
-    /// none.
-    var lineDecorations: [TextDecorations?] = []
-
-    /// The rules of the formulas on each line that has some, by the index of the line.
-    var formulaRules: [Int: [FormulaRule]] = [:]
+    /// The strikethroughs and underlines that ``prepareDecorations()`` placed, by the pixels per
+    /// point.
+    private(set) var preparedDecorations: [CGFloat: [RmdUnitRectangle]] = [:]
 
     /// The rules, task boxes and bullets beside the text.
     var shapes = BlockShapes()
@@ -37,93 +34,31 @@ struct BlockDrawing: UnitDrawing {
     /// The parts of formulas that scroll on cards of their own, in the order of their lines.
     var formulaCards: [FormulaCard] = []
 
-    /// The ``colors`` of a block with many lines or pieces of text, or `nil` for any other block.
-    ///
-    /// Every strip of the block asks for the colors on the main actor, and a long block has
-    /// hundreds of lines and pieces to look through. Most blocks have a few, and an array for each
-    /// of them would only take memory.
-    private var storedColors: [UIColor]?
-
     /// One paragraph of the block's text and the core's layout of it.
     struct Paragraph {
         var displayList: CoreDisplayList
-
-        /// The index of the entry in ``paragraphs`` that first holds ``displayList``.
-        ///
-        /// It is the entry's own index, apart from the entry that holds only the empty line after
-        /// the separator at the end of the text.
-        var source: Int
 
         /// The UTF-16 offset of the paragraph's first character in the block's text.
         var start: Int
 
         /// The length of the paragraph's text in UTF-16 code units, with its separator.
         var length: Int
-
-        /// The distance in points from the top of the block to the top of the paragraph's first
-        /// line box, before the lines of earlier paragraphs grow to keep their ink apart.
-        var top: CGFloat
-
-        /// The line spacing in points that the box of the paragraph's first line holds below the
-        /// height that the core gives it, which only an empty paragraph after another has.
-        var spacingInFirstLine: CGFloat
     }
 
-    /// The part of a line that one line group holds.
-    struct LinePart {
-        var paragraph: Int
-        var group: Int
-        var line: Int
-    }
-
-    /// Where a line of the block lies in the core's layout of its paragraph.
-    struct LinePlacement {
-        /// The index in ``paragraphs`` of the paragraph whose display list holds the line, which
-        /// is that paragraph's ``Paragraph/source``.
-        var paragraph: Int
-
-        /// The top of the line's box in the coordinates of its paragraph's display list.
-        var coreTop: CGFloat
-
-        /// The distance in points that the line's glyphs and ink lie below where its paragraph's
-        /// display list puts them.
-        var glyphOffset: CGFloat
-
-        /// The top of the line's ink in the block's coordinates, or `nil` if it has no ink.
-        var inkTop: CGFloat?
-
-        /// The bottom of the line's ink in the block's coordinates, or `nil` if it has no ink.
-        var inkBottom: CGFloat?
-
-        /// Whether the line's paragraph runs right to left.
-        var isRightToLeft: Bool
-
-        /// The UTF-16 offset in the block's text of the line's first character.
-        var start: Int
-    }
-
-    var colors: [UIColor] { storedColors ?? findColors() }
-
-    /// Stores ``colors`` if the block has many lines or pieces of text, once everything else is in
-    /// place.
-    mutating func storeColors() {
-        if textColors.count > 8 || lineParts.count > 32 {
-            storedColors = findColors()
+    /// Places the strikethroughs and underlines at 1, 2 and 3 pixels per point.
+    mutating func prepareDecorations() {
+        guard unit.contents.is_decorated else {
+            return
+        }
+        for scale in [1, 2, 3] as [CGFloat] {
+            preparedDecorations[scale] = unit.decorations(onLines: unit.lines.indices, scale: scale)
         }
     }
 
-    private func findColors() -> [UIColor] {
-        var found = ColorObjects()
-        for (_, color) in textColors {
-            found.insert(color)
-        }
-        found.insert(contentsOf: lineBackgrounds.joined().map(\.color))
-        for case let decorations? in lineDecorations {
-            found.insert(contentsOf: decorations.colors)
-        }
-        found.insert(contentsOf: formulaRules.values.joined().map(\.color))
-        found.insert(contentsOf: shapes.colors)
-        return found.colors
+    /// Returns the strikethroughs and the underlines of at least some lines, in the order of the
+    /// lines.
+    private func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdUnitRectangle] {
+        preparedDecorations[scale] ?? unit.decorations(onLines: lines, scale: scale)
     }
 
     /// Returns the color of the character at a UTF-16 offset of the block's text.
@@ -146,7 +81,7 @@ struct BlockDrawing: UnitDrawing {
         drawingIn heights: Range<CGFloat>,
         origins: Range<CGFloat>
     ) -> [GlyphRun] {
-        range.clamped(to: lineParts.indices)
+        range.clamped(to: unit.lines.indices)
             .filter { formulaCards.card(onLine: $0) == nil }
             .flatMap { glyphRuns(onLine: $0, drawingIn: heights, origins: origins) }
     }
@@ -187,13 +122,13 @@ struct BlockDrawing: UnitDrawing {
         origins: Range<CGFloat> = allOrigins
     ) -> [GlyphRun] {
         var runs: [GlyphRun] = []
-        let placement = placements[index]
+        let unitLine = unit.lines[index]
+        let paragraph = paragraphs[Int(unitLine.paragraph)]
         var lineOrigin: CGPoint?
-        for part in lineParts[index] {
-            let paragraph = paragraphs[part.paragraph]
+        for part in unitLine.parts {
             let group = paragraph.displayList.lineGroups[part.group]
             let line = group.line(at: part.line)
-            let baseline = placement.glyphOffset + CGFloat(line.baseline)
+            let baseline = unitLine.offset + CGFloat(line.baseline)
             for runIndex in line.runIndices {
                 let run = group.run(at: runIndex)
                 guard let font = instanceFonts[run.fontInstance], !run.glyphIndices.isEmpty
@@ -272,9 +207,19 @@ struct BlockDrawing: UnitDrawing {
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle] {
-        range.clamped(to: placements.indices)
+        let lines = range.clamped(to: unit.lines.indices)
+        let decorations = decorations(onLines: lines, scale: scale)
+        return
+            lines
             .filter { formulaCards.card(onLine: $0) == nil }
-            .flatMap { textRectangles(onLine: $0, drawingIn: heights, scale: scale) }
+            .flatMap {
+                textRectangles(
+                    onLine: $0,
+                    decorations: decorations,
+                    drawingIn: heights,
+                    scale: scale
+                )
+            }
     }
 
     func textRectangles(
@@ -282,17 +227,61 @@ struct BlockDrawing: UnitDrawing {
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle] {
-        var rectangles: [TextRectangle] = []
-        if lineBackgrounds.indices.contains(line) {
-            rectangles += lineBackgrounds[line]
+        textRectangles(
+            onLine: line,
+            decorations: decorations(onLines: line..<line + 1, scale: scale),
+            drawingIn: heights,
+            scale: scale
+        )
+    }
+
+    private func textRectangles(
+        onLine line: Int,
+        decorations: [RmdUnitRectangle],
+        drawingIn heights: Range<CGFloat>,
+        scale: CGFloat
+    ) -> [TextRectangle] {
+        var rectangles = unit.backgrounds.onLine(line).map { rectangle in
+            TextRectangle(
+                kind: .background,
+                frame: rectangle.frame,
+                color: colors[Int(rectangle.color)]
+            )
         }
-        if lineDecorations.indices.contains(line) {
-            rectangles += lineDecorations[line]?.rectangles(scale: scale) ?? []
+        for rectangle in decorations.onLine(line) {
+            rectangles.append(
+                TextRectangle(
+                    kind: rectangle.kind == RMD_RECTANGLE_STRIKETHROUGH
+                        ? .strikethrough : .underline,
+                    frame: rectangle.frame,
+                    color: colors[Int(rectangle.color)]
+                )
+            )
         }
-        for rule in formulaRules[line] ?? []
+        for rule in unit.formulaRules.onLine(line)
         where rule.frame.maxY > heights.lowerBound && rule.frame.minY < heights.upperBound {
-            rectangles.append(rule.rectangle(scale: scale))
+            rectangles.append(
+                TextRectangle(
+                    kind: .rule,
+                    frame: Self.frame(of: rule, scale: scale),
+                    color: colors[Int(rule.color)]
+                )
+            )
         }
         return rectangles
+    }
+
+    /// Returns where a rule of a formula draws on a display with `scale` pixels per point.
+    ///
+    /// Core Graphics moves each glyph down to a whole pixel. The bar of a radical moves down as far
+    /// as its sign, so that the two meet.
+    private static func frame(of rule: RmdUnitRectangle, scale: CGFloat) -> CGRect {
+        var frame = rule.frame
+        if !rule.sign_baseline.isNaN, scale > 0 {
+            let baseline = rule.sign_baseline
+            let pixel = (baseline * scale - GlyphRasterizer.positionTolerance).rounded(.up)
+            frame.origin.y += pixel / scale - baseline
+        }
+        return frame
     }
 }

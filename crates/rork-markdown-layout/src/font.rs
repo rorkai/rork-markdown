@@ -23,6 +23,7 @@ use read_fonts::tables::cmap::{
 };
 use read_fonts::tables::colr::{Colr, Paint};
 use read_fonts::tables::gdef::ClassDef;
+use read_fonts::tables::glyf::Glyph;
 use read_fonts::tables::gpos::Gpos;
 use read_fonts::tables::gsub::Gsub;
 use read_fonts::tables::head::Flags;
@@ -157,6 +158,29 @@ pub struct Font {
     /// The extents of each glyph that [`Self::extents`] has measured, which the font's clones
     /// share and its variations do not, because a variation moves the outlines.
     measured_extents: Arc<RwLock<HashMap<u16, Option<GlyphExtents<f32>>>>>,
+    /// What [`Self::with_platform_outlines`] gave the font, which its variations share.
+    platform_outlines: Option<Arc<PlatformOutlines>>,
+    /// Whether the font has a table of outlines that this crate reads, found when a glyph first
+    /// needs its outline, because a font that the layout only considers never does.
+    reads_outlines: Arc<OnceLock<bool>>,
+}
+
+type PlatformOutlines = dyn Fn(u16) -> Option<Vec<PathElement>> + Send + Sync;
+
+/// A step along the outline of a glyph, from where the step before it ended. Positions are in font
+/// units from the origin of the glyph, with y growing up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PathElement {
+    /// Starts another contour at a point.
+    MoveTo(f32, f32),
+    /// Draws a line to a point.
+    LineTo(f32, f32),
+    /// Draws a quadratic curve with a control point to a point.
+    QuadTo((f32, f32), (f32, f32)),
+    /// Draws a cubic curve with two control points to a point.
+    CurveTo((f32, f32), (f32, f32), (f32, f32)),
+    /// Draws a line back to the start of the contour.
+    Close,
 }
 
 /// The tables that the platform gives a font. Each read-fonts model of the font reads them here,
@@ -315,9 +339,41 @@ impl Font {
             plans: Arc::default(),
             unpositioned_plans: Arc::default(),
             measured_extents: Arc::default(),
+            platform_outlines: None,
+            reads_outlines: Arc::default(),
         };
         font.ascii = font.read_ascii();
         Ok(font)
+    }
+
+    /// Returns this font with the outlines that the platform gives, for a font whose tables hold
+    /// them in a format that this crate does not read.
+    ///
+    /// The font asks `outline` for the outline of a glyph only when it has no `glyf`, `CFF ` or
+    /// `CFF2` table, and `outline` returns `None` for a glyph without one. The PingFang faces hold
+    /// their outlines in an `hvgl` table alone (iOS 27.2 simulator, 2026-12-25).
+    ///
+    /// Only the layout of a unit reads these outlines. The heights of a line leave out the ink of
+    /// such glyphs, and a mark goes on such a base as it goes on one without ink.
+    #[must_use]
+    pub fn with_platform_outlines<F>(self, outline: F) -> Self
+    where
+        F: Fn(u16) -> Option<Vec<PathElement>> + Send + Sync + 'static,
+    {
+        Self {
+            platform_outlines: Some(Arc::new(outline)),
+            ..self
+        }
+    }
+
+    /// Returns what gives the outlines of the font's glyphs when its tables do not.
+    pub(crate) fn platform_outlines(&self) -> Option<&PlatformOutlines> {
+        let outlines = self.platform_outlines.as_deref()?;
+        let reads_outlines = *self.reads_outlines.get_or_init(|| {
+            let tables = self.model.tables();
+            tables.glyf().is_ok() || tables.cff().is_ok() || tables.cff2().is_ok()
+        });
+        (!reads_outlines).then_some(outlines)
     }
 
     /// Returns this font limited to the characters that `ranges` hold, as Core Text limits a font
@@ -631,6 +687,8 @@ impl Font {
             plans: Arc::clone(&self.plans),
             unpositioned_plans: Arc::clone(&self.unpositioned_plans),
             measured_extents: Arc::default(),
+            platform_outlines: self.platform_outlines.clone(),
+            reads_outlines: Arc::clone(&self.reads_outlines),
         }
     }
 
@@ -1093,6 +1151,37 @@ impl Font {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(glyph, extents);
         extents
+    }
+
+    /// Returns how far right in font units Core Text draws the outline of `glyph` from where
+    /// read-fonts does.
+    ///
+    /// Core Text moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
+    /// read-fonts and HarfBuzz do, but it draws the points of a composite glyph in a font with a
+    /// `gvar` table where they are. In Skia on macOS 27.0.1 (2026-12-17), the side bearing of the
+    /// acute accent is 901 units left of its origin, and its outline starts 241 units right of it.
+    /// Of 883 glyphs in 26 system fonts whose outline starts 2 or more units from their side
+    /// bearing, Core Text drew the 14 composite glyphs of Skia where their points are and the other
+    /// 869 from their side bearing, among them the glyph of U+0338 in Hoefler Text (macOS 27.0.1,
+    /// 2026-12-19).
+    pub(crate) fn outline_shift(&self, glyph: u16) -> f32 {
+        let id = GlyphId::from(glyph);
+        let tables = self.model.tables();
+        if tables.gvar().is_err() {
+            return 0.0;
+        }
+        tables
+            .glyf()
+            .ok()
+            .zip(tables.loca(None).ok())
+            .zip(tables.hmtx().ok())
+            .and_then(|((glyf, loca), hmtx)| {
+                let Glyph::Composite(outline) = loca.get_glyf(id, &glyf).ok().flatten()? else {
+                    return None;
+                };
+                Some(f32::from(outline.x_min()) - f32::from(hmtx.side_bearing(id)?))
+            })
+            .unwrap_or(0.0)
     }
 
     /// Returns the shape plans that HarfRust compiled for the font.

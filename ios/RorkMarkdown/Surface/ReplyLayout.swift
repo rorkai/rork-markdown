@@ -5474,6 +5474,7 @@ package final class ReplyLayout {
     /// When the core refuses the text or one of its fonts, the text lays out in system fonts with a
     /// font state of its own, and then as plain text, as ``CoreBlockLayout/Simplification``
     /// describes. Text that the core still refuses takes no room.
+    @inline(never)
     private nonisolated static func coreLayout(
         of block: PatchBlock,
         source: SourceSpan,

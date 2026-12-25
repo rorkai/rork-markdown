@@ -1,0 +1,423 @@
+//! Lays out units of a few paragraphs in a font whose tables the tests write by hand, and checks
+//! where the lines lie and what their text draws besides its glyphs.
+//!
+//! The font has 1,000 units to the em and is laid out at 10 points, so 100 units are a point. Its
+//! lines reach 8 points above the baseline and 2 points below it.
+
+use std::collections::HashMap;
+
+use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, RectangleKind};
+use rork_markdown_layout::font::{Font, TableData};
+use rork_markdown_layout::shape::{FontInstance, FontMatrix, FontMetrics};
+use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
+use rork_markdown_layout::unit::{
+    GlyphInkCache, Paragraph, Rectangle, Shape, TextExtent, TextRun, Unit, UnitLayout, lay_out,
+};
+
+type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// The characters of the font, in order, with the heights of their ink in font units.
+///
+/// Each glyph is 5 points wide, and its ink is a rectangle from 1 to 2 points right of its origin.
+const INK: [(char, Option<(i16, i16)>); 5] = [
+    (' ', None),
+    ('T', Some((0, 1200))),
+    ('a', Some((0, 500))),
+    ('p', Some((-300, 500))),
+    ('\u{2022}', None),
+];
+
+/// Returns the font, whose underline is 1 point thick with its center 1.5 points below the
+/// baseline, and whose lowercase letters are 5 points high.
+fn font() -> Result<FontInstance> {
+    font_with(None)
+}
+
+/// Returns the font of [`font`] with one more table.
+fn font_with(table: Option<([u8; 4], Vec<u8>)>) -> Result<FontInstance> {
+    let count = u16::try_from(INK.len() + 1)?;
+    let mut cmap = [0_u16, 1, 3, 10].map(u16::to_be_bytes).concat();
+    cmap.extend(12_u32.to_be_bytes());
+    cmap.extend([12_u16, 0].map(u16::to_be_bytes).concat());
+    let groups = u32::try_from(INK.len())?;
+    cmap.extend([16 + 12 * groups, 0, groups].map(u32::to_be_bytes).concat());
+    let mut glyf = Vec::new();
+    let mut loca = [0_u32, 0].map(u32::to_be_bytes).concat();
+    for ((character, ink), glyph) in INK.into_iter().zip(1_u32..) {
+        let character = u32::from(character);
+        cmap.extend([character, character, glyph].map(u32::to_be_bytes).concat());
+        if let Some((bottom, top)) = ink {
+            let height = top - bottom;
+            glyf.extend([1, 100, bottom, 200, top].map(i16::to_be_bytes).concat());
+            glyf.extend([3_u16, 0].map(u16::to_be_bytes).concat());
+            glyf.extend([1; 4]);
+            glyf.extend([100, 0, 100, 0].map(i16::to_be_bytes).concat());
+            glyf.extend([bottom, height, 0, -height].map(i16::to_be_bytes).concat());
+        }
+        loca.extend(u32::try_from(glyf.len())?.to_be_bytes());
+    }
+    let mut head = vec![0_u8; 54];
+    head[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F_3CF5_u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
+    head[36..44].copy_from_slice(&[0, -300, 500, 1200].map(i16::to_be_bytes).concat());
+    head[50..52].copy_from_slice(&1_i16.to_be_bytes());
+    let mut hhea = vec![0_u8; 36];
+    hhea[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
+    hhea[4..6].copy_from_slice(&800_i16.to_be_bytes());
+    hhea[6..8].copy_from_slice(&(-200_i16).to_be_bytes());
+    hhea[34..36].copy_from_slice(&count.to_be_bytes());
+    let mut maxp = 0x0000_5000_u32.to_be_bytes().to_vec();
+    maxp.extend(count.to_be_bytes());
+    let hmtx = (0..count)
+        .flat_map(|_| [500_u16, 100].map(u16::to_be_bytes).concat())
+        .collect();
+    let tables: HashMap<[u8; 4], TableData> = [
+        (*b"cmap", cmap),
+        (*b"glyf", glyf),
+        (*b"head", head),
+        (*b"hhea", hhea),
+        (*b"hmtx", hmtx),
+        (*b"loca", loca),
+        (*b"maxp", maxp),
+    ]
+    .into_iter()
+    .chain(table)
+    .map(|(tag, data)| (tag, TableData::from_owner(data)))
+    .collect();
+    let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
+    Ok(FontInstance {
+        metrics: Some(FontMetrics {
+            ascent: 8.0,
+            descent: 2.0,
+            leading: 0.0,
+            background_ascent: 8.0,
+            background_descent: 2.0,
+            x_height: 5.0,
+            underline_position: -1.5,
+            underline_thickness: 1.0,
+        }),
+        ..FontInstance::with_point_size(font, 10.0)
+    })
+}
+
+/// Lays out paragraphs that end where a line feed ends them, all in one style.
+fn unit(text: &str, runs: &[TextRun], style: &ParagraphStyle) -> Result<UnitLayout> {
+    unit_in(font()?, text, runs, style)
+}
+
+/// Lays out paragraphs as [`unit`] does, in another font.
+fn unit_in(
+    font: FontInstance,
+    text: &str,
+    runs: &[TextRun],
+    style: &ParagraphStyle,
+) -> Result<UnitLayout> {
+    let fonts = [font];
+    let mut typesetter = Typesetter::new();
+    let mut texts = Vec::new();
+    let mut bytes = Vec::new();
+    for paragraph in text.split_inclusive('\n') {
+        let end = u32::try_from(paragraph.len())?;
+        let run = StyleRun {
+            range: 0..end,
+            font: 0,
+            style: 0,
+        };
+        let mut groups = Vec::new();
+        typesetter.lay_out(paragraph, &[run], &[], &fonts, style, &mut groups)?;
+        let groups: std::result::Result<Vec<_>, _> =
+            groups.iter().map(LineGroupContents::to_bytes).collect();
+        bytes.push(groups?);
+        texts.push(paragraph.encode_utf16().collect::<Vec<_>>());
+    }
+    let readers: std::result::Result<Vec<Vec<LineGroup<'_>>>, _> = bytes
+        .iter()
+        .map(|groups| groups.iter().map(|bytes| LineGroup::new(bytes)).collect())
+        .collect();
+    let readers = readers?;
+    let paragraphs: Vec<_> = readers
+        .iter()
+        .zip(&texts)
+        .map(|(line_groups, text)| Paragraph {
+            line_groups: line_groups.as_slice(),
+            text,
+            style,
+        })
+        .collect();
+    let unit = Unit {
+        paragraphs: &paragraphs,
+        runs,
+        fonts: &fonts,
+        scrolls_formulas: false,
+    };
+    Ok(lay_out(&unit, &mut GlyphInkCache::default()))
+}
+
+/// A run of plain text up to an offset.
+fn plain(end: u32) -> TextRun {
+    TextRun {
+        end,
+        ..TextRun::default()
+    }
+}
+
+/// Returns the top, the height and the baseline of each line.
+fn boxes(layout: &UnitLayout) -> Vec<(f64, f64, f64)> {
+    layout
+        .lines
+        .iter()
+        .map(|line| (line.top, line.height, line.baseline))
+        .collect()
+}
+
+/// Returns the kind and the left, top, right and bottom edges of each rectangle.
+fn edges(rectangles: &[Rectangle]) -> Vec<(RectangleKind, [f64; 4])> {
+    rectangles
+        .iter()
+        .map(|it| (it.kind, [it.x, it.y, it.x + it.width, it.y + it.height]))
+        .collect()
+}
+
+#[test]
+fn paragraphs_stack_with_the_spacing_of_their_style() -> Result {
+    let style = ParagraphStyle {
+        line_spacing: 2.0,
+        paragraph_spacing_before: 3.0,
+        paragraph_spacing: 4.0,
+        ..ParagraphStyle::default()
+    };
+    let layout = unit("a\u{2028}a\na", &[plain(5)], &style)?;
+    assert_eq!(
+        boxes(&layout),
+        [(0.0, 12.0, 8.0), (12.0, 16.0, 20.0), (31.0, 16.0, 39.0)]
+    );
+    assert_eq!((layout.height, layout.advance), (47.0, 45.0));
+    let starts: Vec<_> = layout.lines.iter().map(|line| line.text_start).collect();
+    assert_eq!(starts, [0, 2, 4]);
+    Ok(())
+}
+
+#[test]
+fn an_empty_paragraph_holds_the_line_spacing_at_its_bottom() -> Result {
+    let style = ParagraphStyle {
+        line_spacing: 2.0,
+        ..ParagraphStyle::default()
+    };
+    let layout = unit("a\n\na", &[plain(4)], &style)?;
+    assert_eq!(
+        boxes(&layout),
+        [(0.0, 10.0, 8.0), (10.0, 14.0, 18.0), (24.0, 12.0, 32.0)]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_empty_line_after_the_last_separator_lies_below_the_paragraph_spacing() -> Result {
+    let style = ParagraphStyle {
+        paragraph_spacing: 4.0,
+        ..ParagraphStyle::default()
+    };
+    let layout = unit("a\na\n", &[plain(4)], &style)?;
+    assert_eq!(
+        boxes(&layout),
+        [(0.0, 14.0, 8.0), (14.0, 14.0, 22.0), (28.0, 14.0, 36.0)]
+    );
+    assert_eq!(layout.lines[2].paragraph, 1);
+    assert_eq!(layout.lines[2].text_start, 4);
+    Ok(())
+}
+
+#[test]
+fn a_line_grows_by_whole_points_where_its_ink_reaches_into_an_earlier_paragraph() -> Result {
+    let style = ParagraphStyle::default();
+    let layout = unit("p\nT", &[plain(3)], &style)?;
+    assert_eq!(layout.lines[0].ink, Some((3.0, 11.0)));
+    assert_eq!(boxes(&layout), [(0.0, 10.0, 8.0), (10.0, 15.0, 23.0)]);
+    assert_eq!(layout.lines[1].ink, Some((11.0, 23.0)));
+    assert_eq!(layout.lines[0].held, (0.0, 11.0));
+    assert_eq!(layout.lines[1].held, (11.0, 25.0));
+    assert_eq!(layout.clear_ink, Some((3.0, 23.0)));
+    Ok(())
+}
+
+#[test]
+fn a_line_grows_where_its_background_reaches_into_the_ink_above() -> Result {
+    let style = ParagraphStyle::default();
+    let mark = TextRun {
+        background: Some(7),
+        ..plain(3)
+    };
+    let layout = unit("p\na", &[plain(2), mark], &style)?;
+    assert_eq!(boxes(&layout), [(0.0, 10.0, 8.0), (10.0, 11.0, 19.0)]);
+    assert_eq!(
+        edges(&layout.backgrounds),
+        [(RectangleKind::Background, [0.0, 11.0, 5.0, 21.0])]
+    );
+    assert_eq!(layout.backgrounds[0].color, 7);
+    assert_eq!(layout.lines[1].painted, Some((11.0, 21.0)));
+    Ok(())
+}
+
+#[test]
+fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Result {
+    let look = TextRun {
+        is_struck: true,
+        is_underlined: true,
+        ..plain(3)
+    };
+    let layout = unit("apa", &[look], &ParagraphStyle::default())?;
+    assert!(layout.is_decorated());
+    let drawn = edges(&layout.decorations(0..1, 1.0));
+    let [struck, first, second] = drawn.as_slice() else {
+        return Err(format!("{drawn:?} are not a strikethrough and an underline in two").into());
+    };
+    assert_eq!(struck.0, RectangleKind::Strikethrough);
+    assert_eq!((struck.1[0], struck.1[2]), (0.0, 15.0));
+    assert_eq!(*first, (RectangleKind::Underline, [0.0, 9.0, 5.0, 10.0]));
+    assert_eq!(*second, (RectangleKind::Underline, [8.0, 9.0, 15.0, 10.0]));
+    Ok(())
+}
+
+#[test]
+fn decorations_of_some_lines_leave_out_the_others() -> Result {
+    let look = TextRun {
+        is_struck: true,
+        ..plain(6)
+    };
+    let layout = unit("a\na\na\n", &[look], &ParagraphStyle::default())?;
+    let lines = |lines| {
+        let drawn = layout.decorations(lines, 1.0);
+        drawn.iter().map(|it| it.line).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(0..4), [0, 1, 2]);
+    assert_eq!(lines(1..2), [1]);
+    assert_eq!(lines(3..usize::MAX), [0; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_strikethrough_narrower_than_its_thickness_draws() -> Result {
+    let mut font = font()?;
+    if let Some(metrics) = &mut font.metrics {
+        metrics.underline_thickness = 8.0;
+    }
+    let look = TextRun {
+        is_struck: true,
+        ..plain(1)
+    };
+    let layout = unit_in(font, "a", &[look], &ParagraphStyle::default())?;
+    let drawn = edges(&layout.decorations(0..1, 1.0));
+    let [(RectangleKind::Strikethrough, [left, _, right, _])] = drawn.as_slice() else {
+        return Err(format!("{drawn:?} is not one strikethrough").into());
+    };
+    assert_eq!((*left, *right), (0.0, 5.0));
+    Ok(())
+}
+
+#[test]
+fn a_font_that_draws_upside_down_has_ink() -> Result {
+    let font = FontInstance {
+        matrix: FontMatrix {
+            d: -1.0,
+            ..FontMatrix::IDENTITY
+        },
+        ..font()?
+    };
+    let layout = unit_in(font, "p", &[plain(1)], &ParagraphStyle::default())?;
+    assert_eq!(layout.glyph_ink.drawn, Some((1.0, 2.0)));
+    assert_eq!(layout.glyph_ink.height, 8.0);
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_draws_a_document_has_the_ink_of_its_fonts_bounding_box() -> Result {
+    let document = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let mut svg = [0_u16, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0]
+        .map(u16::to_be_bytes)
+        .concat();
+    svg.extend(u16::try_from(document.len())?.to_be_bytes());
+    svg.extend(document);
+    let font = font_with(Some((*b"SVG ", svg)))?;
+    let layout = unit_in(font, " a", &[plain(2)], &ParagraphStyle::default())?;
+    assert_eq!(layout.glyph_ink.drawn, Some((0.0, 12.0)));
+    assert_eq!(layout.glyph_ink.height, 15.0);
+    Ok(())
+}
+
+#[test]
+fn a_background_lies_behind_upside_down_text_without_metrics() -> Result {
+    let font = FontInstance {
+        matrix: FontMatrix {
+            d: -1.0,
+            ..FontMatrix::IDENTITY
+        },
+        metrics: None,
+        ..font()?
+    };
+    let run = TextRun {
+        background: Some(0),
+        ..plain(1)
+    };
+    let layout = unit_in(font, "a", &[run], &ParagraphStyle::default())?;
+    let heights: Vec<_> = layout.backgrounds.iter().map(|it| it.height).collect();
+    assert_eq!(heights, [10.0]);
+    Ok(())
+}
+
+#[test]
+fn a_link_lies_on_each_of_its_lines_without_the_line_break() -> Result {
+    let link = TextRun {
+        link: Some(3),
+        ..plain(4)
+    };
+    let layout = unit(
+        "aa\u{2028}a a",
+        &[plain(1), link, plain(6)],
+        &ParagraphStyle::default(),
+    )?;
+    let extent = |line, left, right| TextExtent {
+        source: 3,
+        line,
+        left,
+        right,
+    };
+    assert_eq!(layout.links, [extent(0, 5.0, 10.0), extent(1, 0.0, 5.0)]);
+    Ok(())
+}
+
+#[test]
+fn the_lines_around_a_shape_stay_clear_of_it() -> Result {
+    let bullet = TextRun {
+        shape: Some(Shape {
+            ascent: 8.4,
+            height: 4.0,
+            is_aligned: true,
+        }),
+        ..plain(3)
+    };
+    let layout = unit(
+        "p\n\u{2022}a",
+        &[plain(2), bullet, plain(4)],
+        &ParagraphStyle::default(),
+    )?;
+    let extent = TextExtent {
+        source: 1,
+        line: 1,
+        left: 0.0,
+        right: 5.0,
+    };
+    assert_eq!(layout.shapes, [extent]);
+    assert_eq!(boxes(&layout), [(0.0, 10.0, 8.0), (10.0, 11.0, 19.0)]);
+    assert_eq!(layout.lines[1].painted, Some((11.0, 15.0)));
+    Ok(())
+}
+
+#[test]
+fn a_unit_without_text_has_no_lines() -> Result {
+    let layout = unit("", &[], &ParagraphStyle::default())?;
+    assert_eq!(layout.lines.len(), 0);
+    assert_eq!((layout.height, layout.advance), (0.0, 0.0));
+    assert_eq!(layout.glyph_ink.drawn, None);
+    Ok(())
+}

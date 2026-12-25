@@ -1569,6 +1569,7 @@ fn text_keeps_the_box_of_its_ink_whatever_metrics_the_host_gives_its_font() -> R
                 ascent,
                 descent: ascent / 4.0,
                 leading: 1.712_890_625,
+                ..FontMetrics::default()
             }),
             ..plain[0].clone()
         }];

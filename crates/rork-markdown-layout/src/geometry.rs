@@ -1604,7 +1604,7 @@ fn is_between_ascii(pair: &[u16]) -> bool {
 }
 
 /// How far apart in points two spans can lie and still count as side by side.
-const EDGE_TOLERANCE: f32 = 0.001;
+pub(crate) const EDGE_TOLERANCE: f32 = 0.001;
 
 /// The first and last lines of a line group, and whether they continue in the line groups around
 /// it.

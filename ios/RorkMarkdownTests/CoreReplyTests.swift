@@ -806,6 +806,34 @@ func linkBelowATallHeadingLineOpens() async throws {
 }
 
 @MainActor
+@Test("A formula beside a code span makes the span's background as tall as text there does")
+func backgroundCountsTheTextAroundAFormula() async throws {
+    func heights(_ text: String) async throws -> [CGFloat] {
+        let reply = await laidOutReply(text, engine: .core)
+        let layout = try #require(allUnits(of: reply).first?.layout as? CoreBlockLayout)
+        let line = try #require(layout.lines.first)
+        let background = try #require(
+            layout.rectangles(lines: 0..<1, scale: 2).first { $0.kind == .background }
+        ).frame
+        return [line.baseline - background.minY, background.maxY - line.baseline]
+    }
+    let besideText = try await heights("`a`b")
+    try #require(try await heights("`a`") != besideText)
+    #expect(try await heights("`a`\\(x\\)") == besideText)
+}
+
+@MainActor
+@Test("Two links side by side stay apart when only the spelling of a character tells them apart")
+func linksWithEquivalentDestinationsStayApart() async throws {
+    let destinations = ["https://example.com/\u{E9}", "https://example.com/e\u{301}"]
+    let text = destinations.map { "[a](<\($0)>)" }.joined()
+    let reply = await laidOutReply(text, engine: .core)
+    let layout = try #require(allUnits(of: reply).first?.layout as? CoreBlockLayout)
+    let found = layout.links.map { Array($0.destination.utf8) }
+    #expect(found == destinations.map { Array($0.utf8) })
+}
+
+@MainActor
 @Test("The ink of a line stays out of the code-span backgrounds on the next or the previous line")
 func lineInkStaysOutOfBackgroundsInItsParagraph() async throws {
     let cases = [
