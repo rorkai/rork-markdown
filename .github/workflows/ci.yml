@@ -87,6 +87,8 @@ jobs:
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.11.14
+      - name: Keep the pinned downloads
+        uses: ./.github/actions/downloads
       - name: Check the crates and the C header
         run: make check-rust
 
@@ -103,6 +105,8 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      - name: Keep the pinned downloads
+        uses: ./.github/actions/downloads
       - name: Test the layout crate with the release profile
         run: make test-layout-release
 

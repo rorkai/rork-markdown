@@ -23,6 +23,8 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      - name: Keep the pinned downloads
+        uses: ./.github/actions/downloads
       - name: Fuzz for 30 minutes from the run's own seed
         run: make fuzz FUZZ_ARGUMENTS="--seed $GITHUB_RUN_ID --seconds 1800"
       - name: Fuzz the math crate for 5 minutes from the run's own seed
