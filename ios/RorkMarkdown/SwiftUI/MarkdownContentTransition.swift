@@ -16,7 +16,8 @@ public struct MarkdownContentTransition: Equatable, Sendable {
     /// A code block, a table, a formula or an image that an update adds fades in as a whole. A row
     /// that joins a table fades in as one piece with its background and its line, while the rows
     /// above it stay as they are. What an update adds to a formula that shows already appears at
-    /// once.
+    /// once, and so does text that joins a paragraph or a line of code of more than 16,384 UTF-16
+    /// code units.
     public static let opacity = MarkdownContentTransition(fadesNewContent: true)
 }
 

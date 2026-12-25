@@ -20,6 +20,12 @@ struct FadeSchedule {
     /// If an update adds more words than that leaves room for, some of them start together.
     static let shortestWordDelay: CFTimeInterval = 1.0 / 60
 
+    /// The most UTF-16 code units in a paragraph or a line of code that text can fade into.
+    ///
+    /// The view finds the places of a text on the main actor in every update, which takes about
+    /// 0.08 ms for each 1,000 code units in an optimized build (iOS 27.2 simulator, 2026-12-25).
+    static let longestText = 16_384
+
     /// The text of some offsets in the source, which starts to fade in at one time.
     private struct Step {
         let source: Range<Int>

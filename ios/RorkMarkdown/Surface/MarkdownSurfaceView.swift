@@ -2424,8 +2424,15 @@ package final class MarkdownSurfaceView: UIView {
         var words: [Int] = []
         for unit in reply.units(drawingIn: area) {
             guard let root = reply.shownUnit(unit.id)?.unit.block.records.first,
-                root.end > shownEnd, let text = sourcedText(of: unit, in: reply)
+                root.end > shownEnd
             else {
+                continue
+            }
+            guard unit.layout.textLength <= FadeSchedule.longestText else {
+                end = max(end, Int(root.end))
+                continue
+            }
+            guard let text = sourcedText(of: unit, in: reply) else {
                 continue
             }
             let start = Int(root.start)
@@ -2479,7 +2486,8 @@ package final class MarkdownSurfaceView: UIView {
     private func shownEnd(of reply: ReplyLayout, in area: CGRect) -> Int {
         guard !reply.isComplete, area.maxY >= reply.height,
             reply.firstWaitingOffset(in: area.minY..<area.maxY) == nil,
-            let last = reply.lastUnit, let text = sourcedText(of: last, in: reply),
+            let last = reply.lastUnit, last.layout.textLength <= FadeSchedule.longestText,
+            let text = sourcedText(of: last, in: reply),
             let block = reply.sourceRange(ofBlock: last.id.block),
             block.upperBound == reply.sourceEnd
         else {
@@ -2596,7 +2604,8 @@ package final class MarkdownSurfaceView: UIView {
         in reply: ReplyLayout,
         near area: CGRect
     ) -> [FadeArea]? {
-        guard let fades, let root = reply.shownUnit(unit.id)?.unit.block.records.first,
+        guard let fades, unit.layout.textLength <= FadeSchedule.longestText,
+            let root = reply.shownUnit(unit.id)?.unit.block.records.first,
             fades.isFading(Int(root.start)..<Int(max(root.start, root.end)), now: currentTime())
         else {
             return []

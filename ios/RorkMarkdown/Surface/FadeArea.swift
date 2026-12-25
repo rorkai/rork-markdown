@@ -187,7 +187,7 @@ extension CALayer {
     /// Core Animation runs the fade, so nothing draws again and the main thread does nothing
     /// meanwhile. The layer itself keeps its opacity, and the fade ends there. The layer therefore
     /// shows its content if the system removes the animation, as it does when the app goes to the
-    /// background.
+    /// background. A fade that runs already goes on.
     ///
     /// - Parameter start: The time at which the fade starts, or `nil` to show the layer at once.
     func fadeIn(from start: CFTimeInterval?) {
@@ -195,10 +195,13 @@ extension CALayer {
             removeAnimation(forKey: Self.fadeKey)
             return
         }
+        let begin = convertTime(start, from: nil)
+        guard animation(forKey: Self.fadeKey)?.beginTime != begin else {
+            return
+        }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
-        fade.toValue = opacity
-        fade.beginTime = convertTime(start, from: nil)
+        fade.beginTime = begin
         fade.duration = FadeSchedule.duration
         fade.fillMode = .backwards
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
