@@ -130,7 +130,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// About how many bytes of memory the layout keeps.
     ///
-    /// On an iOS 27.2 simulator (2026-12-25), the estimate lay between 16% below and 15% above
+    /// On an iOS 27.2 simulator (2026-12-25), the estimate lay between 18% below and 18% above
     /// the median of what the malloc statistics grew by over seven layouts of a block, before and
     /// after ``prepareForDrawing()``. The sample held up to 98 blocks from each of six documents
     /// in `fixtures/documents`.
@@ -206,8 +206,6 @@ package final class CoreBlockLayout: UnitLayout {
     /// before the line grows, which is the tolerance that the core uses.
     package static let inkTolerance: CGFloat = 1.0 / 64.0
 
-    private let style: LayoutStyle
-
     /// What the block draws, which the layout fills in while it lays out and a strip reads later on
     /// another thread.
     private var blockDrawing = BlockDrawing()
@@ -235,7 +233,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameters:
     ///   - block: The block. Its ranges count UTF-16 code units of `source`.
     ///   - source: The reply's source as UTF-16 code units.
-    ///   - style: The fonts, colors and spacing of the block.
+    ///   - style: The fonts, colors and spacing of the block. The layout does not keep the style,
+    ///     because the hundreds of layouts of a long reply would each hold a copy.
     ///   - width: The width in points that the text wraps at. A width of 0 or less sets no
     ///     limit, as it does for TextKit 2.
     ///   - fonts: The font state that the core lays out the paragraphs with. The layout keeps the
@@ -273,7 +272,6 @@ package final class CoreBlockLayout: UnitLayout {
     ) throws(CoreFontState.Failure) {
         let style = simplification == .none ? style : style.withSystemFonts()
         self.width = width
-        self.style = style
         self.simplification = simplification
         let kind = block.records.first?.kind
         rootKind = kind
@@ -341,12 +339,9 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Creates a layout without text, lines or height.
     ///
-    /// - Parameters:
-    ///   - width: The width in points of the area that the block fills.
-    ///   - style: The fonts, colors and spacing of the block.
-    package init(emptyWithWidth width: CGFloat, style: LayoutStyle) {
+    /// - Parameter width: The width in points of the area that the block fills.
+    package init(emptyWithWidth width: CGFloat) {
         self.width = width
-        self.style = style
         simplification = .plainText
         rootKind = nil
         wrapsLines = true
@@ -519,7 +514,7 @@ package final class CoreBlockLayout: UnitLayout {
             var shownAsSource = sourceFormulas
             let (runs, paragraphFonts, coreFormulas, firstDisplayList) = try layOut(
                 range,
-                of: string,
+                of: blockText,
                 text: &paragraphText,
                 style: coreStyle,
                 formulas: paragraphFormulas,
@@ -674,8 +669,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// the text around it.
     ///
     /// - Parameters:
-    ///   - paragraph: The UTF-16 range of the paragraph in `string`.
-    ///   - string: The block's text, which changes only in the fonts of formulas.
+    ///   - paragraph: The UTF-16 range of the paragraph in the block's text.
+    ///   - blockText: The block's text, which changes only in the fonts of formulas.
     ///   - text: The text of the paragraph as the core takes it. When a display formula beside a
     ///     marker shows its source, the text gets its U+2028 back, so that the lines after the first
     ///     start where the item's text does.
@@ -690,7 +685,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Throws: ``CoreFontState/Failure`` if the core refuses the text or a font.
     private func layOut(
         _ paragraph: NSRange,
-        of string: NSMutableAttributedString,
+        of blockText: BlockText,
         text: inout String,
         style coreStyle: CoreFontState.ParagraphStyle,
         formulas: ArraySlice<FormulaSpan>,
@@ -700,6 +695,7 @@ package final class CoreBlockLayout: UnitLayout {
     ) throws(CoreFontState.Failure) -> (
         [CoreFontState.StyleRun], [TextFont], CoreFontState.Formulas?, CoreDisplayList
     ) {
+        let string = blockText.string
         while true {
             if let formula = formulas.first, formula.isDisplay, formula.isIsolated,
                 isSimplified || shownAsSource.contains(formula.identity)
@@ -710,6 +706,7 @@ package final class CoreBlockLayout: UnitLayout {
                 formulas,
                 in: text,
                 of: paragraph,
+                style: blockText.style,
                 sourceFormulas: shownAsSource,
                 fonts: fonts
             )
@@ -723,7 +720,7 @@ package final class CoreBlockLayout: UnitLayout {
             }
             let (runs, textFonts) = try styleRuns(
                 of: paragraph,
-                in: string,
+                in: blockText,
                 text: text,
                 fonts: fonts
             )
@@ -749,15 +746,15 @@ package final class CoreBlockLayout: UnitLayout {
     /// the same fonts by the offsets where they end.
     private func styleRuns(
         of paragraph: NSRange,
-        in string: NSAttributedString,
+        in blockText: BlockText,
         text: String,
         fonts: CoreFontState
     ) throws(CoreFontState.Failure) -> ([CoreFontState.StyleRun], [TextFont]) {
         var fontRuns: [(font: UIFont, end: Int)] = []
-        string.enumerateAttribute(.font, in: paragraph) { font, runRange, _ in
+        blockText.string.enumerateAttribute(.font, in: paragraph) { font, runRange, _ in
             fontRuns.append(
                 (
-                    font as? UIFont ?? style.body.font,
+                    font as? UIFont ?? blockText.style.body.font,
                     runRange.location + runRange.length - paragraph.location
                 )
             )
@@ -874,6 +871,7 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - spans: The paragraph's formulas.
     ///   - text: The paragraph's text with the separator that ends it.
     ///   - paragraph: The UTF-16 range of the paragraph in the block's text.
+    ///   - style: The style of the block, which names the fonts of formulas.
     ///   - sourceFormulas: The formulas that show their source, as the initializer takes them.
     ///   - fonts: The font state that the core lays out the paragraph with.
     /// - Returns: The formulas, or `nil` for a paragraph without formulas, in a simplified layout
@@ -883,6 +881,7 @@ package final class CoreBlockLayout: UnitLayout {
         _ spans: ArraySlice<FormulaSpan>,
         in text: String,
         of paragraph: NSRange,
+        style: LayoutStyle,
         sourceFormulas: Set<UInt32>,
         fonts: CoreFontState
     ) throws(CoreFontState.Failure) -> CoreFontState.Formulas? {
@@ -987,6 +986,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns the task boxes, the bullets and the thematic breaks in the order of the text.
     private func coreShapes(of blockText: BlockText) -> [CoreShape] {
+        let style = blockText.style
         let markers = blockText.listMarkers.map { marker in
             let heights = marker.list.heights(of: marker)
             return CoreShape(
@@ -1215,8 +1215,8 @@ package final class CoreBlockLayout: UnitLayout {
         if !blockText.attachments.isEmpty {
             images = placeImages(blockText.attachments)
         }
-        placeQuoteRules(blockText.quotes)
-        placeShapes(shapes)
+        placeQuoteRules(of: blockText)
+        placeShapes(shapes, style: blockText.style)
         blockDrawing.colors = attributes.colors
         if !self.shapes.colors.isEmpty {
             var colors = ColorObjects()
@@ -1289,8 +1289,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// A list item that starts with a thematic break draws its marker and the rule on one
     /// character.
     ///
-    /// The quote rules draw before the thematic breaks, so call it after ``placeQuoteRules(_:)``.
-    private func placeShapes(_ coreShapes: [CoreShape]) {
+    /// The quote rules draw before the thematic breaks, so call it after ``placeQuoteRules(of:)``.
+    private func placeShapes(_ coreShapes: [CoreShape], style: LayoutStyle) {
         var remaining = coreShapes[...]
         for extent in unit.shapes {
             remaining = remaining.drop { $0.run != extent.source }
@@ -1359,7 +1359,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns about how many bytes of memory the layout keeps.
     private func estimateRetainedBytes() -> Int {
-        var bytes = 1_800 + 2 * textLength + unit.contents.byte_count
+        var bytes = 1_000 + 2 * textLength + unit.contents.byte_count
         bytes += MemoryLayout<LaidOutLine>.stride * lines.count + 16 * lines.count
         bytes += lineDrawingHeights.byteCount
         for paragraph in paragraphs {
@@ -1523,8 +1523,9 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// A quote whose lines change direction gets a rule for each stretch of lines in one
     /// direction, on the side where those lines start.
-    private func placeQuoteRules(_ quotes: [QuoteSpan]) {
-        for quote in quotes {
+    private func placeQuoteRules(of blockText: BlockText) {
+        let style = blockText.style
+        for quote in blockText.quotes {
             guard
                 let indices = lineIndices(
                     holding: quote.range.location..<NSMaxRange(quote.range)

@@ -40,7 +40,7 @@ private struct TableSample {
             )
         } catch {
             Issue.record(error)
-            return CoreBlockLayout(emptyWithWidth: width ?? 0, style: style)
+            return CoreBlockLayout(emptyWithWidth: width ?? 0)
         }
     }
 
@@ -559,7 +559,7 @@ func rowWithACellWithoutLines() throws {
         ) { block, source, width in
             let layout = sample.layOut(block, source, width)
             return layout.text == "refused"
-                ? CoreBlockLayout(emptyWithWidth: width ?? 0, style: sample.style) : layout
+                ? CoreBlockLayout(emptyWithWidth: width ?? 0) : layout
         }
     )
     let row = table.row(1)
