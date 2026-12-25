@@ -2400,6 +2400,29 @@ fn marks_that_the_font_does_not_attach_stack_on_their_base_by_their_combining_cl
 }
 
 #[test]
+fn a_mark_with_an_advance_of_its_own_stacks_on_a_korean_letter()
+-> Result<(), Box<dyn std::error::Error>> {
+    let font = || {
+        TestFont::new(&[("가", 1000), ("\u{336}", 400), ("ᄒ", 1000), ("ᆞ", 1000)])
+            .outline(1, (100, 900), (-100, 800))
+            .outline(2, (0, 400), (300, 400))
+    };
+    let positioned = || font().table(*b"GPOS", raising(1, 0));
+    for (font, text, places) in [
+        (font(), "가\u{336}가", vec![0.0, 3.0, 10.0]),
+        (positioned(), "가\u{336}가", vec![0.0, 3.0, 10.0]),
+        (positioned(), "ᄒᆞ\u{336}가", vec![0.0, 10.0, 20.0, 24.0]),
+        (positioned(), "\u{336}가", vec![0.0, 4.0]),
+    ] {
+        let fonts = [font.instance()?];
+        let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+        let drawn: Vec<_> = groups[0].glyphs.iter().map(|glyph| glyph.x).collect();
+        assert_eq!(drawn, places, "{text:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_mark_that_the_font_does_not_attach_centers_over_a_digit_in_hebrew_text()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("0", 500), ("\u{338}", 0)])

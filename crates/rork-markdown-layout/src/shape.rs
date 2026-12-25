@@ -2189,6 +2189,13 @@ const MOVES_UNATTACHED_MARKS: [Script; 14] = [
 /// that shaping takes from the decomposition of Á before U+0323 takes none either, because Core
 /// Text draws it as part of the letter.
 ///
+/// HarfRust keeps the advances of marks in Hangul text, where Core Text gives none to a mark that
+/// it stacks. Apple SD Gothic Neo has an advance for U+0336, and Core Text draws 한 and U+0336 as
+/// wide as 한 alone. The stack takes that advance away and does not stop at the mark, so a mark
+/// that it does not reach keeps its advance. Core Text keeps it too after an old syllable that the
+/// font draws with several glyphs, such as ᄒᆞᆫ (iOS 27.2 simulator and macOS 27.0.1,
+/// 2026-12-25).
+///
 /// In 3,635 cases of `b` and a mark in 281 system fonts, the layout puts every glyph where Core
 /// Text does in 3,603, against 1,006 without these moves. In 7,591 cases of `b` or `x` and two
 /// marks in 254 fonts, it does in 7,371, against 695 (macOS 27.0.1, 2026-12-19).
@@ -2227,7 +2234,7 @@ fn place_unattached_marks(
             let cluster = &mut glyphs[start..end];
             let ids = cluster.iter().map(|glyph| u32::from(glyph.id));
             sources.read(&instance.font, (source, from), ids, None);
-            finite &= marks.place_on_base(&sources, cluster);
+            finite &= marks.place_on_base(&sources, cluster, input.script);
         }
         start = end;
     }
@@ -2469,8 +2476,13 @@ impl<'a> MarkFont<'a> {
     /// Places the marks of `cluster`, a cluster whose glyphs `sources` has read, as
     /// [`place_unattached_marks`] describes, and returns false when an offset stops being finite.
     /// It measures from the cluster's own pen, so that the text before the cluster cannot change
-    /// how the offsets round.
-    fn place_on_base(&self, sources: &ClusterSources, cluster: &mut [ShapedGlyph]) -> bool {
+    /// how the offsets round. `script` is the script of the text.
+    fn place_on_base(
+        &self,
+        sources: &ClusterSources,
+        cluster: &mut [ShapedGlyph],
+        script: Script,
+    ) -> bool {
         let first = cluster[0];
         let Some(mut later) = (1..cluster.len())
             .map(|slot| {
@@ -2502,6 +2514,18 @@ impl<'a> MarkFont<'a> {
                     cluster[slot].x_offset = 0.0;
                     cluster[slot].y_offset = 0.0;
                 }
+            }
+        }
+        if script == Script::HANGUL {
+            for &(_, slot, character) in &later {
+                let glyph = &mut cluster[slot];
+                if !is_nonspacing_mark(character)
+                    || mark_placement(character).is_none()
+                    || self.is_base(glyph.id)
+                {
+                    break;
+                }
+                glyph.x_advance = 0.0;
             }
         }
         let pens = pens(cluster, 0.0);
