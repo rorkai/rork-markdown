@@ -8,9 +8,10 @@ struct SourcedText {
 
     /// The UTF-16 offset in the source that each code unit of the text comes from.
     ///
-    /// The offsets never decrease. The break before a paragraph and the marker of a list item come
-    /// from the start of the paragraph and of the item. A paragraph without text shows a zero-width
-    /// space, which also comes from the paragraph's start.
+    /// The offsets never decrease. The marker of a list item comes from the start of the item. The
+    /// break before a paragraph comes from the code unit before the paragraph. The same holds for
+    /// what a paragraph or a formula shows before its first letter arrives, so that this letter is
+    /// still new when it shows.
     private var sources: [Int] = []
 
     /// The offset in the source after the last formula or image that shows.
@@ -64,46 +65,32 @@ struct SourcedText {
                 index += 1
                 continue
             }
-            fill(upTo: content.lowerBound, from: start)
-            if showsWhole(record, in: content) {
-                let isVisible = !self.text[content].allSatisfy(Self.isInvisible)
-                fill(
-                    upTo: content.upperBound,
-                    from: isVisible ? Self.source(ofWhole: start) : start
-                )
-                wholeEnd = isVisible ? Int(record.end) : wholeEnd
-                index = end
-                continue
-            }
-            guard nextShown[index] >= end else {
+            fill(upTo: content.lowerBound, from: start - 1)
+            let isWhole = showsWhole(record, in: content)
+            guard isWhole || nextShown[index] >= end else {
                 if record.kind == .item, let child = ranges[nextShown[index]] {
                     fill(upTo: child.lowerBound, from: start)
                 }
                 index += 1
                 continue
             }
-            append(records[index..<end], of: unit.source, shownAt: content)
-            fill(upTo: content.upperBound, from: start)
+            if record.kind != .thematicBreak, self.text[content].allSatisfy(Self.isInvisible) {
+                fill(upTo: content.upperBound, from: start - 1)
+            } else {
+                if isWhole {
+                    wholeEnd = Int(record.end)
+                } else if record.kind != .item {
+                    append(records[index..<end], of: unit.source, shownAt: content)
+                }
+                fill(upTo: content.upperBound, from: start)
+            }
             index = end
         }
         fill(upTo: length, from: sources.last ?? 0)
     }
 
-    /// Returns the offset in the source that a formula or an image comes from, which shows its
-    /// source only as a whole.
-    ///
-    /// A paragraph that waits for the end of its first formula or image shows no text yet, and what
-    /// it shows comes from its first code unit. The same holds for a formula of which only the
-    /// opening mark is there. The formula or the image comes from the code unit after that, so it is
-    /// new when it shows.
-    ///
-    /// - Parameter start: The offset in the source where the formula or the image starts.
-    /// - Returns: A UTF-16 offset in the source.
-    static func source(ofWhole start: Int) -> Int {
-        start + 1
-    }
-
-    /// Returns whether a record shows a typeset formula or the box of an image.
+    /// Returns whether a record shows a typeset formula or the box of an image, which come from the
+    /// start of their source as a whole.
     private func showsWhole(_ record: PatchRecord, in content: Range<Int>) -> Bool {
         switch record.kind {
         case .math, .inlineMath: !record.isWaitingFormula
@@ -206,8 +193,8 @@ struct SourcedText {
         Unicode.Scalar(unit)?.properties.isWhitespace ?? false
     }
 
-    /// Returns whether a code unit is one that a formula shows before its first letter, which is a
-    /// mark for the direction of its text or a zero-width space.
+    /// Returns whether a code unit is a zero-width space, which stands in a paragraph without text,
+    /// or a mark for the direction of a formula.
     private static func isInvisible(_ unit: UInt16) -> Bool {
         unit == 0x200B || (0x2066...0x2069).contains(unit)
     }

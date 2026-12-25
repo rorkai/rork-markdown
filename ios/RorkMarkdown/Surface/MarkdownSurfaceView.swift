@@ -2304,7 +2304,8 @@ package final class MarkdownSurfaceView: UIView {
                         )
                         tile.frame = frame
                         if part.run != nil, !stripsDraw || !isInStrips {
-                            fadingAreas = fadingAreas ?? self.fadingAreas(of: unit, in: reply)
+                            fadingAreas =
+                                fadingAreas ?? self.fadingAreas(of: unit, in: reply, near: area)
                             if let fadingAreas {
                                 tile.fadeIn(fadingAreas)
                             }
@@ -2429,6 +2430,9 @@ package final class MarkdownSurfaceView: UIView {
             }
             let start = Int(root.start)
             end = max(end, text.sourceEnd ?? start + 1)
+            if let card = unit.card, cardViews[card]?.drawsCard == false {
+                continue
+            }
             if let card = unit.card, cardViews[card] == nil,
                 let cardStart = reply.sourceRange(ofBlock: card.block)?.lowerBound,
                 cardStart >= shownEnd
@@ -2578,12 +2582,18 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the areas of a unit that fade in, in the coordinates of the unit.
     ///
+    /// The areas cover the lines of every tile that reaches into the drawn part of the reply.
+    ///
     /// A unit that is new fades in with its first word, except for the words that start later. What
     /// starts with the unit's card fades in with the card, so it gives no area.
     ///
     /// - Returns: `nil` while a new style waits for the layout, which then shows what it showed
     ///   before.
-    private func fadingAreas(of unit: PlacedUnit, in reply: ReplyLayout) -> [FadeArea]? {
+    private func fadingAreas(
+        of unit: PlacedUnit,
+        in reply: ReplyLayout,
+        near area: CGRect
+    ) -> [FadeArea]? {
         guard let fades, let root = reply.shownUnit(unit.id)?.unit.block.records.first,
             fades.isFading(Int(root.start)..<Int(max(root.start, root.end)), now: currentTime())
         else {
@@ -2598,7 +2608,17 @@ package final class MarkdownSurfaceView: UIView {
             ranges.removeAll { $0.start == start }
             unitStart = unitStart == start ? nil : unitStart
         }
-        return FadeArea.areas(of: ranges, unitStart: unitStart, in: unit.layout, text: text)
+        let heights = area.insetBy(dx: 0, dy: -ReplyLayout.maximumTileHeight)
+        return FadeArea.areas(
+            of: ranges,
+            unitStart: unitStart,
+            in: unit.layout,
+            lines: unit.layout.lineIndices(
+                drawingIn: heights.minY..<heights.maxY,
+                placedAt: unit.top
+            ),
+            text: text
+        )
     }
 
     /// Fades in the text that strips draw.
@@ -2624,7 +2644,7 @@ package final class MarkdownSurfaceView: UIView {
                 width: bounds.width + 2 * StripRenderer.horizontalMargin,
                 height: extent.upperBound - extent.lowerBound
             )
-            areas += (fadingAreas(of: unit, in: reply) ?? []).map { area in
+            areas += (fadingAreas(of: unit, in: reply, near: area) ?? []).map { area in
                 FadeArea(
                     frame: area.frame.offsetBy(dx: 0, dy: unit.top).intersection(box),
                     start: area.start
@@ -3770,7 +3790,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
-        if let start = fadeStart(at: SourcedText.source(ofWhole: Int(image.id))) {
+        if let start = fadeStart(at: Int(image.id)) {
             host.view.layer.fadeIn(from: start)
         }
         addHidden(host.view, of: host.controller)
@@ -4389,7 +4409,7 @@ package final class MarkdownSurfaceView: UIView {
             self?.copyCode(of: id.block)
         }
         card.fadeStart =
-            id.formulaPiece.map { fadeStart(at: SourcedText.source(ofWhole: $0.formula)) }
+            id.formulaPiece.map { fadeStart(at: $0.formula) }
             ?? fadeStart(ofBlock: id.block)
         addGestureRecognizer(card.scrollView.panGestureRecognizer)
         addGestureRecognizer(card.touchRecognizer)

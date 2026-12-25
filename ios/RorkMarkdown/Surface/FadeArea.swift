@@ -21,6 +21,7 @@ struct FadeArea: Equatable {
     ///   - unitStart: The time at which everything else in the unit starts to fade in, or `nil` when
     ///     it shows already.
     ///   - layout: The unit's layout.
+    ///   - lines: The indices of the lines to look at, which a table row does not need.
     ///   - text: The text of the layout.
     /// - Returns: The areas in the coordinates of the unit.
     @MainActor
@@ -28,6 +29,7 @@ struct FadeArea: Equatable {
         of ranges: [(range: Range<Int>, start: CFTimeInterval)],
         unitStart: CFTimeInterval?,
         in layout: any UnitLayout,
+        lines: RangeSet<Int>,
         text: SourcedText
     ) -> [FadeArea] {
         let ranges = ranges.filter { $0.start != unitStart }
@@ -37,7 +39,7 @@ struct FadeArea: Equatable {
                 areas += frames.map { FadeArea(frame: $0, start: piece.start) }
             }
         } else {
-            for line in layout.lines.indices {
+            for line in lines.ranges.joined() {
                 let start = layout.start(ofLine: line)
                 let end = line + 1 < layout.lines.count ? layout.start(ofLine: line + 1) : .max
                 let onLine = ranges.filter {
@@ -124,8 +126,9 @@ struct FadeArea: Equatable {
             return
         }
         let last = pieces.count - 1
-        pieces[0].extent = everywhere.minX...pieces[0].extent.upperBound
-        pieces[last].extent = pieces[last].extent.lowerBound...everywhere.maxX
+        let (first, right) = (pieces[0].extent, pieces[last].extent)
+        pieces[0].extent = min(everywhere.minX, first.lowerBound)...first.upperBound
+        pieces[last].extent = right.lowerBound...max(everywhere.maxX, right.upperBound)
         areas += pieces.map { area($0.extent, start: $0.start) }
     }
 
@@ -166,10 +169,10 @@ struct FadeArea: Equatable {
 
     /// A box around everything that a unit can draw, in the coordinates of the unit.
     private static let everywhere = CGRect(
-        x: -100_000,
-        y: -100_000,
-        width: 200_000,
-        height: 200_000
+        x: -1_000_000,
+        y: -1_000_000,
+        width: 2_000_000,
+        height: 2_000_000
     )
 
     /// The largest gap in points between two characters that still count as next to each other.

@@ -126,6 +126,12 @@ private let growths = [
         newText: "\u{2066}x"
     ),
     Growth(
+        testDescription: "a price that waits for the end of its item",
+        text: "- $5",
+        added: "\n- a day",
+        newText: "$5\n•\ta day"
+    ),
+    Growth(
         testDescription: "a character reference",
         text: "Fish &amp; chips",
         added: " &amp; peas",
@@ -213,15 +219,25 @@ private final class FadingReply {
     /// The number of layers that still fade in.
     func fades(in view: MarkdownSurfaceView? = nil) -> Int {
         func count(_ layer: CALayer) -> Int {
-            let animations = (layer.animationKeys() ?? []).compactMap(layer.animation(forKey:))
-            let fades = animations.filter { fade in
-                (fade as? CABasicAnimation)?.keyPath == "opacity"
-                    && fade.beginTime + fade.duration > now
-            }
             let layers = (layer.sublayers ?? []) + [layer.mask].compactMap(\.self)
-            return layers.reduce(fades.count) { $0 + count($1) }
+            return layers.reduce(fades(layer) ? 1 : 0) { $0 + count($1) }
         }
         return count((view ?? surface).layer)
+    }
+
+    /// The number of views in the surface that still fade in as a whole.
+    func fadingViews() -> Int {
+        func count(_ view: UIView) -> Int {
+            view.subviews.reduce(fades(view.layer) ? 1 : 0) { $0 + count($1) }
+        }
+        return count(surface)
+    }
+
+    private func fades(_ layer: CALayer) -> Bool {
+        (layer.animationKeys() ?? []).compactMap(layer.animation(forKey:)).contains { fade in
+            (fade as? CABasicAnimation)?.keyPath == "opacity"
+                && fade.beginTime + fade.duration > now
+        }
     }
 }
 
@@ -288,7 +304,7 @@ func waitingContentFadesIn() async throws {
     reply.jobs.isHolding = true
     reply.document.update(text: "The period of a swing\n\n```\nlet width = 1\n", isComplete: false)
     reply.layOutSurface()
-    #expect(reply.fades() > 0, "The view of the code block appeared at once.")
+    #expect(reply.fadingViews() > 0, "The view of the code block appeared at once.")
     reply.wait()
     reply.jobs.isHolding = false
     reply.jobs.startNext()
@@ -300,5 +316,5 @@ func waitingContentFadesIn() async throws {
     await reply.show(code + "![Swing](https://exam")
     reply.wait()
     await reply.show(code + "![Swing](https://example.com/swing.png)")
-    #expect(reply.fades() > 0, "The image appeared at once.")
+    #expect(reply.fadingViews() > 0, "The image appeared at once.")
 }
