@@ -81,6 +81,7 @@ final class StreamedDocument {
         }
         let delivery = consumer.receive(patch)
         precondition(delivery.outcome == .applied, "The patch was not applied: \(delivery)")
+        precondition(consumer.plainTextFrom == nil, "The parser gave up on part of the source.")
         return delivery.changes
     }
 }

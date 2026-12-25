@@ -1,7 +1,8 @@
 import Foundation
-import RorkMarkdown
 import Testing
 import UIKit
+
+@testable import RorkMarkdown
 
 /// A block that ``TextKitLayout`` and ``CoreBlockLayout`` break and stack into the same lines.
 struct MatchedBlock {
@@ -198,7 +199,7 @@ private func lineInk(_ index: Int, of layout: CoreBlockLayout, size: TextSize) -
     return canvas.inkBounds?.offsetBy(dx: 0, dy: top)
 }
 
-/// No line of a block draws into the lines above it.
+/// No line of a block draws into the lines above it, also where they belong to two units.
 ///
 /// The rule of a quote runs on from line to line, so it is left out here.
 @Test(
@@ -212,25 +213,32 @@ func coreLinesKeepTheirInkApart(size: TextSize) throws {
     let pixel = 1 / InkCanvas.scale
     var overlaps: [String] = []
     for sample in try LayoutSamples.all() + drawingSamples {
-        for (blockIndex, unit) in sample.document.units.enumerated() {
-            let layout = try CoreBlockLayout(
-                unit: unit,
-                style: style,
-                width: LayoutSample.width,
-                fonts: fonts
-            )
+        for (partIndex, part) in sample.document.parts.enumerated() {
+            var top: CGFloat = 0
+            var above: CoreBlockLayout?
             var inkBottom = -CGFloat.infinity
-            for index in layout.lines.indices {
-                guard let ink = lineInk(index, of: layout, size: size) else {
-                    continue
+            for unitIndex in 0..<part.count {
+                let layout = try CoreBlockLayout(
+                    unit: part[unitIndex],
+                    style: style,
+                    width: LayoutSample.width,
+                    fonts: fonts
+                )
+                top += above.map { ReplyLayout.distance(from: $0, to: layout) } ?? 0
+                above = layout
+                for index in layout.lines.indices {
+                    guard let ink = lineInk(index, of: layout, size: size) else {
+                        continue
+                    }
+                    if top + ink.minY < inkBottom - pixel {
+                        overlaps.append(
+                            "\(sample.name) part \(partIndex) unit \(unitIndex) line \(index) has "
+                                + "ink from \(top + ink.minY), and the lines above have ink down "
+                                + "to \(inkBottom)"
+                        )
+                    }
+                    inkBottom = max(inkBottom, top + ink.maxY)
                 }
-                if ink.minY < inkBottom - pixel {
-                    overlaps.append(
-                        "\(sample.name) block \(blockIndex) line \(index) has ink from "
-                            + "\(ink.minY), and the lines above have ink down to \(inkBottom)"
-                    )
-                }
-                inkBottom = max(inkBottom, ink.maxY)
             }
         }
     }
