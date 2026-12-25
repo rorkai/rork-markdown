@@ -473,7 +473,7 @@ func shortenedListLaysOutAfterDeepScroll() async throws {
     reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
     reply.ensureLayout(in: 6_000..<6_300)
-    reply.show(short)
+    reply.update(from: long, to: short)
     reply.anchor = 0
     reply.ensureLayout(in: 0..<300)
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 300)
@@ -671,22 +671,22 @@ func firstScreenInsideUnfinishedBlock() async throws {
 @Test(
     "A full replacement shows its own plain text when the old text had the same offset and length"
 )
-func fullReplacementReplacesPlainText() async {
+func fullReplacementReplacesPlainText() async throws {
     let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
-    reply.showPlainText("First")
+    try reply.showPlainText("First")
     await reply.laidOut()
-    reply.showPlainText("Other")
+    try reply.showPlainText("Other")
     await reply.laidOut()
     #expect(reply.allUnits().map(\.layout.text) == ["Other"])
 }
 
 @MainActor
 @Test("A plain text tail is estimated with a line for each line ending, a CRLF counting once")
-func plainTextTailEstimateCountsLineEndings() async {
+func plainTextTailEstimateCountsLineEndings() async throws {
     let text = (1...8).map { "Line \($0) of a short poem" }.joined(separator: "\r\n")
     let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
     reply.synchronousBudget = .zero
-    reply.showPlainText(text)
+    try reply.showPlainText(text)
     let estimate = reply.height
     await reply.laidOut()
     #expect(abs(estimate - reply.height) < reply.height / 10, "\(estimate) for \(reply.height)")
@@ -2869,7 +2869,7 @@ func fullReplacementDropsRunningLayouts() async {
     let jobs = HeldJobs()
     let reply = unlaidOut(first, jobs: jobs)
     jobs.startNext()
-    reply.show(second)
+    reply.restart(with: second)
     await jobs.held()
     #expect(reply.allUnits().isEmpty)
     jobs.isHolding = false

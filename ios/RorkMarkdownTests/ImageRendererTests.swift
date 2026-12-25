@@ -80,15 +80,14 @@ func estimatesCountImages() async {
 @MainActor
 @Test("A new renderer draws a list that a replacement made shorter than its laid-out part")
 func newRendererDrawsShortenedList() {
-    func show(itemCount: Int, in reply: ReplyLayout) {
-        let list = TestDocument([
+    func list(itemCount: Int) -> TestDocument {
+        TestDocument([
             .list(
                 TestList(
                     items: (1...itemCount).map { _ in (nil, [.paragraph([.image("a.png", "a")])]) }
                 )
             )
         ])
-        reply.show(list)
     }
     let reply = ReplyLayout(
         width: LayoutSample.width,
@@ -96,11 +95,12 @@ func newRendererDrawsShortenedList() {
         schedule: { _ in }
     )
     reply.synchronousBudget = .zero
-    show(itemCount: 400, in: reply)
+    let long = list(itemCount: 400)
+    reply.show(long)
     reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
     reply.ensureLayout(in: 6_000..<6_300)
-    show(itemCount: 10, in: reply)
+    reply.update(from: long, to: list(itemCount: 10))
     reply.setImageRenderer(ImageRenderer(BoxRenderer()))
     reply.anchor = 0
     reply.ensureLayout(in: 0..<300)

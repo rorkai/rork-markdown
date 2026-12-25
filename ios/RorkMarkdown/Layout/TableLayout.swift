@@ -306,7 +306,7 @@ package struct TableLayout {
 
     /// Returns how many cells a row has.
     private static func cellCount(of unit: LayoutUnit) -> Int {
-        unit.block.records.count { $0.kind == .cell }
+        unit.records.count { $0.kind == .cell }
     }
 
     /// Chooses the cells that an estimate of the columns measures, at most ``largestSample``.
@@ -344,11 +344,11 @@ package struct TableLayout {
         for index in first..<min(units.count, first + comparedRowCount)
         where !whole.contains(index) {
             let unit = units[units.startIndex + index]
-            guard recordCount + unit.block.records.count <= comparedRecordCount else {
+            guard recordCount + unit.records.count <= comparedRecordCount else {
                 comparesEveryRow = false
                 continue
             }
-            recordCount += unit.block.records.count
+            recordCount += unit.records.count
             let lengths = TableRow.textLengths(ofCellsIn: unit)
             for (column, length) in lengths.prefix(columnCount).enumerated()
             where length > (longest[column].count < count ? 0 : longest[column][count - 1].length) {

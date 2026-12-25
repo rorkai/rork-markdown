@@ -563,6 +563,7 @@ dependencies = [
  "icu_segmenter",
  "parley_engine",
  "read-fonts",
+ "rork-markdown-core",
  "rork-markdown-math",
  "rustix",
 ]

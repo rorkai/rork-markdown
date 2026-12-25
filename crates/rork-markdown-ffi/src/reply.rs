@@ -1,0 +1,819 @@
+//! The exports that split a reply into parts and units, and that lend what a unit holds.
+
+use std::mem::{self, MaybeUninit, offset_of};
+use std::panic::{self, AssertUnwindSafe};
+use std::ptr;
+use std::sync::Arc;
+
+use rork_markdown_core::{Record, RecordKind};
+use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::reply::{
+    self, Container, CutContainer, LayoutUnit, PartChange, PartContent, ReplyChange, ReplyLayout,
+};
+
+use crate::layout::{
+    RMD_NO_INDEX, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdWritingDirection, pointer,
+};
+use crate::{
+    Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdParser, RmdStatus, clear, discard,
+    guarded, input, panic_if_selected,
+};
+
+/// The kind of a record, with the number that `docs/PatchFormat.md` gives it.
+pub type RmdRecordKind = u16;
+
+/// A paragraph.
+pub const RMD_RECORD_PARAGRAPH: RmdRecordKind = 1_u16;
+
+/// A heading. Flag bit 0 marks a setext heading, and value 0 is the level from 1 to 6.
+pub const RMD_RECORD_HEADING: RmdRecordKind = 2_u16;
+
+/// A block quote.
+pub const RMD_RECORD_QUOTE: RmdRecordKind = 3_u16;
+
+/// A list. Flag bit 0 marks an ordered list and bit 1 a loose one. Value 0 is the start number of
+/// an ordered list and value 1 the ASCII code of its delimiter.
+pub const RMD_RECORD_LIST: RmdRecordKind = 4_u16;
+
+/// A list item. Flag bit 0 marks a task and bit 1 a checked task.
+pub const RMD_RECORD_ITEM: RmdRecordKind = 5_u16;
+
+/// A code block. Flag bit 0 marks a fenced block, and its string is the info string.
+pub const RMD_RECORD_CODE: RmdRecordKind = 6_u16;
+
+/// A display math block.
+pub const RMD_RECORD_MATH: RmdRecordKind = 7_u16;
+
+/// A table. Value 0 is the number of columns.
+pub const RMD_RECORD_TABLE: RmdRecordKind = 8_u16;
+
+/// A table row. Flag bit 0 marks the header row.
+pub const RMD_RECORD_ROW: RmdRecordKind = 9_u16;
+
+/// A table cell. Value 0 is the alignment, which is 0 for none, 1 for left, 2 for center and 3 for
+/// right.
+pub const RMD_RECORD_CELL: RmdRecordKind = 10_u16;
+
+/// A thematic break, which has no children.
+pub const RMD_RECORD_THEMATIC_BREAK: RmdRecordKind = 11_u16;
+
+/// A raw HTML block, which holds one segment for each line.
+pub const RMD_RECORD_HTML: RmdRecordKind = 12_u16;
+
+/// A segment that shows its source range unchanged.
+pub const RMD_RECORD_TEXT: RmdRecordKind = 32_u16;
+
+/// A segment that shows its string instead of its source range.
+pub const RMD_RECORD_REPLACED: RmdRecordKind = 33_u16;
+
+/// Emphasis.
+pub const RMD_RECORD_EMPHASIS: RmdRecordKind = 34_u16;
+
+/// Strong emphasis.
+pub const RMD_RECORD_STRONG: RmdRecordKind = 35_u16;
+
+/// Strikethrough.
+pub const RMD_RECORD_STRIKETHROUGH: RmdRecordKind = 36_u16;
+
+/// A code span.
+pub const RMD_RECORD_CODE_SPAN: RmdRecordKind = 37_u16;
+
+/// A link. Flag bit 0 marks an autolink. Its strings are the destination and the title.
+pub const RMD_RECORD_LINK: RmdRecordKind = 38_u16;
+
+/// An image. Its strings are the destination and the title.
+pub const RMD_RECORD_IMAGE: RmdRecordKind = 39_u16;
+
+/// Inline math.
+pub const RMD_RECORD_INLINE_MATH: RmdRecordKind = 40_u16;
+
+/// An inline HTML tag, which holds the segments of the tag.
+pub const RMD_RECORD_INLINE_HTML: RmdRecordKind = 41_u16;
+
+const _: () = {
+    assert!(RMD_RECORD_PARAGRAPH == RecordKind::Paragraph as u16);
+    assert!(RMD_RECORD_HEADING == RecordKind::Heading as u16);
+    assert!(RMD_RECORD_QUOTE == RecordKind::Quote as u16);
+    assert!(RMD_RECORD_LIST == RecordKind::List as u16);
+    assert!(RMD_RECORD_ITEM == RecordKind::Item as u16);
+    assert!(RMD_RECORD_CODE == RecordKind::Code as u16);
+    assert!(RMD_RECORD_MATH == RecordKind::Math as u16);
+    assert!(RMD_RECORD_TABLE == RecordKind::Table as u16);
+    assert!(RMD_RECORD_ROW == RecordKind::Row as u16);
+    assert!(RMD_RECORD_CELL == RecordKind::Cell as u16);
+    assert!(RMD_RECORD_THEMATIC_BREAK == RecordKind::ThematicBreak as u16);
+    assert!(RMD_RECORD_HTML == RecordKind::Html as u16);
+    assert!(RMD_RECORD_TEXT == RecordKind::Text as u16);
+    assert!(RMD_RECORD_REPLACED == RecordKind::Replaced as u16);
+    assert!(RMD_RECORD_EMPHASIS == RecordKind::Emphasis as u16);
+    assert!(RMD_RECORD_STRONG == RecordKind::Strong as u16);
+    assert!(RMD_RECORD_STRIKETHROUGH == RecordKind::Strikethrough as u16);
+    assert!(RMD_RECORD_CODE_SPAN == RecordKind::CodeSpan as u16);
+    assert!(RMD_RECORD_LINK == RecordKind::Link as u16);
+    assert!(RMD_RECORD_IMAGE == RecordKind::Image as u16);
+    assert!(RMD_RECORD_INLINE_MATH == RecordKind::InlineMath as u16);
+    assert!(RMD_RECORD_INLINE_HTML == RecordKind::InlineHtml as u16);
+};
+
+/// The flag of an inline formula whose closing `$` can still arrive and whose text shows meanwhile,
+/// after `rmd_reply_layout_show_waiting_text`.
+pub const RMD_RECORD_SHOWS_WAITING_TEXT: u16 = 1_u16 << 15;
+
+/// The number of lines of code, HTML or a long display formula in each unit but the last one.
+pub const RMD_LINES_PER_UNIT: u32 = 32_u32;
+
+/// The number of low bits of a part's id that hold the id of its block.
+///
+/// The bits above them hold the position of the part among the pieces of its block, which is 0 for
+/// a block that stays whole.
+pub const RMD_PART_BLOCK_BITS: u32 = 40_u32;
+
+/// The bit that marks the id of a part of plain text, whose low bits hold its position.
+pub const RMD_PLAIN_TEXT_PART: u64 = 1_u64 << 63;
+
+const _: () = {
+    assert!(RMD_RECORD_SHOWS_WAITING_TEXT == reply::SHOWS_WAITING_TEXT);
+    assert!(RMD_LINES_PER_UNIT as usize == reply::LINES_PER_UNIT);
+    assert!(RMD_PART_BLOCK_BITS == reply::PART_BLOCK_BITS);
+    assert!(RMD_PLAIN_TEXT_PART == reply::PLAIN_TEXT_PART);
+};
+
+/// One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
+///
+/// The records of a unit are in preorder. Offsets count UTF-16 code units from the start of the
+/// reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdRecord {
+    /// The kind of the record.
+    pub kind: RmdRecordKind,
+    /// Flags whose meaning depends on the kind.
+    pub flags: u16,
+    /// The depth below the block's root, at most 63.
+    pub depth: u16,
+    /// The number of records in the subtree that this record starts.
+    pub size: u32,
+    /// The offset where the record's source starts.
+    pub start: u32,
+    /// The offset where the record's source ends.
+    pub end: u32,
+    /// Values whose meaning depends on the kind. A kind with one string holds its index among the
+    /// unit's strings at value 0, and a kind with two strings holds the other one at value 1. Only
+    /// the first unit of a code block has its info string, which is empty in the others.
+    pub values: [u32; 4],
+}
+
+/// A list, an item or a quote around the first record of a unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdContainer {
+    /// The index of the container's record in the block.
+    pub record: u32,
+    /// The position among the container's children of the child that holds the first record.
+    pub position: u32,
+    /// The number of digits that an ordered list keeps room for, or 0 for another container.
+    pub marker_digits: u32,
+}
+
+/// A list, an item or a quote of which a unit lacks the children before a card or after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdCutContainer {
+    /// The index of the container's record in the unit. Its first child in the unit comes right
+    /// after it.
+    pub record: u32,
+    /// The position of that child among all of the container's children. An item that is a cut
+    /// container started above the card, so the unit draws no marker for it.
+    pub first_position: u32,
+    /// The number of digits that an ordered list keeps room for, or 0 for another container.
+    pub marker_digits: u32,
+}
+
+const _: () = {
+    assert!(size_of::<RmdRecord>() == size_of::<Record>());
+    assert!(align_of::<RmdRecord>() == align_of::<Record>());
+    assert!(offset_of!(RmdRecord, kind) == offset_of!(Record, kind));
+    assert!(offset_of!(RmdRecord, flags) == offset_of!(Record, flags));
+    assert!(offset_of!(RmdRecord, depth) == offset_of!(Record, depth));
+    assert!(offset_of!(RmdRecord, size) == offset_of!(Record, size));
+    assert!(offset_of!(RmdRecord, start) == offset_of!(Record, start));
+    assert!(offset_of!(RmdRecord, end) == offset_of!(Record, end));
+    assert!(offset_of!(RmdRecord, values) == offset_of!(Record, values));
+    assert!(size_of::<RmdContainer>() == size_of::<Container>());
+    assert!(offset_of!(RmdContainer, record) == offset_of!(Container, record));
+    assert!(offset_of!(RmdContainer, position) == offset_of!(Container, position));
+    assert!(offset_of!(RmdContainer, marker_digits) == offset_of!(Container, marker_digits));
+    assert!(size_of::<RmdCutContainer>() == size_of::<CutContainer>());
+    assert!(offset_of!(RmdCutContainer, record) == offset_of!(CutContainer, record));
+    assert!(
+        offset_of!(RmdCutContainer, first_position) == offset_of!(CutContainer, first_position)
+    );
+    assert!(offset_of!(RmdCutContainer, marker_digits) == offset_of!(CutContainer, marker_digits));
+};
+
+/// What a part of a block holds.
+pub type RmdPartContent = u32;
+
+/// A whole block, or the text of a list or a quote without any code block or table on a card.
+pub const RMD_PART_TEXT: RmdPartContent = 0_u32;
+
+/// The markers of the list items whose first content is the card in the next part. They belong
+/// beside the card instead of above it.
+pub const RMD_PART_MARKER: RmdPartContent = 1_u32;
+
+/// A code block or a table inside a list or a quote, on a card of its own.
+pub const RMD_PART_CARD: RmdPartContent = 2_u32;
+
+/// How a part of a reply changed.
+pub type RmdPartChange = u32;
+
+/// The reply had no part with this id before.
+pub const RMD_PART_NEW: RmdPartChange = 0_u32;
+
+/// The part has another content than before, such as a card in place of text.
+pub const RMD_PART_REPLACED: RmdPartChange = 1_u32;
+
+/// The units from `first_unit` on changed.
+pub const RMD_PART_UNITS_CHANGED: RmdPartChange = 2_u32;
+
+/// A part of the reply that a change touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdChangedPart {
+    /// The id of the part.
+    pub id: u64,
+    /// The index of the part among all parts of the reply after the change.
+    pub index: usize,
+    /// The number of units that the part has after the change, which is at least 1.
+    pub unit_count: usize,
+    /// How the part changed.
+    pub change: RmdPartChange,
+    /// The index of the first unit that changed, or 0 unless `change` is
+    /// `RMD_PART_UNITS_CHANGED`. If the part only lost units at its end, it is the index of the
+    /// last one that stayed.
+    pub first_unit: u32,
+    /// The index in the block of the first record that changed, or 0 unless `change` is
+    /// `RMD_PART_UNITS_CHANGED`.
+    pub first_record: u32,
+}
+
+/// What changed in the parts of a reply.
+///
+/// The pointers stay valid until the reply layout is freed or a call follows the parser or shows
+/// text again, even one that changes nothing. Reading units keeps them valid. Each pointer is null
+/// when its count is 0.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdReplyChange {
+    /// The parts that changed, from top to bottom. The other parts keep their order.
+    pub parts: *const RmdChangedPart,
+    /// The number of `parts`.
+    pub part_count: usize,
+    /// The ids of the parts that are gone. After a reset of the parser every part is new, and the
+    /// list leaves out the earlier ones.
+    pub removed: *const u64,
+    /// The number of `removed`.
+    pub removed_count: usize,
+    /// The offset in UTF-16 code units where text starts that no part shows, because it can still
+    /// turn out to be a formula, or `RMD_NO_INDEX` when no text waits.
+    pub waiting_start: u32,
+}
+
+/// The parts of a reply that stack from top to bottom, each split into units.
+///
+/// Create one with `rmd_reply_layout_create` and free it with `rmd_reply_layout_free`. A list or a
+/// quote with code blocks or tables inside gives a part for each of its pieces, and every other
+/// block is one part. Text that the parser does not read comes after the blocks, as parts of whole
+/// lines. The host never reads the fields.
+#[derive(Debug, Default)]
+pub struct RmdReplyLayout {
+    reply: ReplyLayout,
+    parts: Vec<RmdChangedPart>,
+    removed: Vec<u64>,
+}
+
+/// One part of a block that lays out on its own, with its own copy of the records, the strings and
+/// the text that it reads.
+///
+/// `rmd_reply_layout_unit` gives one, and `rmd_layout_unit_free` frees it. It never changes, and it
+/// stays valid after its reply layout changes or is freed. Several threads can read it at once. The
+/// host never reads the fields.
+#[derive(Debug)]
+pub struct RmdLayoutUnit {
+    unit: Arc<LayoutUnit>,
+}
+
+/// What a unit holds, which `rmd_layout_unit_contents` gives.
+///
+/// The pointers stay valid until the host frees the unit, and each is null when its count is 0.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdLayoutUnitContents {
+    /// The id of the block that holds the unit.
+    pub block: u64,
+    /// The records around the unit's own ones, outermost first, and then those. They cover only the
+    /// unit, so the unit stays the same when the block grows after it.
+    pub records: *const RmdRecord,
+    /// The number of `records`.
+    pub record_count: usize,
+    /// The part of the source that the unit covers.
+    pub text: *const u16,
+    /// The number of UTF-16 code units in `text`.
+    pub text_length: usize,
+    /// The strings that the records reference, one after the other in UTF-8.
+    pub strings: *const u8,
+    /// The number of bytes in `strings`.
+    pub strings_length: usize,
+    /// The offset in `strings` where each string ends and the next one starts.
+    pub string_ends: *const u32,
+    /// The number of `string_ends`.
+    pub string_count: usize,
+    /// The records that hold the unit's own ones and that other units can share, outermost first.
+    /// Those around a card come first, and `records` lacks them. `records` starts with the others.
+    pub containers: *const RmdContainer,
+    /// The number of `containers`.
+    pub container_count: usize,
+    /// The records of the lists, items and quotes around a card, which cover only the unit.
+    pub card_containers: *const RmdRecord,
+    /// The number of `card_containers`.
+    pub card_container_count: usize,
+    /// The lists, items and quotes that the unit holds in part, because a card splits them.
+    pub cuts: *const RmdCutContainer,
+    /// The number of `cuts`.
+    pub cut_count: usize,
+    /// The indexes in `records` of the quotes that go on below the unit. Their rules reach the
+    /// bottom of the unit, where the rules beside the card start.
+    pub open_quotes: *const u32,
+    /// The number of `open_quotes`.
+    pub open_quote_count: usize,
+    /// The offset of `text` in the reply.
+    pub text_start: u32,
+    /// The index in the block of the unit's first record that no other unit has.
+    pub first_record: u32,
+    /// The position of the unit's first child among the children of the block's root, or
+    /// `RMD_NO_INDEX` when the unit does not start with the root of a block that splits into its
+    /// children. That child comes right after the root in `records`.
+    pub first_child: u32,
+    /// The position after the unit's last child, or `RMD_NO_INDEX` as for `first_child`.
+    pub end_child: u32,
+    /// The number of digits that the block's root keeps room for when it is an ordered list, or 0.
+    pub marker_digits: u32,
+    /// The width of the text in half ems.
+    pub half_ems: u32,
+    /// The number of paragraphs, headings, table rows and lines of code.
+    pub paragraph_count: u32,
+    /// The number of line breaks in the text, hard or soft, with a CRLF as one.
+    pub line_break_count: u32,
+    /// What the unit's part of the block holds.
+    pub content: RmdPartContent,
+    /// The direction of the text around a card, which decides the side that the card leaves free
+    /// and that its markers lie on. It is `RMD_WRITING_DIRECTION_NATURAL` when no text gives one
+    /// and in a unit of text.
+    pub direction: RmdWritingDirection,
+    /// Whether the unit holds an image outside the cells of a table.
+    pub has_images: bool,
+}
+
+/// Creates the layout of an empty reply.
+///
+/// On `RMD_OK`, `*out_layout` holds a reply layout that the caller owns and frees with
+/// `rmd_reply_layout_free`. A null `out_layout` returns `RMD_INVALID_ARGUMENT`. A panic leaves
+/// `*out_layout` null, and there is nothing to free.
+///
+/// # Safety
+///
+/// `out_layout` is null or points to aligned storage for a pointer, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_reply_layout_create(
+    out_layout: Option<&mut MaybeUninit<*mut RmdReplyLayout>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(out_layout) = clear(out_layout, ptr::null_mut()) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let layout = Box::new(RmdReplyLayout::default());
+        panic_if_selected(Function::ReplyLayoutCreate);
+        *out_layout = Box::into_raw(layout);
+        RMD_OK
+    })
+}
+
+/// Follows the blocks that a parser found and returns what changed in the parts of the reply.
+///
+/// The host calls it after the calls that change the parser. One call can follow several of them.
+/// The work grows with the end of the reply that changed, as long as the layout follows the same
+/// parser. A layout can move on to a new parser of the same generation that no layout has followed
+/// yet. It then reads the whole reply and finds what differs.
+///
+/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+/// null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
+/// returns `RMD_POISONED`. The call reads the parser only while it runs. A panic poisons the parser
+/// and leaves the layout empty, without telling which parts are gone.
+///
+/// # Safety
+///
+/// `layout` is null or a reply layout from `rmd_reply_layout_create`, and `parser` is null or a
+/// parser from `rmd_parser_create`. No other thread is using either. `out_change` is null or points
+/// to aligned storage for the change, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_reply_layout_update(
+    layout: Option<&mut RmdReplyLayout>,
+    parser: Option<&mut RmdParser>,
+    out_change: Option<&mut MaybeUninit<RmdReplyChange>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_change = clear(out_change, RmdReplyChange::empty());
+        let (Some(layout), Some(parser), Some(out_change)) = (layout, parser, out_change) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let change = parser.call(Function::ReplyLayoutUpdate, |state| {
+            layout.reply.update(&mut state.parser)
+        });
+        match change {
+            Ok(change) => {
+                *out_change = layout.lend(&change);
+                RMD_OK
+            }
+            Err(status) => {
+                if status == RMD_PANIC {
+                    *layout = RmdReplyLayout::default();
+                }
+                status
+            }
+        }
+    })
+}
+
+/// Shows a whole reply as plain text in place of its blocks, after its parser failed.
+///
+/// `bytes` holds the UTF-8 text of the reply so far. When the reply grows, the host passes all of
+/// it again, and the call splits only the last part again. A text that does not start with the text
+/// of the last call needs a new layout.
+///
+/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says.
+/// `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The
+/// call keeps no pointer to `bytes`. A panic leaves the layout empty.
+///
+/// # Safety
+///
+/// `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+/// `bytes` points to `len` readable bytes unless `len` is 0. `out_change` is null or points to
+/// aligned storage for the change, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_reply_layout_show_plain_text(
+    layout: Option<&mut RmdReplyLayout>,
+    bytes: *const u8,
+    len: usize,
+    out_change: Option<&mut MaybeUninit<RmdReplyChange>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_change = clear(out_change, RmdReplyChange::empty());
+        let (Some(layout), Some(out_change)) = (layout, out_change) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        // SAFETY: The caller guarantees that `bytes` points to `len` readable bytes unless `len`
+        // is 0, and `input` checks the null pointer.
+        let Some(bytes) = (unsafe { input(bytes, len) }) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        layout.change(Function::ReplyLayoutShowPlainText, out_change, |reply| {
+            reply.show_plain_text(&String::from_utf8_lossy(bytes))
+        })
+    })
+}
+
+/// Shows the text that waits, because it can still turn out to be a formula, until the parser knows
+/// what it is.
+///
+/// The text starts at the `waiting_start` of the last change. A call while no text waits changes
+/// nothing.
+///
+/// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+/// null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
+///
+/// # Safety
+///
+/// `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+/// `out_change` is null or points to aligned storage for the change, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_reply_layout_show_waiting_text(
+    layout: Option<&mut RmdReplyLayout>,
+    out_change: Option<&mut MaybeUninit<RmdReplyChange>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_change = clear(out_change, RmdReplyChange::empty());
+        let (Some(layout), Some(out_change)) = (layout, out_change) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        layout.change(
+            Function::ReplyLayoutShowWaitingText,
+            out_change,
+            ReplyLayout::show_waiting_text,
+        )
+    })
+}
+
+/// Returns a unit of a part.
+///
+/// On `RMD_OK`, `*out_unit` holds a unit that the caller owns and frees with
+/// `rmd_layout_unit_free`. An index that is not less than the number of parts or units returns
+/// `RMD_INVALID_ARGUMENT`, and so does a null argument. A panic leaves `*out_unit` null.
+///
+/// # Safety
+///
+/// `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is
+/// changing. `out_unit` is null or points to aligned storage for a pointer, which may be
+/// uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_reply_layout_unit(
+    layout: Option<&RmdReplyLayout>,
+    part: usize,
+    unit: usize,
+    out_unit: Option<&mut MaybeUninit<*mut RmdLayoutUnit>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_unit = clear(out_unit, ptr::null_mut());
+        let (Some(layout), Some(out_unit)) = (layout, out_unit) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let part = layout.reply.part(part);
+        let Some(unit) = part.and_then(|(_, units)| units.units().get(unit)) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::ReplyLayoutUnit);
+        let unit = Arc::clone(unit);
+        *out_unit = Box::into_raw(Box::new(RmdLayoutUnit { unit }));
+        RMD_OK
+    })
+}
+
+/// Frees a reply layout and sets the caller's pointer to null.
+///
+/// The units that the caller took from it stay valid. A null `layout` returns
+/// `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and returns `RMD_OK`. If
+/// freeing it panics, the call returns `RMD_PANIC` and the pointer is null anyway.
+///
+/// # Safety
+///
+/// `layout` is null or points to a null pointer or to a reply layout from
+/// `rmd_reply_layout_create` that nothing else frees or uses.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_reply_layout_free(
+    layout: Option<&mut *mut RmdReplyLayout>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(slot) = layout else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let raw = mem::replace(slot, ptr::null_mut());
+        if !raw.is_null() {
+            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library
+            // and that nothing else frees or uses it. The caller's pointer is already null.
+            let layout = unsafe { Box::from_raw(raw) };
+            panic_if_selected(Function::ReplyLayoutFree);
+            drop(layout);
+        }
+        RMD_OK
+    })
+}
+
+/// Returns what a unit holds.
+///
+/// On `RMD_OK`, `*out_contents` holds pointers into the unit, which stay valid until the host frees
+/// the unit. A null argument returns `RMD_INVALID_ARGUMENT`. Several threads may call it for one
+/// unit at once. A panic leaves `*out_contents` without records.
+///
+/// # Safety
+///
+/// `unit` is null or a unit from `rmd_reply_layout_unit` that has not been freed. `out_contents` is
+/// null or points to aligned storage for the contents, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_layout_unit_contents(
+    unit: Option<&RmdLayoutUnit>,
+    out_contents: Option<&mut MaybeUninit<RmdLayoutUnitContents>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_contents = clear(out_contents, RmdLayoutUnitContents::empty());
+        let (Some(unit), Some(out_contents)) = (unit, out_contents) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::LayoutUnitContents);
+        *out_contents = RmdLayoutUnitContents::new(&unit.unit);
+        RMD_OK
+    })
+}
+
+/// Returns whether two units hold the same records, strings and text at the same offsets, so that
+/// they lay out the same.
+///
+/// On `RMD_OK`, `*out_is_equal` holds the answer. A null argument returns `RMD_INVALID_ARGUMENT`.
+/// Several threads may call it for one unit at once. A panic leaves `*out_is_equal` false.
+///
+/// # Safety
+///
+/// `first` and `second` are null or units from `rmd_reply_layout_unit` that have not been freed.
+/// `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_layout_unit_is_equal(
+    first: Option<&RmdLayoutUnit>,
+    second: Option<&RmdLayoutUnit>,
+    out_is_equal: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_is_equal = clear(out_is_equal, false);
+        let (Some(first), Some(second), Some(out_is_equal)) = (first, second, out_is_equal) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::LayoutUnitIsEqual);
+        *out_is_equal = first.unit == second.unit;
+        RMD_OK
+    })
+}
+
+/// Frees a unit and sets the caller's pointer to null.
+///
+/// What the unit lent is no longer valid. A null `unit` returns `RMD_INVALID_ARGUMENT`, and a
+/// pointer to a null pointer does nothing and returns `RMD_OK`. If freeing it panics, the call
+/// returns `RMD_PANIC` and the pointer is null anyway. The call may run on any thread.
+///
+/// # Safety
+///
+/// `unit` is null or points to a null pointer or to a unit from `rmd_reply_layout_unit` that the
+/// caller owns and that nothing still reads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_layout_unit_free(unit: Option<&mut *mut RmdLayoutUnit>) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(slot) = unit else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let raw = mem::replace(slot, ptr::null_mut());
+        if !raw.is_null() {
+            // SAFETY: The caller guarantees that `raw` came from `Box::into_raw` in this library, that
+            // nothing else frees it and that nothing still reads what it lent. The caller's pointer
+            // is already null.
+            let unit = unsafe { Box::from_raw(raw) };
+            panic_if_selected(Function::LayoutUnitFree);
+            drop(unit);
+        }
+        RMD_OK
+    })
+}
+
+impl RmdReplyLayout {
+    /// Changes the reply and lends what changed, or empties the layout if the work panics.
+    fn change(
+        &mut self,
+        function: Function,
+        out_change: &mut RmdReplyChange,
+        work: impl FnOnce(&mut ReplyLayout) -> ReplyChange,
+    ) -> RmdStatus {
+        let change = panic::catch_unwind(AssertUnwindSafe(|| {
+            panic_if_selected(function);
+            work(&mut self.reply)
+        }));
+        match change {
+            Ok(change) => {
+                *out_change = self.lend(&change);
+                RMD_OK
+            }
+            Err(payload) => {
+                discard(payload);
+                *self = Self::default();
+                RMD_PANIC
+            }
+        }
+    }
+
+    /// Keeps a change until the next one, and returns pointers to it.
+    fn lend(&mut self, change: &ReplyChange) -> RmdReplyChange {
+        self.parts.clear();
+        for part in &change.parts {
+            let units = self.reply.part(part.index);
+            let (kind, first_unit, first_record) = match part.change {
+                PartChange::New => (RMD_PART_NEW, 0, 0),
+                PartChange::Replaced => (RMD_PART_REPLACED, 0, 0),
+                PartChange::Units { from, record } => {
+                    (RMD_PART_UNITS_CHANGED, narrow(from), narrow(record))
+                }
+            };
+            self.parts.push(RmdChangedPart {
+                id: part.id,
+                index: part.index,
+                unit_count: units.map_or(0, |(_, units)| units.units().len()),
+                change: kind,
+                first_unit,
+                first_record,
+            });
+        }
+        self.removed.clone_from(&change.removed);
+        RmdReplyChange {
+            parts: pointer(&self.parts),
+            part_count: self.parts.len(),
+            removed: pointer(&self.removed),
+            removed_count: self.removed.len(),
+            waiting_start: self.reply.hidden_wait().unwrap_or(RMD_NO_INDEX),
+        }
+    }
+}
+
+impl RmdReplyChange {
+    const fn empty() -> Self {
+        Self {
+            parts: ptr::null(),
+            part_count: 0,
+            removed: ptr::null(),
+            removed_count: 0,
+            waiting_start: RMD_NO_INDEX,
+        }
+    }
+}
+
+impl RmdLayoutUnitContents {
+    const fn empty() -> Self {
+        Self {
+            block: 0,
+            records: ptr::null(),
+            record_count: 0,
+            text: ptr::null(),
+            text_length: 0,
+            strings: ptr::null(),
+            strings_length: 0,
+            string_ends: ptr::null(),
+            string_count: 0,
+            containers: ptr::null(),
+            container_count: 0,
+            card_containers: ptr::null(),
+            card_container_count: 0,
+            cuts: ptr::null(),
+            cut_count: 0,
+            open_quotes: ptr::null(),
+            open_quote_count: 0,
+            text_start: 0,
+            first_record: 0,
+            first_child: RMD_NO_INDEX,
+            end_child: RMD_NO_INDEX,
+            marker_digits: 0,
+            half_ems: 0,
+            paragraph_count: 0,
+            line_break_count: 0,
+            content: RMD_PART_TEXT,
+            direction: RMD_WRITING_DIRECTION_NATURAL,
+            has_images: false,
+        }
+    }
+
+    fn new(unit: &LayoutUnit) -> Self {
+        let (strings, string_ends) = unit.strings();
+        Self {
+            block: unit.block,
+            records: pointer(&unit.records).cast(),
+            record_count: unit.records.len(),
+            text: pointer(&unit.text),
+            text_length: unit.text.len(),
+            strings: pointer(strings.as_bytes()),
+            strings_length: strings.len(),
+            string_ends: pointer(string_ends),
+            string_count: string_ends.len(),
+            containers: pointer(&unit.containers).cast(),
+            container_count: unit.containers.len(),
+            card_containers: pointer(&unit.card_containers).cast(),
+            card_container_count: unit.card_containers.len(),
+            cuts: pointer(&unit.cuts).cast(),
+            cut_count: unit.cuts.len(),
+            open_quotes: pointer(&unit.open_quotes),
+            open_quote_count: unit.open_quotes.len(),
+            text_start: unit.text_start,
+            first_record: unit.first_record,
+            first_child: unit
+                .children
+                .as_ref()
+                .map_or(RMD_NO_INDEX, |range| range.start),
+            end_child: unit
+                .children
+                .as_ref()
+                .map_or(RMD_NO_INDEX, |range| range.end),
+            marker_digits: unit.marker_digits,
+            half_ems: unit.counts.half_ems,
+            paragraph_count: unit.counts.paragraphs,
+            line_break_count: unit.counts.line_breaks,
+            content: match unit.content {
+                PartContent::Text => RMD_PART_TEXT,
+                PartContent::Marker => RMD_PART_MARKER,
+                PartContent::Card => RMD_PART_CARD,
+            },
+            direction: match unit.direction {
+                Some(WritingDirection::LeftToRight) => RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
+                Some(WritingDirection::RightToLeft) => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
+                None => RMD_WRITING_DIRECTION_NATURAL,
+            },
+            has_images: unit.has_images,
+        }
+    }
+}
+
+/// Converts an index to the width that the C ABI gives it. A reply has fewer than 2^32 code units,
+/// so the value never saturates.
+fn narrow(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
+}

@@ -40,6 +40,7 @@ use rork_markdown_layout::unit::GlyphInkCache;
 use rork_markdown_math::Formula;
 
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
+pub(crate) use unit::pointer;
 pub use unit::{
     RMD_NO_INDEX, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH,
     RMD_RECTANGLE_UNDERLINE, RmdRectangleKind, RmdSpan, RmdTextExtent, RmdTextRun, RmdUnit,

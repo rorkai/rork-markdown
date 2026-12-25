@@ -6,15 +6,15 @@ func mathPatchesApply() throws {
     let reply = "> Let $x$ and \\(y\\) hold.\n>\n> $$\n> z^2\n> $$\n\n```math\nv\n```\n"
     let parser = try CoreParser(mathDelimiters: .all)
     var consumer = PatchConsumer()
-    var replies: [CoreParser.Reply] = []
     for character in reply {
         let text = String(character)
         consumer.append(text)
-        replies.append(try parser.append(text[...]))
+        if case .patch(let patch) = try parser.append(text[...]) {
+            #expect(consumer.receive(patch.bytes).outcome == .applied)
+        }
     }
-    replies.append(try parser.finish())
-    for case .patch(let bytes) in replies {
-        #expect(consumer.receive(bytes).outcome == .applied)
+    if case .patch(let patch) = try parser.finish() {
+        #expect(consumer.receive(patch.bytes).outcome == .applied)
     }
     let model = PatchTranscript.model(of: consumer)
     let blocks = model.drop { $0 != "\n" }.dropFirst()

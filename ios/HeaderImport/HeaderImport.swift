@@ -374,3 +374,69 @@ func callEveryAccessibilityExport(source: [UInt8], display: Bool) -> [RmdStatus]
         rmd_formula_accessibility_free(&accessibility),
     ]
 }
+
+func recordKinds() -> [RmdRecordKind] {
+    [
+        RmdRecordKind(RMD_RECORD_PARAGRAPH), RmdRecordKind(RMD_RECORD_HEADING),
+        RmdRecordKind(RMD_RECORD_QUOTE), RmdRecordKind(RMD_RECORD_LIST),
+        RmdRecordKind(RMD_RECORD_ITEM), RmdRecordKind(RMD_RECORD_CODE),
+        RmdRecordKind(RMD_RECORD_MATH), RmdRecordKind(RMD_RECORD_TABLE),
+        RmdRecordKind(RMD_RECORD_ROW), RmdRecordKind(RMD_RECORD_CELL),
+        RmdRecordKind(RMD_RECORD_THEMATIC_BREAK), RmdRecordKind(RMD_RECORD_HTML),
+        RmdRecordKind(RMD_RECORD_TEXT), RmdRecordKind(RMD_RECORD_REPLACED),
+        RmdRecordKind(RMD_RECORD_EMPHASIS), RmdRecordKind(RMD_RECORD_STRONG),
+        RmdRecordKind(RMD_RECORD_STRIKETHROUGH), RmdRecordKind(RMD_RECORD_CODE_SPAN),
+        RmdRecordKind(RMD_RECORD_LINK), RmdRecordKind(RMD_RECORD_IMAGE),
+        RmdRecordKind(RMD_RECORD_INLINE_MATH), RmdRecordKind(RMD_RECORD_INLINE_HTML),
+    ]
+}
+
+func partContents() -> [RmdPartContent] {
+    [RMD_PART_TEXT, RMD_PART_MARKER, RMD_PART_CARD]
+}
+
+func partChanges() -> [RmdPartChange] {
+    [RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_UNITS_CHANGED]
+}
+
+func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
+    var layout: OpaquePointer?
+    var unit: OpaquePointer?
+    var change = RmdReplyChange()
+    var contents = RmdLayoutUnitContents()
+    var isEqual: Bool = false
+    var statuses: [RmdStatus] = [
+        rmd_reply_layout_create(&layout),
+        rmd_reply_layout_update(layout, parser, &change),
+        rmd_reply_layout_show_waiting_text(layout, &change),
+        rmd_reply_layout_show_plain_text(layout, text, text.count, &change),
+    ]
+    let part: RmdChangedPart? = change.part_count > 0 ? change.parts?.pointee : nil
+    let removed: UInt64? = change.removed_count > 0 ? change.removed?.pointee : nil
+    let isPlainText = (part?.id ?? removed ?? 0) & RMD_PLAIN_TEXT_PART != 0
+    let block: UInt64 = (part?.id ?? 0) & (1 << RMD_PART_BLOCK_BITS - 1)
+    statuses += [
+        rmd_reply_layout_unit(layout, part?.index ?? 0, Int(part?.first_unit ?? 0), &unit),
+        rmd_layout_unit_contents(unit, &contents),
+        rmd_layout_unit_is_equal(unit, unit, &isEqual),
+    ]
+    let record: RmdRecord? = contents.records?.pointee
+    let container: RmdContainer? = contents.containers?.pointee
+    let cut: RmdCutContainer? = contents.cuts?.pointee
+    let showsWaitingText = (record?.flags ?? 0) & UInt16(RMD_RECORD_SHOWS_WAITING_TEXT) != 0
+    let numbers: [UInt32] = [
+        record?.values.0 ?? 0, container?.record ?? 0, cut?.first_position ?? 0,
+        change.waiting_start, part?.first_record ?? 0, UInt32(RMD_LINES_PER_UNIT),
+    ]
+    let isKnown =
+        partContents().contains(contents.content)
+        && partChanges().contains(part?.change ?? RMD_PART_NEW)
+        && recordKinds().contains(record?.kind ?? RmdRecordKind(RMD_RECORD_TEXT))
+    statuses += [
+        isKnown && isEqual && isPlainText && !showsWaitingText && block < UInt64(numbers.count)
+            ? RMD_OK : RMD_INVALID_ARGUMENT,
+        rmd_layout_unit_free(&unit),
+        rmd_reply_layout_free(&layout),
+    ]
+    return statuses
+}
