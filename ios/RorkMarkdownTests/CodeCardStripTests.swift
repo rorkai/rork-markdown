@@ -168,7 +168,6 @@ extension StripTests {
         let hosted = try await HostedSurface(
             text: "```swift\n" + lines.joined(separator: "\n") + "\n```",
             drawsTextWithMetal: true,
-            preparesGlyphRuns: true,
             viewportHeight: 300
         )
         let card = try #require(firstCard(of: hosted.surface))
@@ -351,7 +350,6 @@ extension StripTests {
             text: text,
             drawsTextWithMetal: true,
             style: style,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         for offset in [0, 37] as [CGFloat] {
@@ -377,13 +375,11 @@ extension StripTests {
         let strips = try await HostedSurface(
             text: text,
             drawsTextWithMetal: true,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         let tiles = try await HostedSurface(
             text: text,
             drawsTextWithMetal: false,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         for offset in [0, 37] as [CGFloat] {
@@ -746,7 +742,6 @@ private func expectCardMatchesTiles(
         style: style,
         isComplete: isComplete,
         scale: strips.surface.traitCollection.displayScale,
-        laysOutTextWithCore: !mathDelimiters.isEmpty,
         mathDelimiters: mathDelimiters,
         userInterfaceStyle: strips.surface.traitCollection.userInterfaceStyle
     )

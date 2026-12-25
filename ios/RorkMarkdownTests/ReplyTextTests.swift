@@ -3,27 +3,11 @@ import RorkMarkdown
 import Testing
 import UIKit
 
-/// The engine that lays out the text of a reply in a test.
-enum TextEngine: CaseIterable, CustomTestStringConvertible {
-    case textKit
-    case core
-
-    /// The value of ``ReplyLayout/laysOutTextWithCore`` that picks the engine.
-    var laysOutTextWithCore: Bool {
-        self == .core
-    }
-
-    var testDescription: String {
-        self == .core ? "the core" : "TextKit 2"
-    }
-}
-
 @MainActor
-private func laidOutReply(_ text: String, engine: TextEngine) async -> ReplyDocument {
+private func laidOutReply(_ text: String) async -> ReplyDocument {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: TextSize.standard.style
     )
     document.update(text: text, isComplete: true)
     await document.layout.laidOut()
@@ -51,11 +35,10 @@ private let mixedReply = """
 
 @MainActor
 @Test(
-    "Copied text keeps list markers and puts an empty line between blocks",
-    arguments: TextEngine.allCases
+    "Copied text keeps list markers and puts an empty line between blocks"
 )
-func copiedTextKeepsMarkersAndSeparatesBlocks(engine: TextEngine) async throws {
-    let reply = await laidOutReply(mixedReply, engine: engine).layout
+func copiedTextKeepsMarkersAndSeparatesBlocks() async throws {
+    let reply = await laidOutReply(mixedReply).layout
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
     #expect(
@@ -79,10 +62,10 @@ func copiedTextKeepsMarkersAndSeparatesBlocks(engine: TextEngine) async throws {
 }
 
 @MainActor
-@Test("Copied tasks keep their boxes", arguments: TextEngine.allCases)
-func copiedTasksKeepTheirBoxes(engine: TextEngine) async throws {
+@Test("Copied tasks keep their boxes")
+func copiedTasksKeepTheirBoxes() async throws {
     let source = "- [x] one\n- [ ] $x$\n  - two\n    1. [X] three\n- four"
-    let reply = await laidOutReply(source, engine: engine).layout
+    let reply = await laidOutReply(source).layout
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
     let copy = "\u{2611}\tone\n\u{2610}\t$x$\n◦\ttwo\n\u{2611}\tthree\n•\tfour"
@@ -93,11 +76,10 @@ func copiedTasksKeepTheirBoxes(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "Moving a position by a distance and measuring the text up to it give the same distance",
-    arguments: TextEngine.allCases
+    "Moving a position by a distance and measuring the text up to it give the same distance"
 )
-func positionsAndDistancesAgree(engine: TextEngine) async throws {
-    let reply = await laidOutReply(mixedReply, engine: engine).layout
+func positionsAndDistancesAgree() async throws {
+    let reply = await laidOutReply(mixedReply).layout
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
     let total = reply.distance(from: start, to: end)
@@ -114,11 +96,10 @@ func positionsAndDistancesAgree(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "A point above or below the text finds the start or the end of the text",
-    arguments: TextEngine.allCases
+    "A point above or below the text finds the start or the end of the text"
 )
-func pointsOutsideTheTextFindItsEnds(engine: TextEngine) async throws {
-    let reply = await laidOutReply(mixedReply, engine: engine).layout
+func pointsOutsideTheTextFindItsEnds() async throws {
+    let reply = await laidOutReply(mixedReply).layout
     #expect(reply.closestPosition(to: CGPoint(x: 0, y: -40)) == reply.textStart)
     #expect(
         reply.closestPosition(to: CGPoint(x: LayoutSample.width, y: reply.height + 400))
@@ -128,14 +109,12 @@ func pointsOutsideTheTextFindItsEnds(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "A selection keeps its text while the reply streams and ends when other text replaces it",
-    arguments: TextEngine.allCases
+    "A selection keeps its text while the reply streams and ends when other text replaces it"
 )
-func selectionFollowsStreamingAndEndsOnReplacement(engine: TextEngine) async throws {
+func selectionFollowsStreamingAndEndsOnReplacement() async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: TextSize.standard.style
     )
     document.update(text: "First paragraph here.\n\nSecond", isComplete: false)
     await document.layout.laidOut()
@@ -155,12 +134,11 @@ func selectionFollowsStreamingAndEndsOnReplacement(engine: TextEngine) async thr
 
 @MainActor
 @Test(
-    "Moving or extending by one character steps over a whole emoji or accented letter",
-    arguments: TextEngine.allCases
+    "Moving or extending by one character steps over a whole emoji or accented letter"
 )
-func characterStepsKeepGraphemeClusters(engine: TextEngine) async throws {
+func characterStepsKeepGraphemeClusters() async throws {
     let surface = MarkdownSurfaceView(frame: .zero)
-    surface.reply = await laidOutReply("👍🏾e\u{301}x", engine: engine).layout
+    surface.reply = await laidOutReply("👍🏾e\u{301}x").layout
     let start = surface.beginningOfDocument
     let thumb = try #require(surface.characterRange(byExtending: start, in: .right))
     #expect(surface.text(in: thumb) == "👍🏾")
@@ -174,11 +152,10 @@ func characterStepsKeepGraphemeClusters(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "A letter followed by a zero-width non-joiner moves as one character",
-    arguments: TextEngine.allCases
+    "A letter followed by a zero-width non-joiner moves as one character"
 )
-func zeroWidthNonJoinerMovesWithItsLetter(engine: TextEngine) async throws {
-    let reply = await laidOutReply("می\u{200C}خواهم", engine: engine).layout
+func zeroWidthNonJoinerMovesWithItsLetter() async throws {
+    let reply = await laidOutReply("می\u{200C}خواهم").layout
     let start = try #require(reply.textStart)
     let moved = try #require(reply.position(start, movedByCharacters: 2))
     #expect(reply.distance(from: start, to: moved) == 3)
@@ -186,10 +163,10 @@ func zeroWidthNonJoinerMovesWithItsLetter(engine: TextEngine) async throws {
 }
 
 @MainActor
-@Test("A point on either half of a letter finds that letter", arguments: TextEngine.allCases)
-func pointsFindTheLetterUnderThem(engine: TextEngine) async throws {
+@Test("A point on either half of a letter finds that letter")
+func pointsFindTheLetterUnderThem() async throws {
     let surface = MarkdownSurfaceView(frame: .zero)
-    surface.reply = await laidOutReply("Word\n\nNext", engine: engine).layout
+    surface.reply = await laidOutReply("Word\n\nNext").layout
     let start = surface.beginningOfDocument
     func character(at fraction: CGFloat, from offset: Int) throws -> String? {
         let leading = try #require(surface.position(from: start, offset: offset))
@@ -212,14 +189,12 @@ func pointsFindTheLetterUnderThem(engine: TextEngine) async throws {
 @MainActor
 struct SelectionTests {
     @Test(
-        "A selection that ends inside a character after the reply streams covers the character",
-        arguments: TextEngine.allCases
+        "A selection that ends inside a character after the reply streams covers the character"
     )
-    func selectionCoversStreamedCharacter(engine: TextEngine) async throws {
+    func selectionCoversStreamedCharacter() async throws {
         let document = ReplyDocument(
             width: LayoutSample.width,
-            style: TextSize.standard.style,
-            laysOutTextWithCore: engine.laysOutTextWithCore
+            style: TextSize.standard.style
         )
         document.update(text: "Hi 👩", isComplete: false)
         await document.layout.laidOut()
@@ -235,14 +210,12 @@ struct SelectionTests {
     }
 
     @Test(
-        "A selection ends when the reply changes the text before it",
-        arguments: TextEngine.allCases
+        "A selection ends when the reply changes the text before it"
     )
-    func selectionEndsWhenTextBeforeItChanges(engine: TextEngine) async throws {
+    func selectionEndsWhenTextBeforeItChanges() async throws {
         let document = ReplyDocument(
             width: LayoutSample.width,
-            style: TextSize.standard.style,
-            laysOutTextWithCore: engine.laysOutTextWithCore
+            style: TextSize.standard.style
         )
         document.update(text: "Go <https://example.com", isComplete: false)
         await document.layout.laidOut()
@@ -304,10 +277,9 @@ struct SelectionTests {
 
 @MainActor
 @Test(
-    "A long selection gives UIKit only its rectangles near the visible part of the view",
-    arguments: TextEngine.allCases
+    "A long selection gives UIKit only its rectangles near the visible part of the view"
 )
-func longSelectionGivesRectanglesNearScreen(engine: TextEngine) async throws {
+func longSelectionGivesRectanglesNearScreen() async throws {
     let english = Array(repeating: "word", count: 1_500).joined(separator: " ")
     let arabic = Array(repeating: "كلمة", count: 1_000).joined(separator: " ")
     let list = (1...40).map { "- Item \($0) of the list" }.joined(separator: "\n")
@@ -315,7 +287,7 @@ func longSelectionGivesRectanglesNearScreen(engine: TextEngine) async throws {
     let table = (["| Name | Value |", "|---|---|"] + rows).joined(separator: "\n")
     let code = (1...60).map { "let value\($0) = \($0)" }.joined(separator: "\n")
     let blocks = [english, arabic, list, table, "```swift\n\(code)\n```", english]
-    let reply = await laidOutReply(blocks.joined(separator: "\n\n"), engine: engine).layout
+    let reply = await laidOutReply(blocks.joined(separator: "\n\n")).layout
     let window = try makeWindow()
     let scrollView = UIScrollView(frame: window.bounds)
     window.addSubview(scrollView)
@@ -375,13 +347,11 @@ func longSelectionGivesRectanglesNearScreen(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "A selection that ends next to the area but outside it keeps a mark at both of its ends",
-    arguments: TextEngine.allCases
+    "A selection that ends next to the area but outside it keeps a mark at both of its ends"
 )
-func selectionNextToAreaKeepsBothEnds(engine: TextEngine) async throws {
+func selectionNextToAreaKeepsBothEnds() async throws {
     let reply = await laidOutReply(
-        Array(repeating: "word", count: 400).joined(separator: " "),
-        engine: engine
+        Array(repeating: "word", count: 400).joined(separator: " ")
     )
     .layout
     let textStart = try #require(reply.textStart)
@@ -405,16 +375,14 @@ func selectionNextToAreaKeepsBothEnds(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "Each script in the corpus gets the same selection rectangles in an area as in the whole",
-    arguments: TextEngine.allCases
+    "Each script in the corpus gets the same selection rectangles in an area as in the whole"
 )
-func areaSelectionMatchesWholeOverCorpus(engine: TextEngine) async throws {
+func areaSelectionMatchesWholeOverCorpus() async throws {
     for (name, text) in try LayoutSamples.corpus() {
         for width in [CGFloat(120), 150, 180] {
             let document = ReplyDocument(
                 width: width,
-                style: TextSize.largest.style,
-                laysOutTextWithCore: engine.laysOutTextWithCore
+                style: TextSize.largest.style
             )
             document.update(text: text, isComplete: true)
             await document.layout.laidOut()
@@ -436,12 +404,11 @@ func areaSelectionMatchesWholeOverCorpus(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "A code block scrolled sideways keeps its selection inside its card and maps points to the code under them",
-    arguments: TextEngine.allCases
+    "A code block scrolled sideways keeps its selection inside its card and maps points to the code under them"
 )
-func scrolledCodeKeepsSelectionInsideItsCard(engine: TextEngine) async throws {
+func scrolledCodeKeepsSelectionInsideItsCard() async throws {
     let line = String(repeating: "let total = rain.reduce(0, +) ", count: 4)
-    let reply = await laidOutReply("Intro.\n\n```swift\n\(line)\nlet b = 2\n```", engine: engine)
+    let reply = await laidOutReply("Intro.\n\n```swift\n\(line)\nlet b = 2\n```")
         .layout
     let bounds = CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
     let block = try #require(reply.cards(in: bounds).first)
@@ -471,13 +438,12 @@ func scrolledCodeKeepsSelectionInsideItsCard(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "Moving up or down in a code block keeps a hidden column and stops at the block's lines",
-    arguments: TextEngine.allCases
+    "Moving up or down in a code block keeps a hidden column and stops at the block's lines"
 )
-func lineMovesKeepHiddenCodeColumn(engine: TextEngine) async throws {
+func lineMovesKeepHiddenCodeColumn() async throws {
     let line = String(repeating: "abcdefghij", count: 10)
     let surface = MarkdownSurfaceView(frame: .zero)
-    surface.reply = await laidOutReply("```\n\(line)\n\(line)\n```", engine: engine).layout
+    surface.reply = await laidOutReply("```\n\(line)\n\(line)\n```").layout
     let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 60))
     let below = try #require(surface.position(from: start, in: .down, offset: 1))
     #expect(surface.offset(from: start, to: below) == 101)
@@ -489,12 +455,11 @@ func lineMovesKeepHiddenCodeColumn(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "Moving up more lines than a wrapped paragraph has finds no position",
-    arguments: TextEngine.allCases
+    "Moving up more lines than a wrapped paragraph has finds no position"
 )
-func lineMovesCountWrappedLines(engine: TextEngine) async throws {
+func lineMovesCountWrappedLines() async throws {
     let surface = MarkdownSurfaceView(frame: .zero)
-    surface.reply = await laidOutReply("short " + String(repeating: "M", count: 22), engine: engine)
+    surface.reply = await laidOutReply("short " + String(repeating: "M", count: 22))
         .layout
     let end = surface.endOfDocument
     #expect(
@@ -506,12 +471,11 @@ func lineMovesCountWrappedLines(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "Moving by no lines keeps the position at a change of direction",
-    arguments: TextEngine.allCases
+    "Moving by no lines keeps the position at a change of direction"
 )
-func zeroLineMoveKeepsPosition(engine: TextEngine) async throws {
+func zeroLineMoveKeepsPosition() async throws {
     let surface = MarkdownSurfaceView(frame: .zero)
-    surface.reply = await laidOutReply("abc \u{05D0}\u{05D1}\u{05D2}\u{05D3} def", engine: engine)
+    surface.reply = await laidOutReply("abc \u{05D0}\u{05D1}\u{05D2}\u{05D3} def")
         .layout
     let start = try #require(surface.position(from: surface.beginningOfDocument, offset: 8))
     let moved = try #require(surface.position(from: start, in: .down, offset: 0))
@@ -520,15 +484,13 @@ func zeroLineMoveKeepsPosition(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "Moving up or down by a line from any place in a wrapped paragraph lands on the line beside it",
-    arguments: TextEngine.allCases
+    "Moving up or down by a line from any place in a wrapped paragraph lands on the line beside it"
 )
-func lineMovesLandBesideTheirLine(engine: TextEngine) async throws {
+func lineMovesLandBesideTheirLine() async throws {
     for width in stride(from: CGFloat(100), through: 200, by: 10) {
         let document = ReplyDocument(
             width: width,
-            style: TextSize.standard.style,
-            laysOutTextWithCore: engine.laysOutTextWithCore
+            style: TextSize.standard.style
         )
         document.update(text: "- one two three four five six seven", isComplete: true)
         await document.layout.laidOut()
@@ -564,8 +526,7 @@ func lineMoveOntoALineInsideACharacterLandsAfterIt(
 ) async throws {
     let document = ReplyDocument(
         width: width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     document.update(text: text, isComplete: true)
     await document.layout.laidOut()
@@ -585,8 +546,7 @@ func lineMoveOntoALineInsideACharacterLandsAfterIt(
 func lineMoveUpPastALineInsideACharacterLandsBeforeIt() async throws {
     let document = ReplyDocument(
         width: 10,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     document.update(text: "a \u{0301}b", isComplete: true)
     await document.layout.laidOut()
@@ -605,8 +565,7 @@ func lineMoveUpPastALineInsideACharacterLandsBeforeIt() async throws {
 func characterExtensionFromALineStartInsideACharacterTakesItWhole() async throws {
     let document = ReplyDocument(
         width: 60,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     document.update(text: "a \u{200D}bcdefghij", isComplete: true)
     await document.layout.laidOut()
@@ -628,7 +587,7 @@ func characterExtensionFromALineStartInsideACharacterTakesItWhole() async throws
 func lineMovesStartOnTheLineAfterALoneLineSeparator() async throws {
     var style = TextSize.standard.style
     style.body.font = .systemFont(ofSize: 48)
-    let document = ReplyDocument(width: 300, style: style, laysOutTextWithCore: true)
+    let document = ReplyDocument(width: 300, style: style)
     document.update(text: "\u{2028}", isComplete: true)
     await document.layout.laidOut()
     let surface = MarkdownSurfaceView(frame: .zero)

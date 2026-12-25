@@ -2,7 +2,7 @@
 
 rork-markdown renders streaming Markdown and is written from scratch on one Rust core. It runs on iOS today, and Android, web and desktop versions are planned. The repository is public. Its code, documents, commit messages, pull requests and review replies are all written for readers outside the team that maintains it.
 
-These choices are settled. A Rust core under `crates/` holds the parser, the streaming state, TeX math and the text layout, and exposes them through a C ABI. The core lays out the text, and TextKit 2 lays it out only for an app that turns the core off to compare the two. The Swift package renders on top of the core, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. The Android library builds with Gradle and the Android Gradle Plugin into an AAR, and its renderer can use the same core later.
+These choices are settled. A Rust core under `crates/` holds the parser, the streaming state, TeX math and the text layout, and exposes them through a C ABI. The core lays out all text, and the library uses no TextKit. The Swift package renders on top of the core, uses Swift 6 with complete strict concurrency checking, supports iOS 26 and later and builds with Swift Package Manager. The Android library builds with Gradle and the Android Gradle Plugin into an AAR, and its renderer can use the same core later.
 
 The repository contains no C or C++ of its own. The C header that cbindgen generates for the core is one exception, and it holds only declarations. The other is the Metal Shading Language source of the iOS renderer's shaders in `ios/RorkMarkdown/Drawing/GlyphShaders.swift`, which the renderer compiles at run time. Rust crates take no build dependency on C either, such as `cc`, `cmake` or `bindgen`. The top-level folders are settled too. `crates/` holds only Rust, `ios/` holds the Swift package's sources, tests and demo apps, and `android/` holds the Gradle project. `xtask/` holds the repository checks that every platform shares, as a Rust crate that `cargo xtask` runs. Fixtures that tests in more than one language read live in `fixtures/`. `Package.swift` stays at the root, because Swift Package Manager installs a package by URL only from there. Beyond these choices the architecture is open, so treat the code inside these folders as a placeholder, not a design.
 
@@ -24,7 +24,7 @@ Run `make setup` once after cloning. It installs the tools that `mise.toml` pins
 Read the documents that cover your change before you edit.
 
 - [docs/Writing.md](docs/Writing.md) covers every comment, doc comment, document, commit message, pull request and review reply.
-- [docs/Engineering.md](docs/Engineering.md) covers Rust, Swift, concurrency, TextKit 2, dependencies, the public API of each platform, performance, accessibility and text correctness.
+- [docs/Engineering.md](docs/Engineering.md) covers Rust, Swift, concurrency, text layout, dependencies, the public API of each platform, performance, accessibility and text correctness.
 - [docs/Testing.md](docs/Testing.md) covers how to prove a change and when a test earns its place.
 - [docs/CleanRoom.md](docs/CleanRoom.md) covers what you may study and copy, and what must never enter the repository.
 - [CONTRIBUTING.md](CONTRIBUTING.md) covers commits, pull requests and review.
@@ -64,7 +64,7 @@ The [pull-request](.agents/skills/pull-request/SKILL.md) skill takes a change fr
 - In Swift, flag each of these.
   - `@unchecked Sendable`, `nonisolated(unsafe)` or `assumeIsolated` without a stated invariant.
   - A fixed delay used to order work.
-  - TextKit 1 API, such as `NSLayoutManager`.
+  - TextKit in the library, and TextKit 1 API, such as `NSLayoutManager`, anywhere.
   - Text measured with a different engine than the one that draws it.
   - Offsets that mix UTF-16, scalar, UTF-8 and `Character` counts.
   - A range that can split a grapheme cluster.

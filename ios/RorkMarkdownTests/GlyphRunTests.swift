@@ -6,57 +6,10 @@ import UIKit
 
 @TextRenderActor
 @Test(
-    "The glyph renderer draws the runs and rectangles of each sample as TextKit draws the block, at 2x and 3x",
+    "The glyph renderer draws the runs and rectangles of each block as the block draws with Core Graphics, at 2x and 3x",
     arguments: [CGFloat(2), CGFloat(3)]
 )
-func glyphRendererDrawsBlocksLikeTextKit(scale: CGFloat) async throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let fontInstances = FontInstances()
-    let renderer = try await GlyphRenderer(
-        device: device,
-        colorPixelFormat: .bgra8Unorm,
-        sampleCount: 1,
-        atlas: GlyphAtlas(
-            device: device,
-            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
-        ),
-        fontInstances: fontInstances
-    )
-    let queue = try #require(device.makeCommandQueue())
-    let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
-    let style = LayoutStyle.standard(for: traits)
-    var checked = 0
-    var backgrounds = 0
-    var rules = 0
-    for sample in try LayoutSamples.all() + drawingSamples {
-        for layout in sample.layouts(style: style) {
-            guard layout.isDrawableFromRuns else {
-                continue
-            }
-            let (different, rectangles) = try metalPixelsDiffering(
-                layout,
-                from: InkCanvas(layout, traits: traits, scale: scale),
-                traits: traits,
-                renderer: renderer,
-                queue: queue
-            )
-            backgrounds += rectangles.count { $0.kind == .background }
-            rules += rectangles.count { $0.kind == .rule }
-            #expect(different == 0, "\(sample.name): \(different) pixels differ")
-            checked += 1
-        }
-    }
-    #expect(checked > 60)
-    #expect(backgrounds > 0)
-    #expect(rules > 0)
-}
-
-@TextRenderActor
-@Test(
-    "The glyph renderer draws the runs and rectangles of each block that the core lays out as the core draws the block with Core Graphics, at 2x and 3x",
-    arguments: [CGFloat(2), CGFloat(3)]
-)
-func glyphRendererDrawsCoreBlocksLikeCoreGraphics(scale: CGFloat) async throws {
+func glyphRendererDrawsBlocksLikeCoreGraphics(scale: CGFloat) async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let fontInstances = FontInstances()
     let renderer = try await GlyphRenderer(
@@ -73,28 +26,13 @@ func glyphRendererDrawsCoreBlocksLikeCoreGraphics(scale: CGFloat) async throws {
     let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
     var style = LayoutStyle.standard(for: traits)
     style.link.isUnderlined = true
-    let fonts = try CoreFontState()
     var checked = 0
     for sample in try LayoutSamples.all() + drawingSamples {
-        let source = SourceSpan(sample.document.source)
-        for (index, block) in sample.document.blocks.enumerated() {
-            let layout = try CoreBlockLayout(
-                block: block,
-                source: source,
-                style: style,
-                width: LayoutSample.width,
-                fonts: fonts
-            )
-            guard layout.isDrawableFromRuns else {
-                continue
-            }
-            let expected = InkCanvas(width: layout.width, height: layout.height, scale: scale) {
-                context in
-                layout.draw(lines: layout.lines.indices, in: context, for: traits)
-            }
+        for (index, layout) in try sample.layouts(style: style).enumerated()
+        where layout.isDrawableFromRuns {
             let different = try metalPixelsDiffering(
                 layout,
-                from: expected,
+                from: InkCanvas(layout, traits: traits, scale: scale),
                 traits: traits,
                 renderer: renderer,
                 queue: queue
@@ -108,7 +46,7 @@ func glyphRendererDrawsCoreBlocksLikeCoreGraphics(scale: CGFloat) async throws {
 
 @TextRenderActor
 @Test(
-    "The glyph renderer draws a glyph whose bitmap is wider than 1,024 pixels as TextKit draws it, at 3x"
+    "The glyph renderer draws a glyph whose bitmap is wider than 1,024 pixels as Core Graphics draws it, at 3x"
 )
 func glyphRendererDrawsGlyphsWiderThan1024Pixels() async throws {
     let device = try #require(MTLCreateSystemDefaultDevice())
@@ -132,10 +70,9 @@ func glyphRendererDrawsGlyphsWiderThan1024Pixels() async throws {
         name: "integral heading",
         document: TestDocument([.heading(1, [.text("\u{2A0C}")])])
     )
-    let layout = try #require(sample.layouts(style: style).first)
-    layout.prepareGlyphRuns()
+    let layout = try #require(try sample.layouts(style: style).first)
     try #require(layout.isDrawableFromRuns)
-    let ink = try #require(layout.largestGlyphInk)
+    let ink = layout.largestGlyphInk
     #expect(ink.width * scale > 1_024)
     #expect(ink.fitsAtlas(atScale: scale))
     let different = try metalPixelsDiffering(
@@ -155,7 +92,7 @@ func glyphRendererDrawsGlyphsWiderThan1024Pixels() async throws {
 ///   and the layout's rectangles offset by the drawing's margin.
 @TextRenderActor
 private func metalPixelsDiffering(
-    _ layout: some UnitLayout,
+    _ layout: CoreBlockLayout,
     from expected: InkCanvas,
     traits: UITraitCollection,
     renderer: GlyphRenderer,
@@ -309,82 +246,7 @@ func overlappingGlyphsDrawLikeCoreGraphics(scale: CGFloat) async throws {
 }
 
 @MainActor
-@Test(
-    "A block that runs cannot draw as TextKit does keeps its tiles"
-)
-func blocksThatRunsCannotDrawFallBack() {
-    let style = LayoutStyle.standard(for: .standard)
-    let words = Array(repeating: "Dinner\u{00AD}time", count: 12).joined()
-    let softHyphens = LayoutSample(
-        name: "soft hyphens",
-        document: TestDocument([.paragraph([.text(words)])])
-    )
-    let longWord = LayoutSample(
-        name: "word longer than a line",
-        document: TestDocument([
-            .paragraph([.text(String(repeating: "internationalization", count: 3) + " ends.")])
-        ])
-    )
-    let supplementary = LayoutSample(
-        name: "word with supplementary letters longer than a line",
-        document: TestDocument([
-            .paragraph([.text(String(repeating: "tim\u{1D41E}line", count: 6) + " ends.")])
-        ])
-    )
-    let reorderedLink = LayoutSample(
-        name: "link after digits and a right-to-left mark",
-        document: TestDocument([
-            .paragraph([
-                .text("123\u{200F}"),
-                .link("https://example.com", [.text("shop")]),
-                .text(" and then enough words follow so that the paragraph wraps onto a new line."),
-            ])
-        ])
-    )
-    let markAfterCodeSpan = LayoutSample(
-        name: "code span before a right-to-left mark in a heading",
-        document: TestDocument([.heading(2, [.code("Run"), .text("\u{200F}")])])
-    )
-    let markAfterCodeSpanInQuote = LayoutSample(
-        name: "code span before a right-to-left mark in a heading in a quote",
-        document: TestDocument([.quote([.heading(1, [.code("Run"), .text("\u{200F}")])])])
-    )
-    let isolateInQuote = LayoutSample(
-        name: "directional isolate in a quote",
-        document: TestDocument([.quote([.paragraph([.text("abc שלום\u{2066}site\u{2069}")])])])
-    )
-    let outlinesFromEmojiFont = [
-        ("half of a flag", "Flag \u{1F1E6} next"),
-        ("two regional indicators that form no flag", "Pair \u{1F1E6}\u{1F1E6} next"),
-        ("digit with a variation selector and no keycap mark", "Step 1\u{FE0F} next"),
-        ("number sign with a variation selector", "Tag #\u{FE0F} next"),
-        ("female sign before a joiner", "Run \u{2640}\u{200D} next"),
-    ].map { name, text in
-        LayoutSample(name: name, document: TestDocument([.paragraph([.text(text)])]))
-    }
-    let samples =
-        [
-            softHyphens, longWord, supplementary, isolateInQuote, reorderedLink,
-            markAfterCodeSpan, markAfterCodeSpanInQuote,
-        ] + outlinesFromEmojiFont
-    #expect(samples.count == 12)
-    for sample in samples {
-        #expect(
-            sample.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns },
-            "\(sample.name)"
-        )
-        #expect(
-            sample.layouts(style: style).allSatisfy {
-                $0.prepareGlyphRuns()
-                return !$0.isDrawableFromRuns
-            },
-            "\(sample.name) with prepared runs"
-        )
-    }
-}
-
-@MainActor
-@Test("A block with emoji draws from runs, with or without prepared runs")
+@Test("A block with emoji draws from runs")
 func blocksWithEmojiDrawFromRuns() throws {
     let style = LayoutStyle.standard(for: .standard)
     let names = [
@@ -394,13 +256,9 @@ func blocksWithEmojiDrawFromRuns() throws {
     let samples = try (LayoutSamples.all() + drawingSamples).filter { names.contains($0.name) }
     #expect(samples.count == names.count)
     for sample in samples {
-        #expect(sample.layouts(style: style).allSatisfy { $0.isDrawableFromRuns }, "\(sample.name)")
         #expect(
-            sample.layouts(style: style).allSatisfy {
-                $0.prepareGlyphRuns()
-                return $0.isDrawableFromRuns
-            },
-            "\(sample.name) with prepared runs"
+            try sample.layouts(style: style).allSatisfy(\.isDrawableFromRuns),
+            "\(sample.name)"
         )
     }
 }
@@ -442,7 +300,8 @@ func textDecorationsDrawLikeTiles() async throws {
 /// its runs and rectangles as its tiles draw it, at each text size, at 2x and 3x, in light and
 /// dark.
 ///
-/// The layouts in dark draw from prepared runs, so both ways of getting the runs are compared.
+/// The layouts in dark place their underlines and strikethroughs before the first draw asks for
+/// them, so both ways of getting the rectangles are compared.
 ///
 /// - Parameters:
 ///   - samples: The samples to lay out.
@@ -476,9 +335,9 @@ private func expectDrawingLikeTiles(
                 let style = style(traits)
                 for sample in samples {
                     let name = "\(sample.name), \(size), \(scale)x, \(traits.userInterfaceStyle)"
-                    for layout in sample.layouts(style: style) {
+                    for layout in try sample.layouts(style: style) {
                         if appearance == .dark {
-                            layout.prepareGlyphRuns()
+                            layout.prepareForDrawing()
                         }
                         #expect(layout.isDrawableFromRuns, "\(name)")
                         let lines = 0..<layout.lines.count
@@ -721,47 +580,20 @@ let textDecorationSamples: [LayoutSample] = {
 }()
 
 @MainActor
-@Test("A paragraph longer than the limit draws from runs only if the layout prepares them")
-func longParagraphDrawsFromPreparedRuns() {
+@Test("The first line of a paragraph over 10,240 UTF-16 code units kerns like that of a short one")
+func veryLongParagraphKernsLikeAShortOne() throws {
     let style = LayoutStyle.standard(for: .standard)
-    let longParagraph = LayoutSample(
-        name: "paragraph longer than the limit",
-        document: TestDocument([
-            .paragraph([
-                .text(
-                    String(repeating: LayoutSamples.latin + " ", count: 20)
-                        .prefix(BlockLayout.maximumLengthDrawnFromRuns + 1)
-                        .description
-                )
-            ])
-        ])
-    )
-    #expect(longParagraph.layouts(style: style).allSatisfy { !$0.isDrawableFromRuns })
-    #expect(
-        longParagraph.layouts(style: style).allSatisfy {
-            $0.prepareGlyphRuns()
-            return $0.isDrawableFromRuns && !$0.glyphRuns(lines: 0..<$0.lines.count).isEmpty
-        }
-    )
-}
+    let firstLines = try [50, 5_000].map { count in
+        let sample = LayoutSample(
+            name: "\(count) kerned words",
+            document: TestDocument([.paragraph([.text(String(repeating: "To ", count: count))])])
+        )
+        let layout = try #require(try sample.layouts(style: style).first)
+        try #require(layout.lines.count > 1)
+        return layout.glyphRuns(lines: 0..<1).map(\.positions)
+    }
 
-@MainActor
-@Test("Prepared runs of a paragraph over 10,240 UTF-16 code units put glyphs where TextKit does")
-func preparedRunsOfAVeryLongParagraphMatchTextKit() throws {
-    let style = LayoutStyle.standard(for: .standard)
-    let sample = LayoutSample(
-        name: "paragraph over 10,240 UTF-16 code units",
-        document: TestDocument([.paragraph([.text(String(repeating: "To ", count: 5_000) + "To")])])
-    )
-    let layout = try #require(sample.layouts(style: style).first)
-    layout.prepareGlyphRuns()
-    try #require(layout.isDrawableFromRuns)
-    let run = try #require(layout.glyphRuns(lines: 0..<1).first)
-    try #require(run.positions.count > 30)
-    let drawn = run.positions[30].x - run.positions[0].x
-    let laidOut = layout.caretRect(at: 30).minX - layout.caretRect(at: 0).minX
-
-    #expect(abs(drawn - laidOut) < 0.5)
+    #expect(firstLines[0] == firstLines[1])
 }
 
 @TextRenderActor
@@ -787,7 +619,7 @@ func measuredInkHoldsDrawnInk() async throws {
         var style = size.style
         style.link.isUnderlined = true
         for sample in samples {
-            for layout in sample.layouts(style: style) where layout.isDrawableFromRuns {
+            for layout in try sample.layouts(style: style) where layout.isDrawableFromRuns {
                 let lines = 0..<layout.lines.count
                 for scale: CGFloat in [1, 2, 3] {
                     guard
@@ -815,11 +647,10 @@ func measuredInkHoldsDrawnInk() async throws {
 
 @MainActor
 @Test(
-    "A layout finds the lines that draw into a band as a walk over every line finds them, in TextKit 2 with and without prepared runs and in the core"
+    "A layout finds the lines that draw into a band as a walk over every line finds them"
 )
 func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
     let style = TextSize.standard.style
-    let fonts = try CoreFontState()
     let separators = [
         "A line that ends at a separator\u{2028}",
         "\u{2028}",
@@ -828,38 +659,10 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
     ].map {
         LayoutSample(name: $0.debugDescription, document: TestDocument([.paragraph([.text($0)])]))
     }
-    var layouts: [(name: String, layout: any UnitLayout)] = []
+    var layouts: [(name: String, layout: CoreBlockLayout)] = []
     for sample in try LayoutSamples.all() + drawingSamples + separators {
-        let source = SourceSpan(sample.document.source)
-        for (index, block) in sample.document.blocks.enumerated() {
-            let name = "\(sample.name) block \(index)"
-            let prepared = BlockLayout(
-                block: block,
-                source: source,
-                style: style,
-                width: LayoutSample.width
-            )
-            prepared.prepareGlyphRuns()
-            layouts.append(
-                (
-                    name,
-                    BlockLayout(
-                        block: block,
-                        source: source,
-                        style: style,
-                        width: LayoutSample.width
-                    )
-                )
-            )
-            layouts.append(("\(name) with prepared runs", prepared))
-            let core = try CoreBlockLayout(
-                block: block,
-                source: source,
-                style: style,
-                width: LayoutSample.width,
-                fonts: fonts
-            )
-            layouts.append(("\(name) in the core", core))
+        for (index, layout) in try sample.layouts(style: style).enumerated() {
+            layouts.append(("\(sample.name) block \(index)", layout))
         }
     }
     var bands = 0
@@ -894,7 +697,7 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
             }
         }
     }
-    #expect(bands > 100_000)
+    #expect(bands > 40_000)
 }
 
 @Test(
@@ -923,56 +726,20 @@ func lineDrawingHeightsMatchAWalkWhenInkCrossesLines() {
 }
 
 @Test(
-    "The ink that a layout measures holds the strikethrough of text in a font that mirrors glyphs"
+    "The rectangles that a layout prepares for drawing equal those that it places when a draw asks for them, with underlined links at 1x, 1.5x, 2x and 3x"
 )
-func measuredInkHoldsMirroredStrikethrough() throws {
-    var matrix = CGAffineTransform(scaleX: -1, y: 1)
-    var style = LayoutStyle.standard(for: .standard)
-    style.body.font = CTFontCreateWithName("Helvetica" as CFString, 26, &matrix) as UIFont
-    let document = TestDocument([.paragraph([.strikethrough([.text("a word")])])])
-    let block = try #require(document.blocks.first)
-    let layout = BlockLayout(
-        block: block,
-        source: SourceSpan(document.source),
-        style: style,
-        width: LayoutSample.width
-    )
-    layout.prepareGlyphRuns()
-    let ink = try #require(layout.horizontalInkExtent)
-    let frames = layout.rectangles(lines: 0..<layout.lines.count, scale: 2).map(\.frame)
-    #expect(!frames.isEmpty)
-    for frame in frames {
-        #expect(ink.lowerBound <= frame.minX && frame.maxX <= ink.upperBound, "\(frame)")
-    }
-}
-
-@Test(
-    "Runs that the layout prepares in one pass equal the runs and rectangles that it builds for each request, with underlined links at 1x, 1.5x, 2x and 3x"
-)
-func preparedRunsMatchRunsBuiltForEachRequest() throws {
+func preparedRectanglesMatchThoseOfEachRequest() throws {
     var style = LayoutStyle.standard(for: .standard)
     style.link.isUnderlined = true
     var compared = 0
     for sample in try LayoutSamples.all() + drawingSamples {
-        for (built, prepared) in zip(sample.layouts(style: style), sample.layouts(style: style)) {
-            prepared.prepareGlyphRuns()
-            #expect(prepared.isDrawableFromRuns == built.isDrawableFromRuns, "\(sample.name)")
-            guard built.isDrawableFromRuns else {
-                continue
-            }
-            #expect(prepared.horizontalInkExtent == built.horizontalInkExtent, "\(sample.name)")
+        for (built, prepared) in zip(
+            try sample.layouts(style: style),
+            try sample.layouts(style: style)
+        ) {
+            prepared.prepareForDrawing()
             let count = built.lines.count
             for lines in [0..<count, 1..<max(1, count - 1), max(0, count - 1)..<count + 2] {
-                let builtRuns = built.glyphRuns(lines: lines)
-                let preparedRuns = prepared.glyphRuns(lines: lines)
-                #expect(
-                    builtRuns.count == preparedRuns.count
-                        && zip(builtRuns, preparedRuns).allSatisfy {
-                            $0.font == $1.font && $0.glyphs == $1.glyphs
-                                && $0.positions == $1.positions && $0.color == $1.color
-                        },
-                    "\(sample.name), lines \(lines)"
-                )
                 for scale in [CGFloat(1), 1.5, 2, 3] {
                     let builtRectangles = built.rectangles(lines: lines, scale: scale)
                     let preparedRectangles = prepared.rectangles(lines: lines, scale: scale)
@@ -991,7 +758,7 @@ func preparedRunsMatchRunsBuiltForEachRequest() throws {
     #expect(compared > 60)
 }
 
-/// Samples that the drawing tests of both layouts add to ``LayoutSamples/all()``.
+/// Samples that the drawing tests add to ``LayoutSamples/all()``.
 let drawingSamples: [LayoutSample] = {
     let words: [TestInline] = [
         .text("Run "), .code("make test"), .text(" before "), .code("git push"),
@@ -1165,13 +932,13 @@ private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
 
 @MainActor
 @Test(
-    "Core Graphics draws the runs and rectangles of each sample as TextKit draws the block, whatever text matrix and drawing mode the context had, and restores its text matrix"
+    "Core Graphics draws the runs and rectangles of each sample as the block draws itself, whatever text matrix and drawing mode the context had, and restores its text matrix"
 )
-func coreGraphicsDrawsBlocksLikeTextKit() throws {
+func coreGraphicsDrawsRunsLikeBlocks() throws {
     let style = LayoutStyle.standard(for: .standard)
     var checked = 0
     for sample in try LayoutSamples.all() + drawingSamples {
-        for layout in sample.layouts(style: style) where layout.isDrawableFromRuns {
+        for layout in try sample.layouts(style: style) where layout.isDrawableFromRuns {
             let lines = 0..<layout.lines.count
             let runs = layout.glyphRuns(lines: lines)
             let rectangles = layout.rectangles(lines: lines, scale: InkCanvas.scale)

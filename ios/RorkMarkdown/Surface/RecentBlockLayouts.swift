@@ -23,9 +23,6 @@ package final class RecentBlockLayouts {
         let width: CGFloat
         let style: LayoutStyle
 
-        /// Whether the core lays out the text, as ``ReplyLayout/laysOutTextWithCore`` describes.
-        let laysOutTextWithCore: Bool
-
         /// The formulas that keep their source, by the offsets of their opening delimiters.
         let sourceFormulas: Set<UInt32>
 
@@ -34,8 +31,7 @@ package final class RecentBlockLayouts {
 
         @MainActor
         fileprivate func isSame(as other: Conditions) -> Bool {
-            width == other.width && laysOutTextWithCore == other.laysOutTextWithCore
-                && sourceFormulas == other.sourceFormulas
+            width == other.width && sourceFormulas == other.sourceFormulas
                 && ImageRenderer.isSame(imageRenderer, other.imageRenderer) && style == other.style
         }
     }

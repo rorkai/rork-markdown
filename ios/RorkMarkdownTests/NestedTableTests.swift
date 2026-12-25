@@ -5,14 +5,12 @@ import UIKit
 @MainActor
 private func laidOutReply(
     _ text: String,
-    engine: TextEngine = .core,
     style: LayoutStyle = TextSize.standard.style,
     isComplete: Bool = true
 ) async -> ReplyDocument {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: style
     )
     document.update(text: text, isComplete: isComplete)
     await document.layout.laidOut()
@@ -97,11 +95,10 @@ private let nestedReplies = [
 @MainActor
 @Test(
     "A streamed list or quote shows its tables as the whole one does",
-    arguments: nestedReplies,
-    TextEngine.allCases
+    arguments: nestedReplies
 )
-func streamedNestedTablesMatchWholeOnes(text: String, engine: TextEngine) async {
-    let streamed = await laidOutReply("", engine: engine, isComplete: false)
+func streamedNestedTablesMatchWholeOnes(text: String) async {
+    let streamed = await laidOutReply("", isComplete: false)
     var end = text.startIndex
     var step = 0
     while end < text.endIndex {
@@ -110,7 +107,7 @@ func streamedNestedTablesMatchWholeOnes(text: String, engine: TextEngine) async 
         let shown = String(text[..<end])
         streamed.update(text: shown, isComplete: end == text.endIndex)
         await streamed.layout.laidOut()
-        let whole = await laidOutReply(shown, engine: engine, isComplete: end == text.endIndex)
+        let whole = await laidOutReply(shown, isComplete: end == text.endIndex)
         #expect(parts(of: streamed.layout) == parts(of: whole.layout), "\(shown)")
     }
 }
@@ -118,15 +115,14 @@ func streamedNestedTablesMatchWholeOnes(text: String, engine: TextEngine) async 
 @MainActor
 @Test(
     "A table in a list or a quote starts at the text, and its columns fit the room beside it",
-    arguments: [TextSize.standard, .largest],
-    TextEngine.allCases
+    arguments: [TextSize.standard, .largest]
 )
-func nestedTableStartsAtTheText(size: TextSize, engine: TextEngine) async throws {
+func nestedTableStartsAtTheText(size: TextSize) async throws {
     let notes = Array(repeating: "note", count: 40).joined(separator: " ")
     let table = ["| A | B |", "| --- | --- |", "| a | \(notes) |"]
     for (first, indent) in [("1. Text", "   "), ("> Text", "> "), ("- One\n  - Text", "    ")] {
         let text = ([first, indent] + table.map { indent + $0 }).joined(separator: "\n")
-        let reply = await laidOutReply(text, engine: engine, style: size.style).layout
+        let reply = await laidOutReply(text, style: size.style).layout
         let card = try #require(cards(of: reply).first)
         let above = try #require(reply.allUnits().first)
         let offset = (above.layout.text as NSString).range(of: "Text").location
@@ -182,11 +178,10 @@ func wideNestedTableScrollsWithinItsCard() async throws {
         "- Text\n\n  \(String(repeating: "| Rain gauge ", count: 12))|\n  \(String(repeating: "| --- ", count: 12))|",
         "- אב\n\n  \(String(repeating: "| מחירים ", count: 12))|\n  \(String(repeating: "| --- ", count: 12))|",
         "- Text\n\n  \(String(repeating: "| Long heading<br>A | B ", count: 6))|\n  \(String(repeating: "| --- ", count: 12))|",
-    ],
-    TextEngine.allCases
+    ]
 )
-func longPressBesideAScrolledCardFindsShownWord(text: String, engine: TextEngine) async throws {
-    let reply = await laidOutReply(text, engine: engine).layout
+func longPressBesideAScrolledCardFindsShownWord(text: String) async throws {
+    let reply = await laidOutReply(text).layout
     let card = try #require(cards(of: reply).first)
     let isRightToLeft = card.content.lowerBound < card.frame.minX
     let hidden = card.content.upperBound - card.content.lowerBound - card.frame.width
@@ -221,12 +216,11 @@ func longPressBesideAScrolledCardFindsShownWord(text: String, engine: TextEngine
 
 @MainActor
 @Test(
-    "A touch beside a card reaches the bracket before an invisible character",
-    arguments: TextEngine.allCases
+    "A touch beside a card reaches the bracket before an invisible character"
 )
-func touchBesideACardReachesTheLastBracket(engine: TextEngine) async throws {
+func touchBesideACardReachesTheLastBracket() async throws {
     let text = "> | Price (USD)\u{200B} |\n> | --- |\n> | 20 |"
-    let reply = await laidOutReply(text, engine: engine).layout
+    let reply = await laidOutReply(text).layout
     let card = try #require(cards(of: reply).first)
     let header = try #require(reply.allUnits().first { $0.card == card.id })
     let y = header.top + header.layout.height / 2
@@ -237,12 +231,11 @@ func touchBesideACardReachesTheLastBracket(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "The marker of an item that starts with a table sits on the baseline of the header row",
-    arguments: TextEngine.allCases
+    "The marker of an item that starts with a table sits on the baseline of the header row"
 )
-func markerSitsBesideTheHeaderRow(engine: TextEngine) async throws {
+func markerSitsBesideTheHeaderRow() async throws {
     let text = "1. | Day |\n   | --- |\n   | One |\n2. Text"
-    let units = await laidOutReply(text, engine: engine).layout.allUnits()
+    let units = await laidOutReply(text).layout.allUnits()
     try #require(units.map(\.isMarker) == [true, false, false, false])
     let baselines = try units.prefix(2).map {
         try $0.top + #require($0.layout.lines.first).baseline
@@ -295,8 +288,7 @@ func estimateOfQuotedTableFollowsTheQuote() {
     let heights = [(quoted, style), (table, tableStyle)].map { text, style in
         let document = ReplyDocument(
             width: LayoutSample.width,
-            style: style,
-            laysOutTextWithCore: true
+            style: style
         )
         document.update(text: text, isComplete: true)
         return document.layout.height
@@ -318,7 +310,6 @@ func textDoesNotShowBesideItsTable(text: String, shown: [String]) async {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         schedule: jobs.schedule
     )
     document.update(text: text, isComplete: false)
@@ -342,7 +333,6 @@ func newWidthArrivesWhileAnItemTurnsIntoATable() async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         schedule: jobs.schedule
     )
     let reply = document.layout
@@ -372,7 +362,6 @@ func lateLayoutDoesNotShowBesideItsTable() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         schedule: jobs.schedule
     )
     document.update(text: "- Day", isComplete: false)
@@ -394,7 +383,6 @@ func lateFirstLayoutDoesNotShowBesideItsTable() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         schedule: jobs.schedule
     )
     let path = String(repeating: "a", count: ReplyLayout.largestSynchronousUnit)
@@ -419,7 +407,6 @@ func tableShowsWhenTextArrivesDuringItsFirstLayout() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         schedule: jobs.schedule
     )
     let table = "> | Day |\n> | --- |\n>\n"
@@ -522,8 +509,7 @@ func numbersKeepTheirElements() async throws {
         let hosted = try await HostedSurface(
             text: text,
             drawsTextWithMetal: false,
-            isComplete: false,
-            laysOutTextWithCore: true
+            isComplete: false
         )
         let known = hosted.surface.accessibilityElements?.compactMap { $0 as? NSObject } ?? []
         hosted.document.update(text: text + indent + "--- | ---\n", isComplete: false)

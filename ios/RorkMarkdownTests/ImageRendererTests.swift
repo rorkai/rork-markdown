@@ -11,8 +11,7 @@ private func imageReply(
 ) async -> ReplyDocument {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     document.layout.setImageRenderer(ImageRenderer(renderer))
     document.update(text: text, isComplete: true)
@@ -69,7 +68,6 @@ func estimatesCountImages() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         schedule: { _ in }
     )
     document.update(text: text, isComplete: true)
@@ -97,7 +95,6 @@ func newRendererDrawsShortenedList() {
     let reply = ReplyLayout(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: true,
         schedule: { _ in }
     )
     reply.synchronousBudget = .zero

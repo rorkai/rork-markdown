@@ -7,11 +7,11 @@ import UIKit
 /// Measures the core without drawing, for `core-appends`, `core-formulas` and `core-layout`.
 ///
 /// Each measurement prints one line that starts with `BENCHMARK` and holds JSON, and each run ends
-/// with a line that lists the budgets it went over and the device's thermal state and Low Power
-/// Mode when the run started and ended. The runs stay on the main actor, where the
-/// library appends and lays out an open paragraph, except the layout of whole replies, which runs
-/// where a reply's layout job runs. They pause between measurements so that the main run loop
-/// keeps turning.
+/// with a line that gives the device's thermal state and Low Power Mode when the run started and
+/// ended. That line also lists the budgets that the run went over, except for `core-layout`, which
+/// has none. The runs stay on the main actor, where the library appends and lays out an open
+/// paragraph, except the layout of whole replies, which runs where a reply's layout job runs. They
+/// pause between measurements so that the main run loop keeps turning.
 @MainActor
 enum CoreBenchmark {
     /// Runs the measurements of `kind`, which is `core-appends`, `core-formulas` or `core-layout`.
@@ -22,7 +22,7 @@ enum CoreBenchmark {
             device: BenchmarkViewController.deviceName,
             system: UIDevice.current.systemVersion
         )
-        let over: [String]
+        let over: [String]?
         switch kind {
         case .coreAppends:
             over = await measureAppends(output)
@@ -33,7 +33,8 @@ enum CoreBenchmark {
                 over = ["The core refused a formula: \(error)."]
             }
         case .coreLayout:
-            over = await measureLayout(output)
+            await measureLayout(output)
+            over = nil
         default:
             return
         }
@@ -53,14 +54,6 @@ enum CoreBenchmark {
 
     /// How many times each document streams and parses, as in `make benchmark-core`.
     private static let runs = 5
-
-    /// How much longer than TextKit 2 the core may take to lay out a whole reply at the median,
-    /// as a fraction of TextKit 2's median.
-    ///
-    /// Where the core lays out at most one unit of a document, both engines do nearly the same
-    /// work. On an iPhone 17 Pro (2026-12-21), their medians in those documents differed by up
-    /// to 2.8% in four launches. The margin keeps that noise out of the layout budget.
-    private static let layoutMargin = 0.05
 
     /// An append budget of `docs/Engineering.md`, in microseconds.
     private struct AppendBudget {
@@ -513,29 +506,21 @@ enum CoreBenchmark {
         var firstScreen: UInt64
         var whole: UInt64
         var units: Int
-        var coreUnits: Int
     }
 
     private struct LayoutReport: Encodable {
         var document: String
-        var engine: String
         var bytes: Int
         var units: Int
-        var coreUnits: Int
         var firstScreenMilliseconds: Double
         var wholeMilliseconds: Double
     }
 
-    /// Lays out each document with TextKit 2 and with the core, and prints the medians.
+    /// Lays out each document and prints the medians.
     ///
-    /// The job for the whole reply prepares what drawing reads first, as it does on screen. With
-    /// Metal, TextKit 2 then prepares its glyph runs for strips too. The first screen lays out
-    /// without any of it.
-    ///
-    /// - Returns: The documents with units that the core laid out whose whole layout took the
-    ///   core longer at the median than TextKit 2 by more than ``layoutMargin``, which the
-    ///   layout budget of `docs/TextEngineMeasurements.md` rules out.
-    private static func measureLayout(_ output: Output) async -> [String] {
+    /// The job for the whole reply prepares what drawing reads first, as it does on screen. The
+    /// first screen lays out without any of it.
+    private static func measureLayout(_ output: Output) async {
         let style = LayoutStyle.standard(
             for: UITraitCollection(preferredContentSizeCategory: .large)
         )
@@ -548,44 +533,23 @@ enum CoreBenchmark {
                 )
             )
         }
-        let engines = [false, true]
-        for laysOutTextWithCore in engines {
-            _ = await layOut(texts[0].1, style: style, laysOutTextWithCore: laysOutTextWithCore)
-        }
-        var over: [String] = []
+        _ = await layOut(texts[0].1, style: style)
         for (name, text) in texts {
-            var times: [[LayoutTimes]] = engines.map { _ in [] }
+            var times: [LayoutTimes] = []
             for _ in 0..<runs {
-                for (index, laysOutTextWithCore) in engines.enumerated() {
-                    times[index].append(
-                        await layOut(text, style: style, laysOutTextWithCore: laysOutTextWithCore)
-                    )
-                    await pause()
-                }
+                times.append(await layOut(text, style: style))
+                await pause()
             }
-            for (index, laysOutTextWithCore) in engines.enumerated() {
-                output.print(
-                    LayoutReport(
-                        document: name,
-                        engine: laysOutTextWithCore ? "core" : "textkit",
-                        bytes: text.utf8.count,
-                        units: times[index][0].units,
-                        coreUnits: times[index][0].coreUnits,
-                        firstScreenMilliseconds: median(times[index].map(\.firstScreen)) / 1e6,
-                        wholeMilliseconds: median(times[index].map(\.whole)) / 1e6
-                    )
+            output.print(
+                LayoutReport(
+                    document: name,
+                    bytes: text.utf8.count,
+                    units: times[0].units,
+                    firstScreenMilliseconds: median(times.map(\.firstScreen)) / 1e6,
+                    wholeMilliseconds: median(times.map(\.whole)) / 1e6
                 )
-            }
-            let textKit = median(times[0].map(\.whole)) / 1e6
-            let core = median(times[1].map(\.whole)) / 1e6
-            if times[1][0].coreUnits > 0, core > textKit * (1 + layoutMargin) {
-                over.append(
-                    "\(name): the core laid out the whole reply in \(core) ms at the median, "
-                        + "and TextKit 2 in \(textKit) ms."
-                )
-            }
+            )
         }
-        return over
     }
 
     /// Lays out the first screen of a parsed reply on the main actor, then the whole reply of
@@ -595,15 +559,10 @@ enum CoreBenchmark {
     /// takes the path of a short reply's first draw and not the job that lays out the first screen
     /// of a long one. The whole reply's time ends when its last result is in place on the main
     /// actor.
-    private static func layOut(
-        _ text: String,
-        style: LayoutStyle,
-        laysOutTextWithCore: Bool
-    ) async -> LayoutTimes {
+    private static func layOut(_ text: String, style: LayoutStyle) async -> LayoutTimes {
         let screen = ReplyDocument(
             width: layoutWidth,
             style: style,
-            laysOutTextWithCore: laysOutTextWithCore,
             mathDelimiters: [],
             schedule: { _ in },
             largeTextLength: .max
@@ -617,7 +576,6 @@ enum CoreBenchmark {
         let whole = ReplyDocument(
             width: layoutWidth,
             style: style,
-            laysOutTextWithCore: laysOutTextWithCore,
             mathDelimiters: [],
             schedule: { jobs.schedule($0) },
             largeTextLength: .max
@@ -627,12 +585,10 @@ enum CoreBenchmark {
         jobs.start()
         await whole.layout.laidOut()
         let wholeTime = now() - start
-        let units = whole.layout.allUnits()
         return LayoutTimes(
             firstScreen: firstScreen,
             whole: wholeTime,
-            units: units.count,
-            coreUnits: units.count { $0.layout is CoreBlockLayout }
+            units: whole.layout.allUnits().count
         )
     }
 
@@ -662,8 +618,9 @@ enum CoreBenchmark {
     }
 
     private struct Budgets: Encodable {
-        /// The budgets that the run went over, empty when it kept every one.
-        var overBudget: [String]
+        /// The budgets that the run went over, empty when it kept every one and `nil` when it has
+        /// none.
+        var overBudget: [String]?
 
         var conditions: BenchmarkViewController.DeviceConditions
     }

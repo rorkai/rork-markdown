@@ -344,7 +344,7 @@ package struct CodeHeaderStyle: Equatable, Sendable {
 
 /// The fonts, colors and spacing that blocks are laid out and drawn with.
 ///
-/// Colors may be dynamic. A ``BlockLayout`` resolves them with the traits it draws for, so a
+/// Colors may be dynamic. A ``CoreBlockLayout`` resolves them with the traits it draws for, so a
 /// change of appearance or contrast needs no new layout. A change of a font or a length does.
 package struct LayoutStyle: Equatable, Sendable {
     /// The style of paragraphs, list items and quotes.
@@ -450,9 +450,6 @@ package struct LayoutStyle: Equatable, Sendable {
 
     /// The faces that strong and emphasized text take in the style's fonts.
     package let faces = FontFaces()
-
-    /// The ink bounds of the glyphs that the style's text draws.
-    package let glyphInkBounds = GlyphInkBounds()
 
     /// The widths of the widest markers of ordered lists in the style's fonts.
     package let listMarkers = ListMarkers()

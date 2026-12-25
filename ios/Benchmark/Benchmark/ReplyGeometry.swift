@@ -89,8 +89,6 @@ enum ReplyGeometry {
 
     /// Writes the files of every reply and setting.
     ///
-    /// The engine that lays out the text is the one that `-core` sets.
-    ///
     /// - Parameter path: The path of a folder, which exists. In the simulator it can be any folder
     ///   of the Mac.
     static func write(to path: String?) async {

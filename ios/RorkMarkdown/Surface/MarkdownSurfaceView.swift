@@ -3567,9 +3567,7 @@ package final class MarkdownSurfaceView: UIView {
                 StripDrawing.Unit(
                     lines: lines,
                     of: unit.layout,
-                    top: offset,
-                    stripHeight: height,
-                    scale: scale
+                    top: offset
                 )
             }
         }
@@ -3644,10 +3642,7 @@ package final class MarkdownSurfaceView: UIView {
     /// it draws stays within ``StripRenderer/horizontalMargin`` of the view's sides, and the glyph
     /// atlas holds the bitmaps of its glyphs at the view's scale. The unit's drawing bounds settle
     /// the margin when they stay within it, and otherwise its ink does. Tiles draw a unit whose
-    /// glyph is too large for the atlas, so the strips of the other units stay. A layout that has
-    /// not measured its ink counts as fitting the atlas, because measuring it here would lay its
-    /// lines out again on the main thread. If one of its glyphs does not fit, the strip that
-    /// draws it fails and the view draws in tiles.
+    /// glyph is too large for the atlas, so the strips of the other units stay.
     private static func isDrawnByStrips(
         _ unit: PlacedUnit,
         width: CGFloat,
@@ -3664,7 +3659,7 @@ package final class MarkdownSurfaceView: UIView {
         {
             return false
         }
-        return unit.layout.largestGlyphInk?.fitsAtlas(atScale: scale) ?? true
+        return unit.layout.largestGlyphInk.fitsAtlas(atScale: scale)
     }
 
     /// Returns whether strips draw a unit of a card's content.
@@ -3674,7 +3669,7 @@ package final class MarkdownSurfaceView: UIView {
     /// content, so its ink may reach past the view's sides.
     private static func isCardUnitDrawnByStrips(_ unit: PlacedUnit, scale: CGFloat) -> Bool {
         unit.layout.isDrawableFromRuns
-            && (unit.layout.largestGlyphInk?.fitsAtlas(atScale: scale) ?? true)
+            && unit.layout.largestGlyphInk.fitsAtlas(atScale: scale)
     }
 
     private func isDrawnByStrips(_ unit: PlacedUnit) -> Bool {

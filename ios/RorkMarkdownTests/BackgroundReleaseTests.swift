@@ -53,7 +53,7 @@ func lowMemoryFreesEverything() async {
     queue.runAll()
 }
 
-@Test("A block counts the memory of its source, its link destinations and its TextKit objects")
+@Test("A block counts the memory of its source, its link destinations and its layout")
 func blockCountsWhatItKeeps() throws {
     let destination = "https://example.com/" + String(repeating: "a", count: 10_000)
     let links = TestDocument([
@@ -63,21 +63,11 @@ func blockCountsWhatItKeeps() throws {
     let destinations = 31 * destination.utf8.count
     let units = LayoutUnits(of: block, source: links.source)
     #expect(units.retainedBytes >= 2 * links.source.count + destinations)
-    let layout = BlockLayout(
-        block: block,
-        source: SourceSpan(links.source),
-        style: TextSize.standard.style,
-        width: LayoutSample.width
-    )
+    let fonts = try CoreFontState()
+    let layout = try coreLayout(of: links, fonts: fonts)
     #expect(layout.retainedBytes >= destinations)
-    let short = TestDocument.paragraph("a")
-    let shortLayout = BlockLayout(
-        block: try #require(short.blocks.first),
-        source: SourceSpan(short.source),
-        style: TextSize.standard.style,
-        width: LayoutSample.width
-    )
-    #expect(shortLayout.retainedBytes >= 4_096)
+    let short = try coreLayout(of: .paragraph("a"), fonts: fonts)
+    #expect(short.retainedBytes >= 2_800)
 }
 
 private final class Tracked {}

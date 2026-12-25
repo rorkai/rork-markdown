@@ -172,7 +172,7 @@ struct AttachmentSpan {
     var depth: CGFloat
 }
 
-/// The text of one block as TextKit lays it out, with what the layout draws around the text.
+/// The text of one block as the core lays it out, with what the layout draws around the text.
 ///
 /// Each paragraph, heading, code line and table cell of the block becomes one paragraph of
 /// ``string``, and so does each paragraph inside a list item or a quote. A line break inside a
@@ -214,18 +214,16 @@ package struct BlockText {
     /// The record of the list item that the last paragraph lies in, or `nil` outside lists.
     private var latestListItem: Int?
 
-    /// The formulas that the core typesets, in the order of the text, or no formulas when TextKit
-    /// 2 lays out the text, which then shows their source.
+    /// The formulas that the core typesets, in the order of the text.
     private(set) var formulas: [FormulaSpan] = []
 
-    /// The boxes that take the places of images, in the order of the text, or no boxes when
-    /// TextKit 2 lays out the text, which then shows the alternative text of every image.
+    /// The boxes that take the places of images, in the order of the text.
     private(set) var attachments: [AttachmentSpan] = []
 
     /// The space in points that belongs above the first paragraph.
     ///
-    /// TextKit lays out the first paragraph at the top of its container, so a unit that starts
-    /// inside a loose list leaves this space to whoever stacks the units.
+    /// A unit starts at the top of its first paragraph, so one that starts inside a loose list
+    /// leaves this space to whoever stacks the units.
     private(set) var leadingSpacing: CGFloat = 0
 
     /// The UTF-16 offsets in ``string`` of what each record of the block shows, by the index of the
@@ -267,12 +265,8 @@ package struct BlockText {
     /// The index in the whole code block of the first line that this text builds.
     private let firstCodeLine: Int
 
-    /// The core's font state that lays out the text, or `nil` when TextKit 2 lays it out.
+    /// The core's font state that lays out the text, or `nil` when the core has none.
     private let fonts: CoreFontState?
-
-    /// The core's font state that measures how far ordered lists indent their items together
-    /// with Core Text, or `nil` to measure it with Core Text alone.
-    private let gutterFonts: CoreFontState?
 
     /// The renderer that gives the boxes of images their sizes, or `nil` to show the alternative
     /// text of every image.
@@ -309,13 +303,8 @@ package struct BlockText {
     ///   - codeColors: The colors of the lines of a code block at the root. Code inside a list or
     ///     a quote keeps the color of the code style.
     ///   - firstCodeLine: The index in the whole code block of the first line to build.
-    ///   - fonts: The core's font state that lays out the text, or `nil` when TextKit 2 lays it
-    ///     out. The marker of an outer item, which has to fit before a nested list's marker, is
-    ///     measured with the same engine.
-    ///   - gutterFonts: The core's font state that measures how far an ordered list indents its
-    ///     items together with Core Text, or `nil` to measure it with Core Text alone. The indent
-    ///     fits the wider of the two measures, so that a marker fits whichever engine draws it.
-    ///     Every item of a list needs the same choice, so that the items are measured alike.
+    ///   - fonts: The core's font state that lays out the text, which also measures the markers of
+    ///     lists.
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image. An image in a table cell always shows its
     ///     alternative text.
@@ -331,8 +320,7 @@ package struct BlockText {
         inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
-        fonts: CoreFontState? = nil,
-        gutterFonts: CoreFontState? = nil,
+        fonts: CoreFontState? = .shared,
         imageRenderer: ImageRenderer? = nil,
         locatesRecords: Bool = false
     ) {
@@ -345,8 +333,7 @@ package struct BlockText {
         self.codeColors = codeColors
         self.firstCodeLine = firstCodeLine
         self.fonts = fonts
-        self.gutterFonts = gutterFonts
-        self.imageRenderer = fonts == nil ? nil : imageRenderer
+        self.imageRenderer = imageRenderer
         self.width = width
         if let root = records.first {
             var padding = style.blockPadding.value(
@@ -387,16 +374,27 @@ package struct BlockText {
         directThematicBreaks()
     }
 
+    /// The letters of right-to-left scripts, with the right-to-left mark.
+    ///
+    /// The set holds the blocks of these scripts in the Basic Multilingual Plane and beyond it.
+    /// It also holds their digits and marks, which only cost a needless check of a paragraph.
+    private static let rightToLeftCharacters = CharacterSet(charactersIn: "\u{0590}"..."\u{08FF}")
+        .union(CharacterSet(charactersIn: "\u{200F}"))
+        .union(CharacterSet(charactersIn: "\u{FB1D}"..."\u{FDFF}"))
+        .union(CharacterSet(charactersIn: "\u{FE70}"..."\u{FEFC}"))
+        .union(CharacterSet(charactersIn: "\u{10800}"..."\u{10FFF}"))
+        .union(CharacterSet(charactersIn: "\u{1E800}"..."\u{1EFFF}"))
+
     /// Returns the style of a paragraph of ``string`` that runs right to left, with its indents and
     /// tab stops mirrored to the other side.
     ///
-    /// The styles that this text builds measure indents from the left edge. TextKit keeps the
-    /// head indent of a paragraph with natural direction on the left even when the paragraph's
-    /// first strong character makes it run right to left, so the markers and text of nested items
-    /// would all start at the right edge. An explicit right-to-left direction moves the head
-    /// indent to the right, and the block's padding stays on the side it was on. TextKit measures
-    /// the tab stops of such a paragraph from where each line starts, plus its tail indent. The
-    /// markers sit on the first line, so each stop moves by where that line starts and by the
+    /// The styles that this text builds measure indents from the left edge. The core keeps the
+    /// head indent of a paragraph with natural direction on the left, as TextKit 2 does, even when
+    /// the paragraph's first strong character makes it run right to left, so the markers and text
+    /// of nested items would all start at the right edge. An explicit right-to-left direction
+    /// moves the head indent to the right, and the block's padding stays on the side it was on.
+    /// The tab stops of such a paragraph count from where each line starts, plus its tail indent.
+    /// The markers sit on the first line, so each stop moves by where that line starts and by the
     /// tail indent.
     ///
     /// - Parameter paragraph: A style that this text gave a paragraph, with natural direction.
@@ -443,7 +441,7 @@ package struct BlockText {
     /// before.
     private mutating func directThematicBreaks() {
         guard !thematicBreaks.isEmpty,
-            string.string.rangeOfCharacter(from: BlockLayout.rightToLeftCharacters) != nil
+            string.string.rangeOfCharacter(from: Self.rightToLeftCharacters) != nil
         else {
             return
         }
@@ -515,7 +513,7 @@ package struct BlockText {
             case "\u{200F}", "\u{061C}": return true
             default:
                 if scalar.properties.isAlphabetic {
-                    return BlockLayout.rightToLeftCharacters.contains(scalar)
+                    return rightToLeftCharacters.contains(scalar)
                 }
             }
         }
@@ -589,9 +587,6 @@ package struct BlockText {
         /// Whether the paragraphs run left to right whatever their first strong character, as
         /// lines of code do.
         var isLeftToRight = false
-
-        /// Where the lines of the paragraphs lie in the width.
-        var alignment = NSTextAlignment.natural
 
         var spacingBefore: CGFloat = 0
 
@@ -671,8 +666,7 @@ package struct BlockText {
 
     /// Returns the distance between the tab stops of a code block.
     ///
-    /// The distance is the width of four spaces in the code's font. Core Text measures it,
-    /// because TextKit shapes lines with Core Text.
+    /// The distance is the width of four spaces in the code's font.
     private static func codeTabInterval(of font: UIFont) -> CGFloat {
         var character: UniChar = 0x20
         var glyph = CGGlyph()
@@ -830,8 +824,7 @@ package struct BlockText {
     ///   - width: The width in points that the text wraps at.
     ///   - font: The font of the text around the list.
     ///   - markers: The widths of the markers in the layout style's fonts.
-    ///   - fonts: The core's font state that measures the marker together with Core Text, or `nil`
-    ///     to measure it with Core Text alone.
+    ///   - fonts: The core's font state that measures the marker.
     /// - Returns: The distance in points from the block's leading edge.
     private static func textStart(
         ofItemWith marker: Marker.Kind,
@@ -905,7 +898,7 @@ package struct BlockText {
                 ? ListNumbers(of: list, itemCount: childCount(of: index)) : nil,
             font: context.text.font,
             markers: style.listMarkers,
-            fonts: gutterFonts
+            fonts: fonts
         )
         for (position, item) in items {
             let start = nextParagraphStart
@@ -946,7 +939,7 @@ package struct BlockText {
                 width: width,
                 font: context.text.font,
                 markers: style.listMarkers,
-                fonts: gutterFonts
+                fonts: fonts
             )
             itemContext.marker =
                 cuts.containers[item] == nil
@@ -994,7 +987,7 @@ package struct BlockText {
             in: marker.list,
             beside: text.font,
             markers: style.listMarkers,
-            fonts: gutterFonts
+            fonts: fonts
         )
         return (max(0, marker.textStart - room), room)
     }
@@ -1010,8 +1003,7 @@ package struct BlockText {
     ///   - numbers: The numbers of an ordered list, or `nil` for a list without them.
     ///   - font: The font of the text around the list.
     ///   - markers: The widths of the markers in the layout style's fonts.
-    ///   - fonts: The core's font state that measures the numbers together with Core Text, or `nil`
-    ///     to measure them with Core Text alone.
+    ///   - fonts: The core's font state that measures the numbers.
     /// - Returns: The distance in points.
     private static func gutter(
         of list: ListLevelStyle,
@@ -1029,13 +1021,8 @@ package struct BlockText {
         }
         lazy var markerFont = monospacedDigits(font)
         let widths = widest.map { number in
-            largerWidth(fonts: fonts) { fonts in
-                markers.widestWidth(
-                    digits: number.digits,
-                    delimiter: number.delimiter,
-                    in: font,
-                    isMeasuredByCore: fonts != nil
-                ) { glyphPositions(of: $0, font: markerFont, in: fonts) }
+            markers.widestWidth(digits: number.digits, delimiter: number.delimiter, in: font) {
+                glyphPositions(of: $0, font: markerFont, in: fonts)
             }
         }
         let room = (widths.max() ?? 0) + list.markerSpacing
@@ -1057,8 +1044,7 @@ package struct BlockText {
     ///   - list: The look of the list.
     ///   - font: The font of the text beside the marker.
     ///   - markers: The widths of the markers in the layout style's fonts.
-    ///   - fonts: The core's font state that measures the characters together with Core Text, or
-    ///     `nil` to measure them with Core Text alone.
+    ///   - fonts: The core's font state that measures the characters.
     /// - Returns: The distance in points.
     private static func room(
         for marker: Marker.Kind,
@@ -1069,10 +1055,8 @@ package struct BlockText {
     ) -> CGFloat {
         func width(of characters: String) -> CGFloat {
             lazy var markerFont = monospacedDigits(font)
-            return largerWidth(fonts: fonts) { fonts in
-                markers.width(of: characters, beside: font, isMeasuredByCore: fonts != nil) {
-                    glyphPositions(of: characters, font: markerFont, in: fonts).width
-                }
+            return markers.width(of: characters, beside: font) {
+                glyphPositions(of: characters, font: markerFont, in: fonts).width
             }
         }
         switch marker {
@@ -1084,16 +1068,6 @@ package struct BlockText {
         case .task:
             return list.taskBox.side + list.markerSpacing
         }
-    }
-
-    /// Returns the larger of the widths that Core Text and the core measure, so that text which
-    /// either of them lays out has the same indent.
-    private static func largerWidth(
-        fonts: CoreFontState?,
-        measuredBy measure: (CoreFontState?) -> CGFloat
-    ) -> CGFloat {
-        let width = measure(nil)
-        return fonts.map { max(width, measure($0)) } ?? width
     }
 
     /// Where a card inside lists and quotes lies, and where the rules of the quotes around it do.
@@ -1124,16 +1098,14 @@ package struct BlockText {
     ///   - isRightToLeft: Whether the text around the card runs right to left.
     ///   - style: The spacing of the lists and quotes.
     ///   - width: The width of the reply in points. The card takes at least two fifths of it.
-    ///   - gutterFonts: The core's font state that measures the numbers of lists together with Core
-    ///     Text, as the text of the same lists measures them.
     /// - Returns: The space beside the card, and where the rules of the quotes lie.
     static func insets(
         ofCardIn containers: [CardContainer],
         isRightToLeft: Bool,
         style: LayoutStyle,
-        width: CGFloat,
-        gutterFonts: CoreFontState?
+        width: CGFloat
     ) -> CardInsets {
+        let fonts = CoreFontState.shared
         var insets = CardInsets(isRightToLeft: isRightToLeft)
         var font = style.body.font
         var level = 0
@@ -1153,7 +1125,7 @@ package struct BlockText {
                     numbers: numbers,
                     font: font,
                     markers: style.listMarkers,
-                    fonts: gutterFonts
+                    fonts: fonts
                 )
                 let marker =
                     isTask
@@ -1170,7 +1142,7 @@ package struct BlockText {
                     width: width,
                     font: font,
                     markers: style.listMarkers,
-                    fonts: gutterFonts
+                    fonts: fonts
                 )
             }
         }
@@ -1179,10 +1151,9 @@ package struct BlockText {
 
     /// Returns whether the core typesets a display formula.
     ///
-    /// A formula that splits into units is longer than the core typesets, so it shows its source, as
-    /// every formula does when TextKit 2 lays out the text.
+    /// A formula that splits into units is longer than the core typesets, so it shows its source.
     private func typesetsFormula(at index: Int) -> Bool {
-        fonts != nil && (index > 0 || rootChildren == nil)
+        index > 0 || rootChildren == nil
     }
 
     /// Returns the color of a display formula, which is that of the text around it unless the style
@@ -1291,22 +1262,6 @@ package struct BlockText {
         return (opening, closing)
     }
 
-    /// Returns a formula's source with its delimiters, as a copy of a typeset formula gives it.
-    ///
-    /// An escaped pipe in a table cell is the `|` that TeX reads.
-    private func formulaSource(at index: Int) -> String {
-        let record = records[index]
-        let content = segmentText(of: index)
-        let delimiters = delimiters(ofFormulaAt: index, content: content)
-        guard record.kind == .math else {
-            let isolated = content.dropFirst()
-            let tex = record.isOpenFormula ? isolated : isolated.dropLast()
-            return delimiters.opening + tex + delimiters.closing
-        }
-        let lines = Self.lines(of: content).drop { $0.allSatisfy(\.isWhitespace) }
-        return delimiters.opening + lines.joined(separator: "\n") + delimiters.closing
-    }
-
     /// Returns the source that the core holds back at the end of an open formula without the
     /// indents and the `>` markers of its lines.
     ///
@@ -1333,9 +1288,6 @@ package struct BlockText {
 
     /// Appends each line of a block's segments as its own paragraph.
     ///
-    /// A display formula gets its delimiters too, so that a copy of its source is a formula again.
-    /// One in a fence shows as the code block that it is without math.
-    ///
     /// A block that splits into runs of lines then lays out the same unit by unit as it does
     /// whole.
     private mutating func appendLines(at index: Int, context: Context) {
@@ -1347,8 +1299,6 @@ package struct BlockText {
             if let first = lines.first?.record, let last = lines.last?.record {
                 text = segmentText(in: first..<(last + max(1, Int(records[last].size))))
             }
-        } else if records[index].kind == .math, records[index].values.first != 5 {
-            text = formulaSource(at: index)
         } else {
             text = segmentText(of: index)
         }
@@ -1394,13 +1344,12 @@ package struct BlockText {
     /// Appends the text of a table cell, from a row that holds only the cell.
     ///
     /// Line breaks at the end of the cell are left out, as in a browser. They would add an empty
-    /// line, on which TextKit finds the start of the cell for a tap.
+    /// line, on which a tap finds the start of the cell.
     ///
-    /// The lines lie at the left edge also in right-to-left text, and ``TableRowLayout`` moves them
-    /// to where their column aligns them. The core ignores the alignment.
+    /// The text has no alignment of its own, because ``TableRowLayout`` moves each line to where the
+    /// column aligns it.
     private mutating func appendCell(ofRow index: Int, context: Context) {
         var context = context
-        context.alignment = .left
         context.text = style.tableText
         var inline = Inline(isInCell: true)
         if records[index].flags & 1 != 0 {
@@ -1566,8 +1515,6 @@ package struct BlockText {
         paragraph.defaultTabInterval = context.tabInterval
         paragraph.paragraphSpacingBefore = spacingBefore
         paragraph.baseWritingDirection = context.isLeftToRight ? .leftToRight : .natural
-        paragraph.lineBreakStrategy = .hangulWordPriority
-        paragraph.alignment = context.alignment
         Self.applyLineHeight(context.text, to: paragraph)
         let range = NSRange(location: start, length: string.length - start)
         if range.length > 0 {
@@ -1604,8 +1551,9 @@ package struct BlockText {
     /// The natural distance is the font's ascent and descent plus its leading when the leading is
     /// positive. A minimum line height of at least the font's line height keeps every line that
     /// tall, even a line drawn entirely in a fallback font, and drops the negative leading of the
-    /// largest text sizes, which would let the glyph boxes of two lines overlap. TextKit adds the
-    /// height that the minimum asks for above the glyphs and puts the line spacing below them.
+    /// largest text sizes, which would let the glyph boxes of two lines overlap. The core adds the
+    /// height that the minimum asks for above the glyphs and puts the line spacing below them, as
+    /// TextKit 2 does.
     static func applyLineHeight(_ text: TextStyle, to paragraph: NSMutableParagraphStyle) {
         let font = text.font
         let natural = font.lineHeight + max(0, font.leading)
@@ -1660,7 +1608,7 @@ package struct BlockText {
         }
     }
 
-    /// Appends an inline formula, or its source when TextKit 2 lays out the text.
+    /// Appends an inline formula.
     ///
     /// The text from a single `$` that waits stays hidden, until the wait takes too long and the
     /// text shows as any other.
@@ -1678,14 +1626,6 @@ package struct BlockText {
             return
         }
         let color = style.inlineMath.color ?? attributes[.foregroundColor]
-        guard fonts != nil else {
-            var source = inline
-            source.isCode = true
-            attributes = runAttributes(source, text)
-            attributes[.foregroundColor] = color
-            append(formulaSource(at: index), attributes: attributes)
-            return
-        }
         attributes[.font] = text.font
         attributes[.foregroundColor] = color
         let start = string.length
@@ -1914,18 +1854,17 @@ package struct BlockText {
     private static let columnTolerance: CGFloat = 0.001
 
     /// Returns where a single line of text places the glyph of each of its UTF-16 offsets, as
-    /// ``ListMarkers/widestWidth(digits:delimiter:in:isMeasuredByCore:positions:)`` reads them, with
-    /// the line's typographic width.
+    /// ``ListMarkers/widestWidth(digits:delimiter:in:positions:)`` reads them, with the line's
+    /// typographic width.
     ///
-    /// The core lays out the text when `fonts` is set, and Core Text lays it out otherwise or
-    /// when the core cannot. Core Text replaces the font of each character that the font can't draw
-    /// first, as the layout does.
+    /// Core Text lays out the text when the core cannot. It first replaces the font of each
+    /// character that the font can't draw, as the core does.
     private static func glyphPositions(
         of text: String,
         font: UIFont,
         in fonts: CoreFontState?
     ) -> (positions: [CGFloat?], width: CGFloat) {
-        if let fonts, let laidOut = try? fonts.glyphPositions(of: text, in: font) {
+        if let laidOut = try? fonts?.glyphPositions(of: text, in: font) {
             return laidOut
         }
         let string = NSMutableAttributedString(string: text, attributes: [.font: font])

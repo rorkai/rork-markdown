@@ -7,13 +7,11 @@ import UIKit
 private func laidOutReply(
     _ text: String,
     width: CGFloat = LayoutSample.width,
-    style: LayoutStyle = TextSize.standard.style,
-    engine: TextEngine
+    style: LayoutStyle = TextSize.standard.style
 ) async -> ReplyDocument {
     let document = ReplyDocument(
         width: width,
-        style: style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: style
     )
     document.update(text: text, isComplete: true)
     await document.layout.laidOut()
@@ -22,16 +20,14 @@ private func laidOutReply(
 
 @MainActor
 @Test(
-    "A thematic break draws a rule across the width that its text would have",
-    arguments: TextEngine.allCases
+    "A thematic break draws a rule across the width that its text would have"
 )
-func thematicBreakDrawsARule(engine: TextEngine) async throws {
+func thematicBreakDrawsARule() async throws {
     let style = TextSize.standard.style
-    let reply = await laidOutReply("Above\n\n---\n\n> Quoted\n>\n> ***\n\n- ___", engine: engine)
+    let reply = await laidOutReply("Above\n\n---\n\n> Quoted\n>\n> ***\n\n- ___")
         .layout
     let layouts = reply.allUnits().map(\.layout)
     try #require(layouts.count == 4)
-    #expect(layouts.allSatisfy { ($0 is CoreBlockLayout) == engine.laysOutTextWithCore })
     #expect(layouts.map(\.text) == ["Above", "\u{200B}", "Quoted\n\u{200B}", "•\t"])
 
     for (layout, inset) in zip(layouts.dropFirst(), [0, style.quoteIndent, style.listIndent]) {
@@ -61,15 +57,14 @@ private struct WideThematicBreakStyle: MarkdownThematicBreakStyle {
 
 @MainActor
 @Test(
-    "A thematic break is as tall as its rule, and its style sets all the space around the rule",
-    arguments: TextEngine.allCases
+    "A thematic break is as tall as its rule, and its style sets all the space around the rule"
 )
-func thematicBreakStyleSetsTheSpaceAroundTheRule(engine: TextEngine) async throws {
+func thematicBreakStyleSetsTheSpaceAroundTheRule() async throws {
     var environment = EnvironmentValues()
     environment.markdownThematicBreakStyle = MarkdownThematicBreakStyleBox(WideThematicBreakStyle())
     environment.markdownBlockSpacing = 10
     let style = MarkdownTheme(environment: environment).layoutStyle()
-    let units = await laidOutReply("Above\n\n---\n\nBelow\n\n> ---", style: style, engine: engine)
+    let units = await laidOutReply("Above\n\n---\n\nBelow\n\n> ---", style: style)
         .layout.allUnits()
     try #require(units.count == 4)
     #expect(units[1].layout.height == 1)
@@ -89,13 +84,11 @@ func thematicBreakStyleSetsTheSpaceAroundTheRule(engine: TextEngine) async throw
 @MainActor
 private func layoutAndRule(
     _ text: String,
-    width: CGFloat = LayoutSample.width,
-    engine: TextEngine
+    width: CGFloat = LayoutSample.width
 ) async throws -> (layout: any UnitLayout, rule: CGRect) {
-    let units = await laidOutReply(text, width: width, engine: engine).layout.allUnits()
+    let units = await laidOutReply(text, width: width).layout.allUnits()
     try #require(units.count == 1)
     let layout = units[0].layout
-    #expect((layout is CoreBlockLayout) == engine.laysOutTextWithCore)
     let rules = layout.rectangles(lines: layout.lines.indices, scale: 2)
         .filter { $0.frame.height == TextSize.standard.style.thematicBreakHeight }
     try #require(rules.count == 1)
@@ -104,23 +97,21 @@ private func layoutAndRule(
 
 @MainActor
 @Test(
-    "A thematic break draws its rule after a marker that is wider than the list's indent",
-    arguments: TextEngine.allCases
+    "A thematic break draws its rule after a marker that is wider than the list's indent"
 )
-func thematicBreakStartsAfterAWideMarker(engine: TextEngine) async throws {
-    let (layout, rule) = try await layoutAndRule("123456789. ___", width: 160, engine: engine)
+func thematicBreakStartsAfterAWideMarker() async throws {
+    let (layout, rule) = try await layoutAndRule("123456789. ___", width: 160)
     #expect(abs(rule.minX - layout.caretRect(at: layout.textLength).minX) <= 0.01)
     #expect(rule.minX > 80 && rule.maxX == 160)
 }
 
 @MainActor
 @Test(
-    "A task that starts with a thematic break draws its box and the rule",
-    arguments: TextEngine.allCases
+    "A task that starts with a thematic break draws its box and the rule"
 )
-func taskDrawsItsBoxAndAThematicBreak(engine: TextEngine) async throws {
+func taskDrawsItsBoxAndAThematicBreak() async throws {
     let style = TextSize.standard.style
-    let (layout, rule) = try await layoutAndRule("- [x]\n  ***", engine: engine)
+    let (layout, rule) = try await layoutAndRule("- [x]\n  ***")
     let drawn = layout.rectangles(lines: layout.lines.indices, scale: 2)
     #expect(drawn.contains { $0.kind == .checkMark })
     #expect(rule.minX >= style.listIndent && rule.maxX == LayoutSample.width)
@@ -129,36 +120,34 @@ func taskDrawsItsBoxAndAThematicBreak(engine: TextEngine) async throws {
 @MainActor
 @Test(
     "A thematic break draws its rule beside right-to-left text where the text starts",
-    arguments: ["- שלום\n\n  ***\n\n  עולם", "> ***\n>\n> שלום", "- 1\n\n  ***\n\n  שלום"],
-    TextEngine.allCases
+    arguments: ["- שלום\n\n  ***\n\n  עולם", "> ***\n>\n> שלום", "- 1\n\n  ***\n\n  שלום"]
 )
-func thematicBreakFollowsRightToLeftText(text: String, engine: TextEngine) async throws {
+func thematicBreakFollowsRightToLeftText(text: String) async throws {
     let style = TextSize.standard.style
-    let (_, rule) = try await layoutAndRule(text, engine: engine)
+    let (_, rule) = try await layoutAndRule(text)
     let indent = text.hasPrefix(">") ? style.quoteIndent : style.listIndent
     #expect(rule.minX == 0 && rule.maxX == LayoutSample.width - indent)
 }
 
 @MainActor
 @Test(
-    "A right-to-left name in an isolate leaves a thematic break beside left-to-right text",
-    arguments: TextEngine.allCases
+    "A right-to-left name in an isolate leaves a thematic break beside left-to-right text"
 )
-func isolatedNameLeavesThematicBreakInPlace(engine: TextEngine) async throws {
+func isolatedNameLeavesThematicBreakInPlace() async throws {
     let name = "\u{2068}שלום\u{2069}"
-    let (_, rule) = try await layoutAndRule("> \(name) wrote\n>\n> ***", engine: engine)
+    let (_, rule) = try await layoutAndRule("> \(name) wrote\n>\n> ***")
     #expect(rule.minX == TextSize.standard.style.quoteIndent && rule.maxX == LayoutSample.width)
 }
 
 @MainActor
-@Test("The ink of other lines stays clear of a thematic break", arguments: TextEngine.allCases)
-func inkStaysClearOfAThematicBreak(engine: TextEngine) async throws {
+@Test("The ink of other lines stays clear of a thematic break")
+func inkStaysClearOfAThematicBreak() async throws {
     let marginAroundInk: CGFloat = 2
     let above = String(repeating: "\u{301}", count: 6)
     let below = String(repeating: "\u{316}", count: 6)
-    let first = try await layoutAndRule("> ***\n>\n> A\(above)", engine: engine)
+    let first = try await layoutAndRule("> ***\n>\n> A\(above)")
     #expect(first.layout.top(ofLines: 1..<2) + marginAroundInk >= first.rule.maxY)
-    let last = try await layoutAndRule("> g\(below)\n>\n> ***", engine: engine)
+    let last = try await layoutAndRule("> g\(below)\n>\n> ***")
     #expect(last.layout.bottom(ofLines: 0..<1) - marginAroundInk <= last.rule.minY)
 }
 
@@ -170,14 +159,12 @@ func inkStaysClearOfAThematicBreak(engine: TextEngine) async throws {
         ("Above\n\n> ***\n> ***\n\nBelow", "Above\n\nBelow"),
         ("> One\n>\n> ***\n>\n> Two\n>\n> ***\n\nBelow", "One\nTwo\n\nBelow"),
         ("```\na\n\nb\n```", "a\n\nb"),
-    ],
-    TextEngine.allCases
+    ]
 )
 func copyLeavesOutThematicBreaks(
-    sample: (source: String, copy: String),
-    engine: TextEngine
+    sample: (source: String, copy: String)
 ) async throws {
-    let reply = await laidOutReply(sample.source, engine: engine).layout
+    let reply = await laidOutReply(sample.source).layout
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
     #expect(reply.copiedText(from: start, to: end) == sample.copy)
@@ -186,7 +173,7 @@ func copyLeavesOutThematicBreaks(
 @MainActor
 @Test("A selection on a thematic break copies only the text below it")
 func copyStartsBelowAThematicBreak() async throws {
-    let reply = await laidOutReply("> ***\n>\n> Two", engine: .textKit).layout
+    let reply = await laidOutReply("> ***\n>\n> Two").layout
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
     let onBreak = ReplyTextPosition(unit: start.unit, offset: start.offset + 1)
@@ -201,7 +188,7 @@ func copyStartsBelowAThematicBreak() async throws {
     arguments: [("---\n\n***", false), ("> ---\n> ***", false), ("---\n\nBelow", true)]
 )
 func menuOffersCopyForText(sample: (source: String, hasText: Bool)) async throws {
-    let reply = await laidOutReply(sample.source, engine: .textKit).layout
+    let reply = await laidOutReply(sample.source).layout
     let start = try #require(reply.textStart)
     let end = try #require(reply.textEnd)
     #expect(reply.hasTextToCopy(from: start, to: end) == sample.hasText)
@@ -211,7 +198,7 @@ func menuOffersCopyForText(sample: (source: String, hasText: Bool)) async throws
 @MainActor
 @Test("VoiceOver passes over a thematic break")
 func voiceOverPassesOverAThematicBreak() async {
-    let document = await laidOutReply("Above\n\n---\n\nBelow", engine: .textKit)
+    let document = await laidOutReply("Above\n\n---\n\nBelow")
     let surface = MarkdownSurfaceView(
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 800)
     )

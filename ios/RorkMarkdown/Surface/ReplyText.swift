@@ -490,7 +490,6 @@ extension ReplyLayout {
                 width: width,
                 children: isRow ? nil : shown.children,
                 cuts: shown.cuts,
-                fonts: coreLayout == nil ? nil : .shared,
                 imageRenderer: isSimplified ? nil : imageRenderer,
                 locatesRecords: true
             )

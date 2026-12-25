@@ -37,13 +37,11 @@ private struct KeywordHighlighter: MarkdownCodeHighlighter {
 private func makeReply(
     sharing colors: RecentCodeColors,
     highlighter: KeywordHighlighter,
-    engine: TextEngine = .core,
     schedule: @escaping ReplyLayout.JobScheduler = { start in Task { start() } }
 ) -> ReplyDocument {
     let document = ReplyDocument(
         width: LayoutSample.width,
         style: TextSize.standard.style,
-        laysOutTextWithCore: engine.laysOutTextWithCore,
         schedule: schedule
     )
     document.layout.recentCodeColors = colors
@@ -74,15 +72,14 @@ private func drawsRed(_ reply: ReplyLayout) -> Bool {
 
 @MainActor
 @Test(
-    "A new view of finished code has its colors in the first layout, without a highlighter call",
-    arguments: TextEngine.allCases
+    "A new view of finished code has its colors in the first layout, without a highlighter call"
 )
-func newViewHasRecentCodeColors(engine: TextEngine) async {
+func newViewHasRecentCodeColors() async {
     let calls = HighlighterCalls()
     let colors = RecentCodeColors(byteLimit: 100_000)
     let text = "Code:\n\n```swift\nlet a = 1\nlet b = 2\n```\n\nDone."
     let highlighter = KeywordHighlighter(calls: calls)
-    let first = makeReply(sharing: colors, highlighter: highlighter, engine: engine)
+    let first = makeReply(sharing: colors, highlighter: highlighter)
     first.update(text: text, isComplete: true)
     await first.layout.laidOut()
     #expect(calls.code == [MarkdownCode(text: "let a = 1\nlet b = 2", language: "swift")])
@@ -91,7 +88,6 @@ func newViewHasRecentCodeColors(engine: TextEngine) async {
     let second = makeReply(
         sharing: colors,
         highlighter: highlighter,
-        engine: engine,
         schedule: jobs.schedule
     )
     second.update(text: text, isComplete: true)

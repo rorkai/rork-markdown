@@ -10,14 +10,14 @@ import UIKit
 @Suite(.serialized)
 struct StripTests {
     @Test(
-        "A surface draws plain units in strips, keeps tiles for a directional isolate and draws again on change"
+        "A surface draws plain units in strips, keeps tiles for half of a flag and draws again on change"
     )
     func surfaceDrawsPlainUnitsInStrips() async throws {
         try await loadStripRenderer()
         let text = """
             A first paragraph that wraps onto a second line, because it is longer than the view.
 
-            A paragraph with an \u{2066}isolate\u{2069} in it.
+            A paragraph with \u{1F1E6}, half of a flag, in it.
 
             > A quote of one line.
 
@@ -265,13 +265,11 @@ struct StripTests {
             """
         let tiles = try await HostedSurface(
             text: text,
-            drawsTextWithMetal: false,
-            laysOutTextWithCore: true
+            drawsTextWithMetal: false
         )
         let strips = try await HostedSurface(
             text: text,
-            drawsTextWithMetal: true,
-            laysOutTextWithCore: true
+            drawsTextWithMetal: true
         )
         let units = tiles.document.layout.units(in: tiles.surface.bounds)
         #expect(units.count == 6)
@@ -304,13 +302,11 @@ struct StripTests {
         let tiles = try await HostedSurface(
             text: text,
             drawsTextWithMetal: false,
-            laysOutTextWithCore: true,
             viewportHeight: viewport
         )
         let strips = try await HostedSurface(
             text: text,
             drawsTextWithMetal: true,
-            laysOutTextWithCore: true,
             viewportHeight: viewport
         )
         let units = strips.document.layout.allUnits()
@@ -337,7 +333,6 @@ struct StripTests {
         let hosted = try await HostedSurface(
             text: "An introduction.\n\nA\(marks) rises far above its line.",
             drawsTextWithMetal: false,
-            laysOutTextWithCore: true,
             viewportHeight: 320
         )
         let units = hosted.document.layout.allUnits()
@@ -357,7 +352,6 @@ struct StripTests {
         let hosted = try await HostedSurface(
             text: "An introduction.\n\nA\(marks) rises far above its line.",
             drawsTextWithMetal: false,
-            laysOutTextWithCore: true,
             viewportHeight: 320
         )
         let units = hosted.document.layout.allUnits()
@@ -678,23 +672,15 @@ struct StripTests {
             }
         }
         let sample = LayoutSample(name: "paragraph", document: .paragraph(LayoutSamples.latin))
-        let layout = try #require(sample.layouts(style: style).first)
-        layout.prepareGlyphRuns()
+        let layout = try #require(try sample.layouts(style: style).first)
+        layout.prepareForDrawing()
         resolutions = 0
         for (pass, color) in [UIColor.black, .white].enumerated() {
             theme = color
             var colors = ResolvedColors(traits: UITraitCollection(userInterfaceStyle: .light))
             for _ in 0..<3 {
                 let strip = StripDrawing(
-                    units: [
-                        .init(
-                            lines: RangeSet(0..<1),
-                            of: layout,
-                            top: 0,
-                            stripHeight: 128,
-                            scale: 1
-                        )
-                    ],
+                    units: [.init(lines: RangeSet(0..<1), of: layout, top: 0)],
                     width: LayoutSample.width,
                     height: 128,
                     scale: 1,
@@ -752,7 +738,6 @@ struct StripTests {
                 """,
             drawsTextWithMetal: true,
             style: style,
-            laysOutTextWithCore: true,
             mathDelimiters: .all
         )
         #expect(!hosted.surface.stripFrames.isEmpty)
@@ -765,8 +750,7 @@ struct StripTests {
         let hosted = try await HostedSurface(
             text: "One",
             drawsTextWithMetal: true,
-            isComplete: false,
-            laysOutTextWithCore: true
+            isComplete: false
         )
         let layout = hosted.document.layout
         let cache = StripCache.shared
@@ -960,7 +944,7 @@ struct StripTests {
         layout.onHeightChange = { reportedHeights.append($0) }
         await withHeldStrips {
             hosted.document.update(
-                text: "A first paragraph.\n\na \u{2066}isolate\u{2069} b\n\nA third.",
+                text: "A first paragraph.\n\na \u{1F1E6} b\n\nA third.",
                 isComplete: false
             )
             await layout.laidOut()
@@ -985,16 +969,18 @@ struct StripTests {
     func styleChangeShowsEarlierStyleUntilItsStripsAreReady() async throws {
         try await loadStripRenderer()
         var style = TextSize.standard.style
+        style.headings[0].font = .systemFont(ofSize: 360)
         let hosted = try await HostedSurface(
-            text: "A first paragraph.\n\nA `code span`\u{200B} in a second one.",
+            text: "A first paragraph.\n\n# \u{1F600}",
             drawsTextWithMetal: true,
-            style: style
+            style: style,
+            scale: 3
         )
         let frames = hosted.surface.stripFrames
         let tiles = hosted.tileCount
         try #require(!frames.isEmpty)
         try #require(tiles >= 1)
-        style.codeSpan.background = nil
+        style.headings[0].font = .systemFont(ofSize: 36)
         await withHeldStrips {
             hosted.document.layout.setStyle(style)
             await hosted.document.layout.laidOut()
@@ -1011,7 +997,7 @@ struct StripTests {
     @Test("A paragraph that strips take over from tiles keeps its tiles until its strip is ready")
     func paragraphLeavingTilesKeepsThemUntilItsStripIsReady() async throws {
         try await loadStripRenderer()
-        let label = "\u{2066}x\u{2069}"
+        let label = "\u{1F1E6}"
         let text = "Intro.\n\nRead [this][\(label)].\n\n"
         let hosted = try await HostedSurface(
             text: text,
@@ -1114,14 +1100,15 @@ struct StripTests {
         try await loadStripRenderer()
         func card(firstLineLength: Int) -> String {
             let first = "let value = \"" + String(repeating: "a", count: firstLineLength) + "\""
-            let isolate = "let c = \"\u{2066}d\u{2069}\""
-            let lines = [first, isolate] + Array(repeating: "let b = 1", count: 8)
+            let halfOfAFlag = "let c = \"\u{1F1E6}\""
+            let lines = [first, halfOfAFlag] + Array(repeating: "let b = 1", count: 8)
             return "```swift\n" + lines.joined(separator: "\n") + "\n```"
         }
         let hosted = try await HostedSurface(
             text: card(firstLineLength: 8),
             drawsTextWithMetal: true
         )
+        try #require(hosted.surface.stripFrames.isEmpty)
         var now: CFTimeInterval = 0
         hosted.surface.currentTime = { now }
         hosted.surface.stripWaitLimit = 1
@@ -1142,7 +1129,7 @@ struct StripTests {
     func linkOfANewLayoutNeedsAPassAfterCodeCards() async throws {
         try await loadStripRenderer()
         let hosted = try await HostedSurface(
-            text: "```swift\nlet a = \"\u{2066}b\u{2069}\"\n```",
+            text: "```swift\nlet a = \"\u{1F1E6}\"\n```",
             drawsTextWithMetal: true
         )
         let layout = hosted.document.layout
@@ -1649,10 +1636,9 @@ struct StripTests {
             text: "# \u{2A0C}\n\nA paragraph after the heading.",
             drawsTextWithMetal: true,
             style: style,
-            scale: 3,
-            preparesGlyphRuns: true
+            scale: 3
         )
-        let heading = try #require(strips.document.layout.firstUnit?.layout.largestGlyphInk)
+        let heading = try #require(strips.document.layout.firstUnit?.layout).largestGlyphInk
         #expect(heading.width * 3 > 1_024)
         #expect(!strips.surface.stripFrames.isEmpty)
         #expect(strips.tileCount == 0)
@@ -1667,10 +1653,9 @@ struct StripTests {
             text: "# \u{1F600}\n\nA paragraph after the heading.",
             drawsTextWithMetal: true,
             style: style,
-            scale: 3,
-            preparesGlyphRuns: true
+            scale: 3
         )
-        let heading = try #require(strips.document.layout.firstUnit?.layout.largestGlyphInk)
+        let heading = try #require(strips.document.layout.firstUnit?.layout).largestGlyphInk
         #expect(!heading.fitsAtlas(atScale: 3))
         #expect(!strips.surface.stripFrames.isEmpty)
         #expect(strips.tileCount == 1)
@@ -1863,12 +1848,7 @@ struct HostedSurface {
     ///   - style: The fonts, colors and spacing of the reply.
     ///   - isComplete: Whether the reply has all of its text, or more streams in later.
     ///   - scale: The display scale of the surface, or `nil` for the window's.
-    ///   - preparesGlyphRuns: Whether each unit's layout calls
-    ///     ``BlockLayout/prepareGlyphRuns()`` before the surface shows it, as the reply's layout
-    ///     does while ``MarkdownSurfaceView/drawsTextWithMetalByDefault`` is on.
-    ///   - laysOutTextWithCore: The reply's ``ReplyLayout/laysOutTextWithCore``.
-    ///   - mathDelimiters: The TeX delimiters that the parser reads as math. Only the core typesets
-    ///     formulas.
+    ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
     ///   - viewportHeight: The height of the scroll view that shows the surface, or `nil` for the
     ///     window's height.
     ///   - userInterfaceStyle: The window's appearance.
@@ -1881,8 +1861,6 @@ struct HostedSurface {
         style: LayoutStyle = TextSize.standard.style,
         isComplete: Bool = true,
         scale: CGFloat? = nil,
-        preparesGlyphRuns: Bool = false,
-        laysOutTextWithCore: Bool = false,
         mathDelimiters: MarkdownMathDelimiters = [],
         viewportHeight: CGFloat? = nil,
         userInterfaceStyle: UIUserInterfaceStyle = .light,
@@ -1900,7 +1878,6 @@ struct HostedSurface {
                 ReplyDocument(
                     width: LayoutSample.width,
                     style: style,
-                    laysOutTextWithCore: laysOutTextWithCore,
                     mathDelimiters: mathDelimiters,
                     schedule: jobs.schedule
                 )
@@ -1908,17 +1885,11 @@ struct HostedSurface {
                 ReplyDocument(
                     width: LayoutSample.width,
                     style: style,
-                    laysOutTextWithCore: laysOutTextWithCore,
                     mathDelimiters: mathDelimiters
                 )
             }
         document.update(text: text, isComplete: isComplete)
         await document.layout.laidOut()
-        if preparesGlyphRuns {
-            for unit in document.layout.allUnits() {
-                (unit.layout as? BlockLayout)?.prepareGlyphRuns()
-            }
-        }
         surface = MarkdownSurfaceView(frame: scrollView.bounds)
         if let scale {
             surface.traitOverrides.displayScale = scale

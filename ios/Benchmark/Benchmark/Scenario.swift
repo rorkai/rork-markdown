@@ -152,9 +152,8 @@ struct Scenario {
         /// 8,192 code units, against the budgets of `docs/Math.md`. It shows nothing.
         case coreFormulas = "core-formulas"
 
-        /// Lays out each document in `fixtures/documents` with TextKit 2 and with the core, the
-        /// first 800 points on the main actor and the whole document off it, five times each.
-        /// It shows nothing.
+        /// Lays out each document in `fixtures/documents`, the first 800 points on the main actor
+        /// and the whole document off it, five times each. It shows nothing.
         case coreLayout = "core-layout"
 
         /// Writes where everything lies in the replies of `fixtures/replies` and
@@ -259,12 +258,6 @@ struct Scenario {
     /// Markdown view started with.
     static func drawsTextWithMetal(_ arguments: [String]) -> Bool {
         value(of: "-metal", in: arguments) == "1"
-    }
-
-    /// Returns whether the core lays out the text of every run, which `-core 0` leaves to
-    /// TextKit 2.
-    static func laysOutTextWithCore(_ arguments: [String]) -> Bool {
-        value(of: "-core", in: arguments) != "0"
     }
 
     /// Returns the path of the folder that `reply-geometry` writes its files to, which `-output`

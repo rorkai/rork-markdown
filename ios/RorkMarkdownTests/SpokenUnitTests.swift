@@ -25,7 +25,6 @@ func elementsStayWhileTextStreamsIn() async throws {
         text: start,
         drawsTextWithMetal: false,
         isComplete: false,
-        laysOutTextWithCore: true,
         mathDelimiters: .all
     )
     var opened: [String] = []
@@ -69,8 +68,7 @@ func elementsStayWhileCodeInAListStreamsIn() async throws {
     let hosted = try await HostedSurface(
         text: steps[0],
         drawsTextWithMetal: false,
-        isComplete: false,
-        laysOutTextWithCore: true
+        isComplete: false
     )
     var known: [UIAccessibilityElement] = []
     for (index, expected) in [
@@ -107,8 +105,7 @@ func elementsStayWhileTablesInAListStreamIn() async throws {
     let hosted = try await HostedSurface(
         text: steps[0],
         drawsTextWithMetal: false,
-        isComplete: false,
-        laysOutTextWithCore: true
+        isComplete: false
     )
     var known: [UIAccessibilityElement] = []
     var cell: NSObject?
@@ -146,8 +143,7 @@ func linkStaysWhenAnEarlierLinkArrives() async throws {
     let hosted = try await HostedSurface(
         text: start,
         drawsTextWithMetal: false,
-        isComplete: false,
-        laysOutTextWithCore: true
+        isComplete: false
     )
     var opened: [String] = []
     hosted.surface.onOpenLink = { opened.append($0) }
@@ -165,14 +161,12 @@ func linkStaysWhenAnEarlierLinkArrives() async throws {
 
 @MainActor
 @Test(
-    "VoiceOver reads each item of a nested list on its own and says which tasks are done",
-    arguments: TextEngine.allCases
+    "VoiceOver reads each item of a nested list on its own and says which tasks are done"
 )
-func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
+func voiceOverReadsTasksOneByOne() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: TextSize.standard.style
     )
     let list = """
         - [x] Pack
@@ -214,14 +208,12 @@ func voiceOverReadsTasksOneByOne(engine: TextEngine) async {
 
 @MainActor
 @Test(
-    "VoiceOver tells the level of a heading and where a quote starts, also inside an item",
-    arguments: TextEngine.allCases
+    "VoiceOver tells the level of a heading and where a quote starts, also inside an item"
 )
-func voiceOverReadsHeadingLevelsAndQuotes(engine: TextEngine) async {
+func voiceOverReadsHeadingLevelsAndQuotes() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: TextSize.standard.style
     )
     let plan = """
         ## Plan
@@ -274,8 +266,7 @@ func voiceOverReadsHeadingLevelsAndQuotes(engine: TextEngine) async {
 func tasksReadInTheLanguageOfTheReply() async {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     document.update(
         text: """
@@ -298,8 +289,7 @@ func tasksReadInTheLanguageOfTheReply() async {
 
     let next = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     next.update(text: "- [x] Water\n- [ ] Gas stove\n- [ ] Sleeping bag and tent", isComplete: true)
     await next.layout.laidOut()

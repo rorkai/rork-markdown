@@ -110,8 +110,7 @@ func imageBoxesWrap() throws {
 func formulaBesideAnImageIsTypeset(drawsImages: Bool) async throws {
     let document = ReplyDocument(
         width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
+        style: TextSize.standard.style
     )
     document.layout.setImageRenderer(drawsImages ? ImageRenderer(BoxRenderer()) : nil)
     document.update(text: "An <b>area</b> ![chart](a.png) of $x^2$", isComplete: true)

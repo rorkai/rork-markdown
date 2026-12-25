@@ -54,15 +54,25 @@ struct InkCanvas: Equatable {
     }
 
     /// Draws a whole block.
-    init(_ layout: BlockLayout, traits: UITraitCollection = .standard, scale: CGFloat = Self.scale)
-    {
+    init(
+        _ layout: CoreBlockLayout,
+        traits: UITraitCollection = .standard,
+        scale: CGFloat = Self.scale
+    ) {
         self.init(width: layout.width, height: layout.height, scale: scale) { context in
+            layout.draw(lines: layout.lines.indices, in: context, for: traits)
+        }
+    }
+
+    /// Draws a whole block that TextKit 2 lays out.
+    init(_ layout: TextKitLayout, traits: UITraitCollection = .standard) {
+        self.init(width: layout.width, height: layout.height) { context in
             layout.draw(in: context, for: traits)
         }
     }
 
     /// Draws one line of a block.
-    init(_ layout: BlockLayout, line: Int, traits: UITraitCollection = .standard) {
+    init(_ layout: CoreBlockLayout, line: Int, traits: UITraitCollection = .standard) {
         self.init(width: layout.width, height: layout.height) { context in
             layout.draw(lines: line..<(line + 1), in: context, for: traits)
         }

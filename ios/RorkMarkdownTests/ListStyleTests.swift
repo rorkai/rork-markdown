@@ -9,13 +9,11 @@ import UIKit
 private func laidOutReply(
     of text: String,
     in environment: EnvironmentValues,
-    width: CGFloat = LayoutSample.width,
-    engine: TextEngine
+    width: CGFloat = LayoutSample.width
 ) async -> ReplyLayout {
     let document = ReplyDocument(
         width: width,
-        style: MarkdownTheme(environment: environment).layoutStyle(),
-        laysOutTextWithCore: engine.laysOutTextWithCore
+        style: MarkdownTheme(environment: environment).layoutStyle()
     )
     document.update(text: text, isComplete: true)
     await document.layout.laidOut()
@@ -27,12 +25,11 @@ private func laidOutReply(
 private func units(
     of text: String,
     in environment: EnvironmentValues,
-    width: CGFloat = LayoutSample.width,
-    engine: TextEngine
+    width: CGFloat = LayoutSample.width
 ) async -> [PlacedUnit] {
-    let reply = await laidOutReply(of: text, in: environment, width: width, engine: engine)
+    let reply = await laidOutReply(of: text, in: environment, width: width)
     let units = reply.allUnits()
-    #expect(units.allSatisfy { ($0.layout is CoreBlockLayout) == engine.laysOutTextWithCore })
+    #expect(units.allSatisfy { $0.layout is CoreBlockLayout })
     return units
 }
 
@@ -69,14 +66,13 @@ private struct ChatListStyle: MarkdownListStyle {
 
 @MainActor
 @Test(
-    "A list style places the text of each kind of item and colors the markers",
-    arguments: TextEngine.allCases
+    "A list style places the text of each kind of item and colors the markers"
 )
-func listStylePlacesItems(engine: TextEngine) async throws {
+func listStylePlacesItems() async throws {
     var environment = EnvironmentValues()
     environment.markdownListStyle = MarkdownListStyleBox(ChatListStyle())
     let text = "- One\n  - Two\n\n- [ ] Open\n\n- [x] Done\n\nBetween\n\n1. First\n   - Last"
-    let units = await units(of: text, in: environment, engine: engine)
+    let units = await units(of: text, in: environment)
     let words = ["One", "Two", "Open", "Done", "First", "Last"]
     let starts = try words.map { word in
         let unit = units.first { $0.layout.text.contains(word) }
@@ -105,10 +101,9 @@ func listStylePlacesItems(engine: TextEngine) async throws {
 @MainActor
 @Test(
     "The marker of an item ends right before its text, which starts every line in one place",
-    arguments: TextEngine.allCases,
-    [DynamicTypeSize.xSmall, .large, .accessibility5]
+    arguments: [DynamicTypeSize.xSmall, .large, .accessibility5]
 )
-func markersKeepTheirSpace(engine: TextEngine, size: DynamicTypeSize) async throws {
+func markersKeepTheirSpace(size: DynamicTypeSize) async throws {
     var environment = EnvironmentValues()
     environment.dynamicTypeSize = size
     var chat = environment
@@ -119,7 +114,7 @@ func markersKeepTheirSpace(engine: TextEngine, size: DynamicTypeSize) async thro
         let style = MarkdownTheme(environment: environment).layoutStyle()
         let spacing = style.lists[level: 1, isOrdered: false].markerSpacing
         var count = 0
-        for unit in await units(of: text, in: environment, engine: engine) {
+        for unit in await units(of: text, in: environment) {
             let layout = unit.layout
             let characters = layout.text as NSString
             for shape in layout.shapes where shape.kind != .checkMark {
@@ -153,14 +148,13 @@ private struct TightListStyle: MarkdownListStyle {
 
 @MainActor
 @Test(
-    "The lines of an item start in one place when its number is a whole number of points wide",
-    arguments: TextEngine.allCases
+    "The lines of an item start in one place when its number is a whole number of points wide"
 )
-func numberWithoutSpacingKeepsItsTabStop(engine: TextEngine) async throws {
+func numberWithoutSpacingKeepsItsTabStop() async throws {
     var environment = EnvironmentValues()
     environment.font = .custom("Times New Roman", fixedSize: 16)
     environment.markdownListStyle = MarkdownListStyleBox(TightListStyle())
-    let units = await units(of: "1. " + LayoutSamples.latin, in: environment, engine: engine)
+    let units = await units(of: "1. " + LayoutSamples.latin, in: environment)
     let layout = units[0].layout
     let text = layout.text as NSString
     let first = try layout.start(ofCharacterAt: text.range(of: "\t").location + 1)
@@ -179,10 +173,9 @@ private struct SpacedListStyle: MarkdownListStyle {
 @MainActor
 @Test(
     "The text of every kind of list starts at the same place",
-    arguments: TextEngine.allCases,
-    [nil, "Georgia", "American Typewriter"] as [String?]
+    arguments: [nil, "Georgia", "American Typewriter"] as [String?]
 )
-func textOfEveryListStartsInOnePlace(engine: TextEngine, family: String?) async throws {
+func textOfEveryListStartsInOnePlace(family: String?) async throws {
     let items = [
         "- word", "- [ ] word", "- [x] word", "1. word", "1) word", "44. word\n45. word",
         "99) word",
@@ -195,7 +188,7 @@ func textOfEveryListStartsInOnePlace(engine: TextEngine, family: String?) async 
             environment.markdownListStyle = MarkdownListStyleBox(SpacedListStyle(spacing: spacing))
             var starts: Set<CGFloat> = []
             for item in items {
-                for unit in await units(of: item, in: environment, engine: engine) {
+                for unit in await units(of: item, in: environment) {
                     starts.insert(try unit.layout.start(of: "word").rounded())
                 }
             }
@@ -210,14 +203,12 @@ func bulletBesideAHeadingHasItsFont() async throws {
     let environment = EnvironmentValues()
     let style = MarkdownTheme(environment: environment).layoutStyle()
     let text = "- # Title\n- Text"
-    for engine in TextEngine.allCases {
-        let units = await units(of: text, in: environment, engine: engine)
-        let bullets = units.flatMap(\.layout.shapes).map(\.frame)
-        let discs = [style.heading(level: 1).font, style.body.font].map(Bullet.discBounds)
-        #expect(bullets.count == 2)
-        for (bullet, disc) in zip(bullets, discs) {
-            #expect(abs(bullet.width - max(disc.width, disc.height)) < 0.01)
-        }
+    let units = await units(of: text, in: environment)
+    let bullets = units.flatMap(\.layout.shapes).map(\.frame)
+    let discs = [style.heading(level: 1).font, style.body.font].map(Bullet.discBounds)
+    #expect(bullets.count == 2)
+    for (bullet, disc) in zip(bullets, discs) {
+        #expect(abs(bullet.width - max(disc.width, disc.height)) < 0.01)
     }
 }
 
@@ -234,7 +225,7 @@ func deepListsLookLikeTheTenthLevel() async throws {
     environment.markdownListStyle = MarkdownListStyleBox(LevelListStyle())
     let text = (0..<12).map { String(repeating: "  ", count: $0) + "- Item" }
         .joined(separator: "\n")
-    let units = await units(of: text, in: environment, width: 1_000, engine: .textKit)
+    let units = await units(of: text, in: environment, width: 1_000)
     let sizes = units.flatMap(\.layout.shapes).map { shape in
         guard case let .bullet(bullet) = shape.kind else {
             return CGFloat.nan
@@ -261,18 +252,16 @@ private struct ChatQuoteStyle: MarkdownBlockQuoteStyle {
 @MainActor
 @Test(
     "A block quote style places the text and the line of a quote",
-    arguments: TextEngine.allCases,
-    [(17, 2), (4, 10), (12, 0)] as [(CGFloat, CGFloat)]
+    arguments: [(17, 2), (4, 10), (12, 0)] as [(CGFloat, CGFloat)]
 )
 func blockQuoteStylePlacesTheLine(
-    engine: TextEngine,
     lengths: (indent: CGFloat, border: CGFloat)
 ) async throws {
     var environment = EnvironmentValues()
     environment.markdownBlockQuoteStyle = MarkdownBlockQuoteStyleBox(
         ChatQuoteStyle(width: lengths.indent, borderWidth: lengths.border)
     )
-    let units = await units(of: "> One\n>\n> Two\n\n> שלום", in: environment, engine: engine)
+    let units = await units(of: "> One\n>\n> Two\n\n> שלום", in: environment)
     let quote = units[0].layout
     let start = try quote.start(of: "One")
     #expect(abs(start - max(lengths.indent, lengths.border)) < 0.01)
@@ -299,13 +288,12 @@ func blockQuoteStylePlacesTheLine(
         "- One\n  > 9. first\n  >\n  >    ```\n  >    a\n  >    ```\n  > 10. word",
         "- One\n  > - [ ] word",
         "- One\n  > 10. first\n  > 11. [ ] word",
-    ],
-    TextEngine.allCases
+    ]
 )
-func quoteInAListKeepsItsLineClear(text: String, engine: TextEngine) async throws {
+func quoteInAListKeepsItsLineClear(text: String) async throws {
     var environment = EnvironmentValues()
     environment.dynamicTypeSize = .accessibility5
-    let reply = await laidOutReply(of: text, in: environment, engine: engine)
+    let reply = await laidOutReply(of: text, in: environment)
     let unit = try #require(reply.allUnits().first { $0.layout.text.contains("word") }).layout
     let line = try #require(unit.shapes.first { $0.kind == .rule }).frame
     let start = try unit.start(of: "word")
@@ -328,12 +316,11 @@ func quoteInAListKeepsItsLineClear(text: String, engine: TextEngine) async throw
 
 @MainActor
 @Test(
-    "Lists and quotes nested many times leave two fifths of the width to the text",
-    arguments: TextEngine.allCases
+    "Lists and quotes nested many times leave two fifths of the width to the text"
 )
-func deepListsAndQuotesLeaveRoomForText(engine: TextEngine) async throws {
+func deepListsAndQuotesLeaveRoomForText() async throws {
     let text = String(repeating: "- > ", count: 10) + "word"
-    let units = await units(of: text, in: EnvironmentValues(), engine: engine)
+    let units = await units(of: text, in: EnvironmentValues())
     let unit = try #require(units.first { $0.layout.text.contains("word") }).layout
     let start = try unit.start(of: "word")
     #expect(abs(start - LayoutSample.width * 3 / 5) < 0.01, "The text starts at \(start).")
@@ -352,16 +339,15 @@ func deepListsAndQuotesLeaveRoomForText(engine: TextEngine) async throws {
         "- > 1. Text\n  >\n  >    ```\n  >    a\n  >    ```\n  >\n  >    Text",
         "1. | a |\n   | --- |\n   | b |\n\n   Text",
         "- > Text\n  >\n  > | a |\n  > | --- |\n  > | b |\n  >\n  > Text",
-    ],
-    TextEngine.allCases
+    ]
 )
-func cardFollowsTheStylesAroundIt(text: String, engine: TextEngine) async throws {
+func cardFollowsTheStylesAroundIt(text: String) async throws {
     var environment = EnvironmentValues()
     environment.markdownListStyle = MarkdownListStyleBox(ChatListStyle())
     environment.markdownBlockQuoteStyle = MarkdownBlockQuoteStyleBox(
         ChatQuoteStyle(width: 21, borderWidth: 5)
     )
-    let reply = await laidOutReply(of: text, in: environment, engine: engine)
+    let reply = await laidOutReply(of: text, in: environment)
     let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
     let card = try #require(reply.cards(in: area).first).frame
     var rules = reply.backgrounds(in: area).filter { $0.background.cornerRadius == 0 }
