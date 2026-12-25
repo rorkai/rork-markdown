@@ -13,27 +13,7 @@ import UIKit
 /// frees it, runs only after the last read has ended.
 final class CoreUnitLayout: Sendable {
     /// Some of the values that a layout holds, read in place.
-    struct Values<Element>: RandomAccessCollection {
-        private let owner: CoreUnitLayout
-        private let base: UnsafePointer<Element>?
-        let count: Int
-
-        fileprivate init(owner: CoreUnitLayout, base: UnsafePointer<Element>?, count: Int) {
-            self.owner = owner
-            self.base = base
-            self.count = base == nil ? 0 : count
-        }
-
-        var startIndex: Int { 0 }
-        var endIndex: Int { count }
-
-        subscript(position: Int) -> Element {
-            precondition(position >= 0 && position < count)
-            return withExtendedLifetime(owner) {
-                UnsafeBufferPointer(start: base, count: count)[position]
-            }
-        }
-    }
+    typealias Values<Element> = CoreValues<CoreUnitLayout, Element>
 
     /// The layout of a unit without text.
     static let empty = CoreUnitLayout()

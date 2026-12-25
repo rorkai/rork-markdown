@@ -148,6 +148,7 @@ impl Error for InvalidRecordKind {}
 /// to but not including `end`. `size` counts the record and all of its descendants, so it is at
 /// least 1, and `depth` is 0 for a block's root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(C)]
 pub struct Record {
     /// The kind of the record.
     pub kind: RecordKind,

@@ -40,6 +40,7 @@ pub mod fallback;
 pub mod font;
 pub mod geometry;
 pub mod math;
+pub mod reply;
 pub mod shape;
 pub mod table;
 pub mod typesetter;

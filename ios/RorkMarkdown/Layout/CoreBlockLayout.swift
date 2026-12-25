@@ -228,20 +228,16 @@ package final class CoreBlockLayout: UnitLayout {
         case plainText
     }
 
-    /// Lays out a block.
+    /// Lays out a unit or a table cell.
     ///
     /// - Parameters:
-    ///   - block: The block. Its ranges count UTF-16 code units of `source`.
-    ///   - source: The reply's source as UTF-16 code units.
+    ///   - records: The records of the unit or of the cell.
     ///   - style: The fonts, colors and spacing of the block. The layout does not keep the style,
     ///     because the hundreds of layouts of a long reply would each hold a copy.
     ///   - width: The width in points that the text wraps at. A width of 0 or less sets no
     ///     limit, as it does for TextKit 2.
     ///   - fonts: The font state that the core lays out the paragraphs with. The layout keeps the
     ///     fonts that it draws with, and not the state.
-    ///   - children: The positions among the root's children to lay out, as ``LayoutUnits`` splits
-    ///     them, or `nil` for the whole block.
-    ///   - cuts: What the block lacks of the lists, items and quotes that a card splits.
     ///   - inset: The space in points between the left edge of the reply and a code block's card.
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
@@ -255,13 +251,10 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - simplification: What the block gives up of its look.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
     package init(
-        block: PatchBlock,
-        source: SourceSpan,
+        records: UnitRecords,
         style: LayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
-        children: UnitChildren? = nil,
-        cuts: UnitCuts = UnitCuts(),
         inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
@@ -273,7 +266,7 @@ package final class CoreBlockLayout: UnitLayout {
         let style = simplification == .none ? style : style.withSystemFonts()
         self.width = width
         self.simplification = simplification
-        let kind = block.records.first?.kind
+        let kind = records.first?.kind
         rootKind = kind
         self.wrapsLines = wrapsLines && kind != .code
         if kind == .code {
@@ -288,12 +281,9 @@ package final class CoreBlockLayout: UnitLayout {
             default: 0
             }
         let blockText = BlockText(
-            block: block,
-            source: source,
+            records: records,
             style: style,
             width: width,
-            children: children,
-            cuts: cuts,
             inset: inset,
             codeColors: codeColors,
             firstCodeLine: firstCodeLine,

@@ -84,6 +84,17 @@ pub struct Parser {
     blocks: Blocks,
     writer: Writer,
     finished: bool,
+    change: Option<DocumentChange>,
+}
+
+/// What changed in a parser's document since an earlier call, as [`Parser::take_change`] returns
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DocumentChange {
+    /// The revision that the document had at the earlier call, or 0 when a reset came since then.
+    pub base_revision: u64,
+    /// Where the change begins, as [`Writer::write`] takes it.
+    pub from: RecordPosition,
 }
 
 impl Parser {
@@ -106,6 +117,7 @@ impl Parser {
             blocks,
             writer: Writer::new(),
             finished: false,
+            change: None,
         }
     }
 
@@ -168,6 +180,10 @@ impl Parser {
         self.blocks.advance(&self.source);
         self.note(replaced);
         self.blocks.take_changed();
+        self.change = Some(DocumentChange {
+            base_revision: 0,
+            from: RecordPosition::START,
+        });
         self.blocks
             .measure_segments(RecordPosition::START, &self.source);
         Ok(self.writer.replace(self.blocks.document()))
@@ -204,6 +220,23 @@ impl Parser {
         self.blocks.document()
     }
 
+    /// Returns what changed in the document since the last call, or `None` when no patch came since
+    /// then.
+    ///
+    /// A reader that follows the document looks only at the records from there on. Every record
+    /// before that place says what it said, except for the places that [`Writer::write`] names. A
+    /// parser serves one such reader, because the next call starts from this one.
+    #[must_use]
+    pub fn take_change(&mut self) -> Option<DocumentChange> {
+        self.change.take()
+    }
+
+    /// Returns the source of the reply that the parser read.
+    #[must_use]
+    pub fn source(&self) -> &Source {
+        &self.source
+    }
+
     /// Returns the text of the reply that the parser read, without bytes that wait for the next
     /// chunk.
     #[must_use]
@@ -236,7 +269,14 @@ impl Parser {
         self.note(replaced);
         let changed = self.blocks.take_changed()?;
         self.blocks.measure_segments(changed, &self.source);
-        self.writer.write(self.blocks.document(), changed)
+        let base_revision = self.revision();
+        let patch = self.writer.write(self.blocks.document(), changed)?;
+        let change = self.change.get_or_insert(DocumentChange {
+            base_revision,
+            from: changed,
+        });
+        change.from = change.from.min(changed);
+        Some(patch)
     }
 
     /// Tells the writer where U+FFFD replaced malformed input, so the next patch reports it.

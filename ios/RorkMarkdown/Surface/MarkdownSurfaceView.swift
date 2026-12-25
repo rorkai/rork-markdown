@@ -2509,7 +2509,7 @@ package final class MarkdownSurfaceView: UIView {
         var end = shownEnd
         var words: [Int] = []
         for unit in reply.units(drawingIn: area) {
-            guard let root = reply.shownUnit(unit.id)?.unit.block.records.first,
+            guard let root = reply.shownUnit(unit.id)?.unit.records.first,
                 root.end > shownEnd
             else {
                 continue
@@ -2589,7 +2589,7 @@ package final class MarkdownSurfaceView: UIView {
             return known.text
         }
         guard let (shown, ranges) = reply.locatedRecords(of: unit),
-            let root = shown.block.records.first
+            let root = shown.records.first
         else {
             return nil
         }
@@ -2691,7 +2691,7 @@ package final class MarkdownSurfaceView: UIView {
         near area: CGRect
     ) -> [FadeArea]? {
         guard let fades, unit.layout.textLength <= FadeSchedule.longestText,
-            let root = reply.shownUnit(unit.id)?.unit.block.records.first,
+            let root = reply.shownUnit(unit.id)?.unit.records.first,
             fades.isFading(Int(root.start)..<Int(max(root.start, root.end)), now: currentTime())
         else {
             return []

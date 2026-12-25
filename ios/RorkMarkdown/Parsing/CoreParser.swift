@@ -2,19 +2,40 @@ import CRorkMarkdown
 
 /// The core parser of one reply, called through its C ABI.
 ///
-/// Each call that changes the reply returns the bytes of a patch for a ``PatchConsumer``. The
-/// parser is not thread-safe, so one owner calls it from one actor at a time.
+/// A ``CoreReplyLayout`` reads the blocks that the parser finds. Each call that changes the reply
+/// also returns a patch for a ``PatchConsumer``. The parser is not thread-safe, so one owner calls
+/// it from one actor at a time.
 package final class CoreParser {
     /// What a call that can change the reply returned.
-    package enum Reply: Equatable {
-        /// The bytes of a patch.
-        case patch([UInt8])
+    package enum Reply {
+        /// The change to the reply as a patch.
+        case patch(Patch)
 
         /// The call changed nothing that the reader sees.
         case noChange
+    }
 
-        /// The parser already served a snapshot at its current revision.
-        case snapshotServed
+    /// The bytes of a patch, which the core keeps until nothing holds the patch.
+    package final class Patch {
+        private var buffer: OpaquePointer?
+
+        fileprivate init(taking buffer: OpaquePointer?) {
+            self.buffer = buffer
+        }
+
+        deinit {
+            _ = rmd_buffer_free(&buffer)
+        }
+
+        /// A copy of the bytes.
+        package var bytes: [UInt8] {
+            var bytes: UnsafePointer<UInt8>?
+            var count = 0
+            guard rmd_buffer_bytes(buffer, &bytes, &count) == RMD_OK else {
+                return []
+            }
+            return Array(UnsafeBufferPointer(start: bytes, count: count))
+        }
     }
 
     /// A call that the core refused or that failed inside the core.
@@ -51,6 +72,7 @@ package final class CoreParser {
     /// Appends text to the end of the reply.
     ///
     /// - Throws: ``Failure`` after ``finish()``, or if the core fails.
+    @discardableResult
     package func append(_ text: Substring) throws(Failure) -> Reply {
         try withBytes(of: text) { parser, bytes, buffer in
             rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
@@ -62,33 +84,18 @@ package final class CoreParser {
     /// A second call returns ``Reply/noChange``.
     ///
     /// - Throws: ``Failure`` if the core fails.
+    @discardableResult
     package func finish() throws(Failure) -> Reply {
         try call { parser, buffer in
             rmd_parser_finish(parser, &buffer)
         }
     }
 
-    /// Replaces the reply with new text under a newer generation, and opens it for appends.
-    ///
-    /// The result is a full replacement at revision 1 of the new generation.
-    ///
-    /// - Throws: ``Failure`` if `generation` is not newer than the parser's, or if the core fails.
-    func reset(generation: UInt64, text: Substring) throws(Failure) -> Reply {
-        try withBytes(of: text) { parser, bytes, buffer in
-            rmd_parser_reset(parser, generation, bytes.baseAddress, bytes.count, &buffer)
-        }
-    }
-
-    /// Returns a full replacement of the reply at the parser's current revision.
-    ///
-    /// The parser serves one snapshot per revision. Another request at the same revision returns
-    /// ``Reply/snapshotServed``.
-    ///
-    /// - Throws: ``Failure`` if the core fails.
-    func snapshot() throws(Failure) -> Reply {
-        try call { parser, buffer in
-            rmd_parser_snapshot(parser, &buffer)
-        }
+    /// Calls a function with the core's parser, which stays valid until the function returns.
+    func withPointer<Result>(
+        _ body: (OpaquePointer?) throws(Failure) -> Result
+    ) throws(Failure) -> Result {
+        try withExtendedLifetime(self) { () throws(Failure) -> Result in try body(parser) }
     }
 
     private func withBytes(
@@ -111,21 +118,12 @@ package final class CoreParser {
     ) throws(Failure) -> Reply {
         var buffer: OpaquePointer?
         let status = export(parser, &buffer)
-        defer {
-            _ = rmd_buffer_free(&buffer)
-        }
+        let patch = Patch(taking: buffer)
         switch status {
         case RMD_OK:
-            var bytes: UnsafePointer<UInt8>?
-            var count = 0
-            guard rmd_buffer_bytes(buffer, &bytes, &count) == RMD_OK, let bytes else {
-                throw Failure(status: RMD_INVALID_ARGUMENT, message: lastError())
-            }
-            return .patch(Array(UnsafeBufferPointer(start: bytes, count: count)))
+            return .patch(patch)
         case RMD_NO_CHANGE:
             return .noChange
-        case RMD_SNAPSHOT_SERVED:
-            return .snapshotServed
         default:
             throw Failure(status: status, message: lastError())
         }

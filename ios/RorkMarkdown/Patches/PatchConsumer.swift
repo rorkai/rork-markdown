@@ -679,3 +679,27 @@ private struct ReplyModel: Sendable {
         return true
     }
 }
+
+extension PatchChanges {
+    /// Adds the changes of a later patch.
+    ///
+    /// A block keeps the earliest changed record that either patch names, and a later full
+    /// replacement makes the sum one too. The sum starts a new generation if either part does.
+    package mutating func merge(_ later: PatchChanges) {
+        if later.isFullReplacement {
+            let startsNewGeneration = startsNewGeneration || later.startsNewGeneration
+            self = later
+            self.startsNewGeneration = startsNewGeneration
+            return
+        }
+        for (id, record) in later.changedBlocks {
+            changedBlocks[id] = min(changedBlocks[id] ?? record, record)
+            removedBlocks.remove(id)
+        }
+        for id in later.removedBlocks {
+            changedBlocks[id] = nil
+            removedBlocks.insert(id)
+        }
+        startsPlainText = startsPlainText || later.startsPlainText
+    }
+}

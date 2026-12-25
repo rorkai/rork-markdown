@@ -7,16 +7,12 @@ package import UIKit
 package struct TableRow {
     /// Lays out the text of one cell.
     ///
-    /// The block is a row that holds only the cell. The lines wrap at the width, or not at all
+    /// The records are a row that holds only the cell. The lines wrap at the width, or not at all
     /// when it is `nil`. Lines that do not wrap start at the left edge.
-    package typealias CellLayout = (
-        _ block: PatchBlock,
-        _ source: SourceSpan,
-        _ width: CGFloat?
-    ) -> any UnitLayout
+    package typealias CellLayout = (_ cell: UnitRecords, _ width: CGFloat?) -> any UnitLayout
 
     private struct Cell {
-        let block: PatchBlock
+        let records: UnitRecords
 
         /// The alignment that the table's delimiter row gives the column, or `nil` for the side
         /// where the table starts.
@@ -27,7 +23,6 @@ package struct TableRow {
     }
 
     private var cells: [Cell] = []
-    private let source: SourceSpan
     private let isHeader: Bool
     private let layOut: CellLayout
 
@@ -37,7 +32,6 @@ package struct TableRow {
     ///   - unit: A unit of a table, which holds the table's record and one row.
     ///   - layOut: Lays out the text of a cell.
     package init(unit: LayoutUnit, layOut: @escaping CellLayout) {
-        source = unit.source
         self.layOut = layOut
         (cells, isHeader) = Self.cells(of: unit)
     }
@@ -60,8 +54,7 @@ package struct TableRow {
         }
         return SpokenText(
             ofCell: BlockText(
-                block: cells[column].block,
-                source: unit.source,
+                records: cells[column].records,
                 style: style,
                 width: 0
             )
@@ -72,41 +65,27 @@ package struct TableRow {
     ///
     /// - Parameter unit: A unit of a table, which holds the table's record and one row.
     /// - Returns: For each cell, the record of the row followed by the records of the cell.
-    static func cellBlocks(of unit: LayoutUnit) -> [PatchBlock] {
-        cells(of: unit).cells.map(\.block)
+    static func cellRecords(of unit: LayoutUnit) -> [UnitRecords] {
+        cells(of: unit).cells.map(\.records)
     }
 
     private static func cells(of unit: LayoutUnit) -> (cells: [Cell], isHeader: Bool) {
-        let records = unit.block.records
+        let records = unit.records
         guard let row = records.firstIndex(where: { $0.kind == .row }) else {
             return ([], false)
         }
-        var cells: [Cell] = []
-        let end = min(records.count, row + max(1, Int(records[row].size)))
-        var position = row + 1
-        while position < end {
-            let next = min(end, position + max(1, Int(records[position].size)))
-            var root = records[row]
-            root.size = UInt32(1 + next - position)
-            root.start = records[position].start
-            root.end = records[position].end
+        let cells = records.children(of: row).map { cell in
             let alignment: NSTextAlignment? =
-                switch records[position].values.first {
+                switch records[cell].values[0] {
                 case 1: .left
                 case 2: .center
                 case 3: .right
                 default: nil
                 }
-            cells.append(
-                Cell(
-                    block: PatchBlock(
-                        id: unit.block.id,
-                        records: [root] + records[position..<next]
-                    ),
-                    alignment: alignment
-                )
+            return Cell(
+                records: UnitRecords(cell: cell, ofRow: row, in: unit),
+                alignment: alignment
             )
-            position = next
         }
         return (cells, records[row].flags & 1 != 0)
     }
@@ -120,23 +99,20 @@ package struct TableRow {
     /// - Returns: The lengths in half ems as the parser counts them, from the first column on. A
     ///   `<br>` of up to 16 UTF-16 code units has no length.
     package static func textLengths(ofCellsIn unit: LayoutUnit) -> [Int] {
-        let records = unit.block.records
+        let records = unit.records
         guard let row = records.firstIndex(where: { $0.kind == .row }) else {
             return []
         }
-        let end = min(records.count, row + max(1, Int(records[row].size)))
-        var lengths: [Int] = []
-        var position = row + 1
-        while position < end {
-            let next = min(end, position + max(1, Int(records[position].size)))
+        return records.children(of: row).map { cell in
+            let next = min(records.count, cell + records[cell].step)
             var length = 0
-            var index = position
+            var index = cell
             while index < next {
                 let record = records[index]
                 if record.kind == .inlineHTML, record.end - record.start <= 16,
-                    BlockText.isLineBreak(record, in: unit.source)
+                    BlockText.isLineBreak(record, in: unit)
                 {
-                    index += max(1, Int(record.size))
+                    index += record.step
                     continue
                 }
                 if record.kind == .text || record.kind == .replaced {
@@ -144,10 +120,8 @@ package struct TableRow {
                 }
                 index += 1
             }
-            lengths.append(length)
-            position = next
+            return length
         }
-        return lengths
     }
 
     /// Returns how many UTF-16 code units of source a cell holds, or 0 when the row has no such cell.
@@ -155,7 +129,7 @@ package struct TableRow {
         guard cells.indices.contains(column) else {
             return 0
         }
-        let cell = cells[column].block.records[0]
+        let cell = cells[column].records[0]
         return Int(cell.end - cell.start)
     }
 
@@ -177,7 +151,7 @@ package struct TableRow {
     /// ``unwrappedWidth(ofColumn:)`` does.
     mutating func widestFormulaPiece(ofColumn column: Int) -> CGFloat {
         guard cells.indices.contains(column),
-            cells[column].block.records.contains(where: { $0.kind == .inlineMath })
+            cells[column].records.contains(where: { $0.kind == .inlineMath })
         else {
             return 0
         }
@@ -185,7 +159,7 @@ package struct TableRow {
     }
 
     private mutating func unwrappedLayout(ofColumn column: Int) -> any UnitLayout {
-        let layout = cells[column].layout ?? layOut(cells[column].block, source, nil)
+        let layout = cells[column].layout ?? layOut(cells[column].records, nil)
         cells[column].layout = layout
         return layout
     }
@@ -197,7 +171,7 @@ package struct TableRow {
             return TableCellMeasures(text: 0, word: 0)
         }
         return TableCellMeasures(
-            of: layOut(cells[column].block, source, nil),
+            of: layOut(cells[column].records, nil),
             isHeader: isHeader
         )
     }
@@ -206,7 +180,7 @@ package struct TableRow {
     package mutating func measure() -> TableRowMeasures {
         var measures = TableRowMeasures(cells: [])
         for index in cells.indices {
-            let layout = layOut(cells[index].block, source, nil)
+            let layout = layOut(cells[index].records, nil)
             cells[index].layout = layout
             measures.cells.append(TableCellMeasures(of: layout, isHeader: isHeader))
             if measures.isRightToLeft == nil {
@@ -237,10 +211,10 @@ package struct TableRow {
             let alignment = cell.alignment ?? (columns.isRightToLeft ? .right : .left)
             let known = measures.map { $0.cells.dropFirst(column).first?.text ?? .infinity }
             let mayFit = known.map { $0 <= width } ?? false
-            let unwrapped = cell.layout ?? (mayFit ? layOut(cell.block, source, nil) : nil)
+            let unwrapped = cell.layout ?? (mayFit ? layOut(cell.records, nil) : nil)
             let layout =
                 unwrapped.flatMap { $0.contentWidth <= width ? $0 : nil }
-                ?? layOut(cell.block, source, width)
+                ?? layOut(cell.records, width)
             return (layout: layout, alignment: alignment)
         }
         return TableRowLayout(

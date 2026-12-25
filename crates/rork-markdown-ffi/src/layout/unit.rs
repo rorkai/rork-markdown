@@ -605,7 +605,7 @@ impl RmdUnitContents {
 }
 
 /// Returns a pointer to the first of some values, or null without any.
-fn pointer<T>(values: &[T]) -> *const T {
+pub(crate) fn pointer<T>(values: &[T]) -> *const T {
     if values.is_empty() {
         ptr::null()
     } else {

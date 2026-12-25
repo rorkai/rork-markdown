@@ -65,7 +65,7 @@ final class TextKitLayout {
         text = string.string
         Self.breakKoreanBetweenWords(in: string)
         string.fixAttributes(in: NSRange(location: 0, length: string.length))
-        let isCode = unit.block.records.first?.kind == .code
+        let isCode = unit.records.first?.kind == .code
         let container = NSTextContainer(
             size: CGSize(
                 width: isCode ? CoreBlockLayout.maximumUnwrappedWidth : width,
