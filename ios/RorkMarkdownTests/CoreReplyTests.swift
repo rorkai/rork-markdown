@@ -361,6 +361,27 @@ func headingBackgroundHoldsItsInk() async throws {
 }
 
 @MainActor
+@Test("Vertical box characters leave HTML as tall as letters do, also across the parts of a block")
+func boxCharactersKeepTheHeightOfHTML() async throws {
+    var style = TextSize.standard.style
+    style.body = style.code
+    var heights: [CGFloat] = []
+    for character in ["a", "\u{2502}"] {
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: true
+        )
+        let lines = ["<pre>"] + Array(repeating: character, count: 40) + ["</pre>"]
+        document.update(text: lines.joined(separator: "\n"), isComplete: true)
+        await document.layout.laidOut()
+        try #require(allUnits(of: document.layout).count == 2)
+        heights.append(document.layout.height)
+    }
+    #expect(heights[0] == heights[1])
+}
+
+@MainActor
 @Test("A reply and a background without padding hold every pixel of the text", arguments: [2, 3])
 func replyHoldsItsPixels(scale: CGFloat) async throws {
     let plain = TextSize.standard.style

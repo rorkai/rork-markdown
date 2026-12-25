@@ -51,6 +51,8 @@ fn line(
         baseline,
         ink_top: top + 1.0,
         ink_bottom: top + height - 1.0,
+        clear_ink_top: top + 1.0,
+        clear_ink_bottom: top + height - 1.0,
         left: edges.0,
         right: edges.1,
         text_start: text.0,
@@ -318,6 +320,8 @@ fn empty_line() -> LineGroupContents {
             Line {
                 ink_top: 20.0,
                 ink_bottom: 20.0,
+                clear_ink_top: 20.0,
+                clear_ink_bottom: 20.0,
                 ..line(20.0, 20.0, 35.0, (0.0, 0.0), (6, 7), (1, 1))
             },
             line(40.0, 20.0, 55.0, (0.0, 7.5), (7, 8), (1, 2)),
@@ -327,6 +331,51 @@ fn empty_line() -> LineGroupContents {
             run(0, (7, 8), 0.0, 7.5, (5, 6)),
         ],
         glyphs,
+        ..LineGroupContents::default()
+    }
+}
+
+fn ink_past_lines() -> LineGroupContents {
+    let tall_line = |index: u16, clear_ink: (f32, f32)| {
+        let top = f32::from(index) * 20.0;
+        let start = u32::from(index) * 3;
+        Line {
+            ink_top: top - 0.25,
+            ink_bottom: top + 20.25,
+            clear_ink_top: top + clear_ink.0,
+            clear_ink_bottom: top + clear_ink.1,
+            ..line(
+                top,
+                20.0,
+                top + 15.0,
+                (0.0, 18.0),
+                (start, start + 3),
+                (u32::from(index), u32::from(index) + 1),
+            )
+        }
+    };
+    LineGroupContents {
+        lines: vec![
+            tall_line(0, (0.0, 20.0)),
+            tall_line(1, (-0.25, 20.25)),
+            tall_line(2, (4.0, 16.5)),
+        ],
+        runs: (0..3_u16)
+            .map(|index| {
+                let start = index * 3;
+                run(
+                    0,
+                    (start, start + 2),
+                    0.0,
+                    18.0,
+                    (u32::from(start) / 3 * 2, u32::from(start) / 3 * 2 + 2),
+                )
+            })
+            .collect(),
+        glyphs: [70, 73, 76]
+            .into_iter()
+            .flat_map(|first| spaced_glyphs(first, 2, 9.0))
+            .collect(),
         ..LineGroupContents::default()
     }
 }
@@ -443,6 +492,8 @@ fn formula_without_glyphs() -> LineGroupContents {
         lines: vec![Line {
             ink_top: 3.0,
             ink_bottom: 19.0,
+            clear_ink_top: 3.0,
+            clear_ink_bottom: 19.0,
             piece_count: 1,
             ..line(0.0, 22.0, 16.0, (0.0, 20.0), (0, 15), (0, 0))
         }],
@@ -1038,12 +1089,15 @@ fn rejections() -> Outcome<Vec<Vec<u8>>> {
         formula_changed(&|group| put_u32(group, first_piece_at + 28, 30.0_f32.to_bits())),
         formula_changed(&|group| put_u32(group, stroke_at + 16, 70.0_f32.to_bits())),
         inverted_box()?,
+        changed(&|group| put_u32(group, line_at(0) + 60, 90.0_f32.to_bits())),
+        formula_changed(&|group| put_u32(group, line_at(0) + 60, 3.0_f32.to_bits())),
     ])
 }
 
 fn valid_cases() -> Vec<(&'static str, Vec<LineGroupContents>)> {
     vec![
         ("one-line", vec![one_line()]),
+        ("ink-past-lines", vec![ink_past_lines()]),
         ("lines-and-styles", vec![lines_and_styles()]),
         ("right-to-left", vec![right_to_left()]),
         ("vertical-offsets", vec![marks()]),
@@ -1120,7 +1174,7 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
             WritingDirection::LeftToRight => "ltr",
             WritingDirection::RightToLeft => "rtl",
         };
-        let _ = writeln!(
+        let _ = write!(
             transcript,
             "line top={} height={} baseline={} ink={}..{} edges={}..{} text={}..{} direction={direction}",
             line.top,
@@ -1133,6 +1187,14 @@ fn describe(transcript: &mut String, group: &LineGroup<'_>) {
             line.text_start,
             u64::from(line.text_start) + u64::from(line.text_length),
         );
+        if (line.clear_ink_top, line.clear_ink_bottom) != (line.ink_top, line.ink_bottom) {
+            let _ = write!(
+                transcript,
+                " clear-ink={}..{}",
+                line.clear_ink_top, line.clear_ink_bottom,
+            );
+        }
+        transcript.push('\n');
         for run in group.runs_of(&line) {
             describe_run(transcript, group, &run);
         }
@@ -1395,6 +1457,8 @@ fn every_rejected_line_group_fails_the_check_it_was_built_for() {
             "piece-decorations",
             "piece-text",
             "piece-text",
+            "bounds",
+            "bounds",
             "bounds",
             "bounds",
             "bounds",

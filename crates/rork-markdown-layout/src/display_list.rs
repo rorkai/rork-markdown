@@ -25,7 +25,7 @@ pub const MINOR_VERSION: u16 = 0;
 pub const HEADER_LENGTH: usize = 56;
 
 /// The length of a line's entry, in bytes.
-pub const LINE_LENGTH: usize = 56;
+pub const LINE_LENGTH: usize = 64;
 
 /// The length of a run's entry, in bytes.
 pub const RUN_LENGTH: usize = 32;
@@ -83,6 +83,16 @@ pub struct Line {
     /// The bottom of what the line's glyphs and the boxes of its pieces cover, which can lie below
     /// the line box, and at or below the ink's top.
     pub ink_bottom: f32,
+    /// The top of the ink that the lines around stay clear of, which lies at or below the ink's
+    /// top.
+    ///
+    /// Fonts draw some characters past the line box to join the lines around them, such as U+2502,
+    /// the vertical line that boxes in a terminal are made of. What those draw past the box does
+    /// not count here.
+    pub clear_ink_top: f32,
+    /// The bottom of the ink that the lines around stay clear of, which lies at or above the ink's
+    /// bottom. In a line without such ink, both edges lie at the ink's top.
+    pub clear_ink_bottom: f32,
     /// The left edge of the line's content, leaving out whitespace at the line's logical end and
     /// holding every piece that does not scroll.
     pub left: f32,
@@ -321,6 +331,8 @@ pub struct Piece {
 ///         baseline: 16.0,
 ///         ink_top: 2.0,
 ///         ink_bottom: 19.0,
+///         clear_ink_top: 2.0,
+///         clear_ink_bottom: 19.0,
 ///         right: 15.0,
 ///         text_length: 2,
 ///         run_count: 1,

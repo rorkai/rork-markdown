@@ -59,7 +59,11 @@ private func describe(_ group: LineGroup) -> String {
             + " ink=\(decimal(line.inkTop))..\(decimal(line.inkBottom))"
             + " edges=\(decimal(line.left))..\(decimal(line.right))"
             + " text=\(line.textRange.lowerBound)..\(line.textRange.upperBound)"
-            + " direction=\(line.writingDirection == .rightToLeft ? "rtl" : "ltr")\n"
+            + " direction=\(line.writingDirection == .rightToLeft ? "rtl" : "ltr")"
+        if (line.clearInkTop, line.clearInkBottom) != (line.inkTop, line.inkBottom) {
+            text += " clear-ink=\(decimal(line.clearInkTop))..\(decimal(line.clearInkBottom))"
+        }
+        text += "\n"
         for index in line.runIndices {
             let run = group.run(at: index)
             text +=

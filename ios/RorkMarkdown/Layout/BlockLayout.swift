@@ -102,6 +102,8 @@ package final class BlockLayout: UnitLayout {
     /// spacing.
     package private(set) var verticalInkExtent: ClosedRange<CGFloat>?
 
+    package var clearInkExtent: ClosedRange<CGFloat>? { verticalInkExtent }
+
     /// The links in the order of the text.
     package private(set) var links: [LinkArea] = []
 

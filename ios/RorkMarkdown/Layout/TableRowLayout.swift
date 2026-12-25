@@ -178,6 +178,8 @@ package final class TableRowLayout: UnitLayout {
     package let drawingBounds: CGRect
     package let verticalInkExtent: ClosedRange<CGFloat>?
 
+    package var clearInkExtent: ClosedRange<CGFloat>? { verticalInkExtent }
+
     /// The height in points of the tallest cell with its padding, or the least height that the row
     /// was laid out with.
     ///

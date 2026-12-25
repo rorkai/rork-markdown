@@ -328,6 +328,44 @@ func coreCodeContentHoldsTrailingWhitespace() throws {
 }
 
 @Test(
+    "Vertical box characters meet from line to line beside accents and Chinese",
+    arguments: TextSize.allCases
+)
+func boxCharactersMeetDownTheLines(size: TextSize) throws {
+    let lines = [
+        "\u{2502} a", "\u{2502} 中文", "\u{251C}\u{2500}\u{2500} garçon", "\u{2502}",
+        "\u{2502} École", "\u{2502} b",
+    ]
+    let layout = try coreLayout(
+        of: TestDocument([.code(info: "", lines: lines)]),
+        style: size.style,
+        fonts: CoreFontState()
+    )
+    try #require(layout.lines.count == lines.count)
+    #expect(gaps(in: layout, for: size) == [])
+}
+
+/// Returns the rows of pixels between the middle of the first line and the middle of the last that
+/// have no ink where the first character stands.
+private func gaps(in layout: CoreBlockLayout, for size: TextSize) -> [Int] {
+    let canvas = InkCanvas(
+        width: LayoutSample.width,
+        height: layout.height,
+        scale: 3
+    ) { context in
+        layout.draw(lines: layout.lines.indices, in: context, for: size.traits)
+    }
+    let character = layout.selectionRects(in: 0..<1)[0].rect
+    let column = Int((character.midX + InkCanvas.margin) * canvas.scale)
+    let middles = layout.lines.map { Int(($0.bounds.midY + InkCanvas.margin) * canvas.scale) }
+    return (middles[0]...middles[middles.count - 1]).filter { row in
+        let start = (row * canvas.pixelWidth + column) * 4 + 3
+        let alphas = [canvas.pixels[start - 4], canvas.pixels[start], canvas.pixels[start + 4]]
+        return alphas.allSatisfy { $0 < InkCanvas.inkAlpha }
+    }
+}
+
+@Test(
     "A quote rule draws its end in the tile of its last line when that line's box reaches below the next line's top",
     arguments: [TextSize.standard.style.body.font.pointSize, 48]
 )

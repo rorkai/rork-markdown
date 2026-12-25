@@ -27,6 +27,18 @@ package struct LineGroup: Sendable {
         /// below the line box.
         package var inkBottom: Float
 
+        /// The top of the ink that the lines around stay clear of, or ``inkTop`` in a line without
+        /// such ink.
+        ///
+        /// Fonts draw some characters past the line box to join the lines around them, such as
+        /// U+2502, the vertical line that boxes in a terminal are made of. What those draw past the
+        /// box does not count here.
+        package var clearInkTop: Float
+
+        /// The bottom of the ink that the lines around stay clear of, or ``inkTop`` in a line
+        /// without such ink.
+        package var clearInkBottom: Float
+
         /// The left edge of the line's content, without the whitespace at the line's logical end
         /// and with every piece that does not scroll.
         package var left: Float
@@ -246,7 +258,7 @@ package struct LineGroup: Sendable {
     package static let maximumBidiLevel: UInt8 = 126
 
     private static let headerLength = 56
-    private static let lineLength = 56
+    private static let lineLength = 64
     private static let runLength = 32
     private static let glyphLength = 8
     private static let verticalOffsetLength = 4
@@ -421,6 +433,8 @@ package struct LineGroup: Sendable {
             baseline: float(at: start + 8),
             inkTop: float(at: start + 12),
             inkBottom: float(at: start + 16),
+            clearInkTop: float(at: start + 56),
+            clearInkBottom: float(at: start + 60),
             left: float(at: start + 20),
             right: float(at: start + 24),
             textRange: textStart..<(textStart + Int(uint32(at: start + 32))),
@@ -542,7 +556,9 @@ package struct LineGroup: Sendable {
     private func checkFloats() throws(LineGroupError) {
         var offsets = [48, 52]
         for line in 0..<lineCount {
-            offsets += (0..<7).map { linesStart + line * Self.lineLength + $0 * 4 }
+            let start = linesStart + line * Self.lineLength
+            offsets += (0..<7).map { start + $0 * 4 }
+            offsets += [start + 56, start + 60]
         }
         for run in 0..<runCount {
             offsets += [8, 12].map { runsStart + run * Self.runLength + $0 }
@@ -723,8 +739,9 @@ package struct LineGroup: Sendable {
         for line in lines {
             let lineTop = min(line.top, line.inkTop)
             let lineBottom = max(line.top + line.height, line.inkBottom)
-            guard line.height >= 0, line.inkTop <= line.inkBottom, lineTop >= top,
-                lineBottom <= bottom
+            guard line.height >= 0, line.inkTop <= line.clearInkTop,
+                line.clearInkTop <= line.clearInkBottom, line.clearInkBottom <= line.inkBottom,
+                lineTop >= top, lineBottom <= bottom
             else {
                 throw .bounds
             }
@@ -757,8 +774,8 @@ package struct LineGroup: Sendable {
                 let pieceBottom = line.baseline + piece.depth
                 let insideEdges = piece.left >= line.left && piece.right <= line.right
                 guard piece.left <= piece.right, -piece.height <= piece.depth,
-                    pieceTop >= line.inkTop,
-                    pieceBottom <= line.inkBottom, piece.scrolls || insideEdges
+                    pieceTop >= line.clearInkTop,
+                    pieceBottom <= line.clearInkBottom, piece.scrolls || insideEdges
                 else {
                     throw .bounds
                 }
@@ -858,7 +875,11 @@ package enum LineGroupError: Error, Equatable, Sendable {
     case pieceText
 
     /// The header's top or bottom does not contain a line, a rectangle or a stroke, a size is
-    /// negative, or a piece's box is inverted or reaches outside its line.
+    /// negative, or a range of heights is inverted or reaches outside the one that holds it.
+    ///
+    /// The ink that the lines around stay clear of lies inside a line's ink, and the boxes of the
+    /// line's pieces lie inside the ink that the lines around stay clear of. A piece's box also lies
+    /// inside the line's content edges when the piece does not scroll.
     case bounds
 
     /// The check's name in `docs/DisplayList.md`, such as `header-length`.

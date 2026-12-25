@@ -7939,6 +7939,83 @@ fn a_line_grows_so_that_its_ink_stays_below_the_ink_of_the_lines_before_it()
 }
 
 #[test]
+fn a_box_drawing_character_joins_the_lines_around_it() -> Result<(), Box<dyn std::error::Error>> {
+    let fonts = [TestFont::new(&[
+        ("\u{2502}", 500),
+        ("b", 500),
+        ("c", 500),
+        ("d", 500),
+        ("\u{301}", 0),
+        ("\u{5d0}", 500),
+        ("\u{2581}", 500),
+    ])
+    .line(800, -200, 0)
+    .ink(1, -300, 1100)
+    .ink(2, -300, 1100)
+    .ink(3, -400, 500)
+    .ink(4, 0, 780)
+    .ink(5, 1200, 1300)
+    .ink(7, -400, -300)
+    .instance()?];
+    let cases = [
+        ("\u{2502}\n\u{2502}", 18.0),
+        ("\u{2502}\nb", 21.0),
+        ("\u{2581}\nb", 18.0),
+        ("b\n\u{2502}", 19.0),
+        ("\u{2502}d\n\u{2502}d", 18.0),
+        ("\u{2502}c\n\u{2502}", 20.0),
+        ("\u{2502}c\n-", 18.0),
+        ("\u{2502}b\n\u{2502}b", 22.0),
+        ("b\u{2502}\nb\u{2502}", 22.0),
+        ("b\n\u{2502}\u{301}", 24.0),
+        ("\u{5d0}b\n\u{5d0}\u{2502}\u{301}", 24.0),
+    ];
+    for (text, baseline) in cases {
+        let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+        let lines: Vec<_> = groups.iter().flat_map(|group| &group.lines).collect();
+        assert_eq!(lines[1].baseline, baseline, "{text:?}");
+    }
+    let text = "\u{2502}c\n\u{2502}";
+    let groups = laid_out(text, &one_run(text), &fonts, &ParagraphStyle::default())?;
+    let ink: Vec<_> = groups[0]
+        .lines
+        .iter()
+        .map(|line| {
+            (
+                line.ink_top..line.ink_bottom,
+                line.clear_ink_top..line.clear_ink_bottom,
+            )
+        })
+        .collect();
+    assert_eq!(ink, [(-3.0..12.0, 0.0..12.0), (9.0..23.0, 12.0..22.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_shows_more_than_box_drawing_characters_moves_lines()
+-> Result<(), Box<dyn std::error::Error>> {
+    let last_resort = TestFont::new(&[("\u{2502}", 500)])
+        .ink(1, -300, 1100)
+        .last_resort();
+    let missing_glyph = TestFont::new(&[("a", 500)]).ink(0, -300, 1100);
+    let joined_accent = TestFont::new(&[("\u{2502}", 500), ("\u{301}", 0), ("a", 500)])
+        .ink(3, -300, 1100)
+        .table(*b"GSUB", ligature(1, 2, 3));
+    for (font, line) in [
+        (last_resort, "\u{2502}"),
+        (missing_glyph, "\u{2502}"),
+        (joined_accent, "\u{2502}\u{301}"),
+    ] {
+        let fonts = [font.line(800, -200, 0).instance()?];
+        let text = format!("{line}\n{line}");
+        let groups = laid_out(&text, &one_run(&text), &fonts, &ParagraphStyle::default())?;
+        let lines: Vec<_> = groups.iter().flat_map(|group| &group.lines).collect();
+        assert_eq!(lines[1].baseline, 22.0);
+    }
+    Ok(())
+}
+
+#[test]
 fn rounding_grows_no_line_by_a_point_more_where_its_ink_meets_the_ink_before_it()
 -> Result<(), Box<dyn std::error::Error>> {
     let fonts = [TestFont::new(&[("a", 500)]).ink(1, -220, 1400).instance()?];
