@@ -672,16 +672,16 @@ package final class CoreFontState: Sendable {
             .concatenating(CGAffineTransform(scaleX: unitsPerPoint, y: unitsPerPoint))
         var elements: [RmdPathElement] = []
         path.applyWithBlock { element in
-            let type = element.pointee.type
-            let count =
-                switch type {
-                case .moveToPoint, .addLineToPoint: 1
-                case .addQuadCurveToPoint: 2
-                case .addCurveToPoint: 3
-                default: 0
+            let (kind, count) =
+                switch element.pointee.type {
+                case .moveToPoint: (RMD_PATH_ELEMENT_MOVE_TO_POINT, 1)
+                case .addLineToPoint: (RMD_PATH_ELEMENT_ADD_LINE_TO_POINT, 1)
+                case .addQuadCurveToPoint: (RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, 2)
+                case .addCurveToPoint: (RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, 3)
+                default: (RMD_PATH_ELEMENT_CLOSE_SUBPATH, 0)
                 }
             var result = RmdPathElement()
-            result.kind = UInt8(clamping: type.rawValue)
+            result.kind = kind
             withUnsafeMutableBytes(of: &result.points) { bytes in
                 let points = bytes.assumingMemoryBound(to: Float.self)
                 for index in 0..<count {

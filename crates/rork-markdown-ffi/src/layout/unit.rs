@@ -128,6 +128,21 @@ pub struct RmdUnitLine {
     pub is_right_to_left: bool,
 }
 
+/// What a rectangle of a unit draws, as `docs/DisplayList.md` numbers it.
+pub type RmdRectangleKind = u32;
+
+/// The rectangle is a background behind text.
+pub const RMD_RECTANGLE_BACKGROUND: RmdRectangleKind = 1_u32;
+
+/// The rectangle is a part of an underline.
+pub const RMD_RECTANGLE_UNDERLINE: RmdRectangleKind = 2_u32;
+
+/// The rectangle is a strikethrough.
+pub const RMD_RECTANGLE_STRIKETHROUGH: RmdRectangleKind = 3_u32;
+
+/// The rectangle is a rule of a formula, such as the line of a fraction.
+pub const RMD_RECTANGLE_RULE: RmdRectangleKind = 4_u32;
+
 /// A rectangle that a unit draws, in points from the top left corner of the unit.
 #[derive(Debug)]
 #[repr(C)]
@@ -150,9 +165,8 @@ pub struct RmdUnitRectangle {
     pub color: u32,
     /// The index of the line.
     pub line: u32,
-    /// What the rectangle draws, as `docs/DisplayList.md` numbers it. It is 1 for a background, 2
-    /// for an underline, 3 for a strikethrough and 4 for a rule of a formula.
-    pub kind: u8,
+    /// What the rectangle draws.
+    pub kind: RmdRectangleKind,
 }
 
 /// Where a stretch of text lies on a line, in points from the left edge of the unit.
@@ -660,7 +674,7 @@ impl From<&unit::Rectangle> for RmdUnitRectangle {
             sign_baseline: rectangle.sign_baseline.unwrap_or(f64::NAN),
             color: rectangle.color,
             line: narrow(rectangle.line),
-            kind: u8::from(rectangle.kind),
+            kind: u8::from(rectangle.kind).into(),
         }
     }
 }

@@ -253,6 +253,11 @@ typedef struct {
 typedef void (*RmdCopyTableCallback)(void *context, uint32_t tag, RmdFontTable *out_table);
 
 /**
+ * What a step along an outline draws, as `CGPathElementType` names it.
+ */
+typedef uint32_t RmdPathElementKind;
+
+/**
  * A step along the outline of a glyph, from where the step before it ended.
  *
  * The steps are those of a `CGPath`. Positions are in font units from the origin of the glyph, with
@@ -266,11 +271,9 @@ typedef struct {
    */
   float points[6];
   /**
-   * What the step draws, as `CGPathElementType` numbers it. It is 0 to start a contour at a
-   * point, 1 for a line to a point, 2 for a quadratic curve with one control point, 3 for a cubic
-   * curve with two and 4 for a line back to the start of the contour.
+   * What the step draws.
    */
-  uint8_t kind;
+  RmdPathElementKind kind;
 } RmdPathElement;
 
 /**
@@ -1251,6 +1254,11 @@ typedef struct {
 } RmdUnitLine;
 
 /**
+ * What a rectangle of a unit draws, as `docs/DisplayList.md` numbers it.
+ */
+typedef uint32_t RmdRectangleKind;
+
+/**
  * A rectangle that a unit draws, in points from the top left corner of the unit.
  */
 typedef struct {
@@ -1287,10 +1295,9 @@ typedef struct {
    */
   uint32_t line;
   /**
-   * What the rectangle draws, as `docs/DisplayList.md` numbers it. It is 1 for a background, 2
-   * for an underline, 3 for a strikethrough and 4 for a rule of a formula.
+   * What the rectangle draws.
    */
-  uint8_t kind;
+  RmdRectangleKind kind;
 } RmdUnitRectangle;
 
 /**
@@ -1764,6 +1771,31 @@ typedef struct {
 #define RMD_SPOKEN_COLUMN 28u
 
 /**
+ * The step starts a contour at a point.
+ */
+#define RMD_PATH_ELEMENT_MOVE_TO_POINT 0u
+
+/**
+ * The step draws a line to a point.
+ */
+#define RMD_PATH_ELEMENT_ADD_LINE_TO_POINT 1u
+
+/**
+ * The step draws a quadratic curve with one control point.
+ */
+#define RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT 2u
+
+/**
+ * The step draws a cubic curve with two control points.
+ */
+#define RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT 3u
+
+/**
+ * The step draws a line back to the start of the contour, and has no points.
+ */
+#define RMD_PATH_ELEMENT_CLOSE_SUBPATH 4u
+
+/**
  * Left to right, as in Latin text.
  */
 #define RMD_WRITING_DIRECTION_LEFT_TO_RIGHT 0u
@@ -1799,6 +1831,26 @@ typedef struct {
  * The caret lies at the end edge of the text before the offset.
  */
 #define RMD_AFFINITY_UPSTREAM 1u
+
+/**
+ * The rectangle is a background behind text.
+ */
+#define RMD_RECTANGLE_BACKGROUND 1u
+
+/**
+ * The rectangle is a part of an underline.
+ */
+#define RMD_RECTANGLE_UNDERLINE 2u
+
+/**
+ * The rectangle is a strikethrough.
+ */
+#define RMD_RECTANGLE_STRIKETHROUGH 3u
+
+/**
+ * The rectangle is a rule of a formula, such as the line of a fraction.
+ */
+#define RMD_RECTANGLE_RULE 4u
 
 #ifdef __cplusplus
 extern "C" {

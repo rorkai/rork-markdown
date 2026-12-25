@@ -251,7 +251,8 @@ struct BlockDrawing: UnitDrawing {
         for rectangle in decorations.onLine(line) {
             rectangles.append(
                 TextRectangle(
-                    kind: rectangle.kind == Self.strikethrough ? .strikethrough : .underline,
+                    kind: rectangle.kind == RMD_RECTANGLE_STRIKETHROUGH
+                        ? .strikethrough : .underline,
                     frame: rectangle.frame,
                     color: colors[Int(rectangle.color)]
                 )
@@ -269,9 +270,6 @@ struct BlockDrawing: UnitDrawing {
         }
         return rectangles
     }
-
-    /// The kind of a rectangle that strikes text through, as `docs/DisplayList.md` numbers it.
-    private static let strikethrough: UInt8 = 3
 
     /// Returns where a rule of a formula draws on a display with `scale` pixels per point.
     ///

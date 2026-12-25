@@ -41,9 +41,10 @@ use rork_markdown_math::Formula;
 
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub use unit::{
-    RMD_NO_INDEX, RmdSpan, RmdTextExtent, RmdTextRun, RmdUnit, RmdUnitContents, RmdUnitLayout,
-    RmdUnitLine, RmdUnitRectangle, rmd_unit_layout_contents, rmd_unit_layout_create,
-    rmd_unit_layout_decorations, rmd_unit_layout_free,
+    RMD_NO_INDEX, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH,
+    RMD_RECTANGLE_UNDERLINE, RmdRectangleKind, RmdSpan, RmdTextExtent, RmdTextRun, RmdUnit,
+    RmdUnitContents, RmdUnitLayout, RmdUnitLine, RmdUnitRectangle, rmd_unit_layout_contents,
+    rmd_unit_layout_create, rmd_unit_layout_decorations, rmd_unit_layout_free,
 };
 
 use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};
@@ -223,6 +224,24 @@ pub struct RmdFontTable {
 pub type RmdCopyTableCallback =
     Option<unsafe extern "C" fn(context: *mut c_void, tag: u32, out_table: *mut RmdFontTable)>;
 
+/// What a step along an outline draws, as `CGPathElementType` names it.
+pub type RmdPathElementKind = u32;
+
+/// The step starts a contour at a point.
+pub const RMD_PATH_ELEMENT_MOVE_TO_POINT: RmdPathElementKind = 0_u32;
+
+/// The step draws a line to a point.
+pub const RMD_PATH_ELEMENT_ADD_LINE_TO_POINT: RmdPathElementKind = 1_u32;
+
+/// The step draws a quadratic curve with one control point.
+pub const RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT: RmdPathElementKind = 2_u32;
+
+/// The step draws a cubic curve with two control points.
+pub const RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT: RmdPathElementKind = 3_u32;
+
+/// The step draws a line back to the start of the contour, and has no points.
+pub const RMD_PATH_ELEMENT_CLOSE_SUBPATH: RmdPathElementKind = 4_u32;
+
 /// A step along the outline of a glyph, from where the step before it ended.
 ///
 /// The steps are those of a `CGPath`. Positions are in font units from the origin of the glyph, with
@@ -234,10 +253,8 @@ pub struct RmdPathElement {
     /// first. A curve has its control points before its end. The core reads all six numbers, so
     /// those that the step does not use must be initialized too, for example to 0.
     pub points: [f32; 6],
-    /// What the step draws, as `CGPathElementType` numbers it. It is 0 to start a contour at a
-    /// point, 1 for a line to a point, 2 for a quadratic curve with one control point, 3 for a cubic
-    /// curve with two and 4 for a line back to the start of the contour.
-    pub kind: u8,
+    /// What the step draws.
+    pub kind: RmdPathElementKind,
 }
 
 /// The outline of a glyph that a source gives the core.
@@ -2298,19 +2315,17 @@ impl Source {
 impl RmdPathElement {
     fn checked(&self) -> Option<PathElement> {
         let [x0, y0, x1, y1, x2, y2] = self.points;
-        let element = match self.kind {
-            0 => PathElement::MoveTo(x0, y0),
-            1 => PathElement::LineTo(x0, y0),
-            2 => PathElement::QuadTo((x0, y0), (x1, y1)),
-            3 => PathElement::CurveTo((x0, y0), (x1, y1), (x2, y2)),
-            4 => PathElement::Close,
+        let (element, used) = match self.kind {
+            RMD_PATH_ELEMENT_MOVE_TO_POINT => (PathElement::MoveTo(x0, y0), 2),
+            RMD_PATH_ELEMENT_ADD_LINE_TO_POINT => (PathElement::LineTo(x0, y0), 2),
+            RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT => {
+                (PathElement::QuadTo((x0, y0), (x1, y1)), 4)
+            }
+            RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT => {
+                (PathElement::CurveTo((x0, y0), (x1, y1), (x2, y2)), 6)
+            }
+            RMD_PATH_ELEMENT_CLOSE_SUBPATH => (PathElement::Close, 0),
             _ => return None,
-        };
-        let used = match self.kind {
-            0 | 1 => 2,
-            2 => 4,
-            3 => 6,
-            _ => 0,
         };
         self.points[..used]
             .iter()

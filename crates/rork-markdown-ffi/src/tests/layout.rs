@@ -180,14 +180,26 @@ unsafe extern "C" fn copy_table(context: *mut c_void, tag: u32, out_table: *mut 
 /// origin and from 300 units below the baseline to 500 units above it, with a curve on its right
 /// side that reaches 225 units.
 const OUTLINE: [RmdPathElement; 5] = [
-    step(0, [100.0, -300.0, 0.0, 0.0, 0.0, 0.0]),
-    step(1, [200.0, -300.0, 0.0, 0.0, 0.0, 0.0]),
-    step(2, [250.0, 100.0, 200.0, 500.0, 0.0, 0.0]),
-    step(1, [100.0, 500.0, 0.0, 0.0, 0.0, 0.0]),
-    step(4, [f32::NAN; 6]),
+    step(
+        RMD_PATH_ELEMENT_MOVE_TO_POINT,
+        [100.0, -300.0, 0.0, 0.0, 0.0, 0.0],
+    ),
+    step(
+        RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
+        [200.0, -300.0, 0.0, 0.0, 0.0, 0.0],
+    ),
+    step(
+        RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT,
+        [250.0, 100.0, 200.0, 500.0, 0.0, 0.0],
+    ),
+    step(
+        RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
+        [100.0, 500.0, 0.0, 0.0, 0.0, 0.0],
+    ),
+    step(RMD_PATH_ELEMENT_CLOSE_SUBPATH, [f32::NAN; 6]),
 ];
 
-const fn step(kind: u8, points: [f32; 6]) -> RmdPathElement {
+const fn step(kind: RmdPathElementKind, points: [f32; 6]) -> RmdPathElement {
     RmdPathElement { points, kind }
 }
 

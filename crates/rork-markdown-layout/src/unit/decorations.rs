@@ -99,14 +99,10 @@ impl Decorations {
                 continue;
             }
             let start = text.paragraph_start(line.paragraph);
-            let cluster_starts = text
-                .clusters(index, line)
-                .iter()
-                .map(|cluster| start + cluster.text.start)
-                .collect();
             let mut collector = Collector {
                 found: &mut found,
-                cluster_starts,
+                line_start: characters.start,
+                is_crossed: crossed_characters(text, index, line, &characters),
                 text_end: trimmed_end(text, &characters),
                 cluster_ends: Vec::new(),
                 covered: Vec::new(),
@@ -245,8 +241,10 @@ impl Decorations {
 /// Gathers the segments of one line.
 struct Collector<'a> {
     found: &'a mut Decorations,
-    /// The offsets where the grapheme clusters of the line start, in order.
-    cluster_starts: Vec<u32>,
+    /// The offset of the first character of the line.
+    line_start: u32,
+    /// Whether an underline runs through the ink of each character of the line.
+    is_crossed: Vec<bool>,
     /// The offset where the whitespace at the end of the line starts.
     text_end: u32,
     /// The offset of the first character of each glyph, and of the character after the last one
@@ -328,12 +326,14 @@ impl Collector<'_> {
                     covered.first = covered.first.min(offset);
                     covered.last = covered.last.max(offset);
                 }
+                let is_crossed = offset
+                    .checked_sub(self.line_start)
+                    .and_then(|index| self.is_crossed.get(usize::try_from(index).ok()?))
+                    .is_some_and(|&is_crossed| is_crossed);
                 if is_underline
                     && !run.has_color_glyphs
+                    && !is_crossed
                     && let Some(outline) = cache.outline_below_baseline(run.font, font, glyph.id)
-                    && !text
-                        .character(self.cluster_start(offset))
-                        .is_some_and(is_crossed)
                 {
                     self.found.glyphs.push(CrossingGlyph {
                         outline,
@@ -354,16 +354,6 @@ impl Collector<'_> {
         starts.dedup();
         let ends = starts.iter().skip(1).copied().chain([end]);
         self.cluster_ends.extend(starts.iter().copied().zip(ends));
-    }
-
-    /// Returns the offset where the grapheme cluster of a character starts.
-    ///
-    /// A mark that another font draws has a run of its own, which starts inside the cluster.
-    fn cluster_start(&self, offset: u32) -> u32 {
-        self.cluster_starts
-            .partition_point(|&start| start <= offset)
-            .checked_sub(1)
-            .map_or(offset, |index| self.cluster_starts[index])
     }
 
     /// Places the segments on the grapheme clusters of the line and sorts them from left to right.
@@ -614,6 +604,32 @@ fn trimmed_end<G: LineGroups + ?Sized>(text: &Text<'_, G>, range: &Range<u32>) -
         end -= 1;
     }
     end
+}
+
+/// Returns whether an underline runs through the ink of each character of a line.
+///
+/// The first character of a grapheme cluster decides for all of them. A mark that another font
+/// draws has a glyph run of its own, which starts inside the cluster.
+fn crossed_characters<G: LineGroups + ?Sized>(
+    text: &mut Text<'_, G>,
+    index: usize,
+    line: &Line,
+    characters: &Range<u32>,
+) -> Vec<bool> {
+    let start = text.paragraph_start(line.paragraph);
+    let clusters = text.clusters(index, line).iter();
+    let starts: Vec<u32> = clusters.map(|cluster| start + cluster.text.start).collect();
+    let mut starts = starts.into_iter().peekable();
+    let mut is_inside_crossed = false;
+    characters
+        .clone()
+        .map(|offset| {
+            while let Some(first) = starts.next_if(|&first| first <= offset) {
+                is_inside_crossed = text.character(first).is_some_and(is_crossed);
+            }
+            is_inside_crossed
+        })
+        .collect()
 }
 
 /// Returns whether an underline runs through the ink of a grapheme cluster that starts with a
