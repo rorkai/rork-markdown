@@ -20,7 +20,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
 | Gray atlas | 4 MB, in pages of 512 by 512 pixels. The atlas stays above it only with pages that a strip drew from in the last 120 strips or that a strip in flight samples. |
 | Color atlas | 8 MB, in pages of 512 by 512 pixels, above which the gray atlas's rule applies. The [measurement](#atlas-page-age) sets the age. |
-| Layout of a reply on one core | No slower than TextKit |
+| Layout of a reply on one core | For the whole of `mixed` and of `table-1000`, no slower than the core in the release before, timed with `core-layout` in both builds by turns on the same device. The bar was TextKit's time until the library dropped its TextKit layout, and [the core met it on a simulator](#layout-against-textkit) (2026-12-25). |
 
 ## Risks
 
@@ -33,7 +33,7 @@ These budgets are set before the prototype runs, so that the numbers judge the d
 | Carets differ | Every caret position of the right-to-left and mixed samples against TextKit's | Equivalent positions, as TextEngine.md defines them |
 | Streaming costs grow with the paragraph | The lengths of the paragraphs, list items and quotes in public replies, and the time to lay out the longest one whole | The append budget |
 | A full layout never commits while text streams | A full layout of the 318 KB reply after a width change while its last paragraph streams | It commits, in at most twice the time of the same layout without the stream |
-| Layout is slower than TextKit | The 318 KB reply and the tables reply on one core | The layout budget |
+| Layout gets slower | The 318 KB reply and the table of 1,000 rows on one core | The layout budget |
 | Workers wait on each other | Throughput, and the time workers spend waiting, each on its own, for 1,000 independent paragraphs of CJK and mixed text on one core and on all cores | All cores at least twice the throughput of one |
 | Frames drop while scrolling | Presented frames, counted against the display's refresh interval, during the scrolls of the scrolling budget on the phone | The scrolling budget |
 | Text and views move apart | A capture of the phone's screen over USB against a UIKit sibling, during each motion that [Staying in step with UIKit](TextEngine.md#staying-in-step-with-uikit) lists, with presented times. A row that was already drawn and lacks its Metal marker counts as apart. A high-speed camera that films every refresh confirms a result of 0. | The budget for text against a UIKit view |
@@ -138,7 +138,7 @@ These facts were checked before the prototype, and the design relies on them. A 
 | The color tables of `NotoColorEmoji.ttf` in the Android 9 and 10 SDKs (2026-12-15) | `CBDT` and `CBLC`, with no `sbix` or `COLR` table. The library supports Android from version 8. |
 | The tables that Core Text counts as color glyphs, in `CTFontTraits.h` of the iOS 27.3 SDK (2026-12-15) | `sbix`, `COLR` and `SVG ` |
 | Memory that the layout crate's typesetter keeps after a layout, on an M-series Mac (2026-12-16) | At most 323 bytes for each byte of text, for tabs with a style run for each byte in a line without a width. Latin text took 94 to 168 bytes, and Chinese, Arabic, Devanagari, emoji and stacked marks took 21 to 84. The cost grew linearly from 1,024 to 4,096 bytes. A fresh typesetter added 0.8 µs to the layout of a paragraph of 16 bytes, which is 9%, and 4.7 µs to those of 1,024 and 4,096 bytes, which is 2.2% and 0.6%. Of the paragraphs in the two benchmark replies, 95.4% and 79.2% hold at most 1,024 bytes. |
-| Layout of a whole paragraph with fallback, on one core of an M-series Mac (2026-12-17) | Three paragraphs of Chinese and three of Latin, of 20,000 UTF-16 units, as long as the 65 KB of `fixtures/documents/paragraph.md` and as long as the 318 KB reply. Chinese in the system font, where a provider gave each Han character Hiragino Sans GB, took 13.2, 13.8 and 44.1 ms, and 11.3, 11.5 and 35.5 ms set in Hiragino Sans GB itself, so fallback added 17 to 24%. The Latin of `paragraph.md` took 3.2, 10.7 and 54.8 ms, within 1% of its time without fallback. Analysis of the whole Chinese paragraph took 0.8, 0.9 and 4.1 ms. The times are the median thread CPU time of seven runs on a busy machine. |
+| Layout of a whole paragraph with fallback, on one core of an M-series Mac (2026-12-17) | Three paragraphs of Chinese and three of Latin, of 20,000 UTF-16 units, as long as the 64 KB of `fixtures/documents/paragraph.md` and as long as the 318 KB reply. Chinese in the system font, where a provider gave each Han character Hiragino Sans GB, took 13.2, 13.8 and 44.1 ms, and 11.3, 11.5 and 35.5 ms set in Hiragino Sans GB itself, so fallback added 17 to 24%. The Latin of `paragraph.md` took 3.2, 10.7 and 54.8 ms, within 1% of its time without fallback. Analysis of the whole Chinese paragraph took 0.8, 0.9 and 4.1 ms. The times are the median thread CPU time of seven runs on a busy machine. |
 | Analysis of a whole paragraph, on one core of an Apple M5 Max (2026-12-22) | The Latin of `fixtures/documents/paragraph.md` without its marks for emphasis and code, repeated to the length, took 2.3 ms at 47 KB, 3.2 ms at 65 KB and 15.3 ms at 318 KB. The times are thread CPU times, the medians of three runs at a load average of 17 to 22. |
 | Layout of a paragraph as long as the longest one in the public replies, on one core of an Apple M5 Max (2026-12-22) | The first 6,225 characters of `fixtures/documents/paragraph.md`, with its bold text and code, took 2.5 ms at 370 pt, the median of 31 runs of thread CPU time on a busy machine. |
 | What `CTFontCreateForStringWithLanguage` returns for a range, on iOS simulators and macOS 27 (2026-12-15) | One font and no covered range. For the whole of 中文😀ไทย it returned PingFang, which covers two of the seven code units. |
@@ -702,7 +702,7 @@ The core and TextKit 2 laid out the same replies in the same build on an Apple M
 | --- | --- | --- |
 | `mixed.md`, a 318 KB reply, layout of the whole reply | 302 ms | 254 ms |
 | `mixed.md`, layout of its first 800 points | 3.6 to 5.0 ms | 2.9 to 3.8 ms |
-| `paragraph.md`, one paragraph of 65 KB | 72 to 84 ms | 68 to 76 ms |
+| `paragraph.md`, one paragraph of 64 KB | 72 to 84 ms | 68 to 76 ms |
 | Footprint after the finished 318 KB reply opens | 74.4 to 74.7 MB | 56.3 to 57.3 MB |
 | Footprint after a scroll through that reply, and its peak | 80.1 to 80.6 MB, 89.1 to 89.6 MB | 59.7 to 60.0 MB, 69.0 to 69.3 MB |
 | Memory that the text of `mixed.md` keeps, 254,956 characters | More than 15 MB by the library's estimate | 3.1 MB of display lists |
@@ -713,5 +713,16 @@ The core and TextKit 2 laid out the same replies in the same build on an Apple M
 | Size added to a stripped app | None | 1.9 MB of the 2.5 MB that the core takes, as [Testing.md](Testing.md) breaks down |
 
 The machine was busy with other work. Over five runs of the benchmark, whose times grew about twofold with the load, the core took 81% to 85% of TextKit's time for the whole of `mixed.md`. The time for the whole of `mixed.md` in the table comes from an earlier run on a quieter machine. The app also prepares what drawing reads, which the layout crate alone does not. By itself, the crate laid out `mixed.md` in 77 ms and the Chinese replies in 74 ms on one core.
+
+The last run that timed both engines used the commit that gave the core the code blocks, 81c78c8f, on the same machine and simulator (2026-12-25). `core-layout` laid out each whole document with both engines in three runs. The machine was busy again, so the table gives the times of the quietest run, and what the core took of TextKit's time in each of the three.
+
+| Document | TextKit 2 | Core | Core's share of TextKit's time |
+| --- | --- | --- | --- |
+| `mixed`, 318 KB | 356 ms | 265 ms | 60%, 65% and 74% |
+| `table-1000`, a table of 1,000 rows | 195 ms | 96 ms | 45%, 51% and 49% |
+| `code-2000`, a code block of 2,000 lines | 59 ms | 29 ms | 49%, 51% and 49% |
+| `paragraph`, one paragraph of 64 KB | 48 ms | 45 ms | 103%, 94% and 94% |
+
+So the core met the layout budget of that time on the simulator, for the 318 KB reply and for the table. An older run timed both engines on an iPhone 17 Pro. The core took 166 ms for the whole of `math`, a reply of 318 KB with formulas, which both engines laid out as source text, and TextKit 2 took 320 ms (2026-12-21). The core did not lay out code blocks and tables yet, so that run says nothing about them. The library has no TextKit layout anymore, so later changes compare with the release before them. Releases up to 0.1.0-beta.4 give a time for each engine, and only the core's counts.
 
 The advances, the fallback fonts and the pixels of both engines are compared in [Checks](#checks) and [Pixel matrix](#pixel-matrix).

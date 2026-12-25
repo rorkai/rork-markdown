@@ -8,10 +8,10 @@ import UIKit
 ///
 /// Each measurement prints one line that starts with `BENCHMARK` and holds JSON, and each run ends
 /// with a line that gives the device's thermal state and Low Power Mode when the run started and
-/// ended. That line also lists the budgets that the run went over, except for `core-layout`, which
-/// has none. The runs stay on the main actor, where the library appends and lays out an open
-/// paragraph, except the layout of whole replies, which runs where a reply's layout job runs. They
-/// pause between measurements so that the main run loop keeps turning.
+/// ended. That line also lists the budgets that the run went over, except for `core-layout`, whose
+/// budget compares two builds. The runs stay on the main actor, where the library appends and lays
+/// out an open paragraph, except the layout of whole replies, which runs where a reply's layout job
+/// runs. They pause between measurements so that the main run loop keeps turning.
 @MainActor
 enum CoreBenchmark {
     /// Runs the measurements of `kind`, which is `core-appends`, `core-formulas` or `core-layout`.
@@ -618,8 +618,8 @@ enum CoreBenchmark {
     }
 
     private struct Budgets: Encodable {
-        /// The budgets that the run went over, empty when it kept every one and `nil` when it has
-        /// none.
+        /// The budgets that the run went over, empty when it kept every one and `nil` when one run
+        /// cannot tell.
         var overBudget: [String]?
 
         var conditions: BenchmarkViewController.DeviceConditions

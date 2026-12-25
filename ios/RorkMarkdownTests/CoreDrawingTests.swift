@@ -74,8 +74,13 @@ private func pixelsDifferingFromTextKit(_ block: MatchedBlock, size: TextSize) -
 /// The most pixels in which the drawings of a block with Thai text may differ.
 ///
 /// The core puts a tone mark or a vowel sign of the bold heading up to 0.6 points to the right of
-/// where TextKit 2 puts it. In the paragraph, a letter lies 0.002 points from TextKit 2's place and
-/// so rounds to the next quarter of a pixel (iOS 27.2 simulator, 2026-12-25).
+/// where TextKit 2 puts it. The Thai system font is one variable font for every weight, and it moves
+/// the anchors of its marks as the letters get bolder. The core follows the font, so a mark ends at
+/// the right edge of its letter in bold as it does in regular. Core Text keeps the regular anchors
+/// at every weight, so the same mark ends too far left in bold.
+///
+/// In the paragraph, a letter lies 0.002 points from TextKit 2's place and so rounds to the next
+/// quarter of a pixel. Both were measured on the iOS 27.2 simulator (2026-12-25).
 private let differingThaiPixels = [
     "thai heading block 0": 900, "words without spaces block 0": 200,
 ]
@@ -316,6 +321,25 @@ func coreDrawsDecorationsLikeTextKit() throws {
         }
     )
     #expect(Bullet.allCases.allSatisfy { kinds.contains(.bullet($0)) })
+}
+
+@Test(
+    "The core draws an underlined link in Arabic and in Latin letters as TextKit 2 draws it, at the standard and the largest text size",
+    arguments: ["مرحبا بالعالم", "Hello, world"],
+    [TextSize.standard, .largest]
+)
+func coreUnderlinesLinksLikeTextKit(text: String, size: TextSize) throws {
+    var style = size.style
+    style.link.isUnderlined = true
+    let sample = LayoutSample(
+        name: "underlined link",
+        document: TestDocument([.paragraph([.link("https://example.com", [.text(text)])])])
+    )
+    let (matched, _) = try matchedBlocks([sample], style: style, fonts: CoreFontState())
+    let block = try #require(matched.first)
+    let rectangles = block.core.rectangles(lines: block.core.lines.indices, scale: InkCanvas.scale)
+    #expect(rectangles.contains { $0.kind == .underline })
+    #expect(pixelsDifferingFromTextKit(block, size: size) == 0)
 }
 
 @Test("A block with an outline glyph from a font with color glyphs does not draw from runs")
