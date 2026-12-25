@@ -191,6 +191,7 @@ func readerBelowABarKeepsTheirTextWhenAReplyBehindItGetsButtons() async throws {
     await list.stream(titled(40))
     list.grow([3: 600])
     list.view.contentInset.top = 80
+    list.scrollToEnd(of: 2, showing: 100)
     list.scrollToEnd(of: 2, showing: 30)
     let offset = list.view.contentOffset.y
     list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
