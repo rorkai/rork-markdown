@@ -231,7 +231,8 @@ pub type RmdCopyTableCallback =
 #[repr(C)]
 pub struct RmdPathElement {
     /// The x and the y of each point of the step in turn, of which a step with fewer points uses the
-    /// first. A curve has its control points before its end.
+    /// first. A curve has its control points before its end. The core reads all six numbers, so
+    /// those that the step does not use must be initialized too, for example to 0.
     pub points: [f32; 6],
     /// What the step draws, as `CGPathElementType` numbers it. It is 0 to start a contour at a
     /// point, 1 for a line to a point, 2 for a quadratic curve with one control point, 3 for a cubic

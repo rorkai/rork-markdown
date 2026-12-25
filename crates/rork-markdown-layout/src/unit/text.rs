@@ -164,7 +164,8 @@ impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
     ///
     /// The fonts are those of the glyphs, apart from the glyphs of line breaks and formulas,
     /// because `TextKit` counts the font that a character falls back to. The font that the text
-    /// asks for counts where a grapheme cluster draws nothing, such as a right-to-left mark.
+    /// asks for counts where a grapheme cluster draws nothing, such as a right-to-left mark or one
+    /// of the isolates around a formula.
     pub(super) fn background_heights(&mut self, index: usize, lines: &[Line]) -> (f64, f64) {
         let line = &lines[index];
         let fonts = self.fonts;
@@ -178,12 +179,13 @@ impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
             }
         };
         for (group, part) in parts(paragraph.line_groups, line) {
-            let pieces: Vec<Range<u32>> = group
+            let mut pieces = group
                 .pieces_of(&part)
                 .map(|piece| piece.first_run..piece.first_run.saturating_add(piece.run_count))
-                .collect();
+                .peekable();
             for (run, slot) in group.runs_of(&part).zip(part.first_run..) {
-                if !pieces.iter().any(|piece| piece.contains(&slot))
+                while pieces.next_if(|piece| piece.end <= slot).is_some() {}
+                if !pieces.peek().is_some_and(|piece| piece.contains(&slot))
                     && !holds_only_line_ends(paragraph.text, &run)
                 {
                     add(run.font);
@@ -197,11 +199,22 @@ impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
             let Some(units) = paragraph.text.get(range) else {
                 continue;
             };
-            let draws_nothing = units.iter().all(|&unit| unit >= FIRST_IGNORABLE)
-                && char::decode_utf16(units.iter().copied()).all(|character| {
-                    character.is_ok_and(|character| ignorable.contains(character))
-                });
-            if draws_nothing && let Some(run) = run_at(runs, start + cluster.text.start) {
+            if units.iter().all(|&unit| unit < FIRST_IGNORABLE) {
+                continue;
+            }
+            let Some(run) = run_at(runs, start + cluster.text.start) else {
+                continue;
+            };
+            let mut characters = char::decode_utf16(units.iter().copied());
+            let is_ignorable = |character: Result<char, _>| {
+                character.is_ok_and(|character| ignorable.contains(character))
+            };
+            let draws_nothing = if run.is_formula {
+                characters.any(is_ignorable)
+            } else {
+                characters.all(is_ignorable)
+            };
+            if draws_nothing {
                 add(run.font);
             }
         }
@@ -269,7 +282,7 @@ fn contiguous_extents(clusters: &[GraphemeEdges]) -> Vec<(f64, f64)> {
         }
         previous = Some((cluster.end, direction, is_reversed));
     }
-    extents.sort_by(|first, second| first.0.total_cmp(&second.0));
+    extents.sort_unstable_by(|first, second| first.0.total_cmp(&second.0));
     extents
         .into_iter()
         .map(|(left, right)| (f64::from(left), f64::from(right)))

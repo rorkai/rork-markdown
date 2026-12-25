@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, RectangleKind};
 use rork_markdown_layout::font::{Font, TableData};
-use rork_markdown_layout::shape::{FontInstance, FontMetrics};
+use rork_markdown_layout::shape::{FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
 use rork_markdown_layout::unit::{
     GlyphInkCache, Paragraph, Rectangle, Shape, TextExtent, TextRun, Unit, UnitLayout, lay_out,
@@ -96,7 +96,17 @@ fn font() -> Result<FontInstance> {
 
 /// Lays out paragraphs that end where a line feed ends them, all in one style.
 fn unit(text: &str, runs: &[TextRun], style: &ParagraphStyle) -> Result<UnitLayout> {
-    let fonts = [font()?];
+    unit_in(font()?, text, runs, style)
+}
+
+/// Lays out paragraphs as [`unit`] does, in another font.
+fn unit_in(
+    font: FontInstance,
+    text: &str,
+    runs: &[TextRun],
+    style: &ParagraphStyle,
+) -> Result<UnitLayout> {
+    let fonts = [font];
     let mut typesetter = Typesetter::new();
     let mut texts = Vec::new();
     let mut bytes = Vec::new();
@@ -251,7 +261,7 @@ fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Resul
     };
     let layout = unit("apa", &[look], &ParagraphStyle::default())?;
     assert!(layout.is_decorated());
-    let drawn = edges(&layout.decorations(1.0));
+    let drawn = edges(&layout.decorations(0..1, 1.0));
     let [struck, first, second] = drawn.as_slice() else {
         return Err(format!("{drawn:?} are not a strikethrough and an underline in two").into());
     };
@@ -259,6 +269,57 @@ fn an_underline_breaks_around_descenders_and_a_strikethrough_does_not() -> Resul
     assert_eq!((struck.1[0], struck.1[2]), (0.0, 15.0));
     assert_eq!(*first, (RectangleKind::Underline, [0.0, 9.0, 5.0, 10.0]));
     assert_eq!(*second, (RectangleKind::Underline, [8.0, 9.0, 15.0, 10.0]));
+    Ok(())
+}
+
+#[test]
+fn decorations_of_some_lines_leave_out_the_others() -> Result {
+    let look = TextRun {
+        is_struck: true,
+        ..plain(6)
+    };
+    let layout = unit("a\na\na\n", &[look], &ParagraphStyle::default())?;
+    let lines = |lines| {
+        let drawn = layout.decorations(lines, 1.0);
+        drawn.iter().map(|it| it.line).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(0..4), [0, 1, 2]);
+    assert_eq!(lines(1..2), [1]);
+    assert_eq!(lines(3..usize::MAX), [0; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_strikethrough_narrower_than_its_thickness_draws() -> Result {
+    let mut font = font()?;
+    if let Some(metrics) = &mut font.metrics {
+        metrics.underline_thickness = 8.0;
+    }
+    let look = TextRun {
+        is_struck: true,
+        ..plain(1)
+    };
+    let layout = unit_in(font, "a", &[look], &ParagraphStyle::default())?;
+    let drawn = edges(&layout.decorations(0..1, 1.0));
+    let [(RectangleKind::Strikethrough, [left, _, right, _])] = drawn.as_slice() else {
+        return Err(format!("{drawn:?} is not one strikethrough").into());
+    };
+    assert_eq!((*left, *right), (0.0, 5.0));
+    Ok(())
+}
+
+#[test]
+fn a_font_that_draws_upside_down_has_ink() -> Result {
+    let font = FontInstance {
+        matrix: FontMatrix {
+            d: -1.0,
+            ..FontMatrix::IDENTITY
+        },
+        ..font()?
+    };
+    let layout = unit_in(font, "p", &[plain(1)], &ParagraphStyle::default())?;
+    assert_eq!(layout.glyph_ink.drawn, Some((1.0, 2.0)));
+    assert_eq!(layout.glyph_ink.height, 8.0);
     Ok(())
 }
 

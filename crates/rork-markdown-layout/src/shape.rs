@@ -214,7 +214,8 @@ impl FontInstance {
     /// moves them there by half of the tracking in the font's `trak` table, which it takes as
     /// thousandths of the drawn size although such a font has 800 units to the em, and by half a
     /// point when the table gives none (21 sizes from 6 to 160 points of both Apple Color Emoji
-    /// faces, iOS 27.2 simulator, 2026-12-25).
+    /// faces, iOS 27.2 simulator, 2026-12-25). An image ignores the font's matrix, as it does for
+    /// the heights of a line.
     pub(crate) fn drawn_ink(&self, glyph: u16) -> Option<Ink> {
         let scale = self.points_per_unit();
         let is_color_font = self.font.has_color_tables();
@@ -225,11 +226,20 @@ impl FontInstance {
                 0 => 0.5,
                 tracking => f64::from(tracking) / 2000.0 * drawn_size,
             };
-            return Ink::of(self, glyph, scale * drawn_size / decimal(self.point_size))
+            let matrix = if self.font.has_bitmap(glyph) {
+                FontMatrix::IDENTITY
+            } else {
+                self.matrix
+            };
+            let scale = scale * drawn_size / decimal(self.point_size);
+            return Ink::under(matrix, &self.font, glyph, scale)
+                .map(Ink::upright)
                 .filter(Ink::has_height)
                 .map(|ink| ink.moved(shift, 0.0));
         }
-        let ink = Ink::of(self, glyph, scale).filter(Ink::has_height)?;
+        let ink = Ink::of(self, glyph, scale)
+            .map(Ink::upright)
+            .filter(Ink::has_height)?;
         if !is_color_font {
             return Some(ink);
         }
@@ -2663,8 +2673,13 @@ impl Ink {
     /// when the glyph draws no ink. Under the font's matrix, the ink is the box around the four
     /// corners of the glyph's bounding box after the matrix, as [`overhang`] measures it.
     fn of(instance: &FontInstance, glyph: u16, scale: f64) -> Option<Self> {
-        let extents = drawn_extents(&instance.font, glyph)?;
-        let FontMatrix { a, c, d, .. } = instance.matrix;
+        Self::under(instance.matrix, &instance.font, glyph, scale)
+    }
+
+    /// Returns the ink of `glyph` as [`Self::of`] does, under another matrix.
+    fn under(matrix: FontMatrix, font: &Font, glyph: u16, scale: f64) -> Option<Self> {
+        let extents = drawn_extents(font, glyph)?;
+        let FontMatrix { a, c, d, .. } = matrix;
         let (a, c, d) = (f64::from(a), f64::from(c), f64::from(d));
         let top = f64::from(extents.y_bearing);
         let bottom = top - f64::from(extents.height);
@@ -2676,6 +2691,16 @@ impl Ink {
             bottom: d * bottom * scale,
             top: d * top * scale,
         })
+    }
+
+    /// Returns the same ink with its top above its bottom, which a matrix that turns the glyph
+    /// upside down exchanges.
+    fn upright(self) -> Self {
+        Self {
+            bottom: self.bottom.min(self.top),
+            top: self.bottom.max(self.top),
+            ..self
+        }
     }
 
     pub(crate) fn has_height(&self) -> bool {

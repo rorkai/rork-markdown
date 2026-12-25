@@ -125,10 +125,10 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// About how many bytes of memory the layout keeps.
     ///
-    /// On an iOS 27.2 simulator (2026-12-21), the estimate lay between 25% below and 14% above
-    /// the median of what the malloc statistics grew by over seven layouts of a block, for at
-    /// least 90 of 95 sample blocks whether or not links were underlined, and up to 38% below for
-    /// the rest. For the `math` document in `fixtures/documents`, it lay 3% above.
+    /// On an iOS 27.2 simulator (2026-12-25), the estimate lay between 16% below and 15% above
+    /// the median of what the malloc statistics grew by over seven layouts of a block, before and
+    /// after ``prepareForDrawing()``. The sample held up to 98 blocks from each of six documents
+    /// in `fixtures/documents`.
     package private(set) var retainedBytes = 0
 
     package private(set) var formulas: [LaidOutFormula] = []
@@ -1350,7 +1350,7 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns about how many bytes of memory the layout keeps.
     private func estimateRetainedBytes() -> Int {
-        var bytes = 1_000 + 2 * textLength + unit.contents.byte_count
+        var bytes = 1_800 + 2 * textLength + unit.contents.byte_count
         bytes += MemoryLayout<LaidOutLine>.stride * lines.count + 16 * lines.count
         bytes += lineDrawingHeights.byteCount
         for paragraph in paragraphs {
@@ -2360,13 +2360,15 @@ package final class CoreBlockLayout: UnitLayout {
             return []
         }
         var rects: [UnitSelectionRect] = []
-        let shownParagraphs =
-            Int(
-                unit.lines[kept.lowerBound].paragraph
-            )...Int(
-                unit.lines[kept.upperBound - 1].paragraph
-            )
-        for index in shownParagraphs {
+        let first = max(
+            Int(unit.lines[kept.lowerBound].paragraph),
+            paragraphs.partitioningIndex { $0.start > range.lowerBound } - 1
+        )
+        let last = min(
+            Int(unit.lines[kept.upperBound - 1].paragraph),
+            paragraphs.partitioningIndex { $0.start >= range.upperBound } - 1
+        )
+        for index in first..<max(first, last + 1) {
             let paragraph = paragraphs[index]
             let localStart = max(range.lowerBound, paragraph.start) - paragraph.start
             let localEnd =

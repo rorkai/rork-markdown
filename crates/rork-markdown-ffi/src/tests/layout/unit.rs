@@ -106,6 +106,8 @@ fn decorations(
     let status = unsafe {
         rmd_unit_layout_decorations(
             layout.as_ref(),
+            0,
+            usize::MAX,
             scale,
             rectangles.as_mut_ptr(),
             capacity,
@@ -248,7 +250,8 @@ fn the_other_unit_exports_reject_an_invalid_argument_and_empty_their_outputs() {
         let layout = layout.as_ref();
         assert_eq!(rmd_unit_layout_contents(layout, None), RMD_INVALID_ARGUMENT);
         let mut count = MaybeUninit::new(usize::MAX);
-        let status = rmd_unit_layout_decorations(layout, 1.0, ptr::null_mut(), 1, Some(&mut count));
+        let status =
+            rmd_unit_layout_decorations(layout, 0, 1, 1.0, ptr::null_mut(), 1, Some(&mut count));
         assert_eq!((status, count.assume_init()), (RMD_INVALID_ARGUMENT, 0));
         assert_eq!(rmd_unit_layout_free(None), RMD_INVALID_ARGUMENT);
         assert_eq!(rmd_unit_layout_free(Some(&mut ptr::null_mut())), RMD_OK);

@@ -36,7 +36,8 @@ struct TextAttributeRuns {
 
     private(set) var links: [Link] = []
 
-    private var colorIndices: [ObjectIdentifier: UInt32] = [:]
+    private var objectIndices: [ObjectIdentifier: UInt32] = [:]
+    private var colorIndices: [UIColor: UInt32] = [:]
 
     init(of string: NSAttributedString) {
         let text = string as CFAttributedString
@@ -99,26 +100,30 @@ struct TextAttributeRuns {
 
     private mutating func index(of color: UIColor) -> UInt32 {
         let identifier = ObjectIdentifier(color)
-        if let index = colorIndices[identifier] {
+        if let index = objectIndices[identifier] {
             return index
         }
-        let known = colors.firstIndex(of: color)
-        if known == nil {
+        let next = UInt32(colors.count)
+        let index = colorIndices[color, default: next]
+        if index == next {
             colors.append(color)
+            colorIndices[color] = index
         }
-        let index = UInt32(known ?? colors.count - 1)
-        colorIndices[identifier] = index
+        objectIndices[identifier] = index
         return index
     }
 
     /// Returns the index of the link that some text belongs to, which is the last one when that
     /// ends where the text starts and leads to the same destination.
+    ///
+    /// Two spellings of one character, such as U+00E9 and an e with U+0301, are equal to `String`
+    /// but lead to different addresses.
     private mutating func linkIndex(of destination: String?, in range: Range<Int>) -> UInt32 {
         guard let destination else {
             return RMD_NO_INDEX
         }
         if let last = links.last, last.range.upperBound == range.lowerBound,
-            last.destination == destination
+            last.destination.utf8.elementsEqual(destination.utf8)
         {
             links[links.count - 1].range = last.range.lowerBound..<range.upperBound
         } else {

@@ -257,8 +257,9 @@ pub struct RmdUnitLayout {
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `unit` or `out_layout` is null, when an
 /// array is null with a nonzero count, and when a paragraph is null. It returns the same when the
 /// ends of the runs decrease or the last one is not the length of the text, when a run names a font
-/// that the state does not hold, when a shape has a value that is not finite, and when the text is
-/// 4 GiB or longer. A panic leaves `*out_layout` null, and there is nothing to free.
+/// that the state does not hold, when a shape has a value that is not finite, and when the text has
+/// more code units than a `uint32_t` counts. A panic leaves `*out_layout` null, and there is nothing
+/// to free.
 ///
 /// # Safety
 ///
@@ -335,11 +336,12 @@ pub unsafe extern "C" fn rmd_unit_layout_contents(
     })
 }
 
-/// Places the strikethroughs and the underlines of a unit at a scale.
+/// Places the strikethroughs and the underlines of some lines of a unit at a scale.
 ///
 /// They come in the order of the lines, with the strikethroughs of a line before its underlines.
 /// They lie on whole pixels from the baseline, and an underline breaks around the ink of the glyphs
-/// that cross it.
+/// that cross it. The work grows with the `line_count` lines from `first_line` on, not with the
+/// unit, and lines past the last one of the unit have none.
 ///
 /// The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
 /// number of rectangles, which can exceed `capacity`. A caller whose array was too small calls again
@@ -358,6 +360,8 @@ pub unsafe extern "C" fn rmd_unit_layout_contents(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_layout_decorations(
     layout: Option<&RmdUnitLayout>,
+    first_line: usize,
+    line_count: usize,
     scale: f64,
     out_rectangles: *mut RmdUnitRectangle,
     capacity: usize,
@@ -378,7 +382,8 @@ pub unsafe extern "C" fn rmd_unit_layout_decorations(
             return RMD_INVALID_ARGUMENT;
         }
         panic_if_selected(Function::UnitLayoutDecorations);
-        let rectangles = layout.rest.decorations(scale);
+        let lines = first_line..first_line.saturating_add(line_count);
+        let rectangles = layout.rest.decorations(lines, scale);
         *out_count = write(
             rectangles.iter().map(RmdUnitRectangle::from),
             out_rectangles,
@@ -435,11 +440,9 @@ impl RmdFontState {
         scrolls_formulas: bool,
     ) -> Option<RmdUnitLayout> {
         let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
-        let length: usize = paragraphs
-            .iter()
-            .map(|paragraph| paragraph.text.len())
-            .sum();
-        let length = u32::try_from(length).ok()?;
+        let length = paragraphs.iter().try_fold(0_u32, |length, paragraph| {
+            length.checked_add(u32::try_from(paragraph.text.len()).ok()?)
+        })?;
         if runs.last().map_or(0, |run| run.end) != length
             || runs.windows(2).any(|pair| pair[1].end < pair[0].end)
             || runs.iter().any(|run| {

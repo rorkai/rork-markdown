@@ -51,12 +51,14 @@ struct BlockDrawing: UnitDrawing {
             return
         }
         for scale in [1, 2, 3] as [CGFloat] {
-            preparedDecorations[scale] = unit.decorations(scale: scale)
+            preparedDecorations[scale] = unit.decorations(onLines: unit.lines.indices, scale: scale)
         }
     }
 
-    private func decorations(scale: CGFloat) -> [RmdUnitRectangle] {
-        preparedDecorations[scale] ?? unit.decorations(scale: scale)
+    /// Returns the strikethroughs and the underlines of at least some lines, in the order of the
+    /// lines.
+    private func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdUnitRectangle] {
+        preparedDecorations[scale] ?? unit.decorations(onLines: lines, scale: scale)
     }
 
     /// Returns the color of the character at a UTF-16 offset of the block's text.
@@ -205,8 +207,10 @@ struct BlockDrawing: UnitDrawing {
         drawingIn heights: Range<CGFloat>,
         scale: CGFloat
     ) -> [TextRectangle] {
-        let decorations = decorations(scale: scale)
-        return range.clamped(to: unit.lines.indices)
+        let lines = range.clamped(to: unit.lines.indices)
+        let decorations = decorations(onLines: lines, scale: scale)
+        return
+            lines
             .filter { formulaCards.card(onLine: $0) == nil }
             .flatMap {
                 textRectangles(
@@ -225,7 +229,7 @@ struct BlockDrawing: UnitDrawing {
     ) -> [TextRectangle] {
         textRectangles(
             onLine: line,
-            decorations: decorations(scale: scale),
+            decorations: decorations(onLines: line..<line + 1, scale: scale),
             drawingIn: heights,
             scale: scale
         )

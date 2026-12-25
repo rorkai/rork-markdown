@@ -675,12 +675,12 @@ enum PanicChecks {
         }
         var count = 99
         let status = panicking(in: check.export) {
-            rmd_unit_layout_decorations(layout, 2, nil, 0, &count)
+            rmd_unit_layout_decorations(layout, 0, 1, 2, nil, 0, &count)
         }
         check.expect(status, RMD_PANIC)
         check.expect(count == 0, "left the count \(count) in its output")
         check.expect(
-            rmd_unit_layout_decorations(layout, 2, nil, 0, &count) == RMD_OK && count == 1,
+            rmd_unit_layout_decorations(layout, 0, 1, 2, nil, 0, &count) == RMD_OK && count == 1,
             "gave \(count) strikethroughs once the panic was over"
         )
         _ = rmd_unit_layout_free(&layout)

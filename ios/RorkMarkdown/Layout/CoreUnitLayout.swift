@@ -107,13 +107,17 @@ final class CoreUnitLayout: Sendable {
         Values(owner: self, base: contents.shapes, count: contents.shape_count)
     }
 
-    /// Returns the strikethroughs and the underlines on a display with `scale` pixels per point, in
-    /// the order of the lines, with the strikethroughs of a line before its underlines.
-    func decorations(scale: CGFloat) -> [RmdUnitRectangle] {
-        guard contents.is_decorated else {
+    /// Returns the strikethroughs and the underlines of some lines on a display with `scale` pixels
+    /// per point, in the order of the lines, with the strikethroughs of a line before its
+    /// underlines.
+    ///
+    /// The array is a copy that takes no more memory than its rectangles, because a layout can keep
+    /// it.
+    func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdUnitRectangle] {
+        guard contents.is_decorated, !lines.isEmpty else {
             return []
         }
-        var capacity = 4 * contents.line_count
+        var capacity = 4 * lines.count
         while true {
             var count = 0
             var status = RMD_OK
@@ -122,6 +126,8 @@ final class CoreUnitLayout: Sendable {
                 initialized in
                 status = rmd_unit_layout_decorations(
                     pointer,
+                    lines.lowerBound,
+                    lines.count,
                     scale,
                     buffer.baseAddress,
                     buffer.count,
@@ -130,7 +136,7 @@ final class CoreUnitLayout: Sendable {
                 initialized = status == RMD_OK ? Swift.min(count, buffer.count) : 0
             }
             if status != RMD_OK || count <= rectangles.count {
-                return rectangles
+                return rectangles.withUnsafeBufferPointer { Array($0) }
             }
             capacity = count
         }

@@ -176,17 +176,25 @@ impl Decorations {
         heights
     }
 
-    /// Returns the rectangles at a scale, as
+    /// Returns the rectangles of some lines at a scale, as
     /// [`UnitLayout::decorations`](super::UnitLayout::decorations) describes them.
-    pub(super) fn rectangles(&self, scale: f64) -> Vec<Rectangle> {
+    pub(super) fn rectangles(&self, lines: &Range<usize>, scale: f64) -> Vec<Rectangle> {
         let mut rectangles = Vec::new();
         let mut extents = InkExtents::default();
-        for line in &self.lines {
+        let first = self.lines.partition_point(|line| line.index < lines.start);
+        for line in self.lines[first..]
+            .iter()
+            .take_while(|line| line.index < lines.end)
+        {
             let segments = &self.segments[line.segments.clone()];
             for kind in KINDS {
                 for band in bands(segments, kind, scale) {
-                    let ink = self.ink_crossing(&band, segments, &mut extents);
-                    let parts = parts_beside(&ink, (band.left, band.right), band.thickness);
+                    let parts = if kind == RectangleKind::Underline {
+                        let ink = self.ink_crossing(&band, segments, &mut extents);
+                        parts_beside(&ink, (band.left, band.right), band.thickness)
+                    } else {
+                        vec![(band.left, band.right)]
+                    };
                     rectangles.extend(parts.into_iter().map(|(left, right)| Rectangle {
                         kind,
                         color: band.color,
@@ -205,17 +213,12 @@ impl Decorations {
 
     /// Returns the stretches that an underline leaves to the ink of the glyphs that cross it, from
     /// left to right, each wider than the ink by the underline's thickness on both sides.
-    ///
-    /// A strikethrough has none, because its segments keep no glyphs.
     fn ink_crossing(
         &self,
         band: &Band,
         segments: &[Segment],
         extents: &mut InkExtents,
     ) -> Vec<(f64, f64)> {
-        if band.kind != RectangleKind::Underline {
-            return Vec::new();
-        }
         let mut ink: Vec<(f64, f64)> = segments[band.segments.clone()]
             .iter()
             .flat_map(|segment| &self.glyphs[segment.glyphs.clone()])
@@ -228,7 +231,7 @@ impl Decorations {
                 ))
             })
             .collect();
-        ink.sort_by(|first, second| first.0.total_cmp(&second.0));
+        ink.sort_unstable_by(|first, second| first.0.total_cmp(&second.0));
         ink
     }
 }
@@ -419,7 +422,6 @@ impl Collector<'_> {
 ///
 /// The heights are distances below the baseline.
 struct Band {
-    kind: RectangleKind,
     color: u32,
     /// The segments from the first of the band to the last, which can hold segments of the other
     /// kind too.
@@ -496,7 +498,6 @@ fn bands(segments: &[Segment], kind: RectangleKind, scale: f64) -> Vec<Band> {
             let (left, right) = piece.covered?;
             let width = (right - left - WIDTH_ERROR).ceil();
             (width.abs() > 0.5).then(|| Band {
-                kind,
                 color: segments[piece.segments.start].color,
                 left,
                 right: left + width,

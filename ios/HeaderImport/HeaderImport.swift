@@ -298,6 +298,8 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 rmd_unit_layout_contents(unitLayout, &unitContents),
                 rmd_unit_layout_decorations(
                     unitLayout,
+                    0,
+                    1,
                     2,
                     &decorations,
                     decorations.count,

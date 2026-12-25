@@ -261,7 +261,8 @@ typedef void (*RmdCopyTableCallback)(void *context, uint32_t tag, RmdFontTable *
 typedef struct {
   /**
    * The x and the y of each point of the step in turn, of which a step with fewer points uses the
-   * first. A curve has its control points before its end.
+   * first. A curve has its control points before its end. The core reads all six numbers, so
+   * those that the step does not use must be initialized too, for example to 0.
    */
   float points[6];
   /**
@@ -2737,8 +2738,9 @@ RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `unit` or `out_layout` is null, when an
  * array is null with a nonzero count, and when a paragraph is null. It returns the same when the
  * ends of the runs decrease or the last one is not the length of the text, when a run names a font
- * that the state does not hold, when a shape has a value that is not finite, and when the text is
- * 4 GiB or longer. A panic leaves `*out_layout` null, and there is nothing to free.
+ * that the state does not hold, when a shape has a value that is not finite, and when the text has
+ * more code units than a `uint32_t` counts. A panic leaves `*out_layout` null, and there is nothing
+ * to free.
  *
  * # Safety
  *
@@ -2771,11 +2773,12 @@ RmdStatus rmd_unit_layout_create(const RmdFontState *state,
 RmdStatus rmd_unit_layout_contents(const RmdUnitLayout *layout, RmdUnitContents *out_contents);
 
 /**
- * Places the strikethroughs and the underlines of a unit at a scale.
+ * Places the strikethroughs and the underlines of some lines of a unit at a scale.
  *
  * They come in the order of the lines, with the strikethroughs of a line before its underlines.
  * They lie on whole pixels from the baseline, and an underline breaks around the ink of the glyphs
- * that cross it.
+ * that cross it. The work grows with the `line_count` lines from `first_line` on, not with the
+ * unit, and lines past the last one of the unit have none.
  *
  * The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
  * number of rectangles, which can exceed `capacity`. A caller whose array was too small calls again
@@ -2793,6 +2796,8 @@ RmdStatus rmd_unit_layout_contents(const RmdUnitLayout *layout, RmdUnitContents 
  * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the call.
  */
 RmdStatus rmd_unit_layout_decorations(const RmdUnitLayout *layout,
+                                      size_t first_line,
+                                      size_t line_count,
                                       double scale,
                                       RmdUnitRectangle *out_rectangles,
                                       size_t capacity,

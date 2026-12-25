@@ -116,7 +116,10 @@ impl Shape {
 /// What [`lay_out`] lays out.
 #[derive(Debug)]
 pub struct Unit<'a, G: ?Sized> {
-    /// The paragraphs in the order of the text, none of them empty.
+    /// The paragraphs in the order of the text, none of them empty. Together they hold at most
+    /// `u32::MAX` code units.
+    ///
+    /// Each ends with a line feed or U+2029, apart from the last one, which may end with neither.
     pub paragraphs: &'a [Paragraph<'a, G>],
     /// The looks of the text, which cover it in order.
     pub runs: &'a [TextRun],
@@ -246,14 +249,14 @@ pub struct UnitLayout {
 }
 
 impl UnitLayout {
-    /// Returns the strikethroughs and the underlines at `scale` pixels per point, in the order of
-    /// the lines, with the strikethroughs of a line before its underlines.
+    /// Returns the strikethroughs and the underlines of some lines at `scale` pixels per point, in
+    /// the order of the lines, with the strikethroughs of a line before its underlines.
     ///
     /// They lie on whole pixels from the baseline. An underline breaks around the ink of the glyphs
     /// that cross it.
     #[must_use]
-    pub fn decorations(&self, scale: f64) -> Vec<Rectangle> {
-        self.decorations.rectangles(scale)
+    pub fn decorations(&self, lines: Range<usize>, scale: f64) -> Vec<Rectangle> {
+        self.decorations.rectangles(&lines, scale)
     }
 
     /// Returns about how many bytes of memory the layout's lists take.
