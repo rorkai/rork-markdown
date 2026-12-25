@@ -365,6 +365,15 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             return
         }
+        if scenario.kind == .replyGeometry {
+            Task {
+                await ReplyGeometry.write(
+                    to: Scenario.outputFolder(ProcessInfo.processInfo.arguments)
+                )
+                runNext()
+            }
+            return
+        }
         if scenario.kind.showsSwiftUI {
             messages = []
             highlighter = nil
@@ -579,7 +588,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return earlier()
                 + [Message(reply, streamingFrom: max(0, reply.source.count - streamed))]
         case .streamLongSwiftUI, .openLongSwiftUI, .openTablesSwiftUI, .openLongTableSwiftUI,
-            .coreAppends, .coreFormulas, .coreLayout:
+            .coreAppends, .coreFormulas, .coreLayout, .replyGeometry:
             return []
         case .streamCode:
             return earlier() + [

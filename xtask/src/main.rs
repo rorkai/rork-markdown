@@ -10,6 +10,7 @@ mod commit_message;
 mod conventional_commit;
 mod finding;
 mod fuzz;
+mod geometry;
 mod markdown;
 mod math_font;
 mod math_references;
@@ -64,6 +65,10 @@ Commands:
                             font that --font names and the text fonts, and check that neither
                             panics, that the crate's limits hold and that each layout is finite.
                             It takes the options of fuzz apart from --spec.
+  compare-geometry <before> <after>
+                            List what lies elsewhere in the second of two folders that make
+                            reply-geometry wrote. Pass --tolerance to leave out differences of
+                            at most that many points.
   tables <categories> <case-folding> <entities> <grapheme-breaks> <east-asian-widths>
                             Write the core's character tables from DerivedGeneralCategory.txt,
                             CaseFolding.txt, GraphemeBreakProperty.txt and EastAsianWidth.txt of
@@ -129,6 +134,7 @@ impl Arguments {
                     | "--cases"
                     | "--seconds"
                     | "--case"
+                    | "--tolerance"
                     | "--spec"
                     | "--output"
                     | "--font"
@@ -202,6 +208,7 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "notices" => write_notices(arguments),
         "fuzz" => fuzz::run(&arguments.options, paths),
         "fuzz-math" => fuzz::run_math(&arguments.options),
+        "compare-geometry" => geometry::run(&arguments.options, paths),
         _ => Err(USAGE.to_owned()),
     }
 }
