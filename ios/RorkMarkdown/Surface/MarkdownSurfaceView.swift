@@ -465,9 +465,17 @@ package final class MarkdownSurfaceView: UIView {
     /// or `nil` if no change waits for a scroll.
     private var pendingShift: CGFloat?
 
-    /// The heights of the enclosing cell and of the view at the first change of the reply since the
-    /// cell took its height, or `nil` before a reply has changed in a cell.
-    private var heightsBeforeGrowth: (cell: CGFloat, view: CGFloat)?
+    /// Where the view was before a reply in its cell got a height that the cell has not taken yet,
+    /// or `nil` before a reply has changed in a cell.
+    private var placeBeforeGrowth: PlaceBeforeGrowth?
+
+    /// Where a view was before a reply in its cell grew, and how far it has scrolled for that.
+    private struct PlaceBeforeGrowth {
+        let cellHeight: CGFloat
+        let height: CGFloat
+        let top: CGFloat
+        var scrolledDistance: CGFloat = 0
+    }
 
     /// Where the view was when it last set the anchor of its reply, or `nil` if it has not set it or
     /// is in no cell of a collection view.
@@ -1039,23 +1047,32 @@ package final class MarkdownSurfaceView: UIView {
         }
         pendingShift = nil
         if let scrollView, let readerPlace {
+            let distance = isInCellWithoutRow ? 0 : shift
             readerPlace.scroll(
                 scrollView,
-                by: isInHiddenCell ? 0 : shift,
+                by: distance,
                 hasSelection: hasSelection(in: scrollView)
             )
-            if readerPlace.followsEnd, growthBeforeCell != 0, !isInHiddenCell {
+            placeBeforeGrowth?.scrolledDistance += distance
+            if readerPlace.followsEnd, growthBeforeCell != 0, !isInCellWithoutRow {
                 readerPlace.scrollsAfterContentGrows = true
             }
         }
     }
 
-    /// Whether the view is in a cell that a collection view hides and keeps for another row.
+    /// Whether the view is in a cell that a collection view hides and keeps for another row, or that
+    /// it prepares for a row and has not placed yet.
     ///
     /// Such a cell stays where its last row was. It can get the text of another row there, which
     /// moves no text that the reader sees.
-    private var isInHiddenCell: Bool {
-        scrollView is UICollectionView && enclosingCell?.isHidden == true
+    fileprivate var isInCellWithoutRow: Bool {
+        guard let list = scrollView as? UICollectionView, let cell = enclosingCell else {
+            return false
+        }
+        guard !cell.isHidden, let cell = cell as? UICollectionViewCell else {
+            return cell.isHidden
+        }
+        return list.indexPath(for: cell) == nil
     }
 
     /// The points that the view has grown and the enclosing cell has not, or 0 if no cell holds the
@@ -1064,24 +1081,59 @@ package final class MarkdownSurfaceView: UIView {
     /// The view gets its new height before the cell does. Once the cell takes another height, the
     /// growth is over, so a later change of other content in the cell does not count.
     fileprivate var growthBeforeCell: CGFloat {
-        guard let heightsBeforeGrowth, enclosingCell?.bounds.height == heightsBeforeGrowth.cell
+        guard let placeBeforeGrowth,
+            enclosingCell?.bounds.height == placeBeforeGrowth.cellHeight
         else {
             return 0
         }
-        return bounds.height - heightsBeforeGrowth.view
+        return bounds.height - placeBeforeGrowth.height
+    }
+
+    /// The distance that the view has scrolled for changes whose growth its cell has not taken yet.
+    fileprivate var distanceScrolledBeforeCell: CGFloat {
+        growthBeforeCell == 0 ? 0 : placeBeforeGrowth?.scrolledDistance ?? 0
+    }
+
+    /// Notes where the view is before a reply in its cell grows.
+    fileprivate func notePlaceBeforeGrowth(in cell: UIView) {
+        placeBeforeGrowth = PlaceBeforeGrowth(
+            cellHeight: cell.bounds.height,
+            height: bounds.height,
+            top: convert(CGPoint.zero, to: cell).y
+        )
+    }
+
+    /// Forgets the place before a growth once the cell has taken another height, so that it does not
+    /// count again if other content later gives the cell the height from before.
+    private func endGrowthOfCell() {
+        if let placeBeforeGrowth, enclosingCell?.bounds.height != placeBeforeGrowth.cellHeight {
+            self.placeBeforeGrowth = nil
+        }
     }
 
     /// The distance that the view will move down in its cell when the cell takes its height.
     ///
     /// A cell with a hosting configuration centers content that is taller than the cell, so the
-    /// content first sticks out at both ends. A view that is not in the center stays where it is.
+    /// content first sticks out at both ends. The view then goes back to where it was before a reply
+    /// in the cell grew, or below that if a Markdown view above it grew. In a cell that keeps the
+    /// content at the top, the view is already there.
     fileprivate var moveWithCellHeight: CGFloat {
-        guard let cell = enclosingCell,
-            abs(convert(CGPoint(x: 0, y: bounds.midY), to: cell).y - cell.bounds.midY) < 1
+        guard let cell = enclosingCell, let readerPlace else {
+            return 0
+        }
+        return readerPlace.growth(above: self, in: cell) - moveInCell
+    }
+
+    /// The distance that the view has moved down in its cell since a reply there got a height that
+    /// the cell has not taken yet.
+    private var moveInCell: CGFloat {
+        guard let placeBeforeGrowth, let cell = enclosingCell,
+            cell.bounds.height == placeBeforeGrowth.cellHeight,
+            readerPlace?.hasGrowth(in: cell) == true
         else {
             return 0
         }
-        return growthBeforeCell / 2
+        return convert(CGPoint.zero, to: cell).y - placeBeforeGrowth.top
     }
 
     /// The cell of a collection view or a table view that holds the view, or a header or footer of a
@@ -1255,10 +1307,13 @@ package final class MarkdownSurfaceView: UIView {
                 hasSelection: hasSelection(in: scrollView),
                 isUpdate: isUpdate
             )
-            if let cell = enclosingCell, cell.bounds.height != heightsBeforeGrowth?.cell {
-                heightsBeforeGrowth = (cell.bounds.height, bounds.height)
+            if startsOver {
+                readerPlace.stopMovingWithText(of: self)
             }
-            pendingShift = (pendingShift ?? 0) + (isInHiddenCell ? 0 : anchorShift)
+            if let cell = enclosingCell {
+                readerPlace.notePlacesBeforeGrowth(in: cell)
+            }
+            pendingShift = (pendingShift ?? 0) + (isInCellWithoutRow ? 0 : anchorShift)
         }
         anchorShiftDuringWait += anchorShift
         hasChangeToShow = true
@@ -1679,12 +1734,42 @@ package final class MarkdownSurfaceView: UIView {
         return max(0, -reply.anchor)
     }
 
-    /// Returns whether the reply has text at a distance below the reader's place.
-    fileprivate func hasText(belowReaderPlace distance: CGFloat) -> Bool {
-        guard distanceBelowReaderPlace != nil, let reply else {
-            return false
+    /// The distance from a content offset down to the first text of the reply before the rows on
+    /// screen began to grow, or `nil` if the reader saw none of the reply there or below.
+    ///
+    /// Text that the reply got since its cell took its height does not count, because the reader has
+    /// not seen it yet.
+    fileprivate func distanceOfText(
+        below offset: CGFloat,
+        in scrollView: UIScrollView
+    ) -> CGFloat? {
+        guard window != nil, ownsAnchor, !isInCellWithoutRow else {
+            return nil
         }
-        return (0..<reply.height).contains(reply.anchor + distance)
+        let top = topBeforeGrowth(in: scrollView)
+        let bottom = top + bounds.height - growthBeforeCell
+        guard offset < bottom, top < offset + scrollView.bounds.height else {
+            return nil
+        }
+        return max(0, top - offset)
+    }
+
+    /// Whether the reply's anchor is the one that this view set, and not that of another view that
+    /// shows the same reply.
+    fileprivate var ownsAnchor: Bool {
+        reply?.anchorOwner === self
+    }
+
+    /// Sets the reply's anchor to the text that was at a content offset before the rows on screen
+    /// began to grow.
+    fileprivate func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
+        let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
+        reply?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
+    }
+
+    /// The top of the view in the content of a scroll view before a reply in its cell grew.
+    private func topBeforeGrowth(in scrollView: UIScrollView) -> CGFloat {
+        convert(CGPoint.zero, to: scrollView).y - moveInCell
     }
 
     /// The content offset at which the reply is where it was when the view last set its anchor.
@@ -2047,7 +2132,7 @@ package final class MarkdownSurfaceView: UIView {
         }
         if enclosing !== scrollView {
             pendingShift = nil
-            heightsBeforeGrowth = nil
+            placeBeforeGrowth = nil
         }
         scrollView = enclosing
         updateReaderPlace()
@@ -2057,6 +2142,7 @@ package final class MarkdownSurfaceView: UIView {
             MainActor.assumeIsolated {
                 if isPrior {
                     self?.readerPlace?.takeUnobservedScroll(in: scrollView)
+                    self?.endGrowthOfCell()
                 }
                 self?.readerPlace?.contentSizeChanges(in: scrollView, isPrior: isPrior)
                 if !isPrior, let self {
@@ -5671,6 +5757,10 @@ private final class ReaderPlace {
     /// the size of its content since.
     var awaitsContentSize = false
 
+    /// The growth of the rows for which the views recognized a move of the offset since the content
+    /// last changed its size.
+    private var recognizedGrowth: CGFloat = 0
+
     /// Whether the views scroll to the end again when the height of the content changes.
     ///
     /// A table view also reports a size that is the same as before, which does not count.
@@ -5770,8 +5860,14 @@ private final class ReaderPlace {
     ///
     /// After a collection view took a new width, its rows take their heights in several steps, and
     /// each step can move the view in its row. Other content of the row can move it too when it gets
-    /// taller or shorter. The place moves with the text until the reader or the app scrolls, or the
-    /// app adds or removes rows.
+    /// taller or shorter.
+    ///
+    /// After the app scrolls to a message, the row above it can come on screen for a moment, because
+    /// UIKit moves the offset when the message takes its exact height. The row above then takes its
+    /// own exact height, which moves the message.
+    ///
+    /// The place moves with the text until the reader or the app scrolls, or the app adds or removes
+    /// rows.
     private weak var viewWithText: MarkdownSurfaceView?
 
     /// The number of rows in the collection view when the place started to move with a text.
@@ -5956,10 +6052,53 @@ private final class ReaderPlace {
         }
     }
 
+    /// Notes where the Markdown views of a cell are before one of them grows, unless the cell has
+    /// still to take a growth.
+    func notePlacesBeforeGrowth(in cell: UIView) {
+        guard !hasGrowth(in: cell) else {
+            return
+        }
+        for view in views.allObjects where view.enclosingCell === cell {
+            view.notePlaceBeforeGrowth(in: cell)
+        }
+    }
+
+    /// Returns whether a Markdown view in a cell has a new height that the cell has not taken yet.
+    func hasGrowth(in cell: UIView) -> Bool {
+        views.allObjects.contains { $0.growthBeforeCell != 0 && $0.enclosingCell === cell }
+    }
+
+    /// Returns the points that the Markdown views above a view in the same cell have grown and the
+    /// cell has not.
+    func growth(above view: MarkdownSurfaceView, in cell: UIView) -> CGFloat {
+        let top = view.convert(CGPoint.zero, to: cell).y
+        return views.allObjects.reduce(0) { growth, other in
+            guard other !== view, other.enclosingCell === cell,
+                other.convert(CGPoint.zero, to: cell).y < top
+            else {
+                return growth
+            }
+            return growth + other.growthBeforeCell
+        }
+    }
+
+    /// Makes the place an offset again if another view that shows the same reply has set the anchor
+    /// since, because the anchor then no longer tells the text at the place.
+    private func stopMovingWithTextOfOtherView() {
+        if let viewWithText, !viewWithText.ownsAnchor {
+            self.viewWithText = nil
+        }
+    }
+
     /// Moves the place to where the text is after the view moved in its row, if the place moves
     /// with the text of the view.
+    ///
+    /// A cell with a hosting configuration centers the view until it takes the height of the view, and
+    /// some cells never take it. The place therefore follows the text where it is now, not where it
+    /// should end up.
     func moveWithText(of view: MarkdownSurfaceView, in scrollView: UIScrollView) {
-        guard viewWithText === view, view.enclosingCell?.isHidden != true else {
+        stopMovingWithTextOfOtherView()
+        guard viewWithText === view, !view.isInCellWithoutRow else {
             return
         }
         let newOffset = view.offsetOfReaderPlace(in: scrollView)
@@ -6123,8 +6262,9 @@ private final class ReaderPlace {
             place.distance += distance
             return place
         }
+        stopMovingWithTextOfOtherView()
         let isAtEnd = followsEnd || wasAtEnd == true
-        let view = viewWithText ?? (isAtEnd ? nil : viewWithVisibleText(in: scrollView))
+        let view = viewWithText ?? (isAtEnd ? nil : viewInFirstVisibleRow(in: scrollView))
         guard followsEnd || takesNextChange || view != nil else {
             return nil
         }
@@ -6139,14 +6279,36 @@ private final class ReaderPlace {
         )
     }
 
-    /// Returns the Markdown view whose text a reader at the place saw at the top of the visible area,
-    /// or `nil` if other content was there.
+    /// Returns the Markdown view whose row a reader at the place saw at the top of the visible area, or
+    /// `nil` if the text of the view was not on screen or the content of another row was above it.
     ///
     /// The place is the content offset, which can lie behind a bar. The reader does not see the text
-    /// there.
-    private func viewWithVisibleText(in scrollView: UIScrollView) -> MarkdownSurfaceView? {
+    /// there. A row has a margin above its text, so the text of a row that begins at the top of the
+    /// visible area starts a little lower.
+    private func viewInFirstVisibleRow(in scrollView: UIScrollView) -> MarkdownSurfaceView? {
         let top = scrollView.adjustedContentInset.top
-        return views.allObjects.first { $0.hasText(belowReaderPlace: top) }
+        guard let view = firstViewWithVisibleText(in: scrollView) else {
+            return nil
+        }
+        let isInFirstRow = (view.enclosingCell?.frame.minY).map { $0 <= offset + top + 1 } ?? false
+        let place = offsetBeforeGrowth + top
+        return isInFirstRow || view.distanceOfText(below: place, in: scrollView) == 0 ? view : nil
+    }
+
+    /// Returns the Markdown view whose text a reader at the place saw first below the top of the
+    /// visible area, or `nil` if the reader saw no reply.
+    private func firstViewWithVisibleText(in scrollView: UIScrollView) -> MarkdownSurfaceView? {
+        let top = offsetBeforeGrowth + scrollView.adjustedContentInset.top
+        let distances = views.allObjects.compactMap { view in
+            view.distanceOfText(below: top, in: scrollView).map { (view: view, distance: $0) }
+        }
+        return distances.min { $0.distance < $1.distance }?.view
+    }
+
+    /// The offset of the place without the distance that views have scrolled for rows that have still
+    /// to grow.
+    private var offsetBeforeGrowth: CGFloat {
+        views.allObjects.reduce(offset) { $0 - $1.distanceScrolledBeforeCell }
     }
 
     /// Returns the points by which the rows on screen that begin below a height grow in the layout
@@ -6219,8 +6381,10 @@ private final class ReaderPlace {
         }
         if let place = placeBeforeMove, let list = scrollView as? UICollectionView {
             placeBeforeMove = nil
-            let top = list.contentOffset.y - place.distance + list.adjustedContentInset.top
-            let growth = list.contentSize.height - heightBeforeResize
+            let top =
+                list.contentOffset.y - recognizedGrowth - place.distance
+                + list.adjustedContentInset.top
+            let growth = list.contentSize.height - heightBeforeResize - recognizedGrowth
             let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
             if (place.followsEnd || place.takesNextChange) && isAtEnd
                 || abs(place.distance - growth + Self.growthOfRows(below: top, in: list)) < 1
@@ -6233,6 +6397,7 @@ private final class ReaderPlace {
                 rowCount = place.rowCount
             }
         }
+        recognizedGrowth = 0
         let growth = scrollView.contentSize.height - heightBeforeResize
         if growth != 0 {
             if scrollsAfterContentGrows {
@@ -6344,16 +6509,21 @@ private final class ReaderPlace {
     }
 
     /// Returns whether the latest move of the offset is the one that a collection view makes when
-    /// rows that begin above the visible area take new heights.
+    /// rows that begin at or above the top of the visible area take new heights.
     ///
     /// UIKit moves the offset by the whole difference of the heights before it resizes the rows, as
     /// if the change were above the reader. In a long reply, the change can lie below them. The
     /// views know where it lies, so they return to the reader's place and scroll by the distance
     /// that the text there moved.
     ///
-    /// A view can scroll for its new height before the row takes it, which can leave the row above
-    /// the screen until it grows. The row still counts, by the bottom it will have. A row that is
-    /// about to shrink counts by the bottom it has.
+    /// A view can scroll for its new height before its row takes it. That can move a row off the
+    /// screen or bring another one there, so UIKit does not always count every row that begins above
+    /// the reader (iOS 26.5 simulator, 2026-12-25). Any of these rows that follow each other and whose
+    /// growth adds up to the distance therefore count.
+    ///
+    /// The move can bring another row on screen, which then takes a new height too. The place
+    /// therefore moves with the first text that the reader sees from here on. That text has not moved
+    /// yet, although views above it can already have scrolled for their growth.
     ///
     /// Every view reports each move. After the first report the offset has not moved any more, so
     /// the other reports return `true` and change nothing.
@@ -6366,23 +6536,51 @@ private final class ReaderPlace {
             return true
         }
         let top = observedOffset + scrollView.adjustedContentInset.top
-        let resized = views.allObjects.filter { view in
-            guard let cell = view.enclosingCell, !cell.isHidden else {
-                return false
+        let changed = views.allObjects
+            .compactMap { view -> (view: MarkdownSurfaceView, rowTop: CGFloat)? in
+                guard let cell = view.enclosingCell, cell.frame.minY <= top,
+                    view.growthBeforeCell != 0, !view.isInCellWithoutRow
+                else {
+                    return nil
+                }
+                return (view, cell.frame.minY)
             }
-            return view.growthBeforeCell != 0 && cell.frame.minY < top
-                && cell.frame.maxY + max(0, view.growthBeforeCell) > observedOffset
-        }
-        let growth = resized.reduce(0) { $0 + $1.growthBeforeCell }
-        guard !resized.isEmpty, abs(distance - growth) <= 1 else {
+            .sorted { $0.rowTop < $1.rowTop }
+            .map(\.view)
+        guard let resized = Self.views(in: changed, thatGrewBy: distance) else {
             return false
         }
+        let growth = resized.reduce(0) { $0 + $1.growthBeforeCell }
         awaitsContentSize = true
+        recognizedGrowth += growth
         noteMove(from: observedOffset)
+        if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView) {
+            viewWithText = view
+            rowCount = Self.rowCount(of: scrollView)
+            view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView)
+        }
         for view in resized {
             view.returnToReaderPlace()
         }
         return true
+    }
+
+    /// Returns views that follow each other and whose growth adds up to a distance, or `nil` if there
+    /// are none.
+    private static func views(
+        in views: [MarkdownSurfaceView],
+        thatGrewBy distance: CGFloat
+    ) -> ArraySlice<MarkdownSurfaceView>? {
+        for first in views.indices {
+            var growth: CGFloat = 0
+            for last in first..<views.endIndex {
+                growth += views[last].growthBeforeCell
+                if abs(distance - growth) <= 1 {
+                    return views[first...last]
+                }
+            }
+        }
+        return nil
     }
 
     /// Remembers the offset before a move until the main actor has finished its current work.

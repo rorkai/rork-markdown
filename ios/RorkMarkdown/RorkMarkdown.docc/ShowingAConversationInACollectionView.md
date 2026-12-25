@@ -72,7 +72,9 @@ The chat then stops above its end and does not follow the reply.
 A reader who is at the end follows it as a reply grows. A reader who is anywhere else keeps their
 place in the text, also when the width of the collection view changes, such as when the phone turns.
 A reader at the end also stays there when your app adds content below a finished reply, such as a
-row of buttons, if a reply has got more text or has ended since they last touched the chat. None of
+row of buttons, if a reply has got more text or has ended since they last touched the chat. A
+message that your app scrolls to the top of the chat without an animation stays there while the
+rows around it take their heights and while it grows, unless the chat is at its end then. None of
 this needs code of yours.
 
 In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A
