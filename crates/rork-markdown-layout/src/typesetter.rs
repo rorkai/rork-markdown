@@ -7918,7 +7918,7 @@ fn line_metrics(
 
 /// Returns the ascender, the descender and the line gap of a font in font units, from its `hhea`
 /// table, then its `OS/2` table, then the box around its glyphs, or one em above the baseline.
-fn vertical_metrics(model: &model::Font) -> (f64, f64, f64) {
+pub(crate) fn vertical_metrics(model: &model::Font) -> (f64, f64, f64) {
     let metrics = model.metrics();
     let bounds = metrics.bounds;
     metrics.hhea_line.or(metrics.typo_line).map_or(
@@ -8632,7 +8632,7 @@ fn layout_is_valid(layout: &FormulaLayout) -> bool {
     clippy::cast_possible_truncation,
     reason = "font unit values come from 16-bit fields and their variations, far inside f32's range"
 )]
-fn font_units(value: F48Dot16) -> f32 {
+pub(crate) fn font_units(value: F48Dot16) -> f32 {
     value.to_f64() as f32
 }
 

@@ -38,6 +38,7 @@ struct TextAttributeRuns {
 
     private var objectIndices: [ObjectIdentifier: UInt32] = [:]
     private var colorIndices: [UIColor: UInt32] = [:]
+    private var lastDestination: AnyObject?
 
     init(of string: NSAttributedString) {
         let text = string as CFAttributedString
@@ -84,7 +85,7 @@ struct TextAttributeRuns {
             end: range.upperBound,
             color: index(of: value(keys.foregroundColor) as? UIColor ?? .black),
             background: background ?? RMD_NO_INDEX,
-            link: linkIndex(of: value(keys.link) as? String, in: range),
+            link: linkIndex(of: value(keys.link), in: range),
             isStruck: isDrawn(keys.strikethrough),
             isUnderlined: isDrawn(keys.underline)
         )
@@ -118,17 +119,18 @@ struct TextAttributeRuns {
     ///
     /// Two spellings of one character, such as U+00E9 and an e with U+0301, are equal to `String`
     /// but lead to different addresses.
-    private mutating func linkIndex(of destination: String?, in range: Range<Int>) -> UInt32 {
-        guard let destination else {
+    private mutating func linkIndex(of value: AnyObject?, in range: Range<Int>) -> UInt32 {
+        guard let value, let destination = value as? String else {
             return RMD_NO_INDEX
         }
         if let last = links.last, last.range.upperBound == range.lowerBound,
-            last.destination.utf8.elementsEqual(destination.utf8)
+            value === lastDestination || last.destination.utf8.elementsEqual(destination.utf8)
         {
             links[links.count - 1].range = last.range.lowerBound..<range.upperBound
         } else {
             links.append(Link(range: range, destination: destination))
         }
+        lastDestination = value
         return UInt32(links.count - 1)
     }
 }

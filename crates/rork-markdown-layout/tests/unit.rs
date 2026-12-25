@@ -30,6 +30,11 @@ const INK: [(char, Option<(i16, i16)>); 5] = [
 /// Returns the font, whose underline is 1 point thick with its center 1.5 points below the
 /// baseline, and whose lowercase letters are 5 points high.
 fn font() -> Result<FontInstance> {
+    font_with(None)
+}
+
+/// Returns the font of [`font`] with one more table.
+fn font_with(table: Option<([u8; 4], Vec<u8>)>) -> Result<FontInstance> {
     let count = u16::try_from(INK.len() + 1)?;
     let mut cmap = [0_u16, 1, 3, 10].map(u16::to_be_bytes).concat();
     cmap.extend(12_u32.to_be_bytes());
@@ -55,6 +60,7 @@ fn font() -> Result<FontInstance> {
     head[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
     head[12..16].copy_from_slice(&0x5F0F_3CF5_u32.to_be_bytes());
     head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
+    head[36..44].copy_from_slice(&[0, -300, 500, 1200].map(i16::to_be_bytes).concat());
     head[50..52].copy_from_slice(&1_i16.to_be_bytes());
     let mut hhea = vec![0_u8; 36];
     hhea[..4].copy_from_slice(&0x0001_0000_u32.to_be_bytes());
@@ -76,6 +82,7 @@ fn font() -> Result<FontInstance> {
         (*b"maxp", maxp),
     ]
     .into_iter()
+    .chain(table)
     .map(|(tag, data)| (tag, TableData::from_owner(data)))
     .collect();
     let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
@@ -320,6 +327,41 @@ fn a_font_that_draws_upside_down_has_ink() -> Result {
     let layout = unit_in(font, "p", &[plain(1)], &ParagraphStyle::default())?;
     assert_eq!(layout.glyph_ink.drawn, Some((1.0, 2.0)));
     assert_eq!(layout.glyph_ink.height, 8.0);
+    Ok(())
+}
+
+#[test]
+fn a_glyph_that_draws_a_document_has_the_ink_of_its_fonts_bounding_box() -> Result {
+    let document = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let mut svg = [0_u16, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0]
+        .map(u16::to_be_bytes)
+        .concat();
+    svg.extend(u16::try_from(document.len())?.to_be_bytes());
+    svg.extend(document);
+    let font = font_with(Some((*b"SVG ", svg)))?;
+    let layout = unit_in(font, " a", &[plain(2)], &ParagraphStyle::default())?;
+    assert_eq!(layout.glyph_ink.drawn, Some((0.0, 12.0)));
+    assert_eq!(layout.glyph_ink.height, 15.0);
+    Ok(())
+}
+
+#[test]
+fn a_background_lies_behind_upside_down_text_without_metrics() -> Result {
+    let font = FontInstance {
+        matrix: FontMatrix {
+            d: -1.0,
+            ..FontMatrix::IDENTITY
+        },
+        metrics: None,
+        ..font()?
+    };
+    let run = TextRun {
+        background: Some(0),
+        ..plain(1)
+    };
+    let layout = unit_in(font, "a", &[run], &ParagraphStyle::default())?;
+    let heights: Vec<_> = layout.backgrounds.iter().map(|it| it.height).collect();
+    assert_eq!(heights, [10.0]);
     Ok(())
 }
 

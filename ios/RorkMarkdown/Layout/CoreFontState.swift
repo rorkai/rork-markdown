@@ -663,7 +663,7 @@ package final class CoreFontState: Sendable {
 
     /// Returns the elements of a glyph's outline in font units without the font's matrix, or `nil`
     /// for a glyph without an outline.
-    private static func outline(of glyph: CGGlyph, in font: CTFont) -> CFData? {
+    private static func outline(of glyph: CGGlyph, in font: CTFont) -> Outline? {
         guard let path = CTFontCreatePathForGlyph(font, glyph, nil), !path.isEmpty else {
             return nil
         }
@@ -692,8 +692,20 @@ package final class CoreFontState: Sendable {
             }
             elements.append(result)
         }
-        return elements.withUnsafeBytes { bytes in
-            CFDataCreate(nil, bytes.baseAddress, bytes.count)
+        return Outline(elements)
+    }
+
+    /// The elements of a glyph's outline at an address that stays the same.
+    private final class Outline {
+        let elements: UnsafeMutableBufferPointer<RmdPathElement>
+
+        init(_ elements: [RmdPathElement]) {
+            self.elements = .allocate(capacity: elements.count)
+            _ = self.elements.initialize(from: elements)
+        }
+
+        deinit {
+            elements.deallocate()
         }
     }
 
@@ -725,19 +737,17 @@ package final class CoreFontState: Sendable {
                     return
                 }
                 let font = Unmanaged<CTFont>.fromOpaque(context).takeUnretainedValue()
-                guard let elements = CoreFontState.outline(of: glyph, in: font) else {
+                guard let result = CoreFontState.outline(of: glyph, in: font) else {
                     return
                 }
-                let count = CFDataGetLength(elements) / MemoryLayout<RmdPathElement>.stride
                 outline.pointee = RmdOutline(
-                    elements: UnsafeRawPointer(CFDataGetBytePtr(elements))?
-                        .assumingMemoryBound(to: RmdPathElement.self),
-                    count: count,
-                    owner: Unmanaged.passRetained(elements).toOpaque()
+                    elements: UnsafePointer(result.elements.baseAddress),
+                    count: result.elements.count,
+                    owner: Unmanaged.passRetained(result).toOpaque()
                 )
             },
             release_owner: { owner in
-                owner.map { Unmanaged<CFData>.fromOpaque($0).release() }
+                owner.map { Unmanaged<AnyObject>.fromOpaque($0).release() }
             },
             release_context: { context in
                 context.map { Unmanaged<CTFont>.fromOpaque($0).release() }

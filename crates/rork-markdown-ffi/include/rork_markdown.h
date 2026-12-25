@@ -297,9 +297,9 @@ typedef struct {
  *
  * `out_outline` points to an outline that the core has set to null elements, a count of 0 and a
  * null owner, and the callback leaves it that way for a glyph without an outline. Otherwise the
- * elements must stay valid and unchanged until the core passes `owner` to `release_owner`, or until
- * it passes the context to `release_context` when it cannot do the first. `out_outline` is valid
- * only during the call.
+ * elements must stay valid and unchanged until the core passes `owner` to `release_owner`. When it
+ * cannot do that, they must stay so for as long as the bytes of a table that it cannot release.
+ * `out_outline` is valid only during the call.
  */
 typedef void (*RmdCopyOutlineCallback)(void *context, uint16_t glyph, RmdOutline *out_outline);
 

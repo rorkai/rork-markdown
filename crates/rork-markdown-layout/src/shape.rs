@@ -41,6 +41,7 @@ use read_fonts::tables::gdef::ClassDef;
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
 use crate::font::Font;
+use crate::typesetter::{font_units, vertical_metrics};
 
 /// A font at one point size, with the feature settings and the matrix that shaping applies.
 ///
@@ -215,7 +216,8 @@ impl FontInstance {
     /// thousandths of the drawn size although such a font has 800 units to the em, and by half a
     /// point when the table gives none (21 sizes from 6 to 160 points of both Apple Color Emoji
     /// faces, iOS 27.2 simulator, 2026-12-25). An image ignores the font's matrix, as it does for
-    /// the heights of a line.
+    /// the heights of a line, and a glyph that the font draws from an `SVG ` document covers the
+    /// font's bounding box.
     pub(crate) fn drawn_ink(&self, glyph: u16) -> Option<Ink> {
         let scale = self.points_per_unit();
         let is_color_font = self.font.has_color_tables();
@@ -232,8 +234,12 @@ impl FontInstance {
                 self.matrix
             };
             let scale = scale * drawn_size / decimal(self.point_size);
-            return Ink::under(matrix, &self.font, glyph, scale)
-                .map(Ink::upright)
+            let extents = if self.font.has_svg_document(glyph) {
+                bounding_box(&self.font)
+            } else {
+                drawn_extents(&self.font, glyph)?
+            };
+            return Some(Ink::under(matrix, extents, scale).upright())
                 .filter(Ink::has_height)
                 .map(|ink| ink.moved(shift, 0.0));
         }
@@ -258,17 +264,9 @@ impl FontInstance {
         if let Some(metrics) = self.metrics {
             return (metrics.background_ascent, metrics.background_descent);
         }
-        let scale = self.points_per_unit() * f64::from(self.matrix.d);
-        self.font
-            .model()
-            .metrics()
-            .hhea_line
-            .map_or((0.0, 0.0), |line| {
-                (
-                    line.ascender.to_f64() * scale,
-                    -line.descender.to_f64() * scale,
-                )
-            })
+        let scale = self.points_per_unit() * f64::from(self.matrix.d.abs());
+        let (ascender, descender, _) = vertical_metrics(self.font.model());
+        (ascender * scale, -descender * scale)
     }
 
     /// Returns where the strikethroughs and the underlines of the instance's text lie.
@@ -285,7 +283,7 @@ impl FontInstance {
                 underline_thickness: metrics.underline_thickness,
             };
         }
-        let scale = self.points_per_unit() * f64::from(self.matrix.d);
+        let scale = self.points_per_unit() * f64::from(self.matrix.d.abs());
         let underline = self.font.model().style_metrics().underline;
         let (top, thickness) = underline.map_or((0.0, 0.0), |line| {
             (line.position.to_f64(), line.thickness.to_f64())
@@ -2673,24 +2671,24 @@ impl Ink {
     /// when the glyph draws no ink. Under the font's matrix, the ink is the box around the four
     /// corners of the glyph's bounding box after the matrix, as [`overhang`] measures it.
     fn of(instance: &FontInstance, glyph: u16, scale: f64) -> Option<Self> {
-        Self::under(instance.matrix, &instance.font, glyph, scale)
+        drawn_extents(&instance.font, glyph)
+            .map(|extents| Self::under(instance.matrix, extents, scale))
     }
 
-    /// Returns the ink of `glyph` as [`Self::of`] does, under another matrix.
-    fn under(matrix: FontMatrix, font: &Font, glyph: u16, scale: f64) -> Option<Self> {
-        let extents = drawn_extents(font, glyph)?;
+    /// Returns the ink that fills `extents` under a matrix, as [`Self::of`] does.
+    fn under(matrix: FontMatrix, extents: OutlineExtents<f32>, scale: f64) -> Self {
         let FontMatrix { a, c, d, .. } = matrix;
         let (a, c, d) = (f64::from(a), f64::from(c), f64::from(d));
         let top = f64::from(extents.y_bearing);
         let bottom = top - f64::from(extents.height);
         let left = f64::from(extents.x_bearing);
         let right = left + f64::from(extents.width);
-        Some(Self {
+        Self {
             left: a.mul_add(left, (c * bottom).min(c * top)) * scale,
             right: a.mul_add(right, (c * bottom).max(c * top)) * scale,
             bottom: d * bottom * scale,
             top: d * top * scale,
-        })
+        }
     }
 
     /// Returns the same ink with its top above its bottom, which a matrix that turns the glyph
@@ -4462,6 +4460,17 @@ fn drawn_extents(font: &Font, glyph: u16) -> Option<OutlineExtents<f32>> {
     let mut extents = font.extents(glyph).filter(|extents| extents.width > 0.0)?;
     extents.x_bearing += font.outline_shift(glyph);
     Some(extents)
+}
+
+/// Returns the extents in font units of the box around every glyph of a font.
+fn bounding_box(font: &Font) -> OutlineExtents<f32> {
+    let bounds = font.model().metrics().bounds;
+    OutlineExtents {
+        x_bearing: font_units(bounds.x_min),
+        y_bearing: font_units(bounds.y_max),
+        width: font_units(bounds.x_max - bounds.x_min),
+        height: font_units(bounds.y_max - bounds.y_min),
+    }
 }
 
 /// Returns the glyphs that shaping starts from for each character of `source`, the text of a
