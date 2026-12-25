@@ -4,9 +4,9 @@ import CRorkMarkdown
 ///
 /// Each call that changes the reply returns the bytes of a patch for a ``PatchConsumer``. The
 /// parser is not thread-safe, so one owner calls it from one actor at a time.
-final class CoreParser {
+package final class CoreParser {
     /// What a call that can change the reply returned.
-    enum Reply: Equatable {
+    package enum Reply: Equatable {
         /// The bytes of a patch.
         case patch([UInt8])
 
@@ -18,12 +18,12 @@ final class CoreParser {
     }
 
     /// A call that the core refused or that failed inside the core.
-    struct Failure: Error, Equatable {
+    package struct Failure: Error, Equatable {
         /// The status code that the call returned.
-        let status: UInt32
+        package let status: UInt32
 
         /// The core's message for the failure, which may be empty.
-        let message: String
+        package let message: String
     }
 
     private var parser: OpaquePointer?
@@ -34,7 +34,7 @@ final class CoreParser {
     ///   life. The empty set keeps math off.
     /// - Throws: ``Failure`` if the core was built for another version of the C ABI, does not
     ///   define a flag in `mathDelimiters`, or cannot create a parser.
-    init(mathDelimiters: MarkdownMathDelimiters = []) throws(Failure) {
+    package init(mathDelimiters: MarkdownMathDelimiters = []) throws(Failure) {
         guard rmd_abi_version() == RMD_ABI_VERSION else {
             throw Failure(status: RMD_UNSUPPORTED, message: "")
         }
@@ -51,7 +51,7 @@ final class CoreParser {
     /// Appends text to the end of the reply.
     ///
     /// - Throws: ``Failure`` after ``finish()``, or if the core fails.
-    func append(_ text: Substring) throws(Failure) -> Reply {
+    package func append(_ text: Substring) throws(Failure) -> Reply {
         try withBytes(of: text) { parser, bytes, buffer in
             rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
         }
@@ -62,7 +62,7 @@ final class CoreParser {
     /// A second call returns ``Reply/noChange``.
     ///
     /// - Throws: ``Failure`` if the core fails.
-    func finish() throws(Failure) -> Reply {
+    package func finish() throws(Failure) -> Reply {
         try call { parser, buffer in
             rmd_parser_finish(parser, &buffer)
         }

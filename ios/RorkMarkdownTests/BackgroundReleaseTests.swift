@@ -59,10 +59,8 @@ func blockCountsWhatItKeeps() throws {
     let links = TestDocument([
         .paragraph((0..<31).flatMap { _ in [.link(destination, [.text("a")]), .text(" ")] })
     ])
-    let block = try #require(links.blocks.first)
     let destinations = 31 * destination.utf8.count
-    let units = LayoutUnits(of: block, source: links.source)
-    #expect(units.retainedBytes >= 2 * links.source.count + destinations)
+    #expect(links.parts[0].retainedBytes >= 2 * links.source.count + destinations)
     let fonts = try CoreFontState()
     let layout = try coreLayout(of: links, fonts: fonts)
     #expect(layout.retainedBytes >= destinations)

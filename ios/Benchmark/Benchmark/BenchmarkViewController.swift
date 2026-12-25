@@ -912,9 +912,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         else {
             return
         }
-        if let section = longSection {
+        if longSection != nil {
             longSection = nil
-            message.replace(with: BenchmarkDocuments.markers(), changes: changes(of: section))
+            message.replace(with: BenchmarkDocuments.markers())
             return
         }
         let rowTop =
@@ -933,18 +933,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         longSection = section
-        message.replace(
-            with: BenchmarkDocuments.markers(longSection: section),
-            changes: changes(of: section)
-        )
-    }
-
-    /// Returns the changes that make the first paragraph of a section of the marked reply
-    /// longer or shorter.
-    private func changes(of section: Int) -> PatchChanges {
-        var changes = PatchChanges()
-        changes.changedBlocks[UInt64(4 + BenchmarkDocuments.markerSectionBlocks * section)] = 0
-        return changes
+        message.replace(with: BenchmarkDocuments.markers(longSection: section))
     }
 
     /// Removes the last section of the marked reply or adds it again.
@@ -953,19 +942,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         let sections = BenchmarkDocuments.markerSections
-        let blocks = BenchmarkDocuments.markerSectionBlocks
-        let ids = (0..<blocks).map { UInt64(4 + blocks * (sections - 1) + $0) }
-        var changes = PatchChanges()
-        if isRemoved {
-            changes.removedBlocks = Set(ids)
-        } else {
-            for id in ids {
-                changes.changedBlocks[id] = 0
-            }
-        }
         message.replace(
-            with: BenchmarkDocuments.markers(sections: isRemoved ? sections - 1 : sections),
-            changes: changes
+            with: BenchmarkDocuments.markers(sections: isRemoved ? sections - 1 : sections)
         )
         isLastSectionRemoved = isRemoved
     }

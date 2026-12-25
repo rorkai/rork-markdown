@@ -24,17 +24,10 @@ func matchedBlocks(
     var matched: [MatchedBlock] = []
     var unmatched = 0
     for sample in samples {
-        let source = SourceSpan(sample.document.source)
-        for (index, block) in sample.document.blocks.enumerated() {
-            let textKit = TextKitLayout(
-                block: block,
-                source: source,
-                style: style,
-                width: LayoutSample.width
-            )
+        for (index, unit) in sample.document.units.enumerated() {
+            let textKit = TextKitLayout(unit: unit, style: style, width: LayoutSample.width)
             let core = try CoreBlockLayout(
-                block: block,
-                source: source,
+                unit: unit,
                 style: style,
                 width: LayoutSample.width,
                 fonts: fonts
@@ -132,11 +125,9 @@ func coreLinesHoldTheirInk(size: TextSize) throws {
     var inkAboveBox = 0
     var outside: [String] = []
     for sample in try LayoutSamples.all() + drawingSamples {
-        let source = SourceSpan(sample.document.source)
-        for (blockIndex, block) in sample.document.blocks.enumerated() {
+        for (blockIndex, unit) in sample.document.units.enumerated() {
             let layout = try CoreBlockLayout(
-                block: block,
-                source: source,
+                unit: unit,
                 style: size.style,
                 width: LayoutSample.width,
                 fonts: fonts
@@ -221,11 +212,9 @@ func coreLinesKeepTheirInkApart(size: TextSize) throws {
     let pixel = 1 / InkCanvas.scale
     var overlaps: [String] = []
     for sample in try LayoutSamples.all() + drawingSamples {
-        let source = SourceSpan(sample.document.source)
-        for (blockIndex, block) in sample.document.blocks.enumerated() {
+        for (blockIndex, unit) in sample.document.units.enumerated() {
             let layout = try CoreBlockLayout(
-                block: block,
-                source: source,
+                unit: unit,
                 style: style,
                 width: LayoutSample.width,
                 fonts: fonts
@@ -254,10 +243,8 @@ func coreLayout(
     style: LayoutStyle = TextSize.standard.style,
     fonts: CoreFontState
 ) throws -> CoreBlockLayout {
-    let block = try #require(document.blocks.first)
     return try CoreBlockLayout(
-        block: block,
-        source: SourceSpan(document.source),
+        unit: document.units[0],
         style: style,
         width: LayoutSample.width,
         fonts: fonts
@@ -390,11 +377,8 @@ func coreCodeContentHoldsTrailingWhitespace() throws {
         let document = TestDocument([
             .code(info: "", lines: ["x" + String(repeating: space, count: count)])
         ])
-        let block = try #require(document.blocks.first)
-        let source = SourceSpan(document.source)
         let textKit = TextKitLayout(
-            block: block,
-            source: source,
+            unit: document.units[0],
             style: style,
             width: LayoutSample.width
         )

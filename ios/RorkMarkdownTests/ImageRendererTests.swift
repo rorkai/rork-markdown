@@ -88,9 +88,7 @@ func newRendererDrawsShortenedList() {
                 )
             )
         ])
-        var replacement = PatchChanges()
-        replacement.isFullReplacement = true
-        reply.apply(replacement, blocks: list.blocks, source: list.source, plainTextFrom: nil)
+        reply.show(list)
     }
     let reply = ReplyLayout(
         width: LayoutSample.width,

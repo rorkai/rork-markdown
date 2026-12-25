@@ -6,7 +6,6 @@ import UIKit
 final class Message {
     private var document: TestDocument
     private var stream: StreamedDocument?
-    private var source: [UInt16] = []
     private var markdownDocument: MarkdownDocument?
 
     /// The Markdown text that the core parser reads for the message, or `nil` for a message of
@@ -55,9 +54,8 @@ final class Message {
     ) {
         self.document = document
         self.highlighter = highlighter
-        var stream = StreamedDocument(document)
+        let stream = StreamedDocument(document)
         _ = stream.reveal(upTo: offset)
-        source = Array(document.source[..<stream.length])
         self.stream = stream
         let fence = Array("```".utf16)
         if highlighter != nil,
@@ -67,7 +65,7 @@ final class Message {
             let lineBreak = document.source[start...].firstIndex(of: 10)
         {
             codeStart = lineBreak + 1
-            endedCodeLines = countCodeLineEnds(in: 0..<source.count)
+            endedCodeLines = countCodeLineEnds(in: 0..<stream.length)
             initialCodeLines = endedCodeLines
         }
     }
@@ -110,7 +108,7 @@ final class Message {
         guard start < range.upperBound else {
             return 0
         }
-        return source[start..<range.upperBound].count { $0 == 10 }
+        return document.source[start..<range.upperBound].count { $0 == 10 }
     }
 
     /// Returns how long each code line that ended while the message streamed waited for a
@@ -151,8 +149,8 @@ final class Message {
 
     /// Returns the message's document at a width, creating it with the text shown so far.
     ///
-    /// The document of a message of parsed blocks takes them straight into its layout, so the
-    /// benchmark measures layout and drawing without the parser.
+    /// The document of a message of parsed blocks takes them straight into its layout, so that a
+    /// finished message shows without the time of a parse.
     func document(width: CGFloat, theme: MarkdownTheme) -> MarkdownDocument {
         if let markdownDocument {
             markdownDocument.width = width
@@ -184,7 +182,7 @@ final class Message {
             reply.apply(
                 changes,
                 blocks: stream.blocks,
-                source: source,
+                source: stream.source,
                 plainTextFrom: nil,
                 isComplete: isComplete
             )
@@ -207,22 +205,20 @@ final class Message {
             appendNextMarkdown()
             return
         }
-        guard let start = stream?.length,
-            let changes = stream?.reveal(upTo: start + Scenario.unitsPerUpdate),
-            let end = stream?.length
-        else {
+        guard let stream else {
             return
         }
-        source.append(contentsOf: document.source[start..<end])
-        let ended = countCodeLineEnds(in: start..<end)
+        let start = stream.length
+        let changes = stream.reveal(upTo: start + Scenario.unitsPerUpdate)
+        let ended = countCodeLineEnds(in: start..<stream.length)
         if ended > 0 {
             endedCodeLines += ended
             codeLineEnds.append((lines: endedCodeLines, time: ContinuousClock.now))
         }
         markdownDocument?.reply.layout.apply(
             changes,
-            blocks: stream?.blocks ?? [],
-            source: source,
+            blocks: stream.blocks,
+            source: stream.source,
             plainTextFrom: nil,
             isComplete: isComplete
         )
@@ -247,12 +243,10 @@ final class Message {
         }
     }
 
-    /// Shows another text in place of the finished text that the message shows.
-    ///
-    /// - Parameters:
-    ///   - document: The new text.
-    ///   - changes: The blocks of the new text that differ from the text that the message shows.
-    func replace(with document: TestDocument, changes: PatchChanges) {
+    /// Shows another text in place of the finished text that the message shows, and changes only
+    /// the blocks that differ.
+    func replace(with document: TestDocument) {
+        let changes = document.changes(since: self.document)
         self.document = document
         markdownDocument?.reply.layout.apply(
             changes,

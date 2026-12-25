@@ -22,8 +22,6 @@ func bulletsAreAsHeavyAsTheFontsOwn(size: TextSize, isRightToLeft: Bool) throws 
         .list(TestList(items: [(nil, [item, list])]))
     }
     let document = TestDocument([nested])
-    let block = document.blocks[0]
-    let source = SourceSpan(document.source)
     let style = size.style
     let list = style.lists[level: 1, isOrdered: false]
     let font = style.body.font
@@ -38,8 +36,7 @@ func bulletsAreAsHeavyAsTheFontsOwn(size: TextSize, isRightToLeft: Bool) throws 
         CTLineDraw(line, context)
     }
     let layout = try CoreBlockLayout(
-        block: block,
-        source: source,
+        unit: document.units[0],
         style: style,
         width: 1_000,
         fonts: CoreFontState()

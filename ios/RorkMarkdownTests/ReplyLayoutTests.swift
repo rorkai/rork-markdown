@@ -147,9 +147,7 @@ func unlaidOut(
         } else {
             ReplyLayout(width: width, style: style)
         }
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
-    reply.apply(replacement, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    reply.show(document)
     return reply
 }
 
@@ -170,11 +168,10 @@ private func laidOutAtOnce(
 )
 func streamedReplyMatchesWholeReply(patchesPerJob: Int) async {
     let streamed = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
-    var stream = StreamedDocument(mixedDocument)
+    let stream = StreamedDocument(mixedDocument)
     var step = 0
     while !stream.isComplete {
-        let changes = stream.reveal(upTo: stream.length + 23)
-        streamed.apply(changes, blocks: stream.blocks, source: stream.source, plainTextFrom: nil)
+        streamed.show(stream, upTo: stream.length + 23)
         step += 1
         if step % patchesPerJob == 0 {
             await streamed.laidOut()
@@ -202,15 +199,6 @@ private func listUnderGrowingOpening() -> (short: TestDocument, long: TestDocume
     return (short, long)
 }
 
-/// Replaces the opening paragraph and the list of a reply with those of a document.
-@MainActor
-private func replaceOpeningAndList(of reply: ReplyLayout, with document: TestDocument) {
-    var changes = PatchChanges()
-    changes.changedBlocks[1] = 1
-    changes.changedBlocks[2] = 1
-    reply.apply(changes, blocks: document.blocks, source: document.source, plainTextFrom: nil)
-}
-
 @MainActor
 @Test("A block that grows above the anchor reports how far the content at the anchor moved")
 func growthAboveAnchorMovesIt() async throws {
@@ -222,7 +210,7 @@ func growthAboveAnchorMovesIt() async throws {
     reply.anchor = anchored.top + 3
     var shifts: [CGFloat] = []
     reply.onChange = { shifts.append($0) }
-    replaceOpeningAndList(of: reply, with: long)
+    reply.update(from: short, to: long)
     await reply.laidOut()
     let moved = try #require(reply.allUnits().first { $0.layout.text.hasSuffix("Item number 20") })
     #expect(moved.top > anchored.top)
@@ -248,7 +236,7 @@ func anchorOfARemovedViewMovesNoOtherView() async throws {
     reply.removeChangeObserver(leaving)
     reply.onChange = { shifts.append($0) }
 
-    replaceOpeningAndList(of: reply, with: long)
+    reply.update(from: short, to: long)
     await reply.laidOut()
 
     #expect(shifts.contains { $0 != 0 })
@@ -485,9 +473,7 @@ func shortenedListLaysOutAfterDeepScroll() async throws {
     reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
     reply.ensureLayout(in: 6_000..<6_300)
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
-    reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+    reply.show(short)
     reply.anchor = 0
     reply.ensureLayout(in: 0..<300)
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 300)
@@ -615,7 +601,7 @@ func newWidthKeepsThePartOfAParagraphAtTheAnchor() async throws {
     arguments: [false, true]
 )
 func newWidthKeepsALongParagraphOnScreen(isLongLink: Bool) async {
-    let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200)
+    let long = String(repeating: "A sentence that keeps the paragraph going. ", count: 200) + "End."
     let jobs = HeldJobs()
     jobs.isHolding = false
     let paragraph = isLongLink ? longLink() : [.text(long)]
@@ -687,11 +673,9 @@ func firstScreenInsideUnfinishedBlock() async throws {
 )
 func fullReplacementReplacesPlainText() async {
     let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
-    reply.apply(replacement, blocks: [], source: Array("First".utf16), plainTextFrom: 0)
+    reply.showPlainText("First")
     await reply.laidOut()
-    reply.apply(replacement, blocks: [], source: Array("Other".utf16), plainTextFrom: 0)
+    reply.showPlainText("Other")
     await reply.laidOut()
     #expect(reply.allUnits().map(\.layout.text) == ["Other"])
 }
@@ -702,9 +686,7 @@ func plainTextTailEstimateCountsLineEndings() async {
     let text = (1...8).map { "Line \($0) of a short poem" }.joined(separator: "\r\n")
     let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
     reply.synchronousBudget = .zero
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
-    reply.apply(replacement, blocks: [], source: Array(text.utf16), plainTextFrom: 0)
+    reply.showPlainText(text)
     let estimate = reply.height
     await reply.laidOut()
     #expect(abs(estimate - reply.height) < reply.height / 10, "\(estimate) for \(reply.height)")
@@ -752,15 +734,15 @@ func codeScrollsAsFarAsItsWidestLine() async throws {
     }
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let reply = unlaidOut(code(lastLineLength: 200), jobs: jobs)
+    var shown = code(lastLineLength: 200)
+    let reply = unlaidOut(shown, jobs: jobs)
     await reply.laidOut()
     let unchanged = reply.allUnits().dropLast().map(\.serial)
     try #require(unchanged.count > 1)
     for length in [60, 80, 150, 120, 200] {
         let changed = code(lastLineLength: length)
-        var changes = PatchChanges()
-        changes.changedBlocks[1] = changed.blocks[0].records.count - 1
-        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        reply.update(from: shown, to: changed)
+        shown = changed
         await reply.laidOut()
         #expect(reply.allUnits().dropLast().map(\.serial) == unchanged)
         let fresh = unlaidOut(changed)
@@ -995,12 +977,11 @@ func tallerStreamedUnitMovesTheEstimatedPlacesBelowIt() throws {
         return TestDocument([.list(TestList(items: items))])
     }
     func firstUnitLaidOut(afterStreaming document: TestDocument) throws -> Int {
-        let reply = unlaidOut(list(tallItem: false), width: 340, jobs: HeldJobs())
+        let earlier = list(tallItem: false)
+        let reply = unlaidOut(earlier, width: 340, jobs: HeldJobs())
         reply.synchronousBudget = .zero
         reply.ensureLayout(in: 0..<600)
-        var changes = PatchChanges()
-        changes.changedBlocks[1] = 1
-        reply.apply(changes, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+        reply.update(from: earlier, to: document)
         reply.ensureLayout(in: (reply.height - 1_200)..<(reply.height - 600))
         return try #require(reply.allUnits().first).id.index
     }
@@ -1359,6 +1340,7 @@ func textInViewStaysWhenUnitsAboveItReachABlockWithAnEstimatedEnd() async throws
         }
     )
     let items = TestList(
+        isOrdered: true,
         items: (0..<120).map { (nil, [.paragraph([.text("Item number \($0) in the list")])]) }
     )
     let jobs = HeldJobs()
@@ -1489,9 +1471,7 @@ func farBlocksLayOutWhileAVisibleBlockChanges() async throws {
     try startNextJob(jobs)
     await nextChange(of: reply)
     let changed = longReplyDocument(addition: "More words.")
-    var changes = PatchChanges()
-    changes.changedBlocks[201] = 1
-    reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+    reply.update(from: longReplyDocument(), to: changed)
     let below = (reply.anchor + 2_500)..<(reply.anchor + 2_800)
     try #require(!reply.hasCurrentLayout(in: below))
     try startNextJob(jobs)
@@ -1544,9 +1524,7 @@ func aChangingFarBlockDoesNotHoldBackTheOthers() async throws {
     try startNextJob(jobs)
     await nextChange(of: reply)
     let changed = documentWithALongParagraph(version: 1)
-    var changes = PatchChanges()
-    changes.changedBlocks[31] = 1
-    reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+    reply.update(from: documentWithALongParagraph(version: 0), to: changed)
     try startNextJob(jobs)
     await nextChange(of: reply)
 
@@ -1561,7 +1539,8 @@ func aChangingFarBlockDoesNotHoldBackTheOthers() async throws {
 func changingNearAndFarBlocksDoNotHoldBackTheOthers() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let reply = unlaidOut(documentWithALongParagraph(version: 0), jobs: jobs)
+    var shown = documentWithALongParagraph(version: 0)
+    let reply = unlaidOut(shown, jobs: jobs)
     await reply.laidOut()
     reply.didDraw()
     ensureLayoutAsAView(reply, in: 0..<600)
@@ -1571,10 +1550,8 @@ func changingNearAndFarBlocksDoNotHoldBackTheOthers() async throws {
     await nextChange(of: reply)
     for version in 1...3 {
         let changed = documentWithALongParagraph(version: version, visibleVersion: version)
-        var changes = PatchChanges()
-        changes.changedBlocks[2] = 0
-        changes.changedBlocks[31] = 0
-        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        reply.update(from: shown, to: changed)
+        shown = changed
         try startNextJob(jobs)
         await nextChange(of: reply)
     }
@@ -1588,7 +1565,8 @@ func changingNearAndFarBlocksDoNotHoldBackTheOthers() async throws {
 func twoChangingFarBlocksDoNotHoldBackTheOthers() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let reply = unlaidOut(documentWithALongParagraph(version: 0, long: [30, 31]), jobs: jobs)
+    var shown = documentWithALongParagraph(version: 0, long: [30, 31])
+    let reply = unlaidOut(shown, jobs: jobs)
     await reply.laidOut()
     reply.didDraw()
     ensureLayoutAsAView(reply, in: 0..<600)
@@ -1600,10 +1578,8 @@ func twoChangingFarBlocksDoNotHoldBackTheOthers() async throws {
     await nextChange(of: reply)
     for version in 1...2 {
         let changed = documentWithALongParagraph(version: version, long: [30, 31])
-        var changes = PatchChanges()
-        changes.changedBlocks[31] = 0
-        changes.changedBlocks[32] = 0
-        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        reply.update(from: shown, to: changed)
+        shown = changed
         try startNextJob(jobs)
         await nextChange(of: reply)
     }
@@ -1619,7 +1595,8 @@ func twoChangingFarBlocksDoNotHoldBackTheOthers() async throws {
 func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let reply = unlaidOut(documentWithALongParagraph(version: 0, long: [30, 60]), jobs: jobs)
+    var shown = documentWithALongParagraph(version: 0, long: [30, 60])
+    let reply = unlaidOut(shown, jobs: jobs)
     await reply.laidOut()
     reply.didDraw()
     ensureLayoutAsAView(reply, in: 0..<600)
@@ -1632,13 +1609,13 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
     try #require(reply.hasCurrentLayout(in: 0..<reply.height))
     var fartherBlockWasLaidOut = false
     for version in 1...3 {
-        let count = 200 + version
-        let changed = documentWithALongParagraph(version: version, long: [30, 60], count: count)
-        var changes = PatchChanges()
-        changes.changedBlocks[31] = 0
-        changes.changedBlocks[61] = 0
-        changes.changedBlocks[UInt64(count)] = 0
-        reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+        let changed = documentWithALongParagraph(
+            version: version,
+            long: [30, 60],
+            count: 200 + version
+        )
+        reply.update(from: shown, to: changed)
+        shown = changed
         try startNextJob(jobs)
         await nextChange(of: reply)
         let long = reply.allUnits().filter {
@@ -1668,14 +1645,13 @@ func streamingListItemStaysCurrentUntilItsNewLayout() async throws {
     }
     let jobs = HeldJobs()
     jobs.isHolding = false
-    let reply = unlaidOut(list(lastItem: "Item number 30"), jobs: jobs)
+    let earlier = list(lastItem: "Item number 30")
+    let reply = unlaidOut(earlier, jobs: jobs)
     await reply.laidOut()
     jobs.isHolding = true
     reply.synchronousBudget = .zero
     let changed = list(lastItem: "Item number 30, which grows as it streams")
-    var changes = PatchChanges()
-    changes.changedBlocks[1] = changed.blocks[0].records.count - 1
-    reply.apply(changes, blocks: changed.blocks, source: changed.source, plainTextFrom: nil)
+    reply.update(from: earlier, to: changed)
     try #require(jobs.isHoldingAJob)
     let units = reply.allUnits()
     try #require(units.count == 30)
@@ -1895,10 +1871,7 @@ func styleChangeAndResetToAnEmptyReplyLeaveTheOffsetAtTheTop() throws {
     host.resize()
     host.scroll(to: host.end - 60)
     reply.setStyle(tall)
-    var reset = PatchChanges()
-    reset.isFullReplacement = true
-    reset.startsNewGeneration = true
-    reply.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    reply.restart(with: TestDocument([]))
     host.resize()
 
     #expect(host.scrollView.contentOffset.y == 0)
@@ -1930,10 +1903,7 @@ func resetOfAReplyAboveTheVisibleAreaMovesTheOffsetOnce() throws {
     let offset = host.scrollView.contentOffset.y
     let row = try #require(below.allUnits().first { view.frame.minY + $0.top > offset })
     let distance = try top(of: row)
-    var reset = PatchChanges()
-    reset.isFullReplacement = true
-    reset.startsNewGeneration = true
-    above.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    above.restart(with: TestDocument([]))
     host.resize()
     let after = try top(of: row)
 
@@ -2047,10 +2017,7 @@ func replacementCreatedAtWidthZeroKeepsTheOffsetOnceMeasured() throws {
 func resetAndReplacementBeforeTheResizeKeepTheOffset() throws {
     let (host, view, rows) = try notesAboveRows()
     let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
-    var reset = PatchChanges()
-    reset.isFullReplacement = true
-    reset.startsNewGeneration = true
-    host.reply.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    host.reply.restart(with: TestDocument([]))
     host.surface.reply = notes(4)
     host.resize()
 
@@ -2077,10 +2044,7 @@ func rowBelowAnEmptiedReplyStaysWhenItsReplyChangesBeforeTheLayout() throws {
     host.resize()
     host.scroll(to: host.end - 560)
     let (row, distance) = try rowDistance(in: host, view: view, rows: rows)
-    var reset = PatchChanges()
-    reset.isFullReplacement = true
-    reset.startsNewGeneration = true
-    host.reply.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    host.reply.restart(with: TestDocument([]))
     let offset = host.scrollView.contentOffset.y
     host.resize(laysOut: false)
     try #require(host.scrollView.contentOffset.y < offset)
@@ -2590,15 +2554,10 @@ func viewMovedToTheEndByAResetFollowsTheNextReply() throws {
     resize()
     scrollView.contentOffset.y = 300
     surface.layoutIfNeeded()
-    var reset = PatchChanges()
-    reset.isFullReplacement = true
-    reset.startsNewGeneration = true
-    reply.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    reply.restart(with: TestDocument([]))
     resize()
     try #require(scrollView.contentOffset.y == 0)
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
-    reply.apply(replacement, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    reply.show(document)
     resize()
 
     #expect(scrollView.contentSize.height > window.bounds.height + 300)
@@ -2624,10 +2583,7 @@ func resetStartsOverOnlyInTheScrollViewThatReadsTheReply() throws {
     reading.scroll(to: 300)
     let more = TestList(items: (0..<90).map { (nil, [.paragraph([.text("Row \($0)")])]) })
     let document = TestDocument([.list(more)])
-    var reset = PatchChanges()
-    reset.isFullReplacement = true
-    reset.startsNewGeneration = true
-    reply.apply(reset, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    reply.restart(with: document)
     following.resize()
     reading.resize()
 
@@ -2644,14 +2600,9 @@ func readerOfTheFirstLineOfAClearedReplyFollowsTheNextReply() throws {
     let host = try ScrolledReply(reply)
     host.attach()
     host.resize()
-    var reset = PatchChanges()
-    reset.isFullReplacement = true
-    reset.startsNewGeneration = true
-    reply.apply(reset, blocks: [], source: [], plainTextFrom: nil)
+    reply.restart(with: TestDocument([]))
     host.resize()
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
-    reply.apply(replacement, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    reply.show(document)
     host.resize()
 
     #expect(host.end > 300)
@@ -2670,10 +2621,7 @@ func readerAtTheEndOfAnEmptyReplyFollowsTheTextOfAParse() throws {
     let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
     let document = TestDocument([.list(rows)])
     reply.waitForBlocks(of: String(repeating: "Row\n\n", count: 60))
-    var parsed = PatchChanges()
-    parsed.isFullReplacement = true
-    parsed.startsNewGeneration = true
-    reply.apply(parsed, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+    reply.restart(with: document)
     host.resize()
 
     #expect(host.end > 0)
@@ -2834,9 +2782,7 @@ func headingTooLongToLayOutStaysWhereTheReplyReportedIt() throws {
     reply.synchronousBudget = .zero
     reply.ensureLayout(in: 0..<2_000)
     try #require(reply.allUnits().count == 1)
-    var changes = PatchChanges()
-    changes.changedBlocks[2] = 0
-    reply.apply(changes, blocks: heading.blocks, source: heading.source, plainTextFrom: nil)
+    reply.update(from: paragraph, to: heading)
     reply.ensureLayout(in: 0..<2_000)
     let background = try #require(reply.backgrounds(in: whole).first)
 
@@ -2910,9 +2856,7 @@ func reusedViewKeepsTheCurrentViewSubscribed() async throws {
     reply.anchorOwner = current
     var shifts: [CGFloat] = []
     current.onAnchorShift = { shifts.append($0) }
-    var changes = PatchChanges()
-    changes.changedBlocks[1] = 1
-    reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+    reply.update(from: short, to: long)
     await reply.laidOut()
     #expect(shifts.reduce(0, +) > 0)
 }
@@ -2925,9 +2869,7 @@ func fullReplacementDropsRunningLayouts() async {
     let jobs = HeldJobs()
     let reply = unlaidOut(first, jobs: jobs)
     jobs.startNext()
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
-    reply.apply(replacement, blocks: second.blocks, source: second.source, plainTextFrom: nil)
+    reply.show(second)
     await jobs.held()
     #expect(reply.allUnits().isEmpty)
     jobs.isHolding = false

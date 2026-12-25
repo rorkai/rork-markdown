@@ -156,7 +156,7 @@ func streamedUpdatesMatchWholeUnits() throws {
         .table((1...12).map { row in [[.text("Row \(row)")], [.code("cell")]] }),
         .list(TestList(isLoose: true, items: (1...4).map(item))),
     ])
-    var stream = StreamedDocument(document)
+    let stream = StreamedDocument(document)
     var units: [UInt64: LayoutUnits] = [:]
     while !stream.isComplete {
         let changes = stream.reveal(upTo: stream.length + 5)

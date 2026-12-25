@@ -1,128 +1,86 @@
 import RorkMarkdown
 
-/// A test document that arrives a few characters at a time, with the blocks and changes that a
-/// parser streaming it would report.
-///
-/// Each step reveals more of the source. A block keeps only its records that start in the
-/// revealed text, with their ranges cut where the text ends, so the last block grows at its end
-/// as it would while a reply streams. A cut text segment carries the width of the text it shows. Like a patch consumer, a step changes the records of the
-/// last block in place, so its time grows with the text it reveals and not with the block.
-struct StreamedDocument {
-    let document: TestDocument
+/// Markdown source that the core parser reads a few characters at a time, as a streamed reply.
+final class StreamedDocument {
+    private let markdown: [UInt16]
+    private let endsReply: Bool
+    private let parser: CoreParser
+    private var consumer = PatchConsumer()
 
-    /// The number of UTF-16 code units revealed so far.
+    /// The number of UTF-16 code units that the parser has read.
     private(set) var length = 0
 
-    /// The blocks of the revealed text in document order.
-    private(set) var blocks: [PatchBlock] = []
-
-    /// The records of the last block whose range or subtree reaches past the revealed text.
-    private var cutRecords: [Int] = []
-
-    init(_ document: TestDocument) {
-        self.document = document
+    /// Creates a stream that has not started.
+    ///
+    /// - Parameters:
+    ///   - markdown: The whole source.
+    ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
+    ///   - endsReply: Whether the reply ends after the source.
+    init(
+        _ markdown: String,
+        mathDelimiters: MarkdownMathDelimiters = [],
+        endsReply: Bool = true
+    ) {
+        self.markdown = Array(markdown.utf16)
+        self.endsReply = endsReply
+        do {
+            parser = try CoreParser(mathDelimiters: mathDelimiters)
+        } catch {
+            preconditionFailure("The core gives no parser: \(error)")
+        }
     }
 
-    /// The revealed source.
+    /// Creates a stream of a document that has not started.
+    convenience init(_ document: TestDocument) {
+        self.init(String(decoding: document.source, as: UTF16.self))
+    }
+
+    /// The blocks of the text that the parser has read, in document order.
+    var blocks: [PatchBlock] {
+        consumer.blocks
+    }
+
+    /// The source that the parser has read.
     var source: [UInt16] {
-        Array(document.source[..<length])
+        consumer.source
     }
 
-    /// Whether the whole document is revealed.
+    /// Whether the parser has read the whole source.
     var isComplete: Bool {
-        length >= document.source.count
+        length == markdown.count
     }
 
-    /// Reveals the source up to an offset, moved forward out of a surrogate pair, and returns the
-    /// changes since the last step.
-    mutating func reveal(upTo offset: Int) -> PatchChanges {
-        let full = document.source
-        var end = min(max(offset, length), full.count)
-        while end < full.count, end > 0, UTF16.isTrailSurrogate(full[end]) {
+    /// Hands the source up to an offset to the parser.
+    ///
+    /// - Parameter offset: The offset in UTF-16 code units, which moves forward out of a surrogate
+    ///   pair.
+    /// - Returns: The changes since the last step.
+    func reveal(upTo offset: Int) -> PatchChanges {
+        var end = min(max(offset, length), markdown.count)
+        while end < markdown.count, UTF16.isTrailSurrogate(markdown[end]) {
             end += 1
         }
-        let previous = length
+        let added = String(decoding: markdown[length..<end], as: UTF16.self)
         length = end
+        consumer.append(added)
         var changes = PatchChanges()
-        for index in max(0, blocks.count - 1)..<document.blocks.count {
-            let block = document.blocks[index]
-            guard let root = block.records.first, Int(root.start) < end else {
-                break
+        do {
+            changes.merge(receive(try parser.append(added[...])))
+            if isComplete, endsReply {
+                changes.merge(receive(try parser.finish()))
             }
-            if index < blocks.count {
-                guard Int(root.end) > previous else {
-                    continue
-                }
-                if let first = grow(at: index, to: end) {
-                    changes.changedBlocks[block.id] = first
-                }
-            } else {
-                blocks.append(PatchBlock(id: block.id, records: []))
-                cutRecords = []
-                _ = grow(at: index, to: end)
-                changes.changedBlocks[block.id] = 0
-            }
+        } catch {
+            preconditionFailure("The core cannot read the source: \(error)")
         }
         return changes
     }
 
-    /// Adds the records of a block that start before an offset, cuts the ranges and sizes that
-    /// reach past it, and returns the first record that changed as a patch would report it.
-    ///
-    /// A patch reports neither the new range end nor the new size of a record that holds the
-    /// cut, so the first change is the last segment when its end moved, or else the first new
-    /// record.
-    private mutating func grow(at index: Int, to end: Int) -> Int? {
-        let full = document.blocks[index].records
-        let oldCount = blocks[index].records.count
-        var newCount = oldCount
-        while newCount < full.count, Int(full[newCount].start) < end {
-            newCount += 1
+    private func receive(_ reply: CoreParser.Reply) -> PatchChanges {
+        guard case .patch(let patch) = reply else {
+            return PatchChanges()
         }
-        let cut = UInt32(end)
-        var first = newCount > oldCount ? oldCount : nil
-        if oldCount > 0 {
-            let last = oldCount - 1
-            let isSegment = full[last].kind == .text || full[last].kind == .replaced
-            if isSegment, min(full[last].end, cut) != blocks[index].records[last].end {
-                first = last
-            }
-        }
-        var stillCut: [Int] = []
-        for position in cutRecords + Array(oldCount..<newCount) {
-            var record = full[position]
-            record.end = min(record.end, cut)
-            record.size = UInt32(min(Int(record.size), newCount - position))
-            if record.kind == .text, record.end < full[position].end {
-                let shown = position < oldCount ? blocks[index].records[position] : nil
-                let counted = shown.map { Int($0.end) } ?? Int(record.start)
-                let added = String(
-                    decoding: document.source[counted..<Int(record.end)],
-                    as: UTF16.self
-                )
-                record.values[2] =
-                    (shown?.values[2] ?? 0) + UInt32(TextCounts(of: added).halfEms)
-                var lineEndings = shown?.values[3] ?? 0
-                for index in counted..<Int(record.end) {
-                    let unit = document.source[index]
-                    let afterReturn =
-                        index > Int(record.start) && document.source[index - 1] == 0x0D
-                    if unit == 0x0D || (unit == 0x0A && !afterReturn) {
-                        lineEndings += 1
-                    }
-                }
-                record.values[3] = lineEndings
-            }
-            if position < oldCount {
-                blocks[index].records[position] = record
-            } else {
-                blocks[index].records.append(record)
-            }
-            if full[position].end > cut || position + Int(full[position].size) > newCount {
-                stillCut.append(position)
-            }
-        }
-        cutRecords = stillCut
-        return first
+        let delivery = consumer.receive(patch)
+        precondition(delivery.outcome == .applied, "The patch was not applied: \(delivery)")
+        return delivery.changes
     }
 }

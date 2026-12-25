@@ -46,27 +46,48 @@ struct TestList {
     var items: [(task: Bool?, blocks: [TestBlock])]
 }
 
-/// Markdown source with the blocks that patch format 1.0 gives for it, written by hand for tests.
+/// Markdown source with the blocks that the core parser reads in it.
 ///
-/// The builder writes the Markdown syntax of each element into the source and records the ranges
-/// of its segments. Only segments show text, so delimiters and markers stay out of the result as
-/// they would with the core parser.
-struct TestDocument {
-    private(set) var source: [UInt16] = []
-    private(set) var blocks: [PatchBlock] = []
-    private var records: [PatchRecord] = []
-    private var depth: UInt16 = 0
+/// Tests write a document as a tree of blocks. The document writes that tree as Markdown and hands
+/// the text to the parser, so a test lays out only what a reply can hold.
+struct TestDocument: Sendable {
+    let source: [UInt16]
+    let blocks: [PatchBlock]
 
+    /// Creates a document from a tree of blocks.
+    ///
+    /// - Precondition: The parser reads the text of the tree back as it is, apart from spaces at the
+    ///   end of a paragraph. Text that Markdown takes for syntax, such as `*a*`, does not come back.
     init(_ blocks: [TestBlock]) {
-        for (index, block) in blocks.enumerated() {
-            if index > 0 {
-                write("\n\n")
-            }
-            records = []
-            depth = 0
-            add(block)
-            self.blocks.append(PatchBlock(id: UInt64(index + 1), records: records))
-        }
+        var writer = MarkdownWriter()
+        writer.write(blocks, isTight: false)
+        self.init(markdown: writer.markdown)
+        let shown = self.blocks.map { shownText(of: $0) }
+        precondition(
+            shown == blocks.map(\.shownText),
+            "The parser reads \(shown) in \(writer.markdown.debugDescription)."
+        )
+    }
+
+    /// Creates a document from Markdown source.
+    ///
+    /// - Parameters:
+    ///   - markdown: The source.
+    ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
+    ///   - isComplete: Whether the reply ends after the source.
+    init(
+        markdown: String,
+        mathDelimiters: MarkdownMathDelimiters = [],
+        isComplete: Bool = true
+    ) {
+        let stream = StreamedDocument(
+            markdown,
+            mathDelimiters: mathDelimiters,
+            endsReply: isComplete
+        )
+        _ = stream.reveal(upTo: .max)
+        source = stream.source
+        blocks = stream.blocks
     }
 
     /// Returns a document with one paragraph of plain text.
@@ -74,188 +95,238 @@ struct TestDocument {
         TestDocument([.paragraph([.text(text)])])
     }
 
+    /// Returns what an update of a reply from an earlier document to this one changes.
+    func changes(since earlier: TestDocument) -> PatchChanges {
+        var changes = PatchChanges()
+        for (index, block) in blocks.enumerated() {
+            guard index < earlier.blocks.count, earlier.blocks[index].id == block.id else {
+                changes.changedBlocks[block.id] = 0
+                continue
+            }
+            let old = earlier.blocks[index].records
+            let new = block.records
+            let firstChange = zip(old, new).enumerated().first { _, records in
+                !Self.isSame(records.0, in: earlier.source, as: records.1, in: source)
+            }
+            if let firstChange {
+                changes.changedBlocks[block.id] = firstChange.offset
+            } else if old.count != new.count {
+                changes.changedBlocks[block.id] = min(old.count, new.count)
+            }
+        }
+        changes.removedBlocks = Set(earlier.blocks.map(\.id)).subtracting(blocks.map(\.id))
+        return changes
+    }
+
+    /// Returns whether two records say the same, although they can lie at different offsets.
+    private static func isSame(
+        _ first: PatchRecord,
+        in firstSource: [UInt16],
+        as second: PatchRecord,
+        in secondSource: [UInt16]
+    ) -> Bool {
+        first.kind == second.kind && first.flags == second.flags && first.depth == second.depth
+            && first.values == second.values && first.strings == second.strings
+            && (first.kind != .text
+                || firstSource[Int(first.start)..<Int(first.end)]
+                    == secondSource[Int(second.start)..<Int(second.end)])
+    }
+
+    /// Returns the text of a block without its line endings, which change with the source around
+    /// them.
+    private func shownText(of block: PatchBlock) -> String {
+        var text = ""
+        for record in block.records {
+            switch record.kind {
+            case .text:
+                let range = Int(record.start)..<Int(record.end)
+                text += String(decoding: source[range], as: UTF16.self)
+            case .replaced:
+                text += record.strings.first ?? ""
+            default:
+                break
+            }
+        }
+        return text.filter { !$0.isNewline }
+    }
+}
+
+extension TestBlock {
+    /// The text of the block without its line endings.
+    fileprivate var shownText: String {
+        let text =
+            switch self {
+            case let .paragraph(inlines), let .heading(_, inlines):
+                inlines.map(\.shownText).joined().replacing(/\ +$/, with: "")
+            case let .quote(blocks):
+                blocks.map(\.shownText).joined()
+            case let .list(list):
+                list.items.flatMap(\.blocks).map(\.shownText).joined()
+            case let .code(_, lines), let .html(lines):
+                lines.joined()
+            case let .table(rows):
+                rows.joined().joined().map(\.shownText).joined()
+            case .thematicBreak:
+                ""
+            }
+        return text.filter { !$0.isNewline }
+    }
+}
+
+extension TestInline {
+    /// The text of the element, which for an image is its alternative text.
+    fileprivate var shownText: String {
+        switch self {
+        case let .text(text), let .code(text), let .image(_, text):
+            text
+        case let .emphasis(children), let .strong(children), let .strikethrough(children),
+            let .link(_, children):
+            children.map(\.shownText).joined()
+        case .lineBreak:
+            "\n"
+        case .lineSeparator:
+            "\u{2028}"
+        }
+    }
+}
+
+/// Writes a tree of test blocks as Markdown.
+private struct MarkdownWriter {
+    private(set) var markdown = ""
+
+    /// What each line starts with inside the lists and quotes around the current block.
+    private var linePrefix = ""
+
+    /// Starts a new line.
+    private mutating func startLine() {
+        markdown += "\n" + linePrefix
+    }
+
+    /// Writes text, and continues each of its lines inside the lists and quotes around it.
     private mutating func write(_ text: String) {
-        source.append(contentsOf: text.utf16)
+        markdown += linePrefix.isEmpty ? text : text.replacing("\n", with: "\n" + linePrefix)
     }
 
-    private mutating func open(
-        _ kind: RecordKind,
-        flags: UInt16 = 0,
-        values: RecordValues = [0, 0, 0, 0],
-        strings: [String] = []
-    ) -> Int {
-        records.append(
-            PatchRecord(
-                kind: kind,
-                flags: flags,
-                depth: depth,
-                size: 1,
-                start: UInt32(source.count),
-                end: UInt32(source.count),
-                values: values,
-                strings: strings
-            )
-        )
-        depth += 1
-        return records.count - 1
+    /// Writes blocks below each other.
+    ///
+    /// - Parameters:
+    ///   - blocks: The blocks.
+    ///   - isTight: Whether the blocks follow each other without a blank line, as in an item of a
+    ///     tight list.
+    mutating func write(_ blocks: [TestBlock], isTight: Bool) {
+        for (index, block) in blocks.enumerated() {
+            if index > 0 {
+                startLine()
+                if !isTight {
+                    startLine()
+                }
+            }
+            write(block)
+        }
     }
 
-    private mutating func close(_ index: Int) {
-        depth -= 1
-        records[index].size = UInt32(records.count - index)
-        records[index].end = UInt32(source.count)
-    }
-
-    private mutating func segment(_ text: String) {
-        let halfEms = UInt32(TextCounts(of: text).halfEms)
-        let index = open(.text, values: [0, 0, halfEms, Self.lineEndings(in: text)])
-        write(text)
-        close(index)
-    }
-
-    /// Returns the number of line endings in text, with a CRLF as one, as value 3 of a text
-    /// segment counts them.
-    static func lineEndings(in text: String) -> UInt32 {
-        UInt32(text.count { $0 == "\n" || $0 == "\r" || $0 == "\r\n" })
-    }
-
-    private mutating func add(_ block: TestBlock) {
+    private mutating func write(_ block: TestBlock) {
         switch block {
         case let .paragraph(inlines):
-            let index = open(.paragraph)
-            add(inlines)
-            close(index)
+            write(inlines)
         case let .heading(level, inlines):
-            let index = open(.heading, values: [UInt32(level), 0, 0, 0])
             write(String(repeating: "#", count: level) + " ")
-            add(inlines)
-            close(index)
-        case let .quote(children):
-            let index = open(.quote)
-            for (position, child) in children.enumerated() {
-                write(position == 0 ? "> " : "\n>\n> ")
-                add(child)
-            }
-            close(index)
+            write(inlines)
+        case let .quote(blocks):
+            nest(after: "> ", continuing: "> ") { $0.write(blocks, isTight: false) }
         case let .list(list):
-            add(list)
+            write(list)
         case let .code(info, lines):
-            let index = open(.code, flags: 1, strings: info.isEmpty ? [] : [info])
-            write("```\(info)\n")
-            for line in lines {
-                segment(line + "\n")
-            }
-            write("```")
-            close(index)
+            write((["```" + info] + lines + ["```"]).joined(separator: "\n"))
         case let .html(lines):
-            let index = open(.html)
-            for line in lines {
-                segment(line + "\n")
-            }
-            close(index)
+            write(lines.joined(separator: "\n"))
         case let .table(rows):
-            let index = open(.table)
-            for (position, cells) in rows.enumerated() {
-                if position == 1 {
-                    write("\n|" + String(repeating: "---|", count: cells.count))
+            for (index, cells) in rows.enumerated() {
+                if index > 0 {
+                    startLine()
                 }
-                if position > 0 {
-                    write("\n")
-                }
-                let row = open(.row, flags: position == 0 ? 1 : 0)
                 write("|")
                 for cell in cells {
                     write(" ")
-                    let cellIndex = open(.cell)
-                    add(cell)
-                    close(cellIndex)
+                    write(cell)
                     write(" |")
                 }
-                close(row)
-            }
-            close(index)
-        case .thematicBreak:
-            let index = open(.thematicBreak)
-            write("___")
-            close(index)
-        }
-    }
-
-    private mutating func add(_ list: TestList) {
-        let delimiter = UInt32(list.isOrdered ? Character(".").asciiValue ?? 0 : 0)
-        let flags: UInt16 = (list.isOrdered ? 1 : 0) | (list.isLoose ? 2 : 0)
-        let index = open(.list, flags: flags, values: [UInt32(list.start), delimiter, 0, 0])
-        for (position, item) in list.items.enumerated() {
-            if position > 0 {
-                write(list.isLoose ? "\n\n" : "\n")
-            }
-            let marker = list.isOrdered ? "\(list.start + position). " : "- "
-            write(marker)
-            var itemFlags: UInt16 = 0
-            if let task = item.task {
-                itemFlags = 1 | (task ? 2 : 0)
-            }
-            let itemIndex = open(.item, flags: itemFlags)
-            if let task = item.task {
-                write(task ? "[x] " : "[ ] ")
-            }
-            for (child, block) in item.blocks.enumerated() {
-                if child > 0 {
-                    write("\n\n" + String(repeating: " ", count: marker.count))
+                if index == 0 {
+                    startLine()
+                    write("|" + String(repeating: "---|", count: cells.count))
                 }
-                add(block)
             }
-            close(itemIndex)
+        case .thematicBreak:
+            write("___")
         }
-        close(index)
     }
 
-    private mutating func add(_ inlines: [TestInline]) {
+    private mutating func write(_ list: TestList) {
+        for (index, item) in list.items.enumerated() {
+            if index > 0 {
+                startLine()
+                if list.isLoose {
+                    startLine()
+                }
+            }
+            let marker = list.isOrdered ? "\(list.start + index). " : "- "
+            nest(after: marker, continuing: String(repeating: " ", count: marker.count)) {
+                if let isDone = item.task {
+                    $0.write(isDone ? "[x] " : "[ ] ")
+                }
+                $0.write(item.blocks, isTight: !list.isLoose)
+            }
+        }
+    }
+
+    /// Writes a marker and the blocks that belong to it.
+    ///
+    /// - Parameters:
+    ///   - marker: The marker, which starts the first line of the blocks.
+    ///   - continuation: What the other lines of the blocks start with.
+    ///   - content: Writes the blocks.
+    private mutating func nest(
+        after marker: String,
+        continuing continuation: String,
+        content: (inout MarkdownWriter) -> Void
+    ) {
+        write(marker)
+        let outer = linePrefix
+        linePrefix += continuation
+        content(&self)
+        linePrefix = outer
+    }
+
+    private mutating func write(_ inlines: [TestInline]) {
         for inline in inlines {
             switch inline {
             case let .text(text):
-                segment(text)
+                write(text)
             case let .emphasis(children):
-                wrap(.emphasis, "_", children)
+                wrap(children, in: "_")
             case let .strong(children):
-                wrap(.strong, "**", children)
+                wrap(children, in: "**")
             case let .strikethrough(children):
-                wrap(.strikethrough, "~~", children)
+                wrap(children, in: "~~")
             case let .code(text):
-                let index = open(.codeSpan)
-                write("`")
-                segment(text)
-                write("`")
-                close(index)
+                write("`" + text + "`")
             case let .link(destination, children):
-                let index = open(.link, strings: [destination])
                 write("[")
-                add(children)
+                write(children)
                 write("](\(destination))")
-                close(index)
             case let .image(address, alternativeText):
-                let index = open(.image, strings: [address])
-                write("![")
-                segment(alternativeText)
-                write("](\(address))")
-                close(index)
+                write("![\(alternativeText)](\(address))")
             case .lineBreak:
-                let index = open(.replaced, values: [0, 0, 1, 0], strings: ["\n"])
                 write("\\\n")
-                close(index)
             case .lineSeparator:
-                let index = open(.replaced, values: [0, 0, 1, 0], strings: ["\u{2028}"])
                 write("&#x2028;")
-                close(index)
             }
         }
     }
 
-    private mutating func wrap(_ kind: RecordKind, _ delimiter: String, _ children: [TestInline]) {
-        let index = open(kind)
+    private mutating func wrap(_ inlines: [TestInline], in delimiter: String) {
         write(delimiter)
-        add(children)
+        write(inlines)
         write(delimiter)
-        close(index)
     }
 }

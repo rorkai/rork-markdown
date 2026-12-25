@@ -86,19 +86,11 @@ func deepFormulaShowsItsSource() async throws {
 
 @Test("A formula that showed its source while it was open keeps it once it closes")
 func formulaKeepsTheSourceItShowed() throws {
-    let parser = try CoreParser(mathDelimiters: .all)
-    var consumer = PatchConsumer()
-    let source = "\\(x\\) and \\(y\\)"
-    consumer.append(source)
-    for case .patch(let bytes) in [try parser.append(source[...]), try parser.finish()] {
-        #expect(consumer.receive(bytes).outcome == .applied)
-    }
-    let block = try #require(consumer.blocks.first)
+    let document = TestDocument(markdown: "\\(x\\) and \\(y\\)", mathDelimiters: .all)
     let fonts = try CoreFontState()
     let mathGlyphs = try [[], [0], [0, 10]].map { (sourceFormulas: Set<UInt32>) in
         let layout = try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(Array(source.utf16)),
+            unit: document.units[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
             fonts: fonts,

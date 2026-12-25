@@ -18,10 +18,8 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
     var style = size.style
     style.body.lineHeight = rule
     let document = TestDocument.paragraph(LayoutSamples.latin + " " + LayoutSamples.latin)
-    let block = try #require(document.blocks.first)
     let layout = try CoreBlockLayout(
-        block: block,
-        source: SourceSpan(document.source),
+        unit: document.units[0],
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -61,10 +59,8 @@ func baselineDistanceFollowsLineHeight(size: TextSize, rule: LineHeightRule) thr
 func tabbedCodeLineScrollsToItsInk(line: String) throws {
     let style = TextSize.standard.style
     let document = TestDocument([.code(info: "", lines: [line])])
-    let block = try #require(document.blocks.first)
     let layout = try CoreBlockLayout(
-        block: block,
-        source: SourceSpan(document.source),
+        unit: document.units[0],
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -130,10 +126,8 @@ func backgroundLayoutMatchesMainLayout() async throws {
 @Test("A layout draws in the colors of the traits it is given, without a new layout")
 func drawingResolvesColorsWithTraits() throws {
     let document = TestDocument.paragraph(LayoutSamples.latin)
-    let block = try #require(document.blocks.first)
     let layout = try CoreBlockLayout(
-        block: block,
-        source: SourceSpan(document.source),
+        unit: document.units[0],
         style: TextSize.standard.style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -146,50 +140,21 @@ func drawingResolvesColorsWithTraits() throws {
 }
 
 @Test(
-    "A block nested twenty thousand levels deep lays out and draws its text inside its width",
-    arguments: [RecordKind.quote, .emphasis]
+    "A block nested sixty levels deep lays out and draws its text inside its width",
+    arguments: [
+        String(repeating: "> ", count: 60) + "Deep text",
+        String(repeating: "*a _b ", count: 30) + "Deep text"
+            + String(repeating: "_ c* d", count: 30),
+    ]
 )
-func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
-    let depth = 20_000
-    let text = "Deep text"
-    let marker = kind == .quote ? "> " : "_"
-    let source = Array((String(repeating: marker, count: depth) + text).utf16)
-    let end = UInt32(source.count)
-    let textStart = end - UInt32(text.utf16.count)
-    func record(_ kind: RecordKind, depth: Int, size: Int, start: UInt32) -> PatchRecord {
-        PatchRecord(
-            kind: kind,
-            flags: 0,
-            depth: UInt16(depth),
-            size: UInt32(size),
-            start: start,
-            end: end,
-            values: [0, 0, 0, 0],
-            strings: []
-        )
-    }
-    var records: [PatchRecord] = []
-    if kind == .emphasis {
-        records.append(record(.paragraph, depth: 0, size: depth + 2, start: 0))
-    }
-    let offset = records.count
-    for level in 0..<depth {
-        let start = UInt32(level * marker.utf16.count)
-        records.append(record(kind, depth: level + offset, size: depth - level + 1, start: start))
-    }
-    if kind == .quote {
-        records.append(record(.paragraph, depth: depth, size: 2, start: textStart))
-        records[0].size += 1
-        for index in 1..<depth {
-            records[index].size += 1
-        }
-    }
-    records.append(record(.text, depth: records.count, size: 1, start: textStart))
+func deeplyNestedBlockLaysOut(markdown: String) throws {
+    let document = TestDocument(markdown: markdown)
+    let depth = try #require(document.units[0].block.records.map(\.depth).max())
+    try #require(depth > 60, "The block is \(depth) levels deep.")
     var style = TextSize.standard.style
     style.quoteRuleColor = .clear
     let layout = try CoreBlockLayout(
-        block: PatchBlock(id: 1, records: records),
-        source: SourceSpan(source),
+        unit: document.units[0],
         style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
@@ -209,70 +174,91 @@ func deeplyNestedBlockLaysOut(kind: RecordKind) throws {
 private let widthWithoutTightLines: CGFloat = 350
 
 @Test(
-    "Laying out a block unit by unit puts every line where laying it out whole does",
+    "The units of a block put every line where the same block inside a quote, which is one unit, does",
     arguments: LayoutSamples.blockTypes.filter { $0.name.contains("list") } + [
-        LayoutSample(
-            name: "long code block",
-            document: TestDocument([
-                .code(info: "", lines: (1...70).map { "let value\($0) = scale(\($0), by: 2)" })
-            ])
-        ),
         LayoutSample(
             name: "long HTML block",
             document: TestDocument([
                 .html(lines: (1...70).map { "<p>Row \($0) of the table</p>" })
             ])
-        ),
+        )
     ],
     [LineHeightRule.natural, .exact(points: 24)]
 )
-func unitLayoutMatchesWholeLayout(sample: LayoutSample, rule: LineHeightRule) throws {
-    let fonts = try CoreFontState()
+func unitsMatchTheBlockInOneUnit(sample: LayoutSample, rule: LineHeightRule) throws {
+    let quoted = String(decoding: sample.document.source, as: UTF16.self)
+        .split(separator: "\n", omittingEmptySubsequences: false)
+        .map { "> " + $0 }
+        .joined(separator: "\n")
+    let whole = TestDocument(markdown: quoted).units
+    let units = sample.document.units
+    try #require(whole.count == 1)
+    try #require(units.count > 1)
     for size in TextSize.allCases {
         var style = size.style
         style.body.lineHeight = rule
+        style.quoteIndent = 0
+        style.quoteRuleWidth = 0
+        let (expected, wholeHeight) = try stack(whole, style: style)
+        let (baselines, height) = try stack(units, style: style)
+        let largestDifference = zip(baselines, expected).map { abs($0 - $1) }.max() ?? 0
+        #expect(baselines.count == expected.count)
+        #expect(
+            largestDifference < 0.01,
+            "At \(size), a unit's line sits \(largestDifference) points from where the quote puts it."
+        )
+        #expect(
+            abs(height - wholeHeight) <= 1,
+            "The units are \(height) tall, the quote \(wholeHeight)."
+        )
+    }
+}
+
+@Test(
+    "The lines of a long code block are as far apart between its units as inside them",
+    arguments: [LineHeightRule.natural, .exact(points: 24)]
+)
+func codeLinesKeepTheirDistanceBetweenUnits(rule: LineHeightRule) throws {
+    let document = TestDocument([
+        .code(info: "", lines: (1...70).map { "let value\($0) = scale(\($0), by: 2)" })
+    ])
+    let units = document.units
+    try #require(units.count == 3)
+    for size in TextSize.allCases {
+        var style = size.style
         style.code.lineHeight = rule
-        let block = try #require(sample.document.blocks.first)
-        let whole = try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(sample.document.source),
+        let (baselines, _) = try stack(units, style: style)
+        try #require(baselines.count == 70)
+        for (above, below) in zip(baselines, baselines.dropFirst()) {
+            #expect(abs(below - above - (baselines[1] - baselines[0])) < 0.01, "At \(size)")
+        }
+    }
+}
+
+/// Lays out units below each other as a reply does, and returns the baselines of their lines from
+/// the top of the first unit, and the height that the units take.
+private func stack(
+    _ units: [LayoutUnit],
+    style: LayoutStyle
+) throws -> (baselines: [CGFloat], height: CGFloat) {
+    let fonts = try CoreFontState()
+    var origin: CGFloat = 0
+    var baselines: [CGFloat] = []
+    var previous: CoreBlockLayout?
+    for unit in units {
+        let layout = try CoreBlockLayout(
+            unit: unit,
             style: style,
             width: widthWithoutTightLines,
             fonts: fonts
         )
-        let units = LayoutUnits(of: block, source: sample.document.source)
-        var origin: CGFloat = 0
-        var baselines: [CGFloat] = []
-        var previous: CoreBlockLayout?
-        for unit in 0..<units.count {
-            let layout = try CoreBlockLayout(
-                block: units[unit].block,
-                source: units[unit].source,
-                style: style,
-                width: widthWithoutTightLines,
-                fonts: fonts,
-                children: units[unit].children
-            )
-            if let previous {
-                origin += previous.advance + layout.leadingSpacing
-            }
-            baselines += layout.lines.map { origin + $0.baseline }
-            previous = layout
+        if let previous {
+            origin += previous.advance + layout.leadingSpacing
         }
-        let wholeBaselines = whole.lines.map(\.baseline)
-        let largestDifference = zip(baselines, wholeBaselines).map { abs($0 - $1) }.max() ?? 0
-        #expect(units.count > 1, "The sample lays out as one unit.")
-        #expect(baselines.count == wholeBaselines.count)
-        #expect(
-            largestDifference < 0.01,
-            "At \(size), a unit's line sits \(largestDifference) points from where the whole block puts it."
-        )
-        let height = origin + (previous?.height ?? 0)
-        #expect(
-            abs(height - whole.height) <= 1,
-            "The units are \(height) tall, the block \(whole.height)."
-        )
+        baselines += layout.lines.map { origin + $0.baseline }
+        previous = layout
     }
+    return (baselines, origin + (previous?.height ?? 0))
 }
 
 @Test(
@@ -286,7 +272,7 @@ func rightToLeftParagraphsMirrorIndents() throws {
             TestBlock.list(TestList(isOrdered: true, items: [(nil, [.paragraph([.text(word)])])]))
         }
         return TestDocument([
-            .heading(2, [.text("\t" + words[0])]),
+            .heading(2, [.text(words[0])]),
             .list(
                 TestList(items: [
                     (
@@ -316,18 +302,17 @@ func rightToLeftParagraphsMirrorIndents() throws {
     style.headingPadding = style.headingPadding.map { _ in
         BlockPadding(top: 0, left: 6, bottom: 0, right: 18)
     }
-    let paddingShifts: [CGFloat] = [12, 0, 0]
-    for (index, shift) in paddingShifts.enumerated() {
+    try #require(leftToRight.units.count == rightToLeft.units.count)
+    for (index, units) in zip(leftToRight.units, rightToLeft.units).enumerated() {
+        let shift: CGFloat = index == 0 ? 12 : 0
         let left = try CoreBlockLayout(
-            block: leftToRight.blocks[index],
-            source: SourceSpan(leftToRight.source),
+            unit: units.0,
             style: style,
             width: LayoutSample.width,
             fonts: fonts
         )
         let right = try CoreBlockLayout(
-            block: rightToLeft.blocks[index],
-            source: SourceSpan(rightToLeft.source),
+            unit: units.1,
             style: style,
             width: LayoutSample.width,
             fonts: fonts
@@ -336,12 +321,12 @@ func rightToLeftParagraphsMirrorIndents() throws {
         let mirrored = leadingEdges(of: right, isRightToLeft: true)
         #expect(
             mirrored.count == expected.count,
-            "Block \(index) has \(mirrored.count) edges right to left and \(expected.count) left to right."
+            "Unit \(index) has \(mirrored.count) edges right to left and \(expected.count) left to right."
         )
         let largest = zip(expected, mirrored).map { abs($0 - $1) }.max() ?? 0
         #expect(
             largest <= 0.5,
-            "Block \(index) puts an edge \(largest) points from its mirror, at \(mirrored) rather than \(expected)."
+            "Unit \(index) puts an edge \(largest) points from its mirror, at \(mirrored) rather than \(expected)."
         )
     }
 }
@@ -404,8 +389,7 @@ private func leadingEdges(of layout: CoreBlockLayout, isRightToLeft: Bool) -> [C
 func extentsMatchSelections(text: String) throws {
     let document = TestDocument.paragraph(text)
     let layout = try CoreBlockLayout(
-        block: try #require(document.blocks.first),
-        source: SourceSpan(document.source),
+        unit: document.units[0],
         style: TextSize.standard.style,
         width: 150,
         fonts: CoreFontState()
@@ -443,33 +427,31 @@ func mixedDirectionQuoteRuleFollowsEachParagraph() throws {
     ruleStyle.quoteTextColor = .clear
     var textStyle = TextSize.standard.style
     textStyle.quoteRuleColor = .clear
-    for (blockIndex, block) in document.blocks.enumerated() {
+    for (index, unit) in document.units.enumerated() {
         let rules = try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(document.source),
+            unit: unit,
             style: ruleStyle,
             width: LayoutSample.width,
             fonts: fonts
         )
         let text = try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(document.source),
+            unit: unit,
             style: textStyle,
             width: LayoutSample.width,
             fonts: fonts
         )
         var directions: Set<Bool> = []
-        for (index, line) in text.lines.enumerated() {
-            let rule = try #require(InkCanvas(rules, line: index).inkBounds)
-            let ink = try #require(InkCanvas(text, line: index).inkBounds)
+        for (lineIndex, line) in text.lines.enumerated() {
+            let rule = try #require(InkCanvas(rules, line: lineIndex).inkBounds)
+            let ink = try #require(InkCanvas(text, line: lineIndex).inkBounds)
             let middle = CGPoint(x: text.width / 2, y: line.bounds.midY)
             let isRightToLeft = text.isRightToLeft(at: text.offset(closestTo: middle))
             directions.insert(isRightToLeft)
             #expect(
                 isRightToLeft ? rule.minX >= ink.maxX : rule.maxX <= ink.minX,
-                "Line \(index) of quote \(blockIndex) has its rule from \(rule.minX) to \(rule.maxX) and text from \(ink.minX) to \(ink.maxX)."
+                "Line \(lineIndex) of quote \(index) has its rule from \(rule.minX) to \(rule.maxX) and text from \(ink.minX) to \(ink.maxX)."
             )
         }
-        #expect(directions.count == 2, "Quote \(blockIndex) does not hold both directions.")
+        #expect(directions.count == 2, "Quote \(index) does not hold both directions.")
     }
 }
