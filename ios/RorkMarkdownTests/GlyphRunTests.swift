@@ -593,7 +593,16 @@ let listMarkerSamples: [LayoutSample] = [
                                 ),
                             ]
                         ),
-                        (true, [.paragraph([.text("Book the hotel. " + LayoutSamples.latin)])]),
+                        (
+                            true,
+                            [
+                                .paragraph([
+                                    .text(
+                                        "Book the hotel and ask for a room with a view of the sea"
+                                    )
+                                ])
+                            ]
+                        ),
                     ])
                 )
             ])
