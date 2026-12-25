@@ -77,12 +77,27 @@
 //! gives e followed by U+0332 after あ Times New Roman, although the font that あ takes covers both
 //! (iOS 27.2 simulator, 2026-12-17).
 //!
+//! No font covers some clusters, such as 😀 or a Thai letter followed by U+0336. When such a cluster
+//! lacks a glyph in the font for it on its own, each of its characters that draws takes a font by
+//! itself, with the characters after it that draw
+//! nothing. The first one takes the font that the whole cluster would take, and a later one takes
+//! that of the character before it, as long as that font covers it. Otherwise the character takes
+//! the font of its style run when that covers it, and else the font for it on its own. Font fixing
+//! followed this rule in 6,219 of the 6,222 clusters that it gave several fonts, among 11,917
+//! clusters of a letter, an emoji or a symbol with combining marks (iOS 27.2 simulator,
+//! 2026-12-25).
+//!
 //! A cluster asks for text presentation when U+FE0E follows its first character. Otherwise it asks
 //! for emoji presentation when it holds U+FE0F or a character with the `Emoji_Presentation`
 //! property, such as 😀 or a regional indicator. A font fits emoji presentation when shaping gives
 //! the cluster a color glyph, and text presentation when shaping gives it only outline glyphs, as
 //! [`Font::is_color_glyph`](crate::font::Font::is_color_glyph) tells them apart. Any glyphs fit a
 //! cluster that asks for neither, such as ❤ or 1.
+//!
+//! A cluster with U+FE0F after its first character passes over the fonts without color glyphs in
+//! the cascade list. So font
+//! fixing gives the heart of ❤️ followed by U+0336 Apple Color Emoji, although Menlo covers both
+//! characters, and it gives ☕ followed by U+0336 Menlo (iOS 27.2 simulator, 2026-12-25).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -130,7 +145,9 @@ pub trait FallbackProvider {
     /// `None` when the platform has no font for it.
     ///
     /// The font may show only the start of the cluster, and the layout works out from its tables
-    /// how much it covers. An index that [`Self::fonts`] does not hold counts as `None`.
+    /// how much it covers. When no font shows the whole cluster, the layout also asks about a part
+    /// of it, which is one of its characters with the characters after it that draw nothing. An
+    /// index that [`Self::fonts`] does not hold counts as `None`.
     fn fallback_font(&mut self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16>;
 
     /// Returns the index of the font at `position`, counting from 0, of the font list that the
@@ -140,7 +157,8 @@ pub trait FallbackProvider {
     ///
     /// The layout asks about the positions in order from 0 until a font covers the cluster, this
     /// method returns `None` or it has asked about 256 positions. It passes over a position whose
-    /// index [`Self::fonts`] does not hold, and asks about the next one.
+    /// index [`Self::fonts`] does not hold, and over a font without color glyphs when U+FE0F
+    /// follows the cluster's first character, and asks about the next one.
     fn cascade_font(&mut self, base: u16, language: Option<&str>, position: usize) -> Option<u16>;
 }
 
@@ -244,8 +262,9 @@ impl Fallback<'_> {
     /// For a cluster with a variation selector other than U+FE0E and U+FE0F, that is the font
     /// that the module's documentation names for it, when there is one. Otherwise it is the
     /// provider's font when it covers the whole cluster or is a last-resort font, and else the
-    /// first font of the cascade list that covers the cluster. When none does, it is the
-    /// provider's font, or `base` when the provider gave none. When the cache holds a font
+    /// first font of the cascade list that covers the cluster, with color glyphs when U+FE0F follows
+    /// the cluster's first character. When none does, it is the provider's font, or `base` when the
+    /// provider gave none. When the cache holds a font
     /// for the cluster, which a call during another layout may have added, the provider refreshes
     /// its fonts to take it. A font that they still do not hold counts as missing from the cache.
     pub(crate) fn alone(&mut self, base: u16, cluster: &str) -> u16 {
@@ -272,7 +291,7 @@ impl Fallback<'_> {
                     font
                 }
                 _ => self
-                    .cascade_font(base, cluster, covers)
+                    .cascade_font(base, cluster, covers_in_color)
                     .or(picked)
                     .unwrap_or(base),
             }
@@ -283,6 +302,29 @@ impl Fallback<'_> {
         } else {
             font
         }
+    }
+
+    /// Returns the font for `part`, a character of a grapheme cluster that no font covers as a
+    /// whole and the characters after it that draw nothing, in a style run of the font at `base`.
+    ///
+    /// The part keeps the font at `previous`, that of the character before it, when that font
+    /// covers it. Otherwise it takes the font at `base` when that covers it, and else the font for
+    /// it on its own. For the first part, `previous` is the font that [`Self::alone`] gives the
+    /// whole cluster.
+    pub(crate) fn part(&mut self, base: u16, previous: u16, part: &str) -> u16 {
+        for font in [previous, base] {
+            if covers(&self.instance(font).font, part) {
+                return font;
+            }
+        }
+        self.alone(base, part)
+    }
+
+    /// Returns whether the font at `font` covers `cluster`, or whether only one character of the
+    /// cluster draws, so that no two of its characters can take different fonts.
+    pub(crate) fn draws_whole(&self, font: u16, cluster: &str) -> bool {
+        covers(&self.instance(font).font, cluster)
+            || cluster.chars().filter(|&c| !needs_no_glyph(c)).count() < 2
     }
 
     /// Returns the font for a cluster with a variation selector other than U+FE0E and U+FE0F
@@ -348,6 +390,13 @@ impl Fallback<'_> {
 /// Returns whether `font` covers a grapheme cluster, as the module's documentation defines it.
 pub(crate) fn covers(font: &Font, cluster: &str) -> bool {
     covers_with(font, cluster, Selectors::Ignored)
+}
+
+/// Returns whether `font` covers a grapheme cluster and has color glyphs when U+FE0F follows the
+/// cluster's first character, so that ❤️ followed by U+0336 stays an emoji although Menlo covers
+/// both characters.
+fn covers_in_color(font: &Font, cluster: &str) -> bool {
+    covers(font, cluster) && (font.has_color_tables() || cluster.chars().nth(1) != Some('\u{FE0F}'))
 }
 
 /// Returns whether `font` covers a grapheme cluster with each of its variation selectors, as the
@@ -484,6 +533,6 @@ fn has_emoji_presentation(character: char) -> bool {
 }
 
 /// Returns whether a character draws nothing of its own, so a font covers it without a glyph.
-fn needs_no_glyph(character: char) -> bool {
+pub(crate) fn needs_no_glyph(character: char) -> bool {
     ends_line(character) || shaping_hides(character)
 }

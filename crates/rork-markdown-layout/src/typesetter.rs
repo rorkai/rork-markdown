@@ -212,8 +212,9 @@
 //!
 //! [`Typesetter::lay_out`] gives every character the font of its style run, so a character that
 //! the font lacks shapes to the missing glyph. [`Typesetter::lay_out_with_fallback`] gives a
-//! grapheme cluster that the font of its run cannot show a font that the platform picks, as
-//! TextKit's font fixing does.
+//! grapheme cluster that the font of its run cannot show a font that the platform picks, and gives
+//! the characters of a cluster that no font shows as a whole a font each, as TextKit's font fixing
+//! does.
 //!
 //! A tab moves the pen to a tab stop of the paragraph style, measured from the start of the line in
 //! the paragraph's direction. As in TextKit 2, it takes the first stop in the style's order that
@@ -339,12 +340,12 @@ use crate::display_list::{
 };
 use crate::fallback::{
     Fallback, FallbackCache, FallbackProvider, FixedFonts, covers, covers_character,
-    covers_with_selectors, fits, is_variation_selector, maps,
+    covers_with_selectors, fits, is_variation_selector, maps, needs_no_glyph,
 };
 use crate::font::Font;
 use crate::math::{FormulaLayout, FormulaRow, FormulaTag};
 use crate::shape::{
-    self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph,
+    self, FontInstance, FontMatrix, LineProperties, SegmentProperties, ShapedGlyph, SplitBase,
     TextBeforeFontRun, decimal, narrow,
 };
 
@@ -758,7 +759,7 @@ pub struct Typesetter {
     suffix: Suffix,
     following: Option<Following>,
     runs: Vec<StyleRun>,
-    refits: Vec<(Range<u32>, u16)>,
+    refits: Vec<Refit>,
     objects: InlineObjects,
     piece_breaks: Vec<u32>,
     formula_glyphs: Vec<usize>,
@@ -816,9 +817,9 @@ impl Typesetter {
     /// line's text, including text without glyphs, and no two of them overlap, except that a shaped
     /// cluster with more than 4,096 glyphs splits across line groups whose entries share its text.
     /// Such a cluster is a grapheme cluster with that many marks, or a ligature or another cluster
-    /// that shaping formed across grapheme clusters. A glyph run ends where its glyphs change
-    /// between color and outline glyphs, which can happen inside a grapheme cluster, and before it
-    /// would hold more than 65,535 UTF-16 code units. A single shaped cluster longer than that
+    /// that shaping formed across grapheme clusters. A glyph run ends where the font changes or its
+    /// glyphs change between color and outline glyphs, either of which can happen inside a grapheme
+    /// cluster, and before it would hold more than 65,535 UTF-16 code units. A single shaped cluster longer than that
     /// does not split into more runs for its length. The text range of each of its runs holds the
     /// cluster's first 65,535 code units or fewer, and ends between grapheme clusters, or between
     /// characters when no grapheme cluster ends within them.
@@ -883,20 +884,31 @@ impl Typesetter {
     /// 3. The font that the provider picks, when it covers the whole cluster or is a last-resort
     ///    font.
     /// 4. The first font that covers the cluster among the first 256 of the run font's cascade
-    ///    list.
+    ///    list. For a cluster with U+FE0F after its first character, that font also has color
+    ///    glyphs.
     /// 5. The font that the provider picked in the third step, although it does not cover the
     ///    whole cluster.
     /// 6. The run's font.
     ///
-    /// After shaping, a cluster whose glyphs hold the missing glyph, glyph 0, or do not fit its
-    /// presentation takes the font for it on its own, and keeps it whatever its glyphs in that
-    /// font are. When that changes a font, the other clusters take their fonts again by the rules
-    /// above, so that a cluster keeps a font from the cluster before it only when that cluster
-    /// ends up with it, and the text is shaped and checked again. When that check finds more such
-    /// clusters, only they take the fonts for them on their own, and the text is shaped a third
-    /// and last time, so the work stays linear in the length of the text. The glyph runs of the
-    /// display list name the fonts that the clusters took, and a line box holds the metrics of
-    /// those fonts.
+    /// After shaping, a cluster whose glyphs hold the missing glyph, glyph 0, come from a last-resort
+    /// font or do not fit its presentation takes the font for it on its own. When the cluster lacks
+    /// a glyph in that font too, such as an emoji with a mark, each of its characters takes a font
+    /// by itself, as the [`fallback`](crate::fallback) module defines, so the cluster can span
+    /// several glyph runs. The cluster keeps these fonts whatever its glyphs in them are. When that
+    /// changes a font, the other clusters take their fonts again by the rules above, so that a
+    /// cluster keeps a font from the cluster before it only when that cluster ends up with it, and
+    /// the text is shaped and checked again. When that check finds more such clusters, only they
+    /// take the fonts for them on their own, and the text is shaped a third and last time, so the
+    /// work stays linear in the length of the text. The glyph runs of the display list name the
+    /// fonts that the clusters took, and a line box holds the metrics of those fonts.
+    ///
+    /// A mark in another font than its letter stacks on the letter, by Core Text's rules for a mark
+    /// that its own font does not attach, and takes no advance. It stays at the pen in these cases.
+    ///
+    /// - The letter takes several glyphs or a font with color glyphs.
+    /// - The mark is not a nonspacing mark and has an advance, as an enclosing circle can.
+    /// - The `GDEF` table of the mark's font classes its glyph as a base.
+    /// - The mark's combining class belongs to a single script.
     ///
     /// # Errors
     ///
@@ -1169,7 +1181,7 @@ impl Typesetter {
             );
             self.shape_items(text, fallback.provider.fonts(), length)?;
             if self.refit(text, given, fallback) {
-                give_fixed_fonts(runs, &self.refits);
+                give_fixed_fonts(runs, text, given, &self.refits, fallback);
                 self.itemize(
                     text,
                     runs,
@@ -1367,13 +1379,13 @@ impl Typesetter {
 
     /// Writes to `runs` the runs of `given` with the fonts that their grapheme clusters take before
     /// shaping, as [`Self::lay_out_with_fallback`] describes, except that each grapheme cluster
-    /// in `fixed` takes the font given with it. `fixed` holds whole grapheme clusters in the order
-    /// of the text.
+    /// in `fixed` takes its fonts as [`push_cluster`] gives them. `fixed` holds the clusters in
+    /// the order of the text.
     fn fall_back(
         &self,
         text: &str,
         given: &[StyleRun],
-        fixed: &[(Range<u32>, u16)],
+        fixed: &[Refit],
         runs: &mut Vec<StyleRun>,
         fallback: &mut Fallback<'_>,
     ) {
@@ -1389,15 +1401,15 @@ impl Typesetter {
                     start = end;
                     continue;
                 }
-                if let Some((range, font)) = fixed.next_if(|(range, _)| range.start == start) {
-                    push_run(runs, range.clone(), *font, run.style);
-                    previous = Some((run.font, *font));
-                    start = range.end;
+                if let Some(refit) = fixed.next_if(|refit| refit.range.start == start) {
+                    let last = push_cluster(runs, text, run, refit, fallback);
+                    previous = Some((run.font, last));
+                    start = refit.range.end;
                     continue;
                 }
                 let limit = fixed
                     .peek()
-                    .map_or(run.range.end, |(range, _)| range.start.min(run.range.end))
+                    .map_or(run.range.end, |refit| refit.range.start.min(run.range.end))
                     .min(self.objects.next_start(start, run.range.end));
                 let covered =
                     self.covered_ascii_end(text, start, limit, fallback.instance(run.font));
@@ -1457,15 +1469,18 @@ impl Typesetter {
     }
 
     /// Adds to `self.refits` each grapheme cluster that it does not hold yet and whose glyphs
-    /// hold the missing glyph or do not fit its presentation, with the font for it on its own, and
-    /// returns whether one of them takes a font that it was not shaped in.
+    /// hold the missing glyph, belong to a last-resort font or do not fit its presentation, with
+    /// the font for it on its own. A cluster that lacks a glyph in that font too splits when the
+    /// font does not cover it. Returns whether a cluster takes a font that it was not shaped in.
     ///
     /// Shaping can split a grapheme cluster, as it keeps a zero width non-joiner in a cluster of
-    /// its own, so the glyphs of a grapheme cluster count together.
+    /// its own, so the glyphs of a grapheme cluster count together. The glyphs of a cluster that
+    /// took several fonts do not count again.
     fn refit(&mut self, text: &str, given: &[StyleRun], fallback: &mut Fallback<'_>) -> bool {
         let found = self.refits.len();
         let fonts = fallback.provider.fonts();
         let starts = GraphemeStarts::new(&self.analysis);
+        let mut changed = false;
         for item in &self.items {
             let instance = &fonts[usize::from(item.font)];
             let glyphs = &self.glyphs[item.glyphs.clone()];
@@ -1500,7 +1515,11 @@ impl Typesetter {
                         .map_or(shaped_end, |glyph| starts.of(glyph.cluster))
                 };
                 after = start;
-                let missing = glyphs.iter().any(|glyph| glyph.id == 0);
+                if start < item.range.start || !self.analysis.is_grapheme_boundary(end) {
+                    continue;
+                }
+                let missing =
+                    instance.font.is_last_resort() || glyphs.iter().any(|glyph| glyph.id == 0);
                 let color = instance.font.has_color_tables()
                     && glyphs.iter().any(|glyph| {
                         glyph_info(&mut self.glyph_info, instance, item.font, glyph.id).color
@@ -1515,24 +1534,35 @@ impl Typesetter {
                         .unwrap_or(end);
                     let cluster = &text[bytes(&(grapheme..grapheme_end))];
                     let fixed = self.refits[..found]
-                        .binary_search_by_key(&grapheme, |(range, _)| range.start)
-                        .is_ok();
-                    if !fixed && (missing || !fits(color, cluster)) {
-                        self.refits.push((grapheme..grapheme_end, item.font));
+                        .binary_search_by_key(&grapheme, |refit| refit.range.start);
+                    if let Ok(index) = fixed {
+                        let refit = &mut self.refits[index];
+                        if missing && !refit.splits && !fallback.draws_whole(refit.font, cluster) {
+                            refit.splits = true;
+                            changed = true;
+                        }
+                    } else if missing || !fits(color, cluster) {
+                        self.refits.push(Refit {
+                            range: grapheme..grapheme_end,
+                            font: item.font,
+                            splits: missing,
+                        });
                     }
                     grapheme = grapheme_end;
                 }
             }
         }
-        let mut changed = false;
-        for (range, font) in &mut self.refits[found..] {
-            let base = given[given.partition_point(|run| run.range.end <= range.start)].font;
-            let alone = fallback.alone(base, &text[bytes(range)]);
-            changed |= alone != *font;
-            *font = alone;
+        for refit in &mut self.refits[found..] {
+            let start = refit.range.start;
+            let base = given[given.partition_point(|run| run.range.end <= start)].font;
+            let cluster = &text[bytes(&refit.range)];
+            let alone = fallback.alone(base, cluster);
+            refit.splits &= alone == refit.font && !fallback.draws_whole(alone, cluster);
+            changed |= alone != refit.font || refit.splits;
+            refit.font = alone;
         }
-        self.refits.sort_unstable_by_key(|(range, _)| range.start);
-        self.refits.dedup_by_key(|(range, _)| range.start);
+        self.refits.sort_unstable_by_key(|refit| refit.range.start);
+        self.refits.dedup_by_key(|refit| refit.range.start);
         changed
     }
 
@@ -1646,6 +1676,7 @@ impl Typesetter {
                 script: script_run.script,
                 line_end_mark,
                 object,
+                base: None,
                 glyphs: 0..0,
             });
             start = end;
@@ -1665,8 +1696,10 @@ impl Typesetter {
         self.glyphs.clear();
         self.boundaries.clear();
         let mut advance = Advance::default();
+        let mut base = None;
         for item in &mut self.items {
             let start = self.glyphs.len();
+            item.base = base.take();
             let shaped_end = line_break_start(text, &item.range);
             if let Some(object) = item.object {
                 self.objects
@@ -1679,6 +1712,9 @@ impl Typesetter {
                     (&item.properties(), &item.line((None, None), false)),
                     &mut self.glyphs,
                 )?;
+                let instance = &fonts[usize::from(item.font)];
+                let glyphs = &mut self.glyphs[start..];
+                base = item.base_after(&self.analysis, instance, text, glyphs);
             }
             item.glyphs = start..self.glyphs.len();
             self.boundaries
@@ -4112,6 +4148,10 @@ impl Typesetter {
                     )? {
                         shape_text(instance, text, start..end, shaping, &mut self.reshaped)?;
                     }
+                    if start == item.range.start && line_start != Some(start) {
+                        let glyphs = &mut self.reshaped[first_glyph..];
+                        item.place_marks(&self.analysis, instance, text, glyphs);
+                    }
                 }
                 first_glyph..self.reshaped.len()
             } else {
@@ -5843,10 +5883,76 @@ struct Item {
     line_end_mark: Option<(u32, u32)>,
     /// The index of the held object that the item is, as [`InlineObjects::held`] keeps it.
     object: Option<usize>,
+    /// The base in another font that the marks at the item's start stack on.
+    base: Option<SplitBase>,
     glyphs: Range<usize>,
 }
 
 impl Item {
+    /// Moves the marks at the start of the item that follow a base in another font to where they
+    /// stack on it, and returns that base with the marks on it, as [`SplitBase::stack`] does.
+    ///
+    /// `glyphs` are glyphs of the item in `text`, in the font of `instance` and from the item's
+    /// start on.
+    fn place_marks(
+        &self,
+        analysis: &Analysis,
+        instance: &FontInstance,
+        text: &str,
+        glyphs: &mut [ShapedGlyph],
+    ) -> Option<SplitBase> {
+        let base = self.base?;
+        let end = (self.range.start..self.range.end)
+            .find(|&offset| analysis.is_grapheme_boundary(offset))
+            .unwrap_or(self.range.end);
+        let marks = self.range.start..end;
+        let direction = self.properties().direction;
+        let right_to_left = direction == WritingDirection::RightToLeft;
+        let drawn = cluster_slice(glyphs, 0..glyphs.len(), right_to_left, marks.clone());
+        base.stack(
+            instance,
+            &text[bytes(&marks)],
+            &mut glyphs[drawn],
+            direction,
+        )
+    }
+
+    /// Returns the base that marks in another font right after the item stack on, after
+    /// [`Self::place_marks`] moved the marks at the item's own start in all of its `glyphs`.
+    ///
+    /// A base without glyphs of its own is the end of a ligature, such as the alef of لا, and the
+    /// marks then stack on the ligature.
+    fn base_after(
+        &self,
+        analysis: &Analysis,
+        instance: &FontInstance,
+        text: &str,
+        glyphs: &mut [ShapedGlyph],
+    ) -> Option<SplitBase> {
+        let before = self.place_marks(analysis, instance, text, glyphs);
+        if analysis.is_grapheme_boundary(self.range.end) {
+            return None;
+        }
+        let Some(start) = (self.range.start..self.range.end)
+            .rev()
+            .find(|&offset| analysis.is_grapheme_boundary(offset))
+        else {
+            return before;
+        };
+        let base = start..self.range.end;
+        let direction = self.properties().direction;
+        let right_to_left = direction == WritingDirection::RightToLeft;
+        let mut drawn = cluster_slice(glyphs, 0..glyphs.len(), right_to_left, base.clone());
+        if drawn.is_empty() {
+            drawn = if right_to_left {
+                drawn.end..glyphs.len().min(drawn.end + 1)
+            } else {
+                drawn.start.saturating_sub(1)..drawn.start
+            };
+        }
+        SplitBase::of(instance, &text[bytes(&base)], &glyphs[drawn], direction)
+    }
+
     fn properties(&self) -> SegmentProperties<'static> {
         SegmentProperties {
             direction: if is_right_to_left(self.level) {
@@ -8078,24 +8184,80 @@ fn ends_with_selector(text: &str, offset: u32) -> bool {
         .is_some_and(is_variation_selector)
 }
 
-/// Gives each grapheme cluster in `fixed` the font given with it, and keeps the fonts of the rest
-/// of `runs`. `fixed` holds whole grapheme clusters in the order of the text, and each lies inside
-/// one run.
-fn give_fixed_fonts(runs: &mut Vec<StyleRun>, fixed: &[(Range<u32>, u16)]) {
+/// A grapheme cluster that shaping did not show in the first font that it took.
+struct Refit {
+    range: Range<u32>,
+    /// The font for the cluster on its own.
+    font: u16,
+    /// Whether each character of the cluster takes a font by itself, because the cluster lacks a
+    /// glyph in `font` too.
+    splits: bool,
+}
+
+/// Gives each grapheme cluster in `fixed` its fonts, as [`push_cluster`] does, and keeps the fonts
+/// of the rest of `runs`, which are the runs of `given` in the fonts that their clusters took.
+/// `fixed` holds the clusters in the order of the text.
+fn give_fixed_fonts(
+    runs: &mut Vec<StyleRun>,
+    text: &str,
+    given: &[StyleRun],
+    fixed: &[Refit],
+    fallback: &mut Fallback<'_>,
+) {
     let mut fixed = fixed.iter().peekable();
     for run in mem::take(runs) {
         let mut start = run.range.start;
-        while let Some((range, font)) = fixed.next_if(|(range, _)| range.start < run.range.end) {
-            if start < range.start {
-                push_run(runs, start..range.start, run.font, run.style);
+        if let Some(last) = runs.last() {
+            start = start.max(last.range.end);
+        }
+        while let Some(refit) = fixed.next_if(|refit| refit.range.start < run.range.end) {
+            let cluster = refit.range.start;
+            if start < cluster {
+                push_run(runs, start..cluster, run.font, run.style);
             }
-            push_run(runs, range.clone(), *font, run.style);
-            start = range.end;
+            let given = &given[given.partition_point(|run| run.range.end <= cluster)];
+            push_cluster(runs, text, given, refit, fallback);
+            start = refit.range.end;
         }
         if start < run.range.end {
             push_run(runs, start..run.range.end, run.font, run.style);
         }
     }
+}
+
+/// Adds runs for the grapheme cluster of `refit`, which lies in the style run `given` of `text`,
+/// and returns the font of its last character.
+///
+/// A cluster that splits takes a run for each of its characters, with the characters after it that
+/// draw nothing, in the font that [`Fallback::part`] gives it. Runs side by side in one font join,
+/// so such a cluster still shapes as one where its fonts agree.
+fn push_cluster(
+    runs: &mut Vec<StyleRun>,
+    text: &str,
+    given: &StyleRun,
+    refit: &Refit,
+    fallback: &mut Fallback<'_>,
+) -> u16 {
+    let range = &refit.range;
+    if !refit.splits {
+        push_run(runs, range.clone(), refit.font, given.style);
+        return refit.font;
+    }
+    let characters = &text[bytes(range)];
+    let mut font = refit.font;
+    let mut start = 0;
+    while start < characters.len() {
+        let end = characters[start..]
+            .char_indices()
+            .skip(1)
+            .find(|&(_, character)| !needs_no_glyph(character))
+            .map_or(characters.len(), |(offset, _)| start + offset);
+        font = fallback.part(given.font, font, &characters[start..end]);
+        let part = range.start + offset_of(start)..range.start + offset_of(end);
+        push_run(runs, part, font, given.style);
+        start = end;
+    }
+    font
 }
 
 /// Adds a run for the text in `range` to `runs`, joining it to the last run when that run ends

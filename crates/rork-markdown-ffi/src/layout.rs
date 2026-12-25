@@ -315,7 +315,9 @@ pub struct RmdFontMatrix {
 ///
 /// The font may show only the start of the cluster, such as a Chinese font that shows 中 but not
 /// a combining acute accent after it, and the core works out from the font's tables how much it
-/// covers.
+/// covers. When no font covers the whole cluster, `cluster` can also hold a part of one, which is
+/// one of its characters with the characters after it that draw nothing, such as a combining long
+/// stroke overlay after an emoji.
 /// `base_font` is the index of the run's font, which lacks a glyph for the cluster or draws it in
 /// the wrong presentation, such as the keycap 1️⃣ in outline glyphs. `language` holds
 /// the paragraph's language as `RmdParagraphStyle` gives it, and is null with a length of 0 when
@@ -393,7 +395,13 @@ pub type RmdCascadeFontCallback = Option<
 /// when no font does and the run font does not cover the cluster apart from those selectors. When
 /// the font that `fallback_font` gives cannot show the whole cluster and is not a last-resort font,
 /// the core asks `cascade_font` again from position 0 until a font can show it, within the same
-/// bounds. It keeps the font that it settles on for each run font, language and cluster text of at
+/// bounds. For a cluster with U+FE0F after its first character, it passes over the fonts without
+/// color glyphs in that list.
+/// When no font shows the whole cluster, each of its characters takes a font by itself. The core
+/// then asks both callbacks in the same way about each character that neither the font of the
+/// character before it nor the run font can show.
+///
+/// The core keeps the font that it settles on for each run font, language and cluster text of at
 /// most 64 bytes for as long as the state holds the provider. It therefore asks about each such
 /// cluster once, unless layouts on several threads look the same one up at about the same time. It
 /// asks about a longer cluster each time a layout needs its font. `docs/TextEngine.md` describes

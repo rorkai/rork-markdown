@@ -2435,17 +2435,21 @@ impl<'a> MarkFont<'a> {
         self.attaches && (glyph.x_offset != 0.0 || glyph.y_offset != 0.0)
     }
 
-    /// Returns the stack on `base`, the ink of a base or `None` for a base that draws none, with
-    /// `span` as the box that marks center over.
-    fn stack(&self, span: (f64, f64), base: Option<Ink>) -> MarkStack {
-        let heights = *self.heights.get_or_init(|| {
+    /// Returns the x-height and the cap height of the font in points.
+    fn heights(&self) -> (f64, f64) {
+        *self.heights.get_or_init(|| {
             let font = &self.instance.font;
             let d = f64::from(self.instance.matrix.d);
             (
                 d * font.x_height() * self.scale,
                 d * font.cap_height() * self.scale,
             )
-        });
+        })
+    }
+
+    /// Returns the stack on `base`, the ink of a base or `None` for a base that draws none, with
+    /// `span` as the box that marks center over.
+    fn stack(&self, span: (f64, f64), base: Option<Ink>) -> MarkStack {
         let ink = base.unwrap_or(Ink {
             left: span.0,
             right: span.1,
@@ -2458,7 +2462,7 @@ impl<'a> MarkFont<'a> {
             top: ink.top,
             bottom: ink.bottom,
             empty: base.is_none(),
-            heights,
+            heights: self.heights(),
         }
     }
 
@@ -2530,7 +2534,7 @@ impl<'a> MarkFont<'a> {
 
 /// The box around the ink of a glyph in points, as Core Text draws the glyph under the font's
 /// matrix, from the glyph's origin or from the start of the range and the baseline.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Ink {
     left: f64,
     right: f64,
@@ -2580,6 +2584,7 @@ impl Ink {
 
 /// The ink of a base and of the marks that Core Text has stacked on it so far, in points from the
 /// start of the range and the baseline.
+#[derive(Clone, Copy, Debug)]
 struct MarkStack {
     /// The left and right ends of the box that marks center over, which is the base's advance or
     /// the ink of a base that has no box of its own.
@@ -2656,6 +2661,114 @@ impl MarkStack {
             MarkPlacement::Enclosing => self.base.center() - ink.center(),
         };
         (x - pen, y)
+    }
+}
+
+/// The base of a grapheme cluster whose marks take other fonts than the base, with the marks that
+/// Core Text has stacked on it so far, in points from the base's pen and the baseline.
+///
+/// Core Text places a mark from another font by the rules of [`place_unattached_marks`], in text of
+/// every script and direction, with the x-height and the cap height of the mark's own font. It does
+/// so only on a base that one glyph draws, and leaves the marks after an emoji or after a letter
+/// with a vowel sign, such as กี, at the pen. That held for each mark from U+0300
+/// to U+036F, from U+0483 to U+0489 and from U+20D0 to U+20F0 that has no advance and took another
+/// font than its letter in the system font, after letters of 10 scripts that run from left to right.
+/// A nonspacing mark takes no advance on such a base, whatever its font gives it (iOS 27.2
+/// simulator, 2026-12-25).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SplitBase {
+    stack: MarkStack,
+    /// Where the pen is after the base in the order of the glyphs, which is at the base in
+    /// right-to-left text.
+    pen: f64,
+}
+
+impl SplitBase {
+    /// Returns the base that `glyphs` in the font of `instance` draw for `source`, the text of the
+    /// grapheme cluster before its marks in other fonts, or `None` when the marks stay at the pen.
+    pub(crate) fn of(
+        instance: &FontInstance,
+        source: &str,
+        glyphs: &[ShapedGlyph],
+        direction: WritingDirection,
+    ) -> Option<Self> {
+        let ([glyph], Some(first)) = (glyphs, source.chars().next()) else {
+            return None;
+        };
+        if glyph.id == 0
+            || is_mark(first)
+            || shaping_hides(first)
+            || instance.font.has_color_tables()
+            || instance.font.is_last_resort()
+        {
+            return None;
+        }
+        let marks = MarkFont::of(instance);
+        let origin = f64::from(glyph.x_offset);
+        let ink = marks
+            .ink(glyph.id)
+            .map(|ink| ink.moved(origin, glyph.y_offset));
+        Some(Self {
+            stack: marks.stack((origin, origin + glyph.x_advance), ink),
+            pen: match direction {
+                WritingDirection::LeftToRight => glyph.x_advance,
+                WritingDirection::RightToLeft => 0.0,
+            },
+        })
+    }
+
+    /// Moves the marks of `glyphs`, which the font of `instance` draws for `source`, the text of
+    /// the grapheme cluster that follows in that font, to where Core Text stacks them, and returns
+    /// the base with them on it.
+    ///
+    /// Returns `None` when the marks after them stay at the pen. That starts at the same marks as
+    /// in [`place_unattached_marks`], and at a mark that the font lacks.
+    pub(crate) fn stack(
+        mut self,
+        instance: &FontInstance,
+        source: &str,
+        glyphs: &mut [ShapedGlyph],
+        direction: WritingDirection,
+    ) -> Option<Self> {
+        let marks = MarkFont::of(instance);
+        self.stack.heights = marks.heights();
+        if direction == WritingDirection::RightToLeft {
+            glyphs.reverse();
+        }
+        let mut sources = ClusterSources::default();
+        let ids = glyphs.iter().map(|glyph| u32::from(glyph.id));
+        sources.read(&instance.font, (source, 0), ids, None);
+        let mut order: Vec<_> = (0..glyphs.len())
+            .filter_map(|slot| {
+                let (key, character) = sources.character(slot)?;
+                Some((key, slot, character))
+            })
+            .collect();
+        order.sort_unstable_by_key(|&(key, ..)| key);
+        let mut stacks = order.len() == glyphs.len() && !instance.font.is_last_resort();
+        for (_, slot, character) in order {
+            let glyph = &mut glyphs[slot];
+            let placement = mark_placement(character).filter(|_| {
+                stacks
+                    && glyph.id != 0
+                    && (glyph.x_advance == 0.0 || is_nonspacing_mark(character))
+                    && !marks.is_base(glyph.id)
+            });
+            let Some(placement) = placement else {
+                stacks = false;
+                break;
+            };
+            glyph.x_advance = 0.0;
+            if let Some(ink) = marks.ink(glyph.id) {
+                let (x, y) = self.stack.place(ink, placement, self.pen);
+                glyph.x_offset = narrow(x);
+                glyph.y_offset = narrow(y);
+            }
+        }
+        if direction == WritingDirection::RightToLeft {
+            glyphs.reverse();
+        }
+        stacks.then_some(self)
     }
 }
 
