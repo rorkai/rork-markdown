@@ -41,7 +41,8 @@ pub const INK_TOLERANCE: f64 = 1.0 / 64.0;
 ///
 /// A display list rounds its positions to `f32` values, so lines that add up to 182 points can end
 /// at 182.0000038. A line whose box would end within that error of the top of the next line ends at
-/// that top.
+/// that top, and a bottom that passes a whole point by no more than that error does not make the
+/// unit a point taller.
 pub const POSITION_ERROR: f64 = f32::EPSILON as f64;
 
 /// A paragraph of a unit, which the typesetter laid out on its own.

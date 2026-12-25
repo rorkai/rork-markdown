@@ -49,17 +49,8 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// The height in points, which holds every line.
     ///
-    /// It is the lowest bottom of a line rounded up to a whole point. A bottom that passes a whole
-    /// point by no more than ``positionError`` of the bottom rounds down to it instead.
+    /// It is the lowest bottom of a line rounded up to a whole point.
     package private(set) var height: CGFloat = 0
-
-    /// The largest error of a position that the core gives, as a fraction of the position.
-    ///
-    /// The core rounds its positions to `Float` values, so lines that add up to 182 points can
-    /// end at 182.0000038, and lines that add up to 41,100 points at 41,100.0016. A line whose
-    /// box would end within that error of the top of the next line ends at that top, and a line
-    /// whose box would pass the ``height`` by no more than that error ends at the height.
-    package static let positionError = CGFloat(Float.ulpOfOne)
 
     /// The lines from top to bottom.
     package private(set) var lines: [LaidOutLine] = []

@@ -10,7 +10,7 @@
 //! module puts these together, breaking a paragraph into lines at a width and writing the lines as
 //! line groups. The [`geometry`] module finds where carets, selections and ranges of text lie in
 //! those lines.
-//! The [`unit`] module stacks the paragraphs of a block and finds where their backgrounds, links,
+//! The [`mod@unit`] module stacks the paragraphs of a unit and finds where their backgrounds, links,
 //! strikethroughs and underlines lie.
 //! The [`table`] module sets the widths of a table's columns from the measures of its cells.
 //! The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and the
