@@ -478,11 +478,30 @@ func emptyParagraphKeepsItsDirection() throws {
     #expect(abs(core.lines[1].bounds.minX - textKit.lines[1].bounds.minX) < 0.01)
 }
 
-@Test("A line keeps its ink clear of the ink of an earlier paragraph")
-func inkStaysClearAcrossParagraphs() throws {
+/// A block that shows each of its source lines on a line of its own.
+enum LineBlock: CaseIterable, Sendable {
+    /// Code, whose lines the core lays out as one paragraph.
+    case code
+
+    /// HTML, whose lines are a paragraph each.
+    case html
+
+    func document(lines: [String]) -> TestDocument {
+        switch self {
+        case .code: TestDocument([.code(info: "", lines: lines)])
+        case .html: TestDocument([.html(lines: lines)])
+        }
+    }
+}
+
+@Test(
+    "A line of code or HTML keeps its ink clear of the ink of an earlier line",
+    arguments: LineBlock.allCases
+)
+func inkStaysClearAcrossParagraphs(kind: LineBlock) throws {
     let fonts = try CoreFontState()
     func pitch(of lines: [String]) throws -> CGFloat {
-        let document = TestDocument([.code(info: "", lines: lines)])
+        let document = kind.document(lines: lines)
         let block = try #require(document.blocks.first)
         let layout = try #require(
             try CoreBlockLayout(
@@ -511,12 +530,14 @@ func inkStaysClearAcrossParagraphs() throws {
     "Empty paragraphs take lines as in TextKit 2",
     arguments: [
         ["\u{2029}"], ["\u{2029}\u{2029}"], ["\u{2029}b"], ["a\u{2029}"], ["a\u{2029}\u{2029}b"],
-        ["\u{2029}\u{2029}b"], ["a", "\u{2028}"],
-    ]
+        ["\u{2029}\u{2029}b"], ["a", "\u{2028}"], ["a", "", "", "b"],
+        [String(repeating: "a", count: 4_096), "", "", "b", "c"],
+    ],
+    LineBlock.allCases
 )
-func emptyParagraphsTakeLines(lines: [String]) throws {
+func emptyParagraphsTakeLines(lines: [String], kind: LineBlock) throws {
     let style = TextSize.standard.style
-    let document = TestDocument([.code(info: "", lines: lines)])
+    let document = kind.document(lines: lines)
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
     let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
@@ -617,6 +638,51 @@ func lineBoxesHoldBaselines(pointSize: CGFloat) throws {
     #expect(layout.textRange(onLinesIn: first.baseline..<(first.baseline + 0.01)).lowerBound == 0)
 }
 
+@Test("Carets, hit tests and selections in a line of code do not depend on the lines around it")
+func codeLinesKeepTheirGeometry() throws {
+    let fonts = try CoreFontState()
+    let lines = [
+        "func size(of text: String) -> Int {", "", "\treturn text.count  ", "}",
+        "let greeting = \"\u{05E9}\u{05DC}\u{05D5}\u{05DD}, 世界 👩‍💻\"", "e\u{0301} = 1",
+    ]
+    func layout(of lines: [String]) throws -> CoreBlockLayout {
+        try coreLayout(of: TestDocument([.code(info: "", lines: lines)]), fonts: fonts)
+    }
+    let whole = try layout(of: lines)
+    try #require(whole.lines.count == lines.count)
+    for (index, line) in lines.enumerated() where !line.isEmpty {
+        let start = whole.start(ofLine: index)
+        let alone = try layout(of: [line])
+        let down = whole.lines[index].baseline - alone.lines[0].baseline
+        for offset in 0...line.utf16.count {
+            let caret = whole.caretRect(at: start + offset)
+            #expect(abs(caret.minX - alone.caretRect(at: offset).minX) < 0.01)
+            #expect(whole.lines[index].bounds.minY < caret.midY)
+            #expect(whole.lines[index].bounds.maxY > caret.midY)
+            let selection = whole.selectionRects(in: start..<start + offset).map(\.rect)
+            let expected = alone.selectionRects(in: 0..<offset).map(\.rect)
+            #expect(selection.map(\.minX) == expected.map(\.minX))
+            #expect(selection.map(\.maxX) == expected.map(\.maxX))
+        }
+        for x in stride(from: 0, to: alone.contentWidth, by: 5) {
+            let middle = alone.lines[0].bounds.midY
+            let hit = whole.offset(closestTo: CGPoint(x: x, y: middle + down))
+            #expect(hit == start + alone.offset(closestTo: CGPoint(x: x, y: middle)))
+        }
+    }
+}
+
+@Test("Thirty-two short lines of code take less than 1,000 bytes each")
+func codeLinesShareOneText() throws {
+    let lines = (10..<42).map { "let value\($0) = \($0)" }
+    let layout = try coreLayout(
+        of: TestDocument([.code(info: "", lines: lines)]),
+        fonts: CoreFontState()
+    )
+    #expect(layout.lines.count == lines.count)
+    #expect(layout.retainedBytes < 1_000 * lines.count)
+}
+
 @Test("A line that does not wrap and holds more tabs than the core places is left to TextKit")
 func longTabbedCodeLineIsLeftToTextKit() throws {
     let document = TestDocument([
@@ -694,11 +760,12 @@ func zeroWidthSetsNoLimit() throws {
 
 @Test(
     "A paragraph that ends with a line break before another takes whole lines",
-    arguments: ["\u{2028}", "\u{0C}", "\u{85}"]
+    arguments: ["\u{2028}", "\u{0C}", "\u{85}"],
+    LineBlock.allCases
 )
-func lineBreakBeforeParagraphTakesWholeLines(lineBreak: String) throws {
+func lineBreakBeforeParagraphTakesWholeLines(lineBreak: String, kind: LineBlock) throws {
     let style = TextSize.standard.style
-    let document = TestDocument([.code(info: "", lines: [lineBreak, "text"])])
+    let document = kind.document(lines: [lineBreak, "text"])
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
     let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)

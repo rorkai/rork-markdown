@@ -18,7 +18,7 @@ An app that adds the package by its URL never runs the script. A release therefo
 
 ## Releasing
 
-A release is a tag such as `0.1.0`, or `0.1.0-beta.1` for a version that `from: "0.1.0"` does not pick up. `scripts/tag-release.sh` replaces the path of the binary target in `Package.swift` with the URL and the checksum of the zip, commits that change on top of the released commit and tags it. Only the tag holds the commit. If it were on `main`, a later checkout of `main` would link an old core under newer Swift code.
+A release is a tag such as `0.1.0`, or `0.1.0-beta.1` for a version that `from: "0.1.0"` does not pick up. `scripts/tag-release.sh` replaces the path of the binary target in `Package.swift` with the URL and the checksum of the zip, and writes the version into the line that installs the library in the README. It commits both changes on top of the released commit and tags it. Only the tag holds the commit. If it were on `main`, a later checkout of `main` would link an old core under newer Swift code. The README on `main` gets the version with a pull request after the release.
 
 To release, start the Release workflow from `main` with the version. It stops if the version has another form, if CI has not passed on the commit or if the tag exists. It then builds the xcframework without a cache, checks `NOTICE` and runs `scripts/check-release.sh` with Xcode 26.6 and 27.2. The last job uploads the zip to a draft release, pushes the tag and publishes the draft. Its notes are the pull requests that GitHub lists since the previous release, and the job stops if there are none. Only this job may write to the repository. It runs in the `release` environment, where the repository's settings can ask for an approval first.
 

@@ -85,6 +85,21 @@ func deepFormulaShowsItsSource() async throws {
     #expect(isTypeset(closed))
 }
 
+@MainActor
+@Test(
+    "A paragraph with more than 256 tabs is left to TextKit also when a formula on two source lines divides them",
+    arguments: [(100, true), (129, false)]
+)
+func formulaDoesNotDivideTheTabs(tabsOnEachSide: Int, usesCore: Bool) async throws {
+    let tabs = String(repeating: "\t", count: tabsOnEachSide)
+    let document = mathDocument()
+    document.update(text: "a\(tabs)\\(x\ny\\)\(tabs)b", isComplete: true)
+    await document.layout.laidOut()
+    let layout = try #require(units(of: document).first?.layout)
+    #expect((layout is CoreBlockLayout) == usesCore)
+    #expect(layout.formulas.count == (usesCore ? 1 : 0))
+}
+
 @Test("A formula that showed its source while it was open keeps it once it closes")
 func formulaKeepsTheSourceItShowed() throws {
     let parser = try CoreParser(mathDelimiters: .all)
