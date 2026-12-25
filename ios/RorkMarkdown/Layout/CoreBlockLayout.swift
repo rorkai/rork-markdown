@@ -187,9 +187,19 @@ package final class CoreBlockLayout: UnitLayout {
     /// The first read of ``horizontalInkExtent`` or ``drawingBounds`` measures the ink.
     package var largestGlyphInk: LargestGlyphInk? { measuredInk?.largestGlyphs }
 
-    private var measuredInk: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk)?
+    /// What ``measureInk()`` finds.
+    ///
+    /// The extent is measured from the left edge of the block, and the reach from the origin of a
+    /// glyph.
+    private typealias Ink = (
+        extent: ClosedRange<CGFloat>?,
+        largestGlyphs: LargestGlyphInk,
+        glyphReach: ClosedRange<CGFloat>
+    )
 
-    private var ink: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
+    private var measuredInk: Ink?
+
+    private var ink: Ink {
         if let measuredInk {
             return measuredInk
         }
@@ -402,6 +412,26 @@ package final class CoreBlockLayout: UnitLayout {
     /// states.
     private static let maximumTabsOnLine = 256
 
+    /// Returns whether the core places every tab of a range of a text on the line that it belongs
+    /// to.
+    ///
+    /// A line separator does not start the count again, because one inside an inline formula breaks
+    /// no line.
+    private static func placesTabs(in range: NSRange, of characters: NSString) -> Bool {
+        var count = 0
+        for unit in characters.substring(with: range).utf16 {
+            if endsParagraph(unit) {
+                count = 0
+            } else if unit == 0x09 {
+                count += 1
+                if count > maximumTabsOnLine {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
     /// Returns whether a UTF-16 code unit ends a line, so that a paragraph that holds nothing but
     /// it is empty to TextKit 2.
     ///
@@ -414,21 +444,42 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
+    /// The most UTF-16 code units of a paragraph that several lines of code share.
+    private static let longestSharedParagraph = 4_096
+
     /// Returns the UTF-16 ranges of the paragraphs of ``text``, each with the separator that ends
     /// it.
     ///
     /// Text that ends with a separator has no paragraph after it, because the core gives the empty
     /// line that TextKit 2 shows there. Empty text has no paragraphs.
+    ///
+    /// The lines of a code block at the root share paragraphs. They all have one style, one
+    /// direction and no space between them, so the core places them alike either way, and one text
+    /// for 32 lines takes about 600 bytes a line less than a text for each. A shared paragraph
+    /// holds at most ``longestSharedParagraph`` code units, not counting empty lines at its end,
+    /// because the core holds the glyphs of a whole text at once while it lays it out. A longer
+    /// line has a paragraph of its own.
     private func paragraphRanges() -> [NSRange] {
         let characters = text as NSString
         var ranges: [NSRange] = []
         var start = 0
+        func addLine(endingAt end: Int) {
+            let length = end - start
+            let isEmpty = Self.endsParagraph(characters.character(at: start))
+            if rootKind == .code, let last = ranges.last,
+                isEmpty || last.length + length <= Self.longestSharedParagraph
+            {
+                ranges[ranges.count - 1].length += length
+            } else {
+                ranges.append(NSRange(location: start, length: length))
+            }
+            start = end
+        }
         for offset in 0..<textLength where Self.endsParagraph(characters.character(at: offset)) {
-            ranges.append(NSRange(location: start, length: offset + 1 - start))
-            start = offset + 1
+            addLine(endingAt: offset + 1)
         }
         if start < textLength {
-            ranges.append(NSRange(location: start, length: textLength - start))
+            addLine(endingAt: textLength)
         }
         return ranges
     }
@@ -477,10 +528,10 @@ package final class CoreBlockLayout: UnitLayout {
             formulas = formulas.dropFirst(paragraphFormulas.count)
             let paragraphAttachments = attachments.prefix { $0.location < NSMaxRange(range) }
             attachments = attachments.dropFirst(paragraphAttachments.count)
-            var paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
-            if paragraphText.utf16.count(where: { $0 == 0x09 }) > Self.maximumTabsOnLine {
+            guard Self.placesTabs(in: range, of: characters) else {
                 return false
             }
+            var paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
             var coreStyle = Self.coreStyle(of: paragraphStyle, width: wrappingWidth)
             let coreAttachments = Self.coreAttachments(
                 paragraphAttachments,
@@ -2134,7 +2185,7 @@ package final class CoreBlockLayout: UnitLayout {
         return false
     }
 
-    private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
+    private func measureInk() -> Ink {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         for index in lines.indices where formulaCard(onLine: index) == nil {
             ink.add(blockDrawing.glyphRuns(onLine: index))
@@ -2160,7 +2211,7 @@ package final class CoreBlockLayout: UnitLayout {
         for marker in shapes.listMarkers {
             ink.add(marker.frame.minX...marker.frame.maxX)
         }
-        return (ink.drawnExtent, ink.largestGlyphs)
+        return (ink.drawnExtent, ink.largestGlyphs, ink.glyphReach)
     }
 
     private func measureDrawingBounds() -> CGRect {
@@ -2352,7 +2403,11 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         rectangles += shapes.listMarkerRectangles(lines: range)
-        let runs = glyphRuns(lines: RangeSet(range), drawingIn: heights)
+        let runs = blockDrawing.glyphRuns(
+            lines: range,
+            drawingIn: heights,
+            origins: glyphOrigins(drawnIn: context)
+        )
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
         }
@@ -2406,6 +2461,22 @@ package final class CoreBlockLayout: UnitLayout {
             return 0..<0
         }
         return area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
+    }
+
+    /// Returns the x coordinates that hold the origins of the glyphs that a context draws some of.
+    ///
+    /// The measured ink of the block's glyphs tells how far they reach from their origins. A context
+    /// as wide as the block's content needs no measurement, because it draws every glyph.
+    private func glyphOrigins(drawnIn context: CGContext) -> Range<CGFloat> {
+        let area = context.boundingBoxOfClipPath
+        guard !area.isNull else {
+            return 0..<0
+        }
+        guard area.minX > 0 || area.maxX < contentWidth else {
+            return BlockDrawing.allOrigins
+        }
+        let reach = ink.glyphReach
+        return area.minX - reach.upperBound..<area.maxX - reach.lowerBound
     }
 
     /// Returns the pixels per point of a context.

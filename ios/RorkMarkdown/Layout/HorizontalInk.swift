@@ -7,6 +7,12 @@ struct HorizontalInk {
     /// The sizes of the largest ink among the glyphs added.
     private(set) var largestGlyphs = LargestGlyphInk()
 
+    /// How far drawing reaches from the origin of a glyph added, to the left as a negative
+    /// distance and to the right.
+    ///
+    /// It holds the 2 points that ``drawnExtent`` adds on each side.
+    private(set) var glyphReach: ClosedRange<CGFloat> = -2...2
+
     private var minX = CGFloat.infinity
     private var maxX = -CGFloat.infinity
     private let glyphInkBounds: GlyphInkBounds
@@ -50,6 +56,9 @@ struct HorizontalInk {
                 if !glyphBounds.isNull {
                     minX = min(minX, position.x + glyphBounds.minX)
                     maxX = max(maxX, position.x + glyphBounds.maxX)
+                    let left = min(glyphReach.lowerBound, glyphBounds.minX - 2)
+                    let right = max(glyphReach.upperBound, glyphBounds.maxX + 2)
+                    glyphReach = left...right
                     largestGlyphs.add(glyphBounds, isColor: isColor)
                 }
             }
