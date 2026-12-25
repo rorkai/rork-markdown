@@ -164,6 +164,39 @@ func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
 }
 
 @MainActor
+@Test(
+    "A reader inside a reply keeps their text when its row gets other content below or above it",
+    arguments: [false, true],
+    [false, true]
+)
+func readerInsideAReplyKeepsTheirTextWhenItsRowGetsOtherContent(
+    isAbove: Bool,
+    isCentered: Bool
+) async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.view.layoutIfNeeded()
+    let offset = list.view.contentOffset.y
+    list.addContentToTheRow(height: 50, isAbove: isAbove, isCentered: isCentered)
+
+    #expect(abs(list.view.contentOffset.y - offset - (isAbove ? 50 : 0)) < 1)
+}
+
+@MainActor
+@Test("A reader at the end of a chat that opens there stays there when a reply's row gets buttons")
+func readerAtTheEndOfAChatThatOpensThereSeesButtonsBelowAReply() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    list.view.contentOffset.y = list.end
+    list.view.layoutIfNeeded()
+    list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
+
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
 @Test("A reader keeps their text when a reply grows above its last lines on the screen")
 func readerBelowTheLastLinesOfAReplyKeepsTheirText() async throws {
     let list = try await ListWithRowsAroundAReply()
@@ -516,6 +549,22 @@ private final class ListWithRowsAroundAReply {
     func resizeReplyView() {
         surface.frame.size.height = document.layout.height
         surface.layoutIfNeeded()
+    }
+
+    /// Makes the row of the reply taller for other content below or above the reply, such as a row
+    /// of buttons.
+    ///
+    /// A cell with a hosting configuration centers the taller content until it takes the new height
+    /// itself.
+    func addContentToTheRow(height: CGFloat, isAbove: Bool, isCentered: Bool) {
+        let top = surface.frame.minY + (isAbove ? height : 0)
+        surface.frame.origin.y = isCentered ? top - height / 2 : top
+        surface.setNeedsLayout()
+        surface.layoutIfNeeded()
+        grow([2: height])
+        surface.frame.origin.y = top
+        surface.setNeedsLayout()
+        window.layoutIfNeeded()
     }
 
     /// Gives the row of the reply the height of its layout.
