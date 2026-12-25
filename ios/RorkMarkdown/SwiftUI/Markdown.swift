@@ -132,8 +132,6 @@ public struct Markdown: View {
     /// - A ligature that a script requires, such as that of an Arabic lam and alef, takes the color
     ///   of its first letter, also when a link or another style starts inside it. A vowel mark on
     ///   the later letter takes that color too.
-    /// - A mark that no font holds together with the letter before it, such as U+0332 after the
-    ///   Devanagari letter ka, shows as the box of a missing glyph.
     /// - Text in a font that the core cannot use, such as one with an OpenType feature set to a
     ///   value above 255, shows in the system font. Its formulas show their source and its images
     ///   their alternative text.

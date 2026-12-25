@@ -29,8 +29,7 @@ package import UIKit
 /// `ل[له](https://example.com)` in Geeza Pro (iOS 27.2 simulator, 2026-12-25).
 ///
 /// A vertical tab, and each tab after the 256th of a paragraph, lays out as a space. ``text`` keeps
-/// the original characters. A mark that no font holds together with the letter before it draws as
-/// the box that the letter's font has for a missing glyph.
+/// the original characters.
 ///
 /// You can build a layout on any thread, but only one thread may use it at a time. Layouts that
 /// share a font state can be built at the same time.

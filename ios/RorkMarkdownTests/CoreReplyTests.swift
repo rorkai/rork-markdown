@@ -744,18 +744,43 @@ func formulaBesideARefusedFontShowsItsSource() async throws {
     #expect(glyphCount >= "Some code and x^2.".count)
 }
 
+/// The general combining marks, those for symbols, such as an enclosing circle, and the Cyrillic
+/// ones.
+private let commonMarks = [0x0300...0x036F, 0x0483...0x0489, 0x20D0...0x20F0]
+    .flatMap { $0.compactMap(Unicode.Scalar.init) }
+
+/// Returns whether a unit draws the box of a missing glyph, or a glyph of the last-resort font,
+/// which stands for a whole range of characters.
 @MainActor
-@Test("A mark that no font holds together with its base letter draws as a missing glyph")
-func markThatNoFontHoldsWithItsBaseDrawsAMissingGlyph() async throws {
-    let reply = await laidOutReply("\u{0915}\u{0332}\n\n\u{0628}\u{20DD}", engine: .core)
-    let units = allUnits(of: reply)
-    try #require(units.count == 2)
-    for unit in units {
-        let layout = try #require(unit.layout as? CoreBlockLayout)
-        let glyphs = layout.glyphRuns(lines: layout.lines.indices).flatMap(\.glyphs)
-        #expect(glyphs.contains(0) && glyphs.contains { $0 != 0 })
-        #expect(layout.text.utf16.count == 2)
+private func drawsBox(_ unit: PlacedUnit) -> Bool {
+    unit.layout.glyphRuns(lines: unit.layout.lines.indices).contains { run in
+        run.glyphs.contains(0) || CTFontCopyPostScriptName(run.font) as String == "LastResort"
     }
+}
+
+@MainActor
+@Test(
+    "A mark draws as a box only where TextKit draws a box too",
+    arguments: [
+        "a", "\u{0430}", "\u{03B1}", "\u{0628}", "\u{05E9}", "\u{0915}", "\u{0E01}", "\u{4E2D}",
+        "\u{1F600}", "\u{2764}\u{FE0F}", "\u{1F469}\u{200D}\u{1F4BB}", "\u{1F1EB}\u{1F1F7}",
+    ]
+)
+func markDrawsAsABoxOnlyWhereTextKitDrawsOne(base: String) async throws {
+    let clusters = commonMarks.map { base + String($0) }
+    let text = clusters.joined(separator: "\n\n")
+    let core = allUnits(of: await laidOutReply(text, engine: .core))
+    let textKit = allUnits(of: await laidOutReply(text, engine: .textKit))
+    try #require(core.count == clusters.count && textKit.count == clusters.count)
+    let boxes = zip(commonMarks, zip(core, textKit))
+        .filter { drawsBox($1.0) && !drawsBox($1.1) }
+        .map { String($0.0.value, radix: 16) }
+    #expect(boxes.isEmpty)
+    #expect(
+        zip(core, clusters).allSatisfy {
+            $0.layout.text.unicodeScalars.elementsEqual($1.unicodeScalars)
+        }
+    )
 }
 
 @MainActor

@@ -164,6 +164,79 @@ func readerWhoLeftTheEndStaysAsRowsGrow() async throws {
 }
 
 @MainActor
+@Test(
+    "A reader inside a reply keeps their text when its row gets other content below or above it",
+    arguments: [false, true],
+    [false, true]
+)
+func readerInsideAReplyKeepsTheirTextWhenItsRowGetsOtherContent(
+    isAbove: Bool,
+    isCentered: Bool
+) async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.view.layoutIfNeeded()
+    let offset = list.view.contentOffset.y
+    list.addContentToTheRow(height: 50, isAbove: isAbove, isCentered: isCentered)
+
+    #expect(abs(list.view.contentOffset.y - offset - (isAbove ? 50 : 0)) < 1)
+}
+
+@MainActor
+@Test("A reader keeps the text below a bar when a reply that ends behind the bar gets buttons")
+func readerBelowABarKeepsTheirTextWhenAReplyBehindItGetsButtons() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    list.grow([3: 600])
+    list.view.contentInset.top = 80
+    list.scrollToEnd(of: 2, showing: 100)
+    list.scrollToEnd(of: 2, showing: 30)
+    let offset = list.view.contentOffset.y
+    list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
+
+    #expect(abs(list.view.contentOffset.y - offset - 50) < 1)
+}
+
+@MainActor
+@Test("A reader at the end of a chat that opens there stays there when a reply's row gets buttons")
+func readerAtTheEndOfAChatThatOpensThereSeesButtonsBelowAReply() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    list.view.contentOffset.y = list.end
+    list.view.layoutIfNeeded()
+    list.grow([1: 16])
+    list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
+
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test(
+    "A scroll by the app from inside a reply to the end follows it as a row above gets shorter",
+    arguments: [false, true]
+)
+func scrollFromInsideAReplyToTheEndFollowsIt(isFirstScroll: Bool) async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    if !isFirstScroll {
+        list.scrollToEnd()
+    }
+    list.view.contentOffset.y = list.end - 300
+    list.view.layoutIfNeeded()
+    if isFirstScroll {
+        list.grow([3: 16])
+    }
+
+    list.view.contentOffset.y = list.end
+    list.grow([1: -16])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    await list.stream(titled(44))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
 @Test("A reader keeps their text when a reply grows above its last lines on the screen")
 func readerBelowTheLastLinesOfAReplyKeepsTheirText() async throws {
     let list = try await ListWithRowsAroundAReply()
@@ -516,6 +589,22 @@ private final class ListWithRowsAroundAReply {
     func resizeReplyView() {
         surface.frame.size.height = document.layout.height
         surface.layoutIfNeeded()
+    }
+
+    /// Makes the row of the reply taller for other content below or above the reply, such as a row
+    /// of buttons.
+    ///
+    /// A cell with a hosting configuration centers the taller content until it takes the new height
+    /// itself.
+    func addContentToTheRow(height: CGFloat, isAbove: Bool, isCentered: Bool) {
+        let top = surface.frame.minY + (isAbove ? height : 0)
+        surface.frame.origin.y = isCentered ? top - height / 2 : top
+        surface.setNeedsLayout()
+        surface.layoutIfNeeded()
+        grow([2: height])
+        surface.frame.origin.y = top
+        surface.setNeedsLayout()
+        window.layoutIfNeeded()
     }
 
     /// Gives the row of the reply the height of its layout.
