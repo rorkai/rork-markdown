@@ -8622,7 +8622,242 @@ fn a_font_that_covers_only_the_start_of_a_cluster_gives_way_to_the_first_cascade
     assert_eq!(provider.runs("中\u{301}", &[(5, 0)])?, [(3, 0, 2)]);
     assert_eq!(provider.cascade_calls, 3);
     provider.cascade = vec![2];
-    assert_eq!(provider.runs("中\u{301}", &[(5, 0)])?, [(1, 0, 2)]);
+    assert_eq!(
+        provider.runs("中\u{301}", &[(5, 0)])?,
+        [(1, 0, 1), (2, 1, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_characters_of_a_cluster_that_no_font_covers_take_fonts_of_their_own()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a\u{301}\u{302}", 500)]).instance()?,
+        TestFont::new(&[("中\u{302}", 1000)]).instance()?,
+        TestFont::new(&[("\u{303}\u{301}", 0)]).instance()?,
+    ];
+    let picks = [
+        ("中", 1),
+        ("中\u{301}", 1),
+        ("中\u{302}\u{301}", 1),
+        ("中\u{303}\u{301}", 1),
+        ("\u{303}", 2),
+    ];
+    let mut provider = Provider::new(fonts, &picks, &[]);
+    assert_eq!(
+        provider.runs("中\u{301}中", &[(8, 0)])?,
+        [(1, 0, 1), (0, 1, 1), (1, 2, 1)]
+    );
+    assert_eq!(
+        provider.runs("中\u{302}\u{301}a", &[(8, 0)])?,
+        [(1, 0, 2), (0, 2, 1), (0, 3, 1)]
+    );
+    assert_eq!(
+        provider.runs("a中\u{303}\u{301}", &[(8, 0)])?,
+        [(0, 0, 1), (1, 1, 1), (2, 2, 2)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_that_shaping_composes_or_decomposes_keeps_a_font_without_its_characters()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("e", 500), ("é", 600)]).instance()?,
+        TestFont::new(&[("\u{301}", 0)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("\u{301}", 1)], &[]);
+    assert_eq!(provider.runs("e\u{301}", &[(3, 0)])?, [(0, 0, 2)]);
+    let fonts = vec![
+        TestFont::new(&[("ก", 500), ("\u{E33}", 600)]).instance()?,
+        TestFont::new(&[("ก", 500), ("\u{E4D}", 0), ("\u{E32}", 600)]).instance()?,
+    ];
+    let mut provider = Provider::new(fonts, &[("ก\u{E33}", 1)], &[]);
+    assert_eq!(provider.runs("ก\u{E33}", &[(6, 0)])?, [(1, 0, 2)]);
+    Ok(())
+}
+
+#[test]
+fn an_emoji_with_a_mark_takes_a_cascade_font_without_color_glyphs_unless_u_fe0f_follows_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a\u{336}", 500)]).instance()?,
+        TestFont::new(&[("❤☕", 1000)])
+            .table(*b"COLR", color_layers(1))
+            .instance()?,
+        TestFont::new(&[("❤☕\u{336}", 1000)]).instance()?,
+    ];
+    let picks = [
+        ("❤\u{FE0F}\u{336}", 1),
+        ("❤\u{336}", 1),
+        ("☕\u{336}", 1),
+        ("❤\u{FE0E}\u{200D}❤\u{FE0F}\u{336}", 1),
+    ];
+    let mut provider = Provider::new(fonts, &picks, &[2]);
+    assert_eq!(
+        provider.runs("❤\u{FE0F}\u{336}", &[(8, 0)])?,
+        [(1, 0, 2), (0, 2, 1)]
+    );
+    assert_eq!(provider.runs("❤\u{336}", &[(5, 0)])?, [(2, 0, 2)]);
+    assert_eq!(provider.runs("☕\u{336}", &[(5, 0)])?, [(2, 0, 2)]);
+    assert_eq!(
+        provider.runs("❤\u{FE0E}\u{200D}❤\u{FE0F}\u{336}", &[(17, 0)])?,
+        [(2, 0, 6)]
+    );
+    Ok(())
+}
+
+/// Returns a font with glyphs for `character`, whose ink is 800 units wide and 900 high, and for
+/// U+0301 after it.
+fn base_and_acute(character: &'static str) -> Result<FontInstance, font::Error> {
+    TestFont::new(&[(character, 1000), ("\u{301}", 0)])
+        .outline(1, (100, 900), (-100, 800))
+        .outline(2, (-300, -100), (0, 200))
+        .instance()
+}
+
+/// Returns a font with a glyph for `mark`, whose ink is 200 units wide and high.
+fn mark_below(mark: &'static str, advance: u16) -> Result<FontInstance, font::Error> {
+    TestFont::new(&[(mark, advance)])
+        .outline(1, (-300, -100), (-200, 0))
+        .instance()
+}
+
+/// The font, the x position and the vertical offset of a glyph.
+type PlacedGlyph = (u16, f32, f32);
+
+/// Returns where the glyphs of `text` in the first font of `provider` lie at `width`.
+fn placed_glyphs(
+    provider: &mut Provider,
+    text: &str,
+    width: f64,
+) -> Result<Vec<PlacedGlyph>, Box<dyn std::error::Error>> {
+    let runs = [StyleRun {
+        range: 0..u32::try_from(text.len())?,
+        font: 0,
+        style: 0,
+    }];
+    let mut groups = Vec::new();
+    Typesetter::new().lay_out_with_fallback(
+        text,
+        &runs,
+        &[],
+        provider,
+        &FallbackCache::new(),
+        &ParagraphStyle {
+            width,
+            ..ParagraphStyle::default()
+        },
+        &mut groups,
+    )?;
+    let group = &groups[0];
+    let mut glyphs = Vec::new();
+    for run in &group.runs {
+        for index in run.first_glyph..run.first_glyph + run.glyph_count {
+            let offset = if run.has_vertical_offsets {
+                let first = run.first_vertical_offset + index - run.first_glyph;
+                group.vertical_offsets[usize::try_from(first)?]
+            } else {
+                0.0
+            };
+            let x = run.x + group.glyphs[usize::try_from(index)?].x;
+            glyphs.push((run.font, x, offset));
+        }
+    }
+    Ok(glyphs)
+}
+
+#[test]
+fn marks_from_other_fonts_stack_on_the_base_that_one_glyph_draws()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500), ("\u{328}", 0), (" ", 250), ("V", 500)])
+            .outline(2, (-300, -100), (-200, 0))
+            .table(*b"GPOS", kerning(3, 4, -100))
+            .instance()?,
+        base_and_acute("中")?,
+        base_and_acute("ש")?,
+        mark_below("\u{327}", 0)?,
+        TestFont::new(&[("\u{20DD}", 0)])
+            .outline(1, (-1000, 0), (-300, 700))
+            .instance()?,
+        base_and_acute("b")?,
+        TestFont::new(&[("f", 500), ("i", 500), ("\u{E000}", 1000)])
+            .outline(3, (100, 900), (-100, 800))
+            .table(*b"GSUB", ligature(1, 2, 3))
+            .instance()?,
+    ];
+    let picks = [
+        ("中\u{327}\u{20DD}", 1),
+        ("ש\u{327}\u{20DD}", 2),
+        ("\u{327}", 3),
+        ("\u{20DD}", 4),
+        ("b\u{328}", 5),
+        ("f", 6),
+        ("i\u{327}", 6),
+    ];
+    let mut provider = Provider::new(fonts, &picks, &[]);
+    assert_eq!(
+        placed_glyphs(&mut provider, "中\u{327}\u{20DD}", 100.0)?,
+        [(1, 0.0, 0.0), (3, 7.0, 1.0), (4, 10.0, -1.5)]
+    );
+    assert_eq!(
+        placed_glyphs(&mut provider, "ש\u{327}\u{20DD}", 100.0)?,
+        [(4, 100.0, -1.5), (3, 97.0, 1.0), (2, 90.0, 0.0)]
+    );
+    assert_eq!(
+        placed_glyphs(&mut provider, "fi\u{327}", 100.0)?,
+        [(6, 0.0, 0.0), (3, 7.0, 1.0)]
+    );
+    for width in [100.0, 20.0] {
+        let glyphs = placed_glyphs(&mut provider, "b\u{328} VV", width)?;
+        assert_eq!(glyphs[1], (0, 7.0, 1.0));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mark_from_another_font_takes_no_advance_on_a_letter_and_stays_at_the_pen_beside_a_box()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = vec![
+        TestFont::new(&[("a", 500)]).instance()?,
+        base_and_acute("가")?,
+        mark_below("\u{321}", 400)?,
+        mark_below("\u{327}", 0)?,
+        TestFont::new(&[("\u{378}", 1000), ("\u{310}", 0)])
+            .outline(1, (100, 900), (-100, 800))
+            .outline(2, (-300, -100), (0, 200))
+            .last_resort()
+            .instance()?,
+    ];
+    let picks = [
+        ("가\u{321}", 1),
+        ("가\u{301}\u{327}", 1),
+        ("\u{321}", 2),
+        ("\u{327}", 3),
+        ("\u{378}\u{327}", 4),
+        ("\u{378}", 4),
+        ("가\u{310}", 1),
+        ("\u{310}", 4),
+    ];
+    let mut provider = Provider::new(fonts, &picks, &[]);
+    assert_eq!(
+        placed_glyphs(&mut provider, "가\u{321}a", 100.0)?,
+        [(1, 0.0, 0.0), (2, 7.0, 1.0), (0, 10.0, 0.0)]
+    );
+    assert_eq!(
+        placed_glyphs(&mut provider, "가\u{301}\u{327}", 100.0)?[2],
+        (3, 10.0, 0.0)
+    );
+    assert_eq!(
+        placed_glyphs(&mut provider, "\u{378}\u{327}", 100.0)?,
+        [(4, 0.0, 0.0), (3, 10.0, 0.0)]
+    );
+    assert_eq!(
+        placed_glyphs(&mut provider, "가\u{310}", 100.0)?,
+        [(1, 0.0, 0.0), (4, 10.0, 0.0)]
+    );
     Ok(())
 }
 
@@ -8826,10 +9061,45 @@ fn a_cluster_longer_than_64_bytes_is_looked_up_each_time_instead_of_cached()
     Ok(())
 }
 
+/// Checks that laying out `text(10 * count)` with the fallback fonts that `picks` names takes less
+/// than 30 times as long as `text(count)`, as [`assert_linear`] does without fallback.
+fn assert_linear_with_fallback(
+    fonts: fn() -> Result<Vec<FontInstance>, font::Error>,
+    picks: &[(&'static str, u16)],
+    count: usize,
+    text: fn(usize) -> String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let style = ParagraphStyle::default();
+    let lay_out = |provider: &mut Provider,
+                   cache: &FallbackCache,
+                   text: &str|
+     -> Result<Duration, Box<dyn std::error::Error>> {
+        let length = u32::try_from(text.len())?;
+        let start = thread_time();
+        provider.runs_with(text, &[(length, 0)], cache, &style)?;
+        Ok(thread_time().saturating_sub(start))
+    };
+    let (small_text, large_text) = (text(count), text(10 * count));
+    let (small_cache, large_cache) = (FallbackCache::new(), FallbackCache::new());
+    let mut small_provider = Provider::new(fonts()?, picks, &[]);
+    let mut large_provider = Provider::new(fonts()?, picks, &[]);
+    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        small = small.min(lay_out(&mut small_provider, &small_cache, &small_text)?);
+        large = large.min(lay_out(&mut large_provider, &large_cache, &large_text)?);
+    }
+    assert!(
+        large < small * 30,
+        "{count} took {small:?} and {} took {large:?}",
+        10 * count
+    );
+    Ok(())
+}
+
 #[test]
 fn layout_with_fallback_takes_time_linear_in_the_length_of_the_text_whose_fonts_it_fixes()
 -> Result<(), Box<dyn std::error::Error>> {
-    let fonts = || -> Result<Vec<FontInstance>, font::Error> {
+    let fonts = || {
         Ok(vec![
             TestFont::new(&[("😀", 500)]).instance()?,
             TestFont::new(&[("😎😀", 1000), ("x😁", 500)])
@@ -8844,31 +9114,25 @@ fn layout_with_fallback_takes_time_linear_in_the_length_of_the_text_whose_fonts_
         ])
     };
     let picks = [("😀", 1), ("😎", 1), ("😁", 2), ("x", 3), ("y", 3)];
-    let style = ParagraphStyle::default();
-    let lay_out = |provider: &mut Provider,
-                   cache: &FallbackCache,
-                   text: &str|
-     -> Result<Duration, Box<dyn std::error::Error>> {
-        let length = u32::try_from(text.len())?;
-        let start = thread_time();
-        provider.runs_with(text, &[(length, 0)], cache, &style)?;
-        Ok(thread_time().saturating_sub(start))
+    assert_linear_with_fallback(fonts, &picks, 50, |count| {
+        format!("😀{}", "x😁y😎".repeat(count))
+    })
+}
+
+#[test]
+fn layout_with_fallback_takes_time_linear_in_the_number_of_fonts_in_a_grapheme_cluster()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fonts = || {
+        Ok(vec![
+            TestFont::new(&[("a", 500)]).instance()?,
+            TestFont::new(&[("\u{301}", 0)]).instance()?,
+            TestFont::new(&[("\u{323}", 0)]).instance()?,
+        ])
     };
-    let text = |count: usize| format!("😀{}", "x😁y😎".repeat(count));
-    let (small_text, large_text) = (text(50), text(500));
-    let (small_cache, large_cache) = (FallbackCache::new(), FallbackCache::new());
-    let mut small_provider = Provider::new(fonts()?, &picks, &[]);
-    let mut large_provider = Provider::new(fonts()?, &picks, &[]);
-    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
-    for _ in 0..3 {
-        small = small.min(lay_out(&mut small_provider, &small_cache, &small_text)?);
-        large = large.min(lay_out(&mut large_provider, &large_cache, &large_text)?);
-    }
-    assert!(
-        large < small * 30,
-        "50 took {small:?} and 500 took {large:?}"
-    );
-    Ok(())
+    let picks = [("\u{301}", 1), ("\u{323}", 2)];
+    assert_linear_with_fallback(fonts, &picks, 1_000, |count| {
+        format!("a{}", "\u{301}\u{323}".repeat(count))
+    })
 }
 
 #[test]
