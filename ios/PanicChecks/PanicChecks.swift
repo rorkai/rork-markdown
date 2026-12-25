@@ -36,7 +36,7 @@ enum PanicChecks {
             + [fontStateFree()]
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
-            + [formulaAccessibilityFree(), textCounts()]
+            + [formulaAccessibilityFree(), textCounts(), estimatedHeight()]
             + [wordRanges(), tableColumnWidths()]
     }
 
@@ -1007,6 +1007,28 @@ enum PanicChecks {
             rmd_text_counts(text, text.count, &counts) == RMD_OK
                 && counts.half_ems == text.count && counts.lines == 1,
             "counted \(counts.half_ems) half ems once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func estimatedHeight() -> PanicCheck {
+        var check = Expectations(export: "rmd_estimated_height")
+        let metrics = RmdTextMetrics(
+            point_size: 20,
+            line_height: 25,
+            paragraph_spacing: 10,
+            block_spacing: 15
+        )
+        let counts = RmdTextCounts(half_ems: 100, lines: 1, paragraphs: 1)
+        var height = 99.0
+        let status = panicking(in: check.export) {
+            rmd_estimated_height(metrics, counts, 400, 0, &height)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(height == 0, "left the height \(height) in its output")
+        check.expect(
+            rmd_estimated_height(metrics, counts, 400, 0, &height) == RMD_OK && height == 85,
+            "gave the height \(height) once the panic was over"
         )
         return check.result
     }
