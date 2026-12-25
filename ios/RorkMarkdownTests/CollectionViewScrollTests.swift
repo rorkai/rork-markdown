@@ -199,16 +199,19 @@ func readerBelowTheLastLinesOfAShrinkingReplyKeepsTheirText() async throws {
 }
 
 @MainActor
-@Test("A reply that grows leaves an animated scroll away from the end of a collection view alone")
-func replyLeavesAnAnimatedScrollFromTheEndAlone() async throws {
+@Test(
+    "A reply that grows leaves an animated scroll away from the end of a collection view alone",
+    arguments: [false, true]
+)
+func replyLeavesAnAnimatedScrollFromTheEndAlone(rowMovesFirst: Bool) async throws {
     let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
     list.scrollToEnd()
-    await list.stream(titled(9))
-    await list.layOut { $0.update(text: titled(10), isComplete: false) }
+    await list.layOut { $0.update(text: titled(41), isComplete: false) }
 
     list.view.setContentOffset(.zero, animated: true)
     try #require(list.view.isScrollAnimating)
-    list.resizeReply()
+    list.resizeReply(rowMovesFirst: rowMovesFirst)
     #expect(list.view.isScrollAnimating)
 }
 
