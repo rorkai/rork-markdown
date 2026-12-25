@@ -5091,7 +5091,7 @@ package final class ReplyLayout {
         return layOut(with: .shared)
             ?? layOut(with: try? CoreFontState(), simplification: .systemFonts)
             ?? layOut(with: try? CoreFontState(), simplification: .plainText)
-            ?? CoreBlockLayout(emptyWithWidth: width, style: style)
+            ?? CoreBlockLayout(emptyWithWidth: width)
     }
 
     /// Lays out the unit at an index in a block, in the columns of `table` if it is a table row.

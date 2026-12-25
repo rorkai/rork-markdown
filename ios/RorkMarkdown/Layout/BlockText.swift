@@ -249,7 +249,8 @@ package struct BlockText {
     /// copies of this value in the stack frame of each.
     private let styleReference: StyleReference
 
-    private var style: LayoutStyle {
+    /// The fonts, colors and spacing of the text.
+    var style: LayoutStyle {
         styleReference.style
     }
 

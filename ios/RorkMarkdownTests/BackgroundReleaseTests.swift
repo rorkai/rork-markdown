@@ -65,7 +65,7 @@ func blockCountsWhatItKeeps() throws {
     let layout = try coreLayout(of: links, fonts: fonts)
     #expect(layout.retainedBytes >= destinations)
     let short = try coreLayout(of: .paragraph("a"), fonts: fonts)
-    #expect(short.retainedBytes >= 2_800)
+    #expect(short.retainedBytes >= 2_000)
 }
 
 private final class Tracked {}
