@@ -136,15 +136,26 @@ struct BlockDrawing: UnitDrawing {
         lines: RangeSet<Int>,
         drawingIn heights: Range<CGFloat>
     ) -> [GlyphRun] {
-        lines.ranges.flatMap { range in
-            range.clamped(to: lineParts.indices)
-                .filter { formulaCards.card(onLine: $0) == nil }
-                .flatMap { glyphRuns(onLine: $0, drawingIn: heights) }
-        }
+        lines.ranges.flatMap { glyphRuns(lines: $0, drawingIn: heights, origins: Self.allOrigins) }
+    }
+
+    /// Returns the glyphs of some of the block's lines, as
+    /// ``glyphRuns(onLine:drawingIn:origins:)`` finds them, without those of ``formulaCards``.
+    func glyphRuns(
+        lines range: Range<Int>,
+        drawingIn heights: Range<CGFloat>,
+        origins: Range<CGFloat>
+    ) -> [GlyphRun] {
+        range.clamped(to: lineParts.indices)
+            .filter { formulaCards.card(onLine: $0) == nil }
+            .flatMap { glyphRuns(onLine: $0, drawingIn: heights, origins: origins) }
     }
 
     /// The heights of everything that a block draws.
     static let allHeights = -CGFloat.infinity..<CGFloat.infinity
+
+    /// The places across the block that hold the origin of every glyph.
+    static let allOrigins = -CGFloat.infinity..<CGFloat.infinity
 
     /// Returns the baselines on which the glyphs of a font can draw into a band of heights, or
     /// `nil` if the font gives no bounding box for its glyphs.
@@ -159,12 +170,21 @@ struct BlockDrawing: UnitDrawing {
         return heights.lowerBound + box.minY..<heights.upperBound + box.maxY
     }
 
-    /// Returns the glyphs of a line that can draw into a band of heights.
+    /// Returns the glyphs of a line that can draw into a band of heights and start in a range
+    /// across the block.
     ///
-    /// The glyphs of a run without vertical offsets share the line's baseline, so they all stay.
+    /// The glyphs of a run without vertical offsets share the line's baseline, so the heights leave
+    /// none of them out.
+    ///
+    /// - Parameters:
+    ///   - index: The index of the line.
+    ///   - heights: The heights of the band in the block's coordinates.
+    ///   - origins: The x coordinates in the block that the origin of a glyph has to lie in.
+    /// - Returns: The runs in the order of the core's runs on the line.
     func glyphRuns(
         onLine index: Int,
-        drawingIn heights: Range<CGFloat> = allHeights
+        drawingIn heights: Range<CGFloat> = allHeights,
+        origins: Range<CGFloat> = allOrigins
     ) -> [GlyphRun] {
         var runs: [GlyphRun] = []
         let placement = placements[index]
@@ -198,7 +218,8 @@ struct BlockDrawing: UnitDrawing {
                         continue
                     }
                     let glyph = group.glyph(at: glyphIndex)
-                    guard glyph.id != 0xFFFF else {
+                    let x = CGFloat(run.x + glyph.x)
+                    guard glyph.id != 0xFFFF, origins.contains(x) else {
                         continue
                     }
                     let color = color(at: textStart + Int(glyph.cluster))
@@ -216,9 +237,7 @@ struct BlockDrawing: UnitDrawing {
                         )
                     }
                     glyphRun?.glyphs.append(glyph.id)
-                    glyphRun?.positions.append(
-                        CGPoint(x: CGFloat(run.x + glyph.x), y: baseline + down)
-                    )
+                    glyphRun?.positions.append(CGPoint(x: x, y: baseline + down))
                 }
                 if let glyphRun {
                     runs.append(glyphRun)

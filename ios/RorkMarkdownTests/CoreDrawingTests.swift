@@ -117,7 +117,7 @@ func coreDrawsBlocksLikeTextKit() throws {
 }
 
 @Test(
-    "The core keeps each line's ink between the top and the bottom it gives for the line and inside its drawing bounds, and draws a block line by line as it draws it whole",
+    "The core keeps each line's ink between the top and the bottom it gives for the line and inside its drawing bounds, and draws a block line by line and column by column as it draws it whole",
     arguments: TextSize.allCases
 )
 func coreLinesHoldTheirInk(size: TextSize) throws {
@@ -141,22 +141,37 @@ func coreLinesHoldTheirInk(size: TextSize) throws {
             }
             let name = "\(sample.name) block \(blockIndex)"
             if size == .standard {
-                let whole = InkCanvas(width: layout.width, height: layout.height) { context in
+                let whole = InkCanvas(width: layout.contentWidth, height: layout.height) {
+                    context in
                     layout.draw(lines: layout.lines.indices, in: context, for: size.traits)
                 }
-                let lineByLine = InkCanvas(width: layout.width, height: layout.height) {
+                let lineByLine = InkCanvas(width: layout.contentWidth, height: layout.height) {
                     context in
                     for index in layout.lines.indices {
                         layout.draw(lines: index..<(index + 1), in: context, for: size.traits)
                     }
                 }
                 #expect(whole.differingPixels(from: lineByLine) == 0, "\(name)")
+                let columnByColumn = InkCanvas(width: layout.contentWidth, height: layout.height) {
+                    context in
+                    let area = context.boundingBoxOfClipPath
+                    for left in stride(from: area.minX, to: area.maxX, by: 100) {
+                        context.saveGState()
+                        context.clip(
+                            to: CGRect(x: left, y: area.minY, width: 100, height: area.height)
+                        )
+                        layout.draw(lines: layout.lines.indices, in: context, for: size.traits)
+                        context.restoreGState()
+                    }
+                }
+                #expect(whole.differingPixels(from: columnByColumn) == 0, "\(name)")
             }
             for index in layout.lines.indices {
                 let lines = index..<(index + 1)
                 let top = layout.top(ofLines: lines)
                 let bottom = layout.bottom(ofLines: lines)
-                let canvas = InkCanvas(width: layout.width, height: bottom - top) { context in
+                let canvas = InkCanvas(width: layout.contentWidth, height: bottom - top) {
+                    context in
                     context.translateBy(x: 0, y: -top)
                     layout.draw(lines: lines, in: context, for: size.traits)
                 }

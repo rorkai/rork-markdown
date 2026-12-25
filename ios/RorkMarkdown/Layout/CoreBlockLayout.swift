@@ -187,9 +187,19 @@ package final class CoreBlockLayout: UnitLayout {
     /// The first read of ``horizontalInkExtent`` or ``drawingBounds`` measures the ink.
     package var largestGlyphInk: LargestGlyphInk? { measuredInk?.largestGlyphs }
 
-    private var measuredInk: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk)?
+    /// What ``measureInk()`` finds.
+    ///
+    /// The extent is measured from the left edge of the block, and the reach from the origin of a
+    /// glyph.
+    private typealias Ink = (
+        extent: ClosedRange<CGFloat>?,
+        largestGlyphs: LargestGlyphInk,
+        glyphReach: ClosedRange<CGFloat>
+    )
 
-    private var ink: (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
+    private var measuredInk: Ink?
+
+    private var ink: Ink {
         if let measuredInk {
             return measuredInk
         }
@@ -2175,7 +2185,7 @@ package final class CoreBlockLayout: UnitLayout {
         return false
     }
 
-    private func measureInk() -> (extent: ClosedRange<CGFloat>?, largestGlyphs: LargestGlyphInk) {
+    private func measureInk() -> Ink {
         var ink = HorizontalInk(glyphInkBounds: style.glyphInkBounds)
         for index in lines.indices where formulaCard(onLine: index) == nil {
             ink.add(blockDrawing.glyphRuns(onLine: index))
@@ -2201,7 +2211,7 @@ package final class CoreBlockLayout: UnitLayout {
         for marker in shapes.listMarkers {
             ink.add(marker.frame.minX...marker.frame.maxX)
         }
-        return (ink.drawnExtent, ink.largestGlyphs)
+        return (ink.drawnExtent, ink.largestGlyphs, ink.glyphReach)
     }
 
     private func measureDrawingBounds() -> CGRect {
@@ -2393,7 +2403,11 @@ package final class CoreBlockLayout: UnitLayout {
             }
         }
         rectangles += shapes.listMarkerRectangles(lines: range)
-        let runs = glyphRuns(lines: RangeSet(range), drawingIn: heights)
+        let runs = blockDrawing.glyphRuns(
+            lines: range,
+            drawingIn: heights,
+            origins: glyphOrigins(drawnIn: context)
+        )
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
         }
@@ -2430,6 +2444,22 @@ package final class CoreBlockLayout: UnitLayout {
             return 0..<0
         }
         return area.minY - ReplyLayout.lineReach..<area.maxY + ReplyLayout.lineReach
+    }
+
+    /// Returns the x coordinates that hold the origins of the glyphs that a context draws some of.
+    ///
+    /// The measured ink of the block's glyphs tells how far they reach from their origins. A context
+    /// as wide as the block's content needs no measurement, because it draws every glyph.
+    private func glyphOrigins(drawnIn context: CGContext) -> Range<CGFloat> {
+        let area = context.boundingBoxOfClipPath
+        guard !area.isNull else {
+            return 0..<0
+        }
+        guard area.minX > 0 || area.maxX < contentWidth else {
+            return BlockDrawing.allOrigins
+        }
+        let reach = ink.glyphReach
+        return area.minX - reach.upperBound..<area.maxX - reach.lowerBound
     }
 
     /// Returns the pixels per point of a context.
