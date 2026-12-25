@@ -30,8 +30,9 @@ pub struct UnitCounts {
     pub line_breaks: u32,
 }
 
-/// A record around the first record of a unit, which is a list, an item, a quote or the root of a
-/// block or of a card that splits into units.
+/// A list, an item or a quote around the first record of a unit.
+///
+/// When a block or a card splits into units, its root is the container of each unit too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct Container {

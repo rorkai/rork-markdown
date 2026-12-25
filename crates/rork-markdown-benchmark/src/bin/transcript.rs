@@ -7,7 +7,7 @@
 //! document and finished again.
 //!
 //! The transcript gives what each call changed, with a digest of the units that changed, and every
-//! unit in full after the first finish.
+//! unit in full after each finish.
 
 use std::fmt::Write;
 use std::fs;
@@ -55,11 +55,7 @@ fn stream(name: &str, text: &str, transcript: &mut String) {
     transcript.push_str("finish\n");
     let change = layout.update(&mut parser);
     write_change(&change, &layout, transcript);
-    for (_, units) in (0..layout.part_count()).filter_map(|index| layout.part(index)) {
-        for unit in units.units() {
-            write_unit(unit, transcript);
-        }
-    }
+    write_units(&layout, transcript);
     let _ = parser.reset(2, text.as_bytes());
     transcript.push_str("reset 2\n");
     let change = layout.update(&mut parser);
@@ -68,13 +64,25 @@ fn stream(name: &str, text: &str, transcript: &mut String) {
     transcript.push_str("finish\n");
     let change = layout.update(&mut parser);
     write_change(&change, &layout, transcript);
+    write_units(&layout, transcript);
+}
+
+/// Writes every unit of the reply.
+fn write_units(layout: &ReplyLayout, transcript: &mut String) {
+    for (_, units) in (0..layout.part_count()).filter_map(|index| layout.part(index)) {
+        for unit in units.units() {
+            write_unit(unit, transcript);
+        }
+    }
 }
 
 fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut String) {
     for part in &change.parts {
-        let units = layout
-            .part(part.index)
-            .map_or(&[][..], |(_, units)| units.units());
+        let Some((id, units)) = layout.part(part.index) else {
+            let _ = writeln!(transcript, "part {} has no index", part.id);
+            continue;
+        };
+        let units = units.units();
         let (change, first, record) = match part.change {
             PartChange::New => ("new", 0, 0),
             PartChange::Replaced => ("replaced", 0, 0),
@@ -86,8 +94,7 @@ fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut Str
         }
         let _ = writeln!(
             transcript,
-            "part {} at {} {change} {first} record {record} of {} fnv1a={:016x}",
-            part.id,
+            "part {id} at {} {change} {first} record {record} of {} fnv1a={:016x}",
             part.index,
             units.len(),
             fnv1a(changed.bytes().map(u64::from))

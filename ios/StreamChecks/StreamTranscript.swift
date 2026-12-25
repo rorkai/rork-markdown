@@ -26,6 +26,7 @@ enum StreamTranscript {
             host.writeUnits()
             try host.reset(text)
             try host.finish()
+            host.writeUnits()
         } catch {
             host.transcript += "failed \(error.call) \(error.status)\n"
         }
@@ -58,6 +59,8 @@ private final class Host {
     }
 
     func create() throws(Failure) {
+        let isSupported = rmd_abi_version() == RMD_ABI_VERSION
+        try check("rmd_abi_version", isSupported ? RMD_OK : RMD_UNSUPPORTED)
         try check("rmd_parser_create", rmd_parser_create(RMD_PARSER_MATH_ALL, &parser))
         try check("rmd_reply_layout_create", rmd_reply_layout_create(&layout))
     }
@@ -106,6 +109,11 @@ private final class Host {
                 parts.insert((part.id, []), at: part.index)
             }
             let first = Int(part.first_unit)
+            guard parts[part.index].id == part.id, first < part.unit_count,
+                first <= parts[part.index].units.count
+            else {
+                throw Failure(call: "part \(part.id)", status: RMD_INVALID_ARGUMENT)
+            }
             var changed: [String] = []
             for index in first..<part.unit_count {
                 changed.append(try describeUnit(index, ofPart: part.index))
