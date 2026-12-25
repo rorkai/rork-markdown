@@ -153,7 +153,7 @@ impl LayoutUnit {
             records.push(Record {
                 size: narrow(places.len() - level + end - own.start),
                 start: range.start,
-                end: range.end,
+                end: record.end.min(range.end),
                 ..record
             });
         }

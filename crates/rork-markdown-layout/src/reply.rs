@@ -204,8 +204,8 @@ impl ReplyLayout {
     ///
     /// The work grows with the end of the reply that changed since the last call. If another reader
     /// took a change from the parser, the layout reads the whole reply again and finds what
-    /// differs. It does the same for a new parser that takes the place of the one before, if nobody
-    /// took a change from that parser yet.
+    /// differs. It does the same for a new parser of the same generation that takes the place of the
+    /// one before, if nobody took a change from that parser yet.
     pub fn update(&mut self, parser: &mut Parser) -> ReplyChange {
         let news = parser.take_change();
         let restarts = parser.generation() != self.generation;

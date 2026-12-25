@@ -263,6 +263,18 @@ fn a_card_makes_room_for_another_digit_in_the_list_around_it() {
 }
 
 #[test]
+fn an_item_that_goes_on_below_a_card_ends_before_the_next_item() {
+    let host = Host::of("> - ```\n>   code\n>   ```\n>   below\n> - next\n");
+    let records = &host.parts[2].1[0].records;
+    let items: Vec<_> = records
+        .iter()
+        .filter(|record| record.kind == RecordKind::Item)
+        .collect();
+    assert_eq!(items.len(), 2);
+    assert!(items[0].end <= items[1].start);
+}
+
+#[test]
 fn a_quote_goes_on_beside_a_card() {
     let host = Host::of("> above\n>\n> ```\n> code\n> ```\n>\n> below\n");
     let open: Vec<_> = host

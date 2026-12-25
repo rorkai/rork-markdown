@@ -27,8 +27,9 @@ package final class CoreReplyLayout {
     /// One call can follow several calls of the parser. The work grows with the end of the reply
     /// that changed.
     ///
-    /// - Parameter parser: The parser of the reply. A layout can move on to a new parser that no
-    ///   layout has followed yet, and then compares the whole reply with the one that it had.
+    /// - Parameter parser: The parser of the reply. A layout can move on to a new parser of the same
+    ///   generation that no layout has followed yet, and then compares the whole reply with the one
+    ///   that it had.
     /// - Returns: What changed since the last call.
     /// - Throws: ``CoreParser/Failure`` if the core fails. The reply needs a new layout then.
     package func update(to parser: CoreParser) throws(CoreParser.Failure) -> ReplyChange {

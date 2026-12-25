@@ -403,8 +403,8 @@ pub unsafe extern "C" fn rmd_reply_layout_create(
 ///
 /// The host calls it after the calls that change the parser. One call can follow several of them.
 /// The work grows with the end of the reply that changed, as long as the layout follows the same
-/// parser. A layout can move on to a new parser that no layout has followed yet. It then reads the
-/// whole reply and finds what differs.
+/// parser. A layout can move on to a new parser of the same generation that no layout has followed
+/// yet. It then reads the whole reply and finds what differs.
 ///
 /// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
 /// null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
