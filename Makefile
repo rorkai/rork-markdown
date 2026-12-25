@@ -113,7 +113,6 @@ endif
 CHROMIUM := $(PLAYWRIGHT_BROWSERS)/chromium_headless_shell-1259/chrome-headless-shell-*/chrome-headless-shell
 BROWSER_DATA := $(CURDIR)/$(MATH_BUILD)/browser-data
 NOTICES_BUILD := .build/notices
-VERIFY_SPEC = @echo "$(SPEC_SHA256)  $(SPEC)" | shasum -a 256 --check --status || { rm -f "$(SPEC)"; echo "$(SPEC) did not match the pinned CommonMark spec, so it was removed. Run make $@ again to download it." >&2; exit 1; }
 FUZZ_ARGUMENTS ?= --cases 1000
 FUZZ_OUTPUT := .build/fuzz
 MIRI_TOOLCHAIN := nightly-2026-12-11
@@ -233,20 +232,18 @@ check-rust: check-spec check-tables check-math-tables check-math-symbols check-n
 test-layout-release: $(MATH_FONTS)
 	$(CARGO) test -p rork-markdown-layout --release --locked
 
-$(SPEC):
-	mkdir -p $(@D)
-	curl --fail --silent --show-error --location --output "$@" "$(SPEC_URL)"
-
 check-spec: $(SPEC) $(GFM_SPEC)
-	$(VERIFY_SPEC)
 	$(XTASK) spec "$(SPEC)" "$(GFM_SPEC)"
 
 define download
 mkdir -p $(@D)
-curl --fail --silent --show-error --location --output "$@.download" "$(1)"
+curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$@.download" "$(1)"
 @echo "$(2)  $@.download" | shasum -a 256 --check --status || { rm -f "$@.download"; echo "$(1) did not match the SHA-256 that the Makefile pins." >&2; exit 1; }
 mv "$@.download" "$@"
 endef
+
+$(SPEC):
+	$(call download,$(SPEC_URL),$(SPEC_SHA256))
 
 $(GFM_SPEC):
 	$(call download,$(GFM_SPEC_URL),$(GFM_SPEC_SHA256))
@@ -321,7 +318,6 @@ fuzz-math: $(MATH_FONTS)
 	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math $(MATH_FONT_OPTIONS) --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
 
 fuzz: $(SPEC)
-	$(VERIFY_SPEC)
 	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz --spec "$(SPEC)" --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS) $(DOCUMENTS)
 
 miri:

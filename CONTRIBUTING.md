@@ -25,7 +25,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make fixtures` | Writes the patch fixtures in `fixtures/patches` and the display list fixtures in `fixtures/display-lists` again from their cases. |
 | `make documents` | Writes the shared benchmark documents in `fixtures/documents` again from their generator. |
-| `make tables` | Downloads the pinned Unicode and HTML data into `.build` once, checks the SHA-256 of each file as it arrives, and writes the core's character tables again from it. |
+| `make tables` | Downloads the pinned Unicode and HTML data into `.build` once, checks the SHA-256 of each file as it arrives, and writes the core's character tables again from it. CI keeps what the Makefile downloads between its runs. |
 | `make check-rust` | Runs `check-spec`, `check-tables` and `check-notices`, checks Rust formatting, and runs Clippy and the Rust tests, the tests of the `xtask` checks included. It fails if the C header does not match the FFI crate, the patch fixtures do not match their cases, or the benchmark documents do not match their generator. |
 | `make test-layout-release` | Runs the layout crate's tests with the release profile, whose link-time optimization the library ships with. |
 | `make check-spec` | Downloads the CommonMark 0.31.2 spec and the GitHub Flavored Markdown 0.29.0.gfm.13 spec into `.build` once and checks their SHA-256. It fails if the core parser's blocks or inline content differ from comrak's on the CommonMark examples or the extension examples of GitHub Flavored Markdown, or if the parser streams any of them into another model than one push gives. |
