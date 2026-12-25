@@ -29,7 +29,7 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
 - **120 Hz scrolling.** On an iPhone 17 Pro, a chat of 30 messages with formulas and wide tables scrolls [without a dropped frame](docs/Math.md#budgets).
 - **One selection.** It runs through text, lists and tables, and it copies as formatted text.
 - **GitHub Flavored Markdown.** Tables, task lists, strikethrough and bare links work on top of CommonMark.
-- **Its own text engine.** The Rust core parses the text, breaks the lines and typesets the math, and the platform draws the result. On iOS, TextKit still lays out what the core does not support yet, such as code blocks.
+- **Its own text engine.** The Rust core parses the text, breaks the lines and typesets the math, and the platform draws the result. On iOS, TextKit still lays out what the core does not support yet, such as a table cell with an image.
 - **Native text.** Dynamic Type, dark mode, VoiceOver and right-to-left text work without any setup.
 
 <table>

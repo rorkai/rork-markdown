@@ -26,7 +26,7 @@ private func allUnits(of reply: ReplyLayout) -> [PlacedUnit] {
 
 @MainActor
 @Test(
-    "The core lays out paragraphs, headings, quotes, list items and HTML, and TextKit 2 the rest",
+    "The core lays out paragraphs, headings, quotes, list items, code blocks and HTML",
     arguments: TextEngine.allCases
 )
 func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
@@ -66,7 +66,7 @@ func coreLaysOutTheUnitsItCan(engine: TextEngine) async throws {
                 ? [
                     "Heading", "Some bold, italics, code and a link.", "A quote", "•\tAn item",
                     "\tA task", "Some struck and <u>underlined</u> text.", "ภาษาไทยไม่มีช่องว่าง",
-                    "<div>html</div>",
+                    "code", "<div>html</div>",
                 ] : [])
     )
 }
@@ -194,10 +194,10 @@ func coreInkStaysClearOfCardsAndEmptyUnits() async throws {
         carded.cards(in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: carded.height))
             .first
     ).frame
-    let text = allUnits(of: carded).filter { $0.layout is CoreBlockLayout }
-    try #require(text.count == 2)
+    let text = allUnits(of: carded)
+    try #require(text.count == 3)
     #expect(try ink(of: text[0]).upperBound <= card.minY + CoreBlockLayout.inkTolerance)
-    #expect(try ink(of: text[1]).lowerBound >= card.maxY - CoreBlockLayout.inkTolerance)
+    #expect(try ink(of: text[2]).lowerBound >= card.maxY - CoreBlockLayout.inkTolerance)
 }
 
 @MainActor
@@ -358,6 +358,62 @@ func headingBackgroundHoldsItsInk() async throws {
     #expect(try ink(of: units[0]).upperBound <= backgrounds[0].minY + tolerance)
     #expect(try ink(of: units[2]).lowerBound >= backgrounds[0].maxY - tolerance)
     #expect(backgrounds[1].height == units[3].layout.height + 12)
+}
+
+/// Returns the frame of the card of a reply's code block, and the units on it.
+@MainActor
+private func codeCard(
+    of code: [String],
+    indent: String
+) async throws -> (frame: CGRect, units: [PlacedUnit]) {
+    let lines = (["```"] + code + ["```"]).map { indent + $0 }.joined(separator: "\n")
+    let reply = await laidOutReply((indent.isEmpty ? "" : "- Item\n\n") + lines, engine: .core)
+    let cards = reply.cards(
+        in: CGRect(x: 0, y: 0, width: LayoutSample.width, height: reply.height)
+    )
+    try #require(cards.count == 1)
+    return (cards[0].frame, allUnits(of: reply).filter { $0.card != nil })
+}
+
+@MainActor
+@Test(
+    "The card of a code block keeps its padding around accents that rise above its first line and sink below its last",
+    arguments: ["", "  "]
+)
+func codeCardHoldsItsInk(indent: String) async throws {
+    let above = "A\(String(repeating: "\u{0301}", count: 12))"
+    let below = "g\(String(repeating: "\u{0316}", count: 12))"
+    let plain = try await codeCard(of: ["let x = 1", "let y = 2"], indent: indent)
+    let marked = try await codeCard(of: [above, below], indent: indent)
+    let unit = try #require(marked.units.first)
+    try #require(unit.layout is CoreBlockLayout)
+    let markedInk = try ink(of: unit)
+    let padding = TextSize.standard.style.codeBlockPadding
+    let tolerance = CoreBlockLayout.inkTolerance
+    #expect(markedInk.lowerBound < unit.top)
+    #expect(markedInk.upperBound > unit.top + unit.layout.height)
+    #expect(markedInk.lowerBound >= marked.frame.minY + padding.top - tolerance)
+    #expect(markedInk.upperBound <= marked.frame.maxY - padding.bottom + tolerance)
+    let plainUnit = try #require(plain.units.first)
+    #expect(plainUnit.top - plain.frame.minY == padding.top)
+    #expect(plain.frame.maxY - plainUnit.top - plainUnit.layout.height == padding.bottom)
+}
+
+@MainActor
+@Test(
+    "Vertical box characters leave a card as tall as letters do, also across the parts of a long block",
+    arguments: ["", "  "]
+)
+func boxCharactersKeepTheHeightOfACard(indent: String) async throws {
+    let count = 40
+    let boxes = try await codeCard(of: Array(repeating: "\u{2502}", count: count), indent: indent)
+    let letters = try await codeCard(of: Array(repeating: "a", count: count), indent: indent)
+    try #require(boxes.units.count == 2)
+    try #require(boxes.units.allSatisfy { $0.layout is CoreBlockLayout })
+    let upper = try ink(of: boxes.units[0])
+    let lower = try ink(of: boxes.units[1])
+    try #require(upper.upperBound > lower.lowerBound + CoreBlockLayout.inkTolerance)
+    #expect(boxes.frame.height == letters.frame.height)
 }
 
 @MainActor
