@@ -61,9 +61,11 @@ scroll in `viewDidLoad()` comes too early, and the chat then opens far above its
 27.2 simulators, 2026-12-24).
 
 The Markdown views then keep the chat at its end while the rows take their heights and while a reply
-grows. Scroll to the end again when the reader sends a message. A scroll to the last row is not
-enough if your layout has space below that row, such as a section inset or a footer. The chat then
-stops above its end and does not follow the reply.
+grows. Scroll to the end again when the reader sends a message, and do it without an animation. An
+animated scroll goes to the end that the chat has when it begins, so a reply that arrives meanwhile
+can leave the reader above the new end (iOS 26.5 and 27.2 simulators, 2026-12-25). A scroll to the
+last row is not enough if your layout has space below that row, such as a section inset or a footer.
+The chat then stops above its end and does not follow the reply.
 
 ### Keep the reader's place
 
@@ -76,6 +78,12 @@ this needs code of yours.
 In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A
 chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
 view sets the content offset in all other cases, and a new width can move the text on the screen.
+
+If your app removes a row of a table view and adds another one in the same moment, apply both in one
+update. After two updates, the reader can end up above the end. If your app scrolls away from the
+end with an animation, add new rows before it or once it has ended. A row that arrives as the scroll
+begins can make UIKit end the scroll, and the table view then rests at its end (iOS 26.5 and 27.2
+simulators, 2026-12-25).
 
 A table view also ignores a finger that lands on a growing row while it animates the new height of
 that row, so a reader often cannot scroll during a reply (iPhone 17 Pro with iOS 27.0.1 and iOS 27.2
