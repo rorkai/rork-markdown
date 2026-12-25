@@ -185,6 +185,20 @@ func readerInsideAReplyKeepsTheirTextWhenItsRowGetsOtherContent(
 }
 
 @MainActor
+@Test("A reader keeps the text below a bar when a reply that ends behind the bar gets buttons")
+func readerBelowABarKeepsTheirTextWhenAReplyBehindItGetsButtons() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    list.grow([3: 600])
+    list.view.contentInset.top = 80
+    list.scrollToEnd(of: 2, showing: 30)
+    let offset = list.view.contentOffset.y
+    list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
+
+    #expect(abs(list.view.contentOffset.y - offset - 50) < 1)
+}
+
+@MainActor
 @Test("A reader at the end of a chat that opens there stays there when a reply's row gets buttons")
 func readerAtTheEndOfAChatThatOpensThereSeesButtonsBelowAReply() async throws {
     let list = try await ListWithRowsAroundAReply()

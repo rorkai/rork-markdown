@@ -1668,6 +1668,14 @@ package final class MarkdownSurfaceView: UIView {
         return max(0, -reply.anchor)
     }
 
+    /// Returns whether the reply has text at a distance below the reader's place.
+    fileprivate func hasText(belowReaderPlace distance: CGFloat) -> Bool {
+        guard distanceBelowReaderPlace != nil, let reply else {
+            return false
+        }
+        return (0..<reply.height).contains(reply.anchor + distance)
+    }
+
     /// The content offset at which the reply is where it was when the view last set its anchor.
     ///
     /// The scroll that the view still has to make is not part of the offset.
@@ -6110,7 +6118,7 @@ private final class ReaderPlace {
             return place
         }
         let isAtEnd = followsEnd || wasAtEnd == true
-        let view = viewWithText ?? (isAtEnd ? nil : viewAtPlace)
+        let view = viewWithText ?? (isAtEnd ? nil : viewWithVisibleText(in: scrollView))
         guard followsEnd || takesNextChange || view != nil else {
             return nil
         }
@@ -6125,9 +6133,14 @@ private final class ReaderPlace {
         )
     }
 
-    /// The Markdown view whose text is at the place, or `nil` if there is none.
-    private var viewAtPlace: MarkdownSurfaceView? {
-        views.allObjects.first { $0.distanceBelowReaderPlace == 0 }
+    /// Returns the Markdown view whose text a reader at the place saw at the top of the visible area,
+    /// or `nil` if other content was there.
+    ///
+    /// The place is the content offset, which can lie behind a bar. The reader does not see the text
+    /// there.
+    private func viewWithVisibleText(in scrollView: UIScrollView) -> MarkdownSurfaceView? {
+        let top = scrollView.adjustedContentInset.top
+        return views.allObjects.first { $0.hasText(belowReaderPlace: top) }
     }
 
     /// Returns the points by which the rows on screen that begin below a height grow in the layout
