@@ -17,13 +17,7 @@ private struct TableSample {
         size: TextSize = .standard,
         width: CGFloat = 370
     ) throws {
-        let parser = try CoreParser()
-        var consumer = PatchConsumer()
-        consumer.append(markdown)
-        for case .patch(let bytes) in [try parser.append(markdown[...]), try parser.finish()] {
-            #expect(consumer.receive(bytes).outcome == .applied)
-        }
-        units = LayoutUnits(of: try #require(consumer.blocks.first), source: consumer.source)
+        units = TestDocument(markdown: markdown).parts[0]
         var style = size.style
         style.table.cellPadding = Self.padding
         self.style = style

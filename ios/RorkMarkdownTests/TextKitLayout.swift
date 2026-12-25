@@ -2,7 +2,7 @@ import UIKit
 
 @testable import RorkMarkdown
 
-/// A block laid out by TextKit 2, which the tests compare with the core's layout of the same block.
+/// A unit laid out by TextKit 2, which the tests compare with the core's layout of the same unit.
 ///
 /// The core breaks, stacks and paints lines as TextKit 2 does, so that a reply reads like the rest
 /// of an iOS app, whose text TextKit 2 lays out. This layout is the reference for that. It takes
@@ -50,23 +50,22 @@ final class TextKitLayout {
         var isRightToLeft: Bool
     }
 
-    /// Lays out a block.
+    /// Lays out a unit.
     ///
     /// - Parameters:
-    ///   - block: The block. Its ranges count UTF-16 code units of `source`.
-    ///   - source: The reply's source as UTF-16 code units.
-    ///   - style: The fonts, colors and spacing of the block.
+    ///   - unit: The unit.
+    ///   - style: The fonts, colors and spacing of the unit.
     ///   - width: The width in points that the text wraps at.
-    init(block: PatchBlock, source: SourceSpan, style: LayoutStyle, width: CGFloat) {
+    init(unit: LayoutUnit, style: LayoutStyle, width: CGFloat) {
         self.width = width
         self.style = style
         contentWidth = width
-        let blockText = BlockText(block: block, source: source, style: style, width: width)
+        let blockText = BlockText(unit: unit, style: style, width: width)
         let string = blockText.string
         text = string.string
         Self.breakKoreanBetweenWords(in: string)
         string.fixAttributes(in: NSRange(location: 0, length: string.length))
-        let isCode = block.records.first?.kind == .code
+        let isCode = unit.block.records.first?.kind == .code
         let container = NSTextContainer(
             size: CGSize(
                 width: isCode ? CoreBlockLayout.maximumUnwrappedWidth : width,

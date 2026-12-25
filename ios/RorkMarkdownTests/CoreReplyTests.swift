@@ -69,17 +69,9 @@ func coreLaysOutTheUnitsItCan() async throws {
 func coreUnitsKeepTheirInkApart() async throws {
     let below = String(repeating: "\u{0316}", count: 12)
     let above = String(repeating: "\u{0301}", count: 12)
-    let list = TestDocument([
-        .list(
-            TestList(items: [
-                (nil, [.paragraph([.text("g" + below)])]),
-                (nil, [.paragraph([.text("A" + above)])]),
-                (nil, [.paragraph([.text("plain")])]),
-            ])
-        )
-    ])
-    let source = String(decoding: list.source, as: UTF16.self)
-    let reply = await laidOutReply(source + "\n\ng\(below)\n\nA\(above)\n")
+    let items = ["g" + below, "A" + above, "plain"]
+    let list = items.map { "- " + $0 }.joined(separator: "\n")
+    let reply = await laidOutReply(list + "\n\ng\(below)\n\nA\(above)\n")
     let units = allUnits(of: reply)
     try #require(units.count == 5)
     #expect(units.allSatisfy { $0.layout is CoreBlockLayout })
@@ -92,11 +84,13 @@ func coreUnitsKeepTheirInkApart() async throws {
             "The ink of \(lower.layout.text.debugDescription) reaches into the ink above it."
         )
     }
-    let block = try #require(list.blocks.first)
+    let quote = TestDocument(markdown: items.map { "> - " + $0 }.joined(separator: "\n"))
+    var style = TextSize.standard.style
+    style.quoteIndent = 0
+    style.quoteRuleWidth = 0
     let whole = try CoreBlockLayout(
-        block: block,
-        source: SourceSpan(list.source),
-        style: TextSize.standard.style,
+        unit: quote.units[0],
+        style: style,
         width: LayoutSample.width,
         fonts: CoreFontState()
     )
@@ -1291,15 +1285,8 @@ func styleChangeDividesArabicLettersAsInCoreText(text: String) async throws {
     await document.layout.laidOut()
     let layout = try #require(document.layout.allUnits().first).layout
     let glyphs = layout.glyphRuns(lines: 0..<1).flatMap(\.glyphs).sorted()
-    var consumer = PatchConsumer()
-    let parser = try CoreParser()
-    consumer.append(text)
-    for case .patch(let bytes) in [try parser.append(text[...]), try parser.finish()] {
-        #expect(consumer.receive(bytes).outcome == .applied)
-    }
     let string = BlockText(
-        block: try #require(consumer.blocks.first),
-        source: SourceSpan(consumer.source),
+        unit: TestDocument(markdown: text).units[0],
         style: style,
         width: LayoutSample.width
     ).string

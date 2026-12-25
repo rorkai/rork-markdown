@@ -56,9 +56,6 @@ enum BenchmarkDocuments {
     /// The number of sections in ``markers(longSection:sections:)``.
     static let markerSections = 120
 
-    /// The number of blocks in each section of ``markers(longSection:sections:)``.
-    static let markerSectionBlocks = 5
-
     /// Returns a reply of marked sections that a screen recording checks frame by frame.
     ///
     /// Each section starts with a paragraph that names it, such as "Section 3.", and holds a red
@@ -73,7 +70,7 @@ enum BenchmarkDocuments {
     ///   - longSection: The section whose first paragraph holds three sentences instead of one,
     ///     or `nil` for none.
     ///   - sections: The number of sections.
-    /// - Returns: The reply. The first paragraph of section `k` is block `4 + 5k`.
+    /// - Returns: The reply.
     static func markers(longSection: Int? = nil, sections: Int = markerSections) -> TestDocument {
         var blocks: [TestBlock] = [
             .paragraph([.text(String(repeating: "\u{2588}", count: 12))]),

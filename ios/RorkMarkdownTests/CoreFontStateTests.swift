@@ -586,11 +586,9 @@ func equalFontsOfTwoStatesShareAnIdentifier() throws {
 @Test("A layout draws after the font state that it was built with is freed")
 func layoutOutlivesItsFontState() throws {
     let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
-    let block = try #require(document.blocks.first)
     func layOut(with fonts: CoreFontState) throws -> CoreBlockLayout {
         try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(document.source),
+            unit: document.units[0],
             style: TextSize.standard.style,
             width: LayoutSample.width,
             fonts: fonts

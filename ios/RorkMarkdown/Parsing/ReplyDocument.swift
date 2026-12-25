@@ -463,7 +463,7 @@ extension PatchChanges {
     ///
     /// A block keeps the earliest changed record that either patch names, and a later full
     /// replacement makes the sum one too. The sum starts a new generation if either part does.
-    mutating func merge(_ later: PatchChanges) {
+    package mutating func merge(_ later: PatchChanges) {
         if later.isFullReplacement {
             let startsNewGeneration = startsNewGeneration || later.startsNewGeneration
             self = later

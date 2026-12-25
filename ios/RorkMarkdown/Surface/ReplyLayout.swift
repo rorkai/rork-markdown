@@ -5358,7 +5358,7 @@ package final class ReplyLayout {
     /// whole points where the lower unit's ink would reach more than 1/64 point into the upper
     /// unit's ink, as ``CoreBlockLayout`` keeps the ink of its paragraphs apart. Only the ink in
     /// their ``UnitLayout/clearInkExtent`` counts. Two rows of a table keep their distance.
-    private nonisolated static func distance(
+    nonisolated static func distance(
         from upper: any UnitLayout,
         to lower: any UnitLayout
     ) -> CGFloat {

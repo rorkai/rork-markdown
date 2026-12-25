@@ -137,17 +137,8 @@ func replacementOfHighlightedLinesColorsAgain() async {
         schedule: jobs.schedule
     )
     reply.codeHighlighter = CodeHighlighter(highlighter)
-    var replacement = PatchChanges()
-    replacement.isFullReplacement = true
     func show(_ language: String, _ line: String) {
-        let document = TestDocument([.code(info: language, lines: [line])])
-        reply.apply(
-            replacement,
-            blocks: document.blocks,
-            source: document.source,
-            plainTextFrom: nil,
-            isComplete: true
-        )
+        reply.show(TestDocument([.code(info: language, lines: [line])]), isComplete: true)
     }
     show("swift", "let a")
     while jobs.isHoldingAJob {
@@ -193,7 +184,7 @@ func codeComparesUnicodeScalars() {
 func highlightAcrossUnitsColorsEachUnit() throws {
     let lines = (0..<40).map { "value\($0) = \($0)" }
     let document = TestDocument([.code(info: "swift", lines: lines)])
-    let units = LayoutUnits(of: document.blocks[0], source: document.source)
+    let units = document.parts[0]
     #expect(units.count == 2)
     #expect(units.codeLineCounts.all == 40)
     #expect(units.codeLineCounts.ended == 40)

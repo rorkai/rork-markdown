@@ -415,9 +415,7 @@ struct StripTests {
         let short = TestDocument([.paragraph([.text("An opening.")])] + paragraphs)
         let long = TestDocument([.heading(1, [.text("An opening.")])] + paragraphs)
         let reply = ReplyLayout(width: LayoutSample.width, style: style)
-        var replacement = PatchChanges()
-        replacement.isFullReplacement = true
-        reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+        reply.show(short)
         await reply.laidOut()
         let scrollView = UIScrollView(frame: window.bounds)
         window.addSubview(scrollView)
@@ -433,9 +431,7 @@ struct StripTests {
         surface.layoutIfNeeded()
         await StripCache.shared.rendersFinished()
         surface.layoutIfNeeded()
-        var changes = PatchChanges()
-        changes.changedBlocks[1] = 1
-        reply.apply(changes, blocks: long.blocks, source: long.source, plainTextFrom: nil)
+        reply.update(from: short, to: long)
         await reply.laidOut()
         surface.frame.size.height = reply.height
         scrollView.contentSize = surface.frame.size
@@ -1450,7 +1446,7 @@ struct StripTests {
     func stripsBelowAChangeMoveWithTheirText() async throws {
         try await loadStripRenderer()
         var now = CACurrentMediaTime()
-        let hosted = try await ScrolledReply(clock: { now }, followsAnchor: true)
+        var hosted = try await ScrolledReply(clock: { now }, followsAnchor: true)
         let surface = hosted.surface
         let reply = hosted.reply
         let frames = surface.stripFrames
@@ -1477,7 +1473,7 @@ struct StripTests {
     func aChangeAboveDrawsNoLeadWhereTheHostKeepsItsOffset() async throws {
         try await loadStripRenderer()
         var now = CACurrentMediaTime()
-        let hosted = try await ScrolledReply(clock: { now }, followsAnchor: false)
+        var hosted = try await ScrolledReply(clock: { now }, followsAnchor: false)
         let rendered = StripCache.shared.statistics.stripsRendered
         now += 0.01
         await hosted.lengthenOpening()
@@ -1494,7 +1490,7 @@ struct StripTests {
     func changesAboveKeepNoLeadAfterTheScrollStops() async throws {
         try await loadStripRenderer()
         var now = CACurrentMediaTime()
-        let hosted = try await ScrolledReply(clock: { now }, followsAnchor: false)
+        var hosted = try await ScrolledReply(clock: { now }, followsAnchor: false)
         let surface = hosted.surface
         let scrollView = hosted.scrollView
         let trailing = StripCache.trailingDistance
@@ -1939,6 +1935,9 @@ private struct ScrolledReply {
     let reply: ReplyLayout
     let surface: MarkdownSurfaceView
 
+    /// The document that the reply shows.
+    private var shown: TestDocument
+
     /// The content offset of the scroll view after the initializer returns.
     let offset: CGFloat
 
@@ -1957,11 +1956,9 @@ private struct ScrolledReply {
     /// - Throws: The error from `makeWindow()` if UIKit does not create a window, or an issue if
     ///   the reply is not long enough to scroll two screens down.
     init(clock: @escaping () -> CFTimeInterval, followsAnchor: Bool) async throws {
-        let short = TestDocument([.paragraph([.text(Self.shortOpening)])] + paragraphs)
+        shown = TestDocument([.paragraph([.text(Self.shortOpening)])] + paragraphs)
         reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
-        var replacement = PatchChanges()
-        replacement.isFullReplacement = true
-        reply.apply(replacement, blocks: short.blocks, source: short.source, plainTextFrom: nil)
+        reply.show(shown)
         await reply.laidOut()
         window = try makeWindow()
         let scrollView = UIScrollView(frame: window.bounds)
@@ -1989,22 +1986,21 @@ private struct ScrolledReply {
 
     /// Replaces the opening with one that wraps onto more lines, which moves the paragraphs below
     /// it down, and waits until the strips that the next layout pass asks for are drawn.
-    func lengthenOpening() async {
+    mutating func lengthenOpening() async {
         await replaceOpening(with: String(repeating: "A longer opening that wraps. ", count: 8))
     }
 
     /// Replaces the opening with the one-line opening that the reply starts with, which moves the
     /// paragraphs below it up, and waits until the strips that the next layout pass asks for are
     /// drawn.
-    func shortenOpening() async {
+    mutating func shortenOpening() async {
         await replaceOpening(with: Self.shortOpening)
     }
 
-    private func replaceOpening(with text: String) async {
+    private mutating func replaceOpening(with text: String) async {
         let document = TestDocument([.paragraph([.text(text)])] + paragraphs)
-        var changes = PatchChanges()
-        changes.changedBlocks[1] = 1
-        reply.apply(changes, blocks: document.blocks, source: document.source, plainTextFrom: nil)
+        reply.update(from: shown, to: document)
+        shown = document
         await reply.laidOut()
         surface.layoutIfNeeded()
         await StripCache.shared.rendersFinished()

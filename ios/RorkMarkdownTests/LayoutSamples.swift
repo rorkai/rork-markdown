@@ -32,8 +32,7 @@ extension LayoutStyle {
         let list = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("a")])])]))
         let document = TestDocument([list])
         let text = BlockText(
-            block: document.blocks[0],
-            source: SourceSpan(document.source),
+            unit: document.units[0],
             style: self,
             width: 1_000
         ).string
@@ -52,17 +51,11 @@ struct LayoutSample: Sendable, CustomTestStringConvertible {
     /// The width in points that the tests lay samples out at.
     static let width: CGFloat = 340
 
-    /// Lays out every block of the sample.
+    /// Lays out every unit of the sample.
     func layouts(style: LayoutStyle) throws -> [CoreBlockLayout] {
         let fonts = try #require(CoreFontState.shared)
-        return try document.blocks.map { block in
-            try CoreBlockLayout(
-                block: block,
-                source: SourceSpan(document.source),
-                style: style,
-                width: Self.width,
-                fonts: fonts
-            )
+        return try document.units.map { unit in
+            try CoreBlockLayout(unit: unit, style: style, width: Self.width, fonts: fonts)
         }
     }
 }
