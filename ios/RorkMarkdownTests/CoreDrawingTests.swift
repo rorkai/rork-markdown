@@ -323,6 +323,25 @@ func coreDrawsDecorationsLikeTextKit() throws {
     #expect(Bullet.allCases.allSatisfy { kinds.contains(.bullet($0)) })
 }
 
+@Test(
+    "The core draws an underlined link in Arabic and in Latin letters as TextKit 2 draws it, at the standard and the largest text size",
+    arguments: ["مرحبا بالعالم", "Hello, world"],
+    [TextSize.standard, .largest]
+)
+func coreUnderlinesLinksLikeTextKit(text: String, size: TextSize) throws {
+    var style = size.style
+    style.link.isUnderlined = true
+    let sample = LayoutSample(
+        name: "underlined link",
+        document: TestDocument([.paragraph([.link("https://example.com", [.text(text)])])])
+    )
+    let (matched, _) = try matchedBlocks([sample], style: style, fonts: CoreFontState())
+    let block = try #require(matched.first)
+    let rectangles = block.core.rectangles(lines: block.core.lines.indices, scale: InkCanvas.scale)
+    #expect(rectangles.contains { $0.kind == .underline })
+    #expect(pixelsDifferingFromTextKit(block, size: size) == 0)
+}
+
 @Test("A block with an outline glyph from a font with color glyphs does not draw from runs")
 func coreKeepsColorFontOutlinesOffRuns() throws {
     let fonts = try CoreFontState()
