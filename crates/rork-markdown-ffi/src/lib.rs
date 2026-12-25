@@ -30,8 +30,8 @@
 //! names the function that frees it. The bytes that `rmd_buffer_bytes` and
 //! `rmd_display_list_line_group_bytes` return stay their object's, and so do the nodes, tokens
 //! and text that a formula's accessibility lends and the records and text that a unit lends. They
-//! are valid until the host frees the object. What an update of a reply layout lends is valid until
-//! the next call that changes the layout.
+//! are valid until the host frees the object. What an update of a reply layout lends is valid for as
+//! long as `RmdReplyChange` says.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not

@@ -299,12 +299,19 @@ fn a_card_takes_the_direction_of_the_text_around_it() {
 }
 
 #[test]
-fn a_card_that_turns_around_changes_from_its_root() {
+fn a_direction_changes_a_card_from_its_root_and_a_marker_from_its_first_record() {
     let mut host = Host::of("> ```\n> a\n");
     let change = host.push("> b\n> ```\n> \u{645}\u{631}\u{62D}\u{628}\u{627}\n");
     let changed = PartChange::Units { from: 0, record: 1 };
     assert_eq!(host.contents()[0], PartContent::Card);
     assert_eq!(change.parts[0].change, changed);
+
+    let mut host = Host::of("> 98. 1\n> 99. ```\n>     a\n>     ```\n");
+    let change = host.push("> 100. \u{645}\u{631}\u{62D}\u{628}\u{627}\n");
+    let marker = change.parts.iter().find(|part| part.index == 1);
+    let changed = PartChange::Units { from: 0, record: 0 };
+    assert_eq!(host.contents()[1], PartContent::Marker);
+    assert_eq!(marker.map(|marker| marker.change), Some(changed));
 }
 
 #[test]
@@ -364,4 +371,12 @@ fn a_layout_finds_what_differs_in_the_reply_of_another_parser() {
     let change = host.layout.update(&mut other);
     let changed: Vec<_> = change.parts.iter().map(|part| part.index).collect();
     assert_eq!((changed, change.removed.len()), (vec![1], 1));
+
+    let deep = "> ".repeat(70);
+    let mut host = Host::of(&format!("{deep}One"));
+    let mut other = Parser::with_math(MathDelimiters::ALL);
+    let _ = other.push(format!("{deep}Two").as_bytes());
+    let change = host.layout.update(&mut other);
+    host.apply(&change);
+    assert!(text(&host.parts.last().unwrap().1[0]).ends_with("Two"));
 }

@@ -107,14 +107,22 @@ struct TestDocument: Sendable {
     /// The change leaves out the parts that only moved in the source, because a change to a
     /// streamed reply never moves the text after it.
     func change(since earlier: TestDocument) -> ReplyChange {
+        let (before, now) = (earlier.unitsByPart, unitsByPart)
         let stream = earlier.stream()
-        let parts = stream.reveal(upTo: .max).parts.map { ($0.id, $0.units) }
-        let before = Dictionary(uniqueKeysWithValues: parts)
+        _ = stream.reveal(upTo: .max)
         var change = self.stream(after: stream).reveal(upTo: .max)
         change.parts.removeAll { part in
-            before[part.id]?.elementsEqual(part.units, by: Self.isSame) ?? false
+            guard let before = before[part.id], let now = now[part.id] else {
+                return false
+            }
+            return before.elementsEqual(now, by: Self.isSame)
         }
         return change
+    }
+
+    /// The units of each part, by the id of the part.
+    private var unitsByPart: [UInt64: [LayoutUnit]] {
+        Dictionary(uniqueKeysWithValues: change.parts.map { ($0.id, $0.units) })
     }
 
     /// Returns whether two units say the same, although they can lie at different offsets.

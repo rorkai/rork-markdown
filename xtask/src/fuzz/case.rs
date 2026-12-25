@@ -421,6 +421,8 @@ fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
                 ),
             );
         }
+    }
+    if let Some(unit) = units.first() {
         let root = unit.containers.get(unit.card_containers.len());
         let root = root.map_or(unit.first_record, |root| root.record);
         if let (Some(direction), Some(root)) = (unit.direction, descriptions.get_mut(&root)) {

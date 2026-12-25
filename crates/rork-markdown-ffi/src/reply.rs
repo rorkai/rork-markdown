@@ -183,8 +183,8 @@ pub struct RmdCutContainer {
     /// The index of the container's record in the unit. Its first child in the unit comes right
     /// after it.
     pub record: u32,
-    /// The position of that child among all of the container's children. The child started above
-    /// the card, so if it is an item, the unit draws no marker for it.
+    /// The position of that child among all of the container's children. An item that is a cut
+    /// container started above the card, so the unit draws no marker for it.
     pub first_position: u32,
     /// The number of digits that an ordered list keeps room for, or 0 for another container.
     pub marker_digits: u32,
@@ -403,8 +403,8 @@ pub unsafe extern "C" fn rmd_reply_layout_create(
 ///
 /// The host calls it after the calls that change the parser. One call can follow several of them.
 /// The work grows with the end of the reply that changed, as long as the layout follows the same
-/// parser. A layout that moves on to a new parser reads its whole reply and finds what differs, but
-/// it cannot go back to a parser that it followed earlier.
+/// parser. A layout can move on to a new parser that no layout has followed yet. It then reads the
+/// whole reply and finds what differs.
 ///
 /// On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
 /// null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned

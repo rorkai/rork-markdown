@@ -33,15 +33,17 @@ impl PlainText {
     /// Splits a text that starts at an offset in the source, and adds what changed to `change`.
     ///
     /// Only the last part grows when text arrives at the end, so the parts before it stay as they
-    /// are. A text that starts elsewhere or is shorter is split again from its start.
+    /// are. A text that starts elsewhere or is shorter is split again from its start, and so is any
+    /// text when `grows` is false.
     pub(super) fn follow(
         &mut self,
         text: &str,
         start: u32,
+        grows: bool,
         blocks: usize,
         change: &mut ReplyChange,
     ) {
-        let goes_on = start == self.start && text.len() >= self.length;
+        let goes_on = grows && start == self.start && text.len() >= self.length;
         if goes_on && text.len() == self.length {
             return;
         }

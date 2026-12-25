@@ -204,8 +204,8 @@ impl ReplyLayout {
     ///
     /// The work grows with the end of the reply that changed since the last call. If another reader
     /// took a change from the parser, the layout reads the whole reply again and finds what
-    /// differs. It does the same for a new parser that takes the place of the one before, but it
-    /// cannot go back to a parser that it followed earlier.
+    /// differs. It does the same for a new parser that takes the place of the one before, if nobody
+    /// took a change from that parser yet.
     pub fn update(&mut self, parser: &mut Parser) -> ReplyChange {
         let news = parser.take_change();
         let restarts = parser.generation() != self.generation;
@@ -230,8 +230,10 @@ impl ReplyLayout {
             let byte = source.byte_offset(start as usize);
             source.text().get(byte..).unwrap_or("")
         });
+        let grows = from != Some(RecordPosition::START);
+        let blocks = self.parts.len();
         self.plain_text
-            .follow(plain_text, start, self.parts.len(), &mut change);
+            .follow(plain_text, start, grows, blocks, &mut change);
         change
     }
 
@@ -246,7 +248,7 @@ impl ReplyLayout {
             .extend(self.parts.drain(..).map(|(id, _)| id));
         self.blocks.clear();
         self.wait = None;
-        self.plain_text.follow(text, 0, 0, &mut change);
+        self.plain_text.follow(text, 0, true, 0, &mut change);
         change
     }
 

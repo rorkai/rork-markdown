@@ -51,7 +51,7 @@ pub struct CutContainer {
     pub record: u32,
     /// The position of that child among all of the container's children.
     ///
-    /// The child started above the card, so if it is an item, the unit draws no marker for it.
+    /// An item that is a cut container started above the card, so the unit draws no marker for it.
     pub first_position: u32,
     /// The number of digits that an ordered list keeps room for, or 0 for another container.
     pub marker_digits: u32,
@@ -286,24 +286,39 @@ impl LayoutUnit {
     /// in an earlier unit.
     ///
     /// The sizes and ends of the records around the unit's own ones follow from those, so they do
-    /// not count. Another direction changes the root of the card, and another cut changes the record
-    /// that it cuts. Anything else outside the records changes the last own one.
+    /// not count. Another direction changes the root of the card or of the block, and another cut
+    /// changes the record that it cuts. Anything else outside the records changes the last own one.
     fn first_difference(&self, earlier: &Self) -> u32 {
+        let changed = match self.first_changed_container(earlier) {
+            Some(container) => container,
+            None => self.first_changed_record(earlier),
+        };
+        if self.direction == earlier.direction {
+            return changed;
+        }
+        changed.min(self.record_at(self.card_containers.len()))
+    }
+
+    /// Returns the index in the block of the first container that differs from the one at its level
+    /// in an earlier unit, or `None` when all are the same and hold the same first record.
+    fn first_changed_container(&self, earlier: &Self) -> Option<u32> {
         let around = self.containers.iter().zip(self.records_around());
         let around_before = earlier.containers.iter().zip(earlier.records_around());
         for ((place, now), (place_before, before)) in around.zip(around_before) {
             if place != place_before || !self.says_the_same(now, earlier, before) {
-                return place.record.min(place_before.record);
+                return Some(place.record.min(place_before.record));
             }
         }
         let level = self.containers.len().min(earlier.containers.len());
         let (next, next_before) = (self.record_at(level), earlier.record_at(level));
-        if self.containers.len() != earlier.containers.len() || next != next_before {
-            return next.min(next_before);
-        }
-        if self.direction != earlier.direction {
-            return self.record_at(self.card_containers.len());
-        }
+        let same = self.containers.len() == earlier.containers.len() && next == next_before;
+        (!same).then_some(next.min(next_before))
+    }
+
+    /// Returns the index in the block of the first own record that differs from the one at its
+    /// place in an earlier unit with the same containers and the same first record, or of the last
+    /// own one when none does.
+    fn first_changed_record(&self, earlier: &Self) -> u32 {
         let (now, before) = (self.own_records(), earlier.own_records());
         let same = now
             .iter()
@@ -498,7 +513,6 @@ struct Shared {
     kind: Option<RecordKind>,
     flags: u16,
     values: [u32; 4],
-    info: Box<str>,
     marker_digits: u32,
 }
 
@@ -686,7 +700,7 @@ impl Units {
             let units = vec![Arc::new(LayoutUnit::new(block, None, empty))];
             return (0, std::mem::replace(&mut self.items, units));
         };
-        let shared = root.shared(block, piece);
+        let shared = root.shared(piece);
         if first > 0 && shared != self.shared {
             return self.build(block, 0);
         }
@@ -804,7 +818,7 @@ impl<'a> Root<'a> {
         })
     }
 
-    fn shared(&self, block: &Block<'_>, piece: Option<&Piece>) -> Shared {
+    fn shared(&self, piece: Option<&Piece>) -> Shared {
         let root = self.record;
         let count = self.first_position as usize + self.children.len();
         Shared {
@@ -815,10 +829,6 @@ impl<'a> Root<'a> {
             } else {
                 root.values
             },
-            info: Box::from(match root.kind {
-                RecordKind::Code => block.string(root.values[0]),
-                _ => "",
-            }),
             marker_digits: if is_numbered(root) {
                 let digits = piece.map_or(0, |piece| piece.marker_digits(self.index));
                 digits.max(marker_digits(root, count))
