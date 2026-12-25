@@ -1124,16 +1124,26 @@ package final class MarkdownSurfaceView: UIView {
         return readerPlace.growth(above: self, in: cell) - moveInCell
     }
 
-    /// The distance that the view has moved down in its cell since a reply there got a height that
-    /// the cell has not taken yet.
+    /// The distance that the view has moved down in its cell for a height that the cell has not taken
+    /// yet.
+    ///
+    /// The height can be that of a reply in the cell or of other content, such as a row of buttons.
     private var moveInCell: CGFloat {
-        guard let placeBeforeGrowth, let cell = enclosingCell,
-            cell.bounds.height == placeBeforeGrowth.cellHeight,
+        guard let cell = enclosingCell else {
+            return 0
+        }
+        let top = convert(CGPoint.zero, to: cell).y
+        if let placeBeforeGrowth, cell.bounds.height == placeBeforeGrowth.cellHeight,
             readerPlace?.hasGrowth(in: cell) == true
+        {
+            return top - placeBeforeGrowth.top
+        }
+        guard let positionAtAnchor, positionAtAnchor.cell === cell,
+            positionAtAnchor.cellHeight == cell.bounds.height
         else {
             return 0
         }
-        return convert(CGPoint.zero, to: cell).y - placeBeforeGrowth.top
+        return top - positionAtAnchor.top
     }
 
     /// The cell of a collection view or a table view that holds the view, or a header or footer of a
@@ -1727,15 +1737,20 @@ package final class MarkdownSurfaceView: UIView {
     fileprivate var distanceBelowReaderPlace: CGFloat? {
         guard window != nil, let reply, reply.anchorOwner === self,
             reply.anchor < reply.height, reply.anchor > -reply.visibleHeight,
-            !sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
+            !isInHiddenView
         else {
             return nil
         }
         return max(0, -reply.anchor)
     }
 
+    /// Whether the view or a view that holds it is hidden.
+    private var isInHiddenView: Bool {
+        sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
+    }
+
     /// The distance from a content offset down to the first text of the reply before the rows on
-    /// screen began to grow, or `nil` if the reader saw none of the reply there or below.
+    /// screen got other heights, or `nil` if the reader saw none of the reply there or below.
     ///
     /// Text that the reply got since its cell took its height does not count, because the reader has
     /// not seen it yet.
@@ -1743,7 +1758,7 @@ package final class MarkdownSurfaceView: UIView {
         below offset: CGFloat,
         in scrollView: UIScrollView
     ) -> CGFloat? {
-        guard window != nil, ownsAnchor, !isInCellWithoutRow else {
+        guard window != nil, ownsAnchor, !isInHiddenView, !isInCellWithoutRow else {
             return nil
         }
         let top = topBeforeGrowth(in: scrollView)
@@ -1760,14 +1775,15 @@ package final class MarkdownSurfaceView: UIView {
         reply?.anchorOwner === self
     }
 
-    /// Sets the reply's anchor to the text that was at a content offset before the rows on screen
-    /// began to grow.
+    /// Sets the reply's anchor to the text that was at a content offset before the rows on screen got
+    /// other heights.
     fileprivate func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
         reply?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
     }
 
-    /// The top of the view in the content of a scroll view before a reply in its cell grew.
+    /// The top of the view in the content of a scroll view before its cell got content of another
+    /// height.
     private func topBeforeGrowth(in scrollView: UIScrollView) -> CGFloat {
         convert(CGPoint.zero, to: scrollView).y - moveInCell
     }

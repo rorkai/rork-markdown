@@ -185,6 +185,33 @@ func readerInsideAReplyKeepsTheirTextWhenItsRowGetsOtherContent(
 }
 
 @MainActor
+@Test("A reader at the last lines of a reply keeps them when its row gets buttons")
+func readerAtTheEndOfAReplyKeepsItsLastLinesAboveButtons() async throws {
+    let list = try await ListWithRowsAroundAReply(hasReplyBelow: true)
+    await list.stream(titled(40))
+    list.grow([3: 600])
+    list.scrollToEnd()
+    list.scrollToEnd(of: 2, showing: 20)
+
+    list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
+    #expect(abs(list.distanceFromTop(ofRow: 3) - 70) < 1)
+}
+
+@MainActor
+@Test("A hidden reply in the row does not keep the reader's text from staying in place")
+func hiddenReplyDoesNotHoldThePlace() async throws {
+    let list = try await ListWithRowsAroundAReply(hasReplyBelow: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
+    list.scrollToTop(of: 2)
+    list.hideReplyBelowInRowOfReply()
+
+    list.addContentToTheRow(height: 40, isAbove: true, isCentered: false)
+    #expect(abs(list.distanceOfReplyFromTop - 16) < 1)
+}
+
+@MainActor
 @Test("A reply stays at the top of the screen as it and the reply above it take new heights")
 func replyAtTheTopOfTheScreenStaysThere() async throws {
     let list = try await ListWithRowsAroundAReply()
@@ -1068,6 +1095,14 @@ private final class ListWithRowsAroundAReply {
         surfaceBelow.frame.origin.y = 0
         surface.superview?.addSubview(surfaceBelow)
         window.layoutIfNeeded()
+    }
+
+    /// Moves the reply below to the top of the row of the reply and hides it there.
+    func hideReplyBelowInRowOfReply() {
+        surfaceBelow.frame.origin.y = 0
+        surface.superview?.addSubview(surfaceBelow)
+        window.layoutIfNeeded()
+        surfaceBelow.isHidden = true
     }
 
     /// Changes the reply in row 3 and waits for its layout, but leaves its view and its row as they
