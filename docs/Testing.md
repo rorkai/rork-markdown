@@ -138,7 +138,7 @@ The busy time comes twice, as wall time and as the CPU time of the main thread, 
 
 Each result of a scenario that draws also gives the CPU time that all threads of the process took while the run measured. Compare it only between runs of the same length.
 
-A streaming scenario also gives the median and the longest CPU time that the main thread spends on one streamed update, from changing the reply's blocks to applying the change to its layout. In `stream-long-swiftui` these times cover only the change of the text, because SwiftUI applies it to the view in a later layout pass, so compare its busy times instead.
+A streaming scenario also gives the median and the longest CPU time that the main thread spends on one streamed update, from reading the added text to applying the change to the layout. In `stream-long-swiftui` these times cover only the change of the text, because SwiftUI applies it to the view in a later layout pass, so compare its busy times instead.
 
 The `open` scenarios add their reply half a second into the measurement and end three seconds after it, so their longest busy time is the longest the main thread stalls while the reply opens.
 
