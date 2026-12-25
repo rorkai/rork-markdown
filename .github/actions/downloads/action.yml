@@ -11,4 +11,3 @@ runs:
           .build/tables
           .build/math
         key: downloads-${{ github.job }}-${{ hashFiles('Makefile') }}
-        restore-keys: downloads-${{ github.job }}-
