@@ -164,7 +164,8 @@ pub struct RmdRecord {
     pub values: [u32; 4],
 }
 
-/// A list, an item or a quote around the first record of a unit.
+/// A record around the first record of a unit, which is a list, an item, a quote or the root of a
+/// block or of a card that splits into units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct RmdContainer {
@@ -254,7 +255,8 @@ pub struct RmdChangedPart {
     /// last one that stayed.
     pub first_unit: u32,
     /// The index in the block of the first record that changed, or 0 unless `change` is
-    /// `RMD_PART_UNITS_CHANGED`.
+    /// `RMD_PART_UNITS_CHANGED`. If the part only lost records at its end, it is the index of the
+    /// first of them, which can be the number of records that stayed.
     pub first_record: u32,
 }
 
@@ -351,9 +353,9 @@ pub struct RmdLayoutUnitContents {
     pub text_start: u32,
     /// The index in the block of the unit's first record that no other unit has.
     pub first_record: u32,
-    /// The position of the unit's first child among the children of the block's root, or
-    /// `RMD_NO_INDEX` when the unit does not start with the root of a block that splits into its
-    /// children. That child comes right after the root in `records`.
+    /// The position of the unit's first child among the children of the root, or `RMD_NO_INDEX` when
+    /// the unit does not start with the root of a block or of a card that splits into its children.
+    /// That child comes right after the root in `records`.
     pub first_child: u32,
     /// The position after the unit's last child, or `RMD_NO_INDEX` as for `first_child`.
     pub end_child: u32,

@@ -75,6 +75,9 @@ enum LayoutSamples {
         let text: String
     }
 
+    /// The fixture of the corpus holds no entry.
+    private struct EmptyCorpusError: Error {}
+
     /// Returns the corpus entries by name, in the order of the fixture file.
     ///
     /// - Throws: An error when the fixture cannot be read or holds no entry, so that a test over
@@ -83,7 +86,7 @@ enum LayoutSamples {
         let data = try Data(contentsOf: directory.appending(path: "TextCorrectness.json"))
         let entries = try JSONDecoder().decode([CorpusEntry].self, from: data)
         guard !entries.isEmpty else {
-            throw PatchFixtureError(description: "TextCorrectness.json holds no entry.")
+            throw EmptyCorpusError()
         }
         return entries.map { ($0.name, $0.text) }
     }

@@ -1,194 +1,208 @@
 import CRorkMarkdown
-import RorkMarkdown
 
-/// Streams a document through the C ABI of the core into ``PatchConsumer`` and writes the
-/// transcript that the `transcript` program of `crates/rork-markdown-benchmark` writes for the
-/// same document.
+/// Streams a document through the C ABI of the core and writes the transcript that the
+/// `transcript` program of `crates/rork-markdown-benchmark` writes for the same document.
 ///
-/// The document streams in the appends that the Rust program's `appends` function returns. The
-/// host drops the first patch at or after the middle append, so the consumer finds a gap and takes
-/// a snapshot. After the finish, the reply is reset to generation 2 with the whole document and
-/// finished again. A call that fails writes its status and the parser's last error, which no Rust
-/// transcript holds, and ends the document.
+/// The document streams with math on in the appends that the Rust program's `appends` function
+/// returns, and a reply layout follows the parser after each of them. After the finish, the reply is reset to
+/// generation 2 with the whole document and finished again. A call that fails writes its status,
+/// which no Rust transcript holds, and ends the document.
 enum StreamTranscript {
-    /// How many appends go by between two digests of the model.
-    static let digestEvery = 1024
-
     static func stream(name: String, text: [UInt8]) -> String {
         let host = Host()
         host.transcript += "document \(name)\n"
-        guard host.parser != nil else {
-            host.transcript += "create failed\n"
-            return host.transcript
-        }
-        let pieces = ReplyAppends.split(text)
-        let middle = pieces.count / 2
-        var dropped = false
-        for (index, piece) in pieces.enumerated() {
-            let number = index + 1
-            host.consumer.append(String(decoding: piece, as: UTF8.self))
-            let reply = host.call { parser, buffer in
-                piece.withUnsafeBufferPointer { bytes in
-                    rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
+        do {
+            try host.create()
+            for (index, piece) in ReplyAppends.split(text).enumerated() {
+                try host.parse { parser, buffer in
+                    piece.withUnsafeBufferPointer { bytes in
+                        rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
+                    }
                 }
+                host.transcript += "append \(index + 1)\n"
+                try host.update()
             }
-            host.transcript += "append \(number) "
-            switch reply {
-            case .noChange:
-                host.transcript += "no-change\n"
-            case .patch where !dropped && index >= middle:
-                dropped = true
-                host.transcript += "dropped\n"
-            case .patch(let patch):
-                host.deliver(patch)
-            case .served, .failure:
-                host.transcript += "failed \(reply)\n"
-                return host.transcript
-            }
-            if number.isMultiple(of: digestEvery) {
-                host.digest()
-            }
+            try host.finish()
+            try host.writeUnits()
+            try host.reset(text)
+            try host.finish()
+        } catch {
+            host.transcript += "failed \(error.call) \(error.status)\n"
         }
-        host.transcript += "finish "
-        guard host.deliverOrNoChange(host.call { rmd_parser_finish($0, &$1) }) else {
-            return host.transcript
-        }
-        host.transcript += PatchTranscript.model(of: host.consumer)
-        host.consumer.reset(generation: 2, source: String(decoding: text, as: UTF8.self))
-        host.transcript += "reset 2 "
-        let reset = host.call { parser, buffer in
-            text.withUnsafeBufferPointer { bytes in
-                rmd_parser_reset(parser, 2, bytes.baseAddress, bytes.count, &buffer)
-            }
-        }
-        guard host.deliverOrNoChange(reset) else {
-            return host.transcript
-        }
-        host.transcript += "finish "
-        guard host.deliverOrNoChange(host.call { rmd_parser_finish($0, &$1) }) else {
-            return host.transcript
-        }
-        host.digest()
         return host.transcript
     }
 }
 
-/// What a call that can return a patch gave back.
-private enum Reply {
-    case patch([UInt8])
-    case noChange
-    case served
-    case failure(String)
+/// A call that did not succeed.
+private struct Failure: Error {
+    let call: String
+    let status: RmdStatus
 }
 
-/// The parser and the consumer of one reply, as a host app holds them.
+/// The parser and the reply layout of one reply, as a host app holds them.
 private final class Host {
-    var parser: OpaquePointer?
-    var consumer = PatchConsumer()
     var transcript = ""
 
-    init() {
-        if rmd_parser_create(0, &parser) != RMD_OK {
-            parser = nil
-        }
-    }
+    /// The id and the number of units of each part, from top to bottom.
+    private var parts: [(id: UInt64, unitCount: Int)] = []
+
+    private var parser: OpaquePointer?
+    private var layout: OpaquePointer?
 
     deinit {
+        _ = rmd_reply_layout_free(&layout)
         _ = rmd_parser_free(&parser)
     }
 
-    /// Calls an export that can return a buffer, and copies and frees the buffer.
-    func call(_ export: (OpaquePointer?, inout OpaquePointer?) -> RmdStatus) -> Reply {
+    func create() throws(Failure) {
+        try check("rmd_parser_create", rmd_parser_create(RMD_PARSER_MATH_ALL, &parser))
+        try check("rmd_reply_layout_create", rmd_reply_layout_create(&layout))
+    }
+
+    /// Calls an export that changes the parser, and frees the patch that it can return.
+    func parse(_ export: (OpaquePointer?, inout OpaquePointer?) -> RmdStatus) throws(Failure) {
         var buffer: OpaquePointer?
         let status = export(parser, &buffer)
-        switch status {
-        case RMD_OK:
-            var bytes: UnsafePointer<UInt8>?
-            var length = 0
-            defer { _ = rmd_buffer_free(&buffer) }
-            guard rmd_buffer_bytes(buffer, &bytes, &length) == RMD_OK, let bytes else {
-                return .failure("rmd_buffer_bytes could not read the buffer")
+        _ = rmd_buffer_free(&buffer)
+        try check("The parser", status == RMD_NO_CHANGE ? RMD_OK : status)
+    }
+
+    func finish() throws(Failure) {
+        try parse { rmd_parser_finish($0, &$1) }
+        transcript += "finish\n"
+        try update()
+    }
+
+    /// Replaces the reply with a text under generation 2, whose parts are all new.
+    func reset(_ text: [UInt8]) throws(Failure) {
+        try parse { parser, buffer in
+            text.withUnsafeBufferPointer { bytes in
+                rmd_parser_reset(parser, 2, bytes.baseAddress, bytes.count, &buffer)
             }
-            return .patch(Array(UnsafeBufferPointer(start: bytes, count: length)))
-        case RMD_NO_CHANGE:
-            return .noChange
-        case RMD_SNAPSHOT_SERVED:
-            return .served
-        default:
-            return .failure("\(status) \(lastError())")
         }
+        transcript += "reset 2\n"
+        parts = []
+        try update()
     }
 
-    /// Gives a patch to the consumer and writes what happened, then takes a snapshot if the
-    /// consumer asks for one.
-    func deliver(_ patch: [UInt8]) {
-        let delivery = consumer.receive(patch)
-        describe(delivery)
-        guard delivery.requestsSnapshot else {
-            return
-        }
-        transcript += "snapshot "
-        switch call({ rmd_parser_snapshot($0, &$1) }) {
-        case .patch(let snapshot):
-            describe(consumer.receive(snapshot))
-        case .served:
-            transcript += "served\n"
-            if consumer.receiveNoSnapshot() {
-                transcript += "plain text\n"
+    /// Follows the parser and writes what changed.
+    func update() throws(Failure) {
+        var change = RmdReplyChange()
+        try check("rmd_reply_layout_update", rmd_reply_layout_update(layout, parser, &change))
+        let removed = Array(UnsafeBufferPointer(start: change.removed, count: change.removed_count))
+        parts.removeAll { removed.contains($0.id) }
+        for part in UnsafeBufferPointer(start: change.parts, count: change.part_count) {
+            transcript += "part \(part.id) at \(part.index) "
+            switch part.change {
+            case RMD_PART_NEW:
+                transcript += "new"
+                parts.insert((part.id, 0), at: part.index)
+            case RMD_PART_REPLACED:
+                transcript += "replaced"
+            default:
+                transcript += "units \(part.first_unit) record \(part.first_record)"
             }
-        case .noChange:
-            transcript += "no-change\n"
-        case .failure(let failure):
-            transcript += "failed \(failure)\n"
+            parts[part.index].unitCount = part.unit_count
+            var changed = ""
+            for index in Int(part.first_unit)..<part.unit_count {
+                changed += try describeUnit(index, ofPart: part.index)
+            }
+            transcript += " of \(part.unit_count) \(fnv1a(changed.utf8))\n"
         }
-        digest()
-    }
-
-    /// Delivers a reply's patch or writes `no-change`, and returns false when the call failed.
-    func deliverOrNoChange(_ reply: Reply) -> Bool {
-        switch reply {
-        case .patch(let patch):
-            deliver(patch)
-            return true
-        case .noChange:
-            transcript += "no-change\n"
-            return true
-        case .served, .failure:
-            transcript += "failed \(reply)\n"
-            return false
+        for id in removed {
+            transcript += "removed \(id)\n"
+        }
+        if change.waiting_start != RMD_NO_INDEX {
+            transcript += "waiting \(change.waiting_start)\n"
         }
     }
 
-    func describe(_ delivery: PatchDelivery) {
-        transcript += "\(PatchTranscript.outcomeLine(of: delivery.outcome))\n"
-        if delivery.requestsSnapshot {
-            transcript += "request snapshot\n"
-        }
-        if delivery.showsPlainText {
-            transcript += "plain text\n"
+    func writeUnits() throws(Failure) {
+        for (part, held) in parts.enumerated() {
+            for index in 0..<held.unitCount {
+                transcript += try describeUnit(index, ofPart: part)
+            }
         }
     }
 
-    /// Writes a 64-bit FNV-1a digest of the model's transcript form.
-    func digest() {
-        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-        for byte in PatchTranscript.model(of: consumer).utf8 {
-            hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01B3
-        }
-        let digits = String(hash, radix: 16)
-        transcript += "model fnv1a=\(String(repeating: "0", count: 16 - digits.count))\(digits)\n"
+    private func describeUnit(_ index: Int, ofPart part: Int) throws(Failure) -> String {
+        var unit: OpaquePointer?
+        try check("rmd_reply_layout_unit", rmd_reply_layout_unit(layout, part, index, &unit))
+        defer { _ = rmd_layout_unit_free(&unit) }
+        var contents = RmdLayoutUnitContents()
+        try check("rmd_layout_unit_contents", rmd_layout_unit_contents(unit, &contents))
+        return describe(contents)
     }
 
-    private func lastError() -> String {
-        var length = 0
-        guard rmd_parser_last_error(parser, nil, 0, &length) == RMD_OK else {
-            return "and rmd_parser_last_error failed"
+    private func check(_ call: String, _ status: RmdStatus) throws(Failure) {
+        guard status == RMD_OK else {
+            throw Failure(call: call, status: status)
         }
-        var message = [UInt8](repeating: 0, count: length)
-        let capacity = message.count
-        guard rmd_parser_last_error(parser, &message, capacity, &length) == RMD_OK else {
-            return "and rmd_parser_last_error failed"
-        }
-        return String(decoding: message, as: UTF8.self)
     }
+}
+
+/// Returns everything that a unit holds, with its text and its strings as digests.
+private func describe(_ unit: RmdLayoutUnitContents) -> String {
+    let content =
+        switch unit.content {
+        case RMD_PART_TEXT: "text"
+        case RMD_PART_MARKER: "marker"
+        case RMD_PART_CARD: "card"
+        default: "unknown"
+        }
+    let direction =
+        switch unit.direction {
+        case RMD_WRITING_DIRECTION_LEFT_TO_RIGHT: "left-to-right"
+        case RMD_WRITING_DIRECTION_RIGHT_TO_LEFT: "right-to-left"
+        case RMD_WRITING_DIRECTION_NATURAL: "natural"
+        default: "unknown"
+        }
+    let text = UnsafeBufferPointer(start: unit.text, count: unit.text_length)
+    var lines = [
+        "unit \(unit.block) \(content) \(direction) first=\(unit.first_record)"
+            + " digits=\(unit.marker_digits)"
+            + " counts=\(unit.half_ems),\(unit.paragraph_count),\(unit.line_break_count)"
+            + " images=\(unit.has_images)"
+            + (unit.first_child == RMD_NO_INDEX
+                ? "" : " children=\(unit.first_child)..\(unit.end_child)"),
+        "  source \(unit.text_start)+\(unit.text_length) \(fnv1a(text))",
+    ]
+    for container in UnsafeBufferPointer(start: unit.containers, count: unit.container_count) {
+        let digits = container.marker_digits
+        lines.append("  container \(container.record) \(container.position) \(digits)")
+    }
+    for cut in UnsafeBufferPointer(start: unit.cuts, count: unit.cut_count) {
+        lines.append("  cut \(cut.record) \(cut.first_position) \(cut.marker_digits)")
+    }
+    for quote in UnsafeBufferPointer(start: unit.open_quotes, count: unit.open_quote_count) {
+        lines.append("  open-quote \(quote)")
+    }
+    let around = UnsafeBufferPointer(start: unit.card_containers, count: unit.card_container_count)
+    lines += around.map { describe($0, as: "around") }
+    let records = UnsafeBufferPointer(start: unit.records, count: unit.record_count)
+    lines += records.map { describe($0, as: "record") }
+    let strings = UnsafeBufferPointer(start: unit.strings, count: unit.strings_length)
+    var start = 0
+    for end in UnsafeBufferPointer(start: unit.string_ends, count: unit.string_count) {
+        let string = strings[start..<Int(end)]
+        lines.append("  string \(string.count) \(fnv1a(string))")
+        start = Int(end)
+    }
+    return lines.joined(separator: "\n") + "\n"
+}
+
+private func describe(_ record: RmdRecord, as label: String) -> String {
+    let (first, second, third, fourth) = record.values
+    return "  \(label) \(record.kind) flags=\(record.flags) depth=\(record.depth)"
+        + " size=\(record.size) \(record.start)..\(record.end)"
+        + " values=\(first),\(second),\(third),\(fourth)"
+}
+
+/// Returns the 64-bit FNV-1a hash of numbers, each taken as one step.
+private func fnv1a(_ numbers: some Sequence<some UnsignedInteger>) -> String {
+    let hash = numbers.reduce(0xCBF2_9CE4_8422_2325 as UInt64) { hash, number in
+        (hash ^ UInt64(number)) &* 0x0000_0100_0000_01B3
+    }
+    let digits = String(hash, radix: 16)
+    return "fnv1a=\(String(repeating: "0", count: 16 - digits.count))\(digits)"
 }

@@ -1,15 +1,13 @@
-//! Streams each document it is given through the core parser into the reference consumer and
-//! prints the transcript that `make check-abi` compares with the Swift program's.
+//! Streams each document it is given through the core and prints the transcript of its units that
+//! `make check-abi` compares with the Swift program's.
 //!
-//! The arguments are the paths of the documents, which are read in the order given. Each
-//! document streams in the appends that [`appends`] returns. The host drops the first patch at or
-//! after the middle append, so the consumer finds a gap and takes a snapshot, as a host does after
-//! a missed patch. After the finish, the reply is reset to generation 2 with the whole document
-//! and finished again.
+//! The arguments are the paths of the documents, which are read in the order given. Each document
+//! streams with math on in the appends that [`appends`] returns, and a reply layout follows the
+//! parser after each of them. After the finish, the reply is reset to generation 2 with the whole
+//! document and finished again.
 //!
-//! The transcript gives one line for each call that can return a patch, with the consumer's
-//! outcome or `no-change`. The model follows as a digest after every 1024th append, after a
-//! snapshot and at the end, and in full after the first finish.
+//! The transcript gives what each call changed, with a digest of the units that changed, and every
+//! unit in full after the first finish.
 
 use std::fmt::Write;
 use std::fs;
@@ -17,11 +15,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use rork_markdown_benchmark::appends;
-use rork_markdown_core::Parser;
-use rork_markdown_oracle::{Consumer, Delivery};
-
-/// How many appends go by between two digests of the model.
-const DIGEST_EVERY: usize = 1024;
+use rork_markdown_core::{MathDelimiters, Parser, Record};
+use rork_markdown_layout::display_list::WritingDirection;
+use rork_markdown_layout::reply::{LayoutUnit, PartChange, PartContent, ReplyChange, ReplyLayout};
 
 fn main() -> ExitCode {
     let paths: Vec<String> = std::env::args().skip(1).collect();
@@ -47,101 +43,154 @@ fn main() -> ExitCode {
 /// Streams one document and writes its part of the transcript.
 fn stream(name: &str, text: &str, transcript: &mut String) {
     let _ = writeln!(transcript, "document {name}");
-    let pieces = appends(text);
-    let middle = pieces.len() / 2;
-    let mut dropped = false;
-    let mut host = Host {
-        parser: Parser::new(),
-        consumer: Consumer::new(),
-        transcript,
+    let mut parser = Parser::with_math(MathDelimiters::ALL);
+    let mut layout = ReplyLayout::new();
+    for (index, piece) in appends(text).iter().enumerate() {
+        let _ = parser.push(piece.as_bytes());
+        let _ = writeln!(transcript, "append {}", index + 1);
+        let change = layout.update(&mut parser);
+        write_change(&change, &layout, transcript);
+    }
+    let _ = parser.finish();
+    transcript.push_str("finish\n");
+    let change = layout.update(&mut parser);
+    write_change(&change, &layout, transcript);
+    for (_, units) in (0..layout.part_count()).filter_map(|index| layout.part(index)) {
+        for unit in units.units() {
+            write_unit(unit, transcript);
+        }
+    }
+    let _ = parser.reset(2, text.as_bytes());
+    transcript.push_str("reset 2\n");
+    let change = layout.update(&mut parser);
+    write_change(&change, &layout, transcript);
+    let _ = parser.finish();
+    transcript.push_str("finish\n");
+    let change = layout.update(&mut parser);
+    write_change(&change, &layout, transcript);
+}
+
+fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut String) {
+    for part in &change.parts {
+        let units = layout
+            .part(part.index)
+            .map_or(&[][..], |(_, units)| units.units());
+        let _ = write!(transcript, "part {} at {} ", part.id, part.index);
+        let first = match part.change {
+            PartChange::New => {
+                transcript.push_str("new");
+                0
+            }
+            PartChange::Replaced => {
+                transcript.push_str("replaced");
+                0
+            }
+            PartChange::Units { from, record } => {
+                let _ = write!(transcript, "units {from} record {record}");
+                from
+            }
+        };
+        let mut changed = String::new();
+        for unit in &units[first..] {
+            write_unit(unit, &mut changed);
+        }
+        let _ = writeln!(
+            transcript,
+            " of {} fnv1a={:016x}",
+            units.len(),
+            fnv1a(changed.bytes().map(u64::from))
+        );
+    }
+    for id in &change.removed {
+        let _ = writeln!(transcript, "removed {id}");
+    }
+    if let Some(start) = layout.hidden_wait() {
+        let _ = writeln!(transcript, "waiting {start}");
+    }
+}
+
+/// Writes everything that a unit holds, with its text and its strings as digests.
+fn write_unit(unit: &LayoutUnit, transcript: &mut String) {
+    let content = match unit.content {
+        PartContent::Text => "text",
+        PartContent::Marker => "marker",
+        PartContent::Card => "card",
     };
-    for (index, piece) in pieces.iter().enumerate() {
-        let number = index + 1;
-        host.consumer.append(piece);
-        let patch = host.parser.push(piece.as_bytes());
-        let _ = write!(host.transcript, "append {number} ");
-        match patch {
-            None => host.transcript.push_str("no-change\n"),
-            Some(_) if !dropped && index >= middle => {
-                dropped = true;
-                host.transcript.push_str("dropped\n");
-            }
-            Some(patch) => host.deliver(&patch),
-        }
-        if number % DIGEST_EVERY == 0 {
-            host.digest();
-        }
+    let direction = match unit.direction {
+        Some(WritingDirection::LeftToRight) => "left-to-right",
+        Some(WritingDirection::RightToLeft) => "right-to-left",
+        None => "natural",
+    };
+    let _ = write!(
+        transcript,
+        "unit {} {content} {direction} first={} digits={} counts={},{},{} images={}",
+        unit.block,
+        unit.first_record,
+        unit.marker_digits,
+        unit.counts.half_ems,
+        unit.counts.paragraphs,
+        unit.counts.line_breaks,
+        unit.has_images,
+    );
+    if let Some(children) = &unit.children {
+        let _ = write!(transcript, " children={}..{}", children.start, children.end);
     }
-    host.transcript.push_str("finish ");
-    let patch = host.parser.finish();
-    host.deliver_or_no_change(patch);
-    host.transcript.push_str(&host.consumer.model());
-    host.consumer.reset(2, text);
-    host.transcript.push_str("reset 2 ");
-    match host.parser.reset(2, text.as_bytes()) {
-        Ok(patch) => host.deliver(&patch),
-        Err(error) => {
-            let _ = writeln!(host.transcript, "{error}");
-        }
+    let _ = writeln!(
+        transcript,
+        "\n  source {}+{} fnv1a={:016x}",
+        unit.text_start,
+        unit.text.len(),
+        fnv1a(unit.text.iter().copied().map(u64::from))
+    );
+    for container in &unit.containers {
+        let _ = writeln!(
+            transcript,
+            "  container {} {} {}",
+            container.record, container.position, container.marker_digits
+        );
     }
-    host.transcript.push_str("finish ");
-    let patch = host.parser.finish();
-    host.deliver_or_no_change(patch);
-    host.digest();
+    for cut in &unit.cuts {
+        let _ = writeln!(
+            transcript,
+            "  cut {} {} {}",
+            cut.record, cut.first_position, cut.marker_digits
+        );
+    }
+    for quote in &unit.open_quotes {
+        let _ = writeln!(transcript, "  open-quote {quote}");
+    }
+    for record in &unit.card_containers {
+        write_record("around", record, transcript);
+    }
+    for record in &unit.records {
+        write_record("record", record, transcript);
+    }
+    let (strings, ends) = unit.strings();
+    let mut start = 0;
+    for &end in ends {
+        let string = &strings.as_bytes()[start..end as usize];
+        let _ = writeln!(
+            transcript,
+            "  string {} fnv1a={:016x}",
+            string.len(),
+            fnv1a(string.iter().copied().map(u64::from))
+        );
+        start = end as usize;
+    }
 }
 
-/// The parser and the consumer of one reply, as a host app holds them.
-struct Host<'a> {
-    parser: Parser,
-    consumer: Consumer,
-    transcript: &'a mut String,
+fn write_record(label: &str, record: &Record, transcript: &mut String) {
+    let [first, second, third, fourth] = record.values;
+    let _ = writeln!(
+        transcript,
+        "  {label} {} flags={} depth={} size={} {}..{} values={first},{second},{third},{fourth}",
+        record.kind as u16, record.flags, record.depth, record.size, record.start, record.end,
+    );
 }
 
-impl Host<'_> {
-    /// Gives a patch to the consumer and writes what happened, then takes a snapshot if the
-    /// consumer asks for one.
-    fn deliver(&mut self, patch: &[u8]) {
-        let delivery = self.consumer.receive(patch);
-        self.describe(&delivery);
-        if !delivery.requests_snapshot {
-            return;
-        }
-        self.transcript.push_str("snapshot ");
-        if let Some(snapshot) = self.parser.snapshot() {
-            let delivery = self.consumer.receive(&snapshot);
-            self.describe(&delivery);
-        } else {
-            self.transcript.push_str("served\n");
-            if self.consumer.no_snapshot() {
-                self.transcript.push_str("plain text\n");
-            }
-        }
-        self.digest();
-    }
-
-    fn deliver_or_no_change(&mut self, patch: Option<Vec<u8>>) {
-        match patch {
-            Some(patch) => self.deliver(&patch),
-            None => self.transcript.push_str("no-change\n"),
-        }
-    }
-
-    fn describe(&mut self, delivery: &Delivery) {
-        let _ = writeln!(self.transcript, "{}", delivery.outcome.line());
-        if delivery.requests_snapshot {
-            self.transcript.push_str("request snapshot\n");
-        }
-        if delivery.shows_plain_text {
-            self.transcript.push_str("plain text\n");
-        }
-    }
-
-    /// Writes a 64-bit FNV-1a digest of the model's transcript form.
-    fn digest(&mut self) {
-        let model = self.consumer.model();
-        let digest = model.bytes().fold(0xCBF2_9CE4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3)
-        });
-        let _ = writeln!(self.transcript, "model fnv1a={digest:016x}");
-    }
+/// Returns the 64-bit FNV-1a hash of numbers, each taken as one step.
+fn fnv1a(numbers: impl Iterator<Item = u64>) -> u64 {
+    numbers.fold(0xCBF2_9CE4_8422_2325, |hash, number| {
+        (hash ^ number).wrapping_mul(0x0000_0100_0000_01B3)
+    })
 }

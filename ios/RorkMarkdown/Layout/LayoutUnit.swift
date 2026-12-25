@@ -136,7 +136,7 @@ package final class LayoutUnit: Sendable {
 
     /// Returns a string of a record by the index that the record holds among its values, or an
     /// empty one when the unit has no string with the index.
-    func string(at index: UInt32) -> String {
+    package func string(at index: UInt32) -> String {
         withExtendedLifetime(self) {
             let ends = UnsafeBufferPointer(
                 start: contents.string_ends,
@@ -241,7 +241,7 @@ package struct UnitRecord: Equatable, Sendable {
     ///
     /// A kind with one string holds its index among the unit's strings at value 0, and a kind with
     /// two strings holds the other one at value 1.
-    package let values: RecordValues
+    package let values: SIMD4<UInt32>
 
     init(_ record: RmdRecord) {
         kind = RecordKind(rawValue: record.kind)
@@ -250,7 +250,7 @@ package struct UnitRecord: Equatable, Sendable {
         size = record.size
         start = record.start
         end = record.end
-        values = RecordValues(
+        values = SIMD4(
             record.values.0,
             record.values.1,
             record.values.2,
@@ -340,7 +340,7 @@ package struct UnitRecords: RandomAccessCollection, Sendable {
 
     /// Returns the first string of a record, which is the text of a replaced segment, the info
     /// string of a code block or the address of a link or an image.
-    package func string(of record: UnitRecord) -> String {
+    func string(of record: UnitRecord) -> String {
         unit.string(at: record.values[0])
     }
 

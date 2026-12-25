@@ -121,7 +121,8 @@ pub enum PartChange {
         /// The index of the first unit that changed, or of the last unit that stayed if the part
         /// only lost units at its end.
         from: usize,
-        /// The index in the block of the first record that changed.
+        /// The index in the block of the first record that changed, or of the first record that is
+        /// gone if the part only lost records at its end.
         record: usize,
     },
 }

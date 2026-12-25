@@ -17,7 +17,7 @@ if git rev-parse --verify --quiet "$BEFORE^{commit}"; then
       ios/*|Package.swift) ios=true; swift=true ;;
       crates/*|LICENSE|NOTICE|Cargo.*|.cargo/*|rust-toolchain.toml) rust=true; ios=true ;;
       xtask/*|clippy.toml) rust=true ;;
-      fixtures/patches/*) android=true; rust=true; ios=true ;;
+      fixtures/patches/*) android=true; rust=true ;;
       fixtures/*) rust=true; ios=true ;;
       *) android=true; rust=true; ios=true ;;
     esac

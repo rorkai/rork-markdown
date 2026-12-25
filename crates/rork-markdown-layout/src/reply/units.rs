@@ -30,7 +30,8 @@ pub struct UnitCounts {
     pub line_breaks: u32,
 }
 
-/// A list, an item or a quote around the first record of a unit.
+/// A record around the first record of a unit, which is a list, an item, a quote or the root of a
+/// block or of a card that splits into units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct Container {
@@ -82,8 +83,9 @@ pub struct LayoutUnit {
     pub text: Box<[u16]>,
     /// The offset of `text` in the source.
     pub text_start: u32,
-    /// The positions of the unit's children among the children of the block's root, or `None` when
-    /// the unit is the whole block or a piece that does not split into its root's children.
+    /// The positions of the unit's children among the children of the root of the block or of the
+    /// card, or `None` when the unit is the whole block or a piece that does not split into its
+    /// root's children.
     ///
     /// The first child comes right after the root in `records`.
     pub children: Option<Range<u32>>,
