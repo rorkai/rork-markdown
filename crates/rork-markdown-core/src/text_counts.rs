@@ -1,4 +1,4 @@
-//! The counts of a text that estimate its height before the parser reads its blocks.
+//! The counts of a text that estimate its height before it is laid out.
 
 use crate::characters::{self, HIGH_BITS};
 
@@ -68,6 +68,61 @@ impl TextCounts {
             paragraphs: lines.paragraphs,
         }
     }
+
+    /// Estimates the height of the text in points when it wraps at a width.
+    ///
+    /// Every line of the text can wrap onto more lines, and on average the last of these is half
+    /// full. So the text fills half a line for each of its lines plus its width over the width of a
+    /// line, and never fewer lines than it has. `image_height` is the height that its images take
+    /// beyond their lines. The result is rounded up to a whole point.
+    ///
+    /// The counts can also be those of parsed blocks, where each paragraph and each line break
+    /// starts a line. Text that never wraps, such as code, has an infinite width.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use rork_markdown_core::{TextCounts, TextMetrics};
+    ///
+    /// let counts = TextCounts { half_ems: 100, lines: 1, paragraphs: 1 };
+    /// let metrics = TextMetrics {
+    ///     point_size: 20.0,
+    ///     line_height: 25.0,
+    ///     paragraph_spacing: 10.0,
+    ///     block_spacing: 15.0,
+    /// };
+    /// assert_eq!(counts.estimated_height(&metrics, 400.0, 0.0), 85.0);
+    /// assert_eq!(counts.estimated_height(&metrics, f64::INFINITY, 0.0), 35.0);
+    /// ```
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "The counts of any text that fits in memory stay far below 2^53."
+    )]
+    pub fn estimated_height(&self, metrics: &TextMetrics, width: f64, image_height: f64) -> f64 {
+        let half_ems_per_line = (width / (metrics.point_size * 0.5)).max(1.0);
+        let starts = self.lines as f64;
+        let lines = starts.max(starts / 2.0 + self.half_ems as f64 / half_ems_per_line);
+        let gaps = self.paragraphs.saturating_sub(1) as f64;
+        let text = lines * metrics.line_height + self.paragraphs as f64 * metrics.paragraph_spacing;
+        (text + gaps * metrics.block_spacing + image_height).ceil()
+    }
+}
+
+/// The measures of a style that estimate the height of its text, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextMetrics {
+    /// The point size of the text, which is one em.
+    pub point_size: f64,
+
+    /// The distance between the tops of two lines.
+    pub line_height: f64,
+
+    /// The space that each paragraph adds to its lines.
+    pub paragraph_spacing: f64,
+
+    /// The space between two blocks, when the text holds more than one.
+    pub block_spacing: f64,
 }
 
 const LOW_BITS: u64 = 0x0101_0101_0101_0101;

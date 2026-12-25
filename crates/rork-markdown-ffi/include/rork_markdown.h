@@ -150,6 +150,28 @@ typedef struct {
 } RmdTextCounts;
 
 /**
+ * The measures of a style that estimate the height of its text, in points.
+ */
+typedef struct {
+  /**
+   * The point size of the text, which is one em.
+   */
+  double point_size;
+  /**
+   * The distance between the tops of two lines.
+   */
+  double line_height;
+  /**
+   * The space that each paragraph adds to its lines.
+   */
+  double paragraph_spacing;
+  /**
+   * The space between two blocks, when the text holds more than one.
+   */
+  double block_spacing;
+} RmdTextMetrics;
+
+/**
  * The kind of a node of a formula's accessibility tree, one of the `RMD_MATH_EXPRESSION_`
  * constants, each named after the subclass of `AXMathExpression` that the node stands for.
  */
@@ -2091,6 +2113,29 @@ RmdStatus rmd_parser_free(RmdParser **parser);
 RmdStatus rmd_text_counts(const uint8_t *bytes,
                           size_t len,
                           RmdTextCounts *out_counts);
+
+/**
+ * Estimates the height in points of text that is not laid out yet, when it wraps at a width.
+ *
+ * `counts` holds the counts of a source, as `rmd_text_counts` gives them, or those of parsed
+ * blocks, where `lines` is the number of paragraphs and line breaks. Every line of the text can
+ * wrap onto more lines, and the estimate takes the last of these as half full. Text that never
+ * wraps, such as code, has an infinite `width`. `image_height` is the height that the images in
+ * the text take beyond their lines. The result is rounded up to a whole point.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `out_height` is null. It may run on any thread. A
+ * panic leaves `*out_height` at 0.
+ *
+ * # Safety
+ *
+ * `out_height` is null or points to aligned storage for a `double`, which may be uninitialized and
+ * which nothing else reads or writes during the call.
+ */
+RmdStatus rmd_estimated_height(RmdTextMetrics metrics,
+                               RmdTextCounts counts,
+                               double width,
+                               double image_height,
+                               double *out_height);
 
 /**
  * Reads the accessibility tree and the spoken form of one formula from its TeX.

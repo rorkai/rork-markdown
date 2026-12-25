@@ -382,25 +382,29 @@ package final class ReplyLayout {
 
     /// The line heights and spacing of a style that estimates of block heights read.
     private struct HeightEstimator: Equatable {
-        private let codeLineDistance: CGFloat
-        private let bodyPointSize: CGFloat
-        private let bodyLineHeight: CGFloat
-        private let tablePointSize: CGFloat
-        private let tableLineHeight: CGFloat
-        private let paragraphSpacing: CGFloat
-        private let rowPadding: CGFloat
+        private let body: TextMetrics
+        private let table: TextMetrics
+        private let code: TextMetrics
         private let letterHeight: CGFloat
         private let dynamicTypeSize: DynamicTypeSize
         private let thematicBreakHeight: CGFloat
 
         init(_ style: LayoutStyle) {
-            codeLineDistance = BlockText.lineDistance(of: style.code)
-            bodyPointSize = style.body.font.pointSize
-            bodyLineHeight = style.body.font.lineHeight
-            tablePointSize = style.tableText.font.pointSize
-            tableLineHeight = BlockText.lineDistance(of: style.tableText)
-            paragraphSpacing = style.paragraphSpacing
-            rowPadding = style.table.cellPadding.top + style.table.cellPadding.bottom
+            body = TextMetrics(
+                pointSize: style.body.font.pointSize,
+                lineHeight: style.body.font.lineHeight,
+                paragraphSpacing: style.paragraphSpacing
+            )
+            table = TextMetrics(
+                pointSize: style.tableText.font.pointSize,
+                lineHeight: BlockText.lineDistance(of: style.tableText),
+                paragraphSpacing: style.table.cellPadding.top + style.table.cellPadding.bottom
+            )
+            code = TextMetrics(
+                pointSize: style.code.font.pointSize,
+                lineHeight: BlockText.lineDistance(of: style.code),
+                paragraphSpacing: 0
+            )
             let reach = BlockText.reach(of: style.body.font)
             letterHeight = reach.ascent + reach.descent
             dynamicTypeSize = style.dynamicTypeSize
@@ -432,22 +436,22 @@ package final class ReplyLayout {
             }
             let (halfEms, paragraphs, lineBreaks) = plan.textCounts(ofUnits: units)
             if plan.rootKind == .code {
-                return (CGFloat(max(1, paragraphs)) * codeLineDistance).rounded(.up)
+                return TextCounts(halfEms: halfEms, lines: max(1, paragraphs), paragraphs: 0)
+                    .estimatedHeight(in: code, width: .infinity)
             }
-            let isTable = plan.rootKind == .table
-            let lines = Self.lineCount(
-                starts: max(1, paragraphs + lineBreaks),
-                halfEms: halfEms,
-                width: width,
-                pointSize: isTable ? tablePointSize : bodyPointSize
-            )
-            let lineHeight = isTable ? tableLineHeight : bodyLineHeight
-            let spacing = isTable ? rowPadding : paragraphSpacing
             let images = imageRenderer.map {
                 imageHeight(of: plan.unitsWithImages(in: units), width: width, renderer: $0)
             }
-            return (lines * lineHeight + CGFloat(paragraphs) * spacing + (images ?? 0))
-                .rounded(.up)
+            return TextCounts(
+                halfEms: halfEms,
+                lines: max(1, paragraphs + lineBreaks),
+                paragraphs: paragraphs
+            )
+            .estimatedHeight(
+                in: plan.rootKind == .table ? table : body,
+                width: width,
+                imageHeight: images ?? 0
+            )
         }
 
         /// Returns how much higher than a line of text the images are that share their lines with no
@@ -470,34 +474,11 @@ package final class ReplyLayout {
                     let images = ParagraphImages(under: index, in: records, source: unit.source)
                     for image in images.withoutText {
                         let box = renderer.size(of: image, in: context)
-                        height += max(0, (box?.height ?? 0) - bodyLineHeight)
+                        height += max(0, (box?.height ?? 0) - body.lineHeight)
                     }
                 }
             }
             return height
-        }
-
-        /// Estimates how many lines a text fills when it wraps at a width.
-        ///
-        /// Each paragraph and line break starts a line, and on average the last line that
-        /// each start begins is half full. So the text fills half a line for each start plus its
-        /// width over the width of a line, and never fewer lines than it starts.
-        ///
-        /// - Parameters:
-        ///   - starts: The number of paragraphs and line breaks in the text.
-        ///   - halfEms: The width of the text in half ems.
-        ///   - width: The width in points that the text wraps at.
-        ///   - pointSize: The point size of the text's font.
-        /// - Returns: The number of lines, which can hold a fraction.
-        static func lineCount(
-            starts: Int,
-            halfEms: Int,
-            width: CGFloat,
-            pointSize: CGFloat
-        ) -> CGFloat {
-            let halfEmsPerLine = max(1, width / (pointSize * 0.5))
-            let starts = CGFloat(starts)
-            return max(starts, starts / 2 + CGFloat(halfEms) / halfEmsPerLine)
         }
     }
 
@@ -2004,16 +1985,13 @@ package final class ReplyLayout {
     /// Returns the height of a text estimated the way the height of its blocks is estimated, as
     /// if each run of lines between blank lines were one block.
     private func estimateHeight(of counts: TextCounts, width: CGFloat? = nil) -> CGFloat {
-        let font = style.body.font
-        let lines = HeightEstimator.lineCount(
-            starts: counts.lines,
-            halfEms: counts.halfEms,
-            width: width ?? self.width,
-            pointSize: font.pointSize
+        let metrics = TextMetrics(
+            pointSize: style.body.font.pointSize,
+            lineHeight: style.body.font.lineHeight,
+            paragraphSpacing: style.paragraphSpacing,
+            blockSpacing: style.blockSpacing
         )
-        let spacing = CGFloat(max(0, counts.paragraphs - 1)) * style.blockSpacing
-        let paragraphSpacing = CGFloat(counts.paragraphs) * style.paragraphSpacing
-        return (lines * font.lineHeight + paragraphSpacing + spacing).rounded(.up)
+        return counts.estimatedHeight(in: metrics, width: width ?? self.width)
     }
 
     /// Scales the estimated heights of the blocks so that the reply's height becomes `target`.
@@ -6486,11 +6464,9 @@ private struct PlainTextChunk {
     }
 }
 
-/// The counts of a text that estimate its height before its blocks are known.
+/// The counts of a text that estimate its height before it is laid out.
 ///
 /// Each character counts as it counts in the width that the core gives each segment of a patch.
-/// The count reads the Markdown source, so it also counts the syntax that segments leave out,
-/// such as the `*` around emphasis.
 package struct TextCounts: Equatable {
     /// The width of the text in half ems.
     ///
@@ -6506,10 +6482,18 @@ package struct TextCounts: Equatable {
     /// The number of runs of lines between blank lines.
     package var paragraphs = 0
 
-    /// Counts a text.
+    /// Creates the counts of blocks, where each paragraph and each line break starts a line.
+    init(halfEms: Int, lines: Int, paragraphs: Int) {
+        self.halfEms = halfEms
+        self.lines = lines
+        self.paragraphs = paragraphs
+    }
+
+    /// Counts a text whose blocks are not known yet.
     ///
-    /// The core reads the text eight bytes at a time, so the count is fastest when lines are long
-    /// and in ASCII. If the core fails, every count is 0.
+    /// The count reads the Markdown source, so it also counts the syntax that segments leave out,
+    /// such as the `*` around emphasis. The core reads the text eight bytes at a time, so the count
+    /// is fastest when lines are long and in ASCII. If the core fails, every count is 0.
     ///
     /// - Parameter text: The text to count.
     package init(of text: String) {
@@ -6520,4 +6504,43 @@ package struct TextCounts: Equatable {
         lines = counts.lines
         paragraphs = counts.paragraphs
     }
+
+    /// Estimates the height of the text in points when it wraps at a width.
+    ///
+    /// - Parameters:
+    ///   - metrics: The measures of the text's style.
+    ///   - width: The width in points, which is infinite for text that never wraps.
+    ///   - imageHeight: The height in points that the images in the text take beyond their lines.
+    /// - Returns: The height rounded up to a whole point, or 0 if the core fails.
+    func estimatedHeight(
+        in metrics: TextMetrics,
+        width: CGFloat,
+        imageHeight: CGFloat = 0
+    ) -> CGFloat {
+        let counts = RmdTextCounts(half_ems: halfEms, lines: lines, paragraphs: paragraphs)
+        let metrics = RmdTextMetrics(
+            point_size: metrics.pointSize,
+            line_height: metrics.lineHeight,
+            paragraph_spacing: metrics.paragraphSpacing,
+            block_spacing: metrics.blockSpacing
+        )
+        var height = 0.0
+        _ = rmd_estimated_height(metrics, counts, width, imageHeight, &height)
+        return height
+    }
+}
+
+/// The measures of a style that estimate the height of its text, in points.
+struct TextMetrics: Equatable {
+    /// The point size of the text's font.
+    var pointSize: CGFloat
+
+    /// The distance between the tops of two lines.
+    var lineHeight: CGFloat
+
+    /// The space that each paragraph or table row adds to its lines.
+    var paragraphSpacing: CGFloat
+
+    /// The space between two blocks, when the text holds more than one.
+    var blockSpacing: CGFloat = 0
 }

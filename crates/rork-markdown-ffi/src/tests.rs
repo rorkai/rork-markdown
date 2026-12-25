@@ -435,6 +435,20 @@ fn an_injected_panic_poisons_the_parser_and_frees_what_it_interrupts() {
     // SAFETY: `rmd_text_counts` writes its output before anything else.
     let counts = unsafe { counts.assume_init() };
     assert_eq!((status, counts), (RMD_PANIC, RmdTextCounts::default()));
+    let mut height = MaybeUninit::new(1.0_f64);
+    // SAFETY: `height` is aligned storage for the height.
+    let status = inject(Function::EstimatedHeight, || unsafe {
+        rmd_estimated_height(
+            RmdTextMetrics::default(),
+            counts,
+            370.0,
+            0.0,
+            Some(&mut height),
+        )
+    });
+    // SAFETY: `rmd_estimated_height` writes its output before anything else.
+    let height = unsafe { height.assume_init() };
+    assert_eq!((status, height.to_bits()), (RMD_PANIC, 0));
 
     let mut host = Host::new();
     let (_, buffer) = host.append(b"text\n\n");

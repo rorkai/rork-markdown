@@ -32,6 +32,14 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
     let messageCapacity: Int = message.count
     let formats: [RmdExportFormat] = [RMD_EXPORT_PLAIN_TEXT, RMD_EXPORT_HTML]
     var counts = RmdTextCounts(half_ems: 0, lines: 0, paragraphs: 0)
+    let textMetrics = RmdTextMetrics(
+        point_size: 17,
+        line_height: 22,
+        paragraph_spacing: 0,
+        block_spacing: 12
+    )
+    let width: Double = 370
+    var height: Double = 0
     var words = [RmdTextRange](repeating: RmdTextRange(start: 0, end: 0), count: 1)
     let cells = [RmdCellWidths(column: 0, text: 30, word: 30, piece: 0)]
     let metrics = RmdTableMetrics(width: 370, point_size: 17, cell_padding: 24)
@@ -48,6 +56,7 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
         rmd_buffer_bytes(buffer, &bytes, &length),
         rmd_parser_last_error(parser, &message, messageCapacity, &length),
         rmd_text_counts(text, textCount, &counts),
+        rmd_estimated_height(textMetrics, counts, width, height, &height),
         rmd_word_ranges(text, textCount, &words, words.count, &length),
         rmd_table_column_widths(cells, cells.count, columnWidths.count, metrics, &columnWidths),
         rmd_buffer_free(&buffer),

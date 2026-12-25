@@ -54,5 +54,5 @@ pub use document::{Block, Document, InvalidRecordKind, Record, RecordKind, Strin
 pub use math::MathDelimiters;
 pub use parser::{Parser, ResetError};
 pub use source::Source;
-pub use text_counts::TextCounts;
+pub use text_counts::{TextCounts, TextMetrics};
 pub use writer::{RecordPosition, Writer};

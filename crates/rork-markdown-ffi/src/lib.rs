@@ -57,7 +57,7 @@ use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rork_markdown_core::{MathDelimiters, Parser, TextCounts};
+use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
 
 mod accessibility;
 #[cfg(feature = "panic-injection")]
@@ -278,6 +278,7 @@ enum Function {
     FormulaAccessibilityText,
     FormulaAccessibilityFree,
     TextCounts,
+    EstimatedHeight,
     WordRanges,
     TableColumnWidths,
 }
@@ -708,6 +709,64 @@ pub unsafe extern "C" fn rmd_text_counts(
     })
 }
 
+/// The measures of a style that estimate the height of its text, in points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RmdTextMetrics {
+    /// The point size of the text, which is one em.
+    pub point_size: f64,
+    /// The distance between the tops of two lines.
+    pub line_height: f64,
+    /// The space that each paragraph adds to its lines.
+    pub paragraph_spacing: f64,
+    /// The space between two blocks, when the text holds more than one.
+    pub block_spacing: f64,
+}
+
+/// Estimates the height in points of text that is not laid out yet, when it wraps at a width.
+///
+/// `counts` holds the counts of a source, as `rmd_text_counts` gives them, or those of parsed
+/// blocks, where `lines` is the number of paragraphs and line breaks. Every line of the text can
+/// wrap onto more lines, and the estimate takes the last of these as half full. Text that never
+/// wraps, such as code, has an infinite `width`. `image_height` is the height that the images in
+/// the text take beyond their lines. The result is rounded up to a whole point.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `out_height` is null. It may run on any thread. A
+/// panic leaves `*out_height` at 0.
+///
+/// # Safety
+///
+/// `out_height` is null or points to aligned storage for a `double`, which may be uninitialized and
+/// which nothing else reads or writes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_estimated_height(
+    metrics: RmdTextMetrics,
+    counts: RmdTextCounts,
+    width: f64,
+    image_height: f64,
+    out_height: Option<&mut MaybeUninit<f64>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let Some(out_height) = clear(out_height, 0.0) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::EstimatedHeight);
+        let counts = TextCounts {
+            half_ems: counts.half_ems,
+            lines: counts.lines,
+            paragraphs: counts.paragraphs,
+        };
+        let metrics = TextMetrics {
+            point_size: metrics.point_size,
+            line_height: metrics.line_height,
+            paragraph_spacing: metrics.paragraph_spacing,
+            block_spacing: metrics.block_spacing,
+        };
+        *out_height = counts.estimated_height(&metrics, width, image_height);
+        RMD_OK
+    })
+}
+
 /// Returns the TeX delimiters that the options of `rmd_parser_create` turn on, or `None` when
 /// `flags` holds a bit that no option uses.
 fn math_delimiters(flags: u32) -> Option<MathDelimiters> {
@@ -938,6 +997,7 @@ impl Function {
             Self::FormulaAccessibilityText => "rmd_formula_accessibility_text",
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
             Self::TextCounts => "rmd_text_counts",
+            Self::EstimatedHeight => "rmd_estimated_height",
             Self::WordRanges => "rmd_word_ranges",
             Self::TableColumnWidths => "rmd_table_column_widths",
         }
