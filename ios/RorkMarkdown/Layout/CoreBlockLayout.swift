@@ -1931,9 +1931,10 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
     /// lines, the quote rules beside them, and their task boxes and bullets.
     ///
-    /// Strikethroughs and underlines sit on whole pixels from the baseline, as TextKit draws them
-    /// on a display with `scale` pixels per point. A rule spans the lines of its quote, also
-    /// outside `range`.
+    /// Strikethroughs and underlines sit on whole pixels from the baseline on a display with
+    /// `scale` pixels per point. An underline that joins fonts whose underlines differ in thickness
+    /// can have its top and bottom on half pixels. TextKit 2 draws both the same way (iOS 27.2
+    /// simulator, 2026-12-25). A rule spans the lines of its quote, also outside `range`.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines``. Indices outside ``lines`` have no rectangles.
@@ -1957,11 +1958,12 @@ package final class CoreBlockLayout: UnitLayout {
     /// them.
     ///
     /// The lines draw their glyph runs, backgrounds, strikethroughs, underlines, task boxes and
-    /// bullets, also where their ink reaches past their boxes. Strikethroughs and underlines sit on whole
-    /// pixels of the context from the baseline. Where a quote rule goes on past `range`, it draws
-    /// only beside the boxes of the lines in `range`, so the rules of consecutive runs of lines
-    /// meet without overlapping pixels. At its own ends it draws whole, even where a line's box
-    /// reaches below the top of the next. A line of ``formulaCards`` draws only its quote rules.
+    /// bullets, also where their ink reaches past their boxes. Strikethroughs and underlines sit
+    /// where ``rectangles(lines:scale:)`` puts them at the context's scale. Where a quote rule goes
+    /// on past `range`, it draws only beside the boxes of the lines in `range`, so the rules of
+    /// consecutive runs of lines meet without overlapping pixels. At its own ends it draws whole,
+    /// even where a line's box reaches below the top of the next. A line of ``formulaCards`` draws
+    /// only its quote rules.
     ///
     /// - Parameters:
     ///   - range: The indices in ``lines`` to draw. Indices outside ``lines`` draw nothing.
