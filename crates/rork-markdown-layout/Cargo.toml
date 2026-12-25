@@ -18,6 +18,7 @@ icu_properties = "2.4.0"
 icu_segmenter = { version = "~2.4.0", default-features = false, features = ["compiled_data", "unstable"] }
 parley_engine = "0.14.0"
 read-fonts = "0.47.0"
+rork-markdown-core = { path = "../rork-markdown-core" }
 rork-markdown-math = { path = "../rork-markdown-math" }
 
 [target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dev-dependencies]

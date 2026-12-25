@@ -3,9 +3,11 @@
 use std::cell::RefCell;
 use std::fmt::{self, Write as _};
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rork_markdown_core::{MathDelimiters, Parser};
+use rork_markdown_layout::reply::{LayoutUnit, PartChange, ReplyLayout};
 use rork_markdown_oracle::Consumer;
 
 use crate::spec;
@@ -130,6 +132,7 @@ pub fn run(steps: &[Step], math: MathDelimiters) -> Result<(), Failure> {
         parser: Parser::with_math(math),
         math,
         consumer: Consumer::new(),
+        layout: Layout::default(),
         shown: 0,
         reply: Vec::new(),
         step: 0,
@@ -156,6 +159,7 @@ struct Run {
     parser: Parser,
     math: MathDelimiters,
     consumer: Consumer,
+    layout: Layout,
     shown: usize,
     reply: Vec<u8>,
     step: usize,
@@ -167,6 +171,7 @@ impl Run {
             self.step = index;
             self.take(step)?;
             self.compare()?;
+            self.layout.follow(&mut self.parser)?;
         }
         Ok(())
     }
@@ -300,6 +305,67 @@ impl Run {
         let text = ended.text();
         if self.math.is_empty() && compares_with_comrak(text) {
             spec::matches_comrak(ended.document(), text)?;
+        }
+        Ok(())
+    }
+}
+
+/// The layout of the reply, with the parts that a host holds after it applied every change.
+#[derive(Default)]
+struct Layout {
+    reply: ReplyLayout,
+    generation: u64,
+    parts: Vec<Part>,
+}
+
+/// The id of a part of the reply and its units.
+type Part = (u64, Vec<Arc<LayoutUnit>>);
+
+impl Layout {
+    /// Applies what changed in the parser's document, and compares the parts that a host then holds
+    /// with those of a layout that reads the document whole.
+    fn follow(&mut self, parser: &mut Parser) -> Result<(), String> {
+        if self.generation != parser.generation() {
+            self.generation = parser.generation();
+            self.parts.clear();
+        }
+        let mut whole = ReplyLayout::new();
+        let _ = whole.update(&mut parser.clone());
+        let change = self.reply.update(parser);
+        self.parts.retain(|(id, _)| !change.removed.contains(id));
+        for part in &change.parts {
+            let Some((id, units)) = self.reply.part(part.index) else {
+                return Err(format!("the layout has no part {}", part.index));
+            };
+            let units = units.units();
+            if part.change == PartChange::New && part.index <= self.parts.len() {
+                self.parts.insert(part.index, (id, units.to_vec()));
+                continue;
+            }
+            let from = match part.change {
+                PartChange::Units { from, .. } => from,
+                PartChange::New | PartChange::Replaced => 0,
+            };
+            match self.parts.get_mut(part.index) {
+                Some((held, earlier)) if *held == id && from <= earlier.len() => {
+                    earlier.truncate(from);
+                    earlier.extend_from_slice(&units[from..]);
+                }
+                _ => return Err(format!("the change of part {id} names a wrong place")),
+            }
+        }
+        let expected = (0..whole.part_count())
+            .filter_map(|index| whole.part(index))
+            .map(|(id, units)| (id, units.units().to_vec()));
+        let expected: Vec<Part> = expected.collect();
+        if self.parts != expected {
+            return Err(format!(
+                "a host holds other units than a layout of the whole reply.\n  the host: {:?}\n  the layout: {expected:?}",
+                self.parts
+            ));
+        }
+        if self.reply.hidden_wait() != whole.hidden_wait() {
+            return Err("the layout hides other text than one of the whole reply".into());
         }
         Ok(())
     }
