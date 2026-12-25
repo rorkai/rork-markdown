@@ -86,7 +86,7 @@ func listStylePlacesItems(engine: TextEngine) async throws {
     let shapes = units.flatMap(\.layout.shapes)
     let markers = shapes.map { [$0.frame.minX, $0.frame.width] }
     let expected: [[CGFloat]] = [
-        [0, 6.3], [16, 6.93], [0, 15], [0, 15], [0, 15], [40, 6.93],
+        [0, 6.3], [21.37, 6.93], [0.3, 15], [0.3, 15], [0.3, 15], [45.37, 6.93],
     ]
     #expect(
         zip(markers.joined(), expected.joined()).allSatisfy { abs($0 - $1) < 0.01 },
@@ -104,7 +104,7 @@ func listStylePlacesItems(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
-    "The text of an item keeps clear of its marker and starts every line in one place",
+    "The marker of an item ends right before its text, which starts every line in one place",
     arguments: TextEngine.allCases,
     [DynamicTypeSize.xSmall, .large, .accessibility5]
 )
@@ -132,7 +132,10 @@ func markersKeepTheirSpace(engine: TextEngine, size: DynamicTypeSize) async thro
                     range: NSRange(location: line, length: characters.length - line)
                 )
                 let start = try layout.start(ofCharacterAt: word.location)
-                #expect(start - shape.frame.maxX >= spacing - 0.01, "\(shape.kind) at \(start)")
+                #expect(
+                    abs(start - shape.frame.maxX - spacing) < 0.01,
+                    "\(shape.kind) ends at \(shape.frame.maxX) before text at \(start)"
+                )
                 let next = try layout.start(ofCharacterAt: layout.start(ofLine: index + 1))
                 #expect(abs(next - start) < 0.01, "\(shape.kind) from \(start) to \(next)")
                 count += 1
@@ -165,8 +168,44 @@ func numberWithoutSpacingKeepsItsTabStop(engine: TextEngine) async throws {
     #expect(first > 0 && abs(first - second) < 0.01, "\(first) and \(second)")
 }
 
+private struct SpacedListStyle: MarkdownListStyle {
+    var spacing: CGFloat
+
+    func makeBody(configuration: Configuration) -> MarkdownList {
+        configuration.content.markerSpacing(spacing)
+    }
+}
+
 @MainActor
-@Test("A bullet has the size and the place that the font of its line gives it")
+@Test(
+    "The text of every kind of list starts at the same place",
+    arguments: TextEngine.allCases,
+    [nil, "Georgia", "American Typewriter"] as [String?]
+)
+func textOfEveryListStartsInOnePlace(engine: TextEngine, family: String?) async throws {
+    let items = [
+        "- word", "- [ ] word", "- [x] word", "1. word", "1) word", "44. word\n45. word",
+        "99) word",
+    ]
+    for size in [DynamicTypeSize.xSmall, .large, .xxLarge, .accessibility5] {
+        for spacing in [0, 6, 20] as [CGFloat] {
+            var environment = EnvironmentValues()
+            environment.dynamicTypeSize = size
+            environment.font = family.map { .custom($0, size: 17) }
+            environment.markdownListStyle = MarkdownListStyleBox(SpacedListStyle(spacing: spacing))
+            var starts: Set<CGFloat> = []
+            for item in items {
+                for unit in await units(of: item, in: environment, engine: engine) {
+                    starts.insert(try unit.layout.start(of: "word").rounded())
+                }
+            }
+            #expect(starts.count == 1, "\(starts) at \(size) with a spacing of \(spacing)")
+        }
+    }
+}
+
+@MainActor
+@Test("A bullet has the size that the font of its line gives it")
 func bulletBesideAHeadingHasItsFont() async throws {
     let environment = EnvironmentValues()
     let style = MarkdownTheme(environment: environment).layoutStyle()
@@ -178,7 +217,6 @@ func bulletBesideAHeadingHasItsFont() async throws {
         #expect(bullets.count == 2)
         for (bullet, disc) in zip(bullets, discs) {
             #expect(abs(bullet.width - max(disc.width, disc.height)) < 0.01)
-            #expect(abs(bullet.midX - disc.midX) < 0.01)
         }
     }
 }
@@ -251,6 +289,54 @@ func blockQuoteStylePlacesTheLine(
     #expect(rules.joined().allSatisfy { $0.frame.width == lengths.border })
     #expect(rules[0][0].frame.minX == 0)
     #expect(rules[1][0].frame.maxX == LayoutSample.width)
+}
+
+@MainActor
+@Test(
+    "The line of a quote in a list stays clear of text and markers at the largest text size",
+    arguments: [
+        "- One\n  - Two\n    > word\n    >\n    > ```\n    > a\n    > ```",
+        "- One\n  > 9. first\n  >\n  >    ```\n  >    a\n  >    ```\n  > 10. word",
+        "- One\n  > - [ ] word",
+        "- One\n  > 10. first\n  > 11. [ ] word",
+    ],
+    TextEngine.allCases
+)
+func quoteInAListKeepsItsLineClear(text: String, engine: TextEngine) async throws {
+    var environment = EnvironmentValues()
+    environment.dynamicTypeSize = .accessibility5
+    let reply = await laidOutReply(of: text, in: environment, engine: engine)
+    let unit = try #require(reply.allUnits().first { $0.layout.text.contains("word") }).layout
+    let line = try #require(unit.shapes.first { $0.kind == .rule }).frame
+    let start = try unit.start(of: "word")
+    #expect(line.maxX < start)
+    if text.contains("10.") {
+        let layouts = reply.allUnits().map(\.layout)
+        let number = try #require(layouts.first { $0.text.contains("10.") }).start(of: "10.")
+        let first = try #require(layouts.first { $0.text.contains("first") }).start(of: "first")
+        #expect(line.maxX <= number)
+        #expect(abs(first - start) < 0.01)
+    }
+    let markers = unit.shapes.filter { $0.kind != .rule && $0.frame.minY >= line.minY }
+    #expect(markers.count == (text.contains("[ ]") ? 1 : 0))
+    #expect(markers.allSatisfy { line.maxX <= $0.frame.minX })
+    let area = CGRect(x: 0, y: 0, width: reply.width, height: reply.height)
+    for card in reply.cards(in: area) {
+        #expect(abs(card.frame.minX - start) < 0.01)
+    }
+}
+
+@MainActor
+@Test(
+    "Lists and quotes nested many times leave two fifths of the width to the text",
+    arguments: TextEngine.allCases
+)
+func deepListsAndQuotesLeaveRoomForText(engine: TextEngine) async throws {
+    let text = String(repeating: "- > ", count: 10) + "word"
+    let units = await units(of: text, in: EnvironmentValues(), engine: engine)
+    let unit = try #require(units.first { $0.layout.text.contains("word") }).layout
+    let start = try unit.start(of: "word")
+    #expect(abs(start - LayoutSample.width * 3 / 5) < 0.01, "The text starts at \(start).")
 }
 
 @MainActor

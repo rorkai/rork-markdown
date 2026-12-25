@@ -26,6 +26,22 @@ enum TextSize: String, CaseIterable, Sendable {
     }
 }
 
+extension LayoutStyle {
+    /// How far in points a list moves its text by default, as an item with a bullet shows it.
+    var listIndent: CGFloat {
+        let list = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("a")])])]))
+        let document = TestDocument([list])
+        let text = BlockText(
+            block: document.blocks[0],
+            source: SourceSpan(document.source),
+            style: self,
+            width: 1_000
+        ).string
+        let paragraph = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+        return (paragraph as? NSParagraphStyle)?.headIndent ?? .nan
+    }
+}
+
 /// A document that the layout tests lay out, with a name for the test report.
 struct LayoutSample: Sendable, CustomTestStringConvertible {
     let name: String

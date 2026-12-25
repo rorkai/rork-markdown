@@ -7,7 +7,7 @@ public import SwiftUI
 /// every update of its text.
 ///
 /// The style applies to code blocks inside lists and quotes too. Such a block starts where the
-/// text around it does and is at least half as wide as the reply.
+/// text around it does and is at least two fifths as wide as the reply.
 ///
 /// The lines of a code block wrap only past 100,000 points. When a line is wider than the block,
 /// the reader scrolls the block sideways, and the row with the language stays in place.

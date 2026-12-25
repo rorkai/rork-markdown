@@ -52,6 +52,10 @@ struct LineDifferences {
     /// that is wider than the line, and the core ends the line inside that sequence.
     var breaksInsideOverlongSequence = false
 
+    /// Whether the core ends the first line whose text differs inside TextKit 2's line, whose text
+    /// alone is wider than the line.
+    var breaksInsideLineTooWideAlone = false
+
     /// Whether TextKit 2 ends the first line whose text differs right before or after a quotation
     /// mark between an ASCII letter and a Han character.
     var breaksAtLatinQuotationMark = false
@@ -84,6 +88,11 @@ enum KnownDifference: String, CaseIterable, Sendable {
     /// too narrow for it, while the core ends such a line at the first opportunity inside the
     /// sequence (iOS 27.2 simulator, 2026-12-24). A sequence can hold a whole Burmese word.
     case overlongSequence = "overlong sequence"
+
+    /// TextKit 2 measures a line with the kerning toward the character after it, even if that
+    /// character starts the next line, while the core measures the line as it draws it. A Tibetan
+    /// word can therefore fit only in TextKit 2 (iOS 27.2 simulator, 2026-12-25).
+    case kerningAtLineEnd = "kerning at a line end"
 
     /// The layouts can end a line of Japanese text in Times at another character. Issue #94
     /// records it.
@@ -121,6 +130,8 @@ enum KnownDifference: String, CaseIterable, Sendable {
                 self = .quotationMarks
             } else if script == "japanese" {
                 self = .japaneseLineBreaks
+            } else if differences.breaksInsideLineTooWideAlone {
+                self = .kerningAtLineEnd
             } else {
                 return nil
             }
@@ -191,6 +202,20 @@ func lineDifferences(
             Range(sequence) == textKitRange && textKitRange.contains(range.upperBound)
             && clusters.contains(range.upperBound)
             && sequenceWidth > width - textKit.lines[index].bounds.minX
+        let string = BlockText(
+            block: block,
+            source: SourceSpan(source),
+            style: style,
+            width: width
+        ).string
+        let line = CTLineCreateWithAttributedString(
+            string.attributedSubstring(from: NSRange(textKitRange))
+        )
+        let widthAlone =
+            CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)
+        differences.breaksInsideLineTooWideAlone =
+            textKitRange.contains(range.upperBound) && clusters.contains(range.upperBound)
+            && widthAlone > width - textKit.lines[index].bounds.minX
         differences.breaksAtLatinQuotationMark = isBesideLatinQuotationMark(
             textKitRange.upperBound,
             of: text
@@ -271,31 +296,31 @@ private var widthStep: Int {
 /// A block that differs by ``KnownDifference/quotationMarks`` counts as a match, because the
 /// preferred languages decide whether it differs. Runs on the iOS 26.5 and 27.2 simulators, with
 /// English, Spanish and French as the first language, gave at least these counts on 2026-12-22,
-/// each out of 602 compared blocks. The counts of the largest text size come from 2026-12-24 with
-/// English, after numbered lists got more room for their numbers. Text layout differs between iOS
+/// each out of 602 compared blocks. The counts of the largest text size come from 2026-12-25 with
+/// English, after every list got room for a number of two digits. Text layout differs between iOS
 /// releases, so each version keeps its own floors.
 private let matchFloors: [String: [String: (ranges: Int, tops: Int)]] = [
     "26.5": [
         "system smallest": (602, 498),
         "system standard": (602, 485),
-        "system largest": (522, 378),
+        "system largest": (518, 383),
         "helvetica smallest": (602, 466),
         "helvetica standard": (602, 452),
-        "helvetica largest": (599, 435),
+        "helvetica largest": (601, 436),
         "times smallest": (602, 491),
         "times standard": (602, 485),
-        "times largest": (600, 471),
+        "times largest": (600, 470),
     ],
     "27.2": [
         "system smallest": (602, 498),
         "system standard": (602, 485),
-        "system largest": (522, 378),
+        "system largest": (518, 383),
         "helvetica smallest": (602, 466),
         "helvetica standard": (602, 452),
-        "helvetica largest": (599, 435),
+        "helvetica largest": (601, 436),
         "times smallest": (602, 491),
         "times standard": (602, 485),
-        "times largest": (600, 471),
+        "times largest": (600, 470),
     ],
 ]
 

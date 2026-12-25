@@ -200,8 +200,11 @@ func nestedCardStartsAtTheText(size: TextSize, engine: TextEngine) async throws 
 }
 
 @MainActor
-@Test("A card nested in many lists keeps half of the reply's width", arguments: TextEngine.allCases)
-func deeplyNestedCardKeepsHalfTheWidth(engine: TextEngine) async throws {
+@Test(
+    "A card nested in many lists keeps three fifths of the reply's width",
+    arguments: TextEngine.allCases
+)
+func deeplyNestedCardKeepsItsWidth(engine: TextEngine) async throws {
     var text = ""
     for level in 0..<12 {
         text += String(repeating: "  ", count: level) + "- Level\n"
@@ -209,7 +212,7 @@ func deeplyNestedCardKeepsHalfTheWidth(engine: TextEngine) async throws {
     let indent = String(repeating: "  ", count: 12)
     text += "\n\(indent)```\n\(indent)a\n\(indent)```"
     let reply = await laidOutReply(text, engine: engine).layout
-    #expect(try #require(cards(of: reply).first).frame.minX == reply.width / 2)
+    #expect(try #require(cards(of: reply).first).frame.minX == reply.width * 2 / 5)
 }
 
 @MainActor

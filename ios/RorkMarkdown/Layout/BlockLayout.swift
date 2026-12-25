@@ -39,8 +39,8 @@ package struct LinkArea: Equatable, Sendable {
 /// paragraph that holds them. If the ink reaches past a line, the paragraph gets taller lines. No
 /// ink then reaches into the next line or above or below the block.
 ///
-/// Nested quotes and lists stop indenting at half the width, so deeply nested text stays inside
-/// the block.
+/// Nested lists stop indenting at two fifths of the width and quotes at three fifths, so deeply
+/// nested text stays inside the block.
 package final class BlockLayout: UnitLayout {
     /// The width in points of the area that the block fills.
     ///
