@@ -1569,6 +1569,35 @@ struct StripTests {
         #expect(!hosted.surface.stripFrames.isEmpty)
     }
 
+    @Test("A dark mode switch in the background shows dark colors before the dark strips are ready")
+    func darkModeSwitchInTheBackgroundShowsDarkColorsAtOnce() async throws {
+        try await loadStripRenderer()
+        var style = TextSize.standard.style
+        style.codeBlockBackground?.color = UIColor {
+            $0.userInterfaceStyle == .dark ? .black : .white
+        }
+        let hosted = try await HostedSurface(
+            text: "A paragraph.\n\n```swift\nlet x = 1\n```\n\nAnother paragraph.",
+            drawsTextWithMetal: true,
+            style: style
+        )
+        hosted.surface.stripWaitLimit = .infinity
+        let card = try #require(cards(of: hosted.surface).first)
+        let inside = CGPoint(x: card.frame.maxX - 32, y: card.frame.maxY - 12)
+        try #require(!hosted.surface.stripFrames.isEmpty)
+        try #require(hosted.pixel(at: inside) == [255, 255, 255, 255])
+        await withHeldStrips {
+            hosted.surface.isInBackground = { _ in true }
+            hosted.surface.traitOverrides.userInterfaceStyle = .dark
+            hosted.surface.layoutIfNeeded()
+            card.updateTraitsIfNeeded()
+            #expect(hosted.surface.stripFrames.isEmpty)
+            #expect(hosted.tileCount >= 1)
+            #expect(card.traitCollection.userInterfaceStyle == .dark)
+            #expect(hosted.pixel(at: inside) == [0, 0, 0, 255])
+        }
+    }
+
     @Test(
         "A strip at a scale or size that no texture holds fails instead of trapping",
         arguments: [

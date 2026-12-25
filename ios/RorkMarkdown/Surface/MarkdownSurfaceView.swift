@@ -333,6 +333,14 @@ package final class MarkdownSurfaceView: UIView {
     /// The default reads `CACurrentMediaTime()`. Tests replace it to scroll at a known speed.
     package var currentTime: () -> CFTimeInterval = CACurrentMediaTime
 
+    /// Returns whether the scene that shows a view is in the background.
+    ///
+    /// The default reads the activation state of the window's scene. Tests replace it, because
+    /// they cannot move their scene to the background.
+    package var isInBackground: (MarkdownSurfaceView) -> Bool = {
+        $0.window?.windowScene?.activationState == .background
+    }
+
     /// Whether the reader can select the text and copy it.
     ///
     /// The view then becomes the first responder when the reader starts a selection, and it ends
@@ -1329,7 +1337,10 @@ package final class MarkdownSurfaceView: UIView {
     /// view got narrower, it cuts that layout off at its bounds. It stops waiting
     /// ``stripWaitLimit`` after it first asks for the strips of the new layout, and when a scroll
     /// shows a part of the view that its layers did not draw. A view whose text never draws in
-    /// strips, or whose scale changed since it drew, never waits.
+    /// strips, or whose scale changed since it drew, never waits. A view in the background waits
+    /// only until the text near the visible area has its new width. iOS can change the appearance
+    /// there to take a light and a dark picture of the app for the app switcher, and strips could
+    /// be ready too late for them.
     private func updateStripWait() {
         guard stripWaitStart != nil || hasUndecidedChange else {
             return
@@ -1355,7 +1366,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns why the view shows the reply's latest layout now, or `nil` while it waits for its
     /// strips.
     ///
-    /// The method asks the cache for the strips that are not ready.
+    /// The method asks the cache for the strips that are not ready, except in the background.
     private func reasonToShowLatestLayout() -> StripWaitEnd? {
         guard let reply, let presentation, window != nil, showsChangesWithStrips,
             !isTrackingTextInteraction, !reply.waitsForFirstScreen,
@@ -1379,7 +1390,7 @@ package final class MarkdownSurfaceView: UIView {
         guard hasLayoutForLatestStrips(of: reply) else {
             return nil
         }
-        return requestLatestStrips() ? .ready : nil
+        return isInBackground(self) || requestLatestStrips() ? .ready : nil
     }
 
     /// Returns whether the reply has the layout whose strips the view waits for in the part of
