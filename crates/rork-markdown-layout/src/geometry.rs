@@ -495,12 +495,10 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
         for line in self.lines_in(&range, visible, true) {
             let (graphemes, runs_on) = self.selection_graphemes(&line, &range);
             let others = right_edge_before(&graphemes, line.text.end) - EDGE_TOLERANCE;
-            let mut selected: Vec<&Grapheme> = graphemes
-                .iter()
-                .filter(|grapheme| {
-                    grapheme.text.start < range.end && grapheme.text.end > range.start
-                })
-                .collect();
+            let mut selected: Vec<&Grapheme> = Vec::with_capacity(graphemes.len());
+            selected.extend(graphemes.iter().filter(|grapheme| {
+                grapheme.text.start < range.end && grapheme.text.end > range.start
+            }));
             let start = selected
                 .iter()
                 .map(|grapheme| grapheme.text.start)
@@ -870,29 +868,64 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// Returns an offset within the paragraph's text, moved to the start of the grapheme cluster
     /// or formula that it lies inside.
     fn normalize(&self, offset: u32) -> u32 {
-        let offset = offset.min(self.paragraph_end());
-        self.line_at_offset(offset)
-            .map_or(offset, |line| stop_before(&self.graphemes(&line), offset))
+        let (offset, cluster_start, object) = self.enclosing(offset);
+        object.map_or(cluster_start, |object| object.start.min(offset))
     }
 
     /// Returns an offset within the paragraph's text, the start of the grapheme cluster that it
     /// lies inside, and the text of the formula or attachment that it lies inside or starts.
     fn enclosing(&self, offset: u32) -> (u32, u32, Option<Range<u32>>) {
         let offset = offset.min(self.paragraph_end());
-        let Some(line) = self.line_at_offset(offset) else {
-            return (offset, offset, None);
-        };
-        let graphemes = self.graphemes(&line);
-        let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
-        graphemes
-            .get(index)
-            .map_or((offset, offset, None), |grapheme| {
-                (
-                    offset,
-                    grapheme.text.start.min(offset),
-                    grapheme.object.clone(),
-                )
+        self.line_at_offset(offset)
+            .and_then(|line| self.cluster_at(&line, offset))
+            .map_or((offset, offset, None), |(start, object)| {
+                (offset, start.min(offset), object)
             })
+    }
+
+    /// Returns the start of the grapheme cluster of a line that holds an offset, and the text of
+    /// the formula or attachment that the cluster lies in, or `None` past the end of the line.
+    ///
+    /// On a line without formulas and attachments, the query reads only the text around the
+    /// offset, out to the nearest place on each side that [`is_between_ascii`] tells or to the end
+    /// of the line.
+    fn cluster_at(&self, line: &LineView, offset: u32) -> Option<(u32, Option<Range<u32>>)> {
+        if line
+            .entries
+            .iter()
+            .any(|(_, _, entry)| entry.piece_count > 0)
+        {
+            let graphemes = self.graphemes(line);
+            let index = graphemes.partition_point(|grapheme| grapheme.text.end <= offset);
+            return graphemes
+                .get(index)
+                .map(|grapheme| (grapheme.text.start, grapheme.object.clone()));
+        }
+        let text = self.line_units(line);
+        let at = offset.saturating_sub(line.text.start) as usize;
+        let after = text.get(at..).filter(|after| !after.is_empty())?;
+        let end = after
+            .windows(2)
+            .position(is_between_ascii)
+            .map_or(text.len(), |index| at + index + 1);
+        let start = text[..=at]
+            .windows(2)
+            .rposition(is_between_ascii)
+            .map_or(0, |index| index + 1);
+        let cluster = grapheme_cluster_ends(&text[start..end])
+            .into_iter()
+            .map(|boundary| start + boundary)
+            .take_while(|&boundary| boundary <= at)
+            .last()
+            .unwrap_or(start);
+        Some((line.text.start + u32::try_from(cluster).ok()?, None))
+    }
+
+    /// Returns the UTF-16 code units of a line's text.
+    fn line_units(&self, line: &LineView) -> &'a [u16] {
+        let start = line.text.start as usize;
+        let end = (line.text.end as usize).min(self.text.len());
+        self.text.get(start..end).unwrap_or_default()
     }
 
     /// Returns a range within the paragraph's text whose ends are caret stops outside formulas.
@@ -1112,15 +1145,15 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
     /// come in the order of the text, so each is visited once.
     fn graphemes(&self, line: &LineView) -> Vec<Grapheme> {
         let clusters = self.clusters(line);
-        let start = line.text.start as usize;
-        let end = (line.text.end as usize).min(self.text.len());
-        let text = self.text.get(start..end).unwrap_or_default();
+        let text = self.line_units(line);
         let mut pieces = clusters
             .iter()
             .filter(|span| span.object.is_some())
             .peekable();
-        let mut boundaries = vec![line.text.start];
+        let mut boundaries = Vec::with_capacity(text.len() + 1);
+        boundaries.push(line.text.start);
         for boundary in grapheme_cluster_ends(text)
+            .into_iter()
             .filter_map(|boundary| u32::try_from(boundary).ok())
             .map(|boundary| line.text.start + boundary)
         {
@@ -1451,7 +1484,9 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 };
                 let mut previous = None;
                 let first_glyph = usize::try_from(run.first_glyph).unwrap_or(usize::MAX);
-                for (index, glyph) in (first_glyph..).zip(group.glyphs_of(&run)) {
+                let glyphs = group.glyphs_of(&run);
+                spans.reserve(glyphs.size_hint().0);
+                for (index, glyph) in (first_glyph..).zip(glyphs) {
                     let pen = pen_positions.get(index).copied().unwrap_or(glyph.x);
                     let x = run.x + pen;
                     match spans.last_mut() {
@@ -1485,9 +1520,13 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
                 let mut starts: Vec<u32> = run_spans.iter().map(|span| span.text.start).collect();
                 starts.sort_unstable();
                 starts.dedup();
-                for span in run_spans.iter_mut() {
+                for (index, span) in run_spans.iter_mut().enumerate() {
                     let start = span.text.start;
-                    let next = starts.partition_point(|&other| other <= start);
+                    let next = if starts.get(index) == Some(&start) {
+                        index + 1
+                    } else {
+                        starts.partition_point(|&other| other <= start)
+                    };
                     let end = starts
                         .get(next)
                         .copied()
@@ -1497,24 +1536,22 @@ impl<'a, G: LineGroups + ?Sized> Geometry<'a, G> {
             }
         }
         spans.sort_by_key(|span| span.text.start);
-        let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
-        for span in spans {
-            match merged.last_mut() {
-                Some(last) if span.text.start < last.text.end => {
-                    let left = last.left().min(span.left());
-                    let right = last.right().max(span.right());
-                    (last.start, last.end) = if last.direction == WritingDirection::RightToLeft {
-                        (right, left)
-                    } else {
-                        (left, right)
-                    };
-                    last.text.end = last.text.end.max(span.text.end);
-                    last.object = last.object.take().or(span.object);
-                }
-                _ => merged.push(span),
+        spans.dedup_by(|span, last| {
+            let overlap = span.text.start < last.text.end;
+            if overlap {
+                let left = last.left().min(span.left());
+                let right = last.right().max(span.right());
+                (last.start, last.end) = if last.direction == WritingDirection::RightToLeft {
+                    (right, left)
+                } else {
+                    (left, right)
+                };
+                last.text.end = last.text.end.max(span.text.end);
+                last.object = last.object.take().or(span.object.take());
             }
-        }
-        merged
+            overlap
+        });
+        spans
     }
 }
 
@@ -1524,17 +1561,46 @@ const SEGMENTER: icu_segmenter::GraphemeClusterSegmenterBorrowed<'static> =
 
 /// Returns the offsets in `text` where its grapheme clusters end, in increasing order, which are
 /// the ends that [`analysis::grapheme_cluster_ends`] finds in the same text as UTF-8.
-fn grapheme_cluster_ends(text: &[u16]) -> impl Iterator<Item = usize> + '_ {
-    let mut start = 0;
-    SEGMENTER.segment_utf16(text).skip(1).flat_map(move |end| {
-        let cluster = start;
-        start = end;
-        (cluster..end)
-            .filter(|&at| text[at] == analysis::OBJECT_REPLACEMENT as u16)
-            .flat_map(|at| [at, at + 1])
-            .filter(move |offset| (cluster + 1..end).contains(offset))
-            .chain(once(end))
-    })
+///
+/// The segmenter reads only the stretches between the places that [`is_between_ascii`] tells, which
+/// leaves it nothing to do in most code.
+fn grapheme_cluster_ends(text: &[u16]) -> Vec<usize> {
+    let mut ends = Vec::with_capacity(text.len());
+    let mut stretch = 0;
+    while stretch < text.len() {
+        let end = text[stretch..]
+            .windows(2)
+            .position(is_between_ascii)
+            .map_or(text.len(), |index| stretch + index + 1);
+        if end == stretch + 1 {
+            ends.push(end);
+        } else {
+            let mut start = stretch;
+            for boundary in SEGMENTER.segment_utf16(&text[stretch..end]).skip(1) {
+                let cluster = start..stretch + boundary;
+                start = cluster.end;
+                ends.extend(
+                    cluster
+                        .clone()
+                        .filter(|&at| text[at] == analysis::OBJECT_REPLACEMENT as u16)
+                        .flat_map(|at| [at, at + 1])
+                        .filter(|offset| (cluster.start + 1..cluster.end).contains(offset))
+                        .chain(once(cluster.end)),
+                );
+            }
+        }
+        stretch = end;
+    }
+    ends
+}
+
+/// Returns whether two UTF-16 code units are ASCII characters that a grapheme cluster ends between
+/// whatever text surrounds them, which are any two apart from a carriage return and the line feed
+/// after it.
+///
+/// A cluster can also end between two other characters, which only the segmenter can tell.
+fn is_between_ascii(pair: &[u16]) -> bool {
+    pair.iter().all(|&unit| unit < 0x80) && pair != [0x0D, 0x0A]
 }
 
 /// How far apart in points two spans can lie and still count as side by side.
@@ -1649,24 +1715,21 @@ fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
         return;
     };
     let text = first.text.start..last.text.end;
-    let covering: Vec<&Span> = clusters
-        .iter()
-        .filter(|span| span.text.start < text.end && span.text.end > text.start)
-        .collect();
-    let (Some(head), Some(tail)) = (covering.first(), covering.last()) else {
+    let covering = || {
+        clusters
+            .iter()
+            .filter(|span| span.text.start < text.end && span.text.end > text.start)
+    };
+    let (Some(head), Some(tail)) = (covering().next(), covering().next_back()) else {
         return;
     };
     let direction = head.direction;
-    let (start, end) = if covering.iter().all(|span| span.direction == direction) {
+    let (start, end) = if covering().all(|span| span.direction == direction) {
         (head.start, tail.end)
     } else {
-        let left = covering
-            .iter()
-            .map(|span| span.left())
-            .fold(f32::INFINITY, f32::min);
-        let right = covering
-            .iter()
-            .map(|span| span.right())
+        let left = covering().map(Span::left).fold(f32::INFINITY, f32::min);
+        let right = covering()
+            .map(Span::right)
             .fold(f32::NEG_INFINITY, f32::max);
         if direction == WritingDirection::RightToLeft {
             (right, left)
@@ -1674,7 +1737,7 @@ fn spread(unit: &mut [Grapheme], clusters: &[Span]) {
             (left, right)
         }
     };
-    let object = covering.iter().find_map(|span| span.object.clone());
+    let object = covering().find_map(|span| span.object.clone());
     if object.is_some() {
         for grapheme in unit.iter_mut() {
             grapheme.ends_line = false;
@@ -1828,22 +1891,26 @@ struct Grapheme {
 impl Grapheme {
     /// Returns a grapheme cluster without edges, whose text in UTF-16 code units is `units`.
     fn new(text: Range<u32>, units: &[u16]) -> Self {
-        let characters = || char::decode_utf16(units.iter().copied());
-        Self {
+        let mut grapheme = Self {
             text,
             start: f32::NAN,
             end: f32::NAN,
             direction: WritingDirection::LeftToRight,
-            ends_line: characters()
-                .next()
-                .is_some_and(|character| character.is_ok_and(typesetter::ends_line)),
-            ends_paragraph: characters()
-                .next()
-                .is_some_and(|character| character.is_ok_and(typesetter::ends_paragraph)),
-            is_hidden: !units.is_empty()
-                && characters().all(|character| character.is_ok_and(shaping_hides)),
+            ends_line: false,
+            ends_paragraph: false,
+            is_hidden: false,
             object: None,
+        };
+        if let [0x20..=0x7E] | [] = units {
+            return grapheme;
         }
+        let characters = || char::decode_utf16(units.iter().copied());
+        if let Some(Ok(first)) = characters().next() {
+            grapheme.ends_line = typesetter::ends_line(first);
+            grapheme.ends_paragraph = typesetter::ends_paragraph(first);
+        }
+        grapheme.is_hidden = characters().all(|character| character.is_ok_and(shaping_hides));
+        grapheme
     }
 
     /// Returns whether the cluster takes a share of the advance of the shaped cluster that holds

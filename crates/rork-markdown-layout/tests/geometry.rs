@@ -1,6 +1,7 @@
 //! Checks the geometry queries on display lists that the tests write by hand, so that each line,
 //! run and glyph lies exactly where a test needs it.
 
+use rork_markdown_layout::analysis::grapheme_cluster_ends;
 use rork_markdown_layout::display_list::{
     Glyph, Line, LineGroup, LineGroupContents, Piece, Run, WritingDirection,
 };
@@ -1882,6 +1883,49 @@ fn a_range_whose_ends_lie_inside_one_grapheme_cluster_is_empty() {
     let mut line_rects = Vec::new();
     geometry.line_rects(0..1, EVERYWHERE, &mut line_rects);
     assert_eq!(line_rects, Vec::new());
+}
+
+#[test]
+fn a_selection_starts_at_the_grapheme_cluster_that_holds_its_first_offset() {
+    for text in [
+        "ab\r\n",
+        "let e\u{301}\u{301} = 1\u{FE0F}\u{20E3} + 2",
+        "a \u{301}b \u{200D}c",
+        "one 👩\u{200D}👩\u{200D}👧 two 🇩🇪🇫🇷🇪 three",
+        "क्षि and कि 한국어 中文 x",
+        "\u{600}12 \u{FFFC}\u{301} end",
+    ] {
+        let units = utf16(text);
+        let length = u32::try_from(units.len()).unwrap_or(u32::MAX);
+        let mut starts = vec![0];
+        starts.extend(
+            grapheme_cluster_ends(text)
+                .filter_map(|end| u32::try_from(utf16(&text[..end]).len()).ok()),
+        );
+        let bytes = bytes(vec![contents(vec![line(
+            0..length,
+            0.0,
+            vec![run(0..length, false, 0.0, 10.0)],
+        )])]);
+        let groups = readers(&bytes);
+        let geometry =
+            Geometry::from_display_list(groups.as_slice(), &units, &ParagraphStyle::default());
+
+        let mut edges = Vec::new();
+        geometry.grapheme_edges(0, 0, &mut edges);
+        let found: Vec<u32> = edges.iter().map(|edge| edge.text.start).collect();
+        assert_eq!(found, starts[..starts.len() - 1], "{text:?}");
+        let mut rects = Vec::new();
+        for offset in 0..length {
+            let cluster = starts.partition_point(|&start| start <= offset) - 1;
+            geometry.selection_rects(offset..length, EVERYWHERE, &mut rects);
+            assert_eq!(
+                rects.first().map(|part| part.rect.x),
+                edges.get(cluster).map(|edge| edge.start),
+                "{offset} in {text:?}"
+            );
+        }
+    }
 }
 
 #[test]
