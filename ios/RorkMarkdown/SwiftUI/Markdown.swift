@@ -116,15 +116,15 @@ public struct Markdown: View {
     /// Whether the library's core, instead of TextKit, lays out the text of the Markdown views and
     /// documents created from now on.
     ///
-    /// The core lays out paragraphs, headings, quotes, list items, table cells and thematic breaks.
-    /// A view's lines, selection, links and VoiceOver elements then come from it. Views and
+    /// The core lays out paragraphs, headings, quotes, list items, table cells, thematic breaks and
+    /// HTML. A view's lines, selection, links and VoiceOver elements then come from it. Views and
     /// documents that exist keep the engine they started with, and a view that shows a
     /// ``MarkdownDocument`` uses the document's. The default is `true`, and with `false` TextKit
     /// lays out everything and math is off.
     ///
     /// TextKit still lays out each of them that holds any of the following:
     ///
-    /// - A code block or HTML other than a `<br>` in a table cell.
+    /// - A code block.
     /// - An image in a table cell.
     /// - A vertical tab, or more than 256 tabs in one paragraph.
     /// - A change of color, background, strikethrough, underline or link inside a ligature that

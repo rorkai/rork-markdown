@@ -62,7 +62,7 @@ package struct TableRow {
             return nil
         }
         let block = cells[column].block
-        let hasCoreText = ReplyLayout.hasCoreText(block, source: unit.source)
+        let hasCoreText = ReplyLayout.hasCoreText(block)
         return SpokenText(
             ofCell: BlockText(
                 block: block,

@@ -24,7 +24,7 @@ It is written for a reader who knows TeX and how math fonts work but does not kn
 
 ## What readers see today
 
-On iOS, a reply typesets its formulas by default, and they select, copy and read aloud as this design describes. Three kinds of formula show their source. One is a display formula with a `\tag` that starts a list item. The second is a formula whose paragraph, quote or list item also holds HTML, unless a code block or a table lies between the two. The third is a formula whose table cell also holds an image or HTML other than a `<br>`. Of the 4,255 replies with math in the [measurement of 2026-12-20](#how-the-replies-were-measured), at most 1 holds the second kind (2026-12-22). The web and Android do not draw math yet. A caller of the parser turns it on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
+On iOS, a reply typesets its formulas by default, and they select, copy and read aloud as this design describes. Two kinds of formula show their source. One is a display formula with a `\tag` that starts a list item. The other is a formula whose table cell also holds an image. The web and Android do not draw math yet. A caller of the parser turns it on through `Parser::with_math` in Rust or the flags of `rmd_parser_create` in C.
 
 With math off, a formula reads as ordinary Markdown, so `\(x\)` shows as (x), and `$a*b*c$` shows b in emphasis.
 
@@ -518,7 +518,7 @@ Math needs a new kind of input to the engine and new items in the display list. 
 
 iOS draws a formula with no path of its own. Its glyphs come from the shared atlas, which Core Text rasterizes from the system's STIX Two Math, and its rules are drawn like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list once its renderer exists, with the bundled font.
 
-Some formulas show their source on iOS until their part of the reply can typeset them. They are every formula of a block or a table cell that TextKit 2 lays out, such as a paragraph with an HTML tag. A display formula with a `\tag` that starts a list item shows its source too, because a tag needs the edge of a line that the formula has to itself. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code.
+Some formulas show their source on iOS until their part of the reply can typeset them. They are every formula of a block or a table cell that TextKit 2 lays out, such as a table cell with an image. A display formula with a `\tag` that starts a list item shows its source too, because a tag needs the edge of a line that the formula has to itself. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code.
 
 The web keeps its text in the DOM, so it draws no display list. The math crate, compiled to WebAssembly with the core, writes MathML Core for each formula, with `display="block"` for display math and the TeX source in an `annotation` with the encoding `application/x-tex`, as KaTeX writes it (KaTeX 0.19.1, 2026-12-15). Chrome, Edge, Firefox and Safari render MathML Core (2026-12-15).
 
