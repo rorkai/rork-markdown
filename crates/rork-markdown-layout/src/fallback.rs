@@ -79,13 +79,12 @@
 //!
 //! No font covers some clusters, such as 😀 or a Thai letter followed by U+0336. When such a cluster
 //! lacks a glyph in the font for it on its own, each of its characters that draws takes a font by
-//! itself, with the characters after it that draw
-//! nothing. The first one takes the font that the whole cluster would take, and a later one takes
-//! that of the character before it, as long as that font covers it. Otherwise the character takes
-//! the font of its style run when that covers it, and else the font for it on its own. Font fixing
-//! followed this rule in 6,219 of the 6,222 clusters that it gave several fonts, among 11,917
-//! clusters of a letter, an emoji or a symbol with combining marks (iOS 27.2 simulator,
-//! 2026-12-25).
+//! itself, with the characters after it that draw nothing. The first one takes the font that the
+//! whole cluster would take, and a later one takes that of the character before it, as long as that
+//! font covers it. Otherwise the character takes the font of its style run when that covers it, and
+//! else the font for it on its own. Font fixing followed this rule in 6,219 of the 6,222 clusters
+//! that it gave several fonts, among 11,917 clusters of a letter, an emoji or a symbol with
+//! combining marks (iOS 27.2 simulator, 2026-12-25).
 //!
 //! A cluster asks for text presentation when U+FE0E follows its first character. Otherwise it asks
 //! for emoji presentation when it holds U+FE0F or a character with the `Emoji_Presentation`
@@ -95,9 +94,9 @@
 //! cluster that asks for neither, such as ❤ or 1.
 //!
 //! A cluster with U+FE0F after its first character passes over the fonts without color glyphs in
-//! the cascade list. So font
-//! fixing gives the heart of ❤️ followed by U+0336 Apple Color Emoji, although Menlo covers both
-//! characters, and it gives ☕ followed by U+0336 Menlo (iOS 27.2 simulator, 2026-12-25).
+//! the cascade list. So font fixing gives the heart of ❤️ followed by U+0336 Apple Color Emoji,
+//! although Menlo covers both characters, and it gives ☕ followed by U+0336 Menlo (iOS 27.2
+//! simulator, 2026-12-25).
 
 use std::collections::HashMap;
 use std::fmt;

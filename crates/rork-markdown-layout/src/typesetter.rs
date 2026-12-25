@@ -831,10 +831,10 @@ impl Typesetter {
     /// Such a cluster is a grapheme cluster with that many marks, or a ligature or another cluster
     /// that shaping formed across grapheme clusters. A glyph run ends where the font changes or its
     /// glyphs change between color and outline glyphs, either of which can happen inside a grapheme
-    /// cluster, and before it would hold more than 65,535 UTF-16 code units. A single shaped cluster longer than that
-    /// does not split into more runs for its length. The text range of each of its runs holds the
-    /// cluster's first 65,535 code units or fewer, and ends between grapheme clusters, or between
-    /// characters when no grapheme cluster ends within them.
+    /// cluster, and before it would hold more than 65,535 UTF-16 code units. A single shaped
+    /// cluster longer than that does not split into more runs for its length. The text range of
+    /// each of its runs holds the cluster's first 65,535 code units or fewer, and ends between
+    /// grapheme clusters, or between characters when no grapheme cluster ends within them.
     ///
     /// # Errors
     ///
