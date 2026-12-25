@@ -587,6 +587,37 @@ package struct LayoutStyle: Equatable, Sendable {
         )
     }
 
+    /// Returns the style with a system font of the same size in place of each font of the text.
+    ///
+    /// A system font is bold or monospaced where the font that it replaces is.
+    func withSystemFonts() -> LayoutStyle {
+        var style = self
+        style.body.font = Self.systemFont(like: body.font)
+        for index in headings.indices {
+            style.headings[index].font = Self.systemFont(like: headings[index].font)
+        }
+        style.code.font = Self.systemFont(like: code.font)
+        style.codeSpan.font = codeSpan.font.map(Self.systemFont)
+        style.link.font = link.font.map(Self.systemFont)
+        style.mathBlock.font = mathBlock.font.map(Self.systemFont)
+        style.table.font = table.font.map(Self.systemFont)
+        style.table.headerFont = table.headerFont.map(Self.systemFont)
+        style.quoteFont = quoteFont.map(Self.systemFont)
+        return style
+    }
+
+    /// Returns the system font that stands in for a font, which has 17 points if the font has no
+    /// usual size.
+    static func systemFont(like font: UIFont) -> UIFont {
+        let traits = font.fontDescriptor.symbolicTraits
+        let weight: UIFont.Weight = traits.contains(.traitBold) ? .bold : .regular
+        let fontSize = CTFontGetSize(font as CTFont)
+        let size = fontSize > 0 && fontSize < 1_000 ? fontSize : UIFont.labelFontSize
+        return traits.contains(.traitMonoSpace)
+            ? .monospacedSystemFont(ofSize: size, weight: weight)
+            : .systemFont(ofSize: size, weight: weight)
+    }
+
     /// Returns the style for a table inside a quote, whose text looks like that of the quote where
     /// the style of the table sets nothing.
     func quotingTables() -> LayoutStyle {

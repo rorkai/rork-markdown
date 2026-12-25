@@ -376,11 +376,6 @@ package final class BlockLayout: UnitLayout {
     ///   - codeColors: The colors of the lines of a code block. Only a code block at the root
     ///     shows them.
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
-    ///   - gutterFonts: The core's font state that measures, together with Core Text, how far
-    ///     ordered lists indent their items. Pass the state that the reply's other units use
-    ///     whenever the reply lays out its text with the core, even if the core has turned down
-    ///     every unit so far, so that all items of a list are measured alike. Pass `nil` when the
-    ///     reply lays out all of its text with TextKit 2.
     ///   - wrapsLines: Whether lines wrap at `width`. The lines of a code block at the root never
     ///     do.
     package init(
@@ -393,7 +388,6 @@ package final class BlockLayout: UnitLayout {
         inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
-        gutterFonts: CoreFontState? = nil,
         wrapsLines: Bool = true
     ) {
         self.width = width
@@ -410,8 +404,7 @@ package final class BlockLayout: UnitLayout {
             cuts: cuts,
             inset: inset,
             codeColors: codeColors,
-            firstCodeLine: firstCodeLine,
-            gutterFonts: gutterFonts
+            firstCodeLine: firstCodeLine
         )
         let string = text.string
         self.text = string.string

@@ -96,16 +96,19 @@ func headerFormulaWraps(separator: String) async throws {
 }
 
 @MainActor
-@Test("A cell shows the source of a formula that finds no room in its column")
-func formulaWithoutRoomShowsItsSource() async throws {
-    let formula = #"$\sqrt{a+b+c+d+e+f}$"#
-    let text = "A \(String(repeating: "a", count: 16))f[i](https://example.com) \(formula)"
+@Test("A cell typesets a formula beside a link that starts inside a ligature")
+func cellTypesetsAFormulaBesideASplitLigature() async throws {
+    let word = String(repeating: "a", count: 16)
+    let text = "A \(word)f[i](https://example.com) $\\sqrt{a+b+c+d+e+f}$"
     let font = try #require(UIFont(name: "HelveticaNeue", size: 17))
-    let reply = await mathReply("| \(text) |\n| --- |", width: 176, font: font)
-    let row = try #require(rows(of: reply).first)
-    #expect(row.formulas.isEmpty)
-    #expect(row.text.hasSuffix(formula))
-    #expect(glyphCount(of: row) > 30)
+    var counts: [Int] = []
+    for width: CGFloat in [176, 2_000] {
+        let reply = await mathReply("| \(text) |\n| --- |", width: width, font: font)
+        let row = try #require(rows(of: reply).first)
+        #expect(row.formulas.map(\.showsSource) == [false])
+        counts.append(glyphCount(of: row))
+    }
+    #expect(counts[0] == counts[1] && counts[0] > 30)
 }
 
 @MainActor

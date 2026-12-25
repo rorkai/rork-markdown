@@ -586,6 +586,31 @@ func tableWithTooMuchToMeasureWaits() throws {
     }
 }
 
+@Test("A row answers points and offsets beside a cell that the core could not lay out")
+func rowWithACellWithoutLines() throws {
+    let sample = try TableSample("| A | B |\n|---|---|\n| refused | c |", engine: .core)
+    let table = try #require(
+        TableLayout(
+            units: sample.units.sharedUnits(from: 0, to: .max),
+            earlier: nil,
+            room: TableRoom(width: sample.width),
+            style: sample.style
+        ) { block, source, width in
+            let layout = sample.layOut(block, source, width)
+            return layout.text == "refused"
+                ? CoreBlockLayout(emptyWithWidth: width ?? 0, style: sample.style) : layout
+        }
+    )
+    let row = table.row(1)
+    #expect(row.text == "\tc")
+    for x in stride(from: 0, to: sample.width, by: 10) {
+        let offset = row.offset(closestTo: CGPoint(x: x, y: row.height / 2))
+        #expect((0...2).contains(offset))
+        #expect(row.caretRect(at: offset).minX.isFinite)
+    }
+    #expect(row.selectionRects(in: 0..<2).count == 1)
+}
+
 @Test("Every cell of a table with many columns keeps to its column", arguments: TextEngine.allCases)
 func manyColumnsKeepTheirText(engine: TextEngine) throws {
     let cells = String(repeating: "word|", count: 20)

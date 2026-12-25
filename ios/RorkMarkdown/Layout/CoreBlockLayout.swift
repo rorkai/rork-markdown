@@ -17,10 +17,20 @@ package import UIKit
 ///
 /// The layout draws the glyphs of the core's runs, the backgrounds of text such as a code span's,
 /// the rules of quotes and thematic breaks, strikethroughs, underlines, task boxes and bullets as
-/// ``BlockLayout`` draws them. It draws each glyph in one color, and
-/// ``changesStyleInsideGlyphs`` tells whether a glyph would need two. Carets, selections and hit
-/// tests come from the core's geometry of each paragraph, and each is as tall as its line, as in
-/// ``BlockLayout``.
+/// ``BlockLayout`` draws them. It draws each glyph in the color of its first character. Carets,
+/// selections and hit tests come from the core's geometry of each paragraph, and each is as tall
+/// as its line, as in ``BlockLayout``.
+///
+/// A font can join letters of different styles in one ligature. Where Core Text draws the letters
+/// apart, as in `f[i](https://example.com)`, the core shapes them apart too. Both keep a ligature
+/// that a script requires, such as that of an Arabic lam and alef, and draw it in the color of its
+/// first letter (iOS 26.5 and 27.2 simulators, 2026-12-22). In a font with a `morx` table, the core
+/// also keeps a ligature that Core Text splits if its letters would no longer join, as in
+/// `ل[له](https://example.com)` in Geeza Pro (iOS 27.2 simulator, 2026-12-25).
+///
+/// A vertical tab, and each tab after the 256th of a paragraph, lays out as a space. ``text`` keeps
+/// the original characters. A mark that no font holds together with the letter before it draws as
+/// the box that the letter's font has for a missing glyph.
 ///
 /// You can build a layout on any thread, but only one thread may use it at a time. Layouts that
 /// share a font state can be built at the same time.
@@ -129,35 +139,6 @@ package final class CoreBlockLayout: UnitLayout {
     /// least 90 of 95 sample blocks whether or not links were underlined, and up to 38% below for
     /// the rest. For the `math` document in `fixtures/documents`, it lay 3% above.
     package private(set) var retainedBytes = 0
-
-    /// Whether a strikethrough crosses text in a font whose x-height is not positive.
-    ///
-    /// A strikethrough sits at half the x-height, so the layout draws it on or below the
-    /// baseline there, while TextKit 2 drew it above, as ``BlockLayout/isDrawableFromRuns``
-    /// describes.
-    package private(set) var strikesThroughFontWithoutXHeight = false
-
-    /// Whether the color, the background, a strikethrough, an underline or a link of the block's
-    /// text changes inside a cluster that the core keeps whole, or inside a glyph of the core's
-    /// runs where the layout would draw the change differently from Core Text.
-    ///
-    /// The layout draws a glyph in the color of its first character, and places backgrounds,
-    /// strikethroughs, underlines and link frames by whole clusters. It would thus draw the
-    /// ligature of `f[i](https://example.com)` in one color, where Core Text draws two letters,
-    /// and give a background or a link that ends inside a cluster no rectangle. Core Text keeps a
-    /// ligature that Arabic requires, such as the lam and the alef of
-    /// `ل[أحمد](https://example.com)`, and draws it in the color of its first letter as the layout
-    /// does (iOS 26.5 and 27.2 simulators, 2026-12-22). A vowel mark on that alef keeps the
-    /// link's color there, and a background covers the whole ligature or none of it, which the
-    /// layout does not draw.
-    package private(set) var changesStyleInsideGlyphs = false
-
-    /// Whether a run of the core draws the missing glyph, glyph 0.
-    ///
-    /// The core gives each grapheme cluster one font, and keeps a font that lacks a mark of the
-    /// cluster when no font holds all of it. TextKit 2 draws such a mark from a second font, as
-    /// it does for U+0332 after the Devanagari letter ka.
-    package private(set) var drawsMissingGlyph = false
 
     package private(set) var formulas: [LaidOutFormula] = []
 
@@ -289,10 +270,21 @@ package final class CoreBlockLayout: UnitLayout {
     /// The rules that draw thematic breaks, by the index of the line.
     private var thematicBreakRules: [Int: TextRectangle] = [:]
 
-    /// Lays out a block, or returns nil for a block that ``BlockLayout`` has to lay out.
-    ///
-    /// That is a block that holds a paragraph with more than 256 tabs, and a block whose text holds
-    /// U+000B, the line tabulation, where the core ends a line and TextKit 2 does not.
+    /// How much of a block's look a layout gives up to show text that the core refuses otherwise.
+    package enum Simplification: Sendable {
+        /// The block keeps its look.
+        case none
+
+        /// System fonts replace the fonts of the text. Formulas show their source, and images
+        /// their alternative text.
+        case systemFonts
+
+        /// The text also loses its paragraph styles, and shows a question mark for each character
+        /// that starts outside ASCII.
+        case plainText
+    }
+
+    /// Lays out a block.
     ///
     /// - Parameters:
     ///   - block: The block. Its ranges count UTF-16 code units of `source`.
@@ -315,8 +307,9 @@ package final class CoreBlockLayout: UnitLayout {
     ///     do.
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image.
+    ///   - simplification: What the block gives up of its look.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
-    package init?(
+    package init(
         block: PatchBlock,
         source: SourceSpan,
         style: LayoutStyle,
@@ -329,10 +322,13 @@ package final class CoreBlockLayout: UnitLayout {
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
         wrapsLines: Bool = true,
-        imageRenderer: ImageRenderer? = nil
+        imageRenderer: ImageRenderer? = nil,
+        simplification: Simplification = .none
     ) throws(CoreFontState.Failure) {
+        let style = simplification == .none ? style : style.withSystemFonts()
         self.width = width
         self.style = style
+        self.simplification = simplification
         let kind = block.records.first?.kind
         rootKind = kind
         self.wrapsLines = wrapsLines && kind != .code
@@ -359,9 +355,15 @@ package final class CoreBlockLayout: UnitLayout {
             firstCodeLine: firstCodeLine,
             fonts: fonts,
             gutterFonts: fonts,
-            imageRenderer: imageRenderer
+            imageRenderer: simplification == .none ? imageRenderer : nil
         )
         let string = blockText.string
+        if simplification == .plainText {
+            string.removeAttribute(
+                .paragraphStyle,
+                range: NSRange(location: 0, length: string.length)
+            )
+        }
         text = string.string
         thematicBreakParagraphs = blockText.thematicBreakParagraphs
         tasks = blockText.taskBoxes
@@ -369,18 +371,43 @@ package final class CoreBlockLayout: UnitLayout {
         listItemStarts = blockText.listItemStarts
         quotedText = blockText.quotedText
         textLength = string.length
-        guard !text.utf16.contains(0x0B) else {
-            return nil
-        }
-        guard
-            try layOutParagraphs(of: blockText, sourceFormulas: sourceFormulas, fonts: fonts)
-        else {
-            return nil
-        }
+        let splitGlyphs = try layOutParagraphs(
+            of: blockText,
+            sourceFormulas: sourceFormulas,
+            fonts: fonts
+        )
         measure()
         leadingSpacing = blockText.leadingSpacing + (paragraphs.isEmpty ? 0 : firstLineSpacing)
-        prepareDrawing(of: blockText, fonts: fonts)
+        prepareDrawing(of: blockText, splitGlyphs: splitGlyphs, fonts: fonts)
     }
+
+    /// Creates a layout without text, lines or height.
+    ///
+    /// - Parameters:
+    ///   - width: The width in points of the area that the block fills.
+    ///   - style: The fonts, colors and spacing of the block.
+    package init(emptyWithWidth width: CGFloat, style: LayoutStyle) {
+        self.width = width
+        self.style = style
+        simplification = .plainText
+        rootKind = nil
+        wrapsLines = true
+        wrappingWidth = width > 0 ? width : .infinity
+        trailingPadding = 0
+        text = ""
+        textLength = 0
+        thematicBreakParagraphs = []
+        tasks = []
+        headings = []
+        listItemStarts = []
+        quotedText = []
+        contentWidth = width
+    }
+
+    private let simplification: Simplification
+
+    /// Whether the block gave up part of its look, as ``Simplification`` describes.
+    package var isSimplified: Bool { simplification != .none }
 
     /// The kind of the block at the root of the reply that the text comes from.
     private let rootKind: RecordKind?
@@ -426,25 +453,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// states.
     private static let maximumTabsOnLine = 256
 
-    /// Returns whether the core places every tab of a range of a text on the line that it belongs
-    /// to.
-    ///
-    /// A line separator does not start the count again, because one inside an inline formula breaks
-    /// no line.
-    private static func placesTabs(in range: NSRange, of characters: NSString) -> Bool {
-        var count = 0
-        for unit in characters.substring(with: range).utf16 {
-            if endsParagraph(unit) {
-                count = 0
-            } else if unit == 0x09 {
-                count += 1
-                if count > maximumTabsOnLine {
-                    return false
-                }
-            }
-        }
-        return true
-    }
+    /// The most times that a paragraph looks for ligatures to divide, which bounds the work for a
+    /// paragraph where each one divided joins letters in another.
+    private static let maximumDivisionPasses = 4
 
     /// Returns whether a UTF-16 code unit ends a line, so that a paragraph that holds nothing but
     /// it is empty to TextKit 2.
@@ -501,7 +512,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// Lays out each paragraph with the core and records where it starts.
     ///
     /// Each run of the core's text takes one font, whatever colors the text has, so that a change
-    /// of color alone keeps the kerning and the ligatures across it.
+    /// of color alone keeps the kerning and the ligatures across it. Only a ligature that Core Text
+    /// splits at the change ends a run there.
     ///
     /// The core gets each paragraph with its separator, so that a line break right before the
     /// separator takes a whole line, as it does in TextKit 2. After a separator that ends its text,
@@ -515,18 +527,26 @@ package final class CoreBlockLayout: UnitLayout {
     /// empty when it holds nothing but one character that ends a line. The core places such a
     /// paragraph so only when it sees the paragraph before, so the layout does it here.
     ///
+    /// Dividing one ligature can join letters in another, as in `Schif[f](https://example.com)fahrt`
+    /// or where the line breaks move. A paragraph with a ligature to divide therefore also lays out
+    /// without wrapping, which shows most of them at once, and the layout looks again until it
+    /// finds no other or has looked ``maximumDivisionPasses`` times.
+    ///
     /// - Parameters:
     ///   - blockText: The block's text.
     ///   - sourceFormulas: The formulas that show their source, as the initializer takes them.
     ///   - fonts: The font state that the core lays out the paragraphs with.
-    /// - Returns: False when a paragraph holds more tabs than the core places on one line.
+    /// - Returns: The glyphs whose characters differ in style, by the UTF-16 offsets in ``text``
+    ///   where the style changes inside them.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses the text or a font.
     private func layOutParagraphs(
         of blockText: BlockText,
         sourceFormulas: Set<UInt32>,
         fonts: CoreFontState
-    ) throws(CoreFontState.Failure) -> Bool {
+    ) throws(CoreFontState.Failure) -> [Int: SplitGlyph] {
         let string = blockText.string
+        let styleChanges = Self.styleChanges(in: string)
+        var allSplitGlyphs: [Int: SplitGlyph] = [:]
         var formulas = blockText.formulas[...]
         var attachments = blockText.attachments[...]
         let characters = text as NSString
@@ -542,10 +562,7 @@ package final class CoreBlockLayout: UnitLayout {
             formulas = formulas.dropFirst(paragraphFormulas.count)
             let paragraphAttachments = attachments.prefix { $0.location < NSMaxRange(range) }
             attachments = attachments.dropFirst(paragraphAttachments.count)
-            guard Self.placesTabs(in: range, of: characters) else {
-                return false
-            }
-            var paragraphText = Self.text(of: range, in: characters, formulas: paragraphFormulas)
+            var paragraphText = coreText(of: range, in: characters, formulas: paragraphFormulas)
             var coreStyle = Self.coreStyle(of: paragraphStyle, width: wrappingWidth)
             let coreAttachments = Self.coreAttachments(
                 paragraphAttachments,
@@ -553,7 +570,7 @@ package final class CoreBlockLayout: UnitLayout {
                 of: range
             )
             var shownAsSource = sourceFormulas
-            let (runs, coreFormulas, firstLayout) = try layOut(
+            let (runs, coreFormulas, firstDisplayList) = try layOut(
                 range,
                 of: string,
                 text: &paragraphText,
@@ -563,7 +580,23 @@ package final class CoreBlockLayout: UnitLayout {
                 shownAsSource: &shownAsSource,
                 fonts: fonts
             )
-            var displayList = firstLayout
+            var divisions: Set<Int> = []
+            func laidOut(
+                in style: CoreFontState.ParagraphStyle
+            ) throws(CoreFontState.Failure) -> CoreDisplayList {
+                try fonts.displayList(
+                    for: paragraphText,
+                    runs: Self.divide(
+                        runs,
+                        at: divisions.map { $0 - start }.sorted(),
+                        of: paragraphText
+                    ),
+                    style: style,
+                    formulas: coreFormulas,
+                    attachments: coreAttachments
+                )
+            }
+            var displayList = firstDisplayList
             if Self.writingDirection(of: displayList) == .rightToLeft,
                 paragraphStyle.baseWritingDirection == .natural,
                 paragraphStyle.firstLineHeadIndent != 0 || paragraphStyle.headIndent != 0
@@ -573,14 +606,27 @@ package final class CoreBlockLayout: UnitLayout {
                     of: blockText.rightToLeftStyle(of: paragraphStyle),
                     width: coreStyle.width
                 )
-                displayList = try fonts.displayList(
-                    for: paragraphText,
-                    runs: runs,
-                    style: coreStyle,
-                    formulas: coreFormulas,
-                    attachments: coreAttachments
-                )
+                displayList = try laidOut(in: coreStyle)
             }
+            var splitGlyphs = splitGlyphs(in: displayList, from: start, by: styleChanges)
+            var unwrappedStyle = coreStyle
+            unwrappedStyle.width = .infinity
+            for _ in 0..<Self.maximumDivisionPasses {
+                let found = self.divisions(of: splitGlyphs, in: string, fonts: fonts)
+                guard !found.isSubset(of: divisions) else {
+                    break
+                }
+                divisions.formUnion(found)
+                let unwrapped = self.splitGlyphs(
+                    in: try laidOut(in: unwrappedStyle),
+                    from: start,
+                    by: styleChanges
+                )
+                divisions.formUnion(self.divisions(of: unwrapped, in: string, fonts: fonts))
+                displayList = try laidOut(in: coreStyle)
+                splitGlyphs = self.splitGlyphs(in: displayList, from: start, by: styleChanges)
+            }
+            allSplitGlyphs.merge(splitGlyphs) { _, glyph in glyph }
             for formula in paragraphFormulas {
                 let showsSource = coreFormulas == nil || shownAsSource.contains(formula.identity)
                 if showsSource, !formula.isClosed {
@@ -678,30 +724,57 @@ package final class CoreBlockLayout: UnitLayout {
             previousSpacing = paragraphStyle.paragraphSpacing
             lastParagraphSpacing = paragraphStyle.paragraphSpacing
         }
-        return true
+        return allSplitGlyphs
     }
 
-    /// Returns a paragraph's text with a line feed for each U+2028 of a formula, because TeX reads
-    /// a line feed as the end of a line.
-    private static func text(
+    /// Returns a paragraph's text as the core takes it, which has as many UTF-16 code units.
+    ///
+    /// A formula has a line feed for each U+2028, because TeX reads a line feed as the end of a
+    /// line. A space takes the place of a vertical tab, where the core would end a line, and of
+    /// each tab past ``maximumTabsOnLine``. In ``Simplification/plainText``, a question mark takes
+    /// the place of a character that starts outside ASCII. U+200D takes the place of each code unit
+    /// after the first of a character, so that the core keeps the character whole.
+    private func coreText(
         of paragraph: NSRange,
         in characters: NSString,
         formulas: ArraySlice<FormulaSpan>
     ) -> String {
         let text = characters.substring(with: paragraph)
-        guard !formulas.isEmpty, text.utf16.contains(0x2028) else {
+        var formulas = formulas
+        var tabCount = 0
+        var replacements: [(offset: Int, character: String)] = []
+        for (offset, unit) in text.utf16.enumerated() {
+            if Self.endsParagraph(unit) {
+                tabCount = 0
+            } else if unit == 0x09 {
+                tabCount += 1
+            }
+            if unit == 0x2028 {
+                let position = paragraph.location + offset
+                formulas = formulas.drop { $0.range.upperBound <= position }
+            }
+            if unit == 0x0B || tabCount > Self.maximumTabsOnLine && unit == 0x09 {
+                replacements.append((offset, " "))
+            } else if unit == 0x2028, let formula = formulas.first,
+                formula.range.contains(paragraph.location + offset)
+            {
+                replacements.append((offset, "\n"))
+            } else if simplification == .plainText {
+                if Self.endsLine(unit) {
+                    replacements.append((offset, "\n"))
+                } else if !clusterBoundaries.contains(paragraph.location + offset) {
+                    replacements.append((offset, "\u{200D}"))
+                } else if unit < 0x20 || unit > 0x7E, unit != 0x09 {
+                    replacements.append((offset, "?"))
+                }
+            }
+        }
+        guard !replacements.isEmpty else {
             return text
         }
         let replaced = NSMutableString(string: text)
-        for formula in formulas {
-            replaced.replaceOccurrences(
-                of: "\u{2028}",
-                with: "\n",
-                range: NSRange(
-                    location: formula.range.location - paragraph.location,
-                    length: formula.range.length
-                )
-            )
+        for (offset, character) in replacements {
+            replaced.replaceCharacters(in: NSRange(location: offset, length: 1), with: character)
         }
         return replaced as String
     }
@@ -740,9 +813,9 @@ package final class CoreBlockLayout: UnitLayout {
     ) {
         while true {
             if let formula = formulas.first, formula.isDisplay, formula.isIsolated,
-                shownAsSource.contains(formula.identity)
+                isSimplified || shownAsSource.contains(formula.identity)
             {
-                text = string.mutableString.substring(with: paragraph)
+                text = coreText(of: paragraph, in: string.mutableString, formulas: [])
             }
             let coreFormulas = try coreFormulas(
                 formulas,
@@ -815,6 +888,57 @@ package final class CoreBlockLayout: UnitLayout {
         return runs
     }
 
+    /// Divides the runs of a paragraph at some offsets, so that no ligature joins the letters
+    /// around one.
+    ///
+    /// The core shapes two runs of one font apart when their text styles differ, so the text takes
+    /// another style after each offset. An offset can also lie between two runs, whose letters a
+    /// fallback font can join.
+    ///
+    /// - Parameters:
+    ///   - runs: The runs, in order.
+    ///   - offsets: UTF-16 offsets in `text` between two grapheme clusters, in order.
+    ///   - text: The paragraph's text.
+    /// - Returns: The parts of the runs, in order, which cover the same text.
+    private static func divide(
+        _ runs: [CoreFontState.StyleRun],
+        at offsets: [Int],
+        of text: String
+    ) -> [CoreFontState.StyleRun] {
+        var index = text.startIndex
+        var length = 0
+        var ends = offsets.map { offset in
+            let next = String.Index(utf16Offset: offset, in: text)
+            length += text.utf8.distance(from: index, to: next)
+            index = next
+            return length
+        }[...]
+        var parts: [CoreFontState.StyleRun] = []
+        var textStyle: UInt16 = 0
+        for run in runs {
+            var start = run.range.lowerBound
+            func add(upTo end: Int) {
+                if start < end {
+                    parts.append(
+                        CoreFontState.StyleRun(
+                            range: start..<end,
+                            fontInstance: run.fontInstance,
+                            textStyle: textStyle
+                        )
+                    )
+                }
+                start = end
+            }
+            while let end = ends.first, end < run.range.upperBound {
+                ends.removeFirst()
+                add(upTo: end)
+                textStyle = 1 - textStyle
+            }
+            add(upTo: run.range.upperBound)
+        }
+        return parts
+    }
+
     /// Returns the attachments of a paragraph as the core takes them.
     ///
     /// - Parameters:
@@ -854,8 +978,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - paragraph: The UTF-16 range of the paragraph in the block's text.
     ///   - sourceFormulas: The formulas that show their source, as the initializer takes them.
     ///   - fonts: The font state that the core lays out the paragraph with.
-    /// - Returns: The formulas, or `nil` for a paragraph without formulas and when the system has
-    ///   no math font.
+    /// - Returns: The formulas, or `nil` for a paragraph without formulas, in a simplified layout
+    ///   and when the system has no math font.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font.
     private func coreFormulas(
         _ spans: ArraySlice<FormulaSpan>,
@@ -864,7 +988,7 @@ package final class CoreBlockLayout: UnitLayout {
         sourceFormulas: Set<UInt32>,
         fonts: CoreFontState
     ) throws(CoreFontState.Failure) -> CoreFontState.Formulas? {
-        guard let first = spans.first,
+        guard simplification == .none, let first = spans.first,
             let faces = style.formulaFonts.faces(beside: first.font, of: style.faces)
         else {
             return nil
@@ -1153,7 +1277,11 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// The core lays out every run of a paragraph in one text style, so the colors, the
     /// backgrounds and the links come from the block's text and the core's geometry.
-    private func prepareDrawing(of blockText: BlockText, fonts: CoreFontState) {
+    private func prepareDrawing(
+        of blockText: BlockText,
+        splitGlyphs: [Int: SplitGlyph],
+        fonts: CoreFontState
+    ) {
         preparedClusters = [:]
         defer {
             preparedClusters = nil
@@ -1164,14 +1292,6 @@ package final class CoreBlockLayout: UnitLayout {
         string.enumerateAttribute(.foregroundColor, in: fullRange) { value, range, _ in
             blockDrawing.textColors.append((NSMaxRange(range), value as? UIColor ?? .black))
         }
-        var changes = textColors.indices.dropLast().compactMap { index in
-            textColors[index].color != textColors[index + 1].color ? textColors[index].end : nil
-        }
-        string.enumerateAttribute(.markdownLinkDestination, in: fullRange) { value, range, _ in
-            if value != nil {
-                changes += [range.location, NSMaxRange(range)]
-            }
-        }
         string.enumerateAttribute(.font, in: fullRange) { value, range, _ in
             textFonts.append((NSMaxRange(range), value as? UIFont ?? style.body.font))
         }
@@ -1181,26 +1301,13 @@ package final class CoreBlockLayout: UnitLayout {
                 backgrounds.append((range.location..<NSMaxRange(range), color))
             }
         }
-        let backgroundEdges = backgrounds.flatMap { [$0.range.lowerBound, $0.range.upperBound] }
-        let decorationEdges =
-            Self.edges(of: .strikethroughStyle, in: string)
-            + Self.edges(of: .underlineStyle, in: string)
-        let splitGlyphs = glyphs(splitBy: changes + backgroundEdges + decorationEdges)
-        changesStyleInsideGlyphs =
-            splitGlyphs.map { splitGlyphs in
-                backgroundEdges.contains { splitGlyphs[$0] != nil }
-                    || splitGlyphs.contains { change, glyph in
-                        splitsInCoreText(glyph, of: string, at: change, fonts: fonts)
-                    }
-            } ?? true
+        let isDecorated =
+            !Self.edges(of: .strikethroughStyle, in: string).isEmpty
+            || !Self.edges(of: .underlineStyle, in: string).isEmpty
         let decorated =
-            decorationEdges.isEmpty
-            ? nil : TextDecorations.Spans(in: string, range: 0..<string.length)
+            isDecorated ? TextDecorations.Spans(in: string, range: 0..<string.length) : nil
         for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
             for group in paragraph.displayList.lineGroups {
-                drawsMissingGlyph =
-                    drawsMissingGlyph
-                    || (0..<group.glyphCount).contains { group.glyph(at: $0).id == 0 }
                 for runIndex in 0..<group.runCount {
                     let instance = group.run(at: runIndex).fontInstance
                     if instanceFonts[instance] == nil, let font = fonts.font(at: instance) {
@@ -1243,9 +1350,6 @@ package final class CoreBlockLayout: UnitLayout {
         if !blockText.attachments.isEmpty {
             images = placeImages(blockText.attachments)
         }
-        strikesThroughFontWithoutXHeight = lineDecorations.contains {
-            $0?.strikesThroughFontWithoutXHeight == true
-        }
         placeQuoteRules(blockText.quotes)
         for (index, rule) in thematicBreakRules.sorted(by: { $0.key < $1.key }) {
             blockDrawing.shapes.add(rule, onLines: index...index, of: lines.count)
@@ -1277,16 +1381,18 @@ package final class CoreBlockLayout: UnitLayout {
             tops: lines.indices.map { top(ofLines: $0..<$0 + 1) },
             bottoms: lines.indices.map { bottom(ofLines: $0..<$0 + 1) }
         )
-        links = findLinks(in: string, characters: characters, splitGlyphs: splitGlyphs ?? [:])
+        links = findLinks(in: string, characters: characters, splitGlyphs: splitGlyphs)
         contentWidth = width
         if wrapsLines {
             let wideFormulas =
                 blockText.formulas.isEmpty
                 ? [] : lines.indices.compactMap { wideFormula(onLine: $0) }
-            if rootKind != .math {
+            if rootKind == .math {
+                if let formula = wideFormulas.first {
+                    contentWidth = max(width, formula.content.upperBound + trailingPadding)
+                }
+            } else if rootKind != .row {
                 blockDrawing.formulaCards = wideFormulas
-            } else if let formula = wideFormulas.first {
-                contentWidth = max(width, formula.content.upperBound + trailingPadding)
             }
         } else {
             let limit = BlockLayout.maximumUnwrappedWidth - trailingPadding
@@ -2011,82 +2117,163 @@ package final class CoreBlockLayout: UnitLayout {
         var fontInstance: UInt16
     }
 
-    /// Finds the glyphs of the core's runs that some UTF-16 offsets of ``text`` lie inside.
+    /// Returns the UTF-16 offsets inside a block's text where the style of its letters changes, in
+    /// order.
     ///
-    /// - Parameter offsets: The offsets, in any order.
-    /// - Returns: Each such glyph by the offset inside it, or `nil` when an offset lies inside a
-    ///   cluster that the core keeps whole.
-    private func glyphs(splitBy offsets: [Int]) -> [Int: SplitGlyph]? {
+    /// A change of the font alone gives no offset, because the core shapes text in two fonts apart.
+    private static func styleChanges(in string: NSAttributedString) -> [Int] {
+        let fullRange = NSRange(location: 0, length: string.length)
+        var changes =
+            edges(of: .strikethroughStyle, in: string) + edges(of: .underlineStyle, in: string)
+        var previousColor: UIColor?
+        string.enumerateAttribute(.foregroundColor, in: fullRange) { value, range, _ in
+            let color = value as? UIColor ?? .black
+            if color != previousColor {
+                changes.append(range.location)
+            }
+            previousColor = color
+        }
+        for key in [NSAttributedString.Key.markdownLinkDestination, .backgroundColor] {
+            string.enumerateAttribute(key, in: fullRange) { value, range, _ in
+                if value != nil {
+                    changes += [range.location, NSMaxRange(range)]
+                }
+            }
+        }
+        return Set(changes).filter { $0 > 0 && $0 < string.length }.sorted()
+    }
+
+    /// Finds the glyphs of a paragraph's runs that some changes of style lie inside.
+    ///
+    /// - Parameters:
+    ///   - displayList: The core's layout of the paragraph.
+    ///   - paragraph: Where the paragraph starts in ``text``, in UTF-16 code units.
+    ///   - changes: The offsets of the changes in ``text``, in order.
+    /// - Returns: Each such glyph by the offset inside it.
+    private func splitGlyphs(
+        in displayList: CoreDisplayList,
+        from paragraph: Int,
+        by changes: [Int]
+    ) -> [Int: SplitGlyph] {
+        guard !changes.isEmpty else {
+            return [:]
+        }
         var glyphs: [Int: SplitGlyph] = [:]
-        let inner = offsets.filter { $0 > 0 && $0 < textLength }.sorted()
-        guard !inner.isEmpty else {
-            return glyphs
-        }
-        if inner.contains(where: { characterRange(containing: $0).lowerBound != $0 }) {
-            return nil
-        }
-        for (index, paragraph) in paragraphs.enumerated() where paragraph.source == index {
-            for group in paragraph.displayList.lineGroups {
-                for runIndex in 0..<group.runCount {
-                    let run = group.run(at: runIndex)
-                    let start = paragraph.start + run.textRange.lowerBound
-                    let end = paragraph.start + run.textRange.upperBound
-                    var next = inner.partitioningIndex { $0 > start }
-                    guard next < inner.count, inner[next] < end else {
-                        continue
+        for group in displayList.lineGroups {
+            for runIndex in 0..<group.runCount {
+                let run = group.run(at: runIndex)
+                let start = paragraph + run.textRange.lowerBound
+                let end = paragraph + run.textRange.upperBound
+                var next = changes.partitioningIndex { $0 > start }
+                guard next < changes.count, changes[next] < end else {
+                    continue
+                }
+                let glyphStarts = run.glyphIndices.map {
+                    start + Int(group.glyph(at: $0).cluster)
+                }.sorted()
+                while next < changes.count, changes[next] < end {
+                    let following = glyphStarts.partitioningIndex { $0 > changes[next] }
+                    let glyphStart = following > 0 ? glyphStarts[following - 1] : start
+                    let glyphEnd = following < glyphStarts.count ? glyphStarts[following] : end
+                    if glyphStart < changes[next] {
+                        glyphs[changes[next]] = SplitGlyph(
+                            range: glyphStart..<glyphEnd,
+                            fontInstance: run.fontInstance
+                        )
                     }
-                    let glyphStarts = run.glyphIndices.map {
-                        start + Int(group.glyph(at: $0).cluster)
-                    }.sorted()
-                    while next < inner.count, inner[next] < end {
-                        let following = glyphStarts.partitioningIndex { $0 > inner[next] }
-                        let glyphStart = following > 0 ? glyphStarts[following - 1] : start
-                        let glyphEnd = following < glyphStarts.count ? glyphStarts[following] : end
-                        if glyphStart < inner[next] {
-                            glyphs[inner[next]] = SplitGlyph(
-                                range: glyphStart..<glyphEnd,
-                                fontInstance: run.fontInstance
-                            )
-                        }
-                        next += 1
-                    }
+                    next += 1
                 }
             }
         }
         return glyphs
     }
 
-    /// Returns whether Core Text draws the characters of a glyph with a glyph that starts at or
-    /// after a UTF-16 offset inside them, where their attributes change.
+    /// Returns the offsets where the layout divides the glyphs that changes of style lie inside.
+    private func divisions(
+        of splitGlyphs: [Int: SplitGlyph],
+        in string: NSAttributedString,
+        fonts: CoreFontState
+    ) -> Set<Int> {
+        Set(
+            splitGlyphs.filter { change, glyph in
+                dividesGlyph(glyph, at: change, of: string, fonts: fonts)
+            }.keys
+        )
+    }
+
+    /// The most UTF-16 code units on each side of a glyph that ``dividesGlyph(_:at:of:fonts:)``
+    /// shapes with it.
+    private static let maximumContext = 16
+
+    /// Returns whether the layout divides a glyph of the core at a change of style inside it.
     ///
-    /// Core Text does so when it splits a ligature at the change, and when a mark after the
-    /// change, such as a vowel on the alef of a lam and alef, has a glyph of its own. The
-    /// characters take the font that the core drew them in, because fallback depends on the text
-    /// before them.
-    private func splitsInCoreText(
+    /// It does so where Core Text starts a glyph at the change, because Core Text splits a
+    /// ligature there. Core Text shapes the glyph with the letters around it, which an Arabic
+    /// ligature can depend on, up to a space or ``maximumContext``. They all take the font that the
+    /// core drew the glyph in, because fallback depends on the text before them.
+    ///
+    /// The core shapes each part without the text around it when the font has a `morx` table, so
+    /// the ligature then stays whole if its letters take other forms apart than Core Text gives
+    /// them, as joined Arabic letters do.
+    private func dividesGlyph(
         _ glyph: SplitGlyph,
-        of string: NSAttributedString,
         at offset: Int,
+        of string: NSAttributedString,
         fonts: CoreFontState
     ) -> Bool {
         guard let font = fonts.font(at: glyph.fontInstance) else {
-            return true
+            return false
+        }
+        let units = text as NSString
+        func isInWord(_ offset: Int) -> Bool {
+            units.character(at: offset) != 0x20 && !Self.endsLine(units.character(at: offset))
+        }
+        var start = glyph.range.lowerBound
+        while start > max(0, glyph.range.lowerBound - Self.maximumContext), isInWord(start - 1) {
+            start -= 1
+        }
+        var end = glyph.range.upperBound
+        while end < min(textLength, glyph.range.upperBound + Self.maximumContext), isInWord(end) {
+            end += 1
         }
         let characters = NSMutableAttributedString(
-            attributedString: string.attributedSubstring(from: NSRange(glyph.range))
+            attributedString: string.attributedSubstring(from: NSRange(start..<end))
         )
-        characters.addAttribute(
-            .font,
-            value: font,
-            range: NSRange(location: 0, length: characters.length)
-        )
-        let line = CTLineCreateWithAttributedString(characters)
-        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-        return runs.contains { run in
-            var indices = [CFIndex](repeating: 0, count: CTRunGetGlyphCount(run))
-            CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
-            return indices.contains { $0 >= offset - glyph.range.lowerBound }
+        let length = characters.length
+        characters.addAttribute(.font, value: font, range: NSRange(location: 0, length: length))
+        let change = offset - start
+        let line = Self.shape(characters)
+        guard line.indices.contains(change) else {
+            return false
         }
+        let tag = CTFontTableTag(kCTFontTableMorx)
+        guard CTFontCopyTable(font, tag, []) != nil else {
+            return true
+        }
+        let parts = [NSRange(0..<change), NSRange(change..<length)].flatMap {
+            Self.shape(characters.attributedSubstring(from: $0)).glyphs
+        }
+        return parts.sorted() == line.glyphs.sorted()
+    }
+
+    /// Returns the glyphs that Core Text gives a text on one line, and the UTF-16 offsets of the
+    /// characters that they start at.
+    private static func shape(
+        _ text: NSAttributedString
+    ) -> (glyphs: [CGGlyph], indices: [CFIndex]) {
+        let runs = CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text)) as? [CTRun] ?? []
+        var glyphs: [CGGlyph] = []
+        var indices: [CFIndex] = []
+        for run in runs {
+            let count = CTRunGetGlyphCount(run)
+            var runGlyphs = [CGGlyph](repeating: 0, count: count)
+            var runIndices = [CFIndex](repeating: 0, count: count)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &runGlyphs)
+            CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &runIndices)
+            glyphs += runGlyphs
+            indices += runIndices
+        }
+        return (glyphs, indices)
     }
 
     /// Returns the attachments and the parts of formulas on a line, each with the line group that

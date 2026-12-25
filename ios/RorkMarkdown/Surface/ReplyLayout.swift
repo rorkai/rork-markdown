@@ -1717,18 +1717,8 @@ package final class ReplyLayout {
 
     /// Whether the core lays out the text of the reply instead of TextKit 2.
     ///
-    /// Each cell of a table has its own engine, and an image keeps a cell with TextKit 2.
-    ///
-    /// A unit or a cell also stays with TextKit 2 when the core refuses its text, such as a
-    /// paragraph with more than 256 tabs. It stays when the color, the background, a strikethrough,
-    /// an underline or a link of its text changes inside a glyph, as
-    /// ``CoreBlockLayout/changesStyleInsideGlyphs`` describes, when the core would draw a missing
-    /// glyph, as ``CoreBlockLayout/drawsMissingGlyph`` describes, and when it strikes through a
-    /// font without an x-height, as ``CoreBlockLayout/strikesThroughFontWithoutXHeight`` describes.
-    ///
     /// While this is true, the core and Core Text both measure how far the reply's ordered lists
-    /// indent their items, those that TextKit 2 lays out included. The items of a list are then
-    /// measured alike, and each marker fits the engine that draws it.
+    /// indent their items.
     package let laysOutTextWithCore: Bool
 
     /// The value of ``laysOutTextWithCore`` for replies created later.
@@ -5401,24 +5391,23 @@ package final class ReplyLayout {
             maximumRowLength: work.tableMeasuring == .everyRow ? nil : largestSynchronousUnit,
             while: shouldContinue
         ) { block, source, width in
-            let core =
-                laysOutWithCore
-                ? coreLayout(
+            if laysOutWithCore {
+                return coreLayout(
                     of: block,
                     source: source,
                     width: width ?? 0,
                     style: style,
                     sourceFormulas: formulas,
                     wrapsLines: width != nil
-                ) : nil
-            return core
-                ?? BlockLayout(
-                    block: block,
-                    source: source,
-                    style: style,
-                    width: width ?? 0,
-                    wrapsLines: width != nil
                 )
+            }
+            return BlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: width ?? 0,
+                wrapsLines: width != nil
+            )
         }
     }
 
@@ -5480,28 +5469,11 @@ package final class ReplyLayout {
         return overlap > tolerance ? (overlap - tolerance).rounded(.up) : 0
     }
 
-    /// The kinds of the records that a unit which the core lays out can always hold, apart from an
-    /// image, which a table cell cannot.
-    private nonisolated static let coreRecordKinds: Set<RecordKind> = [
-        .paragraph, .heading, .quote, .list, .item, .text, .replaced, .emphasis, .strong,
-        .strikethrough, .codeSpan, .code, .link, .thematicBreak, .math, .inlineMath, .html,
-        .inlineHTML, .row, .cell,
-    ]
-
-    private nonisolated static func isCell(_ block: PatchBlock) -> Bool {
-        block.records.first?.kind == .row
-    }
-
-    /// Returns whether a unit or a table cell holds only what the core can lay out.
-    nonisolated static func hasCoreText(_ block: PatchBlock) -> Bool {
-        let isCell = isCell(block)
-        return block.records.allSatisfy { record in
-            record.kind == .image ? !isCell : coreRecordKinds.contains(record.kind)
-        }
-    }
-
-    /// Lays out a unit or a table cell with the core, or returns `nil` when TextKit 2 lays it out,
-    /// as ``laysOutTextWithCore`` describes.
+    /// Lays out a unit or a table cell with the core.
+    ///
+    /// When the core refuses the text or one of its fonts, the text lays out in system fonts with a
+    /// font state of its own, and then as plain text, as ``CoreBlockLayout/Simplification``
+    /// describes. Text that the core still refuses takes no room.
     private nonisolated static func coreLayout(
         of block: PatchBlock,
         source: SourceSpan,
@@ -5515,9 +5487,15 @@ package final class ReplyLayout {
         sourceFormulas: Set<UInt32> = [],
         imageRenderer: ImageRenderer? = nil,
         wrapsLines: Bool = true
-    ) -> CoreBlockLayout? {
-        guard hasCoreText(block), let fonts = CoreFontState.shared,
-            let layout = try? CoreBlockLayout(
+    ) -> CoreBlockLayout {
+        func layOut(
+            with fonts: CoreFontState?,
+            simplification: CoreBlockLayout.Simplification = .none
+        ) -> CoreBlockLayout? {
+            guard let fonts else {
+                return nil
+            }
+            return try? CoreBlockLayout(
                 block: block,
                 source: source,
                 style: style,
@@ -5530,14 +5508,14 @@ package final class ReplyLayout {
                 firstCodeLine: firstCodeLine,
                 sourceFormulas: sourceFormulas,
                 wrapsLines: wrapsLines,
-                imageRenderer: imageRenderer
-            ),
-            !layout.strikesThroughFontWithoutXHeight, !layout.changesStyleInsideGlyphs,
-            !layout.drawsMissingGlyph, !isCell(block) || layout.formulaCards.isEmpty
-        else {
-            return nil
+                imageRenderer: imageRenderer,
+                simplification: simplification
+            )
         }
-        return layout
+        return layOut(with: .shared)
+            ?? layOut(with: try? CoreFontState(), simplification: .systemFonts)
+            ?? layOut(with: try? CoreFontState(), simplification: .plainText)
+            ?? CoreBlockLayout(emptyWithWidth: width, style: style)
     }
 
     /// Lays out the unit at an index in a block, in the columns of `table` if it is a table row.
@@ -5558,7 +5536,7 @@ package final class ReplyLayout {
             }
             return (unit, row, [row.lines.indices])
         }
-        if work.laysOutWithCore,
+        if work.laysOutWithCore {
             let layout = coreLayout(
                 of: unit.block,
                 source: unit.source,
@@ -5572,7 +5550,6 @@ package final class ReplyLayout {
                 sourceFormulas: work.sourceFormulas,
                 imageRenderer: work.imageRenderer
             )
-        {
             if work.preparesDrawing {
                 layout.prepareForDrawing()
             }
@@ -5587,8 +5564,7 @@ package final class ReplyLayout {
             cuts: unit.cuts,
             inset: work.cardInsets.left,
             codeColors: work.codeColors,
-            firstCodeLine: index * LayoutUnits.linesPerUnit,
-            gutterFonts: work.laysOutWithCore ? CoreFontState.shared : nil
+            firstCodeLine: index * LayoutUnits.linesPerUnit
         )
         if work.preparesGlyphRuns {
             layout.prepareGlyphRuns()

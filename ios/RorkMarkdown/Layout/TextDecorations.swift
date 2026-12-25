@@ -408,15 +408,17 @@ struct TextDecorations {
 
     /// Returns the rectangles of the strikethroughs.
     ///
-    /// Each segment strikes through its font's x-height at half height. Segments that touch,
-    /// share a color and center on the same pixel row draw as one rectangle, as thick as the
-    /// thickest of them.
+    /// Each segment strikes through its font's x-height at half height. The x-height counts as half
+    /// an em in a font that gives none. Segments that touch, share a color and center on the same
+    /// pixel row draw as one rectangle, as thick as the thickest of them.
     private func strikethroughs(scale: CGFloat) -> [TextRectangle] {
         var rectangles: [TextRectangle] = []
         var pieces: [(segments: [Segment], center: CGFloat, thickness: CGFloat)] = []
         for segment in segments where !segment.isUnderline {
             let thickness = Self.thickness(of: segment.font, scale: scale)
-            let top = (-segment.font.xHeight / 2 * scale - thickness / 2).rounded()
+            let xHeight =
+                segment.font.xHeight > 0 ? segment.font.xHeight : segment.font.pointSize / 2
+            let top = (-xHeight / 2 * scale - thickness / 2).rounded()
             let center = top + thickness / 2
             if let last = pieces.indices.last, pieces[last].center == center,
                 Self.continues(pieces[last].segments, with: segment)

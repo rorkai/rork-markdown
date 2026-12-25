@@ -46,7 +46,7 @@ func bulletsAreAsHeavyAsTheFontsOwn(size: TextSize, isRightToLeft: Bool) throws 
     )
     let layouts: [any UnitLayout] = [
         BlockLayout(block: block, source: source, style: style, width: 1_000),
-        try #require(core),
+        core,
     ]
     for layout in layouts {
         let bullets = layout.rectangles(lines: layout.lines.indices, scale: 3)

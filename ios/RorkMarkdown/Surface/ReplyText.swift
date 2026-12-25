@@ -481,15 +481,17 @@ extension ReplyLayout {
         let isRow = row != nil
         let blocks = isRow ? TableRow.cellBlocks(of: shown) : [shown.block]
         let texts = zip(blocks, row?.cellLayouts ?? [unit.layout]).map { block, layout in
-            BlockText(
+            let coreLayout = layout as? CoreBlockLayout
+            let isSimplified = coreLayout?.isSimplified ?? false
+            return BlockText(
                 block: block,
                 source: shown.source,
-                style: style,
+                style: isSimplified ? style.withSystemFonts() : style,
                 width: width,
                 children: isRow ? nil : shown.children,
                 cuts: shown.cuts,
-                fonts: layout is CoreBlockLayout ? .shared : nil,
-                imageRenderer: imageRenderer,
+                fonts: coreLayout == nil ? nil : .shared,
+                imageRenderer: isSimplified ? nil : imageRenderer,
                 locatesRecords: true
             )
         }

@@ -78,16 +78,14 @@ func glyphRendererDrawsCoreBlocksLikeCoreGraphics(scale: CGFloat) async throws {
     for sample in try LayoutSamples.all() + drawingSamples {
         let source = SourceSpan(sample.document.source)
         for (index, block) in sample.document.blocks.enumerated() {
-            guard
-                let layout = try CoreBlockLayout(
-                    block: block,
-                    source: source,
-                    style: style,
-                    width: LayoutSample.width,
-                    fonts: fonts
-                ),
-                layout.isDrawableFromRuns
-            else {
+            let layout = try CoreBlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+            guard layout.isDrawableFromRuns else {
                 continue
             }
             let expected = InkCanvas(width: layout.width, height: layout.height, scale: scale) {
@@ -854,15 +852,14 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
                 )
             )
             layouts.append(("\(name) with prepared runs", prepared))
-            if let core = try CoreBlockLayout(
+            let core = try CoreBlockLayout(
                 block: block,
                 source: source,
                 style: style,
                 width: LayoutSample.width,
                 fonts: fonts
-            ) {
-                layouts.append(("\(name) in the core", core))
-            }
+            )
+            layouts.append(("\(name) in the core", core))
         }
     }
     var bands = 0
