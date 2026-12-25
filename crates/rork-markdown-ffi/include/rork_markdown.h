@@ -2741,7 +2741,9 @@ RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
  * the ink of an earlier line, or its ink into those of one. The lines below it move down by as
  * much.
  *
- * The state keeps the bounds of the glyphs that it measures here for the next unit.
+ * The caller owns the layout and releases it with `rmd_unit_layout_free`. It keeps no pointer to the
+ * unit, the display lists or the state, so those can go before it. The state keeps the bounds of the
+ * glyphs that it measures here for the next unit.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `unit` or `out_layout` is null, when an
  * array is null with a nonzero count, and when a paragraph is null. It returns the same when the
