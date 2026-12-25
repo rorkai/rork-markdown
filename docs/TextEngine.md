@@ -847,7 +847,7 @@ The new renderer arrives in eight steps. Each step can be verified on its own an
 7. Metal only. Metal becomes the only renderer once four conditions hold.
    - Strips draw every block and view that [Blocks that keep their tiles](#blocks-that-keep-their-tiles) lists.
    - The work in [#101](https://github.com/rorkai/rork-markdown/issues/101) is done.
-   - The phone run passes the matrix and the budgets of [TextEngineMeasurements.md](TextEngineMeasurements.md).
+   - The phone run passes the matrix and the budgets of [TextEngineMeasurements.md](TextEngineMeasurements.md). Its layout budget compares a build with the release before it. While the library still had a TextKit layout, that was the bar, and [the core met it on a simulator](TextEngineMeasurements.md#layout-against-textkit) (2026-12-25).
    - Each accessibility setting works with it.
 
    The switch between the renderers and the tiles leave in one release, so no release ships Metal as a default that an app can switch back from.
