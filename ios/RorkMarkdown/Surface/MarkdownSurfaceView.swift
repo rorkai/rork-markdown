@@ -3801,7 +3801,7 @@ package final class MarkdownSurfaceView: UIView {
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
         let host = ImageHost(image, environment: rendererEnvironment)
-        if let start = fadeStart(at: Int(image.id)) {
+        if let start = fadeStart(at: SourcedText.imageStart(at: Int(image.id))) {
             host.view.layer.fadeIn(from: start)
         }
         addHidden(host.view, of: host.controller)

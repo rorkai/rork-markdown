@@ -11,7 +11,9 @@ struct SourcedText {
     /// The offsets never decrease. The marker of a list item comes from the start of the item, as
     /// does what any other block draws before its text arrives. The break before a paragraph comes
     /// from the code unit before the paragraph. The same holds for what a paragraph or a formula
-    /// shows before its first letter arrives, so that this letter is still new when it shows.
+    /// shows before its first letter arrives, so that this letter is still new when it shows. The
+    /// box of an image comes from the `[` after its `!`, because the `!` shows as text until the
+    /// rest of the image arrives.
     private var sources: [Int] = []
 
     /// The offset in the source after the last formula or image that shows.
@@ -84,7 +86,10 @@ struct SourcedText {
                 } else if record.kind != .item {
                     append(records[index..<end], of: unit.source, shownAt: content)
                 }
-                fill(upTo: content.upperBound, from: start)
+                fill(
+                    upTo: content.upperBound,
+                    from: record.kind == .image ? Self.imageStart(at: start) : start
+                )
             }
             index = end
         }
@@ -100,8 +105,16 @@ struct SourcedText {
         }
     }
 
-    /// Returns whether a record shows a typeset formula or the box of an image, which come from the
-    /// start of their source as a whole.
+    /// Returns the place in the source that the box of an image comes from.
+    ///
+    /// - Parameter offset: The offset of the image's `!` in the source.
+    /// - Returns: The offset of the `[` after it.
+    static func imageStart(at offset: Int) -> Int {
+        offset + 1
+    }
+
+    /// Returns whether a record shows a typeset formula or the box of an image, which come from one
+    /// place in their source as a whole.
     private func showsWhole(_ record: PatchRecord, in content: Range<Int>) -> Bool {
         switch record.kind {
         case .math, .inlineMath: !record.isWaitingFormula

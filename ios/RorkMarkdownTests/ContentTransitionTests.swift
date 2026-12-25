@@ -313,6 +313,7 @@ func waitingContentFadesIn() async throws {
     reply.wait()
 
     let code = "The period of a swing\n\n```\nlet width = 1\n```\n\n"
+    await reply.show(code + "!")
     await reply.show(code + "![Swing](https://exam")
     reply.wait()
     await reply.show(code + "![Swing](https://example.com/swing.png)")
