@@ -85,9 +85,7 @@ A formula shows its source in these cases.
 - It is longer than 8,192 UTF-16 code units.
 - Its groups, scripts, fractions and environments nest more than 32 deep.
 - One of its environments has more than 1,024 rows or 256 columns.
-- Its paragraph, quote or list item also holds HTML, unless a code block or a table lies between the
-  two.
-- It is in a table cell with an image or with HTML other than a `<br>`.
+- It is in a table cell with an image.
 - It has a `\tag` and starts a list item.
 - One of its rows has a `\tag`, and the formula is not a single `align`, `gather` or other alignment of
   lines, or it also has an `\hline` or a `\tag` of its own.

@@ -129,8 +129,9 @@ DEMO_CORE ?= 1
 SIMULATOR ?= $(NEWEST_IPHONE)
 BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
+GEOMETRY ?= .build/reply-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics shaders test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics shaders test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core reply-geometry demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -175,6 +176,12 @@ benchmark: benchmark-build
 	xcrun simctl bootstatus $(SIMULATOR) -b
 	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
 	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark $(BENCHMARK_ARGUMENTS) | grep '^BENCHMARK'
+
+reply-geometry: benchmark-build
+	mkdir -p "$(GEOMETRY)"
+	xcrun simctl bootstatus $(SIMULATOR) -b
+	xcrun simctl install $(SIMULATOR) $(BENCHMARK_APP)
+	xcrun simctl launch --console-pty --terminate-running-process $(SIMULATOR) com.example.RorkMarkdownBenchmark -scenario reply-geometry -output "$$(cd "$(GEOMETRY)" && pwd)" $(BENCHMARK_ARGUMENTS) | grep '^Wrote'
 
 demo-build: xcframework
 	xcodebuild build -quiet -project $(DEMO_PROJECT) -scheme RorkMarkdownDemo -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath $(DEMO_DATA)
