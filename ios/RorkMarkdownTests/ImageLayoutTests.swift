@@ -34,7 +34,7 @@ private func layOutFirstBlock(
         #expect(consumer.receive(bytes).outcome == .applied)
     }
     let block = try #require(consumer.blocks.first)
-    let layout = try CoreBlockLayout(
+    return try CoreBlockLayout(
         block: block,
         source: SourceSpan(Array(source.utf16)),
         style: style,
@@ -42,7 +42,6 @@ private func layOutFirstBlock(
         fonts: CoreFontState(),
         imageRenderer: ImageRenderer(renderer)
     )
-    return try #require(layout)
 }
 
 @Test(

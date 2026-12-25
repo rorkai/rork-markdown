@@ -373,8 +373,12 @@ struct MarkdownStyleInputs: Equatable {
         style.quoteParagraphSpacing = quote.paragraphSpacing.map { max(0, $0) }
     }
 
+    /// Returns the font that a SwiftUI font gives here, or the system font in place of one that
+    /// ``CoreFontState/canDraw(_:)`` rules out.
     private func uiFont(_ font: Font) -> UIFont {
-        font.resolve(in: fontContext).ctFont as UIFont
+        let resolved = font.resolve(in: fontContext).ctFont
+        return CoreFontState.canDraw(resolved)
+            ? resolved as UIFont : LayoutStyle.systemFont(like: resolved as UIFont)
     }
 
     private func inlineStyle(

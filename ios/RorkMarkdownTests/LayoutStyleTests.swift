@@ -1,8 +1,21 @@
 import CoreText
-import RorkMarkdown
 import SwiftUI
 import Testing
 import UIKit
+
+@_spi(TextEngine) @testable import RorkMarkdown
+
+@MainActor
+@Test("A font that a transform rotates gives way to the system font of the same size")
+func rotatedFontGivesWayToTheSystemFont() {
+    var rotation = CGAffineTransform(rotationAngle: .pi / 2)
+    let system = UIFont.boldSystemFont(ofSize: 21) as CTFont
+    var environment = EnvironmentValues()
+    environment.font = Font(CTFontCreateCopyWithAttributes(system, 21, &rotation, nil))
+    let font = MarkdownTheme(environment: environment).layoutStyle().body.font
+    #expect(CTFontGetMatrix(font as CTFont).isIdentity)
+    #expect(font == UIFont.systemFont(ofSize: 21, weight: .bold))
+}
 
 @Test("Every block font of the standard style turns heavier with Bold Text on")
 func standardFontsFollowBoldText() {

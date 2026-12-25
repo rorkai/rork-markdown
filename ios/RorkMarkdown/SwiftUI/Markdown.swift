@@ -119,29 +119,26 @@ public struct Markdown: View {
     /// Whether the library's core, instead of TextKit, lays out the text of the Markdown views and
     /// documents created from now on.
     ///
-    /// The core lays out paragraphs, headings, quotes, list items, code blocks, table cells,
-    /// thematic breaks and HTML. A view's lines, selection, links and VoiceOver elements then come
-    /// from it. Views and documents that exist keep the engine they started with, and a view that
-    /// shows a ``MarkdownDocument`` uses the document's. The default is `true`, and with `false`
-    /// TextKit lays out everything and math is off.
+    /// A view's lines, selection, links and VoiceOver elements come from the engine that lays out
+    /// its text. Views and documents that exist keep the engine they started with, and a view that
+    /// shows a ``MarkdownDocument`` uses the document's. The default is `true`. With `false`,
+    /// TextKit lays out everything, math is off, and every image shows its alternative text.
     ///
-    /// TextKit still lays out each of them that holds any of the following:
+    /// The core draws some rare text more simply than TextKit. A copy, the selection and VoiceOver
+    /// keep the characters of the text in each of these cases.
     ///
-    /// - An image in a table cell.
-    /// - A vertical tab, or more than 256 tabs in one paragraph or one line of code.
-    /// - A change of color, background, strikethrough, underline or link inside a ligature that
-    ///   the font does not require, such as a link that ends inside the ligature of
-    ///   `f[i](https://example.com)` in some fonts. A required ligature, such as that of an
-    ///   Arabic lam and alef, takes the color of its first letter instead, unless a background
-    ///   changes inside it or a vowel mark follows the change. A change inside a character, such
-    ///   as `~~a~~` followed by a combining accent, gives the whole character the style of its
-    ///   first part.
-    /// - Struck text in a font whose x-height is not positive.
+    /// - A vertical tab is as wide as a space, and so is each tab after the 256th in one paragraph
+    ///   or one line of code.
+    /// - A ligature that a script requires, such as that of an Arabic lam and alef, takes the color
+    ///   of its first letter, also when a link or another style starts inside it. A vowel mark on
+    ///   the later letter takes that color too.
     /// - A mark that no font holds together with the letter before it, such as U+0332 after the
-    ///   Devanagari letter ka, which TextKit draws from a second font.
+    ///   Devanagari letter ka, shows as the box of a missing glyph.
+    /// - Text in a font that the core cannot use, such as one with an OpenType feature set to a
+    ///   value above 255, shows in the system font. Its formulas show their source and its images
+    ///   their alternative text.
     ///
-    /// An image in text that TextKit lays out shows its alternative text, also with a renderer for
-    /// images.
+    /// With either engine, text in a font that a transform rotates shows in the system font.
     ///
     /// The switch lets you compare the two engines. Set it before you create the first Markdown view
     /// or document, for example in your app's initializer.

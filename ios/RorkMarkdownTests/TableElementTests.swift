@@ -186,7 +186,8 @@ func headersComeWithTheLastRows() async throws {
         table.accessibilityHeaderElements(forColumn: $0)?.first as? TableCellElement
     }
     let names = [
-        "Gauge", "Price", "Notes and more", "Speed v superscript 2 baseline", "Force $F$", "", nil,
+        "Gauge", "Price", "Notes and more", "Speed v superscript 2 baseline", "Force upper F", "",
+        nil,
     ]
     #expect(headers.map { $0?.accessibilityLabel } == names)
 

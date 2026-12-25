@@ -588,14 +588,12 @@ func layoutOutlivesItsFontState() throws {
     let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
     let block = try #require(document.blocks.first)
     func layOut(with fonts: CoreFontState) throws -> CoreBlockLayout {
-        try #require(
-            try CoreBlockLayout(
-                block: block,
-                source: SourceSpan(document.source),
-                style: TextSize.standard.style,
-                width: LayoutSample.width,
-                fonts: fonts
-            )
+        try CoreBlockLayout(
+            block: block,
+            source: SourceSpan(document.source),
+            style: TextSize.standard.style,
+            width: LayoutSample.width,
+            fonts: fonts
         )
     }
     func ink(of layout: CoreBlockLayout) -> InkCanvas {

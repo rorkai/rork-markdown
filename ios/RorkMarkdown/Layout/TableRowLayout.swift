@@ -56,12 +56,12 @@ package final class TableRowLayout: UnitLayout {
         /// its height moves.
         func local(_ point: CGPoint) -> CGPoint {
             let y = point.y - origin.y
-            return CGPoint(x: point.x - origin.x - shifts[line(at: y)], y: y)
+            return CGPoint(x: point.x - origin.x - (shifts[safe: line(at: y)] ?? 0), y: y)
         }
 
         /// Returns a rectangle on a line of the cell's layout in the coordinates of the row.
         func placed(_ rect: CGRect, onLine line: Int) -> CGRect {
-            rect.offsetBy(dx: origin.x + shifts[line], dy: origin.y)
+            rect.offsetBy(dx: origin.x + (shifts[safe: line] ?? 0), dy: origin.y)
         }
 
         /// Returns the caret at an offset of the cell's text in the coordinates of the row, which

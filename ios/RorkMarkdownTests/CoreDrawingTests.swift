@@ -10,11 +10,12 @@ struct MatchedBlock {
     let core: CoreBlockLayout
 }
 
-/// Returns the blocks of samples whose lines both layouts break and stack alike, and whose text
-/// the core draws all of.
+/// Returns the blocks of samples whose lines both layouts break and stack alike.
 ///
-/// - Returns: The matched blocks, and how many blocks the core left to TextKit, drew only in part
-///   or laid out in other lines.
+/// A block with a vertical tab never matches, because the tab is as wide as a space in the core and
+/// has no width in TextKit 2.
+///
+/// - Returns: The matched blocks, and how many blocks did not match.
 func matchedBlocks(
     _ samples: [LayoutSample],
     style: LayoutStyle,
@@ -31,16 +32,14 @@ func matchedBlocks(
                 style: style,
                 width: LayoutSample.width
             )
-            guard
-                let core = try CoreBlockLayout(
-                    block: block,
-                    source: source,
-                    style: style,
-                    width: LayoutSample.width,
-                    fonts: fonts
-                ),
-                linesMatch(core, textKit)
-            else {
+            let core = try CoreBlockLayout(
+                block: block,
+                source: source,
+                style: style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
+            guard !core.text.contains("\u{0B}"), linesMatch(core, textKit) else {
                 unmatched += 1
                 continue
             }
@@ -128,17 +127,13 @@ func coreLinesHoldTheirInk(size: TextSize) throws {
     for sample in try LayoutSamples.all() + drawingSamples {
         let source = SourceSpan(sample.document.source)
         for (blockIndex, block) in sample.document.blocks.enumerated() {
-            guard
-                let layout = try CoreBlockLayout(
-                    block: block,
-                    source: source,
-                    style: size.style,
-                    width: LayoutSample.width,
-                    fonts: fonts
-                )
-            else {
-                continue
-            }
+            let layout = try CoreBlockLayout(
+                block: block,
+                source: source,
+                style: size.style,
+                width: LayoutSample.width,
+                fonts: fonts
+            )
             let name = "\(sample.name) block \(blockIndex)"
             if size == .standard {
                 let whole = InkCanvas(width: layout.contentWidth, height: layout.height) {
@@ -204,14 +199,12 @@ func coreLayout(
     fonts: CoreFontState
 ) throws -> CoreBlockLayout {
     let block = try #require(document.blocks.first)
-    return try #require(
-        try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(document.source),
-            style: style,
-            width: LayoutSample.width,
-            fonts: fonts
-        )
+    return try CoreBlockLayout(
+        block: block,
+        source: SourceSpan(document.source),
+        style: style,
+        width: LayoutSample.width,
+        fonts: fonts
     )
 }
 
@@ -501,7 +494,6 @@ func coreDecoratesWholeLigatures() throws {
         let expected = decorations(textKit.rectangles(lines: 0..<textKit.lines.count, scale: 2))
         try #require(expected.count >= 2)
         #expect(decorations(core.rectangles(lines: core.lines.indices, scale: 2)) == expected)
-        #expect(!core.changesStyleInsideGlyphs)
     }
 }
 
@@ -524,14 +516,12 @@ func coreDecoratesAClusterAcrossRunsOnce(text: String) throws {
     let block = try #require(document.blocks.first)
     let source = SourceSpan(document.source)
     let textKit = BlockLayout(block: block, source: source, style: style, width: LayoutSample.width)
-    let core = try #require(
-        try CoreBlockLayout(
-            block: block,
-            source: source,
-            style: style,
-            width: LayoutSample.width,
-            fonts: CoreFontState()
-        )
+    let core = try CoreBlockLayout(
+        block: block,
+        source: source,
+        style: style,
+        width: LayoutSample.width,
+        fonts: CoreFontState()
     )
     func spans(of frames: [CGRect]) -> [ClosedRange<CGFloat>] {
         frames.sorted { $0.minX < $1.minX }.reduce(into: []) { spans, frame in

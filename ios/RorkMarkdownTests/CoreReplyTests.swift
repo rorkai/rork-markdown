@@ -1,11 +1,9 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import RorkMarkdown
 import Testing
 import UIKit
-
-/// A vertical tab, which keeps the unit that holds it with TextKit 2 and changes no line.
-private let textKitMark = "\u{0B}"
 
 @MainActor
 private func laidOutReply(_ text: String, engine: TextEngine) async -> ReplyLayout {
@@ -100,14 +98,12 @@ func coreUnitsKeepTheirInkApart() async throws {
         )
     }
     let block = try #require(list.blocks.first)
-    let whole = try #require(
-        try CoreBlockLayout(
-            block: block,
-            source: SourceSpan(list.source),
-            style: TextSize.standard.style,
-            width: LayoutSample.width,
-            fonts: CoreFontState()
-        )
+    let whole = try CoreBlockLayout(
+        block: block,
+        source: SourceSpan(list.source),
+        style: TextSize.standard.style,
+        width: LayoutSample.width,
+        fonts: CoreFontState()
     )
     let baselines = units.prefix(3).flatMap { unit in
         unit.layout.lines.map { unit.top - units[0].top + $0.baseline }
@@ -171,20 +167,11 @@ func coreInkStaysInsideTheReply() async throws {
 
 @MainActor
 @Test(
-    "The ink of units that the core lays out stays clear of the marks of TextKit 2's lines, of code cards and of the units past an empty heading"
+    "The ink of units that the core lays out stays clear of code cards and of the units past an empty heading"
 )
 func coreInkStaysClearOfCardsAndEmptyUnits() async throws {
     let below = "g\(String(repeating: "\u{0316}", count: 12)) sinks."
     let above = "A\(String(repeating: "\u{0301}", count: 8)) rises."
-    let mixed = allUnits(
-        of: await laidOutReply("\(below) \(textKitMark)\n\n\(above)", engine: .core)
-    )
-    try #require(mixed.count == 2)
-    #expect(mixed[0].layout is BlockLayout)
-    #expect(
-        try ink(of: mixed[1]).lowerBound
-            >= mixed[0].top + mixed[0].layout.height - CoreBlockLayout.inkTolerance
-    )
     let headed = await laidOutReply("\(below)\n\n#\n\n\(above)", engine: .core)
     let units = allUnits(of: headed)
     try #require(units.count == 3)
@@ -686,13 +673,89 @@ func caretOnAWrappedHebrewLineStandsAtItsLetter() async throws {
 }
 
 @MainActor
-@Test("A mark that no font holds together with its base letter lays out with TextKit 2")
-func markThatNoFontHoldsWithItsBaseUsesTextKit() async throws {
-    let reply = await laidOutReply("Intro\n\n\u{0915}\u{0332}\n\n\u{0628}\u{20DD}", engine: .core)
+@Test("A table cell with an image shows its alternative text and typesets its formulas")
+func tableCellWithAnImageTypesetsItsFormulas() async throws {
+    let reply = await laidOutReply(
+        "| ![A cat](https://example.com/cat.png) $x^2$ |\n| --- |\n| Text |",
+        engine: .core
+    )
+    let row = try #require(allUnits(of: reply).first).layout
+    #expect(row.text.contains("A cat"))
+    let formula = try #require(row.formulas.first)
+    #expect(!formula.showsSource)
+}
+
+/// Returns a font of 20 points that the core refuses, because a feature's value is above 255.
+func refusedFont() throws -> UIFont {
+    let feature: [CFString: Any] = [
+        kCTFontOpenTypeFeatureTag: "cv01", kCTFontOpenTypeFeatureValue: 300,
+    ]
+    let descriptor = UIFont.systemFont(ofSize: 20).fontDescriptor
+        .addingAttributes([.featureSettings: [feature]])
+    let font = UIFont(descriptor: descriptor, size: 20)
+    #expect(throws: CoreFontState.Failure.self) {
+        try CoreFontState().instance(of: font)
+    }
+    return font
+}
+
+@MainActor
+@Test(
+    "Text in a font that the core refuses lays out as in system fonts",
+    arguments: [
+        "Some **bold** text.", "| A | B |\n| --- | --- |\n| c | d |", "9. One\n10. Two",
+        "Some `code` here.",
+    ]
+)
+func refusedFontGivesWayToSystemFonts(text: String) async throws {
+    var lines: [[CGRect]] = []
+    for font in [try refusedFont(), .systemFont(ofSize: 20)] {
+        var style = TextSize.standard.style
+        style.body.font = font
+        style.codeSpan.font = font
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: true
+        )
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        let layouts = document.layout.allUnits().map(\.layout)
+        for layout in layouts {
+            let runs = layout.glyphRuns(lines: layout.lines.indices)
+            #expect(!runs.isEmpty)
+        }
+        lines.append(layouts.flatMap { $0.lines.map(\.bounds) })
+    }
+    #expect(lines[0] == lines[1])
+}
+
+@MainActor
+@Test("A formula shows its source beside a code span in a font that the core refuses")
+func formulaBesideARefusedFontShowsItsSource() async throws {
+    var style = TextSize.standard.style
+    style.codeSpan.font = try refusedFont()
+    let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
+    document.update(text: "Some `code` and $x^2$.", isComplete: true)
+    await document.layout.laidOut()
+    let layout = try #require(document.layout.allUnits().first).layout
+    #expect(try #require(layout.formulas.first).showsSource)
+    let glyphCount = layout.glyphRuns(lines: 0..<1).reduce(0) { $0 + $1.glyphs.count }
+    #expect(glyphCount >= "Some code and x^2.".count)
+}
+
+@MainActor
+@Test("A mark that no font holds together with its base letter draws as a missing glyph")
+func markThatNoFontHoldsWithItsBaseDrawsAMissingGlyph() async throws {
+    let reply = await laidOutReply("\u{0915}\u{0332}\n\n\u{0628}\u{20DD}", engine: .core)
     let units = allUnits(of: reply)
-    try #require(units.count == 3)
-    #expect(units[0].layout is CoreBlockLayout)
-    #expect(units.dropFirst().allSatisfy { $0.layout is BlockLayout })
+    try #require(units.count == 2)
+    for unit in units {
+        let layout = try #require(unit.layout as? CoreBlockLayout)
+        let glyphs = layout.glyphRuns(lines: layout.lines.indices).flatMap(\.glyphs)
+        #expect(glyphs.contains(0) && glyphs.contains { $0 != 0 })
+        #expect(layout.text.utf16.count == 2)
+    }
 }
 
 @MainActor
@@ -988,43 +1051,12 @@ func anchorInInkAboveAUnitStaysWithIt(marker: String, separator: String) async t
 }
 
 @MainActor
-@Test("An anchor in the ink that rises from a unit stays within the unit that replaces it")
-func anchorInRisingInkStaysWithinItsReplacement() async throws {
-    let document = ReplyDocument(
-        width: LayoutSample.width,
-        style: TextSize.standard.style,
-        laysOutTextWithCore: true
-    )
-    let text = "Word.\n\nA\(String(repeating: "\u{0301}", count: 24)) rises."
-    document.update(text: text, isComplete: false)
-    await document.layout.laidOut()
-    let reply = document.layout
-    let units = reply.allUnits()
-    try #require(units.count == 2)
-    let boxBottom = units[0].top + units[0].layout.height
-    let inkTop = max(try ink(of: units[1]).lowerBound, try ink(of: units[0]).upperBound)
-    try #require(inkTop < boxBottom - 1)
-    reply.anchor = (inkTop + boxBottom) / 2
-    document.update(text: text + " \(textKitMark) words.", isComplete: false)
-    await reply.laidOut()
-    let replacement = try #require(reply.allUnits().last)
-    try #require(replacement.layout is BlockLayout)
-    #expect(
-        reply.anchor
-            >= min(replacement.top, try ink(of: replacement).lowerBound)
-            - CoreBlockLayout.inkTolerance
-    )
-}
-
-@MainActor
-@Test(
-    "A link that ends inside a ligature keeps its unit on TextKit 2, and a link between glyphs does not"
-)
-func linkInsideALigatureStaysOnTextKit() async throws {
+@Test("A link that starts inside a ligature draws its letter apart, in its color")
+func linkInsideALigatureSplitsIt() async throws {
     var style = TextSize.standard.style
     style.body.font = try #require(UIFont(name: "HelveticaNeue", size: 17))
-    var layouts: [any UnitLayout] = []
-    for text in ["f[i](https://example.com) fits.", "[fi](https://example.com) fits."] {
+    var glyphCounts: [Int] = []
+    for text in ["f[i](https://example.com)", "[fi](https://example.com)"] {
         let document = ReplyDocument(
             width: LayoutSample.width,
             style: style,
@@ -1032,10 +1064,105 @@ func linkInsideALigatureStaysOnTextKit() async throws {
         )
         document.update(text: text, isComplete: true)
         await document.layout.laidOut()
-        layouts.append(try #require(document.layout.allUnits().first).layout)
+        let unit = try #require(document.layout.allUnits().first)
+        let layout = try #require(unit.layout as? CoreBlockLayout)
+        glyphCounts.append(
+            layout.glyphRuns(lines: 0..<1).filter { $0.color == style.link.color }
+                .reduce(0) { $0 + $1.glyphs.count }
+        )
+        let frame = try #require(layout.links.first?.frames.first)
+        let letters = try #require(layout.selectionRects(in: layout.links[0].range).first).rect
+        #expect(abs(frame.minX - letters.minX) < 0.01 && abs(frame.maxX - letters.maxX) < 0.01)
     }
-    #expect(layouts[0] is BlockLayout)
-    #expect(layouts[1] is CoreBlockLayout)
+    #expect(glyphCounts == [1, 1])
+}
+
+@MainActor
+@Test("Each link inside a ligature draws its letter apart, wherever a word breaks across lines")
+func linksInsideLigaturesSplitThemWhereverLinesBreak() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "Palatino-Roman", size: 17))
+    for width in stride(from: CGFloat(12), to: 24, by: 0.25) {
+        let document = ReplyDocument(width: width, style: style, laysOutTextWithCore: true)
+        document.update(
+            text: "f[i](https://example.com/a)f[i](https://example.com/b)",
+            isComplete: true
+        )
+        await document.layout.laidOut()
+        let layout = try #require(document.layout.allUnits().first).layout
+        let linkGlyphs = layout.glyphRuns(lines: layout.lines.indices)
+            .filter { $0.color == style.link.color }
+            .reduce(0) { $0 + $1.glyphs.count }
+        #expect(linkGlyphs == 2, "\(width)")
+    }
+}
+
+@MainActor
+@Test("A letter after a link opens nothing where a wrapped word joins it to the link's last letter")
+func letterThatWrapsBesideALinkStaysPlain() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "HoeflerText-Regular", size: 17))
+    for width in stride(from: CGFloat(20), to: 50, by: 0.5) {
+        let document = ReplyDocument(width: width, style: style, laysOutTextWithCore: true)
+        document.update(text: "f[faff](https://example.com)f", isComplete: true)
+        await document.layout.laidOut()
+        let layout = try #require(document.layout.allUnits().first).layout
+        let letter = try #require(layout.selectionRects(in: 5..<6).first).rect
+        let frames = try #require(layout.links.first).frames
+        let center = CGPoint(x: letter.midX, y: letter.midY)
+        #expect(!frames.contains { $0.contains(center) }, "\(width)")
+    }
+}
+
+@MainActor
+@Test("A letter after a link that divides a ligature does not join the link's letter")
+func letterAfterALinkInsideALigatureStaysPlain() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "HelveticaNeue", size: 17))
+    let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
+    document.update(text: "Schif[f](https://example.com)fahrt", isComplete: true)
+    await document.layout.laidOut()
+    let layout = try #require(document.layout.allUnits().first).layout
+    let link = try #require(layout.links.first)
+    let letter = try #require(layout.selectionRects(in: link.range).first).rect
+    let frame = try #require(link.frames.first)
+    #expect(abs(frame.minX - letter.minX) < 0.01 && abs(frame.maxX - letter.maxX) < 0.01)
+    let glyphs = layout.glyphRuns(lines: 0..<1).reduce(0) { $0 + $1.glyphs.count }
+    #expect(glyphs == "Schifffahrt".count)
+}
+
+@MainActor
+@Test("Letters that a fallback font joins across a code span lay out in the fonts of the style")
+func ligatureAcrossRunsOfOneFallbackFontIsDivided() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "Helvetica", size: 17))
+    style.codeSpan.font = UIFont(name: "Symbol", size: 17)
+    let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
+    document.update(text: "f`i`", isComplete: true)
+    await document.layout.laidOut()
+    let layout = try #require(document.layout.allUnits().first?.layout as? CoreBlockLayout)
+    #expect(!layout.isSimplified)
+    #expect(layout.glyphRuns(lines: 0..<1).reduce(0) { $0 + $1.glyphs.count } == 2)
+}
+
+@MainActor
+@Test("A link inside a ligature of Geeza Pro leaves its letters joined")
+func linkInsideAGeezaProLigatureLeavesItsLettersJoined() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try #require(UIFont(name: "GeezaPro", size: 17))
+    var glyphs: [[CGGlyph]] = []
+    for text in ["ل[له](https://example.com)", "لله"] {
+        let document = ReplyDocument(
+            width: LayoutSample.width,
+            style: style,
+            laysOutTextWithCore: true
+        )
+        document.update(text: text, isComplete: true)
+        await document.layout.laidOut()
+        let layout = try #require(document.layout.allUnits().first).layout
+        glyphs.append(layout.glyphRuns(lines: 0..<1).flatMap(\.glyphs))
+    }
+    #expect(glyphs[0] == glyphs[1])
 }
 
 @MainActor
@@ -1097,27 +1224,30 @@ func linksInsideOneLigatureKeepTheirParts() async throws {
 
 @MainActor
 @Test(
-    "Text that the layout would draw unlike Core Text inside a ligature of lam and alef stays on TextKit 2"
+    "Arabic letters that a link or a code span divides draw with the glyphs that TextKit 2 gives them",
+    arguments: [
+        "ل[أَحمد](https://example.com)", "لِ[أحمد](https://example.com)", "`ل`أحمد", "ل`أحمد`",
+        "`لأ`حمد",
+        "\u{FBAE}ل[له](https://example.com)", "[عمل](https://example.com)ي",
+    ]
 )
-func changesInsideLamAlefThatStayOnTextKit() async throws {
+func styleChangeDividesArabicLettersAsInTextKit(text: String) async throws {
     var style = TextSize.standard.style
     style.codeSpan.font = nil
     style.codeSpan.background = .systemGray5
-    for (text, isCore) in [
-        ("ل[أَحمد](https://example.com)", false), ("لِ[أحمد](https://example.com)", true),
-        ("\u{FBAE}ل[له](https://example.com)", false),
-        ("`ل`أحمد", false), ("ل`أحمد`", false), ("`لأ`حمد", true),
-    ] {
+    var glyphs: [[CGGlyph]] = []
+    for engine in TextEngine.allCases {
         let document = ReplyDocument(
             width: LayoutSample.width,
             style: style,
-            laysOutTextWithCore: true
+            laysOutTextWithCore: engine.laysOutTextWithCore
         )
         document.update(text: text, isComplete: true)
         await document.layout.laidOut()
         let layout = try #require(document.layout.allUnits().first).layout
-        #expect(layout is CoreBlockLayout == isCore, "\(text)")
+        glyphs.append(layout.glyphRuns(lines: 0..<1).flatMap(\.glyphs).sorted())
     }
+    #expect(glyphs[0] == glyphs[1])
 }
 
 @MainActor
@@ -1296,31 +1426,6 @@ func inkStaysInsideTheReplyWhileAParagraphTurnsIntoAHeading() async throws {
 }
 
 @MainActor
-@Test("The spacing that a line height adds below a TextKit 2 unit keeps no room from the core")
-func lineSpacingBelowATextKitUnitKeepsNoRoom() async throws {
-    var style = TextSize.standard.style
-    style.headings[0].lineHeight = .exact(points: 64)
-    func distance(laysOutTextWithCore: Bool) async throws -> CGFloat {
-        let document = ReplyDocument(
-            width: LayoutSample.width,
-            style: style,
-            laysOutTextWithCore: laysOutTextWithCore
-        )
-        document.update(text: "- # Head \(textKitMark)\n- next", isComplete: true)
-        await document.layout.laidOut()
-        let units = document.layout.allUnits()
-        let head = try #require(units.first { $0.layout.text.contains("Head") })
-        let next = try #require(units.first { $0.layout.text.contains("next") })
-        if laysOutTextWithCore {
-            try #require(head.layout is BlockLayout && next.layout is CoreBlockLayout)
-        }
-        return next.top - head.top
-    }
-    let mixed = try await distance(laysOutTextWithCore: true)
-    #expect(try await mixed == distance(laysOutTextWithCore: false))
-}
-
-@MainActor
 @Test("Ink that rises from a unit of the core stays clear of the rule of a quote above it")
 func risingInkStaysClearOfAQuoteRuleAbove() async throws {
     var style = TextSize.standard.style
@@ -1331,12 +1436,12 @@ func risingInkStaysClearOfAQuoteRuleAbove() async throws {
         laysOutTextWithCore: true
     )
     let marked = "i" + String(repeating: "\u{0301}", count: 6)
-    document.update(text: "> quote \(textKitMark)\n\n\(marked)", isComplete: true)
+    document.update(text: "> quote\n\n\(marked)", isComplete: true)
     await document.layout.laidOut()
     let units = document.layout.allUnits()
     let quote = try #require(units.first { $0.layout.text.contains("quote") })
     let below = try #require(units.first { $0.layout.text.unicodeScalars.contains("\u{0301}") })
-    try #require(quote.layout is BlockLayout && below.layout is CoreBlockLayout)
+    try #require(quote.layout is CoreBlockLayout && below.layout is CoreBlockLayout)
     let rule = try #require(quote.layout.lines.last).bounds.maxY
     #expect(try ink(of: below).lowerBound >= quote.top + rule - CoreBlockLayout.inkTolerance)
 }
@@ -1384,29 +1489,6 @@ func coreDrawsATaskBoxBelowItsLines() async throws {
     try #require(box.frame.maxY > core.height)
     #expect(core.top(ofLines: lines) <= box.frame.minY)
     #expect(core.bottom(ofLines: lines) >= box.frame.maxY)
-}
-
-@MainActor
-@Test("A combining mark in one paragraph of a TextKit 2 unit leaves the others' spacing out")
-func markInOneParagraphLeavesTheSpacingOfOthersOut() async throws {
-    var style = TextSize.standard.style
-    style.headings[0].lineHeight = .exact(points: 64)
-    func distance(letter: String) async throws -> CGFloat {
-        let document = ReplyDocument(
-            width: LayoutSample.width,
-            style: style,
-            laysOutTextWithCore: true
-        )
-        document.update(text: "- \(letter) \(textKitMark)\n  # Head\n- next", isComplete: true)
-        await document.layout.laidOut()
-        let units = document.layout.allUnits()
-        let item = try #require(units.first { $0.layout.text.contains("Head") })
-        let next = try #require(units.first { $0.layout.text.contains("next") })
-        try #require(item.layout is BlockLayout && next.layout is CoreBlockLayout)
-        return next.top - item.top
-    }
-    let decomposed = try await distance(letter: "e\u{0301}")
-    #expect(try await decomposed == distance(letter: "\u{00E9}"))
 }
 
 @MainActor

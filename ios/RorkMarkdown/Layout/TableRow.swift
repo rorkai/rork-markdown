@@ -61,15 +61,13 @@ package struct TableRow {
         guard cells.indices.contains(column) else {
             return nil
         }
-        let block = cells[column].block
-        let hasCoreText = ReplyLayout.hasCoreText(block)
         return SpokenText(
             ofCell: BlockText(
-                block: block,
+                block: cells[column].block,
                 source: unit.source,
                 style: style,
                 width: 0,
-                fonts: hasCoreText ? fonts : nil
+                fonts: fonts
             )
         )
     }

@@ -105,7 +105,8 @@ package protocol UnitLayout: AnyObject {
     ///
     /// ``draw(lines:in:for:)``, ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` leave them
     /// out, and the points and rectangles on their lines lie where they do before a scroll. A
-    /// layout whose whole block scrolls on one card has none.
+    /// layout whose whole block scrolls on one card has none, and neither has a table cell, whose
+    /// column is at least as wide as each part of its formulas.
     var formulaCards: [FormulaCard] { get }
 
     /// About how many bytes of memory the layout keeps.

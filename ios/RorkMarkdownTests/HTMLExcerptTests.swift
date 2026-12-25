@@ -228,3 +228,18 @@ func copiedHTMLFitsTheShownText() async throws {
     let html = document.layout.copiedHTML(from: start, to: end)
     #expect(html == HTMLExcerpt.opening + "<strong>bold</strong> te")
 }
+
+@MainActor
+@Test("Copied HTML keeps the tags of text beside an image in a font that the core refuses")
+func copiedHTMLKeepsTheTagsOfTextInARefusedFont() async throws {
+    var style = TextSize.standard.style
+    style.body.font = try refusedFont()
+    let document = ReplyDocument(width: LayoutSample.width, style: style, laysOutTextWithCore: true)
+    document.layout.setImageRenderer(ImageRenderer(BoxRenderer()))
+    document.update(text: "**bold** ![a cat](/cat.png)", isComplete: true)
+    await document.layout.laidOut()
+    let start = try #require(document.layout.textStart)
+    let end = try #require(document.layout.textEnd)
+    let html = document.layout.copiedHTML(from: start, to: end)
+    #expect(html == HTMLExcerpt.opening + "<strong>bold</strong> a cat")
+}

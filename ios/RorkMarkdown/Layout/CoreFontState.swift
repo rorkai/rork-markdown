@@ -487,6 +487,16 @@ package final class CoreFontState: Sendable {
         }
     }
 
+    /// Returns whether the matrix of a font lets the core draw it.
+    ///
+    /// The core refuses a font that a transform rotates, as ``add(_:)`` describes. The check reads
+    /// nothing but the matrix, so it costs little on the main thread.
+    package static func canDraw(_ font: CTFont) -> Bool {
+        let matrix = CTFontGetMatrix(font)
+        return matrix.a > 0 && matrix.b == 0
+            && [matrix.a, matrix.c, matrix.d].allSatisfy(\.isFinite)
+    }
+
     /// The number of fonts that the state holds, with those that fallback added.
     package var fontCount: Int {
         fonts.withLock { $0.fonts.count }
