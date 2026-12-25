@@ -12,6 +12,7 @@
 		2D2BA4CCA7C0C98F6381125F /* RorkMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0E7A3D91B24F6688D1A2C4 /* RorkMarkdown */; };
 		60AE210EDDEB966FBCABCEE5 /* ReplyAppends.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1CA1C298504D6198642A96 /* ReplyAppends.swift */; };
 		570892877D78CEB1ADB8C873 /* documents in Resources */ = {isa = PBXBuildFile; fileRef = E8051DCC54B11AB49EC86BDB /* documents */; };
+		3B1D07C95E6A4F2280C4D9E1 /* replies in Resources */ = {isa = PBXBuildFile; fileRef = 6F42A8D31C7B4E9095D0B7A6 /* replies */; };
 		CE23EA13A5FAF8A6F4638AA2 /* corpus.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1E85CC7ABF5CD0F0187ACC7D /* corpus.txt */; };
 		7AB2010E4DBC8010E7961434 /* formulas.txt in Resources */ = {isa = PBXBuildFile; fileRef = ACB6C062BB1898567183EADA /* formulas.txt */; };
 /* End PBXBuildFile section */
@@ -22,6 +23,7 @@
 		10728C89973B5B0B5FF5E541 /* StreamedDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamedDocument.swift; sourceTree = "<group>"; };
 		BD1CA1C298504D6198642A96 /* ReplyAppends.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReplyAppends.swift; path = ../StreamChecks/ReplyAppends.swift; sourceTree = SOURCE_ROOT; };
 		E8051DCC54B11AB49EC86BDB /* documents */ = {isa = PBXFileReference; lastKnownFileType = folder; name = documents; path = ../../fixtures/documents; sourceTree = SOURCE_ROOT; };
+		6F42A8D31C7B4E9095D0B7A6 /* replies */ = {isa = PBXFileReference; lastKnownFileType = folder; name = replies; path = ../../fixtures/replies; sourceTree = SOURCE_ROOT; };
 		1E85CC7ABF5CD0F0187ACC7D /* corpus.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = corpus.txt; path = "../../crates/rork-markdown-math/tests/corpus.txt"; sourceTree = SOURCE_ROOT; };
 		ACB6C062BB1898567183EADA /* formulas.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = formulas.txt; path = "../../crates/rork-markdown-layout/tests/math/formulas.txt"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -75,6 +77,7 @@
 			children = (
 				BD1CA1C298504D6198642A96 /* ReplyAppends.swift */,
 				E8051DCC54B11AB49EC86BDB /* documents */,
+				6F42A8D31C7B4E9095D0B7A6 /* replies */,
 				1E85CC7ABF5CD0F0187ACC7D /* corpus.txt */,
 				ACB6C062BB1898567183EADA /* formulas.txt */,
 			);
@@ -145,6 +148,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				570892877D78CEB1ADB8C873 /* documents in Resources */,
+				3B1D07C95E6A4F2280C4D9E1 /* replies in Resources */,
 				CE23EA13A5FAF8A6F4638AA2 /* corpus.txt in Resources */,
 				7AB2010E4DBC8010E7961434 /* formulas.txt in Resources */,
 			);

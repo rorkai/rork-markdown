@@ -157,6 +157,11 @@ struct Scenario {
         /// It shows nothing.
         case coreLayout = "core-layout"
 
+        /// Writes where everything lies in the replies of `fixtures/replies` and
+        /// `fixtures/documents` to the folder that `-output` names, as ``ReplyGeometry``
+        /// describes. It shows and measures nothing.
+        case replyGeometry = "reply-geometry"
+
         /// Drags the code of the card with the most of it on screen sideways, again and again in
         /// alternating directions, in a conversation whose replies hold two code cards each.
         ///
@@ -260,6 +265,12 @@ struct Scenario {
     /// TextKit 2.
     static func laysOutTextWithCore(_ arguments: [String]) -> Bool {
         value(of: "-core", in: arguments) != "0"
+    }
+
+    /// Returns the path of the folder that `reply-geometry` writes its files to, which `-output`
+    /// names, or `nil` without one.
+    static func outputFolder(_ arguments: [String]) -> String? {
+        value(of: "-output", in: arguments)
     }
 
     /// Returns the argument after a launch argument, or `nil` if the launch lacks either.

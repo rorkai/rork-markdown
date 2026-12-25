@@ -128,6 +128,7 @@ The documents are synthetic. Each scenario lays out its finished messages in the
 | `core-appends` | Streams each document in `fixtures/documents` through the core's C ABI as `make benchmark-core` does, and draws nothing |
 | `core-formulas` | Lays out formulas in the core against the budgets of [Math.md](Math.md#budgets), and draws nothing |
 | `core-layout` | Lays out each document in `fixtures/documents` with TextKit 2 and with the core, and draws nothing |
+| `reply-geometry` | Writes where everything in a set of replies lies to files, as [Geometry of replies](#geometry-of-replies) describes, and measures nothing |
 
 From its first drag on, `card-sideways` also counts the frames that showed the code wrong. In a frame that is behind, the code shows at another offset than the card's scroll view has. An uncovered frame leaves part of the code blank, and a doubled one shows some of it twice. The result also gives the frames in which tiles drew the code, and the footprint when the first drag started and at its peak.
 
@@ -187,6 +188,40 @@ The benchmark app's `core-appends` scenario streams the same documents on a phon
 - Each distinct formula of `crates/rork-markdown-math/tests/corpus.txt` and `crates/rork-markdown-layout/tests/math/formulas.txt` once. A pass that lays each one out while it is open warms the state first, because the core keeps only the boxes of closed formulas. Formulas that show their source are counted and left out of the times.
 - Twenty formulas at each of three lengths that [Math.md](Math.md#what-model-replies-contain) measured, 152 code units inline and 314 and 1,520 code units in display. Each joins as many corpus formulas as fit within its length, inline ones by commas and display ones by `\\` as rows, and leaves out those with a `\tag`, which would tag a row.
 - An open display formula of 8,192 code units made of rows of corpus formulas. The parser's appends that end in its last 512 bytes are timed over five streams, and the formula is laid out 20 times while it is open.
+
+### Geometry of replies
+
+`make reply-geometry` writes where everything in a reply lies, so that two versions of the layout can be compared. It runs the benchmark app on a simulator, on `SIMULATOR` or the newest iPhone, and writes one text file for each reply and setting to the folder that `GEOMETRY` names. `cargo xtask compare-geometry <before> <after>` lists every row that differs, with the first words of its unit, then counts them by kind and file. It fails if there are any.
+
+```sh
+make reply-geometry GEOMETRY=$HOME/geometry/before
+# Change the layout.
+make reply-geometry GEOMETRY=$HOME/geometry/after
+cargo xtask compare-geometry ~/geometry/before ~/geometry/after
+```
+
+A change that should move nothing has no differences. `BENCHMARK_ARGUMENTS="-core 0"` lays out the text with TextKit 2. The two engines never agree to the last digit, so compare them with `--tolerance 0.01`, which leaves out differences of at most 0.01 points. The files depend on the fonts of the iOS version, so make both on the same simulator. The repository keeps none of them.
+
+The replies in `fixtures/replies` are short and written by hand, and together they hold every kind of block. They run at 320, 370 and 700 points and at three text sizes, once in a custom look with uneven paddings, and once streamed. The documents in `fixtures/documents` are long and run in four of these settings.
+
+These are the rows of a file. Distances are in points from the top left of the unit, so a unit that changes its height leaves the rows below it alone.
+
+| Row | What it holds |
+| --- | --- |
+| `reply` | The width and height of the reply and its number of units |
+| `step` | The height of a streamed reply after each append |
+| `unit` | The space above a unit, its size and its text |
+| `card`, `background` | The boxes behind the units, from the top left of the first unit on them |
+| `ink`, `drawing` | How far the glyphs and rectangles of a unit reach, and the area that it draws in |
+| `line` | The box and the baseline of a line, with the offsets of its text |
+| `rectangle` | A background, rule, underline, strikethrough or list marker |
+| `link`, `image`, `formula`, `formula-card` | The items of these kinds in the text |
+| `card-rectangle` | A rule or underline of a formula that scrolls on a card of its own |
+| `selection` | The rectangles of a selection of each line |
+| `caret` | The caret before each character and after the last one |
+| `glyph` | Each glyph of a line from the left, with its font and color |
+
+Only the files of the short replies have the last three rows. A reply of more than 2,000 bytes has them only in the standard setting.
 
 ### Binary size
 
