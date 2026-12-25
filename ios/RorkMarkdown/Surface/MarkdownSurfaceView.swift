@@ -6096,7 +6096,8 @@ private final class ReaderPlace {
     /// A reader inside a reply keeps that text as the place, because other content of its row, such as
     /// a row of buttons, can grow below them. UIKit then moves the offset as if it grew above them.
     ///
-    /// Several moves without a change of the content size in between count as one.
+    /// Several moves without a change of the content size in between count as one. A scroll by the app
+    /// that took the reader to the end does not count with the moves after it.
     private func placeBeforeMove(in scrollView: UIScrollView) -> PlaceBeforeMove? {
         guard scrollView is UICollectionView, !scrollView.isTracking, !scrollView.isDecelerating,
             let observedOffset
@@ -6104,7 +6105,7 @@ private final class ReaderPlace {
             return nil
         }
         let distance = scrollView.contentOffset.y - observedOffset
-        if var place = placeBeforeMove {
+        if var place = placeBeforeMove, !followsEnd || place.followsEnd {
             place.distance += distance
             return place
         }

@@ -191,8 +191,33 @@ func readerAtTheEndOfAChatThatOpensThereSeesButtonsBelowAReply() async throws {
     await list.stream(titled(40))
     list.view.contentOffset.y = list.end
     list.view.layoutIfNeeded()
+    list.grow([1: 16])
     list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
 
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test(
+    "A scroll by the app from inside a reply to the end follows it as a row above gets shorter",
+    arguments: [false, true]
+)
+func scrollFromInsideAReplyToTheEndFollowsIt(isFirstScroll: Bool) async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(40))
+    if !isFirstScroll {
+        list.scrollToEnd()
+    }
+    list.view.contentOffset.y = list.end - 300
+    list.view.layoutIfNeeded()
+    if isFirstScroll {
+        list.grow([3: 16])
+    }
+
+    list.view.contentOffset.y = list.end
+    list.grow([1: -16])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    await list.stream(titled(44))
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
