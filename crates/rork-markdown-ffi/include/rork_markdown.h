@@ -1531,8 +1531,9 @@ typedef struct {
 /**
  * What changed in the parts of a reply.
  *
- * The pointers stay valid until the next call that changes or frees the reply layout, and each is
- * null when its count is 0.
+ * The pointers stay valid until the reply layout is freed or a call follows the parser or shows
+ * text again, even one that changes nothing. Reading units keeps them valid. Each pointer is null
+ * when its count is 0.
  */
 typedef struct {
   /**
@@ -3428,10 +3429,10 @@ RmdStatus rmd_reply_layout_create(RmdReplyLayout **out_layout);
  * parser. A layout that moves on to a new parser reads its whole reply and finds what differs, but
  * it cannot go back to a parser that it followed earlier.
  *
- * On `RMD_OK`, `*out_change` holds what changed, which the layout keeps until the next call that
- * changes it. A null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic
- * poisoned returns `RMD_POISONED`. The call reads the parser only while it runs. A panic poisons
- * the parser and leaves the layout empty, without telling which parts are gone.
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+ * null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
+ * returns `RMD_POISONED`. The call reads the parser only while it runs. A panic poisons the parser
+ * and leaves the layout empty, without telling which parts are gone.
  *
  * # Safety
  *
@@ -3450,9 +3451,9 @@ RmdStatus rmd_reply_layout_update(RmdReplyLayout *layout,
  * it again, and the call splits only the last part again. A text that does not start with the text
  * of the last call needs a new layout.
  *
- * On `RMD_OK`, `*out_change` holds what changed, which the layout keeps until the next call that
- * changes it. `bytes` may be null when `len` is 0. Another null argument returns
- * `RMD_INVALID_ARGUMENT`. The call keeps no pointer to `bytes`. A panic leaves the layout empty.
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says.
+ * `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The
+ * call keeps no pointer to `bytes`. A panic leaves the layout empty.
  *
  * # Safety
  *
@@ -3472,8 +3473,8 @@ RmdStatus rmd_reply_layout_show_plain_text(RmdReplyLayout *layout,
  * The text starts at the `waiting_start` of the last change. A call while no text waits changes
  * nothing.
  *
- * On `RMD_OK`, `*out_change` holds what changed, which the layout keeps until the next call that
- * changes it. A null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+ * null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
  *
  * # Safety
  *

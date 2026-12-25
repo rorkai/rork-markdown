@@ -286,8 +286,8 @@ impl LayoutUnit {
     /// in an earlier unit.
     ///
     /// The sizes and ends of the records around the unit's own ones follow from those, so they do
-    /// not count. Another direction changes the innermost record around the own ones, and anything
-    /// else outside the records changes the last own one.
+    /// not count. Another direction changes the root of the card, and another cut changes the record
+    /// that it cuts. Anything else outside the records changes the last own one.
     fn first_difference(&self, earlier: &Self) -> u32 {
         let around = self.containers.iter().zip(self.records_around());
         let around_before = earlier.containers.iter().zip(earlier.records_around());
@@ -301,6 +301,9 @@ impl LayoutUnit {
         if self.containers.len() != earlier.containers.len() || next != next_before {
             return next.min(next_before);
         }
+        if self.direction != earlier.direction {
+            return self.record_at(self.card_containers.len());
+        }
         let (now, before) = (self.own_records(), earlier.own_records());
         let same = now
             .iter()
@@ -312,11 +315,26 @@ impl LayoutUnit {
                     && (now.size > 1 || self.text_of(now) == earlier.text_of(before))
             })
             .count();
-        if same == now.len() && same == before.len() && self.direction != earlier.direction {
-            let innermost = self.containers.last();
-            return innermost.map_or(self.first_record, |place| place.record);
-        }
-        self.first_record + narrow(same.min(now.len().saturating_sub(1)))
+        let first = self.first_record + narrow(same.min(now.len().saturating_sub(1)));
+        let cut = self.first_changed_cut(earlier);
+        cut.map_or(first, |cut| cut.min(first))
+    }
+
+    /// Returns the index in the block of the first record that is cut in another way than in an
+    /// earlier unit with the same containers and the same first record.
+    fn first_changed_cut(&self, earlier: &Self) -> Option<u32> {
+        let cuts = self.cuts.iter().zip(&earlier.cuts);
+        let same = cuts.take_while(|(now, before)| now == before).count();
+        let changed = self.cuts.get(same).into_iter();
+        let index = changed
+            .chain(earlier.cuts.get(same))
+            .map(|cut| cut.record)
+            .min()?;
+        let shared = narrow(self.containers.len() - self.card_containers.len());
+        Some(match index.checked_sub(shared) {
+            Some(own) => self.first_record + own,
+            None => self.record_at(self.card_containers.len() + index as usize),
+        })
     }
 
     /// Returns the index in the block of the container at a level, or of the unit's first own

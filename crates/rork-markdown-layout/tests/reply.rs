@@ -257,6 +257,7 @@ fn a_card_makes_room_for_another_digit_in_the_list_around_it() {
     let changed: Vec<_> = change.parts.iter().map(|part| part.index).collect();
     assert_eq!(changed, [0, 1, 2]);
     let changed = PartChange::Units { from: 0, record: 0 };
+    assert_eq!(change.parts[0].change, changed);
     assert_eq!(change.parts[1].change, changed);
     assert_eq!(digits(&host), 3);
 }
@@ -295,6 +296,15 @@ fn a_card_takes_the_direction_of_the_text_around_it() {
         Some(WritingDirection::LeftToRight)
     );
     assert_eq!(direction(&format!("- 1\n\n{code}")), None);
+}
+
+#[test]
+fn a_card_that_turns_around_changes_from_its_root() {
+    let mut host = Host::of("> ```\n> a\n");
+    let change = host.push("> b\n> ```\n> \u{645}\u{631}\u{62D}\u{628}\u{627}\n");
+    let changed = PartChange::Units { from: 0, record: 1 };
+    assert_eq!(host.contents()[0], PartContent::Card);
+    assert_eq!(change.parts[0].change, changed);
 }
 
 #[test]

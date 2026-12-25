@@ -386,7 +386,7 @@ impl Layout {
 /// Describes the records that the units of a part hold, by their indexes in the block.
 ///
 /// The records around the units' own ones leave out their sizes and ranges, which follow from what
-/// they hold.
+/// they hold. The root of a card has the direction of the text around the card.
 fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
     let mut descriptions = BTreeMap::new();
     for unit in units {
@@ -400,9 +400,11 @@ fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
         for (place, record) in unit.containers.iter().zip(around) {
             descriptions
                 .entry(place.record)
-                .or_insert_with(|| format!("{} {}", describe(record), place.marker_digits));
+                .or_insert_with(|| format!("{} {place:?}", describe(record)));
         }
-        for (index, record) in (unit.first_record..).zip(&unit.records[shared..]) {
+        for (index, record) in (0..).zip(&unit.records).skip(shared) {
+            let cut = unit.cuts.iter().find(|cut| cut.record == index);
+            let index = unit.first_record + index - u32::try_from(shared).unwrap_or(u32::MAX);
             let range = record.start..record.end;
             let start = (range.start - unit.text_start) as usize;
             let end = (range.end - unit.text_start) as usize;
@@ -410,7 +412,19 @@ fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
                 1 => &unit.text[start..end],
                 _ => &[],
             });
-            descriptions.insert(index, format!("{} {range:?} {text:?}", describe(record)));
+            let (depth, size) = (record.depth, record.size);
+            descriptions.insert(
+                index,
+                format!(
+                    "{} {depth} {size} {range:?} {text:?} {cut:?}",
+                    describe(record)
+                ),
+            );
+        }
+        let root = unit.containers.get(unit.card_containers.len());
+        let root = root.map_or(unit.first_record, |root| root.record);
+        if let (Some(direction), Some(root)) = (unit.direction, descriptions.get_mut(&root)) {
+            let _ = write!(root, " {direction:?}");
         }
     }
     descriptions
