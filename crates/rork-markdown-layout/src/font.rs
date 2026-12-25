@@ -160,6 +160,9 @@ pub struct Font {
     measured_extents: Arc<RwLock<HashMap<u16, Option<GlyphExtents<f32>>>>>,
     /// What [`Self::with_platform_outlines`] gave the font, which its variations share.
     platform_outlines: Option<Arc<PlatformOutlines>>,
+    /// Whether the font has a table of outlines that this crate reads, found when a glyph first
+    /// needs its outline, because a font that the layout only considers never does.
+    reads_outlines: Arc<OnceLock<bool>>,
 }
 
 type PlatformOutlines = dyn Fn(u16) -> Option<Vec<PathElement>> + Send + Sync;
@@ -337,6 +340,7 @@ impl Font {
             unpositioned_plans: Arc::default(),
             measured_extents: Arc::default(),
             platform_outlines: None,
+            reads_outlines: Arc::default(),
         };
         font.ascii = font.read_ascii();
         Ok(font)
@@ -356,17 +360,20 @@ impl Font {
     where
         F: Fn(u16) -> Option<Vec<PathElement>> + Send + Sync + 'static,
     {
-        let tables = self.model.tables();
-        let reads_outlines = tables.glyf().is_ok() || tables.cff().is_ok() || tables.cff2().is_ok();
         Self {
-            platform_outlines: (!reads_outlines).then(|| Arc::new(outline) as _),
+            platform_outlines: Some(Arc::new(outline)),
             ..self
         }
     }
 
     /// Returns what gives the outlines of the font's glyphs when its tables do not.
     pub(crate) fn platform_outlines(&self) -> Option<&PlatformOutlines> {
-        self.platform_outlines.as_deref()
+        let outlines = self.platform_outlines.as_deref()?;
+        let reads_outlines = *self.reads_outlines.get_or_init(|| {
+            let tables = self.model.tables();
+            tables.glyf().is_ok() || tables.cff().is_ok() || tables.cff2().is_ok()
+        });
+        (!reads_outlines).then_some(outlines)
     }
 
     /// Returns this font limited to the characters that `ranges` hold, as Core Text limits a font
@@ -681,6 +688,7 @@ impl Font {
             unpositioned_plans: Arc::clone(&self.unpositioned_plans),
             measured_extents: Arc::default(),
             platform_outlines: self.platform_outlines.clone(),
+            reads_outlines: Arc::clone(&self.reads_outlines),
         }
     }
 

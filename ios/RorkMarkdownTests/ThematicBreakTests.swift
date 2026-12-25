@@ -115,6 +115,19 @@ func thematicBreakStartsAfterAWideMarker(engine: TextEngine) async throws {
 
 @MainActor
 @Test(
+    "A task that starts with a thematic break draws its box and the rule",
+    arguments: TextEngine.allCases
+)
+func taskDrawsItsBoxAndAThematicBreak(engine: TextEngine) async throws {
+    let style = TextSize.standard.style
+    let (layout, rule) = try await layoutAndRule("- [x]\n  ***", engine: engine)
+    let drawn = layout.rectangles(lines: layout.lines.indices, scale: 2)
+    #expect(drawn.contains { $0.kind == .checkMark })
+    #expect(rule.minX >= style.listIndent && rule.maxX == LayoutSample.width)
+}
+
+@MainActor
+@Test(
     "A thematic break draws its rule beside right-to-left text where the text starts",
     arguments: ["- שלום\n\n  ***\n\n  עולם", "> ***\n>\n> שלום", "- 1\n\n  ***\n\n  שלום"],
     TextEngine.allCases

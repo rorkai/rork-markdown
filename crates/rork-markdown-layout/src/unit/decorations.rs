@@ -98,15 +98,21 @@ impl Decorations {
             if !holds_decorated(text.runs, &characters) {
                 continue;
             }
+            let start = text.paragraph_start(line.paragraph);
+            let cluster_starts = text
+                .clusters(index, line)
+                .iter()
+                .map(|cluster| start + cluster.text.start)
+                .collect();
             let mut collector = Collector {
                 found: &mut found,
+                cluster_starts,
                 text_end: trimmed_end(text, &characters),
                 cluster_ends: Vec::new(),
                 covered: Vec::new(),
                 first_segment: 0,
             };
             collector.first_segment = collector.found.segments.len();
-            let start = text.paragraph_start(line.paragraph);
             for (group, part) in parts(text.line_groups(line.paragraph), line) {
                 for run in group.runs_of(&part) {
                     collector.add_run(text, &group, &run, start, cache);
@@ -239,6 +245,8 @@ impl Decorations {
 /// Gathers the segments of one line.
 struct Collector<'a> {
     found: &'a mut Decorations,
+    /// The offsets where the grapheme clusters of the line start, in order.
+    cluster_starts: Vec<u32>,
     /// The offset where the whitespace at the end of the line starts.
     text_end: u32,
     /// The offset of the first character of each glyph, and of the character after the last one
@@ -322,8 +330,10 @@ impl Collector<'_> {
                 }
                 if is_underline
                     && !run.has_color_glyphs
-                    && !text.character(offset).is_some_and(is_crossed)
                     && let Some(outline) = cache.outline_below_baseline(run.font, font, glyph.id)
+                    && !text
+                        .character(self.cluster_start(offset))
+                        .is_some_and(is_crossed)
                 {
                     self.found.glyphs.push(CrossingGlyph {
                         outline,
@@ -344,6 +354,16 @@ impl Collector<'_> {
         starts.dedup();
         let ends = starts.iter().skip(1).copied().chain([end]);
         self.cluster_ends.extend(starts.iter().copied().zip(ends));
+    }
+
+    /// Returns the offset where the grapheme cluster of a character starts.
+    ///
+    /// A mark that another font draws has a run of its own, which starts inside the cluster.
+    fn cluster_start(&self, offset: u32) -> u32 {
+        self.cluster_starts
+            .partition_point(|&start| start <= offset)
+            .checked_sub(1)
+            .map_or(offset, |index| self.cluster_starts[index])
     }
 
     /// Places the segments on the grapheme clusters of the line and sorts them from left to right.
@@ -596,7 +616,8 @@ fn trimmed_end<G: LineGroups + ?Sized>(text: &Text<'_, G>, range: &Range<u32>) -
     end
 }
 
-/// Returns whether an underline runs through the ink of a character rather than breaking around it.
+/// Returns whether an underline runs through the ink of a grapheme cluster that starts with a
+/// character rather than breaking around it.
 ///
 /// `TextKit` drew underlines through Han, kana and Hangul, and broke them around Chinese and
 /// Japanese punctuation, fullwidth Latin letters and symbols such as ㈱ (iOS 27.2 simulator,

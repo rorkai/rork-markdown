@@ -1069,18 +1069,19 @@ package final class CoreBlockLayout: UnitLayout {
             while shape < shapes.count, shapes[shape].range.upperBound <= start {
                 shape += 1
             }
-            if shape < shapes.count {
-                let range = shapes[shape].range
-                if range.lowerBound <= start {
-                    end = min(end, range.upperBound)
-                    run.has_shape = true
-                    run.shape_ascent = shapes[shape].ascent
-                    run.shape_height = shapes[shape].height
-                    run.is_shape_aligned = shapes[shape].isAligned
-                    shapes[shape].run = UInt32(runs.count)
-                } else {
-                    end = min(end, range.lowerBound)
-                }
+            var last = shape
+            while last < shapes.count, shapes[last].range.lowerBound <= start {
+                shapes[last].run = UInt32(runs.count)
+                end = min(end, shapes[last].range.upperBound)
+                run.keepClear(
+                    ofShapeWithAscent: shapes[last].ascent,
+                    height: shapes[last].height,
+                    isAligned: shapes[last].isAligned
+                )
+                last += 1
+            }
+            if last < shapes.count {
+                end = min(end, shapes[last].range.lowerBound)
             }
             run.end = UInt32(end)
             runs.append(run)
@@ -1279,36 +1280,39 @@ package final class CoreBlockLayout: UnitLayout {
     /// Places the task boxes, the bullets and the rules of thematic breaks on the characters that
     /// hold them.
     ///
+    /// A list item that starts with a thematic break draws its marker and the rule on one
+    /// character.
+    ///
     /// The quote rules draw before the thematic breaks, so call it after ``placeQuoteRules(_:)``.
     private func placeShapes(_ coreShapes: [CoreShape]) {
         var remaining = coreShapes[...]
         for extent in unit.shapes {
             remaining = remaining.drop { $0.run != extent.source }
-            guard let shape = remaining.popFirst() else {
-                break
-            }
             let index = Int(extent.line)
             let line = unit.lines[index]
-            switch shape.kind {
-            case let .listMarker(marker):
-                blockDrawing.shapes.listMarkers.append(
-                    marker.list.marker(
-                        marker,
-                        at: extent.left...extent.right,
+            while let shape = remaining.first, shape.run == extent.source {
+                remaining.removeFirst()
+                switch shape.kind {
+                case let .listMarker(marker):
+                    blockDrawing.shapes.listMarkers.append(
+                        marker.list.marker(
+                            marker,
+                            at: extent.left...extent.right,
+                            baseline: line.baseline,
+                            line: index,
+                            isRightToLeft: line.is_right_to_left
+                        )
+                    )
+                case let .thematicBreak(thematicBreak):
+                    let rule = style.rule(
+                        of: thematicBreak,
+                        after: extent.left...extent.right,
                         baseline: line.baseline,
-                        line: index,
+                        width: width,
                         isRightToLeft: line.is_right_to_left
                     )
-                )
-            case let .thematicBreak(thematicBreak):
-                let rule = style.rule(
-                    of: thematicBreak,
-                    after: extent.left...extent.right,
-                    baseline: line.baseline,
-                    width: width,
-                    isRightToLeft: line.is_right_to_left
-                )
-                blockDrawing.shapes.add(rule, onLines: index...index, of: lines.count)
+                    blockDrawing.shapes.add(rule, onLines: index...index, of: lines.count)
+                }
             }
         }
     }

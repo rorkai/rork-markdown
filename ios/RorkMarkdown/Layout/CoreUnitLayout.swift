@@ -150,6 +150,35 @@ extension RandomAccessCollection where Element == RmdUnitRectangle, Index == Int
     }
 }
 
+extension RmdTextRun {
+    /// Keeps the lines around clear of a shape that the host draws over the stretch, in addition
+    /// to the shapes that the stretch already holds.
+    ///
+    /// - Parameters:
+    ///   - ascent: The distance in points from the baseline up to the top of the shape.
+    ///   - height: The height of the shape in points.
+    ///   - isAligned: Whether the top of the shape moves to the nearest whole point of the unit.
+    mutating func keepClear(
+        ofShapeWithAscent ascent: CGFloat,
+        height: CGFloat,
+        isAligned: Bool
+    ) {
+        guard has_shape else {
+            has_shape = true
+            shape_ascent = ascent
+            shape_height = height
+            is_shape_aligned = isAligned
+            return
+        }
+        let bottom = min(shape_ascent - shape_height, ascent - height)
+        if ascent > shape_ascent {
+            shape_ascent = ascent
+            is_shape_aligned = isAligned
+        }
+        shape_height = shape_ascent - bottom
+    }
+}
+
 extension RmdUnitLine {
     /// The bounds of the line's box, without the whitespace at the end of its text.
     var bounds: CGRect {
