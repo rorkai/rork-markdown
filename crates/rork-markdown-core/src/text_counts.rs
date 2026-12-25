@@ -73,11 +73,14 @@ impl TextCounts {
     ///
     /// Every line of the text can wrap onto more lines, and on average the last of these is half
     /// full. So the text fills half a line for each of its lines plus its width over the width of a
-    /// line, and never fewer lines than it has. `image_height` is the height that its images take
-    /// beyond their lines. The result is rounded up to a whole point.
+    /// line, and never fewer lines than it has. Even at a width of 0, a line is half an em wide.
+    /// `image_height` is the height that its images take beyond their lines. The result is rounded
+    /// up to a whole point.
     ///
-    /// The counts can also be those of parsed blocks, where each paragraph and each line break
-    /// starts a line. Text that never wraps, such as code, has an infinite width.
+    /// The counts can also be those of a parsed block or a part of it. Each paragraph, heading and
+    /// table row then counts as a paragraph, and `lines` is their number plus that of the line
+    /// breaks. A code block has its number of lines, no paragraphs and an infinite width, which
+    /// estimates it as if no line wraps. Every block has at least one line, also without text.
     ///
     /// # Example
     ///
@@ -121,7 +124,10 @@ pub struct TextMetrics {
     /// The space that each paragraph adds to its lines.
     pub paragraph_spacing: f64,
 
-    /// The space between two blocks, when the text holds more than one.
+    /// The space that each paragraph after the first one adds.
+    ///
+    /// It is the space between two blocks for the counts of a source, where every paragraph stands
+    /// for a block, and 0 for those of a parsed block.
     pub block_spacing: f64,
 }
 

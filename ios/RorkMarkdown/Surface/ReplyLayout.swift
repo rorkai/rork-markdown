@@ -6509,7 +6509,7 @@ package struct TextCounts: Equatable {
     ///
     /// - Parameters:
     ///   - metrics: The measures of the text's style.
-    ///   - width: The width in points, which is infinite for text that never wraps.
+    ///   - width: The width in points. An infinite width estimates the text as if no line wraps.
     ///   - imageHeight: The height in points that the images in the text take beyond their lines.
     /// - Returns: The height rounded up to a whole point, or 0 if the core fails.
     func estimatedHeight(
@@ -6541,6 +6541,6 @@ struct TextMetrics: Equatable {
     /// The space that each paragraph or table row adds to its lines.
     var paragraphSpacing: CGFloat
 
-    /// The space between two blocks, when the text holds more than one.
+    /// The space that each paragraph after the first one adds, which is 0 for a parsed block.
     var blockSpacing: CGFloat = 0
 }

@@ -166,7 +166,9 @@ typedef struct {
    */
   double paragraph_spacing;
   /**
-   * The space between two blocks, when the text holds more than one.
+   * The space that each paragraph after the first one adds. It is the space between two blocks
+   * for the counts of a source, where every paragraph stands for a block, and 0 for those of a
+   * parsed block.
    */
   double block_spacing;
 } RmdTextMetrics;
@@ -2117,19 +2119,24 @@ RmdStatus rmd_text_counts(const uint8_t *bytes,
 /**
  * Estimates the height in points of text that is not laid out yet, when it wraps at a width.
  *
- * `counts` holds the counts of a source, as `rmd_text_counts` gives them, or those of parsed
- * blocks, where `lines` is the number of paragraphs and line breaks. Every line of the text can
- * wrap onto more lines, and the estimate takes the last of these as half full. Text that never
- * wraps, such as code, has an infinite `width`. `image_height` is the height that the images in
- * the text take beyond their lines. The result is rounded up to a whole point.
+ * `counts` holds the counts of a source, as `rmd_text_counts` gives them, or those of a parsed
+ * block or a part of it. Each paragraph, heading and table row of a block counts as a paragraph,
+ * and `lines` is their number plus that of the line breaks. A code block has its number of lines,
+ * no paragraphs and an infinite `width`, which estimates it as if no line wraps. Every block has
+ * at least one line, also without text.
+ *
+ * Every line of the text can wrap onto more lines, and the estimate takes the last of these as
+ * half full. Even at a `width` of 0, a line is half an em wide. `image_height` is the height that
+ * the images in the text take beyond their lines. The result is rounded up to a whole point.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `out_height` is null. It may run on any thread. A
  * panic leaves `*out_height` at 0.
  *
  * # Safety
  *
- * `out_height` is null or points to aligned storage for a `double`, which may be uninitialized and
- * which nothing else reads or writes during the call.
+ * `out_height` is null or points to aligned storage for a `double` that the caller owns. The
+ * storage may be uninitialized, nothing else reads or writes it during the call, and the library
+ * keeps no pointer to it.
  */
 RmdStatus rmd_estimated_height(RmdTextMetrics metrics,
                                RmdTextCounts counts,
