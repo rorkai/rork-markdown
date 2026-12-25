@@ -31,6 +31,8 @@ enum PanicChecks {
             + [displayListSelectionRects(), displayListLineRects()]
             + [displayListGraphemeEdges(), displayListFormulasShownAsSource()]
             + [displayListFree()]
+            + [unitLayoutCreate(), unitLayoutContents()]
+            + [unitLayoutDecorations(), unitLayoutFree()]
             + [fontStateFree()]
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
@@ -623,6 +625,81 @@ enum PanicChecks {
         return check.result
     }
 
+    private static func unitLayoutCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_layout_create")
+        var state = fontState()
+        var displayList: OpaquePointer?
+        guard state != nil, layOut(state, into: &displayList) == RMD_OK else {
+            return check.failing("could not lay out a paragraph before the check")
+        }
+        var layout = unwritten
+        let status = panicking(in: check.export) {
+            layOutUnit(of: displayList, state, into: &layout)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(layout == nil, "left a unit layout in its output")
+        check.expect(
+            layOutUnit(of: displayList, state, into: &layout) == RMD_OK,
+            "failed with the same font state once the panic was over"
+        )
+        _ = rmd_unit_layout_free(&layout)
+        _ = rmd_display_list_free(&displayList)
+        _ = rmd_font_state_free(&state)
+        return check.result
+    }
+
+    private static func unitLayoutContents() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_layout_contents")
+        var layout = laidOutUnit()
+        guard layout != nil else {
+            return check.failing("could not lay out a unit before the check")
+        }
+        var contents = RmdUnitContents()
+        contents.line_count = 99
+        let status = panicking(in: check.export) { rmd_unit_layout_contents(layout, &contents) }
+        check.expect(status, RMD_PANIC)
+        check.expect(contents.line_count == 0, "left \(contents.line_count) lines in its output")
+        check.expect(
+            rmd_unit_layout_contents(layout, &contents) == RMD_OK && contents.line_count == 1,
+            "gave \(contents.line_count) lines once the panic was over"
+        )
+        _ = rmd_unit_layout_free(&layout)
+        return check.result
+    }
+
+    private static func unitLayoutDecorations() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_layout_decorations")
+        var layout = laidOutUnit()
+        guard layout != nil else {
+            return check.failing("could not lay out a unit before the check")
+        }
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_unit_layout_decorations(layout, 2, nil, 0, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_unit_layout_decorations(layout, 2, nil, 0, &count) == RMD_OK && count == 1,
+            "gave \(count) strikethroughs once the panic was over"
+        )
+        _ = rmd_unit_layout_free(&layout)
+        return check.result
+    }
+
+    private static func unitLayoutFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_layout_free")
+        var layout = laidOutUnit()
+        guard layout != nil else {
+            return check.failing("could not lay out a unit before the check")
+        }
+        let status = panicking(in: check.export) { rmd_unit_layout_free(&layout) }
+        check.expect(status, RMD_PANIC)
+        check.expect(layout == nil, "left the caller's unit layout pointer set")
+        check.expect(rmd_unit_layout_free(&layout) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+
     private static func fontStateFree() -> PanicCheck {
         var check = Expectations(export: "rmd_font_state_free")
         var state = fontState()
@@ -688,7 +765,8 @@ enum PanicChecks {
                     owner: Unmanaged.passRetained(data).toOpaque()
                 )
             },
-            release_table: { owner in
+            copy_outline: nil,
+            release_owner: { owner in
                 if let owner {
                     Unmanaged<CFData>.fromOpaque(owner).release()
                 }
@@ -745,6 +823,8 @@ enum PanicChecks {
             default_tab_interval: 0,
             minimum_line_height: 0,
             line_spacing: 0,
+            paragraph_spacing_before: 0,
+            paragraph_spacing: 0,
             language: nil,
             language_len: 0
         )
@@ -760,6 +840,44 @@ enum PanicChecks {
             &style,
             &displayList
         )
+    }
+
+    /// Returns the unit layout of the struck paragraph, whose font state and display list are freed
+    /// before the call returns.
+    private static func laidOutUnit() -> OpaquePointer? {
+        var state = fontState()
+        defer { _ = rmd_font_state_free(&state) }
+        var displayList: OpaquePointer?
+        guard layOut(state, into: &displayList) == RMD_OK else {
+            return nil
+        }
+        defer { _ = rmd_display_list_free(&displayList) }
+        var layout: OpaquePointer?
+        return layOutUnit(of: displayList, state, into: &layout) == RMD_OK ? layout : nil
+    }
+
+    private static func layOutUnit(
+        of displayList: OpaquePointer?,
+        _ state: OpaquePointer?,
+        into layout: inout OpaquePointer?
+    ) -> RmdStatus {
+        var run = RmdTextRun()
+        run.end = UInt32(paragraphText.utf16.count)
+        run.background = RMD_NO_INDEX
+        run.link = RMD_NO_INDEX
+        run.is_struck = true
+        return withUnsafePointer(to: displayList) { paragraphs in
+            withUnsafePointer(to: run) { runs in
+                var unit = RmdUnit(
+                    paragraphs: paragraphs,
+                    paragraph_count: 1,
+                    runs: runs,
+                    run_count: 1,
+                    scrolls_formulas: false
+                )
+                return rmd_unit_layout_create(state, &unit, &layout)
+            }
+        }
     }
 
     private static let formula: [UInt8] = Array("\\frac{a}{b}".utf8)

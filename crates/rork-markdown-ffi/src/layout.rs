@@ -13,6 +13,7 @@
 //! can keep a streaming formula as its source for the rest of the reply.
 
 pub(crate) mod formulas;
+pub(crate) mod unit;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,7 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rork_markdown_layout::analysis::{self, BreakIterator};
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
-use rork_markdown_layout::font::{Font, TableData};
+use rork_markdown_layout::font::{Font, PathElement, TableData};
 use rork_markdown_layout::geometry::{
     self as geometry, Affinity, Geometry, LineGroupExtent, LineGroups, Point, Position, Rect,
 };
@@ -35,9 +36,15 @@ use rork_markdown_layout::typesetter::{
     self, DisplayFormula, InlineAttachment, InlineFormula, InlineObject, ParagraphStyle, StyleRun,
     TabAlignment, TabStop, Typesetter,
 };
+use rork_markdown_layout::unit::GlyphInkCache;
 use rork_markdown_math::Formula;
 
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
+pub use unit::{
+    RMD_NO_INDEX, RmdSpan, RmdTextExtent, RmdTextRun, RmdUnit, RmdUnitContents, RmdUnitLayout,
+    RmdUnitLine, RmdUnitRectangle, rmd_unit_layout_contents, rmd_unit_layout_create,
+    rmd_unit_layout_decorations, rmd_unit_layout_free,
+};
 
 use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};
 
@@ -61,7 +68,7 @@ use crate::{
 /// kind, its math font and its text fonts, and with a fallback provider under that provider and
 /// the paragraph's language too. A later layout of the same formula takes the box without
 /// typesetting it again. The boxes take at most 256 KiB, and the box used least recently goes
-/// first.
+/// first. The bounds of up to 4,096 glyphs stay with the state too, for the next unit.
 #[derive(Debug)]
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
@@ -69,6 +76,7 @@ pub struct RmdFontState {
     fallback_provider: Mutex<Option<Arc<Provider>>>,
     break_iterator: Mutex<Option<Arc<HostBreakIterator>>>,
     math: MathState,
+    glyph_ink: Mutex<GlyphInkCache>,
 }
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -95,8 +103,8 @@ const POOL_LIMIT: usize = 4;
 pub struct RmdDisplayList {
     line_groups: Box<[LineGroup]>,
     text: Box<[u16]>,
-    /// The width, direction and indents of the style that laid the paragraph out, which the
-    /// geometry queries read, without its tab stops and language.
+    /// The style that laid the paragraph out, without its tab stops, minimum line height and
+    /// language. The geometry queries read its width, direction and indents, and a unit its spacing.
     style: ParagraphStyle<'static>,
     formulas_shown_as_source: Box<[u32]>,
 }
@@ -196,7 +204,7 @@ pub struct RmdFontTable {
     /// The table's length in bytes.
     pub len: usize,
     /// What keeps the bytes valid, such as the `CFData` that `CTFontCopyTable` returns. The core
-    /// passes it to the source's `release_table` once it no longer reads the bytes.
+    /// passes it to the source's `release_owner` once it no longer reads the bytes.
     pub owner: *mut c_void,
 }
 
@@ -206,14 +214,53 @@ pub struct RmdFontTable {
 /// `CTFontTableTag` holds it, such as `0x636D6170` for `cmap`. `out_table` points to a table that
 /// the core has set to null bytes, a length of 0 and a null owner, and the callback leaves it that
 /// way when the font has no such table. Otherwise it writes the table, whose bytes must stay valid
-/// and unchanged until the core passes `owner` to `release_table`. When the owner or
-/// `release_table` is null, the core cannot release the table, and the bytes stay in use until the
+/// and unchanged until the core passes `owner` to `release_owner`. When the owner or
+/// `release_owner` is null, the core cannot release the table, and the bytes stay in use until the
 /// core passes the context to `release_context`. When that callback or the context is null too,
 /// they stay in use
 /// until `rmd_font_state_free` returns, or until `rmd_font_state_add_font` returns when that call
 /// fails. `out_table` is valid only during the call.
 pub type RmdCopyTableCallback =
     Option<unsafe extern "C" fn(context: *mut c_void, tag: u32, out_table: *mut RmdFontTable)>;
+
+/// A step along the outline of a glyph, from where the step before it ended.
+///
+/// The steps are those of a `CGPath`. Positions are in font units from the origin of the glyph, with
+/// y growing up and without the font's matrix.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdPathElement {
+    /// The x and the y of each point of the step in turn, of which a step with fewer points uses the
+    /// first. A curve has its control points before its end.
+    pub points: [f32; 6],
+    /// What the step draws, as `CGPathElementType` numbers it. It is 0 to start a contour at a
+    /// point, 1 for a line to a point, 2 for a quadratic curve with one control point, 3 for a cubic
+    /// curve with two and 4 for a line back to the start of the contour.
+    pub kind: u8,
+}
+
+/// The outline of a glyph that a source gives the core.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdOutline {
+    /// The steps of the outline, or null for a glyph without one.
+    pub elements: *const RmdPathElement,
+    /// The number of `elements`.
+    pub count: usize,
+    /// What keeps the steps valid. The core passes it to the source's `release_owner` once it has
+    /// read them.
+    pub owner: *mut c_void,
+}
+
+/// Gives the core the outline of a glyph, as `CTFontCreatePathForGlyph` does.
+///
+/// `out_outline` points to an outline that the core has set to null elements, a count of 0 and a
+/// null owner, and the callback leaves it that way for a glyph without an outline. Otherwise the
+/// elements must stay valid and unchanged until the core passes `owner` to `release_owner`, or until
+/// it passes the context to `release_context` when it cannot do the first. `out_outline` is valid
+/// only during the call.
+pub type RmdCopyOutlineCallback =
+    Option<unsafe extern "C" fn(context: *mut c_void, glyph: u16, out_outline: *mut RmdOutline)>;
 
 /// Releases a pointer that the core no longer needs, such as a table's owner or a source's
 /// context.
@@ -222,8 +269,8 @@ pub type RmdReleaseCallback = Option<unsafe extern "C" fn(pointer: *mut c_void)>
 /// Where a font's tables come from, which is usually a `CTFont` that `CTFontCopyTable` reads.
 ///
 /// The core calls `copy_table` the first time it needs a table, which can be during any later
-/// layout, on any thread and at the same time on several threads. It calls `release_table` once
-/// for each table owner that it got, and `release_context` once after the last of them, both on
+/// layout, on any thread and at the same time on several threads. It calls `release_owner` once
+/// for each owner that it got, and `release_context` once after the last of them, both on
 /// any thread. It never passes a null pointer to a release callback, so a null owner or context
 /// is never released, and either release callback may be null when there is nothing to
 /// release. The callbacks call no function of the core, because a layout inside `copy_table`
@@ -235,8 +282,14 @@ pub struct RmdFontSource {
     pub context: *mut c_void,
     /// Gives the core one table of the font.
     pub copy_table: RmdCopyTableCallback,
-    /// Releases the owner of a table that `copy_table` gave.
-    pub release_table: RmdReleaseCallback,
+    /// Gives the core the outline of a glyph of a font that has no `glyf`, `CFF ` or `CFF2` table,
+    /// such as PingFang, whose `hvgl` table the core does not read. The core calls it as
+    /// `copy_table`, and for the glyphs of no other font. It may be null, and the glyphs of such a
+    /// font then count as glyphs without ink.
+    pub copy_outline: RmdCopyOutlineCallback,
+    /// Releases the owner of a table that `copy_table` gave or of an outline that `copy_outline`
+    /// gave.
+    pub release_owner: RmdReleaseCallback,
     /// Releases `context`.
     pub release_context: RmdReleaseCallback,
 }
@@ -277,7 +330,8 @@ pub struct RmdFeature {
 
 /// How far a font instance's lines reach above and below the baseline and the space the font asks
 /// for below them, in points, for the font at its size and matrix, as UIKit's `ascender`,
-/// `descender` and `leading` give them.
+/// `descender` and `leading` give them, with the values that place what the font's text draws
+/// besides its glyphs.
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdFontMetrics {
@@ -289,6 +343,20 @@ pub struct RmdFontMetrics {
     /// The space below the descent that the font asks for between its lines. A negative leading
     /// counts as 0.
     pub leading: f64,
+    /// The distance from the baseline up to the top of the background of the font's text, as
+    /// `CTFontGetAscent` gives it. It differs from `ascent` where UIKit makes the lines of a font
+    /// taller, as it does for Helvetica.
+    pub background_ascent: f64,
+    /// The distance from the baseline down to the bottom of the background of the font's text, as
+    /// `CTFontGetDescent` gives it.
+    pub background_descent: f64,
+    /// The height of the font's lowercase letters, or 0 when the font gives none.
+    pub x_height: f64,
+    /// The distance from the baseline up to the center of an underline, negative for most fonts, as
+    /// `CTFontGetUnderlinePosition` gives it.
+    pub underline_position: f64,
+    /// The thickness of an underline, as `CTFontGetUnderlineThickness` gives it.
+    pub underline_thickness: f64,
 }
 
 /// The matrix that transforms a font's glyphs, which is the a, b, c and d of the transform that
@@ -550,6 +618,12 @@ pub struct RmdParagraphStyle {
     /// instead, and the empty line after such a last paragraph ignores it and can overlap the line
     /// before it, as in TextKit 2.
     pub line_spacing: f64,
+    /// The space in points above the first line, which `rmd_unit_layout_create` adds between two
+    /// paragraphs. `rmd_display_list_create` does not add it, because it lays out one text alone.
+    pub paragraph_spacing_before: f64,
+    /// The space in points below the last line, which `rmd_unit_layout_create` adds between two
+    /// paragraphs. `rmd_display_list_create` does not add it either.
+    pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
     /// null byte at the end. It is null with a length of 0 when the language is not known.
     ///
@@ -722,6 +796,7 @@ pub unsafe extern "C" fn rmd_font_state_create(
             fallback_provider: Mutex::new(None),
             break_iterator: Mutex::new(None),
             math: MathState::new(),
+            glyph_ink: Mutex::default(),
         });
         panic_if_selected(Function::FontStateCreate);
         *out_state = Box::into_raw(state);
@@ -870,6 +945,11 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
             ascent: metrics.ascent,
             descent: metrics.descent,
             leading: metrics.leading,
+            background_ascent: metrics.background_ascent,
+            background_descent: metrics.background_descent,
+            x_height: metrics.x_height,
+            underline_position: metrics.underline_position,
+            underline_thickness: metrics.underline_thickness,
         });
         let finite = metrics.is_none_or(FontMetrics::is_finite);
         let (Some(variations), Some(features), Some(character_set), true, true) = (
@@ -883,6 +963,7 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
         };
         panic_if_selected(Function::FontStateAddFont);
         let source = Arc::new(source);
+        let outlines = Arc::clone(&source);
         let Ok(font) = Font::from_tables(move |tag| source.copy(tag)) else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -890,7 +971,9 @@ pub unsafe extern "C" fn rmd_font_state_add_font(
             .iter()
             .map(|variation| (variation.tag.to_be_bytes(), variation.value))
             .collect();
-        let mut font = font.with_variation(&axes);
+        let mut font = font
+            .with_platform_outlines(move |glyph| outlines.outline(glyph))
+            .with_variation(&axes);
         if !character_set.is_empty() {
             let ranges: Vec<_> = character_set
                 .iter()
@@ -1296,6 +1379,8 @@ pub unsafe extern "C" fn rmd_display_list_create(
             default_tab_interval: style.default_tab_interval,
             minimum_line_height: style.minimum_line_height,
             line_spacing: style.line_spacing,
+            paragraph_spacing_before: style.paragraph_spacing_before,
+            paragraph_spacing: style.paragraph_spacing,
             language: Some(language).filter(|language| !language.is_empty()),
         };
         match state.lay_out(text, &runs, (formulas.as_ref(), attachments), &style) {
@@ -1938,6 +2023,9 @@ impl RmdFontState {
                 first_line_head_indent: style.first_line_head_indent,
                 head_indent: style.head_indent,
                 tail_indent: style.tail_indent,
+                line_spacing: style.line_spacing,
+                paragraph_spacing_before: style.paragraph_spacing_before,
+                paragraph_spacing: style.paragraph_spacing,
                 ..ParagraphStyle::default()
             },
             formulas_shown_as_source,
@@ -2109,7 +2197,8 @@ impl RmdFontState {
 struct Source {
     context: *mut c_void,
     copy_table: unsafe extern "C" fn(context: *mut c_void, tag: u32, out_table: *mut RmdFontTable),
-    release_table: RmdReleaseCallback,
+    copy_outline: RmdCopyOutlineCallback,
+    release_owner: RmdReleaseCallback,
     release_context: RmdReleaseCallback,
 }
 
@@ -2137,7 +2226,8 @@ impl Source {
         Some(Self {
             context: source.context,
             copy_table,
-            release_table: source.release_table,
+            copy_outline: source.copy_outline,
+            release_owner: source.release_owner,
             release_context: source.release_context,
         })
     }
@@ -2161,6 +2251,28 @@ impl Source {
         (!table.bytes.is_null()).then(|| TableData::from_owner(table))
     }
 
+    /// Returns the outline of a glyph, or `None` when the source gives none, or one with a kind of
+    /// step that this core does not know or a position that is not finite.
+    fn outline(&self, glyph: u16) -> Option<Vec<PathElement>> {
+        let mut outline = RmdOutline {
+            elements: ptr::null(),
+            count: 0,
+            owner: ptr::null_mut(),
+        };
+        // SAFETY: The context is valid until `release_context`, which runs only once the source is
+        // dropped, and `outline` is valid storage for the call.
+        unsafe { (self.copy_outline?)(self.context, glyph, &raw mut outline) };
+        // SAFETY: The callback gives `count` readable elements that stay valid until the release
+        // below, unless `count` is 0, and `values` checks the null pointer.
+        let elements = unsafe { values(outline.elements, outline.count) };
+        let elements = elements
+            .filter(|elements| !elements.is_empty())
+            .and_then(|elements| elements.iter().map(RmdPathElement::checked).collect());
+        // SAFETY: The callback hands over the owner, whose elements nothing reads any more.
+        unsafe { Self::release(self.release_owner, outline.owner) };
+        elements
+    }
+
     /// Releases `pointer` through `release` unless either is null.
     ///
     /// # Safety
@@ -2171,6 +2283,30 @@ impl Source {
             // SAFETY: The caller hands `pointer` over, and nothing else releases it.
             unsafe { release(pointer) };
         }
+    }
+}
+
+impl RmdPathElement {
+    fn checked(&self) -> Option<PathElement> {
+        let [x0, y0, x1, y1, x2, y2] = self.points;
+        let element = match self.kind {
+            0 => PathElement::MoveTo(x0, y0),
+            1 => PathElement::LineTo(x0, y0),
+            2 => PathElement::QuadTo((x0, y0), (x1, y1)),
+            3 => PathElement::CurveTo((x0, y0), (x1, y1), (x2, y2)),
+            4 => PathElement::Close,
+            _ => return None,
+        };
+        let used = match self.kind {
+            0 | 1 => 2,
+            2 => 4,
+            3 => 6,
+            _ => 0,
+        };
+        self.points[..used]
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some(element)
     }
 }
 
@@ -2545,7 +2681,7 @@ impl Drop for Table {
         // SAFETY: The table owns `owner`, even when the source gave no bytes, and this is the
         // only place that releases it. The source, and with it the context, lives until after
         // this call.
-        unsafe { Source::release(self.source.release_table, self.owner) };
+        unsafe { Source::release(self.source.release_owner, self.owner) };
     }
 }
 

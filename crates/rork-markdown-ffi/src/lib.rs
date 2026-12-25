@@ -85,22 +85,25 @@ pub use accessibility::{
 };
 
 pub use layout::{
-    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_TAB_ALIGNMENT_LEFT,
+    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT,
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
-    RmdCascadeFontCallback, RmdCodePointRange, RmdCopyTableCallback, RmdDisplayList,
-    RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics,
-    RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas, RmdGraphemeEdges,
-    RmdLineBreaksCallback, RmdParagraphStyle, RmdPoint, RmdRect, RmdReleaseCallback,
-    RmdSelectionRect, RmdSizedFontCallback, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextFonts,
-    RmdTextPosition, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
+    RmdCascadeFontCallback, RmdCodePointRange, RmdCopyOutlineCallback, RmdCopyTableCallback,
+    RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix,
+    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas,
+    RmdGraphemeEdges, RmdLineBreaksCallback, RmdOutline, RmdParagraphStyle, RmdPathElement,
+    RmdPoint, RmdRect, RmdReleaseCallback, RmdSelectionRect, RmdSizedFontCallback, RmdSpan,
+    RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextExtent, RmdTextFonts, RmdTextPosition,
+    RmdTextRun, RmdUnit, RmdUnitContents, RmdUnitLayout, RmdUnitLine, RmdUnitRectangle,
+    RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
     rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
-    rmd_grapheme_cluster_ends,
+    rmd_grapheme_cluster_ends, rmd_unit_layout_contents, rmd_unit_layout_create,
+    rmd_unit_layout_decorations, rmd_unit_layout_free,
 };
 
 pub use table::{
@@ -150,7 +153,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 22_u32;
+pub const RMD_ABI_VERSION: u32 = 23_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -261,6 +264,10 @@ enum Function {
     DisplayListGraphemeEdges,
     DisplayListFormulasShownAsSource,
     DisplayListFree,
+    UnitLayoutCreate,
+    UnitLayoutContents,
+    UnitLayoutDecorations,
+    UnitLayoutFree,
     FormulaAccessibilityCreate,
     FormulaAccessibilityExpression,
     FormulaAccessibilitySpokenForm,
@@ -917,6 +924,10 @@ impl Function {
             Self::DisplayListGraphemeEdges => "rmd_display_list_grapheme_edges",
             Self::DisplayListFormulasShownAsSource => "rmd_display_list_formulas_shown_as_source",
             Self::DisplayListFree => "rmd_display_list_free",
+            Self::UnitLayoutCreate => "rmd_unit_layout_create",
+            Self::UnitLayoutContents => "rmd_unit_layout_contents",
+            Self::UnitLayoutDecorations => "rmd_unit_layout_decorations",
+            Self::UnitLayoutFree => "rmd_unit_layout_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",
             Self::FormulaAccessibilityExpression => "rmd_formula_accessibility_expression",
             Self::FormulaAccessibilitySpokenForm => "rmd_formula_accessibility_spoken_form",

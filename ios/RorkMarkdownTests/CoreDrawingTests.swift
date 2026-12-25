@@ -209,6 +209,33 @@ func coreLayout(
 }
 
 @Test(
+    "The core measures the ink of a glyph where Core Text draws it, within two font units",
+    arguments: ["汉", "，", "か", "g", "😀"],
+    [10, 17, 53] as [CGFloat]
+)
+func coreMeasuresGlyphInk(text: String, size: CGFloat) throws {
+    var style = TextSize.standard.style
+    style.body.font = .systemFont(ofSize: size)
+    let layout = try coreLayout(
+        of: TestDocument([.paragraph([.text(text)])]),
+        style: style,
+        fonts: CoreFontState()
+    )
+    let run = try #require(layout.glyphRuns(lines: 0..<1).first)
+    let glyph = try #require(run.glyphs.first)
+    let bounds = GlyphRasterizer.inkBounds(of: glyph, in: run.font as CTFont)
+    let measured = try #require(layout.largestGlyphInk)
+    let tolerance = size / 400
+    #expect(abs(measured.width - bounds.width) < tolerance)
+    #expect(abs(measured.height - bounds.height) < tolerance)
+    let extent = try #require(layout.horizontalInkExtent)
+    let left = run.positions[0].x + bounds.minX - 2
+    let right = run.positions[0].x + bounds.maxX + 2
+    #expect((-tolerance..<1).contains(left - extent.lowerBound))
+    #expect((-tolerance..<1).contains(extent.upperBound - right))
+}
+
+@Test(
     "The core draws strikethroughs, underlines, task boxes and bullets as TextKit 2 draws them, where its lines match TextKit 2's"
 )
 func coreDrawsDecorationsLikeTextKit() throws {

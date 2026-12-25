@@ -139,6 +139,14 @@ package final class CoreFontState: Sendable {
         /// overlap the line before it, as in TextKit 2.
         package var lineSpacing: CGFloat
 
+        /// The space in points above the first line, which a ``CoreUnitLayout`` adds between two
+        /// paragraphs and a display list does not.
+        package var paragraphSpacingBefore: CGFloat
+
+        /// The space in points below the last line, which a ``CoreUnitLayout`` adds between two
+        /// paragraphs and a display list does not.
+        package var paragraphSpacing: CGFloat
+
         /// The paragraph's language as a BCP 47 tag, such as `ja`, which fallback picks fonts
         /// for, or nil when it is not known.
         package var language: String?
@@ -154,6 +162,8 @@ package final class CoreFontState: Sendable {
             defaultTabInterval: CGFloat = 0,
             minimumLineHeight: CGFloat = 0,
             lineSpacing: CGFloat = 0,
+            paragraphSpacingBefore: CGFloat = 0,
+            paragraphSpacing: CGFloat = 0,
             language: String? = nil
         ) {
             self.width = width
@@ -165,6 +175,8 @@ package final class CoreFontState: Sendable {
             self.defaultTabInterval = defaultTabInterval
             self.minimumLineHeight = minimumLineHeight
             self.lineSpacing = lineSpacing
+            self.paragraphSpacingBefore = paragraphSpacingBefore
+            self.paragraphSpacing = paragraphSpacing
             self.language = language
         }
     }
@@ -649,6 +661,42 @@ package final class CoreFontState: Sendable {
         }
     }
 
+    /// Returns the elements of a glyph's outline in font units without the font's matrix, or `nil`
+    /// for a glyph without an outline.
+    private static func outline(of glyph: CGGlyph, in font: CTFont) -> CFData? {
+        guard let path = CTFontCreatePathForGlyph(font, glyph, nil), !path.isEmpty else {
+            return nil
+        }
+        let unitsPerPoint = CGFloat(CTFontGetUnitsPerEm(font)) / CTFontGetSize(font)
+        let transform = CTFontGetMatrix(font).inverted()
+            .concatenating(CGAffineTransform(scaleX: unitsPerPoint, y: unitsPerPoint))
+        var elements: [RmdPathElement] = []
+        path.applyWithBlock { element in
+            let type = element.pointee.type
+            let count =
+                switch type {
+                case .moveToPoint, .addLineToPoint: 1
+                case .addQuadCurveToPoint: 2
+                case .addCurveToPoint: 3
+                default: 0
+                }
+            var result = RmdPathElement()
+            result.kind = UInt8(clamping: type.rawValue)
+            withUnsafeMutableBytes(of: &result.points) { bytes in
+                let points = bytes.assumingMemoryBound(to: Float.self)
+                for index in 0..<count {
+                    let point = element.pointee.points[index].applying(transform)
+                    points[2 * index] = Float(point.x)
+                    points[2 * index + 1] = Float(point.y)
+                }
+            }
+            elements.append(result)
+        }
+        return elements.withUnsafeBytes { bytes in
+            CFDataCreate(nil, bytes.baseAddress, bytes.count)
+        }
+    }
+
     /// Adds a font to the core and returns the index that the core gave it.
     ///
     /// The core takes the font's line metrics from UIKit, because TextKit 2 stacks lines with them.
@@ -672,7 +720,23 @@ package final class CoreFontState: Sendable {
                     owner: Unmanaged.passRetained(data).toOpaque()
                 )
             },
-            release_table: { owner in
+            copy_outline: { context, glyph, outline in
+                guard let context, let outline else {
+                    return
+                }
+                let font = Unmanaged<CTFont>.fromOpaque(context).takeUnretainedValue()
+                guard let elements = CoreFontState.outline(of: glyph, in: font) else {
+                    return
+                }
+                let count = CFDataGetLength(elements) / MemoryLayout<RmdPathElement>.stride
+                outline.pointee = RmdOutline(
+                    elements: UnsafeRawPointer(CFDataGetBytePtr(elements))?
+                        .assumingMemoryBound(to: RmdPathElement.self),
+                    count: count,
+                    owner: Unmanaged.passRetained(elements).toOpaque()
+                )
+            },
+            release_owner: { owner in
                 owner.map { Unmanaged<CFData>.fromOpaque($0).release() }
             },
             release_context: { context in
@@ -687,7 +751,12 @@ package final class CoreFontState: Sendable {
         var metrics = RmdFontMetrics(
             ascent: lines.ascender,
             descent: -lines.descender,
-            leading: lines.leading
+            leading: lines.leading,
+            background_ascent: CTFontGetAscent(font),
+            background_descent: CTFontGetDescent(font),
+            x_height: lines.xHeight,
+            underline_position: CTFontGetUnderlinePosition(font),
+            underline_thickness: CTFontGetUnderlineThickness(font)
         )
         let enlargesSmallEmoji = Self.enlargesSmallEmoji(font)
         var index: UInt16 = 0
@@ -966,6 +1035,8 @@ package final class CoreFontState: Sendable {
                             default_tab_interval: style.defaultTabInterval,
                             minimum_line_height: style.minimumLineHeight,
                             line_spacing: style.lineSpacing,
+                            paragraph_spacing_before: style.paragraphSpacingBefore,
+                            paragraph_spacing: style.paragraphSpacing,
                             language: language.isEmpty ? nil : language.baseAddress,
                             language_len: language.count
                         )
@@ -1037,6 +1108,42 @@ package final class CoreFontState: Sendable {
             throw .status(status)
         }
         return try CoreDisplayList(taking: displayList)
+    }
+
+    /// Stacks the paragraphs of a unit and places what their text draws besides its glyphs.
+    ///
+    /// - Parameters:
+    ///   - paragraphs: The paragraphs in the order of the text, which this state laid out.
+    ///   - runs: The runs, which cover the text of all paragraphs in order.
+    ///   - scrollsFormulas: Whether a part of a formula that is wider than its line scrolls on a
+    ///     card of its own.
+    /// - Returns: The lines and what lies on them.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the runs.
+    func unitLayout(
+        of paragraphs: [CoreDisplayList],
+        runs: [RmdTextRun],
+        scrollsFormulas: Bool
+    ) throws(Failure) -> CoreUnitLayout {
+        let displayLists: [OpaquePointer?] = paragraphs.map(\.displayList)
+        var layout: OpaquePointer?
+        let status = withExtendedLifetime(paragraphs) {
+            displayLists.withUnsafeBufferPointer { displayLists in
+                runs.withUnsafeBufferPointer { runs in
+                    var unit = RmdUnit(
+                        paragraphs: displayLists.baseAddress,
+                        paragraph_count: displayLists.count,
+                        runs: runs.baseAddress,
+                        run_count: runs.count,
+                        scrolls_formulas: scrollsFormulas
+                    )
+                    return rmd_unit_layout_create(state, &unit, &layout)
+                }
+            }
+        }
+        guard status == RMD_OK, let layout else {
+            throw .status(status)
+        }
+        return try CoreUnitLayout(taking: layout)
     }
 
     /// Returns how wide the core lays out a text on one line in a font, in points.

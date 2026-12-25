@@ -82,7 +82,8 @@ package final class CoreDisplayList: Sendable {
     /// The core's display list, which this object and its line groups share.
     private let handle: DisplayListHandle
 
-    private var displayList: OpaquePointer {
+    /// The core's pointer to the display list, which is valid as long as this object.
+    var displayList: OpaquePointer {
         handle.pointer
     }
 

@@ -83,6 +83,21 @@ package struct ListLevelStyle: Equatable, Sendable {
             return ListMarker(frame: frame, line: line, rectangles: frame.isEmpty ? [] : [shape])
         }
     }
+
+    /// Returns the heights of the marker that ``marker(_:at:baseline:line:isRightToLeft:)`` gives
+    /// for a span.
+    ///
+    /// - Parameter span: The marker.
+    /// - Returns: How far the marker reaches above the baseline, its height, and whether its top
+    ///   then moves to the nearest whole point.
+    func heights(
+        of span: ListMarkerSpan
+    ) -> (ascent: CGFloat, height: CGFloat, isAligned: Bool) {
+        switch span.kind {
+        case .taskBox: (taskBox.ascent(besideTextIn: span.font), taskBox.side, true)
+        case let .bullet(_, bounds): (bounds.maxY, bounds.height, false)
+        }
+    }
 }
 
 /// The looks of bulleted and of ordered lists at each level.

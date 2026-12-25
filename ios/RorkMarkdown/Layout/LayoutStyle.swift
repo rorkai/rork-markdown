@@ -90,9 +90,21 @@ package struct TaskBoxStyle: Equatable, Sendable {
         font: UIFont?,
         isRightToLeft: Bool
     ) -> CGRect {
-        let center = baseline - (font?.xHeight ?? side) / 2
-        let x = isRightToLeft ? tab.upperBound - side : tab.lowerBound
-        return CGRect(x: x, y: (center - side / 2).rounded(), width: side, height: side)
+        CGRect(
+            x: isRightToLeft ? tab.upperBound - side : tab.lowerBound,
+            y: (baseline - ascent(besideTextIn: font)).rounded(),
+            width: side,
+            height: side
+        )
+    }
+
+    /// Returns how far a box reaches above the baseline, before its top moves to a whole point.
+    ///
+    /// - Parameter font: The font of the tab that holds the box, or `nil` for a box that stands on
+    ///   the baseline.
+    /// - Returns: The distance in points from the baseline up to the top of the box.
+    func ascent(besideTextIn font: UIFont?) -> CGFloat {
+        ((font?.xHeight ?? side) + side) / 2
     }
 
     /// Returns the rectangles that draw a box, which are its box and, if its task is done, its
@@ -536,10 +548,9 @@ package struct LayoutStyle: Equatable, Sendable {
         width: CGFloat,
         isRightToLeft: Bool
     ) -> TextRectangle {
-        let font = thematicBreak.font
         let markerEnd = isRightToLeft ? width - character.lowerBound : character.upperBound
         let inset = max(thematicBreak.inset, markerEnd)
-        let top = baseline - (font.ascender + font.descender + thematicBreakHeight) / 2
+        let top = baseline - ascent(of: thematicBreak)
         let frame = CGRect(
             x: isRightToLeft ? thematicBreak.trailingInset : inset,
             y: top.rounded(),
@@ -547,6 +558,13 @@ package struct LayoutStyle: Equatable, Sendable {
             height: thematicBreakHeight
         )
         return TextRectangle(kind: .rule, frame: frame, color: thematicBreakColor)
+    }
+
+    /// Returns how far the rule of a thematic break reaches above the baseline, before its top
+    /// moves to a whole point.
+    func ascent(of thematicBreak: ThematicBreakSpan) -> CGFloat {
+        let font = thematicBreak.font
+        return (font.ascender + font.descender + thematicBreakHeight) / 2
     }
 
     /// Returns the style of a heading level, where levels outside 1 to 6 take the nearest one.

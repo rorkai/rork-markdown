@@ -455,6 +455,16 @@ pub struct ParagraphStyle<'a> {
     /// before it at its bottom instead, and the empty line after such a last paragraph ignores
     /// it, as the module docs describe.
     pub line_spacing: f64,
+    /// The space in points above the paragraph's first line, which [`unit::lay_out`] adds between
+    /// two paragraphs. The typesetter does not add it, because it lays out each text alone.
+    ///
+    /// [`unit::lay_out`]: crate::unit::lay_out
+    pub paragraph_spacing_before: f64,
+    /// The space in points below the paragraph's last line, which [`unit::lay_out`] adds between
+    /// two paragraphs. The typesetter does not add it either.
+    ///
+    /// [`unit::lay_out`]: crate::unit::lay_out
+    pub paragraph_spacing: f64,
     /// The paragraph's language as a BCP 47 tag, such as `"en"` or `"zh-Hans"`, or `None` when it
     /// is not known. Fallback gives it to the [`FallbackProvider`], and shaping does not use it.
     pub language: Option<&'a str>,
@@ -476,6 +486,8 @@ impl Default for ParagraphStyle<'_> {
             default_tab_interval: 0.0,
             minimum_line_height: 0.0,
             line_spacing: 0.0,
+            paragraph_spacing_before: 0.0,
+            paragraph_spacing: 0.0,
             language: None,
         }
     }
@@ -8266,7 +8278,11 @@ fn check_style(style: &ParagraphStyle) -> Result<(), Error> {
         && style.minimum_line_height.is_finite()
         && style.minimum_line_height >= 0.0
         && style.line_spacing.is_finite()
-        && style.line_spacing >= 0.0;
+        && style.line_spacing >= 0.0
+        && style.paragraph_spacing_before.is_finite()
+        && style.paragraph_spacing_before >= 0.0
+        && style.paragraph_spacing.is_finite()
+        && style.paragraph_spacing >= 0.0;
     if valid {
         Ok(())
     } else {

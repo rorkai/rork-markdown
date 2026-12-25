@@ -1,0 +1,625 @@
+//! The strikethroughs and the underlines of a unit's text.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use icu_properties::CodePointSetData;
+use icu_properties::props::Ideographic;
+
+use super::ink::{GlyphInkCache, Outline};
+use super::text::{Text, parts};
+use super::{Line, Rectangle, TextRun};
+use crate::display_list::{LineGroup, RectangleKind, Run};
+use crate::geometry::LineGroups;
+use crate::shape::DecorationMetrics;
+
+/// The pixels per point that [`Line::painted`] counts the strikethroughs and the underlines at.
+///
+/// The displays of phones and tablets have 2 or 3 pixels per point, and those of desktop computers
+/// have 1 or 2.
+pub const PREPARED_SCALES: [f64; 3] = [1.0, 2.0, 3.0];
+
+/// The kinds of rectangles in the order in which a line draws them.
+const KINDS: [RectangleKind; 2] = [RectangleKind::Strikethrough, RectangleKind::Underline];
+
+/// How close two segments can be and still count as touching, in points.
+const TOUCHING_DISTANCE: f64 = 0.01;
+
+/// The strikethroughs and the underlines of a unit before they take whole pixels.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Decorations {
+    /// The lines that have some, from the top.
+    lines: Vec<DecoratedLine>,
+    /// The segments, line after line, and from left to right on each.
+    segments: Vec<Segment>,
+    /// The glyphs of the segments that an underline can break around.
+    glyphs: Vec<CrossingGlyph>,
+}
+
+#[derive(Clone, Debug)]
+struct DecoratedLine {
+    index: usize,
+    /// The line's baseline once [`Decorations::set_baselines`] has read it.
+    baseline: f64,
+    segments: Range<usize>,
+}
+
+/// The part of a strikethrough or an underline over the glyphs of one run that share a color.
+#[derive(Clone, Debug)]
+struct Segment {
+    is_underline: bool,
+    /// Whether the segment is whitespace at the end of the line, whose font counts toward where a
+    /// strikethrough or an underline sits but which neither covers.
+    is_trailing: bool,
+    color: u32,
+    font: DecorationMetrics,
+    left: f64,
+    right: f64,
+    /// The segment's part of [`Decorations::glyphs`].
+    glyphs: Range<usize>,
+}
+
+/// A glyph that reaches below the baseline.
+#[derive(Clone, Debug)]
+struct CrossingGlyph {
+    outline: Arc<Outline>,
+    /// The x of the glyph's origin.
+    x: f64,
+    /// How far below the baseline the glyph's origin lies.
+    down: f64,
+}
+
+/// The offsets of the first characters of the glyphs of a segment.
+struct Covered {
+    first: u32,
+    last: u32,
+}
+
+impl Decorations {
+    /// Finds the struck and underlined text of the lines.
+    ///
+    /// Each segment spans the grapheme clusters that hold the characters of its glyphs, because a
+    /// display list keeps where each glyph sits but not its advance. The characters of a glyph run
+    /// from its cluster to the next cluster of its run, so a segment ends after every character of
+    /// a ligature. A grapheme cluster whose characters lie in several segments of one kind belongs
+    /// to the first of them, so that its strikethrough or underline draws once.
+    pub(super) fn find<G: LineGroups + ?Sized>(
+        text: &mut Text<'_, G>,
+        lines: &[Line],
+        cache: &mut GlyphInkCache,
+    ) -> Self {
+        let mut found = Self::default();
+        if !text.runs.iter().any(is_decorated) {
+            return found;
+        }
+        for (index, line) in lines.iter().enumerate() {
+            let characters = text.characters(lines, index);
+            if !holds_decorated(text.runs, &characters) {
+                continue;
+            }
+            let mut collector = Collector {
+                found: &mut found,
+                text_end: trimmed_end(text, &characters),
+                cluster_ends: Vec::new(),
+                covered: Vec::new(),
+                first_segment: 0,
+            };
+            collector.first_segment = collector.found.segments.len();
+            let start = text.paragraph_start(line.paragraph);
+            for (group, part) in parts(text.line_groups(line.paragraph), line) {
+                for run in group.runs_of(&part) {
+                    collector.add_run(text, &group, &run, start, cache);
+                }
+            }
+            collector.place(text, &characters, index, lines);
+        }
+        found
+    }
+
+    /// Returns whether the unit has neither strikethroughs nor underlines.
+    pub(super) fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Returns the bytes of the lists, without the outlines of glyphs, which the units share.
+    pub(super) fn byte_count(&self) -> usize {
+        size_of_val(self.lines.as_slice())
+            + size_of_val(self.segments.as_slice())
+            + size_of_val(self.glyphs.as_slice())
+    }
+
+    /// Puts the strikethroughs and the underlines on the baselines of the lines.
+    pub(super) fn set_baselines(&mut self, lines: &[Line]) {
+        for line in &mut self.lines {
+            line.baseline = lines[line.index].baseline;
+        }
+    }
+
+    fn on_line(&self, index: usize) -> &[Segment] {
+        self.lines
+            .binary_search_by_key(&index, |line| line.index)
+            .map_or(&[], |found| {
+                &self.segments[self.lines[found].segments.clone()]
+            })
+    }
+
+    /// Returns the left and right edges that the strikethroughs and the underlines of a line stay
+    /// within at any scale.
+    ///
+    /// Rounding the width up to whole points can move the right end by less than a point.
+    pub(super) fn extent(&self, index: usize) -> Option<(f64, f64)> {
+        let mut extent: Option<(f64, f64)> = None;
+        for segment in self.on_line(index).iter().filter(|it| !it.is_trailing) {
+            let left = segment.left.min(segment.right);
+            let right = segment.left.max(segment.right);
+            let (first, last) = extent.unwrap_or((left, right));
+            extent = Some((first.min(left), last.max(right)));
+        }
+        extent.map(|(left, right)| (left, right + 1.0))
+    }
+
+    /// Returns the heights that the strikethroughs and the underlines of a line span at the scales
+    /// of [`PREPARED_SCALES`], where an underline counts with the breaks in it.
+    pub(super) fn heights(&self, index: usize, baseline: f64) -> Option<(f64, f64)> {
+        let segments = self.on_line(index);
+        let mut heights: Option<(f64, f64)> = None;
+        for scale in PREPARED_SCALES {
+            for kind in KINDS {
+                for band in bands(segments, kind, scale) {
+                    let (top, bottom) = (baseline + band.top, baseline + band.bottom());
+                    let (first, last) = heights.unwrap_or((top, bottom));
+                    heights = Some((first.min(top), last.max(bottom)));
+                }
+            }
+        }
+        heights
+    }
+
+    /// Returns the rectangles at a scale, as
+    /// [`UnitLayout::decorations`](super::UnitLayout::decorations) describes them.
+    pub(super) fn rectangles(&self, scale: f64) -> Vec<Rectangle> {
+        let mut rectangles = Vec::new();
+        let mut extents = InkExtents::default();
+        for line in &self.lines {
+            let segments = &self.segments[line.segments.clone()];
+            for kind in KINDS {
+                for band in bands(segments, kind, scale) {
+                    let ink = self.ink_crossing(&band, segments, &mut extents);
+                    let parts = parts_beside(&ink, (band.left, band.right), band.thickness);
+                    rectangles.extend(parts.into_iter().map(|(left, right)| Rectangle {
+                        kind,
+                        color: band.color,
+                        line: line.index,
+                        x: left,
+                        y: line.baseline + band.top,
+                        width: right - left,
+                        height: band.thickness,
+                        sign_baseline: None,
+                    }));
+                }
+            }
+        }
+        rectangles
+    }
+
+    /// Returns the stretches that an underline leaves to the ink of the glyphs that cross it, from
+    /// left to right, each wider than the ink by the underline's thickness on both sides.
+    ///
+    /// A strikethrough has none, because its segments keep no glyphs.
+    fn ink_crossing(
+        &self,
+        band: &Band,
+        segments: &[Segment],
+        extents: &mut InkExtents,
+    ) -> Vec<(f64, f64)> {
+        if band.kind != RectangleKind::Underline {
+            return Vec::new();
+        }
+        let mut ink: Vec<(f64, f64)> = segments[band.segments.clone()]
+            .iter()
+            .flat_map(|segment| &self.glyphs[segment.glyphs.clone()])
+            .filter_map(|glyph| {
+                let heights = (glyph.down - band.bottom(), glyph.down - band.top);
+                let (left, right) = extents.of(&glyph.outline, heights)?;
+                Some((
+                    glyph.x + left - band.thickness,
+                    glyph.x + right + band.thickness,
+                ))
+            })
+            .collect();
+        ink.sort_by(|first, second| first.0.total_cmp(&second.0));
+        ink
+    }
+}
+
+/// Gathers the segments of one line.
+struct Collector<'a> {
+    found: &'a mut Decorations,
+    /// The offset where the whitespace at the end of the line starts.
+    text_end: u32,
+    /// The offset of the first character of each glyph, and of the character after the last one
+    /// that the glyph draws.
+    cluster_ends: Vec<(u32, u32)>,
+    /// What each segment of the line covers.
+    covered: Vec<Covered>,
+    first_segment: usize,
+}
+
+impl Collector<'_> {
+    /// Adds the segments of a run, those of strikethroughs before those of underlines.
+    fn add_run<G: LineGroups + ?Sized>(
+        &mut self,
+        text: &Text<'_, G>,
+        group: &LineGroup<'_>,
+        run: &Run,
+        paragraph_start: u32,
+        cache: &mut GlyphInkCache,
+    ) {
+        let start = paragraph_start + run.text_start;
+        let end = start + u32::from(run.text_length);
+        let Some(font) = text.font(run.font) else {
+            return;
+        };
+        if !holds_decorated(text.runs, &(start..end)) {
+            return;
+        }
+        let metrics = font.decoration_metrics();
+        for is_underline in [false, true] {
+            let mut offsets = group.vertical_offsets_of(run);
+            let mut is_open = false;
+            let mut look: Option<TextRun> = None;
+            let mut look_start = 0;
+            for glyph in group.glyphs_of(run) {
+                let down = offsets.next().unwrap_or(0.0);
+                let offset = start + u32::from(glyph.cluster);
+                if look.is_none_or(|look| offset >= look.end || offset < look_start) {
+                    let index = text.runs.partition_point(|run| run.end <= offset);
+                    look = text.runs.get(index).copied();
+                    look_start = index
+                        .checked_sub(1)
+                        .map_or(0, |previous| text.runs[previous].end);
+                }
+                let Some(look) = look.filter(|look| {
+                    if is_underline {
+                        look.is_underlined
+                    } else {
+                        look.is_struck
+                    }
+                }) else {
+                    is_open = false;
+                    continue;
+                };
+                let is_trailing = offset >= self.text_end;
+                let x = f64::from(run.x + glyph.x);
+                is_open = is_open
+                    && self.found.segments.last().is_some_and(|segment| {
+                        segment.color == look.color && segment.is_trailing == is_trailing
+                    });
+                if !is_open {
+                    let next = self.found.glyphs.len();
+                    self.found.segments.push(Segment {
+                        is_underline,
+                        is_trailing,
+                        color: look.color,
+                        font: metrics,
+                        left: x,
+                        right: x,
+                        glyphs: next..next,
+                    });
+                    self.covered.push(Covered {
+                        first: offset,
+                        last: offset,
+                    });
+                    is_open = true;
+                }
+                if let Some(covered) = self.covered.last_mut() {
+                    covered.first = covered.first.min(offset);
+                    covered.last = covered.last.max(offset);
+                }
+                if is_underline
+                    && !run.has_color_glyphs
+                    && !text.character(offset).is_some_and(is_crossed)
+                    && let Some(outline) = cache.outline_below_baseline(run.font, font, glyph.id)
+                {
+                    self.found.glyphs.push(CrossingGlyph {
+                        outline,
+                        x,
+                        down: f64::from(down),
+                    });
+                    if let Some(segment) = self.found.segments.last_mut() {
+                        segment.glyphs.end = self.found.glyphs.len();
+                    }
+                }
+            }
+        }
+        let mut starts: Vec<u32> = group
+            .glyphs_of(run)
+            .map(|glyph| start + u32::from(glyph.cluster))
+            .collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let ends = starts.iter().skip(1).copied().chain([end]);
+        self.cluster_ends.extend(starts.iter().copied().zip(ends));
+    }
+
+    /// Places the segments on the grapheme clusters of the line and sorts them from left to right.
+    fn place<G: LineGroups + ?Sized>(
+        self,
+        text: &mut Text<'_, G>,
+        characters: &Range<u32>,
+        index: usize,
+        lines: &[Line],
+    ) {
+        let Self {
+            found,
+            mut cluster_ends,
+            covered,
+            first_segment,
+            ..
+        } = self;
+        if covered.is_empty() {
+            return;
+        }
+        cluster_ends.sort_by_key(|&(start, _)| start);
+        let start = text.paragraph_start(lines[index].paragraph);
+        let clusters = text.clusters(index, &lines[index]);
+        let mut is_claimed = [vec![false; clusters.len()], vec![false; clusters.len()]];
+        let owned: Vec<Option<Range<u32>>> = covered
+            .iter()
+            .zip(&found.segments[first_segment..])
+            .map(|(covered, segment)| {
+                let is_claimed = &mut is_claimed[usize::from(segment.is_underline)];
+                let known = cluster_ends.partition_point(|&(start, _)| start <= covered.last);
+                let end = known
+                    .checked_sub(1)
+                    .map(|index| cluster_ends[index])
+                    .filter(|&(start, _)| start == covered.last)
+                    .map_or(0, |(_, end)| end)
+                    .max(covered.last + 1)
+                    .min(characters.end);
+                let from = covered.first.max(characters.start);
+                let next = clusters.partition_point(|cluster| start + cluster.text.start < from);
+                let mut owned: Option<Range<u32>> = None;
+                for (cluster, is_claimed) in clusters[next..].iter().zip(&mut is_claimed[next..]) {
+                    let first = start + cluster.text.start;
+                    if first >= end {
+                        break;
+                    }
+                    if !*is_claimed {
+                        *is_claimed = true;
+                        let first = owned.map_or(first, |owned| owned.start);
+                        owned = Some(first..start + cluster.text.end);
+                    }
+                }
+                owned
+            })
+            .collect();
+        for (segment, owned) in found.segments[first_segment..].iter_mut().zip(owned) {
+            if let Some(extent) = owned.and_then(|owned| text.extent(owned, index, lines)) {
+                (segment.left, segment.right) = extent;
+            }
+        }
+        found.segments[first_segment..].sort_by(|first, second| {
+            first
+                .left
+                .partial_cmp(&second.left)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        found.lines.push(DecoratedLine {
+            index,
+            baseline: 0.0,
+            segments: first_segment..found.segments.len(),
+        });
+    }
+}
+
+/// A strikethrough or an underline over some segments that touch, before an underline breaks around
+/// the ink of glyphs.
+///
+/// The heights are distances below the baseline.
+struct Band {
+    kind: RectangleKind,
+    color: u32,
+    /// The segments from the first of the band to the last, which can hold segments of the other
+    /// kind too.
+    segments: Range<usize>,
+    left: f64,
+    right: f64,
+    top: f64,
+    thickness: f64,
+}
+
+impl Band {
+    fn bottom(&self) -> f64 {
+        self.top + self.thickness
+    }
+}
+
+/// Segments of one kind that touch and share a color, with heights in pixels below the baseline.
+struct TouchingSegments {
+    segments: Range<usize>,
+    /// The left and right edges without the whitespace at the end of the line.
+    covered: Option<(f64, f64)>,
+    center: f64,
+    thickness: f64,
+}
+
+/// Returns the strikethroughs or the underlines of a line at a scale, from left to right.
+///
+/// A segment strikes through its font's x-height at half height, and segments that touch, share a
+/// color and center on the same row of pixels draw as one strikethrough. Underlined segments that
+/// touch and share a color always draw as one underline, which centers where the lowest underline
+/// of their fonts would. Both are as thick as the thickest of their segments. They start where the
+/// first segment that is no whitespace at the end of the line starts, and are as wide as those
+/// segments rounded up to whole points.
+fn bands(segments: &[Segment], kind: RectangleKind, scale: f64) -> Vec<Band> {
+    let is_underline = kind == RectangleKind::Underline;
+    let mut pieces: Vec<TouchingSegments> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        if segment.is_underline != is_underline {
+            continue;
+        }
+        let thickness = (segment.font.underline_thickness * scale).ceil().max(1.0);
+        let top = if is_underline {
+            let position = -segment.font.underline_position * scale;
+            (position - thickness / 2.0).round().max(thickness)
+        } else {
+            (-segment.font.x_height / 2.0 * scale - thickness / 2.0).round()
+        };
+        let center = top + thickness / 2.0;
+        let own = (!segment.is_trailing).then_some((segment.left, segment.right));
+        match pieces.last_mut() {
+            Some(piece)
+                if continues(&segments[piece.segments.end - 1], segment)
+                    && (is_underline || is_same_row(piece.center, center)) =>
+            {
+                piece.segments.end = index + 1;
+                piece.center = piece.center.max(center);
+                piece.thickness = piece.thickness.max(thickness);
+                piece.covered = match (piece.covered, own) {
+                    (Some((left, _)), Some((_, right))) => Some((left, right)),
+                    (covered, own) => covered.or(own),
+                };
+            }
+            _ => pieces.push(TouchingSegments {
+                segments: index..index + 1,
+                covered: own,
+                center,
+                thickness,
+            }),
+        }
+    }
+    pieces
+        .into_iter()
+        .filter_map(|piece| {
+            let (left, right) = piece.covered?;
+            let width = (right - left - WIDTH_ERROR).ceil();
+            (width.abs() > 0.5).then(|| Band {
+                kind,
+                color: segments[piece.segments.start].color,
+                left,
+                right: left + width,
+                top: (piece.center - piece.thickness / 2.0) / scale,
+                thickness: piece.thickness / scale,
+                segments: piece.segments,
+            })
+        })
+        .collect()
+}
+
+/// The error in points of adding advances, which does not round a whole width up.
+const WIDTH_ERROR: f64 = 0.0001;
+
+/// Returns whether two centers of strikethroughs, which lie on whole or half pixels, are the same.
+fn is_same_row(center: f64, other: f64) -> bool {
+    (center - other).abs() < 0.25
+}
+
+/// Returns whether a segment touches the one before it and shares its color.
+fn continues(previous: &Segment, segment: &Segment) -> bool {
+    previous.color == segment.color && (previous.right - segment.left).abs() < TOUCHING_DISTANCE
+}
+
+/// Returns the parts of an underline from `left` to `right` that some stretches of ink leave, apart
+/// from parts narrower than three quarters of its thickness.
+fn parts_beside(ink: &[(f64, f64)], (left, right): (f64, f64), thickness: f64) -> Vec<(f64, f64)> {
+    let mut parts = Vec::new();
+    let mut add = |left: f64, right: f64| {
+        if right - left >= thickness * 0.75 {
+            parts.push((left, right));
+        }
+    };
+    let mut start = left;
+    for &(ink_left, ink_right) in ink {
+        if ink_right <= start || ink_left >= right {
+            continue;
+        }
+        if ink_left > start {
+            add(start, ink_left);
+        }
+        start = start.max(ink_right);
+    }
+    if start < right {
+        add(start, right);
+    }
+    parts
+}
+
+/// The ink of glyphs between two heights, found once for each outline and pair of heights.
+///
+/// An underline often breaks around the same few glyphs many times, such as the g, p and y of a
+/// long link.
+#[derive(Default)]
+struct InkExtents(HashMap<(usize, u64, u64), Option<(f64, f64)>>);
+
+impl InkExtents {
+    fn of(&mut self, outline: &Arc<Outline>, (low, high): (f64, f64)) -> Option<(f64, f64)> {
+        let key = (Arc::as_ptr(outline).addr(), low.to_bits(), high.to_bits());
+        *self
+            .0
+            .entry(key)
+            .or_insert_with(|| outline.extent_between(low, high))
+    }
+}
+
+fn is_decorated(run: &TextRun) -> bool {
+    run.is_struck || run.is_underlined
+}
+
+/// Returns whether a stretch of text holds struck or underlined characters.
+fn holds_decorated(runs: &[TextRun], range: &Range<u32>) -> bool {
+    let first = runs.partition_point(|run| run.end <= range.start);
+    let mut start = range.start;
+    runs[first..]
+        .iter()
+        .take_while(|run| {
+            let is_inside = start < range.end;
+            start = run.end;
+            is_inside
+        })
+        .any(is_decorated)
+}
+
+/// Returns the offset where the whitespace at the end of some text starts.
+fn trimmed_end<G: LineGroups + ?Sized>(text: &Text<'_, G>, range: &Range<u32>) -> u32 {
+    let mut end = range.end;
+    while end > range.start
+        && text
+            .unit(end - 1)
+            .and_then(|unit| char::from_u32(u32::from(unit)))
+            .is_some_and(char::is_whitespace)
+    {
+        end -= 1;
+    }
+    end
+}
+
+/// Returns whether an underline runs through the ink of a character rather than breaking around it.
+///
+/// `TextKit` drew underlines through Han, kana and Hangul, and broke them around Chinese and
+/// Japanese punctuation, fullwidth Latin letters and symbols such as ㈱ (iOS 27.2 simulator,
+/// 2026-12-20).
+fn is_crossed(character: char) -> bool {
+    matches!(
+        character,
+        '\u{1100}'..='\u{11FF}'
+            | '\u{3041}'..='\u{3096}'
+            | '\u{309D}'..='\u{309F}'
+            | '\u{30A1}'..='\u{30FA}'
+            | '\u{30FD}'..='\u{30FF}'
+            | '\u{3131}'..='\u{318E}'
+            | '\u{31F0}'..='\u{31FF}'
+            | '\u{3200}'..='\u{321E}'
+            | '\u{3260}'..='\u{327E}'
+            | '\u{32D0}'..='\u{32FE}'
+            | '\u{3300}'..='\u{3357}'
+            | '\u{A960}'..='\u{A97F}'
+            | '\u{AC00}'..='\u{D7A3}'
+            | '\u{D7B0}'..='\u{D7FB}'
+            | '\u{FF66}'..='\u{FF6F}'
+            | '\u{FF71}'..='\u{FF9D}'
+            | '\u{FFA0}'..='\u{FFDC}'
+            | '\u{1B000}'..='\u{1B16F}'
+    ) || CodePointSetData::new::<Ideographic>().contains(character)
+}

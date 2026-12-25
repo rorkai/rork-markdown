@@ -929,10 +929,10 @@ enum LineOfSpans: String, CaseIterable, Sendable {
 }
 
 @Test(
-    "The layout reads a line's clusters from the core once, however many spans the line holds",
+    "The layout reads a line's clusters from the core only for a hit test, and then once",
     arguments: LineOfSpans.allCases
 )
-func layoutReadsTheClustersOfALineOnce(line: LineOfSpans) throws {
+func layoutReadsTheClustersOfALineForAHitTest(line: LineOfSpans) throws {
     let document = line.document(pairs: 200)
     let block = try #require(document.blocks.first)
     let core = try CoreBlockLayout(
@@ -943,9 +943,9 @@ func layoutReadsTheClustersOfALineOnce(line: LineOfSpans) throws {
         fonts: CoreFontState()
     )
     try #require(core.lines.count == 1)
-    #expect(core.clusterReadCount == 1)
+    #expect(core.clusterReadCount == 0)
 
     let besideTheText = CGPoint(x: core.lines[0].bounds.maxX + 50, y: core.lines[0].baseline)
     #expect(core.characterRange(at: besideTheText)?.upperBound == core.textLength)
-    #expect(core.clusterReadCount == 2)
+    #expect(core.clusterReadCount == 1)
 }

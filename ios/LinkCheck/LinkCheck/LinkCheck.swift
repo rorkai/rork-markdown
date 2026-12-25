@@ -96,6 +96,8 @@ enum LinkCheck {
             default_tab_interval: 0,
             minimum_line_height: 0,
             line_spacing: 0,
+            paragraph_spacing_before: 0,
+            paragraph_spacing: 0,
             language: nil,
             language_len: 0
         )
@@ -152,7 +154,8 @@ enum LinkCheck {
                     owner: Unmanaged.passRetained(data).toOpaque()
                 )
             },
-            release_table: { owner in
+            copy_outline: nil,
+            release_owner: { owner in
                 if let owner {
                     Unmanaged<CFData>.fromOpaque(owner).release()
                 }

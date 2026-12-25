@@ -37,7 +37,6 @@ use icu_properties::{CodePointMapData, CodePointSetData, props};
 use read_fonts::TableProvider;
 use read_fonts::model::metrics::GlyphExtents as OutlineExtents;
 use read_fonts::tables::gdef::ClassDef;
-use read_fonts::tables::glyf::Glyph;
 
 use crate::analysis::ends_line;
 use crate::display_list::WritingDirection;
@@ -109,8 +108,9 @@ pub struct FontInstance {
 
 /// How far a font's lines reach above and below the baseline and the space the font asks for
 /// below them, in points, for the font at its size and matrix, as UIKit's `ascender`,
-/// `descender` and `leading` give them.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// `descender` and `leading` give them, with the values that place what the font's text draws
+/// besides its glyphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FontMetrics {
     /// The distance from the baseline up to the top of the font's line, positive for most fonts.
     pub ascent: f64,
@@ -120,15 +120,47 @@ pub struct FontMetrics {
     /// The space below the descent that the font asks for between its lines. A negative leading
     /// counts as 0.
     pub leading: f64,
+    /// The distance from the baseline up to the top of the background of the font's text, which
+    /// is Core Text's `CTFontGetAscent`.
+    ///
+    /// It differs from [`Self::ascent`] where a platform makes the lines of a font taller, as
+    /// UIKit does for Helvetica.
+    pub background_ascent: f64,
+    /// The distance from the baseline down to the bottom of the background of the font's text,
+    /// which is Core Text's `CTFontGetDescent`.
+    pub background_descent: f64,
+    /// The height of the font's lowercase letters, or 0 when the font gives none.
+    pub x_height: f64,
+    /// The distance from the baseline up to the center of an underline, negative for most fonts.
+    pub underline_position: f64,
+    /// The thickness of an underline.
+    pub underline_thickness: f64,
 }
 
 impl FontMetrics {
-    /// Returns whether the ascent, the descent and the leading are all finite, which a layout
-    /// requires of the metrics of each font that it uses.
+    /// Returns whether every value is finite, which a layout requires of the metrics of each font
+    /// that it uses.
     #[must_use]
     pub const fn is_finite(self) -> bool {
-        self.ascent.is_finite() && self.descent.is_finite() && self.leading.is_finite()
+        self.ascent.is_finite()
+            && self.descent.is_finite()
+            && self.leading.is_finite()
+            && self.background_ascent.is_finite()
+            && self.background_descent.is_finite()
+            && self.x_height.is_finite()
+            && self.underline_position.is_finite()
+            && self.underline_thickness.is_finite()
     }
+}
+
+/// Where the strikethroughs and the underlines of a font's text lie, in points.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DecorationMetrics {
+    /// The height of the lowercase letters, more than 0 for a font with a positive size.
+    pub(crate) x_height: f64,
+    /// The distance from the baseline up to the center of an underline.
+    pub(crate) underline_position: f64,
+    pub(crate) underline_thickness: f64,
 }
 
 impl FontInstance {
@@ -164,6 +196,94 @@ impl FontInstance {
             size * 1.25
         } else {
             (size - 16.0).mul_add(0.5, 20.0)
+        }
+    }
+
+    /// Returns the points in one font unit at the point size.
+    pub(crate) fn points_per_unit(&self) -> f64 {
+        decimal(self.point_size) / f64::from(self.font.model().units_per_em().max(1))
+    }
+
+    /// Returns the largest box around the ink that a renderer can draw for a glyph from its origin,
+    /// or `None` for a glyph without ink.
+    ///
+    /// A font with color glyphs can draw its outlines away from where its tables put them, so the
+    /// box of an outline from such a font is wider by half the size of the font on each side.
+    ///
+    /// An instance that enlarges small emoji draws its images right of their origin. Core Text
+    /// moves them there by half of the tracking in the font's `trak` table, which it takes as
+    /// thousandths of the drawn size although such a font has 800 units to the em, and by half a
+    /// point when the table gives none (21 sizes from 6 to 160 points of both Apple Color Emoji
+    /// faces, iOS 27.2 simulator, 2026-12-25).
+    pub(crate) fn drawn_ink(&self, glyph: u16) -> Option<Ink> {
+        let scale = self.points_per_unit();
+        let is_color_font = self.font.has_color_tables();
+        if is_color_font && self.font.is_color_glyph(glyph) {
+            let drawn_size = self.drawn_size();
+            let shift = match self.emoji_tracking() {
+                _ if !self.enlarges_small_emoji => 0.0,
+                0 => 0.5,
+                tracking => f64::from(tracking) / 2000.0 * drawn_size,
+            };
+            return Ink::of(self, glyph, scale * drawn_size / decimal(self.point_size))
+                .filter(Ink::has_height)
+                .map(|ink| ink.moved(shift, 0.0));
+        }
+        let ink = Ink::of(self, glyph, scale).filter(Ink::has_height)?;
+        if !is_color_font {
+            return Some(ink);
+        }
+        let FontMatrix { a, b, c, d } = self.matrix;
+        let step = decimal(self.point_size) * f64::from(a.hypot(b).max(c.hypot(d))) / 2.0;
+        Some(Ink {
+            left: ink.left - step,
+            right: ink.right + step,
+            bottom: ink.bottom - step,
+            top: ink.top + step,
+        })
+    }
+
+    /// Returns how far the background of the instance's text reaches above and below the baseline.
+    pub(crate) fn background_heights(&self) -> (f64, f64) {
+        if let Some(metrics) = self.metrics {
+            return (metrics.background_ascent, metrics.background_descent);
+        }
+        let scale = self.points_per_unit() * f64::from(self.matrix.d);
+        self.font
+            .model()
+            .metrics()
+            .hhea_line
+            .map_or((0.0, 0.0), |line| {
+                (
+                    line.ascender.to_f64() * scale,
+                    -line.descender.to_f64() * scale,
+                )
+            })
+    }
+
+    /// Returns where the strikethroughs and the underlines of the instance's text lie.
+    pub(crate) fn decoration_metrics(&self) -> DecorationMetrics {
+        let half_size = decimal(self.point_size) / 2.0;
+        if let Some(metrics) = self.metrics {
+            return DecorationMetrics {
+                x_height: if metrics.x_height > 0.0 {
+                    metrics.x_height
+                } else {
+                    half_size
+                },
+                underline_position: metrics.underline_position,
+                underline_thickness: metrics.underline_thickness,
+            };
+        }
+        let scale = self.points_per_unit() * f64::from(self.matrix.d);
+        let underline = self.font.model().style_metrics().underline;
+        let (top, thickness) = underline.map_or((0.0, 0.0), |line| {
+            (line.position.to_f64(), line.thickness.to_f64())
+        });
+        DecorationMetrics {
+            x_height: self.font.x_height() * scale,
+            underline_position: (top - thickness / 2.0) * scale,
+            underline_thickness: thickness * scale,
         }
     }
 
@@ -2530,12 +2650,12 @@ impl<'a> MarkFont<'a> {
 
 /// The box around the ink of a glyph in points, as Core Text draws the glyph under the font's
 /// matrix, from the glyph's origin or from the start of the range and the baseline.
-#[derive(Clone, Copy)]
-struct Ink {
-    left: f64,
-    right: f64,
-    bottom: f64,
-    top: f64,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ink {
+    pub(crate) left: f64,
+    pub(crate) right: f64,
+    pub(crate) bottom: f64,
+    pub(crate) top: f64,
 }
 
 impl Ink {
@@ -2556,6 +2676,10 @@ impl Ink {
             bottom: d * bottom * scale,
             top: d * top * scale,
         })
+    }
+
+    pub(crate) fn has_height(&self) -> bool {
+        self.top > self.bottom
     }
 
     /// Returns this ink with its origin at `x` along the baseline and `y` above it.
@@ -4309,33 +4433,9 @@ fn overhang(instance: &FontInstance, glyph: u16, slant: f32) -> Option<f32> {
 
 /// Returns the extents of `glyph` in font units where Core Text draws its ink, or `None` when the
 /// glyph has no width.
-///
-/// Core Text moves a TrueType outline so that it starts at the side bearing in `hmtx`, as
-/// read-fonts and HarfBuzz do, but it draws the points of a composite glyph in a font with a `gvar`
-/// table where they are. In Skia on macOS 27.0.1 (2026-12-17), the side bearing of the acute accent
-/// is 901 units left of its origin, and its outline starts 241 units right of it. Of 883 glyphs in
-/// 26 system fonts whose outline starts 2 or more units from their side bearing, Core Text drew the
-/// 14 composite glyphs of Skia where their points are and the other 869 from their side bearing,
-/// among them the glyph of U+0338 in Hoefler Text (macOS 27.0.1, 2026-12-19).
 fn drawn_extents(font: &Font, glyph: u16) -> Option<OutlineExtents<f32>> {
-    let id = GlyphId::from(glyph);
     let mut extents = font.extents(glyph).filter(|extents| extents.width > 0.0)?;
-    let tables = font.model().tables();
-    if tables.gvar().is_err() {
-        return Some(extents);
-    }
-    extents.x_bearing += tables
-        .glyf()
-        .ok()
-        .zip(tables.loca(None).ok())
-        .zip(tables.hmtx().ok())
-        .and_then(|((glyf, loca), hmtx)| {
-            let Glyph::Composite(outline) = loca.get_glyf(id, &glyf).ok().flatten()? else {
-                return None;
-            };
-            Some(f32::from(outline.x_min()) - f32::from(hmtx.side_bearing(id)?))
-        })
-        .unwrap_or(0.0);
+    extents.x_bearing += font.outline_shift(glyph);
     Some(extents)
 }
 

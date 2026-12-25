@@ -71,11 +71,15 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
     let copyTable: RmdCopyTableCallback = { context, tag, table in
         table?.pointee = RmdFontTable(bytes: nil, len: Int(tag), owner: context)
     }
+    let copyOutline: RmdCopyOutlineCallback = { context, glyph, outline in
+        outline?.pointee = RmdOutline(elements: nil, count: Int(glyph), owner: context)
+    }
     let release: RmdReleaseCallback = { pointer in _ = pointer }
     var source = RmdFontSource(
         context: context,
         copy_table: copyTable,
-        release_table: release,
+        copy_outline: copyOutline,
+        release_owner: release,
         release_context: release
     )
     let variations = [RmdVariation(tag: 0x7767_6874, value: 700)]
@@ -144,11 +148,22 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 default_tab_interval: 0,
                 minimum_line_height: 0,
                 line_spacing: 0,
+                paragraph_spacing_before: 0,
+                paragraph_spacing: 0,
                 language: language.baseAddress,
                 language_len: languageLength
             )
             var state: OpaquePointer?
-            var metrics = RmdFontMetrics(ascent: 16, descent: 4, leading: 2)
+            var metrics = RmdFontMetrics(
+                ascent: 16,
+                descent: 4,
+                leading: 2,
+                background_ascent: 16,
+                background_descent: 4,
+                x_height: 8,
+                underline_position: -2,
+                underline_thickness: 1
+            )
             var index: UInt16 = 0
             var displayList: OpaquePointer?
             var count: Int = 0
@@ -176,6 +191,23 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 context: context,
                 sized_font: sizedFont
             )
+            let unitRun = RmdTextRun(
+                shape_ascent: 0,
+                shape_height: 0,
+                end: 0,
+                color: 0,
+                background: RMD_NO_INDEX,
+                link: RMD_NO_INDEX,
+                font: 0,
+                is_struck: false,
+                is_underlined: false,
+                is_formula: false,
+                has_shape: false,
+                is_shape_aligned: false
+            )
+            var unitLayout: OpaquePointer?
+            var unitContents = RmdUnitContents()
+            var decorations = [RmdUnitRectangle](repeating: RmdUnitRectangle(), count: 4)
             return [
                 rmd_font_state_create(&state),
                 rmd_font_state_add_font(
@@ -251,6 +283,27 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     identities.count,
                     &identityCount
                 ),
+                withUnsafePointer(to: displayList) { paragraphs in
+                    withUnsafePointer(to: unitRun) { runs in
+                        var unit = RmdUnit(
+                            paragraphs: paragraphs,
+                            paragraph_count: 1,
+                            runs: runs,
+                            run_count: 1,
+                            scrolls_formulas: true
+                        )
+                        return rmd_unit_layout_create(state, &unit, &unitLayout)
+                    }
+                },
+                rmd_unit_layout_contents(unitLayout, &unitContents),
+                rmd_unit_layout_decorations(
+                    unitLayout,
+                    2,
+                    &decorations,
+                    decorations.count,
+                    &rectCount
+                ),
+                rmd_unit_layout_free(&unitLayout),
                 rmd_display_list_free(&displayList),
                 rmd_font_state_free(&state),
             ]

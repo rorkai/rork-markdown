@@ -1287,6 +1287,7 @@ fn a_line_box_takes_the_metrics_that_the_host_gives_its_fonts_as_they_are()
                 ascent: 8.5,
                 descent: 1.75,
                 leading: -1.5,
+                ..FontMetrics::default()
             }),
             ..latin_and_hebrew()?
         },
@@ -1295,6 +1296,7 @@ fn a_line_box_takes_the_metrics_that_the_host_gives_its_fonts_as_they_are()
                 ascent: 12.25,
                 descent: 2.375,
                 leading: 3.125,
+                ..FontMetrics::default()
             }),
             ..TestFont::new(&[("abcd", 500), (" ", 500)])
                 .line(1230, -230, 300)
@@ -1338,7 +1340,7 @@ fn a_font_whose_metrics_are_not_finite_fails_the_layout() -> Result<(), Box<dyn 
     let metrics = FontMetrics {
         ascent: 8.5,
         descent: 1.75,
-        leading: 0.0,
+        ..FontMetrics::default()
     };
     for invalid in [
         FontMetrics {
@@ -1351,6 +1353,10 @@ fn a_font_whose_metrics_are_not_finite_fails_the_layout() -> Result<(), Box<dyn 
         },
         FontMetrics {
             leading: f64::NEG_INFINITY,
+            ..metrics
+        },
+        FontMetrics {
+            underline_position: f64::NAN,
             ..metrics
         },
     ] {

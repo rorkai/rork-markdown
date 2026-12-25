@@ -11,6 +11,7 @@ use rork_markdown_layout::typesetter::Typesetter;
 use super::*;
 
 mod formulas;
+mod unit;
 
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
 /// without indents or tab stops.
@@ -25,6 +26,8 @@ const STYLE: RmdParagraphStyle = RmdParagraphStyle {
     default_tab_interval: 0.0,
     minimum_line_height: 0.0,
     line_spacing: 0.0,
+    paragraph_spacing_before: 0.0,
+    paragraph_spacing: 0.0,
     language: ptr::null(),
     language_len: 0,
 };
@@ -128,7 +131,8 @@ impl TestSource {
         RmdFontSource {
             context: Arc::into_raw(Arc::clone(self)).cast_mut().cast(),
             copy_table: Some(copy_table),
-            release_table: Some(release_table),
+            copy_outline: None,
+            release_owner: Some(release_owner),
             release_context: Some(release_context),
         }
     }
@@ -172,8 +176,44 @@ unsafe extern "C" fn copy_table(context: *mut c_void, tag: u32, out_table: *mut 
     unsafe { out_table.write(table) };
 }
 
-unsafe extern "C" fn release_table(owner: *mut c_void) {
-    // SAFETY: Each owner is a strong count that `copy_table` added, which the core releases once.
+/// The outline that [`copy_outline`] gives each glyph, a rectangle of 100 to 200 units right of the
+/// origin and from 300 units below the baseline to 500 units above it, with a curve on its right
+/// side that reaches 225 units.
+const OUTLINE: [RmdPathElement; 5] = [
+    step(0, [100.0, -300.0, 0.0, 0.0, 0.0, 0.0]),
+    step(1, [200.0, -300.0, 0.0, 0.0, 0.0, 0.0]),
+    step(2, [250.0, 100.0, 200.0, 500.0, 0.0, 0.0]),
+    step(1, [100.0, 500.0, 0.0, 0.0, 0.0, 0.0]),
+    step(4, [f32::NAN; 6]),
+];
+
+const fn step(kind: u8, points: [f32; 6]) -> RmdPathElement {
+    RmdPathElement { points, kind }
+}
+
+unsafe extern "C" fn copy_outline(context: *mut c_void, glyph: u16, out_outline: *mut RmdOutline) {
+    let context = context.cast_const().cast::<TestSource>();
+    if glyph == 0 {
+        return;
+    }
+    // SAFETY: The context is a strong count of a `TestSource` that the core holds until it calls
+    // `release_context`. The new strong count becomes the outline's owner.
+    unsafe {
+        (*context).tables_given.fetch_add(1, Ordering::SeqCst);
+        Arc::increment_strong_count(context);
+    }
+    let outline = RmdOutline {
+        elements: OUTLINE.as_ptr(),
+        count: OUTLINE.len(),
+        owner: context.cast_mut().cast(),
+    };
+    // SAFETY: The core passes valid storage for an outline.
+    unsafe { out_outline.write(outline) };
+}
+
+unsafe extern "C" fn release_owner(owner: *mut c_void) {
+    // SAFETY: Each owner is a strong count that `copy_table` or `copy_outline` added, which the core
+    // releases once.
     let source = unsafe { Arc::from_raw(owner.cast_const().cast::<TestSource>()) };
     source.tables_released.fetch_add(1, Ordering::SeqCst);
 }
@@ -765,6 +805,11 @@ fn line_metrics_that_are_not_finite_are_rejected() {
         ascent: 8.5,
         descent: 1.75,
         leading: -0.5,
+        background_ascent: 8.0,
+        background_descent: 1.75,
+        x_height: 5.0,
+        underline_position: -1.0,
+        underline_thickness: 0.5,
     };
     let mut released = 0;
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -779,6 +824,10 @@ fn line_metrics_that_are_not_finite_are_rejected() {
             },
             RmdFontMetrics {
                 leading: value,
+                ..metrics
+            },
+            RmdFontMetrics {
+                x_height: value,
                 ..metrics
             },
         ] {
@@ -907,6 +956,14 @@ fn a_layout_with_an_invalid_style_returns_no_display_list() {
         },
         RmdParagraphStyle {
             line_spacing: -1.0,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            paragraph_spacing_before: f64::NAN,
+            ..STYLE
+        },
+        RmdParagraphStyle {
+            paragraph_spacing: -1.0,
             ..STYLE
         },
         RmdParagraphStyle {

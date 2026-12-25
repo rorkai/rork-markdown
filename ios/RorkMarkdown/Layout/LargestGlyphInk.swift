@@ -23,6 +23,14 @@ package struct LargestGlyphInk: Equatable, Sendable {
     /// Creates the sizes of a layout without glyphs.
     package init() {}
 
+    /// Creates the sizes of a layout whose largest ink is known.
+    init(width: CGFloat, height: CGFloat, outlineArea: CGFloat, colorArea: CGFloat) {
+        self.width = width
+        self.height = height
+        self.outlineArea = outlineArea
+        self.colorArea = colorArea
+    }
+
     /// Adds the ink bounds of a glyph.
     ///
     /// - Parameters:

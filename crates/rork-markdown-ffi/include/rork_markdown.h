@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 22u
+#define RMD_ABI_VERSION 23u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -50,6 +50,11 @@
 #define RMD_PARSER_MATH_ALL 31u
 
 /**
+ * The index that stands for no background and for no link in an `RmdTextRun`.
+ */
+#define RMD_NO_INDEX 4294967295u
+
+/**
  * Bytes that a parser returns, such as a patch or an export.
  *
  * The buffer owns its bytes. Read them with `rmd_buffer_bytes` and free the buffer with
@@ -83,7 +88,7 @@ typedef struct RmdDisplayList RmdDisplayList;
  * kind, its math font and its text fonts, and with a fallback provider under that provider and
  * the paragraph's language too. A later layout of the same formula takes the box without
  * typesetting it again. The boxes take at most 256 KiB, and the box used least recently goes
- * first.
+ * first. The bounds of up to 4,096 glyphs stay with the state too, for the next unit.
  */
 typedef struct RmdFontState RmdFontState;
 
@@ -101,6 +106,16 @@ typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
  * its fields.
  */
 typedef struct RmdParser RmdParser;
+
+/**
+ * The lines of a unit and what they draw.
+ *
+ * Create one with `rmd_unit_layout_create` and free it with `rmd_unit_layout_free`. It never
+ * changes and stays valid after the font state and the display lists that it came from are freed.
+ * Every call that takes one, except the free call, may run on any thread at the same time as
+ * others.
+ */
+typedef struct RmdUnitLayout RmdUnitLayout;
 
 /**
  * A status code that every export except `rmd_abi_version` returns.
@@ -216,7 +231,7 @@ typedef struct {
   size_t len;
   /**
    * What keeps the bytes valid, such as the `CFData` that `CTFontCopyTable` returns. The core
-   * passes it to the source's `release_table` once it no longer reads the bytes.
+   * passes it to the source's `release_owner` once it no longer reads the bytes.
    */
   void *owner;
 } RmdFontTable;
@@ -228,14 +243,64 @@ typedef struct {
  * `CTFontTableTag` holds it, such as `0x636D6170` for `cmap`. `out_table` points to a table that
  * the core has set to null bytes, a length of 0 and a null owner, and the callback leaves it that
  * way when the font has no such table. Otherwise it writes the table, whose bytes must stay valid
- * and unchanged until the core passes `owner` to `release_table`. When the owner or
- * `release_table` is null, the core cannot release the table, and the bytes stay in use until the
+ * and unchanged until the core passes `owner` to `release_owner`. When the owner or
+ * `release_owner` is null, the core cannot release the table, and the bytes stay in use until the
  * core passes the context to `release_context`. When that callback or the context is null too,
  * they stay in use
  * until `rmd_font_state_free` returns, or until `rmd_font_state_add_font` returns when that call
  * fails. `out_table` is valid only during the call.
  */
 typedef void (*RmdCopyTableCallback)(void *context, uint32_t tag, RmdFontTable *out_table);
+
+/**
+ * A step along the outline of a glyph, from where the step before it ended.
+ *
+ * The steps are those of a `CGPath`. Positions are in font units from the origin of the glyph, with
+ * y growing up and without the font's matrix.
+ */
+typedef struct {
+  /**
+   * The x and the y of each point of the step in turn, of which a step with fewer points uses the
+   * first. A curve has its control points before its end.
+   */
+  float points[6];
+  /**
+   * What the step draws, as `CGPathElementType` numbers it. It is 0 to start a contour at a
+   * point, 1 for a line to a point, 2 for a quadratic curve with one control point, 3 for a cubic
+   * curve with two and 4 for a line back to the start of the contour.
+   */
+  uint8_t kind;
+} RmdPathElement;
+
+/**
+ * The outline of a glyph that a source gives the core.
+ */
+typedef struct {
+  /**
+   * The steps of the outline, or null for a glyph without one.
+   */
+  const RmdPathElement *elements;
+  /**
+   * The number of `elements`.
+   */
+  size_t count;
+  /**
+   * What keeps the steps valid. The core passes it to the source's `release_owner` once it has
+   * read them.
+   */
+  void *owner;
+} RmdOutline;
+
+/**
+ * Gives the core the outline of a glyph, as `CTFontCreatePathForGlyph` does.
+ *
+ * `out_outline` points to an outline that the core has set to null elements, a count of 0 and a
+ * null owner, and the callback leaves it that way for a glyph without an outline. Otherwise the
+ * elements must stay valid and unchanged until the core passes `owner` to `release_owner`, or until
+ * it passes the context to `release_context` when it cannot do the first. `out_outline` is valid
+ * only during the call.
+ */
+typedef void (*RmdCopyOutlineCallback)(void *context, uint16_t glyph, RmdOutline *out_outline);
 
 /**
  * Releases a pointer that the core no longer needs, such as a table's owner or a source's
@@ -247,8 +312,8 @@ typedef void (*RmdReleaseCallback)(void *pointer);
  * Where a font's tables come from, which is usually a `CTFont` that `CTFontCopyTable` reads.
  *
  * The core calls `copy_table` the first time it needs a table, which can be during any later
- * layout, on any thread and at the same time on several threads. It calls `release_table` once
- * for each table owner that it got, and `release_context` once after the last of them, both on
+ * layout, on any thread and at the same time on several threads. It calls `release_owner` once
+ * for each owner that it got, and `release_context` once after the last of them, both on
  * any thread. It never passes a null pointer to a release callback, so a null owner or context
  * is never released, and either release callback may be null when there is nothing to
  * release. The callbacks call no function of the core, because a layout inside `copy_table`
@@ -264,9 +329,17 @@ typedef struct {
    */
   RmdCopyTableCallback copy_table;
   /**
-   * Releases the owner of a table that `copy_table` gave.
+   * Gives the core the outline of a glyph of a font that has no `glyf`, `CFF ` or `CFF2` table,
+   * such as PingFang, whose `hvgl` table the core does not read. The core calls it as
+   * `copy_table`, and for the glyphs of no other font. It may be null, and the glyphs of such a
+   * font then count as glyphs without ink.
    */
-  RmdReleaseCallback release_table;
+  RmdCopyOutlineCallback copy_outline;
+  /**
+   * Releases the owner of a table that `copy_table` gave or of an outline that `copy_outline`
+   * gave.
+   */
+  RmdReleaseCallback release_owner;
   /**
    * Releases `context`.
    */
@@ -350,7 +423,8 @@ typedef struct {
 /**
  * How far a font instance's lines reach above and below the baseline and the space the font asks
  * for below them, in points, for the font at its size and matrix, as UIKit's `ascender`,
- * `descender` and `leading` give them.
+ * `descender` and `leading` give them, with the values that place what the font's text draws
+ * besides its glyphs.
  */
 typedef struct {
   /**
@@ -367,6 +441,30 @@ typedef struct {
    * counts as 0.
    */
   double leading;
+  /**
+   * The distance from the baseline up to the top of the background of the font's text, as
+   * `CTFontGetAscent` gives it. It differs from `ascent` where UIKit makes the lines of a font
+   * taller, as it does for Helvetica.
+   */
+  double background_ascent;
+  /**
+   * The distance from the baseline down to the bottom of the background of the font's text, as
+   * `CTFontGetDescent` gives it.
+   */
+  double background_descent;
+  /**
+   * The height of the font's lowercase letters, or 0 when the font gives none.
+   */
+  double x_height;
+  /**
+   * The distance from the baseline up to the center of an underline, negative for most fonts, as
+   * `CTFontGetUnderlinePosition` gives it.
+   */
+  double underline_position;
+  /**
+   * The thickness of an underline, as `CTFontGetUnderlineThickness` gives it.
+   */
+  double underline_thickness;
 } RmdFontMetrics;
 
 /**
@@ -821,6 +919,16 @@ typedef struct {
    */
   double line_spacing;
   /**
+   * The space in points above the first line, which `rmd_unit_layout_create` adds between two
+   * paragraphs. `rmd_display_list_create` does not add it, because it lays out one text alone.
+   */
+  double paragraph_spacing_before;
+  /**
+   * The space in points below the last line, which `rmd_unit_layout_create` adds between two
+   * paragraphs. `rmd_display_list_create` does not add it either.
+   */
+  double paragraph_spacing;
+  /**
    * The paragraph's language as a BCP 47 tag in UTF-8, such as `en` or `zh-Hans`, without a
    * null byte at the end. It is null with a length of 0 when the language is not known.
    *
@@ -951,6 +1059,352 @@ typedef struct {
    */
   RmdWritingDirection direction;
 } RmdGraphemeEdges;
+
+/**
+ * A stretch of a unit's text in one look.
+ *
+ * The host names colors and links by numbers of its own. Two stretches of text have one color
+ * exactly when their numbers are equal.
+ */
+typedef struct {
+  /**
+   * The distance in points from the baseline up to the top of the shape that the host draws over
+   * the stretch.
+   */
+  double shape_ascent;
+  /**
+   * The height of that shape in points.
+   */
+  double shape_height;
+  /**
+   * The offset in UTF-16 code units where the stretch ends. It starts where the one before it
+   * ends.
+   */
+  uint32_t end;
+  /**
+   * The color of the text.
+   */
+  uint32_t color;
+  /**
+   * The color behind the text, or `RMD_NO_INDEX` without one.
+   */
+  uint32_t background;
+  /**
+   * The link that the text belongs to, or `RMD_NO_INDEX` outside links.
+   */
+  uint32_t link;
+  /**
+   * The index of the font that the text asks for, which fallback can replace.
+   */
+  uint16_t font;
+  /**
+   * Whether a line strikes the text through.
+   */
+  bool is_struck;
+  /**
+   * Whether the text is underlined.
+   */
+  bool is_underlined;
+  /**
+   * Whether the text belongs to a formula, where a line break is a symbol.
+   */
+  bool is_formula;
+  /**
+   * Whether the host draws a shape over the stretch, such as the bullet of a list item, which
+   * the lines around stay clear of.
+   */
+  bool has_shape;
+  /**
+   * Whether the top of the shape moves to the nearest whole point of the unit.
+   */
+  bool is_shape_aligned;
+} RmdTextRun;
+
+/**
+ * The paragraphs of a block and the looks of their text.
+ */
+typedef struct {
+  /**
+   * The display lists of the paragraphs in the order of the text, each laid out with the
+   * separator that ends its paragraph.
+   */
+  const RmdDisplayList *const *paragraphs;
+  /**
+   * The number of `paragraphs`.
+   */
+  size_t paragraph_count;
+  /**
+   * The runs, which cover the text of all paragraphs in order.
+   */
+  const RmdTextRun *runs;
+  /**
+   * The number of `runs`.
+   */
+  size_t run_count;
+  /**
+   * Whether a part of a formula that is wider than its line scrolls on a card of its own, so
+   * that the ink of the unit leaves that line out.
+   */
+  bool scrolls_formulas;
+} RmdUnit;
+
+/**
+ * Two edges or two heights in points. The start lies past the end when there is nothing between
+ * them, as for the ink of a line without any.
+ */
+typedef struct {
+  /**
+   * The left edge or the top.
+   */
+  double start;
+  /**
+   * The right edge or the bottom.
+   */
+  double end;
+} RmdSpan;
+
+/**
+ * A line of a unit, in points from the top left corner of the unit with y growing down.
+ */
+typedef struct {
+  /**
+   * The top of the line's box.
+   */
+  double top;
+  /**
+   * The height of the line's box with the space below the line, apart from the spacing before the
+   * next paragraph.
+   */
+  double height;
+  /**
+   * The left edge of the line's text.
+   */
+  double left;
+  /**
+   * The width of the line's text, without the whitespace at its end.
+   */
+  double width;
+  /**
+   * The right edge of the line's text with the whitespace at its end.
+   */
+  double reach;
+  /**
+   * The baseline.
+   */
+  double baseline;
+  /**
+   * How far below its place in its display list the line lies.
+   */
+  double offset;
+  /**
+   * The heights of the ink of the line's glyphs.
+   */
+  RmdSpan ink;
+  /**
+   * The heights that the backgrounds, the strikethroughs, the underlines and the shapes of the
+   * line span at 1, 2 and 3 pixels per point.
+   */
+  RmdSpan painted;
+  /**
+   * The heights where a point finds the line. They are equal when the ink of other lines covers
+   * the line.
+   */
+  RmdSpan held;
+  /**
+   * The left and right edges of the line's glyphs, formulas, strikethroughs and underlines.
+   */
+  RmdSpan drawn;
+  /**
+   * The index of the line's paragraph.
+   */
+  uint32_t paragraph;
+  /**
+   * The index in the paragraph's display list of the line group that holds the line.
+   */
+  uint32_t line_group;
+  /**
+   * The index of the line in its line group.
+   */
+  uint32_t line;
+  /**
+   * How many line groups hold a part of the line. Each part after the first is the first line of
+   * the next line group.
+   */
+  uint32_t part_count;
+  /**
+   * The offset in UTF-16 code units of the line's first character.
+   */
+  uint32_t text_start;
+  /**
+   * Whether the line's paragraph runs from right to left.
+   */
+  bool is_right_to_left;
+} RmdUnitLine;
+
+/**
+ * A rectangle that a unit draws, in points from the top left corner of the unit.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double x;
+  /**
+   * The top.
+   */
+  double y;
+  /**
+   * The width.
+   */
+  double width;
+  /**
+   * The height.
+   */
+  double height;
+  /**
+   * For the bar of a radical, the baseline of the radical sign that it continues, and not a
+   * number for any other rectangle.
+   *
+   * A renderer that moves glyphs to whole pixels moves the bar as far as the sign, so that the
+   * two meet.
+   */
+  double sign_baseline;
+  /**
+   * The color, as `RmdTextRun` names it.
+   */
+  uint32_t color;
+  /**
+   * The index of the line.
+   */
+  uint32_t line;
+  /**
+   * What the rectangle draws, as `docs/DisplayList.md` numbers it. It is 1 for a background, 2
+   * for an underline, 3 for a strikethrough and 4 for a rule of a formula.
+   */
+  uint8_t kind;
+} RmdUnitRectangle;
+
+/**
+ * Where a stretch of text lies on a line, in points from the left edge of the unit.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double left;
+  /**
+   * The right edge.
+   */
+  double right;
+  /**
+   * The number of the link, or the index of the run with the shape.
+   */
+  uint32_t source;
+  /**
+   * The index of the line.
+   */
+  uint32_t line;
+} RmdTextExtent;
+
+/**
+ * What a unit layout holds, which `rmd_unit_layout_contents` gives. The pointers stay valid until
+ * the layout is freed, and each is null when its count is 0.
+ */
+typedef struct {
+  /**
+   * The lines from top to bottom.
+   */
+  const RmdUnitLine *lines;
+  /**
+   * The number of `lines`.
+   */
+  size_t line_count;
+  /**
+   * The backgrounds of the text in the order of the lines.
+   */
+  const RmdUnitRectangle *backgrounds;
+  /**
+   * The number of `backgrounds`.
+   */
+  size_t background_count;
+  /**
+   * The rules of the formulas in the order of the lines.
+   */
+  const RmdUnitRectangle *formula_rules;
+  /**
+   * The number of `formula_rules`.
+   */
+  size_t formula_rule_count;
+  /**
+   * Where the links lie, link after link in the order of the text, and each of them line after
+   * line.
+   */
+  const RmdTextExtent *links;
+  /**
+   * The number of `links`.
+   */
+  size_t link_count;
+  /**
+   * Where the runs with a shape lie, in the order of the text.
+   */
+  const RmdTextExtent *shapes;
+  /**
+   * The number of `shapes`.
+   */
+  size_t shape_count;
+  /**
+   * About how many bytes of memory the layout takes.
+   */
+  size_t byte_count;
+  /**
+   * The height of the unit in whole points, which holds the box of every line.
+   */
+  double height;
+  /**
+   * The distance from the top of the unit to where the text after it starts.
+   */
+  double advance;
+  /**
+   * The heights of the ink that the units around stay clear of. They leave out what glyphs such
+   * as U+2502 draw past their line to join the lines around it.
+   */
+  RmdSpan clear_ink;
+  /**
+   * The left and right edges of what the unit draws apart from its shapes. They and the
+   * members below leave out the lines that scroll on cards of their own.
+   */
+  RmdSpan drawn;
+  /**
+   * How far the ink of a glyph reaches from the glyph's origin, to the left as a distance of at
+   * most 0 and to the right.
+   */
+  RmdSpan glyph_reach;
+  /**
+   * The width of the widest ink of a glyph.
+   */
+  double glyph_width;
+  /**
+   * The height of the tallest ink of a glyph.
+   */
+  double glyph_height;
+  /**
+   * The largest area of the ink of a glyph from a font without color glyphs.
+   */
+  double outline_area;
+  /**
+   * The largest area of the ink of a glyph from a font with color glyphs.
+   */
+  double color_area;
+  /**
+   * Whether a line draws the outline of a glyph from a font with color glyphs, such as the lone
+   * regional indicator of a flag that is still streaming in. It counts every line.
+   */
+  bool has_outlines_of_color_fonts;
+  /**
+   * Whether a line has a strikethrough or an underline.
+   */
+  bool is_decorated;
+} RmdUnitContents;
 
 /**
  * A part of a text, in UTF-16 code units from the start of the text.
@@ -2266,6 +2720,102 @@ RmdStatus rmd_display_list_formulas_shown_as_source(const RmdDisplayList *displa
  * and no pointer from `rmd_display_list_line_group_bytes` is read once the call begins.
  */
 RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
+
+/**
+ * Stacks the paragraphs of a unit and places what their text draws besides its glyphs.
+ *
+ * The paragraphs share one text, in which each holds the separator that ends it, and the offsets of
+ * the runs count from its start. A line keeps its paragraph's line spacing below it, the spacing
+ * before a paragraph lies above its first line, and the spacing after it below its last line. A
+ * line grows above its glyphs by whole points where its ink would reach into the ink of an earlier
+ * paragraph, or where a background, a strikethrough, an underline or a shape on it would reach into
+ * the ink of an earlier line, or its ink into those of one. The lines below it move down by as
+ * much.
+ *
+ * The state keeps the bounds of the glyphs that it measures here for the next unit.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `state`, `unit` or `out_layout` is null, when an
+ * array is null with a nonzero count, and when a paragraph is null. It returns the same when the
+ * ends of the runs decrease or the last one is not the length of the text, when a run names a font
+ * that the state does not hold, when a shape has a value that is not finite, and when the text is
+ * 4 GiB or longer. A panic leaves `*out_layout` null, and there is nothing to free.
+ *
+ * # Safety
+ *
+ * `state` is null or a font state from `rmd_font_state_create` that is not being freed. `unit` is
+ * null or points to a readable unit whose `paragraphs` points to `paragraph_count` readable
+ * pointers unless `paragraph_count` is 0, and whose `runs` points to `run_count` readable runs
+ * unless `run_count` is 0. Each of those pointers is null or holds a display list that
+ * `rmd_display_list_create` laid out with `state` and that is not being freed. The unit and its
+ * arrays stay unchanged until the call returns. `out_layout` is null or points to aligned storage
+ * for a pointer, which may be uninitialized and which nothing else reads or writes until the call
+ * returns.
+ */
+RmdStatus rmd_unit_layout_create(const RmdFontState *state,
+                                 const RmdUnit *unit,
+                                 RmdUnitLayout **out_layout);
+
+/**
+ * Gives what a unit layout holds.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_contents` is null. A panic leaves
+ * `*out_contents` without lines.
+ *
+ * # Safety
+ *
+ * `layout` is null or a unit layout from `rmd_unit_layout_create` that is not being freed, and
+ * nothing reads the pointers of `*out_contents` once it is. `out_contents` is null or points to
+ * aligned storage for the contents, which may be uninitialized and which nothing else reads or
+ * writes during the call.
+ */
+RmdStatus rmd_unit_layout_contents(const RmdUnitLayout *layout, RmdUnitContents *out_contents);
+
+/**
+ * Places the strikethroughs and the underlines of a unit at a scale.
+ *
+ * They come in the order of the lines, with the strikethroughs of a line before its underlines.
+ * They lie on whole pixels from the baseline, and an underline breaks around the ink of the glyphs
+ * that cross it.
+ *
+ * The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
+ * number of rectangles, which can exceed `capacity`. A caller whose array was too small calls again
+ * with a larger one. `out_rectangles` may be null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_count` is null, when
+ * `out_rectangles` is null with a nonzero capacity, and when `scale` is not finite and positive. A
+ * panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `layout` is null or a unit layout from `rmd_unit_layout_create` that is not being freed.
+ * `out_rectangles` points to `capacity` writable rectangles unless `capacity` is 0, and they may be
+ * uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the call.
+ */
+RmdStatus rmd_unit_layout_decorations(const RmdUnitLayout *layout,
+                                      double scale,
+                                      RmdUnitRectangle *out_rectangles,
+                                      size_t capacity,
+                                      size_t *out_count);
+
+/**
+ * Frees a unit layout and sets the caller's pointer to null.
+ *
+ * The call takes ownership of the layout that `*layout` holds, and the pointer is invalid once the
+ * call begins, whatever status it returns.
+ *
+ * If `layout` itself is null, the call returns `RMD_INVALID_ARGUMENT`. If it points to a null
+ * pointer, the call does nothing and returns `RMD_OK`, so freeing again through the same cleared
+ * pointer is safe. If freeing the layout panics, the call returns `RMD_PANIC` and the rest of it
+ * leaks.
+ *
+ * # Safety
+ *
+ * `layout` is null or points to a pointer that is null or holds a unit layout from
+ * `rmd_unit_layout_create`. No other thread is using that layout, nothing else frees it, and no
+ * pointer from `rmd_unit_layout_contents` is read once the call begins.
+ */
+RmdStatus rmd_unit_layout_free(RmdUnitLayout **layout);
 
 /**
  * Finds the words that a table column should be wide enough for, in UTF-16 code units. A host
