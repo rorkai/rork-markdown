@@ -1986,35 +1986,14 @@ package final class CoreBlockLayout: UnitLayout {
         guard !range.isEmpty else {
             return
         }
-        let top = Self.pixelAligned(boxTop(ofLines: range), in: context)
-        let bottom = Self.pixelAligned(boxBottom(ofLines: range), in: context)
         let heights = Self.heightsDrawn(in: context)
         var rectangles = blockDrawing.textRectangles(
             lines: range,
             drawingIn: heights,
             scale: Self.scale(of: context)
         )
-        let rulesByLine = shapes.rulesByLine
-        for index in shapes.ruleIndices(lines: range) {
-            let rule = shapes.rules[index].frame
-            let continuesAbove =
-                range.lowerBound > 0 && rulesByLine[range.lowerBound - 1].contains(index)
-            let continuesBelow =
-                range.upperBound < rulesByLine.count
-                && rulesByLine[range.upperBound].contains(index)
-            let visibleTop = continuesAbove ? max(rule.minY, top) : rule.minY
-            let visibleBottom = continuesBelow ? min(rule.maxY, bottom) : rule.maxY
-            let visible = CGRect(
-                x: rule.minX,
-                y: visibleTop,
-                width: rule.width,
-                height: max(0, visibleBottom - visibleTop)
-            )
-            if !visible.isEmpty {
-                rectangles.append(
-                    TextRectangle(kind: .rule, frame: visible, color: shapes.rules[index].color)
-                )
-            }
+        rectangles += ruleParts(besideLines: range).compactMap { part in
+            part.rectangle { Self.pixelAligned($0, in: context) }
         }
         rectangles += shapes.listMarkerRectangles(lines: range)
         let runs = blockDrawing.glyphRuns(
@@ -2025,6 +2004,80 @@ package final class CoreBlockLayout: UnitLayout {
         traits.performAsCurrent {
             GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
         }
+    }
+
+    /// The part of a rule that a run of lines draws.
+    private struct RulePart: Equatable {
+        var x: CGFloat
+        var width: CGFloat
+        var color: UIColor
+
+        /// Where the rule starts, or a point above the lines if it starts higher, which changes
+        /// nothing that they draw.
+        var top: CGFloat
+
+        /// Where the rule ends, or a point below the lines if it ends lower.
+        var bottom: CGFloat
+
+        /// Where the lines start if the rule goes on above them.
+        var topCut: CGFloat?
+
+        /// Where the lines end if the rule goes on below them.
+        var bottomCut: CGFloat?
+
+        /// Returns the rectangle that draws the part.
+        ///
+        /// - Parameter pixelAligned: Moves a cut to the nearest edge of a pixel, which lies up to
+        ///   half a point away.
+        /// - Returns: The rectangle, or `nil` if it is empty.
+        func rectangle(pixelAligned: (CGFloat) -> CGFloat) -> TextRectangle? {
+            let top = max(top, topCut.map(pixelAligned) ?? top)
+            let bottom = min(bottom, bottomCut.map(pixelAligned) ?? bottom)
+            let frame = CGRect(x: x, y: top, width: width, height: max(0, bottom - top))
+            return frame.isEmpty ? nil : TextRectangle(kind: .rule, frame: frame, color: color)
+        }
+    }
+
+    /// Returns the parts of the block's rules that a run of lines draws, in the order of the rules.
+    private func ruleParts(besideLines range: Range<Int>) -> [RulePart] {
+        let rulesByLine = shapes.rulesByLine
+        let linesTop = boxTop(ofLines: range)
+        let linesBottom = boxBottom(ofLines: range)
+        return shapes.ruleIndices(lines: range).map { index in
+            let rule = shapes.rules[index]
+            let continuesAbove =
+                range.lowerBound > 0 && rulesByLine[range.lowerBound - 1].contains(index)
+            let continuesBelow =
+                range.upperBound < rulesByLine.count
+                && rulesByLine[range.upperBound].contains(index)
+            return RulePart(
+                x: rule.frame.minX,
+                width: rule.frame.width,
+                color: rule.color,
+                top: continuesAbove ? max(rule.frame.minY, linesTop - 1) : rule.frame.minY,
+                bottom: continuesBelow ? min(rule.frame.maxY, linesBottom + 1) : rule.frame.maxY,
+                topCut: continuesAbove ? linesTop : nil,
+                bottomCut: continuesBelow ? linesBottom : nil
+            )
+        }
+    }
+
+    package var comparedColors: [UIColor] { blockDrawing.colors }
+
+    package func draws(
+        lines range: Range<Int>,
+        like other: any UnitLayout,
+        scale: CGFloat
+    ) -> Bool {
+        guard let other = other as? CoreBlockLayout,
+            lines.indices.contains(range), other.lines.indices.contains(range)
+        else {
+            return false
+        }
+        return blockDrawing.drawsText(onLines: range, like: other.blockDrawing, scale: scale)
+            && ruleParts(besideLines: range) == other.ruleParts(besideLines: range)
+            && shapes.listMarkerRectangles(lines: range)
+                == other.shapes.listMarkerRectangles(lines: range)
     }
 
     /// Returns the glyphs that ``draw(_:in:for:)`` draws into a band of heights for a card.
