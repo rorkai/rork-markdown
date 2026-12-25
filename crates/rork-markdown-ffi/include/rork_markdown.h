@@ -2890,9 +2890,10 @@ RmdStatus rmd_unit_layout_contents(const RmdUnitLayout *layout, RmdUnitContents 
  * Places the strikethroughs and the underlines of some lines of a unit at a scale.
  *
  * They come in the order of the lines, with the strikethroughs of a line before its underlines.
- * They lie on whole pixels from the baseline, and an underline breaks around the ink of the glyphs
- * that cross it. The work grows with the `line_count` lines from `first_line` on, not with the
- * unit, and lines past the last one of the unit have none.
+ * They lie on whole pixels from the baseline, except an underline that joins fonts whose
+ * underlines differ in thickness. Its top and bottom can lie on half pixels. An underline breaks
+ * around the ink of the glyphs that cross it. The work grows with the `line_count` lines from
+ * `first_line` on, not with the unit, and lines past the last one of the unit have none.
  *
  * The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
  * number of rectangles, which can exceed `capacity`. A caller whose array was too small calls again

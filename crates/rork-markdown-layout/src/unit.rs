@@ -252,8 +252,10 @@ impl UnitLayout {
     /// Returns the strikethroughs and the underlines of some lines at `scale` pixels per point, in
     /// the order of the lines, with the strikethroughs of a line before its underlines.
     ///
-    /// They lie on whole pixels from the baseline. An underline breaks around the ink of the glyphs
-    /// that cross it.
+    /// They lie on whole pixels from the baseline, except an underline that joins fonts whose
+    /// underlines differ in thickness. Its top and bottom can lie on half pixels, where TextKit 2
+    /// draws them too (iOS 27.2 simulator, 2026-12-25). An underline breaks around the ink of the
+    /// glyphs that cross it.
     #[must_use]
     pub fn decorations(&self, lines: Range<usize>, scale: f64) -> Vec<Rectangle> {
         self.decorations.rectangles(&lines, scale)
