@@ -18,7 +18,7 @@ struct HTMLExcerpt {
         /// The records of the containers, then the unit's own.
         var records: [PatchRecord]
 
-        /// The UTF-16 offsets of what each record shows, as ``BlockText/recordRanges`` gives them.
+        /// The UTF-16 offsets of what each record shows, which never lie inside a grapheme cluster.
         var ranges: [Range<Int>?]
 
         /// The index in the block of the first record of the unit's own.

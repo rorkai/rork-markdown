@@ -2303,7 +2303,7 @@ package final class MarkdownSurfaceView: UIView {
                             scale: scale
                         )
                         tile.frame = frame
-                        if part.run != nil {
+                        if part.run != nil, !stripsDraw || !isInStrips {
                             fadingAreas = fadingAreas ?? self.fadingAreas(of: unit, in: reply)
                             if let fadingAreas {
                                 tile.fadeIn(fadingAreas)
@@ -2390,10 +2390,10 @@ package final class MarkdownSurfaceView: UIView {
     /// Finds the content that the reply gained since the last pass, and schedules its fade.
     ///
     /// The first pass that shows the reply only notes where its text ends, because nothing in it is
-    /// new to the reader. The same holds for text that arrives while the end of the reply lies
-    /// further than half a screen from the visible area. A row that joins a table fades in as one
-    /// piece, and so does a card that the view did not show before. The text of a block that waits
-    /// for its layout stays new when a view of the app below it shows first.
+    /// new to the reader. Blocks that arrive further than half a screen from the visible area do not
+    /// fade in either. A row that joins a table fades in as one piece, and so does a card that the
+    /// view did not show before. The text of a block that waits for its layout stays new when a view
+    /// of the app below it shows first.
     ///
     /// - Parameters:
     ///   - reply: The reply that the view shows.
@@ -4498,6 +4498,9 @@ package final class MarkdownSurfaceView: UIView {
             let hasMoved = cardScrolls[id]?.hasMoved
             card.drawsCard = !isInStrips || hasMoved == true
             card.contentView.isHidden = isInStrips && hasMoved == false
+            if isInStrips, hasMoved != nil {
+                card.fadeStart = nil
+            }
         }
     }
 

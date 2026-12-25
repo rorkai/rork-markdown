@@ -13,6 +13,9 @@ struct SourcedText {
     /// space, which also comes from the paragraph's start.
     private var sources: [Int] = []
 
+    /// The offset in the source after the last formula or image that shows.
+    private var wholeEnd = 0
+
     /// The grapheme clusters of the text, or `nil` when every code unit is one.
     private let clusters: GraphemeClusterBoundaries?
 
@@ -25,9 +28,10 @@ struct SourcedText {
     /// the unit shows no text.
     ///
     /// The parser holds back the end of a text that can still change its meaning, such as the text
-    /// of a link without an address. This offset lies before the text that waits.
+    /// of a link without an address. This offset lies before the text that waits. A formula or an
+    /// image counts with all of its source once anything of it shows.
     var sourceEnd: Int? {
-        sources.last.map { $0 + 1 }
+        sources.last.map { max($0 + 1, wholeEnd) }
     }
 
     /// Finds where the text of a unit comes from.
@@ -62,7 +66,12 @@ struct SourcedText {
             }
             fill(upTo: content.lowerBound, from: start)
             if showsWhole(record, in: content) {
-                fill(upTo: content.upperBound, from: Self.source(ofWhole: start))
+                let isVisible = !self.text[content].allSatisfy(Self.isInvisible)
+                fill(
+                    upTo: content.upperBound,
+                    from: isVisible ? Self.source(ofWhole: start) : start
+                )
+                wholeEnd = isVisible ? Int(record.end) : wholeEnd
                 index = end
                 continue
             }
@@ -84,8 +93,9 @@ struct SourcedText {
     /// source only as a whole.
     ///
     /// A paragraph that waits for the end of its first formula or image shows no text yet, and what
-    /// it shows comes from its first code unit. The formula or the image comes from the one after
-    /// that, so it is new when it shows.
+    /// it shows comes from its first code unit. The same holds for a formula of which only the
+    /// opening mark is there. The formula or the image comes from the code unit after that, so it is
+    /// new when it shows.
     ///
     /// - Parameter start: The offset in the source where the formula or the image starts.
     /// - Returns: A UTF-16 offset in the source.
@@ -193,9 +203,12 @@ struct SourcedText {
     }
 
     private static func isWhitespace(_ unit: UInt16) -> Bool {
-        switch unit {
-        case 0x09, 0x0A, 0x0D, 0x20, 0x2028, 0x2029: true
-        default: false
-        }
+        Unicode.Scalar(unit)?.properties.isWhitespace ?? false
+    }
+
+    /// Returns whether a code unit is one that a formula shows before its first letter, which is a
+    /// mark for the direction of its text or a zero-width space.
+    private static func isInvisible(_ unit: UInt16) -> Bool {
+        unit == 0x200B || (0x2066...0x2069).contains(unit)
     }
 }

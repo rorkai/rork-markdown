@@ -120,6 +120,12 @@ private let growths = [
         newText: " here"
     ),
     Growth(
+        testDescription: "a formula of which only the mark shows",
+        text: "Let \\(",
+        added: "x",
+        newText: "\u{2066}x"
+    ),
+    Growth(
         testDescription: "a character reference",
         text: "Fish &amp; chips",
         added: " &amp; peas",

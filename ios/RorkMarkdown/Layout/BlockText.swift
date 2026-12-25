@@ -322,7 +322,8 @@ package struct BlockText {
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image. An image in a table cell always shows its
     ///     alternative text.
-    ///   - locatesRecords: Whether to fill ``recordRanges``, which only copying needs.
+    ///   - locatesRecords: Whether to fill ``recordRanges``, which only copying and the fade of new
+    ///     text need.
     package init(
         block: PatchBlock,
         source: SourceSpan,
