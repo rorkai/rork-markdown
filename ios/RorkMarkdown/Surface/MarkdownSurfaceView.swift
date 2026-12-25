@@ -5618,12 +5618,30 @@ private final class ReaderPlace {
     /// place.
     private var followsOtherContent = false
 
-    /// Where the first visible cell of a table view was before the content changed its height.
+    /// Whether the views scroll to the end when the content of a table view changes its height.
+    private var followsContentHeight: Bool {
+        followsOtherContent || scrollsAfterContentGrows
+    }
+
+    /// Where the first visible cell of a table view was at some moment.
     private struct FirstCell {
         /// The cell, or `nil` if no cell was in the visible area.
         weak var cell: UITableViewCell?
         let top: CGFloat
         let contentHeight: CGFloat
+
+        /// Notes where the first visible cell is.
+        ///
+        /// It reads the subviews, because the table view can be in the middle of an update.
+        @MainActor
+        init(of table: UITableView) {
+            cell = table.subviews.lazy
+                .compactMap { $0 as? UITableViewCell }
+                .filter { !$0.isHidden && $0.frame.intersects(table.bounds) }
+                .min { $0.frame.minY < $1.frame.minY }
+            top = (cell?.frame.minY ?? 0) - table.bounds.minY
+            contentHeight = table.contentSize.height
+        }
 
         /// Returns whether the cell is where UIKit leaves it when the content changes its height.
         ///
@@ -5641,13 +5659,29 @@ private final class ReaderPlace {
         }
     }
 
-    /// The first visible cell of a table view before the content changed its height for a reader who
-    /// followed the end, or `nil` if it has not changed in the current work of the main actor.
-    private var firstCellBeforeResize: FirstCell?
+    /// What the views note about a table view from the first change of its content until it has laid
+    /// out its rows, for a reader who followed the end before.
+    private struct PendingLayout {
+        /// The first visible cell before the change and after each scroll of the views since then.
+        var firstCells: [FirstCell]
 
-    /// Whether an animated scroll of a table view ran when the size of its content last began to
-    /// change.
-    private var animatedBeforeResize = false
+        /// The offset at which the table view last reported a move that put its first visible row out
+        /// of place, or `nil` if it reported none.
+        var offsetWithRowOutOfPlace: CGFloat?
+
+        /// Whether the views followed the height of the content when one of the changes began.
+        var followedHeight = false
+    }
+
+    /// The layout of the rows that the views wait for, or `nil` if the content of the table view has
+    /// not changed in the current work of the main actor.
+    private var pendingLayout: PendingLayout?
+
+    /// Whether the views follow the height of the content, or followed it when it changed earlier in
+    /// the current work of the main actor.
+    private var hasFollowedHeight: Bool {
+        followsContentHeight || pendingLayout?.followedHeight == true
+    }
 
     /// Whether a table view lays out its rows right after the views scrolled it to its new end.
     private var isLayingOutAfterScroll = false
@@ -5655,9 +5689,9 @@ private final class ReaderPlace {
     /// Whether a Markdown view scrolls the scroll view.
     private var isScrolling = false
 
-    /// Whether the animation that scrolls the scroll view has been past the end of the content, as
-    /// UIKit's return to the end is.
-    private var animationWasPastEnd = false
+    /// Whether UIKit itself started the animation that scrolls the scroll view, or `nil` if none runs
+    /// or the views cannot tell yet.
+    private var isAnimationOfUIKit: Bool?
 
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
@@ -5722,10 +5756,16 @@ private final class ReaderPlace {
         }
     }
 
-    /// Removes a Markdown view that leaves the scroll view.
+    /// Removes a Markdown view that leaves the scroll view or stops scrolling it.
+    ///
+    /// Once the last view stops, a table view that waits for ``layOutRows(of:)`` keeps its offset. A
+    /// view that only leaves with its cell does not change that.
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
         stopMovingWithText(of: view)
+        if !view.keepsVisibleContentInPlace, views.allObjects.isEmpty {
+            pendingLayout = nil
+        }
     }
 
     /// Takes the place from the scroll view when the reader takes hold of it by a touch or by
@@ -5734,7 +5774,7 @@ private final class ReaderPlace {
         isAboveEndAfterTouch = false
         movedToEndInBounce = false
         followsOtherContent = false
-        firstCellBeforeResize = nil
+        pendingLayout = nil
         take(from: scrollView)
         observedOffset = scrollView.contentOffset.y
         for view in views.allObjects {
@@ -5869,9 +5909,11 @@ private final class ReaderPlace {
     /// width or because a row takes a new height does not count, and neither does a scroll by a
     /// Markdown view.
     ///
-    /// An app that puts the offset back to where it was before the views scrolled also puts the first
-    /// visible row back in its place, so a table view that waits for ``layOutRows(of:)`` stops
-    /// waiting here.
+    /// A move that puts the first visible row of a table view out of place can be the app's, but UIKit
+    /// also makes one for a row above that gets shorter, before it moves the rows (iOS 26.5 and 27.2
+    /// simulators, 2026-12-25). So the place notes the offset, and ``layOutRows(of:)`` decides. An
+    /// app that puts the offset back to where it was before the views scrolled puts the row back too,
+    /// so the offset tells it here.
     func offsetDidMove(in scrollView: UIScrollView) {
         defer {
             observedOffset = scrollView.contentOffset.y
@@ -5883,7 +5925,7 @@ private final class ReaderPlace {
             return
         }
         if scrollView.contentOffset.y == offsetBeforeMove {
-            firstCellBeforeResize = nil
+            pendingLayout = nil
         }
         noteAnimation(of: scrollView)
         let place = placeBeforeMove(in: scrollView)
@@ -5893,6 +5935,10 @@ private final class ReaderPlace {
             return
         }
         take(from: scrollView)
+        endAnimationOfUIKit(in: scrollView)
+        if !followsEnd, let table = scrollView as? UITableView, !isFirstRowInPlace(in: table) {
+            pendingLayout?.offsetWithRowOutOfPlace = offset
+        }
         placeBeforeMove = place
         if followsEnd, isAboveEndAfterTouch, scrollView.isDecelerating {
             isAboveEndAfterTouch = false
@@ -5923,16 +5969,42 @@ private final class ReaderPlace {
             && scrollView.contentOffset.y <= 1 - scrollView.adjustedContentInset.top
     }
 
-    /// Notes whether the animation that scrolls the scroll view has been past the end.
+    /// Notes whether UIKit itself started the animation that scrolls the scroll view.
     ///
-    /// An app's scroll from the end to an earlier message never is, so the views tell it from
-    /// UIKit's return to the end and leave it alone. A move that UIKit makes before the content
-    /// grows can look as if the offset were past the end, so it must not count here.
+    /// In a table view, UIKit starts its own animations only while the content changes its size, so
+    /// any other one is the app's (iOS 26.5 and 27.2 simulators, 2026-12-25).
+    ///
+    /// In any other scroll view, UIKit's return to the end is the animation that has been past the
+    /// end. An app's scroll from the end to an earlier message gets past the end only if a row gets
+    /// shorter meanwhile. Otherwise the views leave it alone. A move that UIKit makes before the
+    /// content grows can look as if the offset were past the end, so it must not count here.
     private func noteAnimation(of scrollView: UIScrollView) {
-        animationWasPastEnd =
-            scrollView.isScrollAnimating
-            && (animationWasPastEnd
-                || scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1)
+        guard scrollView.isScrollAnimating else {
+            isAnimationOfUIKit = nil
+            return
+        }
+        if scrollView is UITableView {
+            isAnimationOfUIKit = isAnimationOfUIKit ?? isResizing
+        } else if scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1 {
+            isAnimationOfUIKit = true
+        }
+    }
+
+    /// Ends the animation that UIKit itself started in a table view if the views will scroll to the
+    /// end, or if the reader follows the end and is not past it.
+    ///
+    /// It ends before the app can start one of its own, which would look the same. It would also go
+    /// on to an offset that belongs to earlier heights of the rows, which can be above the end
+    /// (iOS 26.5 and 27.2 simulators, 2026-12-25).
+    private func endAnimationOfUIKit(in scrollView: UIScrollView) {
+        guard isAnimationOfUIKit == true, scrollView is UITableView,
+            pendingLayout != nil && hasFollowedHeight
+                || followsEnd && !isPastEnd(of: scrollView)
+        else {
+            return
+        }
+        scrollView.stopScrollingAndZooming()
+        isAnimationOfUIKit = nil
     }
 
     /// Returns the number of rows in a collection view, which is 0 for any other scroll view.
@@ -6031,27 +6103,28 @@ private final class ReaderPlace {
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
     func contentSizeChanges(in scrollView: UIScrollView, isPrior: Bool) {
         guard !isPrior else {
-            heightBeforeResize = heightBeforeResize ?? scrollView.contentSize.height
             if let table = scrollView as? UITableView {
-                animatedBeforeResize = table.isScrollAnimating
+                noteAnimation(of: table)
                 returnToEndAfterLayout(of: table)
+                if followsContentHeight {
+                    pendingLayout?.followedHeight = true
+                }
             }
+            heightBeforeResize = heightBeforeResize ?? scrollView.contentSize.height
             return
         }
         guard let heightBeforeResize else {
             return
         }
-        self.heightBeforeResize = nil
-        if firstCellBeforeResize != nil, !animatedBeforeResize, scrollView.isScrollAnimating {
-            scrollView.stopScrollingAndZooming()
-        }
         noteAnimation(of: scrollView)
+        self.heightBeforeResize = nil
         defer { noteWhetherAtEnd(of: scrollView) }
         if scrollView is UITableView, !followsEnd, !takesNextChange,
             scrollView.contentOffset.y == offset
         {
             take(from: scrollView)
         }
+        endAnimationOfUIKit(in: scrollView)
         let end = Self.end(of: scrollView, growth: 0)
         if followsEnd, scrollView.isDecelerating, offset > lastEnd + 1,
             abs(scrollView.contentOffset.y - end) < 1
@@ -6125,31 +6198,27 @@ private final class ReaderPlace {
     /// UIKit can put the offset back once more in the next layout pass, for example if a row went
     /// away shortly before (iOS 27.2 simulator, 2026-12-24). That pass therefore follows at once,
     /// so ``undidMove(_:isReported:)`` can tell it from a scroll by the app, and no frame shows the
-    /// old offset.
-    /// Rows that come on screen in it can change the height of the content again, and the views
-    /// then scroll once more in the same way.
+    /// old offset. Rows that come on screen in it can change the height of the content again, and the
+    /// views then scroll once more in the same way. The task keeps the place alive, because no row
+    /// with a Markdown view may be on screen by then.
+    ///
+    /// The app can add a row in the same moment as the text of a reply, and the views learn of the
+    /// text only after the content has changed its height. So whether they follow the end is known
+    /// only once the main actor has finished. UIKit also does not report every move of the offset, so
+    /// the place takes the offset as seen once the row turns out to be in place.
     private func returnToEndAfterLayout(of table: UITableView) {
-        guard firstCellBeforeResize == nil, followsOtherContent || scrollsAfterContentGrows,
-            followsEnd, !isTouched(table), !table.isDecelerating
-        else {
+        guard pendingLayout == nil, followsEnd, !isTouched(table), !table.isDecelerating else {
             return
         }
-        let cell = Self.firstCell(of: table)
-        firstCellBeforeResize = FirstCell(
-            cell: cell,
-            top: (cell?.frame.minY ?? 0) - table.bounds.minY,
-            contentHeight: table.contentSize.height
-        )
-        Task { [weak self, weak table] in
-            guard let self else {
-                return
-            }
+        pendingLayout = PendingLayout(firstCells: [FirstCell(of: table)])
+        Task { [weak table] in
             let isUnmoved = table.map { layOutRows(of: $0) } ?? false
-            firstCellBeforeResize = nil
+            pendingLayout = nil
             guard let table, isUnmoved else {
                 return
             }
             followsEnd = true
+            observedOffset = table.contentOffset.y
             let hasSelection = views.allObjects.contains { $0.hasSelection(in: table) }
             scroll(table, by: 0, hasSelection: hasSelection)
             isLayingOutAfterScroll = true
@@ -6158,27 +6227,35 @@ private final class ReaderPlace {
         }
     }
 
-    /// Lays out the rows of a table view whose content changed its height, and returns whether
-    /// neither the reader nor the app has scrolled it since.
+    /// Lays out the rows of a table view whose content changed its height, and returns whether the
+    /// views follow its end and neither the reader nor the app has scrolled it since.
+    ///
+    /// UIKit can undo a scroll by the app in this layout pass, which puts the first visible row back
+    /// in its place. The offset has then changed since the row was out of place. If UIKit has moved
+    /// the rows instead, the offset is still the same.
+    ///
+    /// The table view also lays out its rows if a reply has started over meanwhile, because the next
+    /// change of a reply then takes the place from the offset that this pass leaves.
     private func layOutRows(of table: UITableView) -> Bool {
-        guard !table.isDecelerating else {
+        guard hasFollowedHeight, !table.isDecelerating else {
             return false
         }
         table.layoutIfNeeded()
-        guard let firstCellBeforeResize, !table.isScrollAnimating else {
+        noteAnimation(of: table)
+        guard let pendingLayout, isAnimationOfUIKit != false else {
             return false
         }
-        return firstCellBeforeResize.isInPlace(in: table) || isPastEnd(of: table)
+        if let offset = pendingLayout.offsetWithRowOutOfPlace, offset != table.contentOffset.y {
+            return false
+        }
+        return isFirstRowInPlace(in: table)
     }
 
-    /// Returns the first cell in the visible area of a table view.
-    ///
-    /// It reads the subviews, because the table view can be in the middle of an update.
-    private static func firstCell(of table: UITableView) -> UITableViewCell? {
-        table.subviews.lazy
-            .compactMap { $0 as? UITableViewCell }
-            .filter { !$0.isHidden && $0.frame.intersects(table.bounds) }
-            .min { $0.frame.minY < $1.frame.minY }
+    /// Returns whether the first visible row of a table view is where UIKit leaves it when the content
+    /// changes its height, or the table view is past its end.
+    private func isFirstRowInPlace(in table: UITableView) -> Bool {
+        let cells = pendingLayout?.firstCells ?? []
+        return cells.contains { $0.isInPlace(in: table) } || isPastEnd(of: table)
     }
 
     /// Returns whether the latest move of the offset is the one that a collection view makes when
@@ -6297,7 +6374,7 @@ private final class ReaderPlace {
         if startsOver {
             offset = current
             followsEnd = false
-            firstCellBeforeResize = nil
+            pendingLayout = nil
             takesNextChange = true
         } else if takesNextChange {
             take(from: scrollView)
@@ -6413,17 +6490,21 @@ private final class ReaderPlace {
         isScrolling = true
         defer { isScrolling = false }
         noteAnimation(of: scrollView)
-        if animationWasPastEnd, scrollView is UICollectionView || scrollView is UITableView {
+        let isListOrTable = scrollView is UICollectionView || scrollView is UITableView
+        if isListOrTable, isAnimationOfUIKit == true {
             scrollView.stopScrollingAndZooming()
-            animationWasPastEnd = false
+            isAnimationOfUIKit = nil
         }
         guard scrollView.contentOffset.y != target,
-            !followsEnd || !scrollView.isScrollAnimating || animationWasPastEnd
+            !followsEnd || !scrollView.isScrollAnimating || isAnimationOfUIKit == true
         else {
             return
         }
         noteMove(from: scrollView.contentOffset.y)
         scrollView.contentOffset.y = target
+        if let table = scrollView as? UITableView {
+            pendingLayout?.firstCells.append(FirstCell(of: table))
+        }
     }
 
     /// Takes the place from the scroll view, and follows the end if the scroll view is there or the
