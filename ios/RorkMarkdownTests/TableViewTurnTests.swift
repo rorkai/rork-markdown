@@ -264,7 +264,7 @@ private final class TableOfReplies: NSObject, UITableViewDataSource {
     ///
     /// - Parameter change: A change that the app makes in the same animation, before the rows have
     ///   the new width.
-    func turn(_ change: () -> Void = {}) async {
+    func turn(_ change: @escaping () -> Void = {}) async {
         UIView.animate(withDuration: 0.3) {
             self.view.frame.size = CGSize(
                 width: self.view.frame.height,
