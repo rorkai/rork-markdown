@@ -69,6 +69,7 @@ package final class MarkdownSurfaceView: UIView {
             }
             readerPlace?.stopMovingWithText(of: self)
             positionAtAnchor = nil
+            needsRowHeightCheck = true
             shownResets = reply?.resets ?? 0
             shownUpdateCount = reply?.updateCount ?? 0
             clearSelection()
@@ -124,6 +125,9 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The cell that measures its content again at the next frame, or `nil` if none does.
     private weak var cellToMeasure: UIView?
+
+    /// Whether the height of the view's row waits for a check after the view came on screen.
+    private var needsRowHeightCheck = false
 
     /// The distance that the content at the anchor has moved since the view last called
     /// ``onAnchorShift``.
@@ -586,6 +590,7 @@ package final class MarkdownSurfaceView: UIView {
             removeHiddenCards()
         } else {
             setParentOfHostingControllers(pageController)
+            needsRowHeightCheck = true
         }
         observeScrollView()
         removeFades()
@@ -641,6 +646,8 @@ package final class MarkdownSurfaceView: UIView {
         }
         if intrinsicContentSize.height != heightBeforePass {
             measureCellAtNextFrame()
+        } else if needsRowHeightCheck {
+            checkRowHeightAtNextFrame()
         }
     }
 
@@ -665,6 +672,44 @@ package final class MarkdownSurfaceView: UIView {
             }
             cellToMeasure = nil
             if window != nil, enclosingCell === cell {
+                cell.invalidateIntrinsicContentSize()
+            }
+        }
+    }
+
+    /// Makes the enclosing cell measure its content again at the next frame if the row has another
+    /// height than the content.
+    ///
+    /// A collection view or a table view can measure a row while the reply only has an estimated
+    /// height, and it keeps that height for the row. The exact height can arrive before the view is
+    /// on screen. The row can also move to another cell, whose view has the exact height from the
+    /// start (iOS 26.5 and 27.2 simulators, 2026-12-26). No layout pass of a view on screen changes
+    /// the height then, so the row would stay too tall or too short.
+    ///
+    /// The check waits for a later layout pass while the cell has no row yet. It skips a row under
+    /// the status bar, because UIKit adds the safe area to the margins there, and the height then
+    /// depends on the place of the row. A cell of a SwiftUI `List` reports no height, and its rows
+    /// had the right one.
+    private func checkRowHeightAtNextFrame() {
+        guard window != nil, let reply, enclosingCell != nil else {
+            return
+        }
+        reply.nextFrame { [weak self] in
+            guard let self, needsRowHeightCheck, window != nil, !isInCellWithoutRow,
+                let cell = enclosingCell
+            else {
+                return
+            }
+            needsRowHeightCheck = false
+            guard cell.safeAreaInsets.top == 0, cell.safeAreaInsets.bottom == 0 else {
+                return
+            }
+            let height = cell.systemLayoutSizeFitting(
+                CGSize(width: cell.bounds.width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            if height > 0, abs(height - cell.bounds.height) > 1 {
                 cell.invalidateIntrinsicContentSize()
             }
         }
