@@ -135,20 +135,20 @@ package final class MarkdownSurfaceView: UIView {
 
     /// A comparison of the height of the view's row with the height that the content needs.
     private struct RowHeightCheck {
-        /// The requests that the view makes for one height of the reply.
+        /// The comparisons that the view makes for one height of the reply until the row fits.
         ///
         /// A host can give a cell another height on purpose, so the view stops asking at some
         /// point. With a limit of three, some rows kept a wrong height while the scroll bar was
         /// dragged through long replies (iOS 27.2 simulator, 2026-12-26).
-        static let mostRequests = 10
+        static let mostAttempts = 10
 
         /// Whether the reply changed its height since the view came on screen or got the reply.
         ///
         /// It is `false` again once the view has asked a cell for that change without a comparison.
         var followsChange: Bool
 
-        /// How often the view has asked the cell to measure its content again.
-        var requests = 0
+        /// How many comparisons found that the row does not fit yet.
+        var attempts = 0
     }
 
     /// The distance that the content at the anchor has moved since the view last called
@@ -714,21 +714,20 @@ package final class MarkdownSurfaceView: UIView {
     /// not known either. If the reply changed its height, the view asks each of them once without a
     /// comparison.
     ///
-    /// A cell can lay itself out while it measures its content. If that gives the reply another
-    /// height, the view starts a new check, and this one ends.
+    /// A cell can lay itself out while it measures its content, and the reply can get another height
+    /// from that. The view then compares again at the next frame, even if the row fits.
     private func checkRowHeight() {
-        guard var check = rowHeightCheck, window != nil, !isInCellWithoutRow,
-            let cell = enclosingCell
+        guard var check = rowHeightCheck, window != nil, let cell = enclosingCell,
+            isInHeaderOrFooter || !isInCellWithoutRow
         else {
             return
         }
         rowHeightCheck = nil
         let isUnderBar = cell.safeAreaInsets.top != 0 || cell.safeAreaInsets.bottom != 0
-        let height = isUnderBar ? nil : heightNeeded(by: cell)
-        guard rowHeightCheck == nil else {
-            return
-        }
-        guard let height else {
+        let missingHeight = isUnderBar ? nil : missingHeight(of: cell)
+        let changedHeight = rowHeightCheck != nil
+        rowHeightCheck = nil
+        guard let missingHeight else {
             let asks = check.followsChange
             check.followsChange = false
             rowHeightCheck = isUnderBar ? check : nil
@@ -737,13 +736,15 @@ package final class MarkdownSurfaceView: UIView {
             }
             return
         }
-        guard abs(height - cell.bounds.height) > 1, check.requests < RowHeightCheck.mostRequests
-        else {
+        let fits = abs(missingHeight) <= 1
+        guard !fits || changedHeight, check.attempts < RowHeightCheck.mostAttempts else {
             return
         }
-        check.requests += 1
+        check.attempts += 1
         rowHeightCheck = check
-        cell.invalidateIntrinsicContentSize()
+        if !fits {
+            cell.invalidateIntrinsicContentSize()
+        }
         checkRowHeightAtNextFrame()
     }
 
@@ -759,12 +760,26 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Returns the height that the list gives a cell when it measures its content again, or `nil` if
-    /// that is not known.
+    /// Whether a collection view shows the view in a header or a footer.
+    ///
+    /// The lookup of headers and footers also finds the cells of rows (iOS 27.2 simulator,
+    /// 2026-12-26).
+    private var isInHeaderOrFooter: Bool {
+        guard let list = scrollView as? UICollectionView,
+            let view = enclosingCell as? UICollectionReusableView
+        else {
+            return false
+        }
+        let row = (view as? UICollectionViewCell).flatMap(list.indexPath(for:))
+        return row == nil && list.indexPath(forSupplementaryView: view) != nil
+    }
+
+    /// Returns the points that the list would add to the height of a row if it measured the cell
+    /// again, or `nil` if that is not known.
     ///
     /// A collection view asks its cell for its preferred attributes, and a subclass can return
     /// another height there than the one that its content needs.
-    private func heightNeeded(by cell: UIView) -> CGFloat? {
+    private func missingHeight(of cell: UIView) -> CGFloat? {
         if let list = scrollView as? UICollectionView {
             guard let cell = cell as? UICollectionViewCell, let path = list.indexPath(for: cell),
                 let attributes = list.layoutAttributesForItem(at: path)?.copy()
@@ -772,14 +787,16 @@ package final class MarkdownSurfaceView: UIView {
             else {
                 return nil
             }
-            return cell.preferredLayoutAttributesFitting(attributes).size.height
+            let height = attributes.size.height
+            return cell.preferredLayoutAttributesFitting(attributes).size.height - height
         }
-        let height = cell.systemLayoutSizeFitting(
+        let height = cell.bounds.height
+        let neededHeight = cell.systemLayoutSizeFitting(
             CGSize(width: cell.bounds.width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         ).height
-        return height > 0 ? height : nil
+        return neededHeight > 0 ? neededHeight - height : nil
     }
 
     /// Keeps the text on screen where it is while an animation gives the view a new width.

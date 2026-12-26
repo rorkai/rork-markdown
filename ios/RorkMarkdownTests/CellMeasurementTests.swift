@@ -115,7 +115,7 @@ func onlyTheCellThatHoldsTheReplyMeasuresIt() throws {
 }
 
 /// A cell that is as tall as the reply in it.
-private final class ReplyCell: UICollectionViewCell {
+private final class ReplyCell: UICollectionViewListCell {
     let surface = MarkdownSurfaceView(frame: .zero)
     /// Whether the cell drops each request to measure its content again.
     ///
@@ -124,11 +124,20 @@ private final class ReplyCell: UICollectionViewCell {
     var ignoresRequests = false
     /// The points that the cell adds to the height of the reply in its preferred attributes.
     var extraHeight: CGFloat = 0
+    /// Whether the cell lays its reply out at another width while it measures its content.
+    var triesAnotherWidth = false
     private(set) var requests = 0
 
     override func preferredLayoutAttributesFitting(
         _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
+        if triesAnotherWidth {
+            for width in [bounds.width / 2, bounds.width] {
+                contentView.bounds.size.width = width
+                contentView.setNeedsLayout()
+                contentView.layoutIfNeeded()
+            }
+        }
         let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
         attributes.size.height += extraHeight
         return attributes
@@ -159,23 +168,26 @@ private final class ReplyCell: UICollectionViewCell {
     }
 }
 
-/// A list with one row, whose reply has estimated heights.
+/// A list with a reply that has estimated heights, in its only row or in its header.
 @MainActor
 private final class ReplyInAList {
-    let list = UICollectionView(
-        frame: CGRect(x: 0, y: 100, width: 320, height: 640),
-        collectionViewLayout: UICollectionViewCompositionalLayout.list(
-            using: .init(appearance: .plain)
-        )
-    )
+    let list: UICollectionView
     /// Holds the work of the next frame.
     let frames = Frames()
     private let jobs = HeldJobs()
     private let reply: ReplyDocument
     private let window: UIWindow
     private let source: UICollectionViewDiffableDataSource<Int, Int>
+    private let isInHeader: Bool
 
-    init() async throws {
+    init(inHeader isInHeader: Bool = false) async throws {
+        self.isInHeader = isInHeader
+        var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
+        configuration.headerMode = isInHeader ? .supplementary : .none
+        list = UICollectionView(
+            frame: CGRect(x: 0, y: 100, width: 320, height: 640),
+            collectionViewLayout: UICollectionViewCompositionalLayout.list(using: configuration)
+        )
         window = try makeWindow()
         reply = ReplyDocument(
             width: 320,
@@ -191,10 +203,18 @@ private final class ReplyInAList {
             isComplete: true
         )
         let registration = UICollectionView.CellRegistration<ReplyCell, Int> { cell, _, _ in
+            cell.surface.reply = isInHeader ? nil : layout
+        }
+        let header = UICollectionView.SupplementaryRegistration<ReplyCell>(
+            elementKind: UICollectionView.elementKindSectionHeader
+        ) { cell, _, _ in
             cell.surface.reply = layout
         }
         source = UICollectionViewDiffableDataSource(collectionView: list) {
             $0.dequeueConfiguredReusableCell(using: registration, for: $1, item: $2)
+        }
+        source.supplementaryViewProvider = { list, _, path in
+            list.dequeueConfiguredReusableSupplementary(using: header, for: path)
         }
         var rows = NSDiffableDataSourceSnapshot<Int, Int>()
         rows.appendSections([0])
@@ -203,7 +223,7 @@ private final class ReplyInAList {
         list.layoutIfNeeded()
     }
 
-    /// The points that the row is taller than its reply, or shorter if the number is negative.
+    /// The points that the cell is taller than its reply, or shorter if the number is negative.
     var extraHeight: CGFloat {
         get throws {
             try cell.frame.height - ceil(reply.layout.height)
@@ -212,7 +232,12 @@ private final class ReplyInAList {
 
     var cell: ReplyCell {
         get throws {
-            try #require(list.cellForItem(at: IndexPath(item: 0, section: 0)) as? ReplyCell)
+            let kind = UICollectionView.elementKindSectionHeader
+            let view =
+                isInHeader
+                ? list.visibleSupplementaryViews(ofKind: kind).first
+                : list.cellForItem(at: IndexPath(item: 0, section: 0))
+            return try #require(view as? ReplyCell)
         }
     }
 
@@ -271,6 +296,19 @@ func rowOnScreenGetsALaterExactHeight() async throws {
 }
 
 @MainActor
+@Test("A header that is a list cell gets the exact height of its reply")
+func headerOfAListCellGetsTheExactHeight() async throws {
+    let header = try await ReplyInAList(inHeader: true)
+    header.comeOnScreen()
+    await header.layOutRest()
+    try #require(abs(header.extraHeight) > 10)
+
+    header.showFrame()
+    header.showFrames()
+    #expect(abs(try header.extraHeight) < 1)
+}
+
+@MainActor
 @Test("A row gets the exact height although its list ignores the requests of one frame")
 func rowGetsTheExactHeightAfterAnIgnoredRequest() async throws {
     let row = try await ReplyInAList()
@@ -299,6 +337,18 @@ func viewAcceptsTheSpaceThatACellAdds() async throws {
     row.showFrames()
     #expect(abs(try row.extraHeight - 40) < 1)
     #expect(cell.requests == earlier + 1)
+}
+
+@MainActor
+@Test("A view stops comparing heights if its cell changes the height of the reply each time")
+func viewStopsWhenEachMeasurementChangesTheReply() async throws {
+    let row = try await ReplyInAList()
+    row.comeOnScreen()
+    try row.cell.triesAnotherWidth = true
+    await row.layOutRest()
+    row.showFrame()
+    row.showFrames()
+    #expect(abs(try row.extraHeight) < 1)
 }
 
 @MainActor
