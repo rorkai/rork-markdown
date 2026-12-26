@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 26u
+#define RMD_ABI_VERSION 27u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -3182,9 +3182,7 @@ RmdStatus rmd_grapheme_cluster_ends(const uint8_t *text,
  * that holds something that the core does not typeset, such as a `\tag` on a row of a matrix, and
  * one whose glyphs need a font at a point size that `sized_font` does not give. It also holds for
  * a display formula with a `\tag` after other text. A formula whose `shows_source` is set lays out
- * as its text too, without the core parsing it, looking up its box or typesetting it. A display
- * formula that is the whole paragraph and shows its TeX lays out as a code block does, at an
- * infinite width without the style's tail indent, and its display list has that width.
+ * as its text too, without the core parsing it, looking up its box or typesetting it.
  * `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
  *
  * `attachments` gives the box of each attachment, in the order of the text. Each one lies at a
