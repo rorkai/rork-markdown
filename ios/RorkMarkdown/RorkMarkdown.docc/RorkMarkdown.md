@@ -206,8 +206,11 @@ change.
 ### Drawing Code Blocks with Your Own Views
 
 - <doc:DrawingCodeBlocksWithYourOwnViews>
+- ``SwiftUICore/View/markdownCodeBlockRenderer(_:)-(MarkdownCodeBlockRenderer)``
 - ``MarkdownCodeBlockRenderer``
+- ``SwiftUICore/View/markdownCodeBlockRenderer(_:)-(MarkdownStreamingCodeBlockRenderer)``
 - ``MarkdownStreamingCodeBlockRenderer``
+- ``SwiftUICore/View/markdownCodeBlockRenderer(_:)-(MarkdownCodeBlockUIViewRepresentable)``
 - ``MarkdownCodeBlockUIViewRepresentable``
 - ``MarkdownStreamingCode``
 - ``MarkdownCodeLine``
