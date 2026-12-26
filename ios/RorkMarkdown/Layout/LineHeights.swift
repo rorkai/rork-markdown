@@ -3,18 +3,22 @@ package import CoreGraphics
 /// Finds the lines of a unit that reach into a band of heights.
 ///
 /// The heights of a line need not grow with its index, because the ink of a line can reach above
-/// the lines before it or below the lines after it. A search therefore looks at every line that can
-/// be the first or the last. In a unit with more than 32 lines it skips each stretch of 32 lines
-/// that lies outside the band, and only the heights of the stretches take memory. The caller gives
-/// the heights of a line whenever a search asks for them.
+/// the lines before it or below the lines after it. A unit with more than 32 lines therefore keeps
+/// the lowest bottom of the lines up to the end of each stretch of 32 lines, and the highest top of
+/// the lines from its start on, which do grow. Two binary searches find the stretches where a
+/// search begins, and it then asks the caller for the heights of single lines. It visits the lines
+/// near the band, and also those that the ink of another line reaches across into the band.
 package struct LineHeights: Sendable {
     /// The number of lines in each stretch but the last.
     private static let stretchLength = 32
 
     private let lineCount: Int
 
-    /// The heights that the lines of each stretch lie in, or nothing in a unit of one stretch.
-    private let stretches: [Range<CGFloat>]
+    /// The lowest bottom up to the end of each stretch, or nothing in a unit of one stretch.
+    private let lowestBottoms: [CGFloat]
+
+    /// The highest top from the start of each stretch on, or nothing in a unit of one stretch.
+    private let highestTops: [CGFloat]
 
     /// Reads the heights of the lines of a unit with more than one stretch.
     ///
@@ -23,23 +27,32 @@ package struct LineHeights: Sendable {
     ///   - heights: Returns the heights of the line at an index.
     package init(lineCount: Int, heights: (Int) -> Range<CGFloat>) {
         self.lineCount = lineCount
-        guard lineCount > Self.stretchLength else {
-            stretches = []
+        let stretchCount = (lineCount + Self.stretchLength - 1) / Self.stretchLength
+        guard stretchCount > 1 else {
+            lowestBottoms = []
+            highestTops = []
             return
         }
-        stretches = stride(from: 0, to: lineCount, by: Self.stretchLength).map { start in
-            let end = min(start + Self.stretchLength, lineCount)
-            return (start + 1..<end).reduce(heights(start)) { stretch, index in
-                let line = heights(index)
-                let top = min(stretch.lowerBound, line.lowerBound)
-                return top..<max(stretch.upperBound, line.upperBound)
-            }
+        var bottoms = [CGFloat](repeating: -.infinity, count: stretchCount)
+        var tops = [CGFloat](repeating: .infinity, count: stretchCount)
+        for line in 0..<lineCount {
+            let heights = heights(line)
+            let stretch = line / Self.stretchLength
+            bottoms[stretch] = max(bottoms[stretch], heights.upperBound)
+            tops[stretch] = min(tops[stretch], heights.lowerBound)
         }
+        for stretch in 1..<stretchCount {
+            bottoms[stretch] = max(bottoms[stretch], bottoms[stretch - 1])
+            let opposite = stretchCount - 1 - stretch
+            tops[opposite] = min(tops[opposite], tops[opposite + 1])
+        }
+        lowestBottoms = bottoms
+        highestTops = tops
     }
 
     /// The bytes that the heights take.
     package var byteCount: Int {
-        MemoryLayout<Range<CGFloat>>.stride * stretches.count
+        2 * MemoryLayout<CGFloat>.stride * lowestBottoms.count
     }
 
     /// Returns the run of lines from the first to the last that reaches into a band, where a line
@@ -63,34 +76,19 @@ package struct LineHeights: Sendable {
             top + heights.upperBound > band.lowerBound && top + heights.lowerBound < band.upperBound
         }
         var first = 0
-        while first < lineCount {
-            if let stretch = stretch(at: first), !reachesIntoBand(stretch) {
-                first += Self.stretchLength
-            } else if !reachesIntoBand(heights(first)) {
-                first += 1
-            } else {
-                break
-            }
-        }
         var end = lineCount
-        while end > first {
-            if let stretch = stretch(at: end - Self.stretchLength), !reachesIntoBand(stretch) {
-                end -= Self.stretchLength
-            } else if !reachesIntoBand(heights(end - 1)) {
-                end -= 1
-            } else {
-                break
-            }
+        if !lowestBottoms.isEmpty {
+            first = lowestBottoms.partitioningIndex { top + $0 > band.lowerBound }
+            end = highestTops.partitioningIndex { top + $0 >= band.upperBound }
+            first = min(first * Self.stretchLength, lineCount)
+            end = min(end * Self.stretchLength, lineCount)
         }
-        return min(first, end)..<end
-    }
-
-    /// Returns the heights of the stretch that starts at a line, or `nil` when none does or the
-    /// unit keeps no stretches.
-    private func stretch(at line: Int) -> Range<CGFloat>? {
-        guard line >= 0, line.isMultiple(of: Self.stretchLength) else {
-            return nil
+        while first < end, !reachesIntoBand(heights(first)) {
+            first += 1
         }
-        return stretches[safe: line / Self.stretchLength]
+        while first < end, !reachesIntoBand(heights(end - 1)) {
+            end -= 1
+        }
+        return first..<max(first, end)
     }
 }
