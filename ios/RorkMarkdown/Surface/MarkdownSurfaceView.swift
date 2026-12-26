@@ -143,6 +143,11 @@ package final class MarkdownSurfaceView: UIView {
         /// comparisons if each of them makes the cell lay out the reply at another width.
         static let mostComparisons = 10
 
+        /// The largest difference that the view accepts between the heights, in points.
+        ///
+        /// A host can round the height of a cell to a whole point, which adds less than 1 point.
+        static let largestDifference: CGFloat = 0.9
+
         /// Whether the view still has to compare the heights.
         var isPending = false
 
@@ -755,7 +760,7 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         rowHeightCheck.isPending =
-            abs(missingHeight) > 1
+            abs(missingHeight) > RowHeightCheck.largestDifference
             && rowHeightCheck.comparisons < RowHeightCheck.mostComparisons
         rowHeightCheck.comparisons += 1
         if rowHeightCheck.isPending {
