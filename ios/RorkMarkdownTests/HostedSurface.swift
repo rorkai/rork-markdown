@@ -141,3 +141,9 @@ func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
 func cards(of surface: MarkdownSurfaceView) -> [UIView] {
     surface.subviews.flatMap(\.subviews).filter { !$0.isHidden }
 }
+
+/// Returns the first view of Markdown text in a view's hierarchy.
+@MainActor
+func markdownSurface(in view: UIView) -> MarkdownSurfaceView? {
+    (view as? MarkdownSurfaceView) ?? view.subviews.lazy.compactMap(markdownSurface).first
+}

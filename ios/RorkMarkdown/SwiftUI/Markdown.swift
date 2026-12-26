@@ -151,6 +151,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         }
         view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
+        view.editMenu = context.environment.markdownEditMenu
         view.showsLinkPreviews = context.environment.markdownLinkPreviewBehavior == .enabled
         view.fadesNewContent = context.environment.markdownContentTransition.fadesNewContent
     }

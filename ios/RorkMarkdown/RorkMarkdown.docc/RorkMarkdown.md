@@ -66,7 +66,9 @@ strikethrough, and links for bare URLs and email addresses.
 
 The reader can select the text with a long press and copy it as plain text and as HTML, so a table
 pastes as a table into an app that takes formatted text. A formula copies as its TeX. Turn selection
-off with ``SwiftUICore/View/markdownTextSelection(_:)``.
+off with ``SwiftUICore/View/markdownTextSelection(_:)``. To add entries to the menu of selected text,
+such as one that quotes the text in a message, use ``SwiftUICore/View/markdownEditMenu(_:)``. An
+entry gets the selected text as Markdown too.
 
 A tap on a link opens it with the `openURL` action of the environment. A long press opens a menu
 that can open, copy and share it, and ``SwiftUICore/View/markdownLinkPreviews(_:)`` adds a preview of
@@ -132,7 +134,12 @@ change.
 - <doc:ShowingAConversation>
 - <doc:ShowingAConversationInACollectionView>
 - ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``
+
+### Selecting Text
+
 - ``SwiftUICore/View/markdownTextSelection(_:)``
+- ``SwiftUICore/View/markdownEditMenu(_:)``
+- ``MarkdownSelection``
 
 ### Fading In New Text
 
