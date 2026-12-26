@@ -16,10 +16,9 @@ use crate::font;
 use crate::geometry::LineGroups;
 use crate::shape::{FontInstance, FontMatrix, Ink};
 
-/// How far the ink of a unit's glyphs reaches, and the sizes of the largest of it.
+/// How far the ink of a unit's glyphs reaches, and how wide the widest of it is.
 ///
-/// The widest ink, the tallest ink and the largest areas can each come from another glyph. A
-/// renderer that keeps the glyphs' images in a texture tells from them whether every image fits.
+/// Each value can come from another glyph.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GlyphInk {
     /// The left and right edges of what the unit draws apart from its shapes, or `None` when it
@@ -33,15 +32,6 @@ pub struct GlyphInk {
     pub right: f64,
     /// The width of the widest ink.
     pub width: f64,
-    /// The height of the tallest ink.
-    pub height: f64,
-    /// The largest area of the ink of a glyph from a font without color glyphs.
-    pub outline_area: f64,
-    /// The largest area of the ink of a glyph from a font with color glyphs.
-    pub color_area: f64,
-    /// Whether a line of the unit draws the outline of a glyph from a font with color glyphs, such
-    /// as the lone regional indicator of a flag that is still streaming in.
-    pub has_outlines_of_color_fonts: bool,
 }
 
 /// The ink of the glyphs of some fonts, found once for each glyph.
@@ -409,9 +399,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
             }
         }
         line.drawn = ink.drawn;
-        if has_own_card {
-            self.ink.has_outlines_of_color_fonts |= ink.has_outlines_of_color_fonts;
-        } else {
+        if !has_own_card {
             for background in backgrounds {
                 ink.draw(background.x, background.x + background.width);
             }
@@ -428,7 +416,6 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
         let Some(font) = self.unit.fonts.get(usize::from(run.font)) else {
             return;
         };
-        let is_color_font = font.font.has_color_tables();
         for glyph in group.glyphs_of(run) {
             let Some(ink) = self.cache.ink(run.font, font, glyph.id) else {
                 continue;
@@ -437,15 +424,7 @@ impl<'a, G: LineGroups + ?Sized> InkMeasure<'a, G> {
             total.draw(x + ink.left, x + ink.right);
             total.left = total.left.min(ink.left);
             total.right = total.right.max(ink.right);
-            let (width, height) = (ink.right - ink.left, ink.top - ink.bottom);
-            total.width = total.width.max(width);
-            total.height = total.height.max(height);
-            if is_color_font {
-                total.color_area = total.color_area.max(width * height);
-                total.has_outlines_of_color_fonts |= !run.has_color_glyphs;
-            } else {
-                total.outline_area = total.outline_area.max(width * height);
-            }
+            total.width = total.width.max(ink.right - ink.left);
         }
     }
 
@@ -517,10 +496,6 @@ impl GlyphInk {
         self.left = self.left.min(other.left);
         self.right = self.right.max(other.right);
         self.width = self.width.max(other.width);
-        self.height = self.height.max(other.height);
-        self.outline_area = self.outline_area.max(other.outline_area);
-        self.color_area = self.color_area.max(other.color_area);
-        self.has_outlines_of_color_fonts |= other.has_outlines_of_color_fonts;
     }
 }
 
