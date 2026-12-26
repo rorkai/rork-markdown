@@ -25,6 +25,35 @@ extension BlockText {
 }
 
 extension CoreBlockLayout {
+    /// Lays out a unit or a table cell in a style that nothing else shares.
+    convenience init(
+        records: UnitRecords,
+        style: LayoutStyle,
+        width: CGFloat,
+        fonts: CoreFontState,
+        inset: CGFloat = 0,
+        codeColors: CodeColors = CodeColors(),
+        firstCodeLine: Int = 0,
+        sourceFormulas: Set<UInt32> = [],
+        wrapsLines: Bool = true,
+        imageRenderer: ImageRenderer? = nil,
+        simplification: Simplification = .none
+    ) throws(CoreFontState.Failure) {
+        try self.init(
+            records: records,
+            style: CoreLayoutStyle(style),
+            width: width,
+            fonts: fonts,
+            inset: inset,
+            codeColors: codeColors,
+            firstCodeLine: firstCodeLine,
+            sourceFormulas: sourceFormulas,
+            wrapsLines: wrapsLines,
+            imageRenderer: imageRenderer,
+            simplification: simplification
+        )
+    }
+
     /// Lays out a unit.
     convenience init(
         unit: LayoutUnit,

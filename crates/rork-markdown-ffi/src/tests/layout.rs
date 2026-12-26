@@ -10,6 +10,7 @@ use rork_markdown_layout::typesetter::Typesetter;
 
 use super::*;
 
+mod block_text;
 mod formulas;
 mod unit;
 

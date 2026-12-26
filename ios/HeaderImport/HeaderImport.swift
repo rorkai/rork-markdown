@@ -459,6 +459,71 @@ func partChanges() -> [RmdPartChange] {
     [RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_UNITS_CHANGED]
 }
 
+func lineHeightRules() -> [RmdLineHeightRule] {
+    [
+        RMD_LINE_HEIGHT_NATURAL, RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_MULTIPLE,
+        RMD_LINE_HEIGHT_LEADING,
+    ]
+}
+
+func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdStatus] {
+    let text = RmdTextStyle(
+        point_size: 17,
+        line_height: 24,
+        line_height_rule: lineHeightRules()[1],
+        font: 0,
+        color: 0
+    )
+    let padding = RmdPadding(top: 0, left: 0, bottom: 0, right: 0)
+    var values = RmdLayoutStyleValues(
+        body: text,
+        code: text,
+        thematic_break: text,
+        code_padding: padding,
+        formula_padding: padding,
+        thematic_break_padding: padding,
+        code_tab_interval: 40,
+        tab_interval: 28,
+        thematic_break_height: 1,
+        formula_color: RMD_NO_INDEX
+    )
+    let codeColors = [RmdCodeColor(line: 0, start: 0, end: 1, color: 1)]
+    let font: RmdStyleFontCallback = { _, font, index in
+        index?.pointee = UInt16(font)
+        return true
+    }
+    var style: OpaquePointer?
+    var unitText: OpaquePointer?
+    var contents = RmdUnitTextContents()
+    let created = rmd_layout_style_create(&values, &style)
+    let status = codeColors.withUnsafeBufferPointer { codeColors in
+        var options = RmdUnitTextOptions(
+            width: 370,
+            wrapping_width: .infinity,
+            inset: 0,
+            code_colors: codeColors.baseAddress,
+            code_color_count: codeColors.count,
+            context: nil,
+            font: font,
+            is_plain_text: false
+        )
+        return rmd_unit_text_create(state, style, unit, &options, &unitText)
+    }
+    let read = rmd_unit_text_contents(unitText, &contents)
+    let rule: RmdThematicBreak? =
+        contents.thematic_break_count > 0 ? contents.thematic_breaks?.pointee : nil
+    let width: Double = (rule?.inset ?? 0) + (rule?.trailing_inset ?? 0)
+    let isInside = Int(rule?.offset ?? 0) <= contents.unit.text_length && width >= 0
+    return [
+        created,
+        status,
+        read,
+        isInside ? RMD_OK : RMD_INVALID_ARGUMENT,
+        rmd_unit_text_free(&unitText),
+        rmd_layout_style_free(&style),
+    ]
+}
+
 func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
     var layout: OpaquePointer?
     var unit: OpaquePointer?

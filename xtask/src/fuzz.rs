@@ -11,7 +11,8 @@
 //! own model and the parser's text equal those of a parser that read the reply so far in one push,
 //! or in one push and a finish once the reply has ended. A copy of the parser that ends the reply
 //! after that step equals a parser that read the same text and finished, and for a reply that holds
-//! little besides emphasis, code and links it finds the content that comrak finds. A panic fails the case as well.
+//! little besides emphasis, code and links it finds the content that comrak finds. The text of each
+//! unit that the core builds has runs and paragraphs that cover it. A panic fails the case as well.
 //!
 //! The replies come from a seeded generator, so a seed and a case number name one case for good.
 //! They mix lines built from Markdown syntax with spec examples, slices of long documents, deep
@@ -23,6 +24,7 @@ mod case;
 mod math;
 mod random;
 mod reply;
+mod text;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

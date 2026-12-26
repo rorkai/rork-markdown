@@ -10,6 +10,7 @@
 //! module puts these together, breaking a paragraph into lines at a width and writing the lines as
 //! line groups. The [`geometry`] module finds where carets, selections and ranges of text lie in
 //! those lines.
+//! The [`mod@block_text`] module builds the text of a unit in the look of a [`mod@style`].
 //! The [`unit_text`] module cuts the text of a unit into its paragraphs and gives each of them the
 //! form that the typesetter takes. The [`mod@unit`] module stacks the paragraphs and finds where
 //! their backgrounds, links, strikethroughs and underlines lie.
@@ -36,6 +37,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analysis;
+pub mod block_text;
 pub mod display_list;
 pub mod fallback;
 pub mod font;
@@ -43,6 +45,7 @@ pub mod geometry;
 pub mod math;
 pub mod reply;
 pub mod shape;
+pub mod style;
 pub mod table;
 pub mod typesetter;
 pub mod unit;

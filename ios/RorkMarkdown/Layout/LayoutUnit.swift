@@ -34,6 +34,11 @@ package final class LayoutUnit: Sendable {
         _ = rmd_layout_unit_free(&pointer)
     }
 
+    /// Calls a function of the core with the unit, which stays alive until the call returns.
+    func withPointer<Result>(_ body: (OpaquePointer) -> Result) -> Result {
+        withExtendedLifetime(self) { body(pointer) }
+    }
+
     /// The id of the block that holds the unit.
     package var block: UInt64 { contents.block }
 

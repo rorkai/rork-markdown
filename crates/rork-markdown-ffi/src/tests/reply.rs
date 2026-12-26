@@ -3,10 +3,10 @@
 use super::*;
 
 /// A reply layout from `rmd_reply_layout_create`, which is freed when it is dropped.
-struct Reply(*mut RmdReplyLayout);
+pub(super) struct Reply(*mut RmdReplyLayout);
 
 impl Reply {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut layout = MaybeUninit::new(ptr::dangling_mut());
         // SAFETY: `layout` is aligned storage for a pointer.
         let status = unsafe { rmd_reply_layout_create(Some(&mut layout)) };
@@ -20,7 +20,7 @@ impl Reply {
         unsafe { self.0.as_mut() }
     }
 
-    fn update(&mut self, host: &mut Host) -> (RmdStatus, Change) {
+    pub(super) fn update(&mut self, host: &mut Host) -> (RmdStatus, Change) {
         let layout = self.layout();
         // SAFETY: Both objects are valid, and `change` passes aligned storage.
         change(|output| unsafe { rmd_reply_layout_update(layout, host.parser(), output) })
@@ -40,7 +40,7 @@ impl Reply {
         change(|output| unsafe { rmd_reply_layout_show_waiting_text(layout, output) })
     }
 
-    fn unit(&mut self, part: usize, unit: usize) -> (RmdStatus, *mut RmdLayoutUnit) {
+    pub(super) fn unit(&mut self, part: usize, unit: usize) -> (RmdStatus, *mut RmdLayoutUnit) {
         let layout = self.layout().map(|layout| &*layout);
         let mut taken = MaybeUninit::new(ptr::dangling_mut());
         // SAFETY: The layout is valid, and `taken` is aligned storage for a pointer.
@@ -63,7 +63,7 @@ impl Drop for Reply {
 
 /// A copy of what a change lends.
 #[derive(Debug, PartialEq)]
-struct Change {
+pub(super) struct Change {
     parts: Vec<RmdChangedPart>,
     removed: Vec<u64>,
     waiting_start: u32,
@@ -130,13 +130,13 @@ fn is_equal(first: *mut RmdLayoutUnit, second: *mut RmdLayoutUnit) -> (RmdStatus
     (status, unsafe { answer.assume_init() })
 }
 
-fn free(mut unit: *mut RmdLayoutUnit) {
+pub(super) fn free(mut unit: *mut RmdLayoutUnit) {
     // SAFETY: The unit came from `rmd_reply_layout_unit`, and nothing reads it any more.
     assert_eq!(unsafe { rmd_layout_unit_free(Some(&mut unit)) }, RMD_OK);
     assert!(unit.is_null());
 }
 
-fn take_patch((status, buffer): (RmdStatus, *mut RmdBuffer)) {
+pub(super) fn take_patch((status, buffer): (RmdStatus, *mut RmdBuffer)) {
     assert_eq!(status, RMD_OK);
     assert!(take(buffer).is_some());
 }

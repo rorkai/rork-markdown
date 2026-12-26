@@ -653,7 +653,7 @@ package struct BlockText {
     /// Returns the distance between the tab stops of a code block.
     ///
     /// The distance is the width of four spaces in the code's font.
-    private static func codeTabInterval(of font: UIFont) -> CGFloat {
+    static func codeTabInterval(of font: UIFont) -> CGFloat {
         var character: UniChar = 0x20
         var glyph = CGGlyph()
         guard CTFontGetGlyphsForCharacters(font as CTFont, &character, &glyph, 1) else {

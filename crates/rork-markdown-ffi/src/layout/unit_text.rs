@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::ffi::c_void;
 use std::ops::Range;
+use std::ptr;
 use std::sync::Arc;
 
 use rork_markdown_layout::display_list::{LineGroupContents, WritingDirection};
@@ -181,6 +182,35 @@ pub struct RmdUnit {
     /// Whether each character that starts outside ASCII lays out as a question mark and each
     /// formula as its source, which a host asks for when the core cannot lay out the text itself.
     pub is_plain_text: bool,
+}
+
+impl RmdUnit {
+    /// Returns a unit without text and callbacks.
+    pub(super) const fn empty() -> Self {
+        Self {
+            text: ptr::null(),
+            text_length: 0,
+            runs: ptr::null(),
+            run_count: 0,
+            styled_paragraphs: ptr::null(),
+            styled_paragraph_count: 0,
+            formulas: ptr::null(),
+            formula_count: 0,
+            formula_fonts: ptr::null(),
+            formula_font_count: 0,
+            attachments: ptr::null(),
+            attachment_count: 0,
+            shapes: ptr::null(),
+            shape_count: 0,
+            left_padding: 0.0,
+            right_padding: 0.0,
+            context: ptr::null_mut(),
+            sized_font: None,
+            splits_ligature: None,
+            scrolls_formulas: false,
+            is_plain_text: false,
+        }
+    }
 }
 
 /// A unit's text and all that lies in it, read from the pointers of an [`RmdUnit`].
