@@ -198,7 +198,7 @@ func finishedReplyTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) asy
 
 @MainActor
 @Test(
-    "A checked task keeps the layouts above it and of other blocks, and its old one until then",
+    "A checked task changes only its own layout, and the old one shows until then",
     arguments: [1, 40_960]
 )
 func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
@@ -218,7 +218,7 @@ func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
     #expect(document.layout.allUnits().map(\.serial) == before)
     await document.layout.laidOut()
     let after = document.layout.allUnits().map(\.serial)
-    #expect(zip(before, after).map(==) == [true, true, false, false, true])
+    #expect(zip(before, after).map(==) == [true, true, false, true, true])
     #expect(document.layout.updateCount == updateCount)
 
     document.update(text: checked + " leave", isComplete: false)

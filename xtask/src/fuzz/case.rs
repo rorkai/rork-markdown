@@ -348,9 +348,13 @@ impl Layout {
                 PartChange::Units { from, record } => (from, record),
                 PartChange::New | PartChange::Replaced => (0, 0),
             };
+            let same = part.same_unit_count;
             match self.parts.get_mut(part.index) {
                 Some((held, earlier))
-                    if *held == id && from <= earlier.len() && from < units.len() =>
+                    if *held == id
+                        && from + same <= earlier.len()
+                        && from + same < units.len()
+                        && (same == 0 || earlier.len() == units.len()) =>
                 {
                     let mut before = descriptions(earlier);
                     let mut now = descriptions(units);
@@ -361,8 +365,8 @@ impl Layout {
                             "part {id} changed before record {record}.\n  before: {before:?}\n  now: {now:?}"
                         ));
                     }
-                    earlier.truncate(from);
-                    earlier.extend_from_slice(&units[from..]);
+                    let changed = from..earlier.len() - same;
+                    earlier.splice(changed, units[from..units.len() - same].iter().cloned());
                 }
                 _ => return Err(format!("the change of part {id} names a wrong place")),
             }

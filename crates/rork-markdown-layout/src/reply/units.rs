@@ -6,7 +6,9 @@ use std::sync::Arc;
 use rork_markdown_core::{Record, RecordKind};
 
 use super::piece::{ContainerPlace, PartContent, Piece, SearchStart};
-use super::{Block, SHOWS_WAITING_TEXT, WAITS, is_numbered, marker_digits, narrow, size};
+use super::{
+    Block, PartChange, SHOWS_WAITING_TEXT, WAITS, is_numbered, marker_digits, narrow, size,
+};
 use crate::display_list::WritingDirection;
 
 /// The number of code, math or HTML lines in one unit.
@@ -519,6 +521,26 @@ struct Shared {
     marker_digits: u32,
 }
 
+/// The units of a block, or of a piece of one, that a change touched.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ChangedUnits {
+    /// The index of the first unit that differs, or of the last one if the block only lost units.
+    from: usize,
+    /// The index in the block of the first record that differs.
+    record: usize,
+    /// The number of units at the end that are the same as before and have the same indexes.
+    pub(super) same_count: usize,
+}
+
+impl ChangedUnits {
+    pub(super) const fn change(self) -> PartChange {
+        PartChange::Units {
+            from: self.from,
+            record: self.record,
+        }
+    }
+}
+
 /// The units of a block, or of a piece of one, in document order.
 ///
 /// A block that grows at its end is laid out again only from the unit that changed. A list splits
@@ -567,15 +589,14 @@ impl Units {
     ///
     /// A change at the first record of a unit can also add to the end of the unit before it, so
     /// that unit is made again too. The time this takes grows with the records from that unit to
-    /// the end of the block, not with the records before it. The result holds the index of the
-    /// first unit that differs from before and the index in the block of the first record that
-    /// does, or is `None` when no unit differs.
+    /// the end of the block, not with the records before it. The result is `None` when no unit
+    /// differs from before.
     pub(super) fn follow(
         &mut self,
         block: &Block<'_>,
         piece: Option<Piece>,
         record: usize,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<ChangedUnits> {
         self.piece = piece;
         let splits = self
             .items
@@ -591,14 +612,15 @@ impl Units {
     }
 
     /// Takes a unit in place of the only one, and returns what [`follow`](Self::follow) returns.
-    pub(super) fn follow_plain_text(&mut self, unit: LayoutUnit) -> Option<(usize, usize)> {
+    pub(super) fn follow_plain_text(&mut self, unit: LayoutUnit) -> Option<ChangedUnits> {
         let earlier = std::mem::replace(&mut self.items, vec![Arc::new(unit)]);
         self.keep_same(0, &earlier)
     }
 
     /// Puts back the earlier units from an index on that equal the new ones, up to the first that
-    /// does not.
-    fn keep_same(&mut self, first: usize, earlier: &[Arc<LayoutUnit>]) -> Option<(usize, usize)> {
+    /// does not and, if the number of units stayed the same, from the end up to the last that does
+    /// not.
+    fn keep_same(&mut self, first: usize, earlier: &[Arc<LayoutUnit>]) -> Option<ChangedUnits> {
         let mut same = 0;
         for (now, before) in self.items[first..].iter_mut().zip(earlier) {
             if now != before {
@@ -613,12 +635,28 @@ impl Units {
             (None, None) => return None,
         };
         let last = self.items.len().saturating_sub(1);
-        Some(((first + same).min(last), record as usize))
+        let mut same_count = 0;
+        if self.items.len() == first + earlier.len() {
+            let now = self.items[first + same + 1..].iter_mut().rev();
+            for (now, before) in now.zip(earlier.iter().rev()) {
+                if now != before {
+                    break;
+                }
+                *now = Arc::clone(before);
+                same_count += 1;
+            }
+        }
+        Some(ChangedUnits {
+            from: (first + same).min(last),
+            record: record as usize,
+            same_count,
+        })
     }
 
     /// Shows the waiting text that starts at an offset, and returns what [`follow`](Self::follow)
     /// returns.
-    pub(super) fn show_wait(&mut self, wait: u32) -> Option<(usize, usize)> {
+    pub(super) fn show_wait(&mut self, wait: u32) -> Option<ChangedUnits> {
+        let count = self.items.len();
         for (index, unit) in self.items.iter_mut().enumerate().rev() {
             if unit.text_start > wait {
                 continue;
@@ -627,7 +665,11 @@ impl Units {
             let shared = unit.containers.len() - unit.card_containers.len();
             let record = (unit.first_record as usize + position).saturating_sub(shared);
             Arc::make_mut(unit).records[position].flags |= SHOWS_WAITING_TEXT;
-            return Some((index, record));
+            return Some(ChangedUnits {
+                from: index,
+                record,
+                same_count: count - index - 1,
+            });
         }
         None
     }

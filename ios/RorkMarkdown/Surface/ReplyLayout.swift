@@ -990,10 +990,24 @@ package final class ReplyLayout {
         /// Where the card that ``units`` were laid out for lies.
         var unitsCardInsets = CardInsets()
 
+        /// The units that a change gave the block, with units after them that stayed the same.
+        struct ChangedUnits {
+            /// The revision that the change made.
+            let revision: UInt64
+
+            /// The indexes of the units in ``plan``.
+            let range: Range<Int>
+        }
+
+        /// The units of the last change that left units after them alone, or `nil` if the last
+        /// change of the units reached their end.
+        var changedUnits: ChangedUnits?
+
         /// The units of the block's latest revision.
         ///
         /// The layout that the reply shows can be from an older revision. Change the units only
-        /// through ``replacePlan(from:with:)``, which keeps ``estimatedHeights`` in step with them.
+        /// through ``replacePlan(from:with:keepingLast:)``, which keeps ``estimatedHeights`` in step
+        /// with them.
         private(set) var plan: LayoutUnits
 
         private var estimatedHeights = EstimatedUnitHeights()
@@ -1238,10 +1252,14 @@ package final class ReplyLayout {
             }
         }
 
-        /// Replaces the units from an index on, and discards the estimated heights and the measures
-        /// of table rows from there.
-        mutating func replacePlan(from first: Int, with units: [LayoutUnit]) {
-            plan.replaceUnits(from: first, with: units)
+        /// Replaces the units from an index on, but not those at the end that stay, and discards the
+        /// estimated heights and the measures of table rows from there.
+        mutating func replacePlan(
+            from first: Int,
+            with units: [LayoutUnit],
+            keepingLast sameCount: Int
+        ) {
+            plan.replaceUnits(from: first, with: units, keepingLast: sameCount)
             estimatedHeights.discard(from: first)
             table?.discardRows(from: first)
         }
@@ -1401,6 +1419,9 @@ package final class ReplyLayout {
         /// How much of a long table the layout may measure.
         let tableMeasuring: TableMeasuring
 
+        /// Whether the block keeps the layouts of the units after ``units``, which did not change.
+        let keepsUnitsAfter: Bool
+
         /// The index in the block after the last of ``units``.
         var endUnit: Int { firstUnit + units.count }
 
@@ -1511,6 +1532,9 @@ package final class ReplyLayout {
         /// Where the card of a code block or a table inside lists and quotes lies.
         let cardInsets: CardInsets
 
+        /// Whether the block keeps the layouts of the units after ``units``, which did not change.
+        let keepsUnitsAfter: Bool
+
         init(
             _ work: Work,
             firstUnit: Int,
@@ -1526,8 +1550,9 @@ package final class ReplyLayout {
             self.units = units
             self.table = table?.measured
             cardInsets = work.cardInsets
-            isComplete =
-                firstUnit + units.count == work.unitCount && table?.fitsEveryRow ?? true
+            keepsUnitsAfter = work.keepsUnitsAfter
+            let end = work.keepsUnitsAfter ? work.endUnit : work.unitCount
+            isComplete = firstUnit + units.count == end && table?.fitsEveryRow ?? true
         }
 
         /// Gives a block of the reply the layout that another reply made for the same work.
@@ -1543,11 +1568,12 @@ package final class ReplyLayout {
             }
             table = block.table
             cardInsets = work.cardInsets
+            keepsUnitsAfter = work.keepsUnitsAfter
             isComplete = true
         }
 
-        /// Whether the block needs no other layout, because every unit is laid out and the columns
-        /// of a table fit every row.
+        /// Whether the block needs no other layout, because every unit is laid out or stays and the
+        /// columns of a table fit every row.
         let isComplete: Bool
     }
 
@@ -2903,8 +2929,15 @@ package final class ReplyLayout {
         let highlighted = entries[index].highlightedCode(from: record)
         let shownCode =
             record <= entries[index].plan.rootRecord ? shownCode(of: entries[index]) : nil
-        entries[index].replacePlan(from: unit, with: part.units)
+        entries[index].replacePlan(from: unit, with: part.units, keepingLast: part.sameUnitCount)
         entries[index].revision += 1
+        entries[index].changedUnits =
+            part.sameUnitCount == 0
+            ? nil
+            : Entry.ChangedUnits(
+                revision: entries[index].revision,
+                range: unit..<(unit + part.units.count)
+            )
         let key = entries[index].key
         if !entries[index].isCustom {
             pending[key] = min(pending[key] ?? unit, unit)
@@ -4303,6 +4336,7 @@ package final class ReplyLayout {
     ///   - unit: The index of the first unit to lay out.
     ///   - end: The index of the unit to stop before. Without it, the work goes to the end of
     ///     the block.
+    ///   - keepsUnitsAfter: Whether the block keeps the layouts of the units from `end` on.
     ///   - preparesDrawing: Whether the work also does what the first draw of each unit would do
     ///     on the main thread. Pass `true` for work that runs off the main actor.
     ///   - sharesUnits: Whether the work shares the storage of the block's units instead of
@@ -4316,6 +4350,7 @@ package final class ReplyLayout {
         at index: Int,
         fromUnit unit: Int,
         toUnit end: Int = .max,
+        keepsUnitsAfter: Bool = false,
         preparesDrawing: Bool = false,
         sharesUnits: Bool = false,
         style reference: StyleReference? = nil,
@@ -4349,8 +4384,33 @@ package final class ReplyLayout {
                     style: style
                 )
                 : nil,
-            tableMeasuring: tableMeasuring
+            tableMeasuring: tableMeasuring,
+            keepsUnitsAfter: keepsUnitsAfter
         )
+    }
+
+    /// Returns the index after the last unit that a layout job needs to lay out again, or `nil` if
+    /// it needs every unit from the first one on.
+    ///
+    /// The units after the last change stay only if the block shows the layout from right before
+    /// it, with every unit in the style and at the width that the job uses. The columns of a table
+    /// depend on every row, so a table lays out all of its rows from the first one on.
+    private func endOfChangedUnits(at index: Int, fromUnit unit: Int) -> Int? {
+        let entry = entries[index]
+        guard let changed = entry.changedUnits, changed.revision == entry.revision,
+            changed.range.lowerBound == unit, entry.laidOutRevision == entry.revision - 1,
+            showsEveryUnit(entry), entry.units.count == entry.plan.count,
+            entry.unitsWidth == width, entry.plan.rootKind != .table,
+            entry.unitsCardInsets == cardInsets(of: entry.plan, in: styleReference)
+        else {
+            return nil
+        }
+        return changed.range.upperBound
+    }
+
+    /// Whether a block shows all units of the text it shows, in the latest style.
+    private func showsEveryUnit(_ entry: Entry) -> Bool {
+        entry.firstUnitIndex == 0 && !entry.isPartial && entry.unitsStyle === styleReference
     }
 
     /// Returns what laying out rows of a table needs besides the rows themselves.
@@ -4399,8 +4459,15 @@ package final class ReplyLayout {
 
     /// Takes the next blocks that wait for layout and lays them out off the main actor.
     private func runJob() {
-        let work = takeNextBlocks().map {
-            self.work(at: $0.index, fromUnit: $0.unit, preparesDrawing: true)
+        let work = takeNextBlocks().map { index, unit in
+            let end = endOfChangedUnits(at: index, fromUnit: unit)
+            return self.work(
+                at: index,
+                fromUnit: unit,
+                toUnit: end ?? .max,
+                keepsUnitsAfter: end != nil,
+                preparesDrawing: true
+            )
         }
         isRunningJobWithWork = !work.isEmpty
         let generation = layoutGeneration
@@ -4652,7 +4719,8 @@ package final class ReplyLayout {
         Self.release(consume dropped)
     }
 
-    /// Puts a block's new units in place after the units it keeps.
+    /// Puts a block's new units in place after the units it keeps, and before those that did not
+    /// change.
     ///
     /// The result is in the latest style. A result that the block already shows, or an older one,
     /// changes nothing. Neither does one that stopped before the end of its units if the block has
@@ -4682,22 +4750,21 @@ package final class ReplyLayout {
             return result.units.map(\.layout)
         }
         let firstShown = kept - result.firstUnit
-        let removed = entries[index].units[kept...].map(\.layout)
+        let end = result.keepsUnitsAfter ? kept + result.units.count : entries[index].units.count
+        let removed = entries[index].units[kept..<end].map(\.layout)
         let dropped = removed + result.units.prefix(firstShown).map(\.layout)
-        entries[index].units.removeSubrange(kept...)
-        for unit in result.units.dropFirst(firstShown) {
-            entries[index].units.append(
-                Unit(
-                    serial: nextSerial,
-                    shown: unit.shown,
-                    layout: unit.layout,
-                    lineRuns: unit.lineRuns
-                )
+        let added = result.units.dropFirst(firstShown).map { unit in
+            defer { nextSerial += 1 }
+            return Unit(
+                serial: nextSerial,
+                shown: unit.shown,
+                layout: unit.layout,
+                lineRuns: unit.lineRuns
             )
-            nextSerial += 1
         }
+        entries[index].units.replaceSubrange(kept..<end, with: added)
         entries[index].stackUnits(from: max(1, kept))
-        measureUnits(at: index, adding: entries[index].units[kept...], removing: removed)
+        measureUnits(at: index, adding: added, removing: removed)
         entries[index].firstUnitIndex = 0
         entries[index].laidOutRevision = result.revision
         entries[index].keepTable(
@@ -4731,10 +4798,17 @@ package final class ReplyLayout {
     ///
     /// A result of the revision that the block shows only adds the units that the block lacks. A
     /// block whose first units are missing, whose units are in an earlier style, or whose table has
-    /// other columns takes only a whole result.
+    /// other columns takes only a whole result. A result that keeps the units after it fits only if
+    /// it is complete and the block still shows the units that it was made for.
     private func keptUnitCount(for result: LaidOutBlock, at index: Int) -> Int? {
         let laidOutRevision = entries[index].laidOutRevision
         let unitCount = entries[index].units.count
+        if result.keepsUnitsAfter {
+            let fits =
+                result.isComplete && result.previousRevision == laidOutRevision
+                && showsEveryUnit(entries[index])
+            return fits ? result.firstUnit : nil
+        }
         guard entries[index].firstUnitIndex == 0,
             styleReference(of: entries[index]) === styleReference,
             result.revision != laidOutRevision

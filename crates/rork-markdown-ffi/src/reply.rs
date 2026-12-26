@@ -236,7 +236,7 @@ pub const RMD_PART_NEW: RmdPartChange = 0_u32;
 /// The part has another content than before, such as a card in place of text.
 pub const RMD_PART_REPLACED: RmdPartChange = 1_u32;
 
-/// The units from `first_unit` on changed.
+/// Units changed, the first of them at `first_unit`.
 pub const RMD_PART_UNITS_CHANGED: RmdPartChange = 2_u32;
 
 /// A part of the reply that a change touched.
@@ -259,6 +259,10 @@ pub struct RmdChangedPart {
     /// `RMD_PART_UNITS_CHANGED`. If the part only lost records at its end, it is the index of the
     /// last one that stayed or of the first one that is gone, which lies past the end.
     pub first_record: u32,
+    /// The number of units at the end of the part that are the same as before and have the same
+    /// indexes, or 0 unless `change` is `RMD_PART_UNITS_CHANGED`. The host keeps their layouts,
+    /// except for the rows of a table, whose columns depend on every row.
+    pub same_unit_count: u32,
 }
 
 /// What changed in the parts of a reply.
@@ -713,6 +717,7 @@ impl RmdReplyLayout {
                 change: kind,
                 first_unit,
                 first_record,
+                same_unit_count: narrow(part.same_unit_count),
             });
         }
         self.removed.clone_from(&change.removed);

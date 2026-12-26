@@ -139,6 +139,12 @@ pub struct ChangedPart {
     pub id: u64,
     /// How the part changed.
     pub change: PartChange,
+    /// The number of units at the end of the part that are the same as before and have the same
+    /// indexes.
+    ///
+    /// It is 0 unless `change` is [`PartChange::Units`]. A host keeps the layouts of these units,
+    /// except for the rows of a table, whose columns depend on every row.
+    pub same_unit_count: usize,
 }
 
 /// What changed in the parts of a reply.
@@ -265,12 +271,13 @@ impl ReplyLayout {
         self.shown_wait = Some(wait);
         let index = self.parts.len().saturating_sub(1);
         if let Some((id, units)) = self.parts.last_mut()
-            && let Some((from, record)) = units.show_wait(wait)
+            && let Some(units) = units.show_wait(wait)
         {
             change.parts.push(ChangedPart {
                 index,
                 id: *id,
-                change: PartChange::Units { from, record },
+                change: units.change(),
+                same_unit_count: units.same_count,
             });
         }
         change
@@ -373,21 +380,22 @@ fn update_block(
         let part_change = match parts.get_mut(position) {
             None => {
                 parts.push(Units::new(block, piece));
-                Some(PartChange::New)
+                Some((PartChange::New, 0))
             }
             Some(units) if content(piece.as_ref()) != content(units.piece()) => {
                 *units = Units::new(block, piece);
-                Some(PartChange::Replaced)
+                Some((PartChange::Replaced, 0))
             }
             Some(units) => piece::first_change(piece.as_ref(), units.piece(), hint)
                 .and_then(|record| units.follow(block, piece, record))
-                .map(|(from, record)| PartChange::Units { from, record }),
+                .map(|units| (units.change(), units.same_count)),
         };
-        if let Some(part_change) = part_change {
+        if let Some((part_change, same_unit_count)) = part_change {
             change.parts.push(ChangedPart {
                 index: index + position,
                 id: part_id(block.id, position),
                 change: part_change,
+                same_unit_count,
             });
         }
     }

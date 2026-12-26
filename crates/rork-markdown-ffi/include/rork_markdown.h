@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 31u
+#define RMD_ABI_VERSION 32u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -2484,6 +2484,12 @@ typedef struct {
    * last one that stayed or of the first one that is gone, which lies past the end.
    */
   uint32_t first_record;
+  /**
+   * The number of units at the end of the part that are the same as before and have the same
+   * indexes, or 0 unless `change` is `RMD_PART_UNITS_CHANGED`. The host keeps their layouts,
+   * except for the rows of a table, whose columns depend on every row.
+   */
+  uint32_t same_unit_count;
 } RmdChangedPart;
 
 /**
@@ -3369,7 +3375,7 @@ typedef struct {
 #define RMD_PART_REPLACED 1u
 
 /**
- * The units from `first_unit` on changed.
+ * Units changed, the first of them at `first_unit`.
  */
 #define RMD_PART_UNITS_CHANGED 2u
 

@@ -91,13 +91,14 @@ package final class CoreReplyLayout {
         )
     }
 
-    /// Takes the units of a part that changed.
+    /// Takes the units of a part that changed, but not those at its end that stayed the same.
     private func readPart(
         _ part: RmdChangedPart
     ) throws(CoreParser.Failure) -> ReplyChange.Part {
+        let changed = Int(part.first_unit)..<(part.unit_count - Int(part.same_unit_count))
         var units: [LayoutUnit] = []
-        units.reserveCapacity(part.unit_count - Int(part.first_unit))
-        for index in Int(part.first_unit)..<part.unit_count {
+        units.reserveCapacity(changed.count)
+        for index in changed {
             var unit: OpaquePointer?
             let status = rmd_reply_layout_unit(layout, part.index, index, &unit)
             guard status == RMD_OK, let unit else {
@@ -115,7 +116,8 @@ package final class CoreReplyLayout {
             id: part.id,
             index: part.index,
             change: change,
-            units: units
+            units: units,
+            sameUnitCount: Int(part.same_unit_count)
         )
     }
 }
@@ -154,7 +156,7 @@ package struct ReplyChange: Sendable {
             /// Another block or another piece took the place of the part under the same id.
             case replaced
 
-            /// The units from an index on changed, the first of them at a record of the block.
+            /// Units changed, the first of them at an index and at a record of the block.
             case units(from: Int, record: Int)
         }
 
@@ -166,8 +168,11 @@ package struct ReplyChange: Sendable {
 
         let change: Change
 
-        /// The units from the first one that changed to the end of the part, at least one.
+        /// The units from the first one that changed to the last one that did, at least one.
         package let units: [LayoutUnit]
+
+        /// The number of units after ``units``, which stayed the same at the same indexes.
+        let sameUnitCount: Int
     }
 
     /// The parts that changed, from top to bottom.
