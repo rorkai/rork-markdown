@@ -1027,7 +1027,7 @@ package final class MarkdownSurfaceView: UIView {
                 hasSelection: hasSelection(in: scrollView),
                 isUpdate: isUpdate
             )
-            if startsOver {
+            if startsOver || isUpdate && reply?.isComplete == false {
                 readerPlace.stopMovingWithText(of: self)
             }
             if let cell = enclosingCell {
@@ -3955,8 +3955,12 @@ private final class ReaderPlace {
     /// UIKit moves the offset up when the message is shorter than estimated. The row above then takes
     /// its own exact height, which moves the message.
     ///
-    /// The place moves with the text until the reader or the app scrolls, or the app adds or removes
-    /// rows.
+    /// The place moves with the text until the reader or the app scrolls, the app adds or removes rows,
+    /// or the reply gets more text and does not end. That text arrives below the reader, and the cell
+    /// centers the taller reply until it takes the height. A place that still moved with the text would
+    /// go up and back in every update. The update that ends the reply does not count, because an app can
+    /// add a row of buttons with it. The cell centers them too, and an offset taken then would be wrong
+    /// once the cell has its height.
     private weak var viewWithText: MarkdownSurfaceView?
 
     /// The number of rows in the collection view when the place started to move with a text.

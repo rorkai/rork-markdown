@@ -283,6 +283,22 @@ func replyAtTheTopStaysThereWhenItGetsTextAndButtons() async throws {
 }
 
 @MainActor
+@Test("A reply that got shorter stays at the top of the screen as it ends and gets buttons")
+func replyThatGotShorterStaysAtTheTopWhenItGetsButtons() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.change { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
+    list.scrollToTop(of: 2)
+    await list.change { $0.layout.setStyle(TextSize.standard.style) }
+
+    await list.layOut { $0.update(text: titled(40), isComplete: true) }
+    list.addContentToTheRow(height: 50, isAbove: false, isCentered: true)
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+}
+
+@MainActor
 @Test("A reader in the second of two replies in a row keeps their text when both grow above it")
 func readerInsideTheSecondOfTwoRepliesInARowKeepsTheirText() async throws {
     let list = try await ListWithRowsAroundAReply(hasReplyBelow: true)
@@ -519,15 +535,25 @@ func readerInsideAReplyThatAnotherViewShowsStays(rowAboveGrows: Bool) async thro
 }
 
 @MainActor
-@Test("The row above a reply that grows stays off the screen while the cell centers the reply")
-func rowAboveAGrowingReplyStaysOffTheScreen() async throws {
+@Test(
+    "The row above a reply that grows stays off the screen while the cell centers the reply",
+    arguments: [false, true]
+)
+func rowAboveAGrowingReplyStaysOffTheScreen(getsShorterFirst: Bool) async throws {
     let list = try await ListWithRowsAroundAReply()
+    if getsShorterFirst {
+        await list.change { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
+    }
     await list.stream(titled(40))
     list.scrollToEnd()
     list.scrollToTop(of: 2)
     list.view.contentOffset.y += 12
     list.view.layoutIfNeeded()
-    await list.stream(titled(44))
+    if getsShorterFirst {
+        await list.change { $0.layout.setStyle(TextSize.standard.style) }
+    } else {
+        await list.stream(titled(44))
+    }
 
     await list.layOut { $0.update(text: titled(48), isComplete: false) }
     list.resizeReplyViewInCenter()
