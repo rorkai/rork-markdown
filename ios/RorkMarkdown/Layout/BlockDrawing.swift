@@ -6,7 +6,7 @@ import UIKit
 ///
 /// The arrays share their storage with the layout, so a copy takes no more memory than the
 /// references. Lines count as in ``UnitLayout/lines``.
-struct BlockDrawing: UnitDrawing {
+struct BlockDrawing: Sendable {
     /// The paragraphs of the block's text, in order.
     var paragraphs: [Paragraph] = []
 
@@ -65,13 +65,6 @@ struct BlockDrawing: UnitDrawing {
     func color(at offset: Int) -> UIColor {
         let index = textColors.partitioningIndex { $0.end > offset }
         return index < textColors.count ? textColors[index].color : textColors.last?.color ?? .black
-    }
-
-    func glyphRuns(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>
-    ) -> [GlyphRun] {
-        lines.ranges.flatMap { glyphRuns(lines: $0, drawingIn: heights, origins: Self.allOrigins) }
     }
 
     /// Returns the glyphs of some of the block's lines, as
@@ -273,25 +266,14 @@ struct BlockDrawing: UnitDrawing {
         return true
     }
 
-    func rectangles(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        lines.ranges.flatMap { rectangles(lines: $0, drawingIn: heights, scale: scale) }
-    }
-
-    private func rectangles(
-        lines range: Range<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        textRectangles(lines: range, drawingIn: heights, scale: scale)
+    /// Returns the rectangles of some of the block's lines, those that move with the text first.
+    func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
+        textRectangles(lines: range, drawingIn: Self.allHeights, scale: scale)
             + shapes.rectangles(lines: range)
     }
 
     /// Returns the rectangles that move with the text of some of the block's lines, as
-    /// ``rectangles(lines:drawingIn:scale:)`` orders them, without those on the lines of
+    /// ``rectangles(lines:scale:)`` orders them, without those on the lines of
     /// ``formulaCards`` and without the rules of formulas that lie outside a band of heights.
     func textRectangles(
         lines range: Range<Int>,

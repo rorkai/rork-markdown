@@ -39,23 +39,6 @@ import UIKit.UIGestureRecognizerSubclass
 ///
 /// If ``allowsTextSelection`` is on, the reader selects text with a long press or a double tap
 /// and copies it from the edit menu, as in a text view that cannot be edited.
-///
-/// If ``drawsTextWithMetal`` is on, strips 128 points tall that ``StripRenderer`` draws off the
-/// main thread show the units that they can draw near the visible area, and tiles draw only the
-/// other units and the formulas that scroll sideways on a clear background. The strips stack from
-/// ``ReplyLayout/stripOrigin``, which moves with the text at the anchor, so a change above the
-/// visible area only moves the strips below it. A strip draws again when one of its units changes
-/// or moves within it, and when the appearance changes. Until every strip of the visible area is
-/// ready, tiles draw all units, and the view replaces them with strips in one layout pass.
-///
-/// After the reply or the appearance changes, a view that shows strips keeps showing the layout
-/// before the change, at that layout's height and in its colors, until the strips of the new
-/// layout near the visible area are ready. A view whose tiles draw the text until its strips are
-/// ready, as after a new width, keeps showing those tiles the same way. It then shows the new
-/// layout in one layout pass, with its height, strips, tiles, cards, backgrounds and
-/// selection. The wait ends early after ``stripWaitLimit``, and when a scroll shows a part of the
-/// view that its layers did not draw. Tiles then draw the visible units whose strips are not
-/// ready.
 @MainActor
 package final class MarkdownSurfaceView: UIView {
     /// The reply that the view draws.
@@ -69,12 +52,12 @@ package final class MarkdownSurfaceView: UIView {
             }
             let change = oldValue.map(placeChange(replacing:)) ?? (shift: 0, removesPlace: false)
             oldValue?.removeChangeObserver(self)
-            oldValue?.releaseHeight(for: self)
             oldValue?.selectedUnits = nil
             reply?.addChangeObserver(self) { [weak self] shift in
                 self?.replyDidChange(anchorShift: shift)
             }
-            cancelStripWait()
+            unreportedAnchorShift = 0
+            hasChangeToShow = false
             removeAllLayers()
             forgetCards()
             forgetElements()
@@ -131,139 +114,24 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Whether the view draws the text of paragraphs, headings, lists and quotes and the cards of
-    /// code blocks with Metal.
-    ///
-    /// The view draws a unit with Metal only if ``UnitLayout/isDrawableFromRuns`` is true for
-    /// its layout. A card draws with Metal only if every unit of its content within the reach of a
-    /// shown strip does, and tiles draw it while its content scrolls sideways. Until
-    /// ``StripRenderer`` is ready, every unit draws in tiles. A new view takes the value of
-    /// ``drawsTextWithMetalByDefault``.
-    package var drawsTextWithMetal = MarkdownSurfaceView.drawsTextWithMetalByDefault {
-        didSet {
-            guard drawsTextWithMetal != oldValue else {
-                return
-            }
-            removeStrips()
-            setNeedsLayout()
-        }
-    }
-
-    /// The value of ``drawsTextWithMetal`` for views created later.
-    package static var drawsTextWithMetalByDefault = false
-
-    /// The layers that show the strips near the visible area, by the strips' indices.
-    private var stripLayers: [Int: StripLayer] = [:]
-
-    /// Hidden layers with the ready strips of the reply's latest layout while the view waits for
-    /// that layout's strips, by the strips' indices.
-    ///
-    /// Once the view shows the latest layout, each of them takes the place of the layer at its
-    /// index if it holds the strip that the index needs there.
-    private var pendingStripLayers: [Int: StripLayer] = [:]
-
-    /// The plans of the strips near the visible area, by the strips' indices.
-    ///
-    /// The view made each plan from ``stripPlanInputs``. It is `nil` for a strip past the reply's
-    /// end.
-    private var stripPlans: [Int: StripPlan?] = [:]
-
-    /// What the plans in ``stripPlans`` were made from, or `nil` before the first one.
-    private var stripPlanInputs: StripPlanInputs?
-
-    /// The reply, width and appearance that ``stripLayers`` draw.
-    private var stripGeometry: StripKey?
-
-    /// The signature that the last layout pass wanted for each strip in its range.
-    ///
-    /// A strip that finishes after a later pass wanted other units for its index is not shown.
-    private var wantedStripSignatures: [Int: StripSignature] = [:]
-
-    /// Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts, instead of tiles.
-    ///
-    /// While it is off, the layers of ready strips stay hidden. The view turns it on in the first
-    /// layout pass that finds a strip in the visible area and every strip there ready. It turns
-    /// it off whenever it removes its strips, and when a layout pass finds a visible strip that
-    /// is not ready.
-    private var drawsWithStrips = false
-
-    /// Whether the view shows a change of its reply only together with the strips of the change.
-    ///
-    /// That holds while strips draw the text, and also while tiles draw it until the strips of
-    /// the view's width and appearance are ready, as after a new scale. A change in that time
-    /// then waits for its own strips, and the tiles do not draw it first. It holds only if the
-    /// last layout pass found text or a card near the visible area that strips draw, so a
-    /// view that shows only blocks that strips do not draw, such as cards that keep their
-    /// tiles, shows each change at once.
-    private var showsChangesWithStrips: Bool {
-        stripGeometry != nil && !wantedStripSignatures.isEmpty
-    }
-
-    /// The heights around the visible area in which every strip was ready and every unit laid out
-    /// in the last layout pass that drew with strips.
-    ///
-    /// The range is empty if no strip of the reply was visible in that pass, so that a scroll
-    /// that then shows any of the reply's text ends a wait for strips.
-    private var stripsReadyHeights: Range<CGFloat> = 0..<0
-
-    /// Whether the view lays out the reply or updates its layers, so that a change of the reply
-    /// shows or waits for its strips once that work decides.
+    /// Whether the view lays out the reply or updates its layers, so that it reports a change of the
+    /// reply once that work is done.
     private var isUpdatingLayers = false
-
-    /// Whether the reply or the view's colors changed since the view last chose to show the
-    /// latest layout or to wait for its strips.
-    private var hasUndecidedChange = false
 
     /// The layout that the layers show and the traits that resolved their colors, or `nil` before
     /// a layout pass shows the reply.
     private var presentation: Presentation?
 
-    /// When the view started to show an earlier layout while the strips of the reply's latest one
-    /// draw, or `nil` once the view has chosen to show the latest layout.
-    private(set) var stripWaitStart: CFTimeInterval?
-
-    /// When the view first asked for the strips of the reply's latest layout during a wait for
-    /// strips, or `nil` before then.
-    ///
-    /// The view counts ``stripWaitLimit`` from this time. After a new width, the view asks for
-    /// those strips only once a layout job has laid out the visible area at that width.
-    private var stripWaitLimitStart: CFTimeInterval?
-
-    /// Whether the view reported the height or the scroll of the reply's latest layout outside a
-    /// layout pass, so that the next pass shows that layout.
-    ///
-    /// That happens when a wait for strips ends, and when a change that needs no wait gives the
-    /// reply a height that the shown layout does not have, or a distance that ``onAnchorShift``
-    /// receives, because the host takes that height or scrolls by that distance at once. Until
-    /// that pass, a change of the reply or of the colors starts no wait. The height and the
-    /// scroll that the view reported then stay, and the reader sees an earlier layout no longer
-    /// than ``stripWaitLimit`` after the view first asked for the strips of the latest layout.
-    private var showsLatestLayoutInNextPass = false
-
     /// The cell that measures its content again at the next frame, or `nil` if none does.
     private weak var cellToMeasure: UIView?
 
-    /// Ends a wait for strips at ``stripWaitLimit`` unless the strips end it first.
-    private var stripWaitTimer: Timer?
-
-    /// The distance that the changes during a wait for strips moved the content at the anchor,
-    /// which ``onAnchorShift`` receives when the wait ends.
-    private var anchorShiftDuringWait: CGFloat = 0
+    /// The distance that the content at the anchor has moved since the view last called
+    /// ``onAnchorShift``.
+    private var unreportedAnchorShift: CGFloat = 0
 
     /// Whether the reply changed since the view last reported its height, moved its selection and
     /// reported the distance that the content at the anchor moved.
     private var hasChangeToShow = false
-
-    /// The longest time in seconds that the view shows an earlier layout while the strips of the
-    /// reply's latest layout draw, from when the view first asks for those strips.
-    ///
-    /// The view then shows the latest layout, and tiles draw where its strips are not ready. The
-    /// default is ``defaultStripWaitLimit``. A test sets it to `.infinity` to end each wait only
-    /// when its strips are ready, or moves ``currentTime`` past it.
-    package var stripWaitLimit = MarkdownSurfaceView.defaultStripWaitLimit
-
-    /// The value of ``stripWaitLimit`` for a new view.
-    package static let defaultStripWaitLimit: CFTimeInterval = 0.05
 
     /// The layout that the layers of a view show.
     private struct Presentation {
@@ -275,71 +143,12 @@ package final class MarkdownSurfaceView: UIView {
 
         /// The traits that resolved the colors of the tiles, backgrounds and cards.
         var traits: UITraitCollection
-
-        /// The view's width in points.
-        var width: CGFloat
-
-        /// The number of pixels in a point.
-        var scale: CGFloat
-
-        /// The part of the view in which the layers drew the reply.
-        ///
-        /// A scroll that shows more than this part ends a wait for strips.
-        var area: CGRect
-
-        /// The strips that the layers showed, by their indices, or none if tiles drew the text.
-        var strips: [Int: ShownStrip]
     }
 
-    /// What a layer of a strip showed and where.
-    private struct ShownStrip: Equatable {
-        /// The geometry and the colors that the strip drew with.
-        var key: StripKey?
-
-        /// What the strip drew.
-        var signature: StripSignature?
-
-        /// The layer's frame in the view's coordinates.
-        var frame: CGRect
-    }
-
-    /// The heights of the view's bounds when no scroll view encloses it, or `nil` inside a scroll
-    /// view.
+    /// The clock in seconds that the view starts fades with.
     ///
-    /// No strip shows past these heights. Inside a scroll view, the scroll view clips the strips.
-    private var stripClipHeights: Range<CGFloat>?
-
-    /// The frames of the layers that show strips, by the strips' indices.
-    ///
-    /// Strips that are ready while the view still draws tiles are left out.
-    package var stripFrames: [Int: CGRect] {
-        stripLayers.filter { !$0.value.isHidden }.mapValues(\.frame)
-    }
-
-    /// What the layout passes measured of the scroll, or `nil` before the first pass.
-    ///
-    /// `time` is when a pass last found the visible area's top or the reply's
-    /// ``ReplyLayout/stripOrigin`` in a new place, and `top` and `origin` are where that pass
-    /// found them. `moved` is when a pass last found the top in a new place while the origin
-    /// stayed. `velocity` is the speed that the passes measured.
-    private var lastScroll:
-        (
-            time: CFTimeInterval, moved: CFTimeInterval, top: CGFloat, origin: CGFloat,
-            velocity: CGFloat
-        )?
-
-    /// The clock in seconds that the view measures the scroll's speed and starts fades with.
-    ///
-    /// The default reads `CACurrentMediaTime()`. Tests replace it to scroll at a known speed.
+    /// The default reads `CACurrentMediaTime()`. Tests replace it to look at a fade at a known time.
     package var currentTime: () -> CFTimeInterval = CACurrentMediaTime
-
-    /// Returns whether the scene that shows a view is in the background.
-    ///
-    /// The default reads the activation state of the window's scene. Tests replace it, because
-    /// they cannot move their scene to the background.
-    package var isInBackground: (MarkdownSurfaceView) -> Bool = {
-        $0.window?.windowScene?.activationState == .background
-    }
 
     /// Whether the reader can select the text and copy it.
     ///
@@ -395,12 +204,6 @@ package final class MarkdownSurfaceView: UIView {
             }
         }
     }
-
-    /// Whether a gesture of the text interaction is in progress.
-    ///
-    /// The view then shows each new layout at once instead of waiting for its strips, so that
-    /// the gesture finds the text that the reader sees.
-    var isTrackingTextInteraction = false
 
     /// Whether the view updates the handles of the selection at the next frame.
     var waitsToUpdateHandles = false
@@ -519,27 +322,6 @@ package final class MarkdownSurfaceView: UIView {
     /// reply or the reply resets.
     private(set) var cardOffsets: [CardID: CGFloat] = [:]
 
-    /// The cards that tiles draw while strips draw the rest, because strips cannot draw the card
-    /// or a unit of its content within the reach of a strip that the view shows.
-    private var cardsKeepingTiles: Set<CardID> = []
-
-    /// The sideways scrolls of the cards that strips draw at rest, by the ids of the cards.
-    private var cardScrolls: [CardID: CardScroll] = [:]
-
-    /// A sideways scroll of a card's content, from the touch until strips show the content where
-    /// the scroll stopped.
-    ///
-    /// Tiles of the visible part of the card draw while the reader touches it. They cover the
-    /// strips in the transaction in which the content first moves, and go once the scroll has ended
-    /// and the visible strips draw the content at its last offset.
-    private struct CardScroll {
-        /// The offset at which strips draw the content, which stays the same until the scroll ends.
-        var stripOffset: CGFloat
-
-        /// Whether the content moved, so that the card's tiles show and cover the strips.
-        var hasMoved = false
-    }
-
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     private var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
 
@@ -628,15 +410,14 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Observes the enclosing scroll view's content offset, moves the reply's anchor and asks for
-    /// a layout pass, which updates the tiles and the strips.
+    /// a layout pass, which updates the tiles.
     ///
     /// The view does not draw when the offset changes. A collection view that sizes a cell above
     /// the visible area changes its content offset first and then moves the cells below in the
     /// same transaction, and the view learns of no move of its cell. The layout pass runs after
-    /// both, so the view works from the visible area that the frame shows. On an iPhone, updating
-    /// at the offset change moved the Metal text layer that strips replaced for one frame to where
-    /// a long reply's visible area would have been without the cell's move (2026-12-17). The anchor moves at once, because a
-    /// layout job that completes before the layout pass reports its change from the anchor.
+    /// both, so the view works from the visible area that the frame shows. The anchor moves at
+    /// once, because a layout job that completes before the layout pass reports its change from the
+    /// anchor.
     ///
     /// UIKit changes a scroll view's content offset only on the main thread, so the observer runs
     /// on the main actor.
@@ -757,7 +538,7 @@ package final class MarkdownSurfaceView: UIView {
                 UITraitUserInterfaceIdiom.self,
             ]
         ) { (view: Self, _: UITraitCollection) in
-            view.traitsDidChange()
+            view.setNeedsLayout()
         }
     }
 
@@ -766,14 +547,10 @@ package final class MarkdownSurfaceView: UIView {
         fatalError("MarkdownSurfaceView is created in code only.")
     }
 
-    /// The height of the layout that the view shows, rounded up to whole pixels.
-    ///
-    /// It is the reply's height, unless the view still shows an earlier layout while the strips
-    /// of the latest one draw.
+    /// The reply's height, rounded up to whole pixels.
     package override var intrinsicContentSize: CGSize {
         let scale = max(1, traitCollection.displayScale)
-        let shown = stripWaitStart != nil ? presentation?.height : reply?.height
-        let height = ((shown ?? 0) * scale).rounded(.up) / scale
+        let height = ((reply?.height ?? 0) * scale).rounded(.up) / scale
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
@@ -798,8 +575,6 @@ package final class MarkdownSurfaceView: UIView {
     package override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            endStripWait(.other)
-            removeStrips()
             removeHiddenCards()
         } else {
             setParentOfHostingControllers(pageController)
@@ -821,12 +596,6 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The card of a table keeps an earlier width until its rows are laid out again. The view cuts
     /// it off at its bounds.
-    ///
-    /// While the view waits for the strips of the reply's latest layout, it keeps every layer
-    /// where it is and only draws the tiles that a scroll brings on screen. If those layers show
-    /// the layout of a wider view, the view cuts them off at its bounds. A pass that ends the
-    /// wait also makes the scroll that ``performPendingScroll()`` makes before a pass without
-    /// one.
     package override func layoutSubviews() {
         super.layoutSubviews()
         isUpdatingLayers = true
@@ -843,31 +612,14 @@ package final class MarkdownSurfaceView: UIView {
                 moveText(by: reply.anchor - anchor)
             }
         }
-        if let presentation, presentation.width != bounds.width {
-            hasUndecidedChange = true
-        }
-        let waitedForStrips = stripWaitStart != nil
-        if !waitedForStrips {
-            performPendingScroll()
-        }
+        performPendingScroll()
         updateAreaBeforeResize()
         latestPassArea = visibleRect()
         layOutVisibleArea()
-        updateStripWait()
-        if stripWaitStart != nil {
-            drawTilesComingOnScreen()
-        } else {
-            showsLatestLayoutInNextPass = false
-            reply?.releaseHeight(for: self)
-            if waitedForStrips {
-                performPendingScroll()
-            }
-            showLatestLayout()
-            updateTiles()
-            showLatestLayout()
-        }
-        let showsWiderCard = cardViews.values.contains { $0.frame.maxX > reply?.width ?? 0 }
-        clipsToBounds = showsWiderCard || presentation.map { $0.width > bounds.width } ?? false
+        showLatestLayout()
+        updateTiles()
+        showLatestLayout()
+        clipsToBounds = cardViews.values.contains { $0.frame.maxX > reply?.width ?? 0 }
         if let reply, window != nil, reply.waitsForFirstScreen {
             prepareCards(for: reply)
         }
@@ -1163,47 +915,10 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns the link that the reader sees at a point of the view.
     ///
-    /// While the layers show an earlier layout than the reply's latest one, a link of the latest
-    /// layout counts only if a shown strip draws the link's unit where the latest layout places
-    /// it, and at the offset that the link's card has. If tiles draw the text, no link counts
-    /// then. That holds from the change until the layout pass that shows the latest layout, also
-    /// after the wait for its strips ended, so that a tap never opens a link that has not appeared
-    /// yet.
-    ///
     /// - Parameter point: The point in the view's coordinates.
     /// - Returns: The link whose text the reader sees at the point, or `nil` if there is none.
     package func link(at point: CGPoint) -> PlacedLink? {
-        guard let reply else {
-            return nil
-        }
-        guard stripGeometry != nil, let presentation, presentation.revision != reply.revision
-        else {
-            return reply.link(at: point, scrolledBy: cardOffsets)
-        }
-        let pixel = 1 / max(1, traitCollection.displayScale)
-        return reply.link(at: point, scrolledBy: cardOffsets) { unit in
-            self.stripLayers.values.contains { strip in
-                guard !strip.isHidden, strip.frame.contains(point),
-                    let signature = strip.signature
-                else {
-                    return false
-                }
-                var units = signature.units
-                if let id = unit.card {
-                    let offset = self.cardOffsets[id] ?? 0
-                    let card = signature.cards.first { $0.id == id }
-                    guard let card, !self.cardsCoveredByTiles.contains(id),
-                        abs(card.contentOffset - offset) <= pixel
-                    else {
-                        return false
-                    }
-                    units = card.units
-                }
-                return units.contains { shown in
-                    shown.serial == unit.serial && abs(strip.top + shown.top - unit.top) <= pixel
-                }
-            }
-        }
+        reply?.link(at: point, scrolledBy: cardOffsets)
     }
 
     /// Returns the link that the reader sees at a point, with the rectangles that its text covers
@@ -1222,12 +937,6 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A collection view sets a cell's reply before it gives the cell its frame, so drawing here
     /// would lay out the first screen of the wrong area.
-    ///
-    /// If the strips of the new layout near the visible area are not ready, the view keeps
-    /// showing the layout it shows, as ``updateStripWait()`` describes. The height it reports,
-    /// the cards, the selection that UIKit draws and the scroll that keeps the visible text
-    /// in place then wait with it. The selection itself moves with its text at once, so that a
-    /// copy during the wait copies the text that the selection covers.
     ///
     /// - Parameters:
     ///   - anchorShift: The distance that the change moved the text at the anchor.
@@ -1261,35 +970,17 @@ package final class MarkdownSurfaceView: UIView {
             }
             pendingShift = (pendingShift ?? 0) + (isInHiddenCell ? 0 : anchorShift)
         }
-        anchorShiftDuringWait += anchorShift
+        unreportedAnchorShift += anchorShift
         hasChangeToShow = true
-        hasUndecidedChange = true
-        guard !isUpdatingLayers else {
-            return
-        }
-        updateStripWait()
-        if stripWaitStart == nil {
+        if !isUpdatingLayers {
             showLatestLayout()
         }
-    }
-
-    /// Keeps the colors of the shown layout while the view waits for the strips of the new
-    /// traits, and otherwise draws again in the next layout pass.
-    private func traitsDidChange() {
-        hasUndecidedChange = true
-        updateStripWait()
-        setNeedsLayout()
     }
 
     /// Lays out the visible part of the reply where it has only estimated heights.
     ///
     /// The view lays out the part that will be visible once it shows the latest layout and makes
-    /// the scroll that it waits for, and the anchor moves to the top of that part. If
-    /// ``showsChangesWithStrips`` is on and the view has not chosen yet to show the latest
-    /// layout, the reply reports the height of the shown layout meanwhile, so that a host resizes
-    /// only once the view has chosen to show the new layout or to wait for its strips. A view
-    /// whose text never draws in strips never waits, so its reply reports each new height at
-    /// once.
+    /// the scroll that it waits for, and the anchor moves to the top of that part.
     private func layOutVisibleArea() {
         guard let reply, window != nil else {
             return
@@ -1300,300 +991,11 @@ package final class MarkdownSurfaceView: UIView {
         guard reply.needsLayout(in: heights) else {
             return
         }
-        if showsChangesWithStrips, !showsLatestLayoutInNextPass, let presentation,
-            showsDrawnArea(of: presentation)
-        {
-            reply.holdHeight(presentation.height, for: self)
-        }
         setAnchor(of: reply)
         reply.ensureLayout(
             in: heights,
             followsAnchor: onAnchorShift != nil || movesOffset
         )
-    }
-
-    /// Why a view stops waiting for the strips of the reply's latest layout.
-    private enum StripWaitEnd {
-        /// The strips near the visible area are ready, or the view has no reason to wait.
-        case ready
-
-        /// The wait lasted ``stripWaitLimit`` after the view first asked for the strips of the
-        /// latest layout.
-        case limit
-
-        /// A scroll showed a part of the view that its layers did not draw.
-        case scroll
-
-        /// The view left its window, or the reader copied, began to select text or scrolled a
-        /// card sideways.
-        case other
-    }
-
-    /// Starts, keeps or ends the wait for the strips of the reply's latest layout.
-    ///
-    /// A view that draws with strips waits after its reply changes, its colors change or its
-    /// width changes, until the strips of the new layout near the visible area are ready. So does
-    /// a view whose tiles draw the text until its strips are ready. It shows the layout before
-    /// the change meanwhile, at that layout's height, with its selection and its colors. If the
-    /// view got narrower, it cuts that layout off at its bounds. It stops waiting
-    /// ``stripWaitLimit`` after it first asks for the strips of the new layout, and when a scroll
-    /// shows a part of the view that its layers did not draw. A view whose text never draws in
-    /// strips, or whose scale changed since it drew, never waits. A view in the background waits
-    /// only until the text near the visible area has its new width. iOS can change the appearance
-    /// there to take a light and a dark picture of the app for the app switcher, and strips could
-    /// be ready too late for them.
-    private func updateStripWait() {
-        guard stripWaitStart != nil || hasUndecidedChange else {
-            return
-        }
-        hasUndecidedChange = false
-        guard !showsLatestLayoutInNextPass else {
-            return
-        }
-        let now = currentTime()
-        if let end = reasonToShowLatestLayout() {
-            endStripWait(end)
-            return
-        }
-        if stripWaitStart == nil {
-            beginStripWait(at: now)
-        }
-        if stripWaitLimitStart == nil, let reply, hasLayoutForLatestStrips(of: reply) {
-            startStripWaitLimit(at: now)
-        }
-        holdColors()
-    }
-
-    /// Returns why the view shows the reply's latest layout now, or `nil` while it waits for its
-    /// strips.
-    ///
-    /// The method asks the cache for the strips that are not ready, except in the background.
-    private func reasonToShowLatestLayout() -> StripWaitEnd? {
-        guard let reply, let presentation, window != nil, showsChangesWithStrips,
-            !isTrackingTextInteraction, !reply.waitsForFirstScreen,
-            presentation.scale == max(1, traitCollection.displayScale),
-            StripRenderer.draws(width: bounds.width, scale: presentation.scale),
-            presentation.revision != reply.revision || presentation.width != bounds.width
-                || !Self.drawsAlike(presentation.traits, traitCollection)
-        else {
-            return .ready
-        }
-        if let start = stripWaitLimitStart, currentTime() - start >= stripWaitLimit {
-            return .limit
-        }
-        guard showsDrawnArea(of: presentation) else {
-            return .scroll
-        }
-        let visible = latestVisibleRect(of: reply)
-        guard !showsLiveSwiftUIView(latestArea: visible, shownArea: visibleRect(), of: reply) else {
-            return .ready
-        }
-        guard hasLayoutForLatestStrips(of: reply) else {
-            return nil
-        }
-        return isInBackground(self) || requestLatestStrips() ? .ready : nil
-    }
-
-    /// Returns whether the reply has the layout whose strips the view waits for in the part of
-    /// the view that will be visible once the view shows the latest layout.
-    ///
-    /// That part needs no estimated height, and its units need the width of
-    /// ``layoutWidth(of:)``. Until a layout job lays them out at a new width, the units there
-    /// keep the earlier width, and no strip of them would show the new layout. A change to their
-    /// text after the job started does not count, so a block that streams during the job does
-    /// not hold the wait back.
-    private func hasLayoutForLatestStrips(of reply: ReplyLayout) -> Bool {
-        let shown = includingAreaBeforeResize(latestVisibleRect(of: reply))
-        let heights = max(0, shown.minY)..<max(0, shown.maxY)
-        return !reply.needsLayout(in: heights)
-            && reply.showsUnits(laidOutAt: layoutWidth(of: reply), in: heights)
-    }
-
-    /// Returns the width that the reply lays out the text of the view at.
-    ///
-    /// A view that sets the reply's width lays it out at its own width, which the reply takes in
-    /// the next layout pass. Otherwise the host sets the reply's width.
-    private func layoutWidth(of reply: ReplyLayout) -> CGFloat {
-        setsReplyWidth && bounds.width > 0 ? bounds.width : reply.width
-    }
-
-    /// Returns whether the view shows the SwiftUI view of a streaming block near the visible
-    /// area, and the block's code changed since the view measured it.
-    ///
-    /// Such a view shows the block's new lines in the frame in which the reply takes them, so
-    /// the view cannot keep an earlier layout around it.
-    ///
-    /// - Parameters:
-    ///   - latestArea: The area in which the latest layout places the blocks that count.
-    ///   - shownArea: The area in which the view shows the views of the blocks that count, at
-    ///     the places of the shown layout.
-    ///   - reply: The reply that the view shows.
-    /// - Returns: Whether such a block lies in `latestArea` or its view in `shownArea`.
-    private func showsLiveSwiftUIView(
-        latestArea: CGRect,
-        shownArea: CGRect,
-        of reply: ReplyLayout
-    ) -> Bool {
-        guard !customHosts.isEmpty else {
-            return false
-        }
-        var blocks = reply.customBlocks(in: latestArea)
-        let found = Set(blocks.map(\.id))
-        for (id, host) in customHosts
-        where !found.contains(id) && !host.view.isHidden
-            && host.view.convert(host.view.bounds, to: self).intersects(shownArea)
-        {
-            if let block = reply.customBlock(withID: id) {
-                blocks.append(block)
-            }
-        }
-        return blocks.contains { block in
-            guard block.isLive, block.needsHeight, case .swiftUI = block.content else {
-                return false
-            }
-            return customHosts[block.id]?.serial == block.serial
-        }
-    }
-
-    /// Returns the part of an area around the visible area that holds no off-screen block
-    /// without a view or a placeholder and no off-screen image without a view.
-    ///
-    /// If a scroll shows such a block or image while the view waits for strips, the wait ends, so
-    /// that the next layout pass makes the placeholder or the view as it does without a wait.
-    private func excludingBlocksWithoutViews(
-        from area: CGRect,
-        visible: CGRect,
-        of reply: ReplyLayout
-    ) -> CGRect {
-        var top = area.minY
-        var bottom = area.maxY
-        let blocks = reply.customBlocks(in: area).filter {
-            $0.isShown && customHosts[$0.id] == nil && placeholders[$0.id] == nil
-        }
-        let images = reply.images(in: area).filter { imageHosts[$0.id] == nil }
-        for frame in blocks.map(\.frame) + images.map(\.frame) {
-            if frame.maxY <= visible.minY {
-                top = max(top, frame.maxY)
-            } else if frame.minY >= visible.maxY {
-                bottom = min(bottom, frame.minY)
-            }
-        }
-        return CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
-    }
-
-    /// Returns whether the visible part of the view lies where its layers drew a layout.
-    private func showsDrawnArea(of presentation: Presentation) -> Bool {
-        let visible = visibleRect()
-        let top = max(0, visible.minY)
-        let bottom = min(presentation.height, visible.maxY)
-        guard top < bottom else {
-            return true
-        }
-        return presentation.area.minY <= top && bottom <= presentation.area.maxY
-    }
-
-    /// Asks the cache for the strips of the reply's latest layout near the part of the view that
-    /// will be visible once the view shows that layout.
-    ///
-    /// The strips reach ``StripCache/trailingDistance`` past that part on either side. A strip
-    /// counts as ready if a layer shows it or holds it hidden, and also if it failed to draw,
-    /// because tiles then draw its units. While tiles draw the text, a strip of blocks that still
-    /// show an earlier layout counts as ready too, and the method does not ask for it. So does a
-    /// strip of units of another width than ``layoutWidth(of:)``. Each strip goes into a hidden
-    /// layer as soon as it is ready, so that showing the latest layout only reveals those layers.
-    ///
-    /// - Returns: Whether every one of those strips is ready.
-    private func requestLatestStrips() -> Bool {
-        guard let reply else {
-            return true
-        }
-        let width = bounds.width
-        let traits = traitCollection
-        let scale = max(1, traits.displayScale)
-        let geometry = Self.stripKey(of: reply, width: width, traits: traits)
-        let layoutWidth = layoutWidth(of: reply)
-        let area = includingAreaBeforeResize(latestVisibleRect(of: reply))
-            .insetBy(dx: 0, dy: -StripCache.trailingDistance)
-        let indices = Self.stripIndices(from: area.minY, to: area.maxY, of: reply)
-        for (index, strip) in pendingStripLayers where !indices.contains(index) {
-            strip.remove()
-            pendingStripLayers[index] = nil
-        }
-        var isReady = true
-        var colors = ResolvedColors(traits: traits)
-        dropOutdatedStripPlans(of: reply, geometry: geometry)
-        for index in indices {
-            guard let plan = stripPlan(at: index, of: reply), !plan.isEmpty else {
-                continue
-            }
-            var key = geometry
-            key.index = index
-            if let strip = stripLayers[index], strip.key == key, strip.signature == plan.signature {
-                continue
-            }
-            if let strip = pendingStripLayers[index], strip.key == key,
-                strip.signature == plan.signature
-            {
-                continue
-            }
-            if let image = StripCache.shared.image(for: key, of: reply, signature: plan.signature) {
-                holdPendingStrip(image, key: key, plan: plan, at: index)
-                continue
-            }
-            if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
-                continue
-            }
-            guard Self.drawsUnits(plan, laidOutAt: layoutWidth, of: reply),
-                drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply)
-            else {
-                continue
-            }
-            isReady = false
-            StripCache.shared.request(
-                key,
-                of: reply,
-                signature: plan.signature,
-                drawing: {
-                    Self.stripDrawing(of: plan, width: width, scale: scale, colors: &colors)
-                },
-                owner: ObjectIdentifier(self)
-            ) { [weak self, weak reply] image, signature in
-                guard let self, stripWaitStart != nil else {
-                    return
-                }
-                if let image, let reply, self.reply === reply, signature == plan.signature,
-                    Self.stripKey(of: reply, width: bounds.width, traits: traitCollection)
-                        == geometry
-                {
-                    holdPendingStrip(image, key: key, plan: plan, at: index)
-                }
-                updateStripWait()
-            }
-        }
-        return isReady
-    }
-
-    /// Shows a strip of the reply's latest layout in a hidden layer until the view shows that
-    /// layout.
-    private func holdPendingStrip(
-        _ image: StripImage,
-        key: StripKey,
-        plan: StripPlan,
-        at index: Int
-    ) {
-        let strip = pendingStripLayers[index] ?? StripLayer()
-        strip.isHidden = true
-        strip.clipHeights = stripClipHeights
-        if strip.superlayer !== layer {
-            layer.insertSublayer(strip, above: backgroundContainer)
-        }
-        strip.show(
-            image,
-            key: key,
-            signature: plan.signature,
-            top: plan.top
-        )
-        pendingStripLayers[index] = strip
     }
 
     /// Returns the part of the view that will be visible once the view shows the reply's latest
@@ -1614,7 +1016,7 @@ package final class MarkdownSurfaceView: UIView {
             )
             visible.origin.y += target - scrollView.contentOffset.y
         } else if onAnchorShift != nil {
-            visible.origin.y += anchorShiftDuringWait
+            visible.origin.y += unreportedAnchorShift
         }
         return visible
     }
@@ -1702,109 +1104,6 @@ package final class MarkdownSurfaceView: UIView {
         setNeedsLayout()
     }
 
-    /// Starts to show the layout that the layers show at its height while the strips of the
-    /// latest one draw.
-    ///
-    /// - Parameter start: The time at which the view started to decide whether to wait, before
-    ///   it asked for the strips of the latest layout.
-    private func beginStripWait(at start: CFTimeInterval) {
-        guard let reply, let presentation else {
-            return
-        }
-        stripWaitStart = start
-        reply.holdHeight(presentation.height, for: self)
-    }
-
-    /// Starts to count ``stripWaitLimit``, after which the wait for strips ends unless the strips
-    /// end it first.
-    ///
-    /// - Parameter start: The time from which the limit counts, taken before the view asked for
-    ///   the strips of the latest layout.
-    private func startStripWaitLimit(at start: CFTimeInterval) {
-        stripWaitLimitStart = start
-        guard stripWaitLimit.isFinite else {
-            return
-        }
-        let remaining = max(0, stripWaitLimit - (currentTime() - start))
-        let timer = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.endStripWait(.limit)
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        stripWaitTimer = timer
-    }
-
-    /// Shows the reply's latest layout in the next layout pass, at the reply's height.
-    private func endStripWait(_ end: StripWaitEnd) {
-        guard let start = stripWaitStart else {
-            return
-        }
-        stripWaitStart = nil
-        stripWaitLimitStart = nil
-        stripWaitTimer?.invalidate()
-        stripWaitTimer = nil
-        StripCache.shared.noteStripWait(
-            seconds: currentTime() - start,
-            endedByLimit: end == .limit,
-            endedByScroll: end == .scroll
-        )
-        if !isUpdatingLayers {
-            showsLatestLayoutInNextPass = true
-        }
-        releaseColors()
-        reply?.releaseHeight(for: self)
-        guard !isUpdatingLayers else {
-            return
-        }
-        showLatestLayout()
-        setNeedsLayout()
-    }
-
-    /// Stops waiting for strips without reporting what the changes during the wait moved, because
-    /// the view no longer shows that reply.
-    private func cancelStripWait() {
-        stripWaitTimer?.invalidate()
-        stripWaitTimer = nil
-        stripWaitLimitStart = nil
-        if stripWaitStart != nil {
-            stripWaitStart = nil
-            releaseColors()
-            reply?.releaseHeight(for: self)
-        }
-        anchorShiftDuringWait = 0
-        hasChangeToShow = false
-        hasUndecidedChange = false
-        showsLatestLayoutInNextPass = false
-    }
-
-    /// Resolves the colors of the cards and of the views of renderers with the traits of
-    /// the shown layout while the view waits for the strips of new traits.
-    private func holdColors() {
-        guard let traits = presentation?.traits,
-            !Self.drawsAlike(traits, traitCollection)
-        else {
-            return
-        }
-        cardContainer.traitOverrides.userInterfaceStyle = traits.userInterfaceStyle
-        cardContainer.traitOverrides.accessibilityContrast = traits.accessibilityContrast
-        cardContainer.traitOverrides.userInterfaceLevel = traits.userInterfaceLevel
-        cardContainer.traitOverrides.displayGamut = traits.displayGamut
-        cardContainer.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
-        cardContainer.traitOverrides.verticalSizeClass = traits.verticalSizeClass
-    }
-
-    /// Lets the cards and the views of renderers resolve their colors with the view's
-    /// traits again.
-    private func releaseColors() {
-        cardContainer.traitOverrides.remove(UITraitUserInterfaceStyle.self)
-        cardContainer.traitOverrides.remove(UITraitAccessibilityContrast.self)
-        cardContainer.traitOverrides.remove(UITraitUserInterfaceLevel.self)
-        cardContainer.traitOverrides.remove(UITraitDisplayGamut.self)
-        cardContainer.traitOverrides.remove(UITraitHorizontalSizeClass.self)
-        cardContainer.traitOverrides.remove(UITraitVerticalSizeClass.self)
-    }
-
     /// Returns whether two trait collections resolve the colors and the scale of the text alike.
     private static func drawsAlike(_ first: UITraitCollection, _ second: UITraitCollection)
         -> Bool
@@ -1819,152 +1118,22 @@ package final class MarkdownSurfaceView: UIView {
             && first.userInterfaceIdiom == second.userInterfaceIdiom
     }
 
-    /// Draws the tiles that wait for spare time once a scroll brings them on screen, while the
-    /// view waits for strips.
-    private func drawTilesComingOnScreen() {
-        let visible = visibleRect()
-        for tile in tiles.values where tile.waitsToDraw {
-            if layer.convert(tile.frame, from: tile.superlayer).intersects(visible) {
-                tile.drawInNextCommit()
-            }
-        }
-    }
-
-    /// Returns the number of visible strips that show other text than the reply's layout in the
-    /// view's colors, or no text where the layout has some.
-    ///
-    /// While the view waits for the strips of a new layout, the strips show the layout before
-    /// it. The method then counts each visible strip whose text, colors or frame differ from what
-    /// the layout pass that showed that layout left, and returns 1 if a scroll shows a part of
-    /// the view that its layers did not draw. Otherwise it also counts each visible strip past
-    /// the end of the reply. A view that draws its text in tiles returns 0.
-    package func countStaleVisibleStrips() -> Int {
-        guard let reply, window != nil, drawsWithStrips, let presentation else {
-            return 0
-        }
-        if stripWaitStart != nil {
-            guard showsDrawnArea(of: presentation) else {
-                return 1
-            }
-            let visible = visibleRect()
-            let changed = presentation.strips.count { index, shown in
-                guard shown.frame.intersects(visible) else {
-                    return false
-                }
-                guard let strip = stripLayers[index], !strip.isHidden else {
-                    return true
-                }
-                return ShownStrip(key: strip.key, signature: strip.signature, frame: strip.frame)
-                    != shown
-            }
-            let added = stripLayers.count { index, strip in
-                !strip.isHidden && strip.frame.intersects(visible)
-                    && presentation.strips[index] == nil
-            }
-            return changed + added
-        }
-        guard presentation.revision == reply.revision else {
-            return 1
-        }
-        let scale = max(1, traitCollection.displayScale)
-        let geometry = Self.stripKey(of: reply, width: bounds.width, traits: traitCollection)
-        let visible = visibleRect()
-        let indices = Self.stripIndices(from: visible.minY, to: visible.maxY, of: reply)
-        var count = stripLayers.count { index, strip in
-            !strip.isHidden && strip.frame.intersects(visible) && !indices.contains(index)
-        }
-        let cards = cardDrawing
-        let coveredCards = cardsCoveredByTiles
-        for index in indices {
-            let strip = stripLayers[index].flatMap { $0.isHidden ? nil : $0 }
-            guard
-                let plan = Self.stripPlan(
-                    of: reply,
-                    index: index,
-                    width: bounds.width,
-                    scale: scale,
-                    traits: traitCollection,
-                    cards: cards
-                ),
-                !plan.isEmpty
-            else {
-                if strip != nil {
-                    count += 1
-                }
-                continue
-            }
-            var key = geometry
-            key.index = index
-            guard let strip, strip.key == key, strip.top == plan.top,
-                strip.signature == plan.signature
-                    || strip.signature?.matches(
-                        plan.signature,
-                        apartFromCodeOffsetsOf: coveredCards
-                    ) == true
-            else {
-                count += 1
-                continue
-            }
-        }
-        return count
-    }
-
-    /// How a view showed the content of a card in the last commit of Core Animation.
-    package struct CardState: Equatable, Sendable {
-        /// Whether the content showed at another offset than its scroll view's.
-        package var isBehind: Bool
-
-        /// Whether some of the content within the visible area did not show.
-        package var isUncovered: Bool
-
-        /// Whether some of the content showed twice, in strips and in tiles.
-        package var isDoubled: Bool
-
-        /// Whether tiles drew the content, rather than strips.
-        package var isDrawnByTiles: Bool
-    }
-
     /// The cards near the visible area.
     package var cards: [CardView] {
         Array(cardViews.values)
     }
 
-    /// Returns how the view showed a card's content in the last commit of Core Animation, or `nil`
-    /// for a card that it does not show.
+    /// Returns whether drawn tiles cover the content of a card within the visible area, or `nil`
+    /// for a card that the view does not show.
     ///
-    /// Strips show the content behind when they draw it at another offset than the card's scroll
-    /// view, and leave it uncovered where no visible strip draws the card. Tiles move with
-    /// the scroll view, so they are never behind. They leave the content uncovered where no drawn
-    /// tile lies, and show it twice over strips that also draw the card if its background is
-    /// translucent. While the view still shows an earlier layout, the method does not look for
-    /// uncovered content in tiles.
-    package func cardState(of card: CardView) -> CardState? {
+    /// The method returns true from a change of the reply until the layout pass that shows it,
+    /// because the tiles still show the layout before the change.
+    package func tilesCoverContent(of card: CardView) -> Bool? {
         guard let id = cardViews.first(where: { $0.value === card })?.key else {
             return nil
         }
-        let seen = card.frame.intersection(visibleRect())
-        let pixel = 1 / max(1, traitCollection.displayScale)
-        let shown = shownCardOffsets(of: id, in: seen.insetBy(dx: 0, dy: pixel))
-        let shownHeight = stripLayers.values.lazy.filter { !$0.isHidden }
-            .map { $0.frame.intersection(seen).height }.reduce(0, +)
-        guard drawsWithStrips, !card.drawsCard else {
-            let isOpaque = card.layer.backgroundColor.map { $0.alpha >= 1 } ?? false
-            return CardState(
-                isBehind: false,
-                isUncovered: presentation?.revision == reply?.revision
-                    && !tilesCoverContent(of: id, on: card, in: seen),
-                isDoubled: drawsWithStrips && !isOpaque && shown.contains { $0 != nil },
-                isDrawnByTiles: true
-            )
-        }
-        let offset = card.contentOffset
-        return CardState(
-            isBehind: shown.contains { $0 != nil && $0 != offset },
-            isUncovered: shown.contains(nil) || shownHeight < seen.height - pixel,
-            isDoubled: !card.contentView.isHidden
-                && tiles.values.contains { $0.superlayer === card.contentView.layer },
-            isDrawnByTiles: false
-        )
+        return presentation?.revision != reply?.revision
+            || tilesCoverContent(of: id, on: card, in: card.frame.intersection(visibleRect()))
     }
 
     /// Returns whether drawn tiles cover the content that a card shows in a part of the view.
@@ -2013,7 +1182,7 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Reports what a change of the layout moved once the view shows the change.
+    /// Reports what a change of the layout moved.
     ///
     /// That covers the height, the selection that UIKit draws and the distance that the content
     /// at the anchor moved.
@@ -2022,18 +1191,14 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         hasChangeToShow = false
-        let shift = anchorShiftDuringWait
-        anchorShiftDuringWait = 0
-        let scrolls = shift != 0 && onAnchorShift != nil
-        if !isUpdatingLayers, scrolls || reply?.height != presentation?.height {
-            showsLatestLayoutInNextPass = true
-        }
+        let shift = unreportedAnchorShift
+        unreportedAnchorShift = 0
         invalidateIntrinsicContentSize()
         if selection != nil {
             updateSelectionDisplay()
         }
-        if scrolls, let onAnchorShift {
-            onAnchorShift(shift)
+        if shift != 0 {
+            onAnchorShift?(shift)
         }
     }
 
@@ -2081,9 +1246,6 @@ package final class MarkdownSurfaceView: UIView {
                 }
                 if !self.keepsVisibleContentInPlace || self.readerPlace?.isResizing != true {
                     self.updateAnchor()
-                }
-                if self.stripWaitStart != nil {
-                    self.updateStripWait()
                 }
                 self.setNeedsLayout()
             }
@@ -2177,11 +1339,9 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The anchor goes to the top of the part that will be visible once the view shows the latest
     /// layout and makes the scroll that it waits for. A change before the host resizes the view
-    /// then keeps the text there in place. While the view waits for strips, it sets only the
-    /// anchor, because the reply's other heights belong to that layout. It sets nothing between a
-    /// new width of a collection view and the next layout pass, because the anchor is then the only
-    /// record of the text at the reader's place. The anchor also stays while the place moves with
-    /// that text.
+    /// then keeps the text there in place. The method sets nothing between a new width of a
+    /// collection view and the next layout pass, because the anchor is then the only record of the
+    /// text at the reader's place. The anchor also stays while the place moves with that text.
     private func updateAnchor() {
         guard let reply, window != nil else {
             return
@@ -2190,9 +1350,6 @@ package final class MarkdownSurfaceView: UIView {
             return
         }
         setAnchor(of: reply)
-        guard stripWaitStart == nil else {
-            return
-        }
         let visible = visibleRect()
         reply.visibleHeight = visible.height
         reply.scrollEndArea = scrollEndArea(of: reply)
@@ -2297,27 +1454,12 @@ package final class MarkdownSurfaceView: UIView {
         }
         updateImages(in: area, visible: visible, of: reply, scale: scale)
         placeCards(in: area, of: reply, scale: scale)
-        updateCardScrolls()
-        let stripsDraw = updateStrips(visible: visible, of: reply, scale: scale)
-        if stripsDraw {
-            fadeStrips(in: area, of: reply, scale: scale)
-        }
-        removeEndedCardScrolls(visible: visible, stripsDraw: stripsDraw)
-        let viewScrolls = isScrollingView
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
-        var showsTile = false
         for unit in reply.units(drawingIn: area) {
-            let scrolled = unit.card.flatMap { cardScrolls[$0] }
-            let isInStrips = (stripsDraw || scrolled != nil) && isDrawnByStrips(unit)
-            let cardScroll = isInStrips ? scrolled : nil
             var parts = unit.layout.formulaCards.map { TilePart.formula($0, of: unit) }
-            if !stripsDraw || !isInStrips || cardScroll != nil {
-                parts += TilePart.lines(of: unit)
-            }
+            parts += TilePart.lines(of: unit)
             var fadingAreas: [FadeArea]?
-            let waitsForMove = stripsDraw && cardScroll?.hasMoved == false
-            let area = cardScroll == nil || viewScrolls ? area : visible
             let unitTop = Self.pixelAligned(unit.top, in: reply, scale: scale)
             for part in parts {
                 let host = tileHost(for: part)
@@ -2354,7 +1496,6 @@ package final class MarkdownSurfaceView: UIView {
                         )
                         let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
                         let distance = max(rowDistance, host.distance(to: span))
-                        showsTile = showsTile || distance == 0
                         let shown = tiles[key]
                         let isCurrent = shown?.layout === unit.layout
                         let staysDrawn =
@@ -2380,7 +1521,7 @@ package final class MarkdownSurfaceView: UIView {
                         }
                         if !isCurrent {
                             var areas: [FadeArea] = []
-                            if part.run != nil, !stripsDraw || !isInStrips {
+                            if part.run != nil {
                                 fadingAreas =
                                     fadingAreas ?? self.fadingAreas(of: unit, in: reply, near: area)
                                 areas = fadingAreas ?? []
@@ -2392,12 +1533,12 @@ package final class MarkdownSurfaceView: UIView {
                         }
                         guard !staysDrawn else {
                             tile.setFrame(frame, origin: origin)
-                            if distance == 0, !waitsForMove, tile.waitsToDraw {
+                            if distance == 0, tile.waitsToDraw {
                                 tile.drawInNextCommit()
                             }
                             continue
                         }
-                        if distance == 0, !waitsForMove {
+                        if distance == 0 {
                             tile.drawInNextCommit()
                         } else {
                             tilesOffScreen.append((tile, distance))
@@ -2416,61 +1557,10 @@ package final class MarkdownSurfaceView: UIView {
             recycle(tile)
         }
         updateBackgrounds(in: area, of: reply, scale: scale)
-        updateCardDrawing(stripsDraw: stripsDraw)
-        var drawn = area
-        if stripsDraw {
-            drawn = CGRect(
-                x: area.minX,
-                y: stripsReadyHeights.lowerBound,
-                width: area.width,
-                height: stripsReadyHeights.upperBound - stripsReadyHeights.lowerBound
-            )
-            .intersection(area)
-            if let clip = stripClipHeights {
-                drawn = drawn.intersection(
-                    CGRect(
-                        x: area.minX,
-                        y: clip.lowerBound,
-                        width: area.width,
-                        height: clip.upperBound - clip.lowerBound
-                    )
-                )
-            }
-        } else if !showsTile || reply.needsLayout(in: max(0, visible.minY)..<max(0, visible.maxY)) {
-            drawn = CGRect(x: area.minX, y: visible.minY, width: area.width, height: 0)
-        } else {
-            let top =
-                reply.needsLayout(in: area.minY..<max(area.minY, visible.minY))
-                ? visible.minY : area.minY
-            let bottom =
-                reply.needsLayout(in: min(area.maxY, visible.maxY)..<area.maxY)
-                ? visible.maxY : area.maxY
-            drawn = CGRect(x: area.minX, y: top, width: area.width, height: max(0, bottom - top))
-                .intersection(area)
-        }
-        if !viewScrolls, !cardsCoveredByTiles.isEmpty {
-            drawn = drawn.intersection(visible)
-        }
-        drawn = excludingBlocksWithoutViews(from: drawn, visible: visible, of: reply)
-        var shownStrips: [Int: ShownStrip] = [:]
-        if stripsDraw {
-            for (index, strip) in stripLayers where !strip.isHidden {
-                shownStrips[index] = ShownStrip(
-                    key: strip.key,
-                    signature: strip.signature,
-                    frame: strip.frame
-                )
-            }
-        }
-        hasUndecidedChange = false
         presentation = Presentation(
             revision: reply.revision,
             height: reply.height,
-            traits: traitCollection,
-            width: bounds.width,
-            scale: scale,
-            area: drawn,
-            strips: shownStrips
+            traits: traitCollection
         )
     }
 
@@ -2523,9 +1613,6 @@ package final class MarkdownSurfaceView: UIView {
             }
             let start = Int(root.start)
             end = max(end, text.sourceEnd ?? start + 1)
-            if let card = unit.card, cardViews[card]?.drawsCard == false {
-                continue
-            }
             if let card = unit.card, cardViews[card] == nil,
                 let cardStart = reply.sourceRange(ofBlock: card.block)?.lowerBound,
                 cardStart >= shownEnd
@@ -2633,12 +1720,6 @@ package final class MarkdownSurfaceView: UIView {
             fades?.isFading(located.source, now: now) ?? false
                 && reply?.unit(id)?.layout === located.layout
         }
-        guard fades?.end.map({ $0 <= now }) ?? true else {
-            return
-        }
-        for strip in stripLayers.values where strip.mask != nil {
-            strip.fadeIn([], scale: 1)
-        }
     }
 
     /// Shows everything that still fades in, and forgets what the view has shown.
@@ -2655,9 +1736,6 @@ package final class MarkdownSurfaceView: UIView {
         let boxes = Array(backgrounds.values) + Array(placeholders.values)
         for layer in views.map(\.layer) + boxes {
             layer.fadeIn(from: nil)
-        }
-        for strip in stripLayers.values {
-            strip.fadeIn([], scale: 1)
         }
     }
 
@@ -2718,983 +1796,22 @@ package final class MarkdownSurfaceView: UIView {
         )
     }
 
-    /// Fades in the text that strips draw.
+    /// Returns the whole pixel on which tiles, backgrounds and cards place a height of a reply.
     ///
-    /// A strip also draws the background of a card, which an area would hide. Text that joins a card
-    /// therefore appears at once, and only a new card fades in, as a whole.
-    private func fadeStrips(in area: CGRect, of reply: ReplyLayout, scale: CGFloat) {
-        let now = currentTime()
-        guard let end = fades?.end, end > now else {
-            return
-        }
-        var areas: [FadeArea] = []
-        for card in cardViews.values {
-            if let start = card.fadeStart, FadeSchedule.isRunning(start, at: now) {
-                areas.append(FadeArea(frame: card.frame, start: start))
-            }
-        }
-        for unit in reply.units(drawingIn: area) where unit.card == nil {
-            let extent = unit.verticalExtent
-            let box = CGRect(
-                x: -StripRenderer.horizontalMargin,
-                y: extent.lowerBound,
-                width: bounds.width + 2 * StripRenderer.horizontalMargin,
-                height: extent.upperBound - extent.lowerBound
-            )
-            areas += (fadingAreas(of: unit, in: reply, near: area) ?? []).map { area in
-                FadeArea(
-                    frame: area.frame.offsetBy(dx: 0, dy: unit.top).intersection(box),
-                    start: area.start
-                )
-            }
-        }
-        for strip in stripLayers.values {
-            let origin = strip.frame.origin
-            strip.fadeIn(
-                areas.map {
-                    FadeArea(
-                        frame: $0.frame.offsetBy(dx: -origin.x, dy: -origin.y),
-                        start: $0.start
-                    )
-                },
-                scale: scale
-            )
-        }
-    }
-
-    /// Shows the strips of the reply around the visible area, and returns whether they draw the
-    /// units that ``isDrawnByStrips(_:)`` accepts.
-    ///
-    /// The view asks the cache for every strip within ``StripCache/lead(atVelocity:)`` of the
-    /// visible area in the direction of the scroll and within ``StripCache/trailingDistance`` on
-    /// the other side, those of the visible area first. Until each strip of the visible area is
-    /// ready, the view keeps the ready strips in hidden layers and its tiles draw every unit. In
-    /// the first layout pass that finds a strip in the visible area and each of them ready, it
-    /// shows those layers, and the tiles of units that strips draw go in the same pass.
-    ///
-    /// A strip whose units only moved with the content at the reply's anchor keeps its index and
-    /// its pixels, and its layer moves. After a new width or appearance, each layer keeps its
-    /// strip until a strip of the new width or appearance replaces it. If a visible strip is not
-    /// ready, tiles draw every unit again until each visible strip is ready. Meanwhile the view
-    /// asks for no strip of blocks that still show an earlier layout, because a layout job
-    /// replaces those soon. It never asks for a strip of units of an earlier width. A layer
-    /// outside the visible area whose strip is not ready goes, so that no layer shows text of an
-    /// earlier layout. A strip without units to draw gets no layer, and layers of strips outside
-    /// that range go. Until the strip renderer is ready, if ``StripRenderer/draws(width:scale:)``
-    /// returns false for the view, or if a strip in range fails to draw, the view keeps its
-    /// tiles.
-    ///
-    /// Outside a scroll view, nothing clips the strips that reach past the view. There the view
-    /// asks only for the strips of its bounds and shows only their part within its bounds.
-    ///
-    /// - Parameters:
-    ///   - visible: The visible part of the view.
-    ///   - reply: The reply that the view shows.
-    ///   - scale: The number of pixels in a point.
-    /// - Returns: Whether strips draw the units that ``isDrawnByStrips(_:)`` accepts.
-    private func updateStrips(visible: CGRect, of reply: ReplyLayout, scale: CGFloat) -> Bool {
-        guard drawsTextWithMetal, StripRenderer.draws(width: bounds.width, scale: scale),
-            reply.height > 0
-        else {
-            removeStrips()
-            return false
-        }
-        guard StripCache.shared.isRendererReady else {
-            StripCache.shared.loadRenderer { [weak self] in
-                self?.setNeedsLayout()
-            }
-            removeStrips()
-            return false
-        }
-        if let screen = window?.windowScene?.screen {
-            StripCache.shared.fitBudget(toScreen: screen.bounds.size, scale: scale)
-        }
-        let geometry = Self.stripKey(of: reply, width: bounds.width, traits: traitCollection)
-        if geometry != stripGeometry {
-            if let shown = stripGeometry, shown.scale == scale {
-                for index in wantedStripSignatures.keys {
-                    stopWaiting(forStripAt: index)
-                }
-                wantedStripSignatures.removeAll()
-            } else {
-                removeStrips()
-            }
-            stripGeometry = geometry
-        }
-        let indices: Range<Int>
-        if scrollView == nil {
-            let clip = Self.round(bounds.minY, scale: scale)..<Self.round(bounds.maxY, scale: scale)
-            stripClipHeights = clip
-            indices = Self.stripIndices(from: clip.lowerBound, to: clip.upperBound, of: reply)
-        } else {
-            stripClipHeights = nil
-            let velocity = scrollVelocity(atTop: visible.minY, origin: reply.stripOrigin)
-            let lead = StripCache.lead(atVelocity: velocity)
-            let trailing = StripCache.trailingDistance
-            indices = Self.stripIndices(
-                from: visible.minY - (velocity < 0 ? lead : trailing),
-                to: visible.maxY + (velocity > 0 ? lead : trailing),
-                of: reply
-            )
-        }
-        let visibleIndices = Self.stripIndices(from: visible.minY, to: visible.maxY, of: reply)
-        let reach = CGRect(
-            x: 0,
-            y: reply.stripOrigin + CGFloat(indices.lowerBound) * StripCache.stripHeight
-                - ReplyLayout.lineReach,
-            width: bounds.width,
-            height: CGFloat(indices.count) * StripCache.stripHeight + 2 * ReplyLayout.lineReach
-        )
-        cardsKeepingTiles = Self.cardsKeepingTiles(
-            in: reach,
-            of: reply,
-            scale: scale,
-            traits: traitCollection
-        )
-        var plans: [(index: Int, plan: StripPlan)] = []
-        dropOutdatedStripPlans(of: reply, geometry: geometry)
-        for index in stripPlans.keys where !indices.contains(index) {
-            stripPlans[index] = nil
-        }
-        for index in Self.visibleFirst(indices, visible: visibleIndices) {
-            guard let plan = stripPlan(at: index, of: reply), !plan.isEmpty else {
-                if wantedStripSignatures.removeValue(forKey: index) != nil {
-                    stopWaiting(forStripAt: index)
-                }
-                stripLayers.removeValue(forKey: index)?.remove()
-                continue
-            }
-            var key = geometry
-            key.index = index
-            if StripCache.shared.hasFailed(key, of: reply, signature: plan.signature) {
-                removeStrips()
-                return false
-            }
-            plans.append((index, plan))
-        }
-        var hasVisibleStrip = false
-        var notReady: Set<Int> = []
-        let coveredCards = cardsCoveredByTiles
-        var colors = ResolvedColors(traits: traitCollection)
-        for (index, plan) in plans {
-            wantedStripSignatures[index] = plan.signature
-            let isVisible = visibleIndices.contains(index)
-            hasVisibleStrip = hasVisibleStrip || isVisible
-            var key = geometry
-            key.index = index
-            if let strip = stripLayers[index], strip.key == key, strip.signature == plan.signature {
-                strip.move(toTop: plan.top)
-                continue
-            }
-            if drawsWithStrips, isVisible, let strip = stripLayers[index], !strip.isHidden,
-                strip.key == key,
-                strip.signature?.matches(plan.signature, apartFromCodeOffsetsOf: coveredCards)
-                    == true
-            {
-                strip.move(toTop: plan.top)
-                if let image = StripCache.shared.image(
-                    for: key,
-                    of: reply,
-                    signature: plan.signature
-                ) {
-                    showStrip(image, key: key, plan: plan, at: index)
-                } else {
-                    requestStrip(
-                        key,
-                        of: reply,
-                        plan: plan,
-                        at: index,
-                        scale: scale,
-                        colors: &colors
-                    )
-                }
-                continue
-            }
-            if let pending = pendingStripLayers.removeValue(forKey: index) {
-                if pending.key == key, pending.signature == plan.signature {
-                    stripLayers[index]?.remove()
-                    pending.isHidden = !drawsWithStrips
-                    pending.clipHeights = stripClipHeights
-                    pending.move(toTop: plan.top)
-                    stripLayers[index] = pending
-                    continue
-                }
-                pending.remove()
-            }
-            if let image = StripCache.shared.image(for: key, of: reply, signature: plan.signature) {
-                showStrip(image, key: key, plan: plan, at: index)
-                continue
-            }
-            notReady.insert(index)
-            if !isVisible {
-                stripLayers.removeValue(forKey: index)?.remove()
-            }
-            guard Self.drawsUnits(plan, laidOutAt: layoutWidth(of: reply), of: reply),
-                drawsWithStrips || Self.drawsCurrentLayouts(plan, of: reply)
-            else {
-                continue
-            }
-            requestStrip(key, of: reply, plan: plan, at: index, scale: scale, colors: &colors)
-        }
-        removePendingStrips()
-        for (index, strip) in stripLayers where !indices.contains(index) {
-            strip.remove()
-            stripLayers[index] = nil
-        }
-        for strip in stripLayers.values {
-            strip.clipHeights = stripClipHeights
-        }
-        for index in wantedStripSignatures.keys where !indices.contains(index) {
-            stopWaiting(forStripAt: index)
-        }
-        wantedStripSignatures = wantedStripSignatures.filter { indices.contains($0.key) }
-        let visibleWaits = visibleIndices.count { notReady.contains($0) }
-        let isVisibleAreaReady = visibleWaits == 0
-        if visibleIndices.isEmpty {
-            stripsReadyHeights = 0..<0
-        } else {
-            let isDrawn = { (index: Int) in
-                !notReady.contains(index)
-                    && !reply.needsLayout(
-                        in: Self.stripTop(
-                            at: index,
-                            of: reply,
-                            scale: scale
-                        )..<Self.stripTop(at: index + 1, of: reply, scale: scale)
-                    )
-            }
-            var first = visibleIndices.lowerBound
-            var top = Self.stripTop(at: first, of: reply, scale: scale)
-            if reply.needsLayout(in: top..<max(top, visible.minY)) {
-                top = visible.minY
-            } else {
-                while first > indices.lowerBound, isDrawn(first - 1) {
-                    first -= 1
-                }
-                top = Self.stripTop(at: first, of: reply, scale: scale)
-            }
-            var last = visibleIndices.upperBound
-            var bottom = Self.stripTop(at: last, of: reply, scale: scale)
-            if reply.needsLayout(in: min(bottom, visible.maxY)..<bottom) {
-                bottom = visible.maxY
-            } else {
-                while last < indices.upperBound, isDrawn(last) {
-                    last += 1
-                }
-                bottom = Self.stripTop(at: last, of: reply, scale: scale)
-            }
-            stripsReadyHeights = top..<max(top, bottom)
-        }
-        if drawsWithStrips {
-            guard isVisibleAreaReady else {
-                for strip in stripLayers.values {
-                    strip.isHidden = true
-                }
-                drawsWithStrips = false
-                StripCache.shared.noteTileFallback()
-                StripCache.shared.noteVisibleWaits(visibleWaits)
-                return false
-            }
-            return true
-        }
-        StripCache.shared.noteVisibleWaits(visibleWaits)
-        guard hasVisibleStrip, isVisibleAreaReady else {
-            return false
-        }
-        for strip in stripLayers.values {
-            strip.isHidden = false
-        }
-        drawsWithStrips = true
-        StripCache.shared.noteStripsReplacedTiles()
-        return true
-    }
-
-    /// Asks the cache for a strip and shows it once it is ready, unless a later layout pass
-    /// wanted other units for its index or the view waits for the strips of a newer layout.
-    ///
-    /// - Parameters:
-    ///   - key: The strip.
-    ///   - reply: The reply that the view shows.
-    ///   - plan: What the strip draws.
-    ///   - index: The strip's index from ``ReplyLayout/stripOrigin``.
-    ///   - scale: The number of pixels in a point.
-    ///   - colors: The colors that the strips of the same pass share.
-    private func requestStrip(
-        _ key: StripKey,
-        of reply: ReplyLayout,
-        plan: StripPlan,
-        at index: Int,
-        scale: CGFloat,
-        colors: inout ResolvedColors
-    ) {
-        let width = bounds.width
-        let geometry = stripGeometry
-        StripCache.shared.request(
-            key,
-            of: reply,
-            signature: plan.signature,
-            drawing: {
-                Self.stripDrawing(of: plan, width: width, scale: scale, colors: &colors)
-            },
-            owner: ObjectIdentifier(self)
-        ) { [weak self, weak reply] image, signature in
-            guard let self, let reply, self.reply === reply, stripGeometry == geometry,
-                let wanted = wantedStripSignatures[index]
-            else {
-                return
-            }
-            guard stripWaitStart == nil else {
-                updateStripWait()
-                return
-            }
-            guard let image, wanted == signature, plan.signature == signature,
-                presentation?.revision == reply.revision
-            else {
-                setNeedsLayout()
-                return
-            }
-            var shown = plan
-            shown.top = Self.stripTop(at: index, of: reply, scale: scale)
-            showStrip(image, key: key, plan: shown, at: index)
-            if !drawsWithStrips || !cardScrolls.isEmpty {
-                setNeedsLayout()
-            }
-        }
-    }
-
-    /// Tells the cache that the view no longer waits for a strip of its current geometry.
-    private func stopWaiting(forStripAt index: Int) {
-        guard var key = stripGeometry else {
-            return
-        }
-        key.index = index
-        StripCache.shared.removeWaiter(ObjectIdentifier(self), for: key)
-    }
-
-    /// Returns the indices of a range of strips with those of the visible area first, then the
-    /// others from the nearest to the visible area.
-    private static func visibleFirst(_ indices: Range<Int>, visible: Range<Int>) -> [Int] {
-        func distance(_ index: Int) -> Int {
-            index < visible.lowerBound ? visible.lowerBound - index : index - visible.upperBound + 1
-        }
-        let others = indices.filter { !visible.contains($0) }.sorted { distance($0) < distance($1) }
-        return Array(visible.clamped(to: indices)) + others
-    }
-
-    /// Returns the speed at which the visible area moves through the view, in points per second.
-    ///
-    /// The speed comes from the last two layout passes that found the top in different places.
-    /// A pass that finds the top where the last one left it keeps that speed, because UIKit can
-    /// lay a view out more than once between two moves. The speed is 0 once the top has stayed in
-    /// place for a tenth of a second.
-    ///
-    /// No measurement spans a layout change that moved the strip origin. Such a change moves the
-    /// text, and the host may scroll with it or keep its offset, so the distance that the top
-    /// moved meanwhile says nothing about the scroll. The pass after the change keeps the last
-    /// speed, and the next measurement starts from it. The change does not delay the tenth of a
-    /// second after which a top that stays in place gives a speed of 0.
-    ///
-    /// - Parameters:
-    ///   - top: The top of the visible area, in points from the view's top.
-    ///   - origin: The reply's ``ReplyLayout/stripOrigin``.
-    /// - Returns: The speed, which is positive while the visible area moves toward the end of the
-    ///   reply.
-    private func scrollVelocity(atTop top: CGFloat, origin: CGFloat) -> CGFloat {
-        let now = currentTime()
-        guard let last = lastScroll, now - last.moved <= 0.1 else {
-            lastScroll = (now, now, top, origin, 0)
-            return 0
-        }
-        guard origin == last.origin else {
-            lastScroll = (now, last.moved, top, origin, last.velocity)
-            return last.velocity
-        }
-        guard top != last.top, now > last.time else {
-            return last.velocity
-        }
-        let velocity = (top - last.top) / CGFloat(now - last.time)
-        lastScroll = (now, now, top, origin, velocity)
-        return velocity
-    }
-
-    /// Shows a strip at an index, in a hidden layer until the view draws with strips.
-    private func showStrip(_ image: StripImage, key: StripKey, plan: StripPlan, at index: Int) {
-        let strip = stripLayers[index] ?? StripLayer()
-        strip.isHidden = !drawsWithStrips
-        strip.clipHeights = stripClipHeights
-        if strip.superlayer !== layer {
-            layer.insertSublayer(strip, above: backgroundContainer)
-        }
-        strip.show(
-            image,
-            key: key,
-            signature: plan.signature,
-            top: plan.top
-        )
-        stripLayers[index] = strip
-    }
-
-    /// Removes every strip layer.
-    private func removeStrips() {
-        for index in wantedStripSignatures.keys {
-            stopWaiting(forStripAt: index)
-        }
-        for strip in stripLayers.values {
-            strip.remove()
-        }
-        stripLayers.removeAll()
-        removePendingStrips()
-        cardsKeepingTiles.removeAll()
-        cardScrolls.removeAll()
-        wantedStripSignatures.removeAll()
-        stripPlans.removeAll()
-        stripPlanInputs = nil
-        stripGeometry = nil
-        drawsWithStrips = false
-        lastScroll = nil
-    }
-
-    /// Removes the hidden layers that hold strips of the reply's latest layout.
-    private func removePendingStrips() {
-        for strip in pendingStripLayers.values {
-            strip.remove()
-        }
-        pendingStripLayers.removeAll()
-    }
-
-    /// Asks for the strips of a reply in a range before a view shows the reply.
-    ///
-    /// Call it for the rows that a scroll is about to bring on screen, from the row positions of
-    /// your layout. The strips are then usually ready when the rows appear, instead of drawing
-    /// after them. The call does nothing until a view has started the strip renderer.
-    ///
-    /// - Parameters:
-    ///   - reply: The reply that a view will show.
-    ///   - range: The heights of the reply to draw, in points from its top.
-    ///   - width: The width of the view that will show the reply, in points.
-    ///   - traits: The traits of that view, which give the display scale and resolve colors.
-    package static func prepareStrips(
-        of reply: ReplyLayout,
-        in range: ClosedRange<CGFloat>,
-        width: CGFloat,
-        traits: UITraitCollection
-    ) {
-        let scale = max(1, traits.displayScale)
-        guard drawsTextWithMetalByDefault, StripCache.shared.isRendererReady,
-            StripRenderer.draws(width: width, scale: scale), reply.height > 0,
-            !reply.waitsForFirstScreen
-        else {
-            return
-        }
-        let geometry = stripKey(of: reply, width: width, traits: traits)
-        var colors = ResolvedColors(traits: traits)
-        for index in stripIndices(from: range.lowerBound, to: range.upperBound, of: reply) {
-            var key = geometry
-            key.index = index
-            guard
-                let plan = stripPlan(
-                    of: reply,
-                    index: index,
-                    width: width,
-                    scale: scale,
-                    traits: traits
-                ),
-                !plan.isEmpty,
-                !StripCache.shared.contains(key, of: reply, signature: plan.signature)
-            else {
-                continue
-            }
-            let startsRender = StripCache.shared.request(
-                key,
-                of: reply,
-                signature: plan.signature,
-                drawing: { stripDrawing(of: plan, width: width, scale: scale, colors: &colors) }
-            )
-            if startsRender {
-                StripCache.shared.notePrepared()
-            }
-        }
-    }
-
-    private static func stripKey(
-        of reply: ReplyLayout,
-        width: CGFloat,
-        traits: UITraitCollection
-    ) -> StripKey {
-        StripKey(
-            reply: ObjectIdentifier(reply),
-            resets: reply.resets,
-            width: width,
-            scale: max(1, traits.displayScale),
-            style: traits.userInterfaceStyle,
-            contrast: traits.accessibilityContrast,
-            level: traits.userInterfaceLevel,
-            gamut: traits.displayGamut,
-            horizontalSizeClass: traits.horizontalSizeClass,
-            verticalSizeClass: traits.verticalSizeClass,
-            idiom: traits.userInterfaceIdiom,
-            index: 0
-        )
-    }
-
-    /// Returns the indices of the strips that reach into a range of a reply's heights.
-    ///
-    /// The strips stack up and down from ``ReplyLayout/stripOrigin``, and the first one reaches
-    /// the reply's top.
-    private static func stripIndices(from top: CGFloat, to bottom: CGFloat, of reply: ReplyLayout)
-        -> Range<Int>
-    {
-        guard !top.isNaN, !bottom.isNaN else {
-            return 0..<0
-        }
-        let size = StripCache.stripHeight
-        let origin = reply.stripOrigin
-        let first = max((-origin / size).rounded(.down), ((top - origin) / size).rounded(.down))
-        let last = min(
-            ((reply.height - origin) / size).rounded(.up),
-            ((bottom - origin) / size).rounded(.up)
-        )
-        return first < last ? Int(first)..<Int(last) : 0..<0
-    }
-
-    /// Returns the distance from a reply's top to the top of one of its strips, on a whole
-    /// pixel.
-    private static func stripTop(at index: Int, of reply: ReplyLayout, scale: CGFloat) -> CGFloat {
-        let origin = (reply.stripOrigin * scale + 0.5).rounded(.down)
-        return (origin + CGFloat(index) * StripCache.stripHeight * scale) / scale
-    }
-
-    /// Returns the whole pixel on which strips, tiles, backgrounds and cards place a height of a
-    /// reply.
-    ///
-    /// The method rounds ``ReplyLayout/stripOrigin`` and the height's distance from it, each half
-    /// up, and adds them. Every layer then places a unit on the same pixel. When the origin moves
-    /// with the text, every height moves by the same number of pixels as the strips.
+    /// The method rounds ``ReplyLayout/pixelOrigin`` and the height's distance from it, each half
+    /// up, and adds them. When the origin moves with the text, every height moves by the same number
+    /// of pixels.
     ///
     /// - Parameters:
     ///   - height: The distance in points from the reply's top.
-    ///   - reply: The reply whose strip origin the pixels follow.
+    ///   - reply: The reply whose origin the pixels follow.
     ///   - scale: The number of pixels in a point.
     /// - Returns: The distance in points from the reply's top to that pixel.
     private static func pixelAligned(_ height: CGFloat, in reply: ReplyLayout, scale: CGFloat)
         -> CGFloat
     {
-        let origin = (reply.stripOrigin * scale + 0.5).rounded(.down)
-        return (origin + ((height - reply.stripOrigin) * scale + 0.5).rounded(.down)) / scale
-    }
-
-    /// Returns the distance from the top of one of a reply's strips to the pixel on which
-    /// ``pixelAligned(_:in:scale:)`` places a height of the reply.
-    ///
-    /// The distance depends only on the height's distance from ``ReplyLayout/stripOrigin``, so a
-    /// unit that moves with the origin keeps it exactly.
-    private static func distance(
-        to height: CGFloat,
-        fromStripAt index: Int,
-        of reply: ReplyLayout,
-        scale: CGFloat
-    ) -> CGFloat {
-        let pixels = ((height - reply.stripOrigin) * scale + 0.5).rounded(.down)
-        return (pixels - CGFloat(index) * StripCache.stripHeight * scale) / scale
-    }
-
-    /// Returns whether the reply still shows every unit that a strip draws, on a card or not, in
-    /// the current style.
-    private static func drawsCurrentLayouts(_ plan: StripPlan, of reply: ReplyLayout) -> Bool {
-        plan.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
-            && plan.cards.allSatisfy { card in
-                card.units.allSatisfy { reply.hasCurrentLayout($0.unit) }
-            }
-    }
-
-    /// Returns whether every unit that a strip draws, on a card or not, was laid out at a width.
-    ///
-    /// The view asks for no strip of units of another width, because a layout job replaces
-    /// them before the view could show the strip.
-    private static func drawsUnits(
-        _ plan: StripPlan,
-        laidOutAt width: CGFloat,
-        of reply: ReplyLayout
-    ) -> Bool {
-        plan.units.allSatisfy { reply.isLaidOut($0.unit, atWidth: width) }
-            && plan.cards.allSatisfy { card in
-                card.units.allSatisfy { reply.isLaidOut($0.unit, atWidth: width) }
-            }
-    }
-
-    /// The lines that a strip draws and what they look like, as of the reply's current layout.
-    private struct StripPlan {
-        /// The distance from the reply's top to the strip's top, on a whole pixel.
-        var top: CGFloat
-
-        /// What the strip draws, from the strip's top.
-        var signature: StripSignature
-
-        /// Each unit outside cards that the strip draws, with the lines that it draws and
-        /// the distance from the strip's top to the unit's top.
-        var units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
-
-        /// Each card that the strip draws over its units.
-        var cards: [PlannedCard]
-
-        /// Whether the strip draws nothing.
-        var isEmpty: Bool {
-            units.isEmpty && cards.isEmpty
-        }
-    }
-
-    /// A card that a strip draws, in the strip's coordinates.
-    private struct PlannedCard {
-        /// The block.
-        var block: PlacedCard
-
-        /// The card's frame, on whole pixels.
-        var frame: CGRect
-
-        /// The part of the card that the content draws in, below the row with the language of a
-        /// code block.
-        var contentArea: CGRect
-
-        /// The offset at which the strip draws the content.
-        var contentOffset: CGFloat
-
-        /// Each unit of the content that the strip draws, with the lines that it draws and the
-        /// distance from the strip's top to the unit's top.
-        var units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
-    }
-
-    /// What strips draw of the cards, beyond what the reply's layout gives.
-    private struct CardDrawing: Equatable {
-        /// The offsets at which strips draw the content of each card, by the ids of the cards, or
-        /// none for an unscrolled card.
-        var cardOffsets: [CardID: CGFloat] = [:]
-
-        /// The cards that strips leave out whole, because tiles draw them.
-        var cardsKeepingTiles: Set<CardID> = []
-    }
-
-    /// Everything that the plan of a strip depends on, apart from the strip's index.
-    private struct StripPlanInputs: Equatable {
-        /// The reply, the view's width and its appearance.
-        var geometry: StripKey
-
-        /// The reply's ``ReplyLayout/revision``, which grows with every change of its layout except
-        /// a new width.
-        var revision: UInt64
-
-        /// The reply's ``ReplyLayout/width``, which sets the frames of its cards at once, before
-        /// the text is laid out again.
-        var replyWidth: CGFloat
-
-        /// What the strips draw of the cards.
-        var cards: CardDrawing
-    }
-
-    /// Drops the plans in ``stripPlans`` if the reply's layout, the view or its cards changed since
-    /// the view made them.
-    private func dropOutdatedStripPlans(of reply: ReplyLayout, geometry: StripKey) {
-        let inputs = StripPlanInputs(
-            geometry: geometry,
-            revision: reply.revision,
-            replyWidth: reply.width,
-            cards: cardDrawing
-        )
-        guard inputs != stripPlanInputs else {
-            return
-        }
-        stripPlans.removeAll(keepingCapacity: true)
-        stripPlanInputs = inputs
-    }
-
-    /// Returns what a strip of the reply's latest layout draws, or `nil` past the reply's end.
-    ///
-    /// Every frame of a scroll and every strip that finishes asks for the plans again. The view
-    /// therefore keeps the plan of a strip near the visible area until an input changes. Call
-    /// ``dropOutdatedStripPlans(of:geometry:)`` first.
-    private func stripPlan(at index: Int, of reply: ReplyLayout) -> StripPlan? {
-        guard let inputs = stripPlanInputs else {
-            return nil
-        }
-        if let plan = stripPlans[index] {
-            return plan
-        }
-        let plan = Self.stripPlan(
-            of: reply,
-            index: index,
-            width: inputs.geometry.width,
-            scale: inputs.geometry.scale,
-            traits: traitCollection,
-            cards: inputs.cards
-        )
-        stripPlans.updateValue(plan, forKey: index)
-        return plan
-    }
-
-    /// What the view's strips draw of its cards now.
-    ///
-    /// A card's content draws at its scroll view's offset, or at the ``CardScroll/stripOffset`` of
-    /// a scroll.
-    private var cardDrawing: CardDrawing {
-        CardDrawing(
-            cardOffsets: cardOffsets.merging(cardScrolls.mapValues(\.stripOffset)) { $1 },
-            cardsKeepingTiles: cardsKeepingTiles
-        )
-    }
-
-    /// Returns the lines that a strip of a reply draws, or `nil` past the reply's end.
-    ///
-    /// The signature measures each unit from ``ReplyLayout/stripOrigin`` before it rounds to
-    /// whole pixels. A unit that moves with the origin then keeps its signature.
-    ///
-    /// The strip draws each card that it reaches, with the card's content at the
-    /// offset that `cards` gives. It leaves out the cards that keep their tiles, a card that
-    /// ``isCardDrawnByStrips(_:scale:traits:)`` rejects, and a card with a unit of content in its
-    /// reach that strips do not draw, as ``isCardUnitDrawnByStrips(_:scale:)`` decides.
-    private static func stripPlan(
-        of reply: ReplyLayout,
-        index: Int,
-        width: CGFloat,
-        scale: CGFloat,
-        traits: UITraitCollection,
-        cards drawing: CardDrawing = CardDrawing()
-    ) -> StripPlan? {
-        let size = StripCache.stripHeight
-        let start = reply.stripOrigin + CGFloat(index) * size
-        let height = min(size, ((reply.height - start) * scale).rounded(.up) / scale)
-        guard height > 0, start + height > 0 else {
-            return nil
-        }
-        let reach = ReplyLayout.lineReach
-        let area = CGRect(x: 0, y: start - reach, width: width, height: height + 2 * reach)
-        var units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)] = []
-        var cardUnits: [CardID: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]] = [:]
-        var cardsLeftOut = drawing.cardsKeepingTiles
-        for unit in reply.units(drawingIn: area) {
-            if let id = unit.card {
-                guard !cardsLeftOut.contains(id) else {
-                    continue
-                }
-                guard isCardUnitDrawnByStrips(unit, scale: scale) else {
-                    cardsLeftOut.insert(id)
-                    continue
-                }
-            } else if !isDrawnByStrips(unit, width: width, scale: scale) {
-                continue
-            }
-            let lines = unit.layout.lineIndices(
-                drawingIn: area.minY..<area.maxY,
-                placedAt: unit.top
-            )
-            guard !lines.isEmpty else {
-                continue
-            }
-            let offset = distance(to: unit.top, fromStripAt: index, of: reply, scale: scale)
-            if let id = unit.card {
-                cardUnits[id, default: []].append((unit, lines, offset))
-            } else {
-                units.append((unit, lines, offset))
-            }
-        }
-        var cards: [PlannedCard] = []
-        let own = CGRect(x: 0, y: start, width: width, height: height)
-        for block in reply.cards(in: own)
-        where !cardsLeftOut.contains(block.id)
-            && isCardDrawnByStrips(block, scale: scale, traits: traits)
-        {
-            let top = distance(to: block.frame.minY, fromStripAt: index, of: reply, scale: scale)
-            let bottom = distance(
-                to: block.frame.maxY,
-                fromStripAt: index,
-                of: reply,
-                scale: scale
-            )
-            let frame = CGRect(
-                x: block.frame.minX,
-                y: top,
-                width: block.frame.width,
-                height: bottom - top
-            )
-            let header = min(frame.height, round(block.header?.height ?? 0, scale: scale))
-            cards.append(
-                PlannedCard(
-                    block: block,
-                    frame: frame,
-                    contentArea: CGRect(
-                        x: frame.minX,
-                        y: frame.minY + header,
-                        width: frame.width,
-                        height: frame.height - header
-                    ),
-                    contentOffset: drawing.cardOffsets[block.id] ?? 0,
-                    units: cardUnits[block.id] ?? []
-                )
-            )
-        }
-        func stripUnits(
-            _ units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
-        ) -> [StripUnit] {
-            units.map { unit, lines, offset in
-                let first = lines.ranges.first?.lowerBound ?? 0
-                let run = first..<(lines.ranges.last?.upperBound ?? first)
-                return StripUnit(
-                    serial: unit.serial,
-                    top: offset,
-                    heights: offset + unit.layout.top(ofLines: run)..<offset
-                        + unit.layout.bottom(ofLines: run)
-                )
-            }
-        }
-        return StripPlan(
-            top: stripTop(at: index, of: reply, scale: scale),
-            signature: StripSignature(
-                units: stripUnits(units),
-                height: height,
-                cards: cards.map { card in
-                    let background = card.block.background
-                    return StripCard(
-                        id: card.block.id,
-                        frame: card.frame,
-                        cornerRadius: background?.cornerRadius ?? 0,
-                        borderWidth: background?.borderWidth ?? 0,
-                        background: background?.color ?? .clear,
-                        border: background?.borderColor ?? .clear,
-                        contentOffset: card.contentOffset,
-                        units: stripUnits(card.units)
-                    )
-                }
-            ),
-            units: units,
-            cards: cards
-        )
-    }
-
-    /// Returns what a strip draws.
-    private static func stripDrawing(
-        of plan: StripPlan,
-        width: CGFloat,
-        scale: CGFloat,
-        colors: inout ResolvedColors
-    ) -> StripDrawing {
-        let height = plan.signature.height
-        func placed(
-            _ units: [(unit: PlacedUnit, lines: RangeSet<Int>, offset: CGFloat)]
-        ) -> [StripDrawing.Unit] {
-            units.map { unit, lines, offset in
-                StripDrawing.Unit(
-                    lines: lines,
-                    of: unit.layout,
-                    top: offset
-                )
-            }
-        }
-        return StripDrawing(
-            units: placed(plan.units),
-            cards: plan.cards.map { card in
-                StripDrawing.Card(
-                    frame: card.frame,
-                    contentArea: card.contentArea,
-                    maskKey: cardMaskKey(of: card.block, frame: card.frame, scale: scale),
-                    background: card.block.background?.color ?? .clear,
-                    border: card.block.background?.borderColor ?? .clear,
-                    contentOffset: card.contentOffset,
-                    units: placed(card.units)
-                )
-            },
-            width: width,
-            height: height,
-            scale: scale,
-            colors: &colors
-        )
-    }
-
-    /// Returns whether strips draw a card.
-    ///
-    /// The card's mask must hold at most ``CardMask/maximumPixels`` and fit a texture. If the
-    /// content is wider than the card, the card's background must be opaque in `traits`, because
-    /// the strips would show through it while tiles draw the card during a sideways scroll.
-    private static func isCardDrawnByStrips(
-        _ block: PlacedCard,
-        scale: CGFloat,
-        traits: UITraitCollection
-    ) -> Bool {
-        let background = block.background
-        if block.content.upperBound - block.content.lowerBound > block.frame.width,
-            (background?.color.resolvedColor(with: traits).cgColor.alpha ?? 0) < 1
-        {
-            return false
-        }
-        let size = CardMask.imageSize(
-            cornerRadius: background?.cornerRadius ?? 0,
-            borderWidth: background?.borderWidth ?? 0,
-            scale: scale,
-            pixelWidth: Int((block.frame.width * scale).rounded()),
-            pixelHeight: Int((block.frame.height * scale).rounded())
-        )
-        let longest = CGFloat(max(size.width, size.height))
-        return size.width * size.height <= CardMask.maximumPixels
-            && longest <= StripRenderer.maximumPixelWidth
-    }
-
-    /// Returns what the mask with the coverage of a card's background, content and border at a
-    /// frame is drawn for.
-    private static func cardMaskKey(
-        of block: PlacedCard,
-        frame: CGRect,
-        scale: CGFloat
-    ) -> CardMask.Key {
-        let background = block.background
-        return CardMask.key(
-            cornerRadius: background?.cornerRadius ?? 0,
-            borderWidth: background?.borderWidth ?? 0,
-            scale: scale,
-            pixelWidth: Int((frame.width * scale).rounded()),
-            pixelHeight: Int((frame.height * scale).rounded())
-        )
-    }
-
-    /// Returns whether strips draw a unit.
-    ///
-    /// Strips draw a unit outside cards if its layout's runs hold all that it draws, what
-    /// it draws stays within ``StripRenderer/horizontalMargin`` of the view's sides, and the glyph
-    /// atlas holds the bitmaps of its glyphs at the view's scale. The unit's drawing bounds settle
-    /// the margin when they stay within it, and otherwise its ink does. Tiles draw a unit whose
-    /// glyph is too large for the atlas, so the strips of the other units stay.
-    private static func isDrawnByStrips(
-        _ unit: PlacedUnit,
-        width: CGFloat,
-        scale: CGFloat
-    ) -> Bool {
-        guard unit.card == nil, unit.layout.isDrawableFromRuns else {
-            return false
-        }
-        let margin = StripRenderer.horizontalMargin
-        let drawing = unit.layout.drawingBounds
-        if drawing.minX < -margin || drawing.maxX > width + margin,
-            let ink = unit.layout.horizontalInkExtent,
-            ink.lowerBound < -margin || ink.upperBound > width + margin
-        {
-            return false
-        }
-        return unit.layout.largestGlyphInk.fitsAtlas(atScale: scale)
-    }
-
-    /// Returns whether strips draw a unit of a card's content.
-    ///
-    /// They draw it if its layout's runs hold all that it draws and the glyph atlas holds the
-    /// bitmaps of its glyphs at the view's scale, as for any other unit. The card clips the
-    /// content, so its ink may reach past the view's sides.
-    private static func isCardUnitDrawnByStrips(_ unit: PlacedUnit, scale: CGFloat) -> Bool {
-        unit.layout.isDrawableFromRuns
-            && unit.layout.largestGlyphInk.fitsAtlas(atScale: scale)
-    }
-
-    private func isDrawnByStrips(_ unit: PlacedUnit) -> Bool {
-        let scale = max(1, traitCollection.displayScale)
-        if let id = unit.card {
-            return !cardsKeepingTiles.contains(id)
-                && Self.isCardUnitDrawnByStrips(unit, scale: scale)
-        }
-        return Self.isDrawnByStrips(unit, width: bounds.width, scale: scale)
+        let origin = (reply.pixelOrigin * scale + 0.5).rounded(.down)
+        return (origin + ((height - reply.pixelOrigin) * scale + 0.5).rounded(.down)) / scale
     }
 
     /// Returns the part of the reply within half a screen of the visible area.
@@ -4108,8 +2225,7 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// New views get it at once. The views that exist get it in the next layout pass that shows
     /// the reply's latest layout, before that pass measures them. Until then, spare time neither
-    /// makes nor measures a view, and while the view waits for the strips of a change, the views
-    /// keep the environment they have, such as its color scheme.
+    /// makes nor measures a view.
     ///
     /// - Parameter environment: The environment that the views read.
     package func setRendererEnvironment(_ environment: EnvironmentValues) {
@@ -4509,121 +2625,16 @@ package final class MarkdownSurfaceView: UIView {
         return card
     }
 
-    /// Shows the tiles of a card whose content scrolled sideways, draws the columns that the scroll
-    /// brings near the visible area, and moves the selection with the content.
+    /// Draws the columns that a sideways scroll of a card brings near the visible area, and moves
+    /// the selection with the content.
     private func cardDidScroll(_ id: CardID, to offset: CGFloat) {
-        cardScrolls[id, default: CardScroll(stripOffset: cardOffsets[id] ?? 0)].hasMoved = true
         cardOffsets[id] = offset
-        endStripWait(.other)
         isUpdatingLayers = true
         updateTiles()
         isUpdatingLayers = false
         showLatestLayout()
         if selection != nil {
             updateSelectionDisplay()
-        }
-    }
-
-    /// The cards whose tiles cover the strips, because their content moved since the touch.
-    private var cardsCoveredByTiles: Set<CardID> {
-        Set(cardScrolls.lazy.filter(\.value.hasMoved).map(\.key))
-    }
-
-    /// Whether the reader scrolls the enclosing scroll view.
-    private var isScrollingView: Bool {
-        scrollView.map { $0.isDragging || $0.isDecelerating } ?? false
-    }
-
-    /// Returns whether the reader touches a card's content to scroll it, or the content still
-    /// moves.
-    ///
-    /// A touch counts only until the enclosing scroll view scrolls, because the reader then
-    /// scrolls the view and not the content.
-    private func isScrolling(_ card: CardView) -> Bool {
-        let scroll = card.scrollView
-        return scroll.isDragging || scroll.isDecelerating || scroll.isScrollAnimating
-            || card.isTouched && !isScrollingView
-    }
-
-    /// Starts a ``CardScroll`` for each card whose reader touches content wider than the card, lets
-    /// strips draw the content where an ended scroll stopped, and forgets touches that moved
-    /// nothing and scrolls of content that fits its card by now.
-    private func updateCardScrolls() {
-        cardScrolls = cardScrolls.filter { cardViews[$0.key] != nil }
-        for (id, card) in cardViews {
-            let offset = cardOffsets[id] ?? 0
-            if isScrolling(card) {
-                let scroll = card.scrollView
-                if scroll.contentSize.width <= scroll.bounds.width {
-                    cardScrolls[id] = nil
-                } else if cardScrolls[id] == nil {
-                    cardScrolls[id] = CardScroll(stripOffset: offset)
-                }
-            } else if cardScrolls[id]?.hasMoved == true {
-                cardScrolls[id]?.stripOffset = offset
-            } else {
-                cardScrolls[id] = nil
-            }
-        }
-    }
-
-    /// Forgets each scroll that ended once every visible strip draws the card's content where the
-    /// scroll stopped, or once tiles draw every card.
-    private func removeEndedCardScrolls(visible: CGRect, stripsDraw: Bool) {
-        cardScrolls = cardScrolls.filter { id, cardScroll in
-            guard let card = cardViews[id], !isScrolling(card) else {
-                return true
-            }
-            let shown = shownCardOffsets(of: id, in: card.frame.intersection(visible))
-            return stripsDraw && shown.contains { $0 != nil && $0 != cardScroll.stripOffset }
-        }
-    }
-
-    /// Returns the cards in an area of the reply that strips do not draw, as
-    /// ``isCardDrawnByStrips(_:scale:traits:)`` decides, and those with a unit of content in the
-    /// area that strips do not draw, as ``isCardUnitDrawnByStrips(_:scale:)`` decides.
-    private static func cardsKeepingTiles(
-        in area: CGRect,
-        of reply: ReplyLayout,
-        scale: CGFloat,
-        traits: UITraitCollection
-    ) -> Set<CardID> {
-        var ids = Set(
-            reply.cards(in: area).lazy.filter {
-                !isCardDrawnByStrips($0, scale: scale, traits: traits)
-            }
-            .map(\.id)
-        )
-        for unit in reply.units(drawingIn: area) {
-            if let id = unit.card, !ids.contains(id), !isCardUnitDrawnByStrips(unit, scale: scale) {
-                ids.insert(id)
-            }
-        }
-        return ids
-    }
-
-    /// Lets each card draw its background and border unless strips draw it, and hides the tiles
-    /// that wait for the card's content to move.
-    private func updateCardDrawing(stripsDraw: Bool) {
-        for (id, card) in cardViews {
-            let isInStrips = stripsDraw && !cardsKeepingTiles.contains(id)
-            let hasMoved = cardScrolls[id]?.hasMoved
-            card.drawsCard = !isInStrips || hasMoved == true
-            card.contentView.isHidden = isInStrips && hasMoved == false
-            if isInStrips, hasMoved != nil {
-                card.fadeStart = nil
-            }
-        }
-    }
-
-    /// Returns the offsets at which the visible strips draw a card's content in a part of the view,
-    /// with `nil` for each strip that does not draw the card.
-    private func shownCardOffsets(of id: CardID, in rect: CGRect) -> [CGFloat?] {
-        guard !rect.isNull, !rect.isEmpty else {
-            return []
-        }
-        return stripLayers.values.filter { !$0.isHidden && $0.frame.intersects(rect) }.map {
-            $0.signature?.cards.first { $0.id == id }?.contentOffset
         }
     }
 
@@ -4659,12 +2670,11 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
-    /// Stops waiting for strips and shows the reply's latest layout in a layout pass now.
+    /// Shows the reply's latest layout in a layout pass now.
     ///
     /// A copy and a selection gesture call it first, so that the text they find is the text on
-    /// screen from this frame on. Tiles draw the text whose strips are not ready.
+    /// screen from this frame on.
     func showLatestLayoutNow() {
-        endStripWait(.other)
         layoutIfNeeded()
     }
 
@@ -4677,7 +2687,6 @@ package final class MarkdownSurfaceView: UIView {
             confirmation.cancel()
         }
         copyConfirmations = [:]
-        cardScrolls = [:]
         for card in cardViews.values {
             card.scrollToStart()
             card.showsCopied = false
@@ -4747,7 +2756,6 @@ package final class MarkdownSurfaceView: UIView {
                 removeInteraction(textInteraction)
             }
             textInteraction = nil
-            isTrackingTextInteraction = false
             clearSelection()
             if isFirstResponder {
                 _ = resignFirstResponder()
@@ -4810,7 +2818,6 @@ package final class MarkdownSurfaceView: UIView {
     private func removeAllLayers() {
         removeFades()
         presentation = nil
-        removeStrips()
         for tile in tiles.values {
             recycle(tile)
         }
@@ -6805,12 +4812,11 @@ extension MarkdownSurfaceView: SpareTimeWork {
     /// last step gives the reply the height. A turn then pays for at most one of these costs of a
     /// new view, unless a layout pass in it also brings a view on screen up to date.
     ///
-    /// The view takes no step while it waits for strips, so that no view of the layout it shows
-    /// is replaced. It takes none while the views wait for the environment that
-    /// ``setRendererEnvironment(_:)`` set last either, so that no view is measured in the
-    /// environment it is about to lose.
+    /// The view takes no step while the views wait for the environment that
+    /// ``setRendererEnvironment(_:)`` set last, so that no view is measured in the environment that it
+    /// is about to lose.
     func doNextPiece() {
-        guard stripWaitStart == nil, !hasEnvironmentToShow else {
+        guard !hasEnvironmentToShow else {
             return
         }
         guard let reply, let (block, isOnScreen) = nearestWaitingBlock() else {

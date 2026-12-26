@@ -387,9 +387,6 @@ package protocol UnitLayout: AnyObject {
     ///   - scale: The pixels per point of the display that the rectangles draw on.
     /// - Returns: The rectangles in the unit's coordinates.
     func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle]
-
-    /// The glyphs and rectangles of all lines as a value that any thread can read.
-    var drawing: any UnitDrawing { get }
 }
 
 extension UnitLayout {

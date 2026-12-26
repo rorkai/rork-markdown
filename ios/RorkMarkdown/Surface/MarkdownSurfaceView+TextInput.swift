@@ -310,8 +310,8 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Copies the selected text to the general pasteboard, as HTML and as plain text.
     ///
-    /// If the view waits for strips, it first shows the reply's latest layout, as
-    /// ``showLatestLayoutNow()`` does, so that it copies the text that the reader then sees.
+    /// The view first shows the reply's latest layout, as ``showLatestLayoutNow()`` does, so that
+    /// it copies the text that the reader then sees.
     package override func copy(_ sender: Any?) {
         showLatestLayoutNow()
         if let provider = copiedSelection() {
@@ -360,21 +360,13 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
 
     /// Shows the reply's latest layout and makes the view the first responder.
     ///
-    /// If the view waits for strips, it shows the latest layout first, as ``showLatestLayoutNow()``
-    /// does, so that the gesture finds the text that the reader then sees. Until the gesture
-    /// ends, the view waits for the strips of no other layout. As the first responder, the view
-    /// lets the edit menu copy the selection.
+    /// The gesture then finds the text that the reader sees. As the first responder, the view lets
+    /// the edit menu copy the selection.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
-        isTrackingTextInteraction = true
         showLatestLayoutNow()
         if !isFirstResponder {
             _ = becomeFirstResponder()
         }
-    }
-
-    /// Lets the view wait for the strips of a new layout again once the gesture ends.
-    package func interactionDidEnd(_ interaction: UITextInteraction) {
-        isTrackingTextInteraction = false
     }
 
     /// Ends the selection and tells UIKit.
@@ -416,8 +408,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
     ///
     /// The view asks twice more at the next frame and lays out the handles in between. UIKit
     /// decides during an update which round ends of the handles go on top of other views, and it
-    /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23). While the
-    /// view waits for the strips of a new layout, it leaves the handles at the text that it shows.
+    /// reads their places before the update moves them (iOS 26.5 and 27.2, 2026-12-23).
     func updateSelectionDisplay() {
         selectionDisplay?.setNeedsSelectionUpdate()
         guard selection != nil, !waitsToUpdateHandles else {
@@ -430,9 +421,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
                 return
             }
             waitsToUpdateHandles = false
-            guard selection != nil, stripWaitStart == nil, window != nil,
-                let display = selectionDisplay
-            else {
+            guard selection != nil, window != nil, let display = selectionDisplay else {
                 return
             }
             display.layoutManagedSubviews()

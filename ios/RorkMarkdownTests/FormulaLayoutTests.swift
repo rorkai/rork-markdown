@@ -105,7 +105,7 @@ func formulaKeepsTheSourceItShowed() throws {
 
 @MainActor
 @Test(
-    "A formula taller than the screen draws in pieces as it draws whole, each from the glyphs near it",
+    "A formula taller than the screen draws in pieces as it draws whole",
     arguments: ["Rows ", "\u{5E9}\u{5D5}\u{5E8}\u{5D5}\u{5EA} "],
     [TextSize.standard, TextSize.largest]
 )
@@ -119,48 +119,23 @@ func tallFormulaDrawsInPieces(before text: String, size: TextSize) async throws 
     try #require(isTypeset(layout))
     try #require(layout.formulaCards.isEmpty)
     try #require(layout.height > 1_000)
-    let lines = RangeSet(layout.lines.indices)
     let pieces = stride(from: -InkCanvas.margin, to: layout.height + InkCanvas.margin, by: 128)
         .map { $0..<$0 + 128 }
     func canvas(_ draw: (CGContext) -> Void) -> InkCanvas {
         InkCanvas(width: layout.width, height: layout.height, draw: draw)
     }
-    func drawPieces(in context: CGContext, _ draw: (Range<CGFloat>) -> Void) {
+    let whole = canvas { layout.draw(lines: layout.lines.indices, in: $0, for: size.traits) }
+    let tiles = canvas { context in
         for heights in pieces {
             context.saveGState()
             context.clip(
                 to: CGRect(x: -100, y: heights.lowerBound, width: layout.width + 200, height: 128)
             )
-            draw(heights)
+            layout.draw(lines: layout.lines.indices, in: context, for: size.traits)
             context.restoreGState()
         }
     }
-    let whole = canvas { layout.draw(lines: layout.lines.indices, in: $0, for: size.traits) }
-    let tiles = canvas { context in
-        drawPieces(in: context) { _ in
-            layout.draw(lines: layout.lines.indices, in: context, for: size.traits)
-        }
-    }
     #expect(tiles.differingPixels(from: whole) == 0)
-    var glyphCount = 0
-    let strips = canvas { context in
-        drawPieces(in: context) { heights in
-            let near = heights.lowerBound - 1..<heights.upperBound + 1
-            let runs = layout.drawing.glyphRuns(lines: lines, drawingIn: near)
-            glyphCount += runs.reduce(0) { $0 + $1.glyphs.count }
-            let rectangles = layout.drawing.rectangles(
-                lines: lines,
-                drawingIn: near,
-                scale: InkCanvas.scale
-            )
-            size.traits.performAsCurrent {
-                GlyphRenderer.draw(runs, rectangles: rectangles, in: context)
-            }
-        }
-    }
-    #expect(strips.differingPixels(from: whole) == 0)
-    let allRuns = layout.glyphRuns(lines: layout.lines.indices)
-    #expect(glyphCount < 4 * allRuns.reduce(0) { $0 + $1.glyphs.count })
 }
 
 @MainActor

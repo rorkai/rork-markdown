@@ -227,7 +227,6 @@ func cellsReadTheirFormulasInWords() async throws {
 
             Вот величины, которые понадобятся для задачи.
             """,
-        drawsTextWithMetal: false,
         mathDelimiters: .all
     )
     let table = try #require(
@@ -245,32 +244,4 @@ func cellsReadTheirFormulasInWords() async throws {
     #expect(elements.map(\.accessibilityLanguage) == [nil, "ru", nil, "ru", "ru", nil, nil])
     let links = elements.filter { $0.accessibilityTraits.contains(.link) }
     #expect(links == [elements[3], elements[6]])
-}
-
-extension StripTests {
-    @Test("Strips draw the formulas of a table as its tiles do")
-    func stripsDrawTableFormulasLikeTiles() async throws {
-        try await loadStripRenderer()
-        let text = """
-            | Quantity | How to get it |
-            | --- | --: |
-            | Speed $v$ | $\(momentum)$ |
-            | Side **c** | The root $\\sqrt{a^2 + b^2}$ of both squares, so $5$ for $3$ and $4$ |
-            """
-        func hosted(drawsTextWithMetal: Bool) async throws -> HostedSurface {
-            try await HostedSurface(
-                text: text,
-                drawsTextWithMetal: drawsTextWithMetal,
-                mathDelimiters: .all
-            )
-        }
-        let tiles = try await hosted(drawsTextWithMetal: false)
-        let strips = try await hosted(drawsTextWithMetal: true)
-        #expect(!strips.surface.stripFrames.isEmpty)
-        #expect(strips.tileCount == 0)
-        let expected = tiles.renderedPixels()
-        let ink = stride(from: 0, to: expected.count, by: 4).count { expected[$0 + 3] >= 24 }
-        #expect(ink > 5_000)
-        #expect(differentPixels(strips.renderedPixels(), expected) == 0)
-    }
 }

@@ -729,11 +729,4 @@ package final class TableRowLayout: UnitLayout {
         }
         return rectangles
     }
-
-    package var drawing: any UnitDrawing {
-        let cells = cells.map {
-            TableRowDrawing.Cell(placement: $0.placement, drawing: $0.layout.drawing)
-        }
-        return TableRowDrawing(cells: cells, shapes: shapes, lineCount: lines.count)
-    }
 }

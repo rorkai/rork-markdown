@@ -20,7 +20,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make test` | Builds the tests with `make test-build`, then runs them on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, with `LICENSE` and `NOTICE` next to its libraries, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
-| `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. `DEMO_METAL=1` draws the text with Metal. |
+| `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
 | `make reply-geometry` | Writes where everything in a set of replies lies to the folder that `GEOMETRY` names, for a comparison before and after a change to the layout, as [Testing.md](docs/Testing.md#geometry-of-replies) describes. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make fixtures` | Writes the patch fixtures in `fixtures/patches` and the display list fixtures in `fixtures/display-lists` again from their cases. |

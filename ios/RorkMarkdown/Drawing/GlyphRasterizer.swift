@@ -218,7 +218,7 @@ package struct GlyphBitmap: Sendable {
 package enum GlyphRasterizer {
     /// The largest width or height of a bitmap in device pixels, which is the longest side of a
     /// texture that Metal creates on every device that the package supports.
-    package static let maximumSide = Int(StripRenderer.maximumPixelWidth)
+    package static let maximumSide = 8_192
 
     /// The most bytes that a bitmap holds, at one byte for each pixel of an outline glyph and
     /// four for each pixel of a color glyph.

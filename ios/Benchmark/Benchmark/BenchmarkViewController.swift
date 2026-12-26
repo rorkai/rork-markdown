@@ -32,8 +32,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The direction of the end that `fling-reversal` works toward, 1 for the bottom.
     private var reversalGoal: CGFloat = 1
 
-    /// When the run last asked for strips ahead of the scroll, and the content offset then.
-    private var lastPreparation: (time: CFTimeInterval, offset: CGFloat)?
     private var startTime: CFTimeInterval = 0
 
     /// The device's thermal state and Low Power Mode when the current run started to measure.
@@ -73,18 +71,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// The highlighter of the run's streamed reply, or `nil` when the run colors no code.
     private var highlighter: BenchmarkHighlighter?
 
-    /// The strip statistics before the run showed its views.
-    private var stripsAtStart = StripCache.shared.statistics
-
-    /// The time that the benchmark spent building its test documents before a surface first
-    /// showed strips.
-    private var documentTimeBeforeFirstStrips: CFTimeInterval = 0
-
-    /// The strip statistics when the run's warm-up ended, or `nil` before it ends.
-    private var stripsAfterWarmUp: StripCache.Statistics?
-
     /// The time in seconds from the start of a run until it measures.
     private static let warmUp: CFTimeInterval = 1
+
+    /// Whether the run measures now, because its warm-up has ended.
+    private var isWarmedUp = false
 
     /// The number of times that the run has changed its text size, its width or its appearance.
     private var restyles = 0
@@ -94,10 +85,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// The changes of width or text size that the run made and measured.
     private var relayouts: [Relayout] = []
-
-    /// The value of `CACurrentMediaTime()` at which a frame of the run posts the memory warning
-    /// that follows a switch of appearance, or `nil` if none is due.
-    private var memoryWarningTime: CFTimeInterval?
 
     /// The phase that `relayout-markers` runs, or `nil` before its first phase.
     private var markerPhase: MarkerPhase?
@@ -114,10 +101,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     /// The square that shows the phase of `relayout-markers` in its color.
     private let phaseSquare = UIView()
-
-    /// The frames that showed a visible strip of another layout than its surface's, or no strip
-    /// where the layout has text, in the warm-up and after it.
-    private var staleStrips = StaleStrips()
 
     /// Whether the run still has to select the text of its last message.
     private var selectsLastMessage = false
@@ -167,7 +150,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        StripCache.shared.recordsWaitDurations = true
         view.backgroundColor = .systemBackground
         collectionView.backgroundColor = .systemBackground
         collectionView.register(MessageCell.self, forCellWithReuseIdentifier: "message")
@@ -381,11 +363,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             startSwiftUI(scenario)
             return
         }
-        let next = buildingDocuments { messages(for: scenario) }
+        let next = messages(for: scenario)
         let renderers = scenario.renderer.map { [$0.makeRenderer()] } ?? []
-        let imageRenderer = buildingDocuments {
+        let imageRenderer =
             scenario.kind == .scrollImages ? ImageRenderer(BenchmarkImageRenderer()) : nil
-        }
         for message in next {
             message.renderers = renderers
             message.imageRenderer = imageRenderer
@@ -401,8 +382,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 }
                 layoutMilliseconds = (CACurrentMediaTime() - layoutStart) * 1000
                 if imageRenderer != nil {
-                    imageViews = buildingDocuments {
-                        next.last?.existingDocument.flatMap { ImageViewTimes(of: $0, in: view) }
+                    imageViews = next.last?.existingDocument.flatMap {
+                        ImageViewTimes(of: $0, in: view)
                     }
                 }
                 start(scenario, with: next)
@@ -416,10 +397,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         if scenario.kind == .darkModeTranscript || scenario.kind == .relayoutMarkers {
             collectionView.overrideUserInterfaceStyle = .light
         }
-        stripsAtStart = StripCache.shared.statistics
         messages = next
         rowHeights = RowHeights()
-        staleStrips = StaleStrips()
         measuresReadingPlace = scenario.kind == .scrollUpTranscript
         keepsReadingPlace =
             (measuresReadingPlace && scenario.keepsReadingPlace) || scenario.kind == .resizeLong
@@ -435,7 +414,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         streamEndTime = nil
         fling = nil
         reversalGoal = 1
-        lastPreparation = nil
         selectsLastMessage = scenario.selectsLastMessage
         selectedSurface = nil
         restyles = 0
@@ -471,12 +449,9 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// A run that opens a reply starts with a short question, so the scroll view shows its end
     /// when the reply opens and keeps showing the end of the reply, as a chat does.
     private func startSwiftUI(_ scenario: Scenario) {
-        stripsAtStart = StripCache.shared.statistics
-        staleStrips = StaleStrips()
-        observeUpdates()
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         openTime = nil
-        buildingDocuments { makeTextMessages(for: scenario, streaming: streamed) }
+        makeTextMessages(for: scenario, streaming: streamed)
         let transcript = UIHostingController(rootView: SwiftUITranscript(messages: textMessages))
         addChild(transcript)
         transcript.view.frame = view.bounds
@@ -525,20 +500,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// Runs a closure that builds test documents or photos, and returns its result.
-    ///
-    /// The documents stand in for the output of a parser and the photos for downloads, and a host
-    /// builds neither. The time to first strips therefore leaves out the time that this function
-    /// spends before a surface first shows strips.
-    private func buildingDocuments<Result>(_ build: () -> Result) -> Result {
-        let start = CACurrentMediaTime()
-        let result = build()
-        if StripCache.shared.statistics.firstStripsTime == nil {
-            documentTimeBeforeFirstStrips += CACurrentMediaTime() - start
-        }
-        return result
-    }
-
     private func startMeasuring(streams: Bool) {
         meter = FrameMeter()
         meter.onFrame = { [weak self] link in
@@ -546,7 +507,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         startTime = CACurrentMediaTime()
         conditionsAtStart = DeviceConditions.Reading()
-        stripsAfterWarmUp = nil
+        isWarmedUp = false
         meter.start(warmUp: Self.warmUp)
         guard streams else {
             return
@@ -664,16 +625,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func frame(_ link: CADisplayLink) {
         let scenario = scenarios[current]
         let elapsed = link.timestamp - startTime
-        if let time = memoryWarningTime, link.timestamp >= time {
-            memoryWarningTime = nil
-            NotificationCenter.default.post(
-                name: UIApplication.didReceiveMemoryWarningNotification,
-                object: UIApplication.shared
-            )
-        }
-        if stripsAfterWarmUp == nil, elapsed >= Self.warmUp {
-            stripsAfterWarmUp = StripCache.shared.statistics
-        }
+        isWarmedUp = elapsed >= Self.warmUp
         if scenario.kind.opensReply {
             if let reply = replyToOpen, elapsed > 1.5 {
                 replyToOpen = nil
@@ -718,7 +670,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             return
         }
         if scenario.kind == .cardSideways {
-            if elapsed >= Self.warmUp {
+            if isWarmedUp {
                 if sideways == nil {
                     sideways = findCard().map { Sideways(surface: $0.surface, card: $0.card) }
                 }
@@ -756,7 +708,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             } else {
                 moveAlongReversingFling(to: link.targetTimestamp, top: top, bottom: bottom)
             }
-            prepareStripsAhead(at: link.targetTimestamp)
             if elapsed > scenario.seconds + 1 {
                 finish()
             }
@@ -776,7 +727,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             readingPlace =
                 placeAtScreenTop() ?? readingPlace.map { ($0.item, $0.offsetInRow + scrolled) }
         }
-        prepareStripsAhead(at: link.targetTimestamp)
         if (scrollDirection < 0 && offset <= top) || elapsed > scenario.seconds + 1 {
             finish()
         }
@@ -860,26 +810,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// The waits for strips since the run started.
-    private var stripWaitsSinceStart: Int {
-        StripCache.shared.statistics.stripWaitMilliseconds.count
-            - stripsAtStart.stripWaitMilliseconds.count
-    }
-
-    /// The layout passes since the run started that went back to tiles.
-    private var tileFallbacksSinceStart: Int {
-        StripCache.shared.statistics.tileFallbacks - stripsAtStart.tileFallbacks
-    }
-
-    /// Prints the frames with stale strips so far, undoes the changes of the phase before, and
-    /// moves to where the phase starts.
+    /// Prints the phase, undoes the changes of the phase before, and moves to where the phase
+    /// starts.
     private func begin(_ phase: MarkerPhase, top: CGFloat, bottom: CGFloat) {
-        print(
-            "MARKERS phase=\(phase) staleFrames=\(staleStrips.frames)"
-                + " staleFramesInWarmUp=\(staleStrips.framesInWarmUp)"
-                + " waits=\(stripWaitsSinceStart)"
-                + " tileFallbacks=\(tileFallbacksSinceStart)"
-        )
+        print("MARKERS phase=\(phase)")
         markerPhase = phase
         phaseSquare.backgroundColor = phase.color
         phaseSquare.isHidden = false
@@ -979,8 +913,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// the change.
     ///
     /// A row shows it once every block in its visible part has units of its current revision in
-    /// the current style, and no view of the reply still shows an earlier layout while the strips
-    /// of the change draw.
+    /// the current style.
     private func recordShownRelayout() {
         guard let latest = relayouts.last, latest.visibleMilliseconds == nil else {
             return
@@ -995,7 +928,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             let top = max(0, screen.minY - row.minY)
             let bottom = max(top, min(row.height, screen.maxY - row.minY))
-            return reply.shownHeight == reply.height && reply.hasCurrentLayout(in: top..<bottom)
+            return reply.hasCurrentLayout(in: top..<bottom)
         }
         if showsChange {
             relayouts[relayouts.count - 1].visibleMilliseconds =
@@ -1007,9 +940,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// `dark-mode-transcript`.
     ///
     /// An odd step shows the larger text, the narrower width or dark mode, and an even step goes
-    /// back. Half an interval after a switch of appearance, the frame of the run posts a memory
-    /// warning, which drops the strips that no layer shows. Each switch then draws the strips of
-    /// its appearance again, as the first switch of a session does.
+    /// back.
     private func restyle(_ kind: Scenario.Kind, step: Int) {
         if kind == .resizeLong {
             narrowing = step.isMultiple(of: 2) ? 0 : Scenario.resizeNarrowing
@@ -1023,7 +954,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
         if kind == .darkModeTranscript {
             collectionView.overrideUserInterfaceStyle = step.isMultiple(of: 2) ? .light : .dark
-            memoryWarningTime = CACurrentMediaTime() + Scenario.restyleInterval / 2
             return
         }
         var environment = EnvironmentValues()
@@ -1091,57 +1021,10 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// Asks for the strips of the messages that the scroll reaches next, so that they are
-    /// usually drawn before their cells show.
-    ///
-    /// The area starts a strip inside the edge of the screen that the scroll moves toward and
-    /// reaches a screen and a half past it, plus the distance that the scroll covers in 0.15
-    /// seconds. It takes the frames of the cells in that area from the collection view's layout
-    /// and asks only for messages that already have a layout.
-    private func prepareStripsAhead(at time: CFTimeInterval) {
-        guard MarkdownSurfaceView.drawsTextWithMetalByDefault else {
-            return
-        }
-        let offset = collectionView.contentOffset.y
-        var velocity: CGFloat = 0
-        if let last = lastPreparation, time > last.time {
-            velocity = (offset - last.offset) / CGFloat(time - last.time)
-        }
-        lastPreparation = (time, offset)
-        let bounds = collectionView.bounds
-        let strip = StripCache.stripHeight
-        let lead = bounds.height * 1.5 + abs(velocity) * 0.15
-        let area = CGRect(
-            x: 0,
-            y: velocity >= 0 ? bounds.maxY - strip : bounds.minY - lead,
-            width: bounds.width,
-            height: lead + strip
-        )
-        let elements = collectionView.collectionViewLayout.layoutAttributesForElements(in: area)
-        for attributes in elements ?? [] where attributes.representedElementCategory == .cell {
-            let item = attributes.indexPath.item
-            let frame = attributes.frame
-            let heights = area.intersection(frame).offsetBy(dx: 0, dy: -frame.minY)
-            guard item < messages.count, !heights.isNull,
-                let document = messages[item].existingDocument
-            else {
-                continue
-            }
-            MarkdownSurfaceView.prepareStrips(
-                of: document.reply.layout,
-                in: heights.minY...heights.maxY,
-                width: frame.width,
-                traits: collectionView.traitCollection
-            )
-        }
-    }
-
-    /// Counts the stale rows and the stale visible strips of each UI update once it commits,
-    /// until the run finishes.
+    /// Counts the stale rows of each UI update once it commits, until the run finishes.
     ///
     /// UIKit lays out the collection view in the UI update, so the commit holds the row heights
-    /// and the strips that the frame shows. The frame meter's display link keeps a UI update in
-    /// every frame.
+    /// that the frame shows. The frame meter's display link keeps a UI update in every frame.
     private func observeUpdates() {
         let link = UIUpdateLink(view: view)
         link.addAction(to: .afterCATransactionCommit) { [weak self] _, _ in
@@ -1154,13 +1037,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             }
             recordShownRelayout()
             sideways?.countCommit()
-            let start = CACurrentMediaTime()
-            let stale = visibleSurfaces().reduce(0) { $0 + $1.countStaleVisibleStrips() }
-            staleStrips.countFrame(
-                showing: stale,
-                inWarmUp: stripsAfterWarmUp == nil,
-                checkMilliseconds: (CACurrentMediaTime() - start) * 1_000
-            )
         }
         link.isEnabled = true
         updateLink = link
@@ -1169,30 +1045,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// Compares where the unit at the top of the screen is now with where the run's own scroll
     /// alone would have put it, then takes the unit at the top of the screen for the next
     /// comparison.
-    ///
-    /// While a visible row shows an earlier layout and the strips of a newer one draw, the
-    /// row's layout is not what the screen shows. The comparison then waits and spans those
-    /// frames.
     private func compareReadingPlace() {
-        let showsEarlierLayout = collectionView.indexPathsForVisibleItems.contains { indexPath in
-            guard indexPath.item < messages.count,
-                let reply = messages[indexPath.item].existingDocument?.reply.layout
-            else {
-                return false
-            }
-            return reply.shownHeight != reply.height
-        }
-        guard !showsEarlierLayout else {
-            jumps.framesShowingEarlierLayouts += 1
-            return
-        }
         if let reference {
             if let place = place(of: reference.unit, in: reference.item) {
                 jumps.count(
                     from: reference,
                     to: place,
                     scrolled: scrolledSinceReference,
-                    inWarmUp: stripsAfterWarmUp == nil
+                    inWarmUp: !isWarmedUp
                 )
             } else {
                 jumps.lostUnits += 1
@@ -1243,26 +1103,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
             unitTop: placed.top,
             screenTop: row.frame.minY + placed.top - collectionView.contentOffset.y
         )
-    }
-
-    /// Returns the surfaces of the rows or the SwiftUI views that the run shows on screen.
-    private func visibleSurfaces() -> [MarkdownSurfaceView] {
-        guard let transcript else {
-            return collectionView.visibleCells.compactMap { ($0 as? MessageCell)?.surface }
-        }
-        var surfaces: [MarkdownSurfaceView] = []
-        var pending: [UIView] = [transcript.view]
-        let screen = view.bounds
-        while let next = pending.popLast() {
-            if let surface = next as? MarkdownSurfaceView {
-                if surface.convert(surface.bounds, to: view).intersects(screen) {
-                    surfaces.append(surface)
-                }
-                continue
-            }
-            pending += next.subviews
-        }
-        return surfaces
     }
 
     /// Returns whether a row's height differs from its document's exact height by half a pixel or
@@ -1353,27 +1193,14 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     private func finish() {
         let cards = sideways?.finish()
         sideways = nil
-        memoryWarningTime = nil
         updateTimer?.invalidate()
         updateTimer = nil
         meter.onFrame = nil
         let framesPerSecond = view.window?.windowScene?.screen.maximumFramesPerSecond ?? 0
         let result = meter.stop(maximumFramesPerSecond: framesPerSecond)
-        let strips = Strips(
-            start: stripsAtStart,
-            warmUpEnd: stripsAfterWarmUp ?? StripCache.shared.statistics,
-            staleStrips: staleStrips,
-            frameMilliseconds: 1_000 / Double(max(1, framesPerSecond)),
-            documentTime: documentTimeBeforeFirstStrips
-        )
         collectionView.overrideUserInterfaceStyle = .unspecified
         if markerPhase != nil {
-            print(
-                "MARKERS phase=end staleFrames=\(staleStrips.frames)"
-                    + " staleFramesInWarmUp=\(staleStrips.framesInWarmUp)"
-                    + " waits=\(stripWaitsSinceStart)"
-                    + " tileFallbacks=\(tileFallbacksSinceStart)"
-            )
+            print("MARKERS phase=end")
             markerPhase = nil
             phaseSquare.isHidden = true
         }
@@ -1425,7 +1252,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
                 result: result,
                 cards: cards,
                 imageViews: imageViews,
-                strips: MarkdownSurfaceView.drawsTextWithMetalByDefault ? strips : nil,
                 footprint: footprint,
                 heapBytes: heap.size_in_use,
                 conditions: conditions,
@@ -1490,15 +1316,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// `scroll-images`.
         var imageViews: ImageViewTimes?
 
-        /// The strips that the run rendered and showed, or `nil` when the run draws text in
-        /// tiles.
-        var strips: Strips?
-
         /// The process's memory when the run ended.
         var footprint: Footprint?
 
         /// The bytes that `malloc` had handed out when the run ended, which leave out the pixels of
-        /// tiles and strips.
+        /// tiles.
         var heapBytes: Int
 
         var conditions: DeviceConditions
@@ -1571,41 +1393,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// The frames of a run that showed a visible strip of another layout than its surface's, or
-    /// no strip where the layout has text.
-    private struct StaleStrips {
-        /// The frames after the warm-up that showed such a strip.
-        var frames = 0
-
-        /// The strips that those frames showed, counted once in each frame that showed them.
-        var strips = 0
-
-        /// The frames in the warm-up that showed such a strip.
-        var framesInWarmUp = 0
-
-        /// The longest time that counting the strips of a frame took, in milliseconds.
-        var longestCheckMilliseconds: Double = 0
-
-        /// Counts a frame.
-        ///
-        /// - Parameters:
-        ///   - stale: The number of such strips that the frame shows.
-        ///   - inWarmUp: Whether the run's warm-up has not ended yet.
-        ///   - checkMilliseconds: How long counting the strips took.
-        mutating func countFrame(showing stale: Int, inWarmUp: Bool, checkMilliseconds: Double) {
-            longestCheckMilliseconds = max(longestCheckMilliseconds, checkMilliseconds)
-            guard stale > 0 else {
-                return
-            }
-            if inWarmUp {
-                framesInWarmUp += 1
-            } else {
-                frames += 1
-                strips += stale
-            }
-        }
-    }
-
     /// Where a laid-out unit of a row was when a UI update committed.
     private struct ScreenPlace {
         var item: Int
@@ -1645,10 +1432,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The comparisons that found the unit no longer laid out.
         var lostUnits = 0
 
-        /// The frames in which a visible row showed an earlier layout while strips drew, which
-        /// the comparisons span.
-        var framesShowingEarlierLayouts = 0
-
         /// Counts a comparison.
         ///
         /// - Parameters:
@@ -1677,148 +1460,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         }
     }
 
-    /// What the strips of a run drew and showed.
-    ///
-    /// The run keeps two numbers apart. A frame with stale strips showed text that its layout no
-    /// longer has, or no text where its layout has some, and the bar for it is 0. A wait is the
-    /// time that a surface showed the layout before a change while the strips of the new layout
-    /// drew, so the text that the change added showed that much later.
-    private struct Strips: Encodable {
-        var rendered: Int
-        var prepared: Int
-
-        /// The frames after the warm-up that showed a visible strip of another layout than its
-        /// surface's, or no strip where the layout has text.
-        var staleFrames: Int
-
-        /// The strips that those frames showed, counted once in each frame.
-        var staleStrips: Int
-
-        /// The frames in the first second that showed such a strip.
-        ///
-        /// The first screen shows in that second.
-        var staleFramesInWarmUp: Int
-
-        /// The longest time that counting the stale strips of a frame took, in milliseconds.
-        var longestStaleCheckMilliseconds: Double
-
-        /// The waits for the strips of a new layout that ended after the warm-up.
-        var waits: Int
-
-        /// The median wait in milliseconds, or `nil` without waits.
-        var medianWaitMilliseconds: Double?
-
-        /// The 99th percentile of the waits in milliseconds, or `nil` without waits.
-        var waitP99Milliseconds: Double?
-
-        /// The longest wait in milliseconds, or `nil` without waits.
-        var longestWaitMilliseconds: Double?
-
-        /// The waits that lasted longer than one frame of the screen.
-        var waitsOverOneFrame: Int
-
-        /// The waits that ended at the surface's wait limit.
-        var waitsEndedByLimit: Int
-
-        /// The waits that ended because a scroll showed more than the surface had drawn.
-        var waitsEndedByScroll: Int
-
-        /// The layout passes in which tiles drew the text of a surface in place of a visible
-        /// strip that was not ready.
-        var tileFallbacks: Int
-
-        /// The visible strips that were not ready while their surface drew tiles in their place,
-        /// counted again in each layout pass that found them so.
-        var visibleWaits: Int
-
-        /// The visible strips that were not ready in the first second while their surface drew
-        /// tiles in their place, counted again in each layout pass that found them so.
-        var visibleWaitsInWarmUp: Int
-
-        /// The most bytes that the cache held at once since the app started.
-        var largestBytes: Int
-
-        /// The bytes that the cache keeps at most.
-        var budget: Int
-
-        /// The time from the start of the process to the layout pass in which a surface first
-        /// showed strips in place of its tiles, or `nil` if no surface has.
-        ///
-        /// The time leaves out ``secondsBuildingDocuments``.
-        var secondsToFirstStrips: Double?
-
-        /// The time that the benchmark spent building its test documents before a surface first
-        /// showed strips.
-        var secondsBuildingDocuments: Double
-
-        /// Takes the counts of the warm-up from `start` to `warmUpEnd`, and the other counts from
-        /// `warmUpEnd` on.
-        ///
-        /// - Parameters:
-        ///   - start: The statistics when the run started.
-        ///   - warmUpEnd: The statistics when the warm-up ended.
-        ///   - staleStrips: The frames with stale strips that the run counted.
-        ///   - frameMilliseconds: The time of one frame of the screen.
-        ///   - documentTime: The time that the benchmark spent building its test documents
-        ///     before a surface first showed strips.
-        @MainActor init(
-            start: StripCache.Statistics,
-            warmUpEnd: StripCache.Statistics,
-            staleStrips: StaleStrips,
-            frameMilliseconds: Double,
-            documentTime: CFTimeInterval
-        ) {
-            let now = StripCache.shared.statistics
-            rendered = now.stripsRendered - warmUpEnd.stripsRendered
-            prepared = now.stripsPrepared - warmUpEnd.stripsPrepared
-            staleFrames = staleStrips.frames
-            self.staleStrips = staleStrips.strips
-            staleFramesInWarmUp = staleStrips.framesInWarmUp
-            longestStaleCheckMilliseconds = staleStrips.longestCheckMilliseconds
-            let durations = now.stripWaitMilliseconds.dropFirst(
-                warmUpEnd.stripWaitMilliseconds.count
-            )
-            .sorted()
-            waits = durations.count
-            medianWaitMilliseconds = durations.isEmpty ? nil : durations[durations.count / 2]
-            waitP99Milliseconds =
-                durations.isEmpty
-                ? nil : durations[min(durations.count - 1, durations.count * 99 / 100)]
-            longestWaitMilliseconds = durations.last
-            waitsOverOneFrame = durations.count { $0 > frameMilliseconds }
-            waitsEndedByLimit = now.stripWaitsEndedByLimit - warmUpEnd.stripWaitsEndedByLimit
-            waitsEndedByScroll = now.stripWaitsEndedByScroll - warmUpEnd.stripWaitsEndedByScroll
-            tileFallbacks = now.tileFallbacks - warmUpEnd.tileFallbacks
-            visibleWaits = now.visibleStripWaits - warmUpEnd.visibleStripWaits
-            visibleWaitsInWarmUp = warmUpEnd.visibleStripWaits - start.visibleStripWaits
-            largestBytes = now.largestBytes
-            budget = now.budget
-            secondsToFirstStrips = now.firstStripsTime.flatMap(Self.secondsSinceProcessStart)
-                .map { $0 - documentTime }
-            secondsBuildingDocuments = documentTime
-        }
-
-        /// Returns the time from the start of the process to a value of `CACurrentMediaTime()`,
-        /// or `nil` if `sysctl` does not return the start.
-        private static func secondsSinceProcessStart(at time: CFTimeInterval) -> Double? {
-            var process = kinfo_proc()
-            var size = MemoryLayout<kinfo_proc>.size
-            var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-            guard sysctl(&name, u_int(name.count), &process, &size, nil, 0) == 0 else {
-                return nil
-            }
-            let start = process.kp_proc.p_un.__p_starttime
-            let startSeconds = Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
-            let wallTime = Date().timeIntervalSince1970 - (CACurrentMediaTime() - time)
-            return wallTime - startSeconds
-        }
-    }
-
     /// Returns the card of `card-sideways` with the most of it on screen, and the view that shows
     /// it, or `nil` while no card with code wider than itself is on screen.
     private func findCard() -> (surface: MarkdownSurfaceView, card: CardView)? {
         var best: (surface: MarkdownSurfaceView, card: CardView, height: CGFloat)?
-        for surface in visibleSurfaces() {
+        for surface in collectionView.visibleCells.compactMap({ ($0 as? MessageCell)?.surface }) {
             for card in surface.cards where !card.isHidden {
                 let scroll = card.scrollView
                 guard scroll.contentSize.width > scroll.bounds.width else {
@@ -1844,17 +1490,8 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// The commits counted.
         var frames = 0
 
-        /// The frames that showed the card's code at another offset than its scroll view's.
-        var behindFrames = 0
-
         /// The frames that showed nothing in some of the card's code that the screen shows.
         var uncoveredFrames = 0
-
-        /// The frames that showed some of the card's code twice, at two offsets.
-        var doubledFrames = 0
-
-        /// The frames in which tiles drew the card's code rather than strips.
-        var framesDrawnByTiles = 0
 
         /// The process's footprint when the first drag started, in megabytes.
         var footprintAtStartMegabytes = 0.0
@@ -1988,14 +1625,11 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         /// Counts how the view shows the card's code in the commit that just ended, once the first
         /// drag started.
         func countCommit() {
-            guard isCounting, let state = surface.cardState(of: card) else {
+            guard isCounting, let isCovered = surface.tilesCoverContent(of: card) else {
                 return
             }
             drags.frames += 1
-            drags.behindFrames += state.isBehind ? 1 : 0
-            drags.uncoveredFrames += state.isUncovered ? 1 : 0
-            drags.doubledFrames += state.isDoubled ? 1 : 0
-            drags.framesDrawnByTiles += state.isDrawnByTiles ? 1 : 0
+            drags.uncoveredFrames += isCovered ? 0 : 1
             drags.peakFootprintMegabytes = max(
                 drags.peakFootprintMegabytes,
                 Footprint()?.megabytes ?? 0
