@@ -50,6 +50,11 @@
 #define RMD_PARSER_MATH_ALL 31u
 
 /**
+ * The depth below the root of a unit from which its text shows records without their structure.
+ */
+#define RMD_MAXIMUM_TEXT_DEPTH 32
+
+/**
  * The index that stands for no background and for no link in an `RmdTextRun`.
  */
 #define RMD_NO_INDEX 4294967295u
@@ -112,7 +117,8 @@ typedef struct RmdDisplayList RmdDisplayList;
  * kind, its math font and its text fonts, and with a fallback provider under that provider and
  * the paragraph's language too. A later layout of the same formula takes the box without
  * typesetting it again. The boxes take at most 256 KiB, and the box used least recently goes
- * first. The bounds of up to 4,096 glyphs stay with the state too, for the next unit.
+ * first. The bounds of up to 4,096 glyphs stay with the state too, for the next unit, and so do
+ * the widths of the markers of lists.
  */
 typedef struct RmdFontState RmdFontState;
 
@@ -1174,6 +1180,10 @@ typedef struct {
    */
   double point_size;
   /**
+   * The height in points of a lowercase x in the font.
+   */
+  double x_height;
+  /**
    * The value that `line_height_rule` reads.
    */
   double line_height;
@@ -1191,6 +1201,60 @@ typedef struct {
    */
   uint32_t color;
 } RmdTextStyle;
+
+/**
+ * The look of quotes.
+ */
+typedef struct {
+  /**
+   * The text in quotes, in which a heading keeps its own font.
+   */
+  RmdTextStyle text;
+  /**
+   * The distance in points that a quote moves its text.
+   */
+  double indent;
+  /**
+   * The space in points between two blocks in a quote.
+   */
+  double paragraph_spacing;
+} RmdQuoteStyle;
+
+/**
+ * The look of the lists of one kind at one level.
+ */
+typedef struct {
+  /**
+   * The least distance in points that a list moves its text from the text around it, or a
+   * negative number for the room of any number with two digits.
+   *
+   * An item moves its text further when its marker and `marker_spacing` need the room. The
+   * numbers of an ordered list always need the room of the widest one with two digits, or with
+   * as many digits as the last one has.
+   */
+  double indent;
+  /**
+   * The space in points between a marker and the text of its item.
+   */
+  double marker_spacing;
+  /**
+   * The space in points between the items of a loose list and between the blocks of its items.
+   */
+  double paragraph_spacing;
+  /**
+   * The width in points of a disc, or a negative number for the size of the bullet in the font
+   * of the item.
+   */
+  double bullet_size;
+  /**
+   * The width and the height in points of the box of a task.
+   */
+  double task_box_size;
+  /**
+   * The host's number of the color of numbers.
+   */
+  uint32_t number_color;
+} RmdListStyle;
 
 /**
  * The space in points between the edges of a block and its text.
@@ -1243,6 +1307,18 @@ typedef struct {
    */
   RmdTextStyle table_header;
   /**
+   * The look of quotes.
+   */
+  RmdQuoteStyle quote;
+  /**
+   * The looks of lists without numbers at levels 1 to 10, the last of which deeper ones have.
+   */
+  RmdListStyle bulleted_lists[10];
+  /**
+   * The looks of ordered lists at levels 1 to 10, the last of which deeper ones have.
+   */
+  RmdListStyle ordered_lists[10];
+  /**
    * The space around headings of levels 1 to 6.
    */
   RmdPadding heading_padding[6];
@@ -1270,6 +1346,11 @@ typedef struct {
    * The height in points of the rule that a thematic break draws.
    */
   double thematic_break_height;
+  /**
+   * The host's number of a color that draws nothing, for the characters that stand for bullets.
+   * The host draws each bullet as a shape.
+   */
+  uint32_t hidden_color;
   /**
    * The host's number of the font of code spans, or `RMD_NO_INDEX` for that of the text around
    * them.
@@ -1397,6 +1478,38 @@ typedef bool (*RmdImageSizeCallback)(void *context,
                                      double *out_height);
 
 /**
+ * A rectangle in points from the origin of a character on the baseline, with y growing up.
+ */
+typedef struct {
+  /**
+   * The distance from the origin to the left edge.
+   */
+  double x;
+  /**
+   * The distance from the baseline up to the bottom edge.
+   */
+  double y;
+  /**
+   * The width.
+   */
+  double width;
+  /**
+   * The height.
+   */
+  double height;
+} RmdGlyphBounds;
+
+/**
+ * Gives where a font of the style draws U+2022, which sets the place and the size of bullets.
+ *
+ * `font` is the host's number of the font. `out_bounds` points to bounds of the core that are 0.
+ * The callback writes there the bounds of the ink, which are those in another font when the font
+ * lacks the character. The font state keeps them for the font, and the core holds no lock while the
+ * callback runs. `out_bounds` is valid only during the call.
+ */
+typedef void (*RmdBulletBoundsCallback)(void *context, uint32_t font, RmdGlyphBounds *out_bounds);
+
+/**
  * What the text of a unit depends on besides its records and the style.
  */
 typedef struct {
@@ -1446,6 +1559,10 @@ typedef struct {
    */
   RmdImageSizeCallback image_size;
   /**
+   * Gives the bounds of bullets.
+   */
+  RmdBulletBoundsCallback bullet_bounds;
+  /**
    * The index of the record of a table cell, whose text the call builds in place of that of the
    * unit, or `RMD_NO_INDEX`. A cell shows the alternative texts of its images.
    */
@@ -1455,6 +1572,10 @@ typedef struct {
    * `is_plain_text` of the unit is true, for text that the core refuses in the style.
    */
   bool is_plain_text;
+  /**
+   * Whether the text tells what each record of the unit shows, in `record_ranges`.
+   */
+  bool locates_records;
 } RmdUnitTextOptions;
 
 /**
@@ -1763,6 +1884,11 @@ typedef struct {
    * The number of code units of `closing`.
    */
   size_t closing_length;
+  /**
+   * Whether the range of the formula starts with U+2066 and ends with U+2069, which keep its
+   * direction apart from that of the text around it. An open formula can lack the second.
+   */
+  bool is_isolated;
 } RmdFormulaDelimiters;
 
 /**
@@ -1802,15 +1928,133 @@ typedef struct {
 } RmdThematicBreak;
 
 /**
+ * What the marker of a list item shows, one of the `RMD_LIST_MARKER` values.
+ */
+typedef uint32_t RmdListMarkerKind;
+
+/**
+ * The marker of a list item that the host draws as a shape.
+ *
+ * The text holds a bullet as a character that draws nothing, and the tab before the text of a task
+ * in the place of its box.
+ */
+typedef struct {
+  /**
+   * Where the shape of a bullet lies from the origin of its character, or 0 for a box.
+   */
+  RmdGlyphBounds bounds;
+  /**
+   * The offset in UTF-16 code units where the character or the tab starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where it ends.
+   */
+  uint32_t end;
+  /**
+   * What the marker shows.
+   */
+  RmdListMarkerKind kind;
+  /**
+   * The level of the item's list, which is 1 for a list in no other list.
+   */
+  uint32_t level;
+  /**
+   * The host's number of the font of the text beside the marker.
+   */
+  uint32_t font;
+  /**
+   * Whether the item's list numbers its items.
+   */
+  bool is_ordered;
+} RmdListMarker;
+
+/**
+ * A quote whose rule the host draws beside the text.
+ */
+typedef struct {
+  /**
+   * The distance in points from the edge of the block where text starts to the rule.
+   */
+  double inset;
+  /**
+   * The offset in UTF-16 code units where the text of the quote starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the text ends.
+   */
+  uint32_t end;
+  /**
+   * Whether the quote goes on below the text, so that its rule reaches the bottom of the unit.
+   */
+  bool is_open;
+} RmdQuote;
+
+/**
+ * The part of a quote that a text holds.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units where the part starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the part ends.
+   */
+  uint32_t end;
+  /**
+   * Whether the quote starts here and not above a card that splits it.
+   */
+  bool is_start;
+} RmdQuotedText;
+
+/**
+ * The place where the text of another list item starts, or where text goes on after a list.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units of the first paragraph, which starts with the item's marker.
+   */
+  uint32_t offset;
+  /**
+   * The number of lists around the item, or 0 for text that goes on after a list.
+   */
+  uint32_t level;
+} RmdListItemStart;
+
+/**
+ * A part of a text, in UTF-16 code units from the start of the text.
+ */
+typedef struct {
+  /**
+   * The offset where the part starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the part ends, which is `start` for an empty one.
+   */
+  uint32_t end;
+} RmdTextRange;
+
+/**
  * What the text of a unit holds. The pointers stay valid until `rmd_unit_text_free`.
  */
 typedef struct {
   /**
-   * The text as `rmd_unit_layout_create` takes it. Its shapes are those of `thematic_breaks`, in
-   * the same order. The host sets its callbacks, their `context` and `scrolls_formulas`, which
-   * are null and false here.
+   * The text as `rmd_unit_layout_create` takes it. Its shapes are those of `list_markers` and
+   * `thematic_breaks` in the order of the text, where a marker comes before a thematic break on
+   * the same character. The host sets its callbacks, their `context` and `scrolls_formulas`,
+   * which are null and false here.
    */
   RmdUnit unit;
+  /**
+   * The space in points that belongs above the first paragraph.
+   *
+   * The unit starts at the top of that paragraph. One that starts inside a loose list leaves this
+   * space to the host, which stacks the units.
+   */
+  double leading_spacing;
   /**
    * The links in the order of the text, which the runs name by their indices.
    */
@@ -1843,6 +2087,50 @@ typedef struct {
    * The number of `thematic_breaks`.
    */
   size_t thematic_break_count;
+  /**
+   * The bullets and the boxes of tasks in the order of the text.
+   */
+  const RmdListMarker *list_markers;
+  /**
+   * The number of `list_markers`.
+   */
+  size_t list_marker_count;
+  /**
+   * The quotes whose rules the host draws, where a quote comes after those inside it.
+   */
+  const RmdQuote *quotes;
+  /**
+   * The number of `quotes`.
+   */
+  size_t quote_count;
+  /**
+   * The text of each quote, also of those beside a card, whose rules the unit does not draw.
+   */
+  const RmdQuotedText *quoted_text;
+  /**
+   * The number of `quoted_text`.
+   */
+  size_t quoted_text_count;
+  /**
+   * The places where the text of another list item starts, in the order of the text.
+   */
+  const RmdListItemStart *list_item_starts;
+  /**
+   * The number of `list_item_starts`.
+   */
+  size_t list_item_start_count;
+  /**
+   * What each record of the unit shows, or nothing unless the options ask for it.
+   *
+   * The range of a list starts with its first marker, and that of a block inside an item starts
+   * after the item's marker. It is empty for a record that shows nothing, and it can start or end
+   * inside a grapheme cluster.
+   */
+  const RmdTextRange *record_ranges;
+  /**
+   * The number of `record_ranges`.
+   */
+  size_t record_range_count;
 } RmdUnitTextContents;
 
 /**
@@ -2430,20 +2718,6 @@ typedef struct {
 } RmdLayoutUnitContents;
 
 /**
- * A part of a text, in UTF-16 code units from the start of the text.
- */
-typedef struct {
-  /**
-   * The offset where the part starts.
-   */
-  uint32_t start;
-  /**
-   * The offset where the part ends, which exceeds `start`.
-   */
-  uint32_t end;
-} RmdTextRange;
-
-/**
  * The column of a table cell and the widths of its text in points, measured on lines that do not
  * wrap.
  */
@@ -2868,6 +3142,36 @@ typedef struct {
  * The italic face.
  */
 #define RMD_FONT_TRAIT_ITALIC 2u
+
+/**
+ * The face whose digits all have one width, as the numbers of ordered lists take it.
+ */
+#define RMD_FONT_TRAIT_MONOSPACED_DIGITS 4u
+
+/**
+ * The box of a task that is not done.
+ */
+#define RMD_LIST_MARKER_TASK 0u
+
+/**
+ * The checked box of a task that is done.
+ */
+#define RMD_LIST_MARKER_COMPLETED_TASK 1u
+
+/**
+ * A filled circle, as at the first level.
+ */
+#define RMD_LIST_MARKER_DISC 2u
+
+/**
+ * The outline of a circle, as at the second level.
+ */
+#define RMD_LIST_MARKER_CIRCLE 3u
+
+/**
+ * A filled square, as at the third level.
+ */
+#define RMD_LIST_MARKER_SQUARE 4u
 
 /**
  * The rectangle is a background behind text.
@@ -4017,11 +4321,15 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  * Builds the text of a unit or of a table cell in the look of a style.
  *
  * On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
- * leaves it null. It returns `RMD_UNSUPPORTED` for a list, a quote and a whole table, whose text
- * the host builds, and `RMD_LAYOUT_FAILED` when `font` finds no font. It returns
- * `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null with a nonzero
- * count, and when `cell` names a record that is not a cell of the unit. A panic leaves `*out_text`
- * null, and there is nothing to free.
+ * leaves it null. It returns `RMD_UNSUPPORTED` for a whole table, whose cells each have a text, and
+ * `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the marker of a list
+ * item. It returns `RMD_INVALID_ARGUMENT` when an argument, `font` or `bullet_bounds` is null, when
+ * an array is null with a nonzero count, and when `cell` names a record that is not a cell of the
+ * unit. A panic leaves `*out_text` null, and there is nothing to free.
+ *
+ * The text of a list starts after the widest marker that can stand before it. The state keeps the
+ * widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core
+ * does not hold while it lays out a marker or runs a callback.
  *
  * # Safety
  *
@@ -4065,6 +4373,40 @@ RmdStatus rmd_unit_text_contents(const RmdUnitText *text, RmdUnitTextContents *o
  * caller owns and that nothing still reads.
  */
 RmdStatus rmd_unit_text_free(RmdUnitText **text);
+
+/**
+ * Finds where a card inside lists and quotes lies, and the rules of the quotes around it.
+ *
+ * Each value is the distance in points from the edge of the reply where the lines of the text
+ * start to the text in one of the unit's `card_containers`, in their order. The card starts at the
+ * last of them. The rule of a quote lies at the one before its own, or at 0 when it comes first.
+ *
+ * `options` are those of the text around the card, of which the call reads `width`, `context`,
+ * `font` and `bullet_bounds`. The call writes up to `capacity` values to `out_insets` and sets
+ * `*out_count` to the number of containers, which can exceed `capacity`. `out_insets` may be null
+ * when `capacity` is 0.
+ *
+ * The call returns `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the
+ * marker of a list item. It returns `RMD_INVALID_ARGUMENT` when `unit`, `state`, `style`,
+ * `options`, `out_count`, `font` or `bullet_bounds` is null, and when `out_insets` is null with a
+ * nonzero capacity. A panic leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `unit`, `state` and `style` are null or objects of this library that are not being freed.
+ * `options` is null or points to readable options whose callbacks keep the promises of their types
+ * with its `context`. `out_insets` points to `capacity` writable values unless `capacity` is 0, and
+ * they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
+ * may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
+ * the call.
+ */
+RmdStatus rmd_layout_unit_card_insets(const RmdLayoutUnit *unit,
+                                      const RmdFontState *state,
+                                      const RmdLayoutStyle *style,
+                                      const RmdUnitTextOptions *options,
+                                      double *out_insets,
+                                      size_t capacity,
+                                      size_t *out_count);
 
 /**
  * Lays out the text of a unit.

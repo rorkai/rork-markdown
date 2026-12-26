@@ -13,13 +13,31 @@ const PADDING: RmdPadding = RmdPadding {
 
 const TEXT: RmdTextStyle = RmdTextStyle {
     point_size: 10.0,
+    x_height: 5.0,
     line_height: 0.0,
     line_height_rule: RMD_LINE_HEIGHT_NATURAL,
     font: 0,
     color: 0,
 };
 
+const LIST: RmdListStyle = RmdListStyle {
+    indent: -1.0,
+    marker_spacing: 4.0,
+    paragraph_spacing: 6.0,
+    bullet_size: -1.0,
+    task_box_size: 12.0,
+    number_color: 9,
+};
+
 const VALUES: RmdLayoutStyleValues = RmdLayoutStyleValues {
+    quote: RmdQuoteStyle {
+        text: RmdTextStyle { color: 11, ..TEXT },
+        indent: 16.0,
+        paragraph_spacing: 8.0,
+    },
+    bulleted_lists: [LIST; 10],
+    ordered_lists: [LIST; 10],
+    hidden_color: 10,
     body: TEXT,
     code: RmdTextStyle {
         font: 7,
@@ -60,8 +78,10 @@ const OPTIONS: RmdUnitTextOptions = RmdUnitTextOptions {
     font: Some(find_font),
     formula_fonts: None,
     image_size: None,
+    bullet_bounds: Some(bounds_of_bullet),
     cell: RMD_NO_INDEX,
     is_plain_text: false,
+    locates_records: false,
 };
 
 /// Adds what the core asks for to the vector that a context points to, unless it is null.
@@ -86,6 +106,24 @@ unsafe extern "C" fn find_font(
 
 unsafe extern "C" fn find_no_font(_: *mut c_void, _: u32, _: RmdFontTraits, _: *mut u16) -> bool {
     false
+}
+
+unsafe extern "C" fn bounds_of_bullet(
+    context: *mut c_void,
+    font: u32,
+    out_bounds: *mut RmdGlyphBounds,
+) {
+    let bounds = RmdGlyphBounds {
+        x: 1.0,
+        y: 2.0,
+        width: 4.0,
+        height: 4.0,
+    };
+    // SAFETY: The tests pass a context that `note` takes, and the core passes a valid output.
+    unsafe {
+        note(context, ("bullet", font, 0));
+        out_bounds.write(bounds);
+    }
 }
 
 unsafe extern "C" fn find_formula_fonts(
@@ -115,7 +153,7 @@ unsafe extern "C" fn size_of_image(
     true
 }
 
-/// A font state with one font, a style, and the first unit of a reply.
+/// A font state with one font, a style, and the first unit of a part of a reply.
 struct Block {
     fonts: Fonts,
     style: *mut RmdLayoutStyle,
@@ -124,6 +162,10 @@ struct Block {
 
 impl Block {
     fn new(markdown: &str) -> Self {
+        Self::of_part(markdown, 0)
+    }
+
+    fn of_part(markdown: &str, part: usize) -> Self {
         let fonts = Fonts::new();
         let source = TestSource::new(tables());
         assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -133,7 +175,7 @@ impl Block {
         let mut reply = Reply::new();
         take_patch(host.append(markdown.as_bytes()));
         assert_eq!(reply.update(&mut host).0, RMD_OK);
-        let (status, unit) = reply.unit(0, 0);
+        let (status, unit) = reply.unit(part, 0);
         assert_eq!(status, RMD_OK);
         Self { fonts, style, unit }
     }
@@ -369,11 +411,121 @@ fn without_callbacks_a_formula_shows_its_source_and_an_image_its_alternative_tex
 }
 
 #[test]
-fn a_text_that_the_core_does_not_build_or_a_wrong_argument_gives_no_text() {
+fn a_list_lends_its_markers_with_the_shapes_that_keep_room_for_them() {
+    let _exclusive = exclusive();
+    let block = Block::new("- > a\n");
+    let mut requests: Vec<(&str, u32, u32)> = Vec::new();
+    let options = RmdUnitTextOptions {
+        context: (&raw mut requests).cast(),
+        locates_records: true,
+        ..OPTIONS
+    };
+    let (status, text) = block.text(&options);
+    assert_eq!(status, RMD_OK);
+    let digits = RMD_FONT_TRAIT_MONOSPACED_DIGITS;
+    let expected = [("font", 0, digits), ("font", 0, 0), ("bullet", 0, 0)];
+    assert_eq!(requests, expected);
+    let (_, held) = contents(text);
+    // SAFETY: The text keeps what it lends until it is freed below.
+    let (markers, shapes, quotes, quoted_text, items, ranges) = unsafe {
+        (
+            lent(held.list_markers, held.list_marker_count),
+            lent(held.unit.shapes, held.unit.shape_count),
+            lent(held.quotes, held.quote_count),
+            lent(held.quoted_text, held.quoted_text_count),
+            lent(held.list_item_starts, held.list_item_start_count),
+            lent(held.record_ranges, held.record_range_count),
+        )
+    };
+    let bounds = RmdGlyphBounds {
+        x: 0.0,
+        y: 2.0,
+        width: 4.0,
+        height: 4.0,
+    };
+    let marker = &markers[0];
+    assert_eq!((markers.len(), marker.kind), (1, RMD_LIST_MARKER_DISC));
+    assert_eq!((marker.start, marker.end, marker.level), (0, 1, 1));
+    assert_eq!(
+        (marker.bounds.y, marker.bounds.width),
+        (bounds.y, bounds.width)
+    );
+    let shapes: Vec<_> = shapes
+        .iter()
+        .map(|shape| (shape.start, shape.end, shape.ascent, shape.is_aligned))
+        .collect();
+    assert_eq!(shapes, [(0, 1, 6.0, false)]);
+    let quotes: Vec<_> = quotes
+        .iter()
+        .map(|quote| (quote.start, quote.end))
+        .collect();
+    assert_eq!((quotes, quoted_text.len()), (vec![(0, 3)], 1));
+    assert_eq!((items[0].offset, items[0].level), (0, 1));
+    let ranges: Vec<_> = ranges
+        .iter()
+        .map(|range| (range.start, range.end))
+        .collect();
+    assert_eq!(ranges, [(0, 3), (0, 3), (2, 3), (2, 3), (2, 3)]);
+    let (status, layout) = create(block.fonts.state(), Some(&held.unit));
+    assert_eq!(status, RMD_OK);
+    free_layout(layout);
+    free(text);
+}
+
+#[test]
+fn a_card_gets_the_insets_of_the_lists_and_quotes_around_it() {
+    let _exclusive = exclusive();
+    let block = Block::of_part("- > a\n  >\n  > ```\n  > b\n  > ```\n", 1);
+    let state = block.fonts.state();
+    // SAFETY: Both objects are valid until `block` is dropped.
+    let (style, unit) = unsafe { (block.style.as_ref(), block.unit.as_ref()) };
+    let mut insets = [MaybeUninit::uninit(); 4];
+    let mut count = MaybeUninit::uninit();
+    // SAFETY: `insets` holds as many values as the capacity says.
+    let status = unsafe {
+        let insets = insets.as_mut_ptr().cast();
+        rmd_layout_unit_card_insets(
+            unit,
+            state,
+            style,
+            Some(&OPTIONS),
+            insets,
+            4,
+            Some(&mut count),
+        )
+    };
+    // SAFETY: The call wrote the count and as many values.
+    let insets: Vec<f64> = unsafe {
+        let count = count.assume_init();
+        insets[..count]
+            .iter()
+            .map(|inset| inset.assume_init())
+            .collect()
+    };
+    assert_eq!((status, insets.len()), (RMD_OK, 3));
+    assert_eq!((insets[0], insets[2]), (0.0, insets[1] + 16.0));
+    // SAFETY: A null array may have no capacity only.
+    let status = unsafe {
+        let options = Some(&OPTIONS);
+        rmd_layout_unit_card_insets(
+            unit,
+            state,
+            style,
+            options,
+            ptr::null_mut(),
+            1,
+            Some(&mut count),
+        )
+    };
+    assert_eq!(status, RMD_INVALID_ARGUMENT);
+}
+
+#[test]
+fn a_whole_table_or_a_wrong_argument_gives_no_text() {
     let _exclusive = exclusive();
     let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
-    let list = Block::new("- Item\n");
-    assert_eq!(list.text(&OPTIONS), (RMD_UNSUPPORTED, ptr::null_mut()));
+    let table = Block::new("| a |\n| --- |\n");
+    assert_eq!(table.text(&OPTIONS), (RMD_UNSUPPORTED, ptr::null_mut()));
     let block = Block::new("```\nab\n```\n");
     let refused = RmdUnitTextOptions {
         font: Some(find_no_font),
@@ -383,6 +535,10 @@ fn a_text_that_the_core_does_not_build_or_a_wrong_argument_gives_no_text() {
     for options in [
         RmdUnitTextOptions {
             font: None,
+            ..OPTIONS
+        },
+        RmdUnitTextOptions {
+            bullet_bounds: None,
             ..OPTIONS
         },
         RmdUnitTextOptions {

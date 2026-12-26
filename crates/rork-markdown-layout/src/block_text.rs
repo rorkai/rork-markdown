@@ -1,27 +1,32 @@
 //! The text that a unit shows, with the look that a style gives it.
 //!
 //! [`BlockText::new`] reads the records of a unit and gives the text that
-//! [`unit_text`](crate::unit_text) cuts into paragraphs. The host builds the text of lists and
-//! quotes.
+//! [`unit_text`](crate::unit_text) cuts into paragraphs.
 //!
 //! Offsets count UTF-16 code units from the start of the text.
 
+mod containers;
 mod formula;
 mod inline;
+mod markers;
 
 use std::ops::Range;
 
-use rork_markdown_core::RecordKind;
+use rork_markdown_core::{Record, RecordKind};
 
 use crate::analysis::grapheme_cluster_ends;
 use crate::display_list::WritingDirection;
-use crate::reply::LayoutUnit;
+use crate::reply::{FirstLetter, LayoutUnit, PartContent};
 use crate::style::{FontTraits, LayoutStyle, Padding, StyleFont, TextStyle};
 use crate::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle, TabAlignment, TabStop};
 use crate::unit::TextRun;
-use crate::unit_text::StyledParagraphs;
+use crate::unit_text::{StyledParagraphs, right_to_left};
 
-use inline::{Inline, ParagraphLooks, Place};
+use containers::{FirstLine, Marker, OuterMarker};
+use inline::{Inline, ParagraphLooks, Place, descendants};
+
+pub use containers::card_insets;
+pub use markers::{Bounds, Bullet, Delimiter, MarkerWidths, MeasuredLine};
 
 /// The most tab stops that a block with space to the left of its text sets.
 ///
@@ -34,6 +39,12 @@ const ZERO_WIDTH_SPACE: u16 = 0x200B;
 
 /// U+2028 LINE SEPARATOR, which breaks a line inside a paragraph.
 const LINE_SEPARATOR: u16 = 0x2028;
+
+/// The depth below the root of the unit from which records lose their structure.
+///
+/// The text of a record at this depth or deeper shows as plain text, so that the recursion over the
+/// records stays shallow at any nesting depth.
+pub const MAX_DEPTH: u16 = 32;
 
 const LINE_FEED: u16 = 0x0A;
 const CARRIAGE_RETURN: u16 = 0x0D;
@@ -52,6 +63,13 @@ pub trait Host {
     /// Returns the width and the height of the box of an image, or `None` to show its alternative
     /// text.
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)>;
+
+    /// Lays out a text on one line in a font of the font state, or returns `None` when the
+    /// typesetter refuses it.
+    fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine>;
+
+    /// Returns where a font of the style draws U+2022, by the host's number of the font.
+    fn bullet_bounds(&mut self, font: u32) -> Bounds;
 }
 
 /// An image whose size the text asks for.
@@ -85,6 +103,10 @@ pub struct BlockTextOptions<'a> {
     /// Whether the paragraphs take the default style in place of that of the block, for text that
     /// the typesetter refuses in the style.
     pub is_plain_text: bool,
+    /// Whether the text tells what each record shows, in [`BlockText::record_ranges`].
+    pub locates_records: bool,
+    /// The widths of the markers of lists in the fonts of the font state.
+    pub marker_widths: &'a MarkerWidths,
 }
 
 /// The color of a part of a line of code.
@@ -160,6 +182,75 @@ pub enum FormulaKind {
     Inline,
     /// In a paragraph of its own.
     Display,
+    /// Between U+2066 and U+2069 after the marker of a list item, as a display formula that starts
+    /// the item.
+    DisplayAfterMarker,
+}
+
+/// A marker of a list item that the host draws as a shape.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextMarker {
+    /// The offsets of the character of a bullet or of the tab in the place of a box.
+    pub range: Range<u32>,
+    /// What the marker shows.
+    pub kind: TextMarkerKind,
+    /// The level of the item's list, which is 1 for a list in no other list.
+    pub level: u32,
+    /// Whether the item's list numbers its items.
+    pub is_ordered: bool,
+    /// The host's number of the font of the text beside the marker.
+    pub font: u32,
+    /// The distance from the baseline up to the top of the shape.
+    pub ascent: f64,
+    /// The height of the shape.
+    pub height: f64,
+}
+
+/// What the marker of a list item shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextMarkerKind {
+    /// The box of a task.
+    TaskBox {
+        /// Whether the task is done.
+        is_checked: bool,
+    },
+    /// A bullet, which the text holds as a character that draws nothing.
+    Bullet {
+        /// The shape of the bullet.
+        bullet: Bullet,
+        /// Where the shape lies from the origin of the character.
+        bounds: Bounds,
+    },
+}
+
+/// A quote whose rule the host draws beside the text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quote {
+    /// The offsets of the text in the quote.
+    pub range: Range<u32>,
+    /// The distance from the block's leading edge to the rule.
+    pub inset: f64,
+    /// Whether the quote goes on below the text, so that its rule reaches the bottom of the unit.
+    pub is_open: bool,
+}
+
+/// The part of a quote that a text holds, which a screen reader reads apart from the text around
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuotedText {
+    /// The offsets of the part.
+    pub range: Range<u32>,
+    /// Whether the quote starts here and not above a card that splits it.
+    pub is_start: bool,
+}
+
+/// The place where the text of another list item starts, or where text goes on after a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListItemStart {
+    /// The offset of the first paragraph, which starts with the item's marker.
+    pub offset: u32,
+    /// The number of lists around the item, or `None` for text that goes on after a list.
+    pub level: Option<u32>,
 }
 
 /// The box that takes the place of an image, which the text holds as a U+FFFC.
@@ -194,6 +285,25 @@ pub struct BlockText {
     pub headings: Vec<Heading>,
     /// The thematic breaks in the order of the text.
     pub thematic_breaks: Vec<ThematicBreak>,
+    /// The bullets and the boxes of tasks in the order of the text.
+    pub markers: Vec<TextMarker>,
+    /// The quotes whose rules the host draws, where a quote comes after those inside it.
+    pub quotes: Vec<Quote>,
+    /// The text of each quote, also of those beside a card, whose rules the unit does not draw.
+    pub quoted_text: Vec<QuotedText>,
+    /// The places where the text of another list item starts, in the order of the text.
+    pub list_item_starts: Vec<ListItemStart>,
+    /// What each record of the unit shows, or nothing unless the options ask for it.
+    ///
+    /// The range of a list starts with its first marker, and that of a block inside an item starts
+    /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
+    /// a record that shows nothing.
+    pub record_ranges: Vec<Range<u32>>,
+    /// The space that belongs above the first paragraph.
+    ///
+    /// A unit starts at the top of its first paragraph, so one that starts inside a loose list
+    /// leaves this space to whoever stacks the units.
+    pub leading_spacing: f64,
     /// The space around the text, which the indents of the paragraphs hold.
     pub padding: Padding,
     paragraphs: Vec<Paragraphs>,
@@ -208,13 +318,44 @@ struct Paragraphs {
     tab_stops: Vec<TabStop>,
 }
 
-/// How the paragraphs of a block sit and what text they hold.
+/// Where a block sits, how its text looks and what its first paragraph starts with.
+#[derive(Clone)]
 struct Context {
     text: TextStyle,
-    padding: Padding,
+    /// The distance from the left edge of the reply to the text.
+    indent: f64,
+    /// The distance from the right edge of the block to the end of each line.
+    trailing_indent: f64,
     /// The direction of the paragraphs, or `None` for that of their first letter.
     direction: Option<WritingDirection>,
-    is_code: bool,
+    tab_stops: ContextTabStops,
+    /// The space above the first paragraph, unless it is the first of the unit.
+    spacing_before: f64,
+    is_quoted: bool,
+    /// The distance to the text of the innermost quote, or 0 outside of quotes.
+    quote_indent: f64,
+    list_level: u32,
+    /// The record of the innermost list item around the block.
+    list_item: Option<usize>,
+    /// The marker of the list item whose first paragraph comes next.
+    marker: Option<Marker>,
+    /// The markers of enclosing list items that still wait for their first paragraph, outermost
+    /// first, because each item's first block is a list, or a quote that starts with one.
+    ///
+    /// The first item of the innermost list draws a marker of its own, so these markers come before
+    /// it on the same line rather than give their place to it.
+    outer_markers: Vec<OuterMarker>,
+}
+
+/// Where the tabs in the text of a block go.
+#[derive(Clone, Copy, PartialEq)]
+enum ContextTabStops {
+    /// To the start of the text and then to stops that count from the left edge.
+    Indent,
+    /// To stops that count from the padding of the block.
+    Padding,
+    /// To stops that count from the padding of the block, at the interval of code.
+    Code,
 }
 
 /// Builds the text of a unit.
@@ -228,6 +369,12 @@ struct Builder<'a> {
     formula_fonts: Vec<(u32, Option<u32>)>,
     /// The width of the lines of the paragraph that grows.
     line_width: f64,
+    /// The list item that the last paragraph lies in.
+    latest_item: Option<usize>,
+    /// The offset of each paragraph with markers and where each of them ends, outermost first.
+    ///
+    /// It stays empty unless the text tells what each record shows.
+    marker_ends: Vec<(u32, Vec<u32>)>,
     block: BlockText,
 }
 
@@ -239,17 +386,10 @@ impl BlockText {
             Some(cell) => {
                 unit.records.get(cell).map(|record| record.kind) == Some(RecordKind::Cell)
             }
-            None => unit.records.first().is_some_and(|root| {
-                matches!(
-                    root.kind,
-                    RecordKind::Paragraph
-                        | RecordKind::Heading
-                        | RecordKind::Code
-                        | RecordKind::Math
-                        | RecordKind::Html
-                        | RecordKind::ThematicBreak
-                )
-            }),
+            None => unit
+                .records
+                .first()
+                .is_some_and(|root| !matches!(root.kind, RecordKind::Table | RecordKind::Row)),
         }
     }
 
@@ -267,21 +407,15 @@ impl BlockText {
         if !Self::is_built(unit, options.cell) {
             return None;
         }
-        let mut builder = Builder {
-            unit,
-            style,
-            options,
-            host,
-            fonts: Vec::new(),
-            formula_fonts: Vec::new(),
-            line_width: 0.0,
-            block: Self::default(),
-        };
+        let mut builder = Builder::new(unit, style, options, host);
+        if options.locates_records {
+            builder.block.record_ranges = vec![0..0; unit.records.len()];
+        }
         match options.cell {
             Some(cell) => builder.add_cell(cell)?,
             None => builder.add_root()?,
         }
-        Some(builder.block)
+        Some(builder.finish())
     }
 
     /// Returns the styles of the paragraphs, which cover the text in order.
@@ -300,61 +434,140 @@ impl BlockText {
     }
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    fn new(
+        unit: &'a LayoutUnit,
+        style: &'a LayoutStyle,
+        options: &'a BlockTextOptions<'a>,
+        host: &'a mut dyn Host,
+    ) -> Self {
+        Self {
+            unit,
+            style,
+            options,
+            host,
+            fonts: Vec::new(),
+            formula_fonts: Vec::new(),
+            line_width: 0.0,
+            latest_item: None,
+            marker_ends: Vec::new(),
+            block: BlockText::default(),
+        }
+    }
+
     /// Adds the block at the root of the unit.
     fn add_root(&mut self) -> Option<()> {
-        let (unit, style) = (self.unit, self.style);
-        let root = unit.records.first()?;
-        let body = Context {
-            text: style.body,
-            padding: Padding::default(),
-            direction: None,
-            is_code: false,
+        let style = self.style;
+        let root = self.unit.records.first()?;
+        let padding = match root.kind {
+            RecordKind::Heading => style.heading_padding[heading_index(root)],
+            RecordKind::Code => style.code_padding,
+            RecordKind::Math => style.formula_padding,
+            RecordKind::ThematicBreak => style.thematic_break_padding,
+            _ => Padding::default(),
         };
-        match root.kind {
-            RecordKind::Heading => {
-                let level = root.values[0].clamp(1, 6);
-                let index = level as usize - 1;
-                self.add_paragraph(
-                    &Context {
-                        text: style.headings[index],
-                        padding: style.heading_padding[index],
-                        ..body
-                    },
-                    |builder, looks, text| builder.add_inlines(0, Inline::default(), text, looks),
-                )?;
-                let range = 0..self.block.len();
-                self.block.headings.push(Heading { range, level });
-            }
-            RecordKind::Math if unit.children.is_none() => self.add_display_formula()?,
-            RecordKind::Code => {
-                let context = Context {
-                    text: style.code,
-                    padding: style.code_padding,
-                    direction: Some(WritingDirection::LeftToRight),
-                    is_code: true,
-                };
-                self.add_lines(&context, self.options.code_colors)?;
-            }
-            RecordKind::Math => {
-                let context = Context {
-                    text: TextStyle {
-                        color: style.formula_color.unwrap_or(style.body.color),
-                        ..style.code
-                    },
-                    padding: style.formula_padding,
-                    direction: Some(WritingDirection::LeftToRight),
-                    is_code: false,
-                };
-                self.add_lines(&context, &[])?;
-            }
-            RecordKind::Html => self.add_lines(&body, &[])?,
-            RecordKind::ThematicBreak => self.add_thematic_break()?,
-            _ => self.add_paragraph(&body, |builder, looks, text| {
-                builder.add_inlines(0, Inline::default(), text, looks)
-            })?,
+        let mut context = self.context(style.body, padding);
+        if root.kind == RecordKind::Code {
+            context.tab_stops = ContextTabStops::Code;
         }
+        self.add_block(0, &context)
+    }
+
+    /// Returns the context of the root of a block, and keeps its padding with the inset of the
+    /// block.
+    fn context(&mut self, text: TextStyle, padding: Padding) -> Context {
+        let left = padding.left + self.options.inset;
+        self.block.padding = Padding { left, ..padding };
+        Context {
+            text,
+            indent: left,
+            trailing_indent: padding.right,
+            direction: None,
+            tab_stops: if left > 0.0 && self.style.tab_interval > 0.0 {
+                ContextTabStops::Padding
+            } else {
+                ContextTabStops::Indent
+            },
+            spacing_before: 0.0,
+            is_quoted: false,
+            quote_indent: 0.0,
+            list_level: 0,
+            list_item: None,
+            marker: None,
+            outer_markers: Vec::new(),
+        }
+    }
+
+    /// Adds a block, and notes what it shows after the markers that wait for it.
+    fn add_block(&mut self, index: usize, context: &Context) -> Option<()> {
+        let start = self.next_paragraph_start();
+        self.add_content(index, context, start)?;
+        let markers = context.outer_markers.len() + usize::from(context.marker.is_some());
+        let ends = self
+            .marker_ends
+            .binary_search_by_key(&start, |(paragraph, _)| *paragraph);
+        let ends = ends.map_or(&[][..], |found| &self.marker_ends[found].1);
+        let marker_end = ends.iter().take(markers).next_back().copied();
+        self.locate(index, marker_end.unwrap_or(start));
         Some(())
+    }
+
+    fn add_content(&mut self, index: usize, context: &Context, start: u32) -> Option<()> {
+        let (unit, style) = (self.unit, self.style);
+        let record = &unit.records[index];
+        if record.depth >= MAX_DEPTH {
+            let text = segment_text(unit, descendants(unit, index));
+            return self.add_plain_paragraph(&text, context);
+        }
+        match record.kind {
+            RecordKind::Paragraph => self.add_text_block(index, context),
+            RecordKind::Heading => {
+                let mut heading = context.clone();
+                heading.text = style.headings[heading_index(record)];
+                if context.is_quoted {
+                    heading.text.color = context.text.color;
+                }
+                self.add_text_block(index, &heading)?;
+                self.block.headings.push(Heading {
+                    range: start..self.block.len(),
+                    level: record.values[0].clamp(1, 6),
+                });
+                Some(())
+            }
+            RecordKind::Quote => self.add_quote(index, context),
+            RecordKind::List => self.add_list(index, context),
+            RecordKind::Math if index > 0 || unit.children.is_none() => {
+                self.add_display_formula(index, context)
+            }
+            RecordKind::Code | RecordKind::Math => {
+                let mut code = context.clone();
+                code.text = style.code;
+                if record.kind == RecordKind::Math {
+                    code.text.color = style.formula_color.unwrap_or(context.text.color);
+                }
+                code.direction = Some(WritingDirection::LeftToRight);
+                self.add_lines(index, code)
+            }
+            RecordKind::Html => self.add_lines(index, context.clone()),
+            RecordKind::ThematicBreak => self.add_thematic_break(index, context),
+            _ => self.add_plain_paragraph(source(unit, record.start..record.end), context),
+        }
+    }
+
+    /// Adds the text of a paragraph or a heading.
+    fn add_text_block(&mut self, index: usize, context: &Context) -> Option<()> {
+        self.add_paragraph(context, |builder, looks, text| {
+            builder.add_inlines(index, Inline::default(), text, looks)
+        })
+    }
+
+    /// Adds a paragraph of text without any structure.
+    fn add_plain_paragraph(&mut self, characters: &[u16], context: &Context) -> Option<()> {
+        self.add_paragraph(context, |builder, looks, text| {
+            let look = builder.look(Inline::default(), text)?;
+            builder.add_text(characters, look, Inline::default(), looks);
+            Some(())
+        })
     }
 
     /// Adds the text of a table cell.
@@ -368,24 +581,20 @@ impl Builder<'_> {
             .iter()
             .find(|record| record.kind == RecordKind::Row)?;
         let is_header = row.flags & 1 != 0;
-        let context = Context {
-            text: if is_header {
-                style.table_header
-            } else {
-                style.table
-            },
-            padding: Padding::default(),
-            direction: None,
-            is_code: false,
+        let text = if is_header {
+            style.table_header
+        } else {
+            style.table
         };
         let inline = Inline {
             traits: FontTraits {
                 is_bold: is_header && style.is_table_header_bold,
-                is_italic: false,
+                ..FontTraits::default()
             },
             place: Place::Cell,
             ..Inline::default()
         };
+        let context = self.context(text, Padding::default());
         self.add_paragraph(&context, |builder, looks, text| {
             builder.add_inlines(cell, inline, text, looks)?;
             let block = &mut builder.block;
@@ -396,119 +605,200 @@ impl Builder<'_> {
             let breaks = block.text[formulas..].iter().rev();
             let breaks = breaks.take_while(|unit| **unit == LINE_SEPARATOR).count();
             block.text.truncate(block.text.len() - breaks);
+            builder.locate(cell, 0);
             Some(())
         })
     }
 
-    /// Adds the line that holds a thematic break.
-    fn add_thematic_break(&mut self) -> Option<()> {
-        let style = self.style;
-        let padding = style.thematic_break_padding;
-        let context = Context {
-            text: style.thematic_break,
-            padding,
-            direction: None,
-            is_code: false,
-        };
-        self.add_paragraph(&context, |_, _, _| Some(()))?;
-        let font = self.font(style.thematic_break.font)?;
+    /// Adds the line that holds a thematic break, which is a line of its own unless markers wait
+    /// for it.
+    fn add_thematic_break(&mut self, index: usize, context: &Context) -> Option<()> {
+        let mut line = context.clone();
+        if index == 0 {
+            line.text = self.style.thematic_break;
+        }
+        self.add_paragraph(&line, |_, _, _| Some(()))?;
+        let font = self.font(line.text.font)?;
+        let height = self.style.thematic_break_height;
         self.block.thematic_breaks.push(ThematicBreak {
-            offset: 0,
-            inset: self.block.padding.left,
-            trailing_inset: padding.right,
-            ascent: f64::midpoint(font.ascent() - font.descent(), style.thematic_break_height),
+            offset: self.block.len() - 1,
+            inset: line.indent,
+            trailing_inset: line.trailing_indent,
+            ascent: f64::midpoint(font.ascent() - font.descent(), height),
         });
         Some(())
     }
 
-    /// Adds a paragraph with what `add` adds to the text and to the looks of its parts.
+    /// Adds a paragraph with what `add` adds to the text and to the looks of its parts, after the
+    /// markers that wait for it.
     ///
-    /// A paragraph without text holds a zero-width space in the look of the context.
+    /// A paragraph without text or markers holds a zero-width space in the look of the context.
     fn add_paragraph(
         &mut self,
         context: &Context,
         add: impl FnOnce(&mut Self, &mut ParagraphLooks, &TextStyle) -> Option<()>,
     ) -> Option<()> {
+        self.block.end_paragraph();
+        let paragraph = self.block.text.len();
+        let first_line = self.add_markers(context)?;
         let start = self.block.text.len();
-        let padding = self.padding(context);
-        self.line_width = (self.options.width - padding.left - padding.right).max(1.0);
+        let edges = context.indent + context.trailing_indent;
+        self.line_width = (self.options.width - edges).max(1.0);
         let mut looks = ParagraphLooks::default();
         add(self, &mut looks, &context.text)?;
-        if self.block.text.len() == start {
+        if self.block.text.len() == paragraph {
             let look = self.look(Inline::default(), &context.text)?;
             self.block.text.push(ZERO_WIDTH_SPACE);
             looks = ParagraphLooks::default();
             looks.add(self.block.len(), look, None);
         }
         looks.finish(self.unit, &mut self.block, start);
-        self.end_paragraphs(context)
+        self.end_paragraphs(context, paragraph, first_line)
     }
 
-    /// Adds each line of the unit's segments as a paragraph of its own.
+    /// Adds each line of a block's segments as a paragraph of its own.
     ///
     /// A block that splits into runs of lines then lays out the same unit by unit as it does whole.
-    fn add_lines(&mut self, context: &Context, colors: &[CodeColor]) -> Option<()> {
+    fn add_lines(&mut self, index: usize, mut context: Context) -> Option<()> {
+        let unit = self.unit;
         let look = self.look(Inline::default(), &context.text)?;
-        let text = segment_text(self.unit, 1..self.unit.records.len());
-        let mut colors = colors;
-        for (index, line) in (0..).zip(lines(&text)) {
-            let (own, later) = colors.split_at(colors.partition_point(|color| color.line <= index));
+        let text = segment_text(unit, descendants(unit, index));
+        let mut colors = if index == 0 && unit.records[0].kind == RecordKind::Code {
+            self.options.code_colors
+        } else {
+            &[]
+        };
+        self.block.end_paragraph();
+        let mut start = self.block.text.len();
+        let mut first_line = self.add_markers(&context)?;
+        let has_marker = self.block.text.len() > start;
+        let mut lines = (0..).zip(lines(&text)).peekable();
+        while let Some((number, line)) = lines.next() {
+            let (own, later) =
+                colors.split_at(colors.partition_point(|color| color.line <= number));
             colors = later;
-            self.block.add_line(line, &look, own);
+            if !line.is_empty() || number > 0 || !has_marker {
+                self.block.add_line(line, &look, own);
+            }
+            let is_first = number == 0 && (has_marker || context.spacing_before > 0.0);
+            if !is_first && lines.peek().is_some() {
+                self.block.end_line();
+                continue;
+            }
+            self.end_paragraphs(&context, start, first_line)?;
+            if lines.peek().is_some() {
+                self.block.end_paragraph();
+            }
+            start = self.block.text.len();
+            context.marker = None;
+            context.outer_markers.clear();
+            context.spacing_before = 0.0;
+            first_line = FirstLine {
+                indent: context.indent,
+                tab_stops: Vec::new(),
+            };
         }
-        self.end_paragraphs(context)
+        Some(())
     }
 
-    /// Gives the paragraphs since the last call the style that a context asks for.
-    fn end_paragraphs(&mut self, context: &Context) -> Option<()> {
+    /// Gives the paragraphs from an offset on the style that a context asks for.
+    ///
+    /// Paragraphs that come after others in the same style share it with them.
+    fn end_paragraphs(
+        &mut self,
+        context: &Context,
+        start: usize,
+        first_line: FirstLine,
+    ) -> Option<()> {
         let (style, options) = (self.style, self.options);
-        let padding = self.padding(context);
         let font = self.font(context.text.font)?;
-        let mut paragraph = ParagraphStyle {
-            width: options.wrapping_width,
-            direction: context.direction,
-            first_line_head_indent: padding.left,
-            head_indent: padding.left,
-            tail_indent: -padding.right,
-            tab_stops: &[],
-            ..ParagraphStyle::default()
-        };
-        context.text.set_line_height(&font, &mut paragraph);
-        let (interval, reach) = if context.is_code {
-            (style.code_tab_interval, f64::INFINITY)
-        } else {
-            (style.tab_interval, options.width)
-        };
-        paragraph.default_tab_interval = interval;
-        let tab_stops = if context.is_code || (padding.left > 0.0 && interval > 0.0) {
-            tab_stops(padding.left, interval, reach)
-        } else {
-            vec![tab_stop(padding.left)]
-        };
-        let (paragraph, tab_stops) = if options.is_plain_text {
+        if start == 0 {
+            self.block.leading_spacing = context.spacing_before;
+        }
+        let end = self.block.len();
+        if options.is_plain_text {
             let plain = ParagraphStyle {
                 width: options.wrapping_width,
                 tab_stops: &[],
                 ..ParagraphStyle::default()
             };
-            (plain, DEFAULT_TAB_STOPS.to_vec())
+            self.block.add_style(end, plain, DEFAULT_TAB_STOPS.to_vec());
+            return Some(());
+        }
+        let is_code = context.tab_stops == ContextTabStops::Code;
+        let interval = if is_code {
+            style.code_tab_interval
         } else {
-            (paragraph, tab_stops)
+            style.tab_interval
         };
-        self.block.padding = padding;
-        self.block.paragraphs.push(Paragraphs {
-            end: self.block.len(),
-            style: paragraph,
-            tab_stops,
-        });
+        let left = self.block.padding.left;
+        let tab_stops = if first_line.tab_stops.is_empty() {
+            match context.tab_stops {
+                ContextTabStops::Indent => vec![tab_stop(context.indent)],
+                ContextTabStops::Padding => tab_stops(left, interval, options.width),
+                ContextTabStops::Code => tab_stops(left, interval, f64::INFINITY),
+            }
+        } else {
+            first_line.tab_stops.into_iter().map(tab_stop).collect()
+        };
+        let mut paragraph = ParagraphStyle {
+            width: options.wrapping_width,
+            direction: context.direction,
+            first_line_head_indent: first_line.indent,
+            head_indent: context.indent,
+            tail_indent: -context.trailing_indent,
+            tab_stops: &[],
+            default_tab_interval: interval,
+            paragraph_spacing_before: if start == 0 {
+                0.0
+            } else {
+                context.spacing_before
+            },
+            ..ParagraphStyle::default()
+        };
+        context.text.set_line_height(&font, &mut paragraph);
+        self.block.add_style(end, paragraph, tab_stops);
         Some(())
     }
 
-    /// Returns the space around the text of a block, with the inset of the block.
-    fn padding(&self, context: &Context) -> Padding {
-        Padding {
-            left: context.padding.left + self.options.inset,
-            ..context.padding
+    /// Returns the text with the directions of what has no letter to give it one.
+    fn finish(mut self) -> BlockText {
+        if !self.options.is_plain_text {
+            self.direct_paragraphs();
+        }
+        let length = self.block.len();
+        for range in &mut self.block.record_ranges {
+            range.end = range.end.min(length);
+            range.start = range.start.min(range.end);
+        }
+        self.block
+    }
+
+    /// Gives the markers beside a card and the thematic breaks the direction of the text around
+    /// them.
+    fn direct_paragraphs(&mut self) {
+        let is_right_to_left = self.unit.direction == Some(WritingDirection::RightToLeft);
+        if is_right_to_left && self.unit.content == PartContent::Marker {
+            let paragraphs = &self.block.paragraphs;
+            let ends: Vec<_> = paragraphs.iter().map(|style| (style.end, true)).collect();
+            self.block.mirror(&ends);
+        }
+        self.block.direct_thematic_breaks();
+    }
+
+    /// Notes that a record shows the text from an offset on.
+    fn locate(&mut self, index: usize, start: u32) {
+        let end = self.block.len();
+        if let Some(range) = self.block.record_ranges.get_mut(index) {
+            *range = start.min(end)..end;
+        }
+    }
+
+    /// Returns the offset where the text of the next paragraph starts.
+    fn next_paragraph_start(&self) -> u32 {
+        match self.block.len() {
+            0 => 0,
+            length => length + 1,
         }
     }
 
@@ -529,16 +819,137 @@ impl Builder<'_> {
     }
 }
 
+/// Returns the index of the style of a heading among those of the levels.
+fn heading_index(heading: &Record) -> usize {
+    heading.values[0].clamp(1, 6) as usize - 1
+}
+
 impl BlockText {
-    /// Adds a paragraph, whose separator belongs to the last run before it.
+    /// Ends the paragraph at the end of the text, if there is one, whose style goes on over the
+    /// separator.
+    fn end_paragraph(&mut self) {
+        if let Some(paragraphs) = self.paragraphs.last_mut() {
+            paragraphs.end += 1;
+            self.end_line();
+        }
+    }
+
+    /// Ends the line at the end of the text, whose last run and last link go on over the separator.
+    fn end_line(&mut self) {
+        let Some(last) = self.runs.last_mut() else {
+            return;
+        };
+        self.text.push(LINE_FEED);
+        last.end += 1;
+        if let Some(link) = last.link.and_then(|link| self.links.get_mut(link as usize)) {
+            link.range.end += 1;
+        }
+    }
+
+    /// Gives the paragraphs up to an offset a style.
+    fn add_style(&mut self, end: u32, style: ParagraphStyle<'static>, tab_stops: Vec<TabStop>) {
+        match self.paragraphs.last_mut() {
+            Some(last) if last.style == style && last.tab_stops == tab_stops => last.end = end,
+            _ => self.paragraphs.push(Paragraphs {
+                end,
+                style,
+                tab_stops,
+            }),
+        }
+    }
+
+    /// Runs thematic breaks right to left where the text around them does, so that their rules
+    /// start on the side where the text of the same quote or list item starts.
+    ///
+    /// The paragraph of a break has no letter that would give it a direction. It takes the
+    /// direction of the nearest paragraph with a letter before it, or after it when none comes
+    /// before.
+    fn direct_thematic_breaks(&mut self) {
+        if self.thematic_breaks.is_empty() || self.text.iter().all(|unit| *unit < 0x0590) {
+            return;
+        }
+        let mut breaks = self
+            .thematic_breaks
+            .iter()
+            .map(|rule| rule.offset)
+            .peekable();
+        let mut styles = self.paragraphs.iter().peekable();
+        let mut direction = None;
+        let mut undirected = Vec::new();
+        let mut paragraphs: Vec<(u32, bool)> = Vec::new();
+        for paragraph in self
+            .text
+            .split_inclusive(|unit| matches!(*unit, LINE_FEED | CARRIAGE_RETURN | 0x2029))
+        {
+            let start = paragraphs.last().map_or(0, |last| last.0);
+            let end = start + to_u32(paragraph.len());
+            while styles.next_if(|style| style.end <= start).is_some() {}
+            let is_natural = styles
+                .peek()
+                .is_some_and(|style| style.style.direction.is_none());
+            let is_break = breaks.next_if(|offset| *offset < end).is_some();
+            if is_break && is_natural && direction.is_none() {
+                undirected.push(paragraphs.len());
+            }
+            let runs_right_to_left = direction == Some(WritingDirection::RightToLeft);
+            paragraphs.push((end, is_break && is_natural && runs_right_to_left));
+            if is_break || !is_natural {
+                continue;
+            }
+            let text = String::from_utf16_lossy(paragraph);
+            if let Some(found) = FirstLetter::default().direction(&text) {
+                direction = Some(found);
+                for index in undirected.drain(..) {
+                    paragraphs[index].1 = found == WritingDirection::RightToLeft;
+                }
+            }
+        }
+        if paragraphs.iter().any(|paragraph| paragraph.1) {
+            self.mirror(&paragraphs);
+        }
+    }
+
+    /// Runs some paragraphs right to left, with their indents and tab stops on the other side.
+    ///
+    /// `paragraphs` hold where each paragraph, or each stretch of paragraphs in one style, ends and
+    /// whether it changes.
+    fn mirror(&mut self, paragraphs: &[(u32, bool)]) {
+        let padding = (self.padding.left, self.padding.right);
+        let styles = std::mem::take(&mut self.paragraphs);
+        let mut styles = styles.iter().peekable();
+        for &(end, is_mirrored) in paragraphs {
+            while styles.next_if(|style| style.end < end).is_some() {}
+            let Some(style) = styles.peek() else {
+                return;
+            };
+            if !is_mirrored {
+                self.add_style(end, style.style, style.tab_stops.clone());
+                continue;
+            }
+            let whole = ParagraphStyle {
+                tab_stops: &style.tab_stops,
+                ..style.style
+            };
+            let mut tab_stops = Vec::new();
+            let mirrored = right_to_left(&whole, padding, &mut tab_stops);
+            let mirrored = ParagraphStyle {
+                width: mirrored.width,
+                direction: mirrored.direction,
+                first_line_head_indent: mirrored.first_line_head_indent,
+                head_indent: mirrored.head_indent,
+                tail_indent: mirrored.tail_indent,
+                tab_stops: &[],
+                ..style.style
+            };
+            self.add_style(end, mirrored, tab_stops);
+        }
+    }
+
+    /// Adds a line of a paragraph.
     ///
     /// A part of a color that starts or ends inside a grapheme cluster gives or takes the whole
     /// cluster, which gets the color of its first character.
     fn add_line(&mut self, line: &[u16], look: &TextRun, colors: &[CodeColor]) {
-        if let Some(last) = self.runs.last_mut() {
-            self.text.push(LINE_FEED);
-            last.end += 1;
-        }
         if line.is_empty() {
             self.text.push(ZERO_WIDTH_SPACE);
             let end = self.len();

@@ -1,4 +1,4 @@
-//! The direction of the text around a card.
+//! The direction that the letters of a text give it.
 
 use std::ops::RangeInclusive;
 
@@ -22,7 +22,7 @@ const RIGHT_TO_LEFT: [RangeInclusive<char>; 6] = [
 /// A line takes its direction from its first strong character, as UAX #9 says. This rule is another
 /// one. It looks for a letter, so the flag before an Arabic word leaves the direction to the word.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct FirstLetter {
+pub(crate) struct FirstLetter {
     /// The number of isolates that the text so far opened and did not close.
     open_isolates: usize,
 }
@@ -30,7 +30,7 @@ pub(super) struct FirstLetter {
 impl FirstLetter {
     /// Returns the direction of the first letter or directional mark outside directional isolates
     /// in the next part of the paragraph, or `None` without one.
-    pub(super) fn direction(&mut self, text: &str) -> Option<WritingDirection> {
+    pub(crate) fn direction(&mut self, text: &str) -> Option<WritingDirection> {
         let letters = CodePointSetData::new::<Alphabetic>();
         for character in text.chars() {
             match character {

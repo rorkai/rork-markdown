@@ -2,30 +2,35 @@
 //!
 //! A host copies its style into an `RmdLayoutStyle` once. `rmd_unit_text_create` then builds the
 //! text of a unit, and `rmd_unit_text_contents` gives it in the form that `rmd_unit_layout_create`
-//! takes.
+//! takes. `rmd_layout_unit_card_insets` finds where a card inside lists and quotes lies beside that
+//! text.
 
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
+use std::ops::Range;
 use std::ptr;
 use std::sync::{Arc, PoisonError};
 
 use rork_markdown_layout::block_text::{
-    Attachment, BlockText, BlockTextOptions, CodeColor, Formula, FormulaKind, Heading, Host,
-    ImageRequest, Link, ThematicBreak,
+    Attachment, BlockText, BlockTextOptions, Bounds, Bullet, CodeColor, Formula, FormulaKind,
+    Heading, Host, ImageRequest, Link, ListItemStart, MAX_DEPTH, MeasuredLine, Quote, QuotedText,
+    TextMarker, TextMarkerKind, ThematicBreak, card_insets,
 };
 use rork_markdown_layout::style::{
-    CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, Padding, StyleFont, TextStyle,
+    CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle,
+    StyleFont, TextStyle,
 };
-use rork_markdown_layout::typesetter::{TabAlignment, TabStop};
+use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, TabAlignment, TabStop};
 use rork_markdown_layout::unit::TextRun;
 
 use super::unit::pointer;
 use super::{
-    RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdFontState, RmdFormulaFonts,
-    RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment, RmdTextFormula,
-    RmdTextRun, RmdTextShape, RmdUnit, values,
+    ParagraphText, RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdFontState,
+    RmdFormulaFonts, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment,
+    RmdTextFormula, RmdTextRun, RmdTextShape, RmdUnit, outputs, values, write,
 };
 use crate::reply::RmdLayoutUnit;
+use crate::table::RmdTextRange;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED,
     RmdStatus, clear, guarded, panic_if_selected,
@@ -55,6 +60,14 @@ pub const RMD_FONT_TRAIT_BOLD: RmdFontTraits = 1_u32;
 /// The italic face.
 pub const RMD_FONT_TRAIT_ITALIC: RmdFontTraits = 2_u32;
 
+/// The face whose digits all have one width, as the numbers of ordered lists take it.
+pub const RMD_FONT_TRAIT_MONOSPACED_DIGITS: RmdFontTraits = 4_u32;
+
+/// The depth below the root of a unit from which its text shows records without their structure.
+pub const RMD_MAXIMUM_TEXT_DEPTH: u16 = 32_u16;
+
+const _: () = assert!(RMD_MAXIMUM_TEXT_DEPTH == MAX_DEPTH);
+
 /// The font, the color and the line height of some text.
 ///
 /// The host names fonts and colors by numbers of its own. Two texts have one color exactly when
@@ -64,6 +77,8 @@ pub const RMD_FONT_TRAIT_ITALIC: RmdFontTraits = 2_u32;
 pub struct RmdTextStyle {
     /// The point size of the font.
     pub point_size: f64,
+    /// The height in points of a lowercase x in the font.
+    pub x_height: f64,
     /// The value that `line_height_rule` reads.
     pub line_height: f64,
     /// How `line_height` gives the distance between lines. A line is never shorter than its fonts
@@ -73,6 +88,42 @@ pub struct RmdTextStyle {
     pub font: u32,
     /// The host's number of the color.
     pub color: u32,
+}
+
+/// The look of quotes.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdQuoteStyle {
+    /// The text in quotes, in which a heading keeps its own font.
+    pub text: RmdTextStyle,
+    /// The distance in points that a quote moves its text.
+    pub indent: f64,
+    /// The space in points between two blocks in a quote.
+    pub paragraph_spacing: f64,
+}
+
+/// The look of the lists of one kind at one level.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdListStyle {
+    /// The least distance in points that a list moves its text from the text around it, or a
+    /// negative number for the room of any number with two digits.
+    ///
+    /// An item moves its text further when its marker and `marker_spacing` need the room. The
+    /// numbers of an ordered list always need the room of the widest one with two digits, or with
+    /// as many digits as the last one has.
+    pub indent: f64,
+    /// The space in points between a marker and the text of its item.
+    pub marker_spacing: f64,
+    /// The space in points between the items of a loose list and between the blocks of its items.
+    pub paragraph_spacing: f64,
+    /// The width in points of a disc, or a negative number for the size of the bullet in the font
+    /// of the item.
+    pub bullet_size: f64,
+    /// The width and the height in points of the box of a task.
+    pub task_box_size: f64,
+    /// The host's number of the color of numbers.
+    pub number_color: u32,
 }
 
 /// The space in points between the edges of a block and its text.
@@ -105,6 +156,12 @@ pub struct RmdLayoutStyleValues {
     pub table: RmdTextStyle,
     /// The text in the header rows of tables.
     pub table_header: RmdTextStyle,
+    /// The look of quotes.
+    pub quote: RmdQuoteStyle,
+    /// The looks of lists without numbers at levels 1 to 10, the last of which deeper ones have.
+    pub bulleted_lists: [RmdListStyle; 10],
+    /// The looks of ordered lists at levels 1 to 10, the last of which deeper ones have.
+    pub ordered_lists: [RmdListStyle; 10],
     /// The space around headings of levels 1 to 6.
     pub heading_padding: [RmdPadding; 6],
     /// The space around code blocks.
@@ -119,6 +176,9 @@ pub struct RmdLayoutStyleValues {
     pub tab_interval: f64,
     /// The height in points of the rule that a thematic break draws.
     pub thematic_break_height: f64,
+    /// The host's number of a color that draws nothing, for the characters that stand for bullets.
+    /// The host draws each bullet as a shape.
+    pub hidden_color: u32,
     /// The host's number of the font of code spans, or `RMD_NO_INDEX` for that of the text around
     /// them.
     pub code_span_font: u32,
@@ -167,9 +227,15 @@ pub struct RmdUnitText {
     formula_fonts: Box<[RmdFormulaFonts]>,
     delimiters: Box<[RmdFormulaDelimiters]>,
     /// The texts that `delimiters` point to.
-    _delimiter_texts: Box<[[Box<[u16]>; 2]]>,
+    _delimiter_texts: Box<[DelimiterTexts]>,
     attachments: Box<[RmdTextAttachment]>,
     headings: Box<[RmdTextHeading]>,
+    markers: Box<[RmdListMarker]>,
+    quotes: Box<[RmdQuote]>,
+    quoted_text: Box<[RmdQuotedText]>,
+    list_item_starts: Box<[RmdListItemStart]>,
+    record_ranges: Box<[RmdTextRange]>,
+    leading_spacing: f64,
     styled_paragraphs: Box<[RmdStyledParagraphs]>,
     /// The tab stops that `styled_paragraphs` point to.
     _tab_stops: Box<[Box<[RmdTabStop]>]>,
@@ -239,6 +305,29 @@ pub type RmdImageSizeCallback = Option<
     ) -> bool,
 >;
 
+/// Gives where a font of the style draws U+2022, which sets the place and the size of bullets.
+///
+/// `font` is the host's number of the font. `out_bounds` points to bounds of the core that are 0.
+/// The callback writes there the bounds of the ink, which are those in another font when the font
+/// lacks the character. The font state keeps them for the font, and the core holds no lock while the
+/// callback runs. `out_bounds` is valid only during the call.
+pub type RmdBulletBoundsCallback =
+    Option<unsafe extern "C" fn(context: *mut c_void, font: u32, out_bounds: *mut RmdGlyphBounds)>;
+
+/// A rectangle in points from the origin of a character on the baseline, with y growing up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdGlyphBounds {
+    /// The distance from the origin to the left edge.
+    pub x: f64,
+    /// The distance from the baseline up to the bottom edge.
+    pub y: f64,
+    /// The width.
+    pub width: f64,
+    /// The height.
+    pub height: f64,
+}
+
 /// What the text of a unit depends on besides its records and the style.
 #[derive(Debug)]
 #[repr(C)]
@@ -266,12 +355,93 @@ pub struct RmdUnitTextOptions {
     pub formula_fonts: RmdFormulaFontsCallback,
     /// Gives the sizes of images, or is null to show the alternative text of every image.
     pub image_size: RmdImageSizeCallback,
+    /// Gives the bounds of bullets.
+    pub bullet_bounds: RmdBulletBoundsCallback,
     /// The index of the record of a table cell, whose text the call builds in place of that of the
     /// unit, or `RMD_NO_INDEX`. A cell shows the alternative texts of its images.
     pub cell: u32,
     /// Whether the paragraphs take the default style in place of that of the block and
     /// `is_plain_text` of the unit is true, for text that the core refuses in the style.
     pub is_plain_text: bool,
+    /// Whether the text tells what each record of the unit shows, in `record_ranges`.
+    pub locates_records: bool,
+}
+
+/// What the marker of a list item shows, one of the `RMD_LIST_MARKER` values.
+pub type RmdListMarkerKind = u32;
+
+/// The box of a task that is not done.
+pub const RMD_LIST_MARKER_TASK: RmdListMarkerKind = 0_u32;
+
+/// The checked box of a task that is done.
+pub const RMD_LIST_MARKER_COMPLETED_TASK: RmdListMarkerKind = 1_u32;
+
+/// A filled circle, as at the first level.
+pub const RMD_LIST_MARKER_DISC: RmdListMarkerKind = 2_u32;
+
+/// The outline of a circle, as at the second level.
+pub const RMD_LIST_MARKER_CIRCLE: RmdListMarkerKind = 3_u32;
+
+/// A filled square, as at the third level.
+pub const RMD_LIST_MARKER_SQUARE: RmdListMarkerKind = 4_u32;
+
+/// The marker of a list item that the host draws as a shape.
+///
+/// The text holds a bullet as a character that draws nothing, and the tab before the text of a task
+/// in the place of its box.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdListMarker {
+    /// Where the shape of a bullet lies from the origin of its character, or 0 for a box.
+    pub bounds: RmdGlyphBounds,
+    /// The offset in UTF-16 code units where the character or the tab starts.
+    pub start: u32,
+    /// The offset where it ends.
+    pub end: u32,
+    /// What the marker shows.
+    pub kind: RmdListMarkerKind,
+    /// The level of the item's list, which is 1 for a list in no other list.
+    pub level: u32,
+    /// The host's number of the font of the text beside the marker.
+    pub font: u32,
+    /// Whether the item's list numbers its items.
+    pub is_ordered: bool,
+}
+
+/// A quote whose rule the host draws beside the text.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdQuote {
+    /// The distance in points from the edge of the block where text starts to the rule.
+    pub inset: f64,
+    /// The offset in UTF-16 code units where the text of the quote starts.
+    pub start: u32,
+    /// The offset where the text ends.
+    pub end: u32,
+    /// Whether the quote goes on below the text, so that its rule reaches the bottom of the unit.
+    pub is_open: bool,
+}
+
+/// The part of a quote that a text holds.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdQuotedText {
+    /// The offset in UTF-16 code units where the part starts.
+    pub start: u32,
+    /// The offset where the part ends.
+    pub end: u32,
+    /// Whether the quote starts here and not above a card that splits it.
+    pub is_start: bool,
+}
+
+/// The place where the text of another list item starts, or where text goes on after a list.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdListItemStart {
+    /// The offset in UTF-16 code units of the first paragraph, which starts with the item's marker.
+    pub offset: u32,
+    /// The number of lists around the item, or 0 for text that goes on after a list.
+    pub level: u32,
 }
 
 /// The place of the rule of a thematic break beside its character.
@@ -311,6 +481,9 @@ pub struct RmdFormulaDelimiters {
     pub closing: *const u16,
     /// The number of code units of `closing`.
     pub closing_length: usize,
+    /// Whether the range of the formula starts with U+2066 and ends with U+2069, which keep its
+    /// direction apart from that of the text around it. An open formula can lack the second.
+    pub is_isolated: bool,
 }
 
 /// A heading in the text of a unit.
@@ -329,10 +502,16 @@ pub struct RmdTextHeading {
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdUnitTextContents {
-    /// The text as `rmd_unit_layout_create` takes it. Its shapes are those of `thematic_breaks`, in
-    /// the same order. The host sets its callbacks, their `context` and `scrolls_formulas`, which
-    /// are null and false here.
+    /// The text as `rmd_unit_layout_create` takes it. Its shapes are those of `list_markers` and
+    /// `thematic_breaks` in the order of the text, where a marker comes before a thematic break on
+    /// the same character. The host sets its callbacks, their `context` and `scrolls_formulas`,
+    /// which are null and false here.
     pub unit: RmdUnit,
+    /// The space in points that belongs above the first paragraph.
+    ///
+    /// The unit starts at the top of that paragraph. One that starts inside a loose list leaves this
+    /// space to the host, which stacks the units.
+    pub leading_spacing: f64,
     /// The links in the order of the text, which the runs name by their indices.
     pub links: *const RmdTextLink,
     /// The number of `links`.
@@ -349,6 +528,30 @@ pub struct RmdUnitTextContents {
     pub thematic_breaks: *const RmdThematicBreak,
     /// The number of `thematic_breaks`.
     pub thematic_break_count: usize,
+    /// The bullets and the boxes of tasks in the order of the text.
+    pub list_markers: *const RmdListMarker,
+    /// The number of `list_markers`.
+    pub list_marker_count: usize,
+    /// The quotes whose rules the host draws, where a quote comes after those inside it.
+    pub quotes: *const RmdQuote,
+    /// The number of `quotes`.
+    pub quote_count: usize,
+    /// The text of each quote, also of those beside a card, whose rules the unit does not draw.
+    pub quoted_text: *const RmdQuotedText,
+    /// The number of `quoted_text`.
+    pub quoted_text_count: usize,
+    /// The places where the text of another list item starts, in the order of the text.
+    pub list_item_starts: *const RmdListItemStart,
+    /// The number of `list_item_starts`.
+    pub list_item_start_count: usize,
+    /// What each record of the unit shows, or nothing unless the options ask for it.
+    ///
+    /// The range of a list starts with its first marker, and that of a block inside an item starts
+    /// after the item's marker. It is empty for a record that shows nothing, and it can start or end
+    /// inside a grapheme cluster.
+    pub record_ranges: *const RmdTextRange,
+    /// The number of `record_ranges`.
+    pub record_range_count: usize,
 }
 
 /// Copies the values of a style.
@@ -413,11 +616,15 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 /// Builds the text of a unit or of a table cell in the look of a style.
 ///
 /// On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
-/// leaves it null. It returns `RMD_UNSUPPORTED` for a list, a quote and a whole table, whose text
-/// the host builds, and `RMD_LAYOUT_FAILED` when `font` finds no font. It returns
-/// `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null with a nonzero
-/// count, and when `cell` names a record that is not a cell of the unit. A panic leaves `*out_text`
-/// null, and there is nothing to free.
+/// leaves it null. It returns `RMD_UNSUPPORTED` for a whole table, whose cells each have a text, and
+/// `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the marker of a list
+/// item. It returns `RMD_INVALID_ARGUMENT` when an argument, `font` or `bullet_bounds` is null, when
+/// an array is null with a nonzero count, and when `cell` names a record that is not a cell of the
+/// unit. A panic leaves `*out_text` null, and there is nothing to free.
+///
+/// The text of a list starts after the widest marker that can stand before it. The state keeps the
+/// widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core
+/// does not hold while it lays out a marker or runs a callback.
 ///
 /// # Safety
 ///
@@ -448,8 +655,9 @@ pub unsafe extern "C" fn rmd_unit_text_create(
         let count = options.source_formula_count;
         // SAFETY: The caller guarantees the same for `source_formulas`.
         let source_formulas = unsafe { values(options.source_formulas, count) };
-        let (Some(colors), Some(source_formulas), Some(font)) =
-            (colors, source_formulas, options.font)
+        let callbacks = Callbacks::new(state, options);
+        let (Some(colors), Some(source_formulas), Some(mut callbacks)) =
+            (colors, source_formulas, callbacks)
         else {
             return RMD_INVALID_ARGUMENT;
         };
@@ -463,12 +671,6 @@ pub unsafe extern "C" fn rmd_unit_text_create(
             };
         }
         let colors: Vec<CodeColor> = colors.iter().map(CodeColor::from).collect();
-        let mut callbacks = Callbacks {
-            state,
-            options,
-            font,
-            formula_fonts: Vec::new(),
-        };
         let text = BlockText::new(
             unit,
             &style.style,
@@ -481,6 +683,8 @@ pub unsafe extern "C" fn rmd_unit_text_create(
                 source_formulas,
                 shows_images: options.image_size.is_some(),
                 is_plain_text: options.is_plain_text,
+                locates_records: options.locates_records,
+                marker_widths: &state.marker_widths,
             },
             &mut callbacks,
         );
@@ -549,39 +753,115 @@ pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>)
     })
 }
 
+/// Finds where a card inside lists and quotes lies, and the rules of the quotes around it.
+///
+/// Each value is the distance in points from the edge of the reply where the lines of the text
+/// start to the text in one of the unit's `card_containers`, in their order. The card starts at the
+/// last of them. The rule of a quote lies at the one before its own, or at 0 when it comes first.
+///
+/// `options` are those of the text around the card, of which the call reads `width`, `context`,
+/// `font` and `bullet_bounds`. The call writes up to `capacity` values to `out_insets` and sets
+/// `*out_count` to the number of containers, which can exceed `capacity`. `out_insets` may be null
+/// when `capacity` is 0.
+///
+/// The call returns `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the
+/// marker of a list item. It returns `RMD_INVALID_ARGUMENT` when `unit`, `state`, `style`,
+/// `options`, `out_count`, `font` or `bullet_bounds` is null, and when `out_insets` is null with a
+/// nonzero capacity. A panic leaves `*out_count` at 0.
+///
+/// # Safety
+///
+/// `unit`, `state` and `style` are null or objects of this library that are not being freed.
+/// `options` is null or points to readable options whose callbacks keep the promises of their types
+/// with its `context`. `out_insets` points to `capacity` writable values unless `capacity` is 0, and
+/// they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
+/// may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
+/// the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_layout_unit_card_insets(
+    unit: Option<&RmdLayoutUnit>,
+    state: Option<&RmdFontState>,
+    style: Option<&RmdLayoutStyle>,
+    options: Option<&RmdUnitTextOptions>,
+    out_insets: *mut f64,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        // SAFETY: The caller guarantees that `out_insets` points to `capacity` writable values that
+        // nothing else uses during the call, unless `capacity` is 0, and `outputs` checks the null
+        // pointer.
+        let out_insets = unsafe { outputs(out_insets, capacity) };
+        let (
+            Some(unit),
+            Some(state),
+            Some(style),
+            Some(options),
+            Some(out_insets),
+            Some(out_count),
+        ) = (unit, state, style, options, out_insets, out_count)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let Some(mut callbacks) = Callbacks::new(state, options) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::LayoutUnitCardInsets);
+        let widths = &state.marker_widths;
+        let unit = unit.unit();
+        let insets = card_insets(unit, &style.style, options.width, widths, &mut callbacks);
+        let Some(insets) = insets else {
+            return RMD_LAYOUT_FAILED;
+        };
+        *out_count = write(insets.into_iter(), out_insets);
+        RMD_OK
+    })
+}
+
 /// The callbacks of a call that builds a text.
 struct Callbacks<'a> {
     state: &'a RmdFontState,
     options: &'a RmdUnitTextOptions,
     font: unsafe extern "C" fn(*mut c_void, u32, RmdFontTraits, *mut u16) -> bool,
+    bullet_bounds: unsafe extern "C" fn(*mut c_void, u32, *mut RmdGlyphBounds),
     /// The fonts of formulas that the host has given.
     formula_fonts: Vec<RmdFormulaFonts>,
 }
 
+impl<'a> Callbacks<'a> {
+    /// Returns the callbacks of some options, or `None` without one that every text needs.
+    fn new(state: &'a RmdFontState, options: &'a RmdUnitTextOptions) -> Option<Self> {
+        Some(Self {
+            state,
+            options,
+            font: options.font?,
+            bullet_bounds: options.bullet_bounds?,
+            formula_fonts: Vec::new(),
+        })
+    }
+}
+
 impl Host for Callbacks<'_> {
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
-        let bold = if traits.is_bold {
-            RMD_FONT_TRAIT_BOLD
-        } else {
-            0
-        };
-        let italic = if traits.is_italic {
-            RMD_FONT_TRAIT_ITALIC
-        } else {
-            0
-        };
+        let traits = [
+            (traits.is_bold, RMD_FONT_TRAIT_BOLD),
+            (traits.is_italic, RMD_FONT_TRAIT_ITALIC),
+            (
+                traits.has_monospaced_digits,
+                RMD_FONT_TRAIT_MONOSPACED_DIGITS,
+            ),
+        ];
+        let traits = traits.iter().filter(|(is_set, _)| *is_set);
+        let traits = traits.map(|(_, value)| value).sum();
         let context = self.options.context;
         let mut index = 0;
         // SAFETY: The caller of `rmd_unit_text_create` guarantees that the callback keeps the
         // promises of `RmdStyleFontCallback` with its context during the call. `index` is valid
         // until the callback returns, and no lock of the state is held.
-        let is_found = unsafe { (self.font)(context, font, bold | italic, &raw mut index) };
-        let fonts = self
-            .state
-            .fonts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let fonts = Arc::clone(&fonts);
+        let is_found = unsafe { (self.font)(context, font, traits, &raw mut index) };
+        let fonts = &self.state.fonts;
+        let fonts = Arc::clone(&fonts.lock().unwrap_or_else(PoisonError::into_inner));
         let instance = fonts.get(usize::from(index)).filter(|_| is_found)?;
         Some(StyleFont::new(index, instance))
     }
@@ -615,6 +895,41 @@ impl Host for Callbacks<'_> {
         };
         has_size.then_some((width, height))
     }
+
+    fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
+        let runs = [StyleRun {
+            range: 0..u32::try_from(text.len()).ok()?,
+            font,
+            style: 0,
+        }];
+        let paragraph = ParagraphText {
+            text,
+            runs: &runs,
+            formulas: None,
+            attachments: &[],
+        };
+        let style = ParagraphStyle {
+            width: f64::INFINITY,
+            ..ParagraphStyle::default()
+        };
+        let provider = self.state.provider();
+        let mut fonts = self.state.layout_fonts(provider.as_deref());
+        let line_groups = self.state.line_groups(&mut fonts, &paragraph, &style);
+        let length = text.encode_utf16().count();
+        Some(MeasuredLine::new(&line_groups.ok()?, length))
+    }
+
+    fn bullet_bounds(&mut self, font: u32) -> Bounds {
+        let mut bounds = RmdGlyphBounds::default();
+        // SAFETY: As in `font`, for `RmdBulletBoundsCallback` and `bounds`.
+        unsafe { (self.bullet_bounds)(self.options.context, font, &raw mut bounds) };
+        Bounds {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+        }
+    }
 }
 
 /// Returns the number that a host gives for a font or a color, or `None` for `RMD_NO_INDEX`.
@@ -629,6 +944,14 @@ impl RmdLayoutStyleValues {
             *heading = values.style()?;
         }
         Some(LayoutStyle {
+            quote: QuoteStyle {
+                text: self.quote.text.style()?,
+                indent: self.quote.indent,
+                paragraph_spacing: self.quote.paragraph_spacing,
+            },
+            bulleted_lists: self.bulleted_lists.map(ListStyle::from),
+            ordered_lists: self.ordered_lists.map(ListStyle::from),
+            hidden_color: self.hidden_color,
             body: self.body.style()?,
             headings,
             code: self.code.style()?,
@@ -664,6 +987,7 @@ impl RmdTextStyle {
         Some(TextStyle {
             font: self.font,
             point_size: self.point_size,
+            x_height: self.x_height,
             color: self.color,
             line_height: match self.line_height_rule {
                 RMD_LINE_HEIGHT_NATURAL => LineHeight::Natural,
@@ -673,6 +997,20 @@ impl RmdTextStyle {
                 _ => return None,
             },
         })
+    }
+}
+
+impl From<RmdListStyle> for ListStyle {
+    fn from(list: RmdListStyle) -> Self {
+        let not_negative = |value: f64| (value >= 0.0).then_some(value);
+        Self {
+            indent: not_negative(list.indent),
+            marker_spacing: list.marker_spacing,
+            paragraph_spacing: list.paragraph_spacing,
+            number_color: list.number_color,
+            bullet_size: not_negative(list.bullet_size),
+            task_box_size: list.task_box_size,
+        }
     }
 }
 
@@ -742,7 +1080,7 @@ impl From<&Formula> for RmdTextFormula {
             fonts: formula.fonts.unwrap_or(RMD_NO_INDEX),
             source_font: formula.source_font,
             is_closed: formula.is_closed,
-            is_display: formula.kind == FormulaKind::Display,
+            is_display: formula.kind != FormulaKind::Inline,
             shows_source: formula.shows_source,
         }
     }
@@ -770,13 +1108,118 @@ impl From<&Heading> for RmdTextHeading {
     }
 }
 
-impl RmdFormulaDelimiters {
-    fn new([opening, closing]: &[Box<[u16]>; 2]) -> Self {
+impl From<&TextMarker> for RmdListMarker {
+    fn from(marker: &TextMarker) -> Self {
+        let (kind, bounds) = match marker.kind {
+            TextMarkerKind::TaskBox { is_checked: false } => {
+                (RMD_LIST_MARKER_TASK, Bounds::default())
+            }
+            TextMarkerKind::TaskBox { is_checked: true } => {
+                (RMD_LIST_MARKER_COMPLETED_TASK, Bounds::default())
+            }
+            TextMarkerKind::Bullet { bullet, bounds } => {
+                let kind = match bullet {
+                    Bullet::Disc => RMD_LIST_MARKER_DISC,
+                    Bullet::Circle => RMD_LIST_MARKER_CIRCLE,
+                    Bullet::Square => RMD_LIST_MARKER_SQUARE,
+                };
+                (kind, bounds)
+            }
+        };
         Self {
-            opening: pointer(opening),
-            opening_length: opening.len(),
-            closing: pointer(closing),
-            closing_length: closing.len(),
+            bounds: RmdGlyphBounds {
+                x: bounds.x,
+                y: bounds.y,
+                width: bounds.width,
+                height: bounds.height,
+            },
+            start: marker.range.start,
+            end: marker.range.end,
+            kind,
+            level: marker.level,
+            font: marker.font,
+            is_ordered: marker.is_ordered,
+        }
+    }
+}
+
+impl From<&TextMarker> for RmdTextShape {
+    fn from(marker: &TextMarker) -> Self {
+        Self {
+            ascent: marker.ascent,
+            height: marker.height,
+            start: marker.range.start,
+            end: marker.range.end,
+            is_aligned: matches!(marker.kind, TextMarkerKind::TaskBox { .. }),
+        }
+    }
+}
+
+impl From<&Quote> for RmdQuote {
+    fn from(quote: &Quote) -> Self {
+        Self {
+            inset: quote.inset,
+            start: quote.range.start,
+            end: quote.range.end,
+            is_open: quote.is_open,
+        }
+    }
+}
+
+impl From<&QuotedText> for RmdQuotedText {
+    fn from(quoted: &QuotedText) -> Self {
+        Self {
+            start: quoted.range.start,
+            end: quoted.range.end,
+            is_start: quoted.is_start,
+        }
+    }
+}
+
+impl From<&ListItemStart> for RmdListItemStart {
+    fn from(item: &ListItemStart) -> Self {
+        Self {
+            offset: item.offset,
+            level: item.level.unwrap_or(0),
+        }
+    }
+}
+
+impl From<&Range<u32>> for RmdTextRange {
+    fn from(range: &Range<u32>) -> Self {
+        Self {
+            start: range.start,
+            end: range.end,
+        }
+    }
+}
+
+/// The source around a formula and whether the formula is isolated.
+#[derive(Debug)]
+struct DelimiterTexts {
+    opening: Box<[u16]>,
+    closing: Box<[u16]>,
+    is_isolated: bool,
+}
+
+impl From<Formula> for DelimiterTexts {
+    fn from(formula: Formula) -> Self {
+        Self {
+            opening: formula.opening.into_boxed_slice(),
+            closing: formula.closing.into_boxed_slice(),
+            is_isolated: formula.kind != FormulaKind::Display,
+        }
+    }
+}
+
+impl From<&DelimiterTexts> for RmdFormulaDelimiters {
+    fn from(texts: &DelimiterTexts) -> Self {
+        Self {
+            opening: pointer(&texts.opening),
+            opening_length: texts.opening.len(),
+            closing: pointer(&texts.closing),
+            closing_length: texts.closing.len(),
+            is_isolated: texts.is_isolated,
         }
     }
 }
@@ -811,8 +1254,18 @@ impl RmdUnitText {
         let delimiter_texts: Box<[_]> = text
             .formulas
             .into_iter()
-            .map(|formula| [formula.opening, formula.closing].map(Vec::into_boxed_slice))
+            .map(DelimiterTexts::from)
             .collect();
+        let rules = text.thematic_breaks.iter().map(|rule| RmdTextShape {
+            ascent: rule.ascent,
+            height: style.thematic_break_height,
+            start: rule.offset,
+            end: rule.offset + 1,
+            is_aligned: true,
+        });
+        let markers = text.markers.iter().map(RmdTextShape::from);
+        let mut shapes: Box<[_]> = markers.chain(rules).collect();
+        shapes.sort_by_key(|shape| shape.start);
         Self {
             styled_paragraphs,
             _tab_stops: tab_stops,
@@ -822,7 +1275,7 @@ impl RmdUnitText {
             formula_fonts: formula_fonts.into_boxed_slice(),
             delimiters: delimiter_texts
                 .iter()
-                .map(RmdFormulaDelimiters::new)
+                .map(RmdFormulaDelimiters::from)
                 .collect(),
             _delimiter_texts: delimiter_texts,
             attachments: text
@@ -831,17 +1284,17 @@ impl RmdUnitText {
                 .map(RmdTextAttachment::from)
                 .collect(),
             headings: text.headings.iter().map(RmdTextHeading::from).collect(),
-            shapes: text
-                .thematic_breaks
+            markers: text.markers.iter().map(RmdListMarker::from).collect(),
+            quotes: text.quotes.iter().map(RmdQuote::from).collect(),
+            quoted_text: text.quoted_text.iter().map(RmdQuotedText::from).collect(),
+            list_item_starts: text
+                .list_item_starts
                 .iter()
-                .map(|thematic_break| RmdTextShape {
-                    ascent: thematic_break.ascent,
-                    height: style.thematic_break_height,
-                    start: thematic_break.offset,
-                    end: thematic_break.offset + 1,
-                    is_aligned: true,
-                })
+                .map(RmdListItemStart::from)
                 .collect(),
+            record_ranges: text.record_ranges.iter().map(RmdTextRange::from).collect(),
+            leading_spacing: text.leading_spacing,
+            shapes,
             thematic_breaks: text
                 .thematic_breaks
                 .iter()
@@ -883,6 +1336,17 @@ impl RmdUnitText {
             heading_count: self.headings.len(),
             thematic_breaks: pointer(&self.thematic_breaks),
             thematic_break_count: self.thematic_breaks.len(),
+            list_markers: pointer(&self.markers),
+            list_marker_count: self.markers.len(),
+            quotes: pointer(&self.quotes),
+            quote_count: self.quotes.len(),
+            quoted_text: pointer(&self.quoted_text),
+            quoted_text_count: self.quoted_text.len(),
+            list_item_starts: pointer(&self.list_item_starts),
+            list_item_start_count: self.list_item_starts.len(),
+            record_ranges: pointer(&self.record_ranges),
+            record_range_count: self.record_ranges.len(),
+            leading_spacing: self.leading_spacing,
         }
     }
 }
@@ -899,6 +1363,17 @@ impl RmdUnitTextContents {
             heading_count: 0,
             thematic_breaks: ptr::null(),
             thematic_break_count: 0,
+            list_markers: ptr::null(),
+            list_marker_count: 0,
+            quotes: ptr::null(),
+            quote_count: 0,
+            quoted_text: ptr::null(),
+            quoted_text_count: 0,
+            list_item_starts: ptr::null(),
+            list_item_start_count: 0,
+            record_ranges: ptr::null(),
+            record_range_count: 0,
+            leading_spacing: 0.0,
         }
     }
 }

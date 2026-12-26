@@ -28,6 +28,15 @@ pub struct LayoutStyle {
     pub code_span: CodeSpanStyle,
     /// The look of links.
     pub link: LinkStyle,
+    /// The look of quotes.
+    pub quote: QuoteStyle,
+    /// The looks of lists without numbers at levels 1 to 10, the last of which deeper ones have.
+    pub bulleted_lists: [ListStyle; LIST_LEVELS],
+    /// The looks of ordered lists at levels 1 to 10, the last of which deeper ones have.
+    pub ordered_lists: [ListStyle; LIST_LEVELS],
+    /// The host's number of the color of the characters that stand for bullets, which draw nothing
+    /// because the host draws each bullet as a shape.
+    pub hidden_color: u32,
     /// The color of inline formulas, or `None` for that of the text around them.
     pub inline_formula_color: Option<u32>,
     /// The host's number of the font of the text that display formulas are as large as, or `None`
@@ -58,10 +67,48 @@ pub struct TextStyle {
     pub font: u32,
     /// The point size of the font.
     pub point_size: f64,
+    /// The height of a lowercase x in the font.
+    pub x_height: f64,
     /// The host's number of the color.
     pub color: u32,
     /// The distance between lines.
     pub line_height: LineHeight,
+}
+
+/// The number of levels of lists that have a look of their own.
+pub const LIST_LEVELS: usize = 10;
+
+/// The look of the lists of one kind at one level.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ListStyle {
+    /// The least distance that a list moves its text from the text around it, or `None` for the
+    /// room of any number with two digits.
+    ///
+    /// An item moves its text further when its marker and `marker_spacing` need the room. The
+    /// numbers of an ordered list always need the room of the widest one with two digits, or with
+    /// as many digits as the last one has.
+    pub indent: Option<f64>,
+    /// The space between a marker and the text of its item.
+    pub marker_spacing: f64,
+    /// The space between the items of a loose list and between the blocks of its items.
+    pub paragraph_spacing: f64,
+    /// The host's number of the color of numbers.
+    pub number_color: u32,
+    /// The width of a disc, or `None` for the size and the place of the font's own bullet.
+    pub bullet_size: Option<f64>,
+    /// The width and the height of the box of a task.
+    pub task_box_size: f64,
+}
+
+/// The look of quotes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuoteStyle {
+    /// The text in quotes, in which a heading keeps its own font.
+    pub text: TextStyle,
+    /// How far a quote moves its text.
+    pub indent: f64,
+    /// The space between two blocks in a quote.
+    pub paragraph_spacing: f64,
 }
 
 /// What a code span changes about the text around it.
@@ -84,13 +131,15 @@ pub struct LinkStyle {
     pub is_underlined: bool,
 }
 
-/// The face of a font that strong or emphasized text takes.
+/// The face of a font that strong or emphasized text or the marker of a list item takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FontTraits {
     /// Whether the face is bold.
     pub is_bold: bool,
     /// Whether the face is italic.
     pub is_italic: bool,
+    /// Whether the digits of the face all have one width, as those of the numbers of lists do.
+    pub has_monospaced_digits: bool,
 }
 
 /// The distance in points between the baselines of consecutive lines that a style asks for.
@@ -176,6 +225,18 @@ impl StyleFont {
     #[must_use]
     pub const fn leading(&self) -> f64 {
         self.leading
+    }
+}
+
+impl LayoutStyle {
+    /// Returns the look of a list at a level, which is 1 for a list in no other list.
+    pub(crate) fn list(&self, level: u32, is_ordered: bool) -> &ListStyle {
+        let lists = if is_ordered {
+            &self.ordered_lists
+        } else {
+            &self.bulleted_lists
+        };
+        &lists[(level.max(1) as usize).min(LIST_LEVELS) - 1]
     }
 }
 

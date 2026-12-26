@@ -11,14 +11,8 @@ use crate::unit::TextRun;
 
 use super::{
     Attachment, BlockText, Boundaries, Builder, CARRIAGE_RETURN, ImageRequest, LINE_FEED,
-    LINE_SEPARATOR, Link, add_run, segment_text, source, to_u32,
+    LINE_SEPARATOR, Link, MAX_DEPTH, add_run, segment_text, source, to_u32,
 };
-
-/// The depth below the root of the unit from which records lose their structure.
-///
-/// The text of a record at this depth or deeper shows as plain text, so that the recursion over the
-/// records stays shallow at any nesting depth.
-const MAX_DEPTH: u16 = 32;
 
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment.
 const ATTACHMENT: u16 = 0xFFFC;
@@ -110,7 +104,9 @@ impl Builder<'_> {
     ) -> Option<()> {
         let unit = self.unit;
         for child in children(unit, parent) {
+            let start = self.block.len();
             self.add_inline(child, inline, text, looks)?;
+            self.locate(child, start);
         }
         Some(())
     }
@@ -311,7 +307,7 @@ fn add_link(unit: &LayoutUnit, links: &mut Vec<Link>, range: Range<u32>, destina
 }
 
 /// Returns the indexes of the children of a record.
-fn children(unit: &LayoutUnit, parent: usize) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn children(unit: &LayoutUnit, parent: usize) -> impl Iterator<Item = usize> + '_ {
     let descendants = descendants(unit, parent);
     let mut next = descendants.start;
     std::iter::from_fn(move || {
