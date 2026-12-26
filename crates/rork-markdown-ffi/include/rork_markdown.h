@@ -3812,8 +3812,8 @@ RmdStatus rmd_layout_style_create(const RmdLayoutStyleValues *values, RmdLayoutS
 RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
 
 /**
- * Builds the text of a code block, of raw HTML, of a thematic break, or of a display formula that
- * takes several units and shows its source.
+ * Builds the text of a code block, of raw HTML, of a thematic break, or of a display formula whose
+ * source is too long to typeset.
  *
  * On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
  * leaves it null. It returns `RMD_UNSUPPORTED` for a unit with another root, whose text the host
@@ -3827,7 +3827,8 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  * `options` is null or points to readable options whose `code_colors` point to `code_color_count`
  * readable values, unless that is 0. Its `font` keeps the promises of `RmdStyleFontCallback` with
  * its `context`. The options stay unchanged until the call returns, also while the callback runs.
- * `out_text` is null or points to aligned storage for a pointer, which may be uninitialized.
+ * `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
+ * which nothing else reads or writes until the call returns.
  */
 RmdStatus rmd_unit_text_create(const RmdFontState *state,
                                const RmdLayoutStyle *style,

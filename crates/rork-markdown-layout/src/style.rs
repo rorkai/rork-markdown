@@ -89,14 +89,17 @@ pub struct StyleFont {
 
 impl StyleFont {
     /// Reads the metrics of the font that a state holds at an index.
+    ///
+    /// A line reaches at least to its baseline from both sides, so an ascent or a descent below 0
+    /// counts as 0.
     #[must_use]
     pub fn new(index: u16, instance: &FontInstance) -> Self {
         let (ascent, descent, leading) = font_line_metrics(instance, false);
         Self {
             index,
-            ascent,
-            descent,
-            leading,
+            ascent: ascent.max(0.0),
+            descent: descent.max(0.0),
+            leading: (leading + descent.min(0.0)).max(0.0),
         }
     }
 }

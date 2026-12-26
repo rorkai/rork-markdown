@@ -2,8 +2,8 @@
 //!
 //! [`BlockText::new`] reads the records of a unit and gives the text that
 //! [`unit_text`](crate::unit_text) cuts into paragraphs. It builds the text of code blocks, raw
-//! HTML and thematic breaks, and the source of a display formula that takes several units. The host
-//! builds that of other blocks.
+//! HTML and thematic breaks, and the source of a display formula that is too long to typeset. The
+//! host builds that of other blocks.
 //!
 //! Offsets count UTF-16 code units from the start of the text.
 

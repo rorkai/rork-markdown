@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
 use std::ptr;
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use rork_markdown_layout::block_text::{BlockText, BlockTextOptions, CodeColor, ThematicBreak};
 use rork_markdown_layout::style::{LayoutStyle, LineHeight, Padding, StyleFont, TextStyle};
@@ -261,8 +261,8 @@ pub unsafe extern "C" fn rmd_layout_style_free(
     })
 }
 
-/// Builds the text of a code block, of raw HTML, of a thematic break, or of a display formula that
-/// takes several units and shows its source.
+/// Builds the text of a code block, of raw HTML, of a thematic break, or of a display formula whose
+/// source is too long to typeset.
 ///
 /// On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
 /// leaves it null. It returns `RMD_UNSUPPORTED` for a unit with another root, whose text the host
@@ -276,7 +276,8 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 /// `options` is null or points to readable options whose `code_colors` point to `code_color_count`
 /// readable values, unless that is 0. Its `font` keeps the promises of `RmdStyleFontCallback` with
 /// its `context`. The options stay unchanged until the call returns, also while the callback runs.
-/// `out_text` is null or points to aligned storage for a pointer, which may be uninitialized.
+/// `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
+/// which nothing else reads or writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_text_create(
     state: Option<&RmdFontState>,
@@ -308,7 +309,7 @@ pub unsafe extern "C" fn rmd_unit_text_create(
             // `RmdStyleFontCallback` with its context during the call. `index` is valid until the
             // callback returns, and no lock of the state is held.
             let is_found = unsafe { callback(options.context, font, &raw mut index) };
-            let fonts = state.fonts.lock().unwrap_or_else(PoisonError::into_inner);
+            let fonts = Arc::clone(&state.fonts.lock().unwrap_or_else(PoisonError::into_inner));
             let instance = fonts.get(usize::from(index)).filter(|_| is_found)?;
             Some(StyleFont::new(index, instance))
         };
