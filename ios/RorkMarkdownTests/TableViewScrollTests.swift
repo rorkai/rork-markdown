@@ -463,9 +463,13 @@ func readerStaysAtTheEndOfATableViewThatPutsItsOffsetBackAfterARow() async throw
 }
 
 @MainActor
-@Test("An app that puts the offset of a table view back after a reply has grown stays there")
-func appPutsTheOffsetOfATableViewBack() async throws {
-    let table = try await TableWithReplyInARow(text: paragraphs(6))
+@Test(
+    "An app that puts the offset of a table view back after a reply has grown stays there",
+    arguments: [400, 400 + 1 / 3, 400.5] as [CGFloat]
+)
+func appPutsTheOffsetOfATableViewBack(heightAbove: CGFloat) async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6), textAbove: paragraphs(3))
+    table.resize(row: 0, to: heightAbove)
     let offset = table.end
     table.view.contentOffset.y = offset
     await table.layOut(paragraphs(7))
@@ -475,7 +479,7 @@ func appPutsTheOffsetOfATableViewBack() async throws {
     table.view.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
     await Task {}.value
     table.view.layoutIfNeeded()
-    #expect(table.view.contentOffset.y == offset)
+    #expect(abs(table.view.contentOffset.y - offset) < 1)
 }
 
 /// Returns text with a number of short paragraphs.

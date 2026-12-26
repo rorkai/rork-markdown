@@ -723,25 +723,23 @@ func replyLeavesAnAnimatedScrollFromTheEndAlone(rowMovesFirst: Bool) async throw
 
 @MainActor
 @Test(
-    "A reader follows the end of a list that puts its offset back once, but not twice",
+    "A reader follows the end of a list that puts its offset back before a row takes its height",
     arguments: [false, true]
 )
 func readerFollowsAListThatPutsItsOffsetBack(rowMovesFirst: Bool) async throws {
     let list = try await ListWithRowsAroundAReply()
     await list.stream(titled(40))
     list.scrollToEnd()
-    let offset = list.view.contentOffset.y
-    await list.layOut { $0.update(text: titled(41), isComplete: false) }
-    list.resizeReply(rowMovesFirst: rowMovesFirst)
-    try #require(list.view.contentOffset.y > offset)
-
-    list.view.contentOffset.y = offset
-    list.view.layoutIfNeeded()
-    #expect(abs(list.view.contentOffset.y - list.end) < 1)
-
-    list.view.contentOffset.y = offset
-    await list.stream(titled(42))
-    #expect(abs(list.view.contentOffset.y - offset) < 1)
+    list.putsOffsetBack = true
+    for paragraphs in 41...43 {
+        let undoneMoves = list.undoneMoves
+        await list.change(
+            { $0.update(text: titled(paragraphs), isComplete: false) },
+            rowMovesFirst: rowMovesFirst
+        )
+        try #require(list.undoneMoves == undoneMoves + 1)
+        #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    }
 }
 
 @MainActor
@@ -750,16 +748,52 @@ func readerFollowsAListThatPutsItsOffsetBackAgain() async throws {
     let list = try await ListWithRowsAroundAReply()
     await list.stream(titled(40))
     list.scrollToEnd()
-    for _ in 0..<2 {
-        let offset = list.view.contentOffset.y
-        await list.layOut { $0.update(text: titled(41), isComplete: false) }
-        list.resizeReply()
-        try #require(list.view.contentOffset.y > offset)
-        list.view.contentOffset.y = offset
-        list.view.layoutIfNeeded()
+    list.putsOffsetBack = true
+    for undoneMoves in 1...2 {
+        await list.stream(titled(41))
+        try #require(list.undoneMoves == undoneMoves)
         #expect(abs(list.view.contentOffset.y - list.end) < 1)
         await list.stream(titled(40))
     }
+}
+
+@MainActor
+@Test("A reader stays at the end when a list undoes a scroll by a height that its content loses")
+func readerStaysAtTheEndOfAListThatUndoesAScroll() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+    let offset = list.view.contentOffset.y
+    await list.stream(titled(9))
+    let growth = list.view.contentOffset.y - offset
+    try #require(growth > 0)
+
+    list.view.contentOffset.y = offset
+    list.grow([3: -growth])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    await list.stream(titled(10))
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test(
+    "An app can scroll back at once by the height that a reply gained",
+    arguments: [8, 40],
+    [false, true]
+)
+func appScrollsBackByTheGrowthOfAReply(paragraphs: Int, rowMovesFirst: Bool) async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.stream(titled(paragraphs))
+    list.scrollToEnd()
+    let offset = list.view.contentOffset.y
+    await list.layOut { $0.update(text: titled(paragraphs + 1), isComplete: false) }
+    list.resizeReply(rowMovesFirst: rowMovesFirst)
+    try #require(list.view.contentOffset.y > offset)
+
+    list.view.contentOffset.y = offset
+    list.view.layoutIfNeeded()
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+    await list.stream(titled(paragraphs + 2))
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
 @MainActor
@@ -966,6 +1000,15 @@ private final class ListWithRowsAroundAReply {
     /// The top of the reply in its row once the row has taken its height.
     private var topOfReply: CGFloat = 0
 
+    /// Whether the collection view undoes its own move for new heights before the cells take them, as
+    /// that of a SwiftUI `List` can.
+    var putsOffsetBack = false
+
+    /// How often the collection view has undone its own move.
+    private(set) var undoneMoves = 0
+    private var offsetToRestore: CGFloat?
+    private var contentSizeObservation: NSKeyValueObservation?
+
     init(hasReplyBelow: Bool = false) async throws {
         window = try makeWindow()
         view = UICollectionView(
@@ -991,6 +1034,11 @@ private final class ListWithRowsAroundAReply {
         source = UICollectionViewDiffableDataSource(collectionView: view) {
             $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
         }
+        contentSizeObservation = view.observe(\.contentSize) { [unowned self] _, _ in
+            MainActor.assumeIsolated {
+                undoMove()
+            }
+        }
         window.addSubview(view)
         window.isHidden = false
         document.update(text: titled(8), isComplete: false)
@@ -1004,6 +1052,23 @@ private final class ListWithRowsAroundAReply {
         await source.apply(snapshot, animatingDifferences: false)
         window.layoutIfNeeded()
         try #require(end > 200 && end < 600)
+    }
+
+    /// Puts the offset back once the content has its new height and the cells still have their old
+    /// ones.
+    ///
+    /// The list observes the size of the content before the Markdown views do, so they learn of the new
+    /// size first. The collection view changes that size only on the main actor.
+    private func undoMove() {
+        let cell = view.cellForItem(at: IndexPath(item: 2, section: 0))
+        guard let offset = offsetToRestore, view.contentOffset.y > offset,
+            cell?.frame.height != layout.heights[2]
+        else {
+            return
+        }
+        offsetToRestore = nil
+        undoneMoves += 1
+        view.contentOffset.y = offset
     }
 
     /// The largest content offset at which the collection view rests.
@@ -1068,6 +1133,7 @@ private final class ListWithRowsAroundAReply {
         for (row, points) in growth {
             layout.heights[row] += points
         }
+        offsetToRestore = putsOffsetBack ? view.contentOffset.y : nil
         layout.invalidateLayout(with: context)
         window.layoutIfNeeded()
     }

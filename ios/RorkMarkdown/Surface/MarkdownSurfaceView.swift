@@ -4221,6 +4221,11 @@ private final class ReaderPlace {
         views.allObjects.contains { $0.growthBeforeCell != 0 && $0.enclosingCell === cell }
     }
 
+    /// Whether a Markdown view has grown and its row has not taken the new height yet.
+    private var hasGrowthBeforeRow: Bool {
+        views.allObjects.contains { $0.growthBeforeCell != 0 && !$0.isInCellWithoutRow }
+    }
+
     /// Returns the points that the Markdown views above a view in the same cell have grown and the
     /// cell has not.
     func growth(above view: MarkdownSurfaceView, in cell: UIView) -> CGFloat {
@@ -4761,9 +4766,12 @@ private final class ReaderPlace {
     /// move, although the reader follows the end and has no finger on it.
     ///
     /// If so, the views scroll to the end again. Both kinds do it while their rows take a new width, for
-    /// example when the phone turns back (iOS 27.2 simulator, 2026-12-24). A SwiftUI `List` moves
-    /// after its content has grown, and UIKit reports the move. A second move back at the same height
-    /// of the content counts as a scroll by the app.
+    /// example when the phone turns back (iOS 27.2 simulator, 2026-12-24).
+    ///
+    /// A SwiftUI `List` undoes its own move for the new height of a row before the cell takes that
+    /// height, and UIKit reports it (iOS 26.5 and 27.2 simulators, 2026-12-26). An app that scrolls
+    /// back by the growth of a reply does so once the cell has its height, so that counts as a scroll.
+    /// A second move back at the same height of the content counts as one too.
     ///
     /// A table view moves without a report before its content grows, sometimes twice. The views do
     /// not answer the second move at once, because that could go on forever. They scroll again
@@ -4778,7 +4786,8 @@ private final class ReaderPlace {
             ? !isReported || isLayingOutAfterScroll
             : isReported && scrollView is UICollectionView
         guard canMoveBack, followsEnd, !isTouched(scrollView), !scrollView.isDecelerating,
-            scrollView.contentOffset.y == offsetBeforeMove
+            scrollView.contentOffset.y == offsetBeforeMove,
+            scrollView is UITableView || hasGrowthBeforeRow
         else {
             return false
         }
@@ -4905,6 +4914,9 @@ private final class ReaderPlace {
     /// returns to the end, because UIKit adds the rest of that animation to every other move. The
     /// bounce ends too if the scroll view has already moved to its new end by itself.
     ///
+    /// UIKit rounds every offset to a pixel, so the method leaves an offset that is within half a pixel
+    /// of its target. It allows a thousandth of a pixel more for the rounding error of the comparison.
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - shift: The distance that the changes moved the text at the anchor.
@@ -4937,7 +4949,8 @@ private final class ReaderPlace {
             scrollView.stopScrollingAndZooming()
             isAnimationOfUIKit = nil
         }
-        guard scrollView.contentOffset.y != target,
+        let scale = max(1, scrollView.traitCollection.displayScale)
+        guard abs(scrollView.contentOffset.y - target) * scale > 0.501,
             !followsEnd || !scrollView.isScrollAnimating || isAnimationOfUIKit == true
         else {
             return
