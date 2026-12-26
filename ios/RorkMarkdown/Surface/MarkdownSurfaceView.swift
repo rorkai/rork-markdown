@@ -704,6 +704,10 @@ package final class MarkdownSurfaceView: UIView {
         if rowHeightCheck.isPending {
             checkRowHeightAtNextFrame()
         }
+        if let table = scrollView as? UITableView, table.animatesWidth {
+            endGrowthFromNothing()
+            readerPlace?.keepEndOnScreen(in: table)
+        }
     }
 
     /// Compares the height of the row with the height that the content needs at the next frame, and
