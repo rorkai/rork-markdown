@@ -17,13 +17,13 @@ If a measurement misses a budget, the design changes.
 | One append to an open paragraph of 6,225 characters, the longest one in 31,482 public model replies, laid out whole | At most 20 ms on the phone, a quarter of the 80 ms between appends. [Streaming](TextEngine.md#streaming) says why an append lays out the whole paragraph. |
 | Frames during a 15-second fast scroll through the 318 KB document and through the 200-message conversation, with and without a held selection | No frame presented later than one refresh interval after the previous one, at the median of five runs. A miss is recorded here, and the bar stays. |
 | Text against a UIKit view beside it | 0 frames apart |
-| Time to the first text of a document, end to end | No later than in the release before |
+| Time to the first text of a document, end to end | No later than on `main` without the change |
 | Font setup, as the first layout after launch minus the same layout repeated | At most 2 ms |
 | Layout of a document on one core | For the whole of `mixed` and of `table-1000`, no slower than in the release before, timed with `core-layout` in both builds by turns on the same device |
 
 ## Comparison with TextKit 2
 
-The tests lay out the same samples with the core and with TextKit 2. The samples hold every type of block, Chinese text with quotation marks, scripts without spaces between words, and the 16 texts of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`. The corpus includes mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names.
+The tests lay out the same samples with the core and with TextKit 2. The samples hold headings, paragraphs, lists, quotes and code, but no table, HTML or display formula. They add Chinese text with quotation marks, scripts without spaces between words and the 16 texts of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`. The corpus includes mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names.
 
 ### Lines
 
@@ -31,7 +31,7 @@ The line test compares the text range and the top of every line. It lays each sa
 
 ### Accepted line differences
 
-`KnownDifference` in the tests lists the known causes of a difference, and a line that differs for any other cause fails the test. Some of these differences are accepted, because the core follows a rule of its own there, or because following TextKit would mean guessing at behavior that Apple does not document. The others are open problems, and the list names their issues. A pull request that accepts a difference adds its cause to the list.
+`KnownDifference` in the tests lists the known causes of a difference. The test finds one cause for each unit and fails if it finds none. It goes by the first line whose range differs or, if all ranges match, by the heights of the lines. A second difference in the same unit can therefore stay unseen. Some of these differences are accepted, because the core follows a rule of its own there, or because following TextKit would mean guessing at behavior that Apple does not document. The others are open problems, and the list names their issues. A pull request that accepts a difference adds its cause to the list, and a maintainer accepts it in review.
 
 ### Pixels
 

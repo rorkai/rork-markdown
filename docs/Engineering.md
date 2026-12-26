@@ -21,7 +21,7 @@ This document holds the standards that every change meets. It records what is se
 - The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The one exception is the C header that cbindgen generates from the FFI crate, and it holds only declarations.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
-- The core lays out all text. Only the tests lay out text with TextKit 2, to compare the core with it. Reading the `layoutManager` of a `UITextView` switches that view to an older engine for good (2026-12-09), so nothing touches `NSLayoutManager`.
+- The core lays out all text, and the library uses no TextKit. Only the tests lay out text with TextKit 2, to compare the core with it. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so nothing touches `NSLayoutManager` or other TextKit 1 API.
 
 ## Safety
 
