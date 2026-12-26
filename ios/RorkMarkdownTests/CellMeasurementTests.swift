@@ -340,8 +340,8 @@ func viewAcceptsTheSpaceThatACellAdds() async throws {
 }
 
 @MainActor
-@Test("A view stops comparing heights if its cell changes the height of the reply each time")
-func viewStopsWhenEachMeasurementChangesTheReply() async throws {
+@Test("A row gets the exact height although its cell tries another width when it measures itself")
+func rowGetsTheExactHeightFromACellThatTriesAnotherWidth() async throws {
     let row = try await ReplyInAList()
     row.comeOnScreen()
     try row.cell.triesAnotherWidth = true
