@@ -3,6 +3,15 @@ import UIKit
 
 @testable import RorkMarkdown
 
+/// The standard style with 40 points more above each heading, so that a reply gets shorter above the
+/// reader when it takes the standard style again.
+@MainActor
+private let styleWithSpaceAboveHeadings = {
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    return style
+}()
+
 @MainActor
 @Test("A reader inside a reply keeps their text while the reply grows below or above it")
 func readerInsideAGrowingReplyKeepsTheirText() async throws {
@@ -212,15 +221,46 @@ func hiddenReplyDoesNotHoldThePlace() async throws {
 }
 
 @MainActor
-@Test("A reply stays at the top of the screen as it and the reply above it take new heights")
-func replyAtTheTopOfTheScreenStaysThere() async throws {
+@Test("A reply stays at the top of the screen while it streams")
+func replyAtTheTopStaysThereWhileItStreams() async throws {
     let list = try await ListWithRowsAroundAReply()
     await list.stream(titled(40))
     list.scrollToEnd()
     list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
     list.scrollToTop(of: 2)
+    for count in 41...44 {
+        await list.stream(titled(count))
+        #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+    }
+}
 
-    await list.stream(titled(44))
+@MainActor
+@Test("A reply stays at the top of the screen while another reply is in a cell without a row there")
+func replyAtTheTopStaysThereNextToACellWithoutARow() async throws {
+    let list = try await ListWithRowsAroundAReply(hasReplyBelow: true)
+    await list.change { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
+    list.scrollToTop(of: 2)
+    list.moveReplyBelowToCellWithoutRow()
+
+    await list.change { $0.layout.setStyle(TextSize.standard.style) }
+    list.grow([1: -60], movingOffsetFor: [])
+    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
+}
+
+@MainActor
+@Test("A reply stays at the top of the screen as it gets shorter and then the row above it does")
+func replyAtTheTopStaysThereWhenItAndTheRowAboveGetShorter() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    await list.change { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
+    list.scrollToTop(of: 2)
+
+    await list.change { $0.layout.setStyle(TextSize.standard.style) }
     #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
 
     list.grow([1: -60], movingOffsetFor: [])
@@ -381,6 +421,7 @@ func readerAtTheEndOfAReplyKeepsItsLastLines(rowsMoveFirst: Bool) async throws {
 func replyBelowABarStaysThereAfterTheRowBehindItGrewAndShrank() async throws {
     let list = try await ListWithRowsAroundAReply(hasReplyBelow: true)
     await list.stream(titled(40))
+    await list.layOutReplyBelow { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
     list.grow([3: 600])
     list.view.contentInset.top = 80
     list.scrollToEnd(of: 2, showing: 100)
@@ -391,9 +432,7 @@ func replyBelowABarStaysThereAfterTheRowBehindItGrewAndShrank() async throws {
     list.scrollToEnd(of: 2, showing: 100)
     list.scrollToEnd(of: 2, showing: 80)
 
-    var style = TextSize.standard.style
-    style.headingPadding[0].top += 40
-    await list.layOutReplyBelow { $0.layout.setStyle(style) }
+    await list.layOutReplyBelow { $0.layout.setStyle(TextSize.standard.style) }
     list.resizeReplyBelow()
     #expect(abs(list.distanceFromTop(ofRow: 3) - 80) < 1)
 }
@@ -420,29 +459,15 @@ func readerInsideAReplyThatChangesBeforeItsRowGrowsKeepsTheirText() async throws
 }
 
 @MainActor
-@Test("A reply stays at the top of the screen while another reply is in a cell without a row there")
-func replyAtTheTopStaysThereNextToACellWithoutARow() async throws {
-    let list = try await ListWithRowsAroundAReply(hasReplyBelow: true)
-    await list.stream(titled(40))
-    list.scrollToEnd()
-    list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
-    list.scrollToTop(of: 2)
-    list.moveReplyBelowToCellWithoutRow()
-
-    await list.stream(titled(44))
-    list.grow([1: -60], movingOffsetFor: [])
-    #expect(abs(list.distanceFromTop(ofRow: 2)) < 1)
-}
-
-@MainActor
 @Test("A reader stays in place when the reply they read goes to a cell without a row")
 func readerStaysWhenTheirReplyGoesToACellWithoutARow() async throws {
     let list = try await ListWithRowsAroundAReply()
+    await list.change { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
     await list.stream(titled(40))
     list.scrollToEnd()
     list.view.contentOffset.y -= 300
     list.view.layoutIfNeeded()
-    await list.stream(titled(44))
+    await list.change { $0.layout.setStyle(TextSize.standard.style) }
     let offset = list.view.contentOffset.y
 
     list.moveReplyToCellWithoutRow()
@@ -476,8 +501,9 @@ func scrollByTheAppStaysWhenAReplyGrowsByItsDistance() async throws {
 )
 func readerInsideAReplyThatAnotherViewShowsStays(rowAboveGrows: Bool) async throws {
     let list = try await ListWithReply()
+    await list.change { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
     list.view.contentOffset.y = list.end / 2
-    await list.change { $0.update(text: titled(41), isComplete: false) }
+    await list.change { $0.layout.setStyle(TextSize.standard.style) }
     let offset = list.view.contentOffset.y
 
     list.showReplyInAnotherView()
@@ -493,42 +519,21 @@ func readerInsideAReplyThatAnotherViewShowsStays(rowAboveGrows: Bool) async thro
 }
 
 @MainActor
-@Test("The text at the top of the screen stays there while its cell centers a reply that grew")
-func textOfAReplyThatItsCellCentersStays() async throws {
+@Test("The row above a reply that grows stays off the screen while the cell centers the reply")
+func rowAboveAGrowingReplyStaysOffTheScreen() async throws {
     let list = try await ListWithRowsAroundAReply()
     await list.stream(titled(40))
     list.scrollToEnd()
-    list.addContentToTheRow(height: 16, isAbove: true, isCentered: false)
     list.scrollToTop(of: 2)
+    list.view.contentOffset.y += 12
+    list.view.layoutIfNeeded()
     await list.stream(titled(44))
 
     await list.layOut { $0.update(text: titled(48), isComplete: false) }
     list.resizeReplyViewInCenter()
-    #expect(abs(list.distanceOfReplyFromTop - 16) < 1)
+    #expect(abs(list.distanceFromTop(ofRow: 2) + 12) < 1)
     list.resizeReplyRow()
-    #expect(abs(list.distanceOfReplyFromTop - 16) < 1)
-}
-
-@MainActor
-@Test("A reader keeps their text when a reply that its cell centers grows above them")
-func readerInsideACenteredReplyThatGrowsAboveThemKeepsTheirText() async throws {
-    let list = try await ListWithRowsAroundAReply()
-    await list.stream(titled(40))
-    list.scrollToEnd()
-    list.addContentToTheRow(height: 40, isAbove: true, isCentered: false)
-    list.view.contentOffset.y -= 300
-    list.view.layoutIfNeeded()
-    let offset = list.view.contentOffset.y
-
-    var style = TextSize.standard.style
-    style.headingPadding[0].top += 40
-    await list.layOut { $0.layout.setStyle(style) }
-    list.resizeReplyViewInCenter()
-    list.resizeReplyRow()
-    #expect(abs(list.view.contentOffset.y - offset - 40) < 1)
-
-    list.addContentToTheRow(height: -40, isAbove: true, isCentered: false)
-    #expect(abs(list.view.contentOffset.y - offset) < 1)
+    #expect(abs(list.distanceFromTop(ofRow: 2) + 12) < 1)
 }
 
 @MainActor
@@ -547,19 +552,20 @@ func readerBetweenTwoRepliesKeepsTheirPlace() async throws {
 }
 
 @MainActor
-@Test("A reader inside a reply that starts over with a short text follows the end again")
-func readerInsideAReplyThatStartsOverFollowsTheEnd() async throws {
+@Test("A reader inside a reply that starts over stays at their offset when the row above it grows")
+func readerInsideAReplyThatStartsOverKeepsTheirOffset() async throws {
     let list = try await ListWithRowsAroundAReply()
+    await list.change { $0.layout.setStyle(styleWithSpaceAboveHeadings) }
     await list.stream(titled(40))
     list.scrollToEnd()
     list.view.contentOffset.y -= 500
     list.view.layoutIfNeeded()
-    await list.stream(titled(44))
+    await list.change { $0.layout.setStyle(TextSize.standard.style) }
 
-    for count in [3, 5, 9, 23, 43] {
-        await list.stream("Another answer.\n\n" + titled(count))
-    }
-    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    await list.stream("Another answer.\n\n" + titled(40))
+    let offset = list.view.contentOffset.y
+    list.grow([1: 60], movingOffsetFor: [])
+    #expect(list.view.contentOffset.y == offset)
 }
 
 @MainActor
@@ -1073,15 +1079,15 @@ private final class ListWithRowsAroundAReply {
         resizeReplyRow()
     }
 
+    /// Moves the reply below to a cell without a row at the top of the screen.
+    func moveReplyBelowToCellWithoutRow() {
+        move(surfaceBelow, toCellWithoutRowAt: view.contentOffset.y, height: 200)
+    }
+
     /// Moves the reply to a cell in the same place that has no row, as one has none while UIKit
     /// prepares it.
     func moveReplyToCellWithoutRow() {
         move(surface, toCellWithoutRowAt: layout.top(ofRow: 2), height: layout.heights[2])
-    }
-
-    /// Moves the reply below to a cell without a row at the top of the screen.
-    func moveReplyBelowToCellWithoutRow() {
-        move(surfaceBelow, toCellWithoutRowAt: view.contentOffset.y, height: 200)
     }
 
     /// Moves the reply below into the row of the reply, above it.

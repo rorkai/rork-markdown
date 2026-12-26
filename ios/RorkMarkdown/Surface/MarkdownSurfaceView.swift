@@ -5879,8 +5879,8 @@ private final class ReaderPlace {
     /// taller or shorter.
     ///
     /// After the app scrolls to a message, the row above it can come on screen for a moment, because
-    /// UIKit moves the offset when the message takes its exact height. The row above then takes its
-    /// own exact height, which moves the message.
+    /// UIKit moves the offset up when the message is shorter than estimated. The row above then takes
+    /// its own exact height, which moves the message.
     ///
     /// The place moves with the text until the reader or the app scrolls, or the app adds or removes
     /// rows.
@@ -6541,6 +6541,10 @@ private final class ReaderPlace {
     /// therefore moves with the first text that the reader sees from here on. That text has not moved
     /// yet, although views above it can already have scrolled for their growth.
     ///
+    /// The place stays an offset if only the row of that text got taller, as the row of a streaming
+    /// reply does. Its cell first centers the taller reply. A place that moved with the text would
+    /// go up by half of the growth and back, which can bring the row above on screen for a moment.
+    ///
     /// Every view reports each move. After the first report the offset has not moved any more, so
     /// the other reports return `true` and change nothing.
     private func movedWithRowHeights(_ scrollView: UIScrollView) -> Bool {
@@ -6570,7 +6574,9 @@ private final class ReaderPlace {
         awaitsContentSize = true
         recognizedGrowth += growth
         noteMove(from: observedOffset)
-        if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView) {
+        if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView),
+            distance < 0 || resized.contains(where: { $0.enclosingCell !== view.enclosingCell })
+        {
             viewWithText = view
             rowCount = Self.rowCount(of: scrollView)
             view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView)
