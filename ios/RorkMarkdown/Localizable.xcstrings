@@ -600,7 +600,7 @@
       }
     },
     "Copied" : {
-      "comment" : "VoiceOver label of the copy button of a code block, right after the code was copied.",
+      "comment" : "What VoiceOver says after the reader copied text, and its label of the copy button of a code block right after the code was copied.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -899,7 +899,7 @@
       }
     },
     "Copy" : {
-      "comment" : "Command that copies a link or the code of a code block.",
+      "comment" : "Command that copies a link, the code of a code block or the text that VoiceOver reads.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

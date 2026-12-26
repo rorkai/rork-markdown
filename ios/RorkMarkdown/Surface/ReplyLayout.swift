@@ -2584,6 +2584,40 @@ package final class ReplyLayout {
         return entry.firstUnitIndex == 0 ? entry.units.first?.shown : entry.plan[0]
     }
 
+    /// Returns the text that the reader sees as one with a paragraph, which is the paragraph itself or
+    /// the whole block of code, math or HTML that holds it.
+    ///
+    /// A long block of these kinds is laid out in several units.
+    ///
+    /// - Parameters:
+    ///   - paragraph: The UTF-16 offsets of the paragraph in the text of the unit.
+    ///   - id: The unit.
+    /// - Returns: The text, or `nil` when the block is gone and while a block of code, math or HTML is
+    ///   not laid out from its start to its end.
+    func wholeText(around paragraph: Range<Int>, in id: ReplyUnitID) -> ReplyTextRange? {
+        guard let index = entryIndex(of: id) else {
+            return nil
+        }
+        let entry = entries[index]
+        guard [.code, .math, .html].contains(entry.plan.rootKind) else {
+            return (
+                ReplyTextPosition(unit: id, offset: paragraph.lowerBound),
+                ReplyTextPosition(unit: id, offset: paragraph.upperBound)
+            )
+        }
+        guard !entry.units.isEmpty, entry.firstUnitIndex == 0,
+            entry.units.count >= entry.plan.count
+        else {
+            return nil
+        }
+        let first = place(0, of: entry)
+        let last = place(entry.units.count - 1, of: entry)
+        return (
+            ReplyTextPosition(unit: first.id, offset: 0),
+            ReplyTextPosition(unit: last.id, offset: last.layout.textLength)
+        )
+    }
+
     /// The UTF-16 offset in the source where the last block ends.
     var sourceEnd: Int {
         entries.last.map { sourceRange(of: $0).upperBound } ?? 0
