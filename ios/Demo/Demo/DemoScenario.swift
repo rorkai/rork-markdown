@@ -26,7 +26,7 @@ enum DemoScenario: String, CaseIterable, Identifiable {
         switch self {
         case .chat: "Chat"
         case .streaming: "Streaming"
-        case .long: "Long reply"
+        case .long: "Long text"
         case .rightToLeft: "Right to left"
         case .styled: "Custom styles"
         case .history: "Earlier messages"

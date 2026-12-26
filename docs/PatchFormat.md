@@ -1,14 +1,14 @@
 # Patch format
 
-The core describes every change to a streamed reply as a patch, a byte buffer that a platform decodes and applies to its own model of the reply. The iOS library keeps no such model, because it reads the layout units of the core, as [TextEngine.md](TextEngine.md#the-renderer-today) describes. This document specifies version 1.0 of that format. The reference consumer in `crates/rork-markdown-oracle` implements it, and the cases in `fixtures/patches` hold golden and malformed patches with the result that every consumer must produce.
+The core describes every change to a streamed document as a patch, a byte buffer that a platform decodes and applies to its own model of the document. The iOS library keeps no such model, because it reads the layout units of the core, as [TextEngine.md](TextEngine.md#the-renderer-today) describes. This document specifies version 1.0 of that format. The reference consumer in `crates/rork-markdown-oracle` implements it, and the cases in `fixtures/patches` hold golden and malformed patches with the result that every consumer must produce.
 
 Version 1.0 is a draft until the library's first release, and until then it changes without a new version number. From that release on, a change to the meaning of any byte changes the version, as [Versions](#versions) describes.
 
 ## The model
 
-A reply is a list of blocks in document order. Each block is one top-level block of the Markdown text, so a list or a table stays one block however long it grows. A block has an id, which is a 64-bit number other than 0 that stays the same for as long as the block lives, and a list of records. A block's records form a tree written in preorder. The first record is the block's root. Each record states the size of its subtree, which counts the record itself and all of its descendants, and its depth below the root.
+A document is a list of blocks in document order. Each block is one top-level block of the Markdown text, so a list or a table stays one block however long it grows. A block has an id, which is a 64-bit number other than 0 that stays the same for as long as the block lives, and a list of records. A block's records form a tree written in preorder. The first record is the block's root. Each record states the size of its subtree, which counts the record itself and all of its descendants, and its depth below the root.
 
-Every record covers a range of the reply's source text. A range counts UTF-16 code units from the start of the reply, from its start up to but not including its end, and never splits a surrogate pair. A child's range lies inside its parent's range, and siblings follow one another without overlapping. Blocks follow one another the same way.
+Every record covers a range of the source text. A range counts UTF-16 code units from the start of the text, from its start up to but not including its end, and never splits a surrogate pair. A child's range lies inside its parent's range, and siblings follow one another without overlapping. Blocks follow one another the same way.
 
 A record that holds text is a segment, and it has no children. A text segment shows its source range unchanged. A replaced segment shows a string from the patch instead, such as `&` for the entity `&amp;`. Source that no segment covers shows nothing, as with a `**` delimiter or the `> ` at the start of a quoted line. The rendered text of a block is the text of its segments in order, so a position in that text maps back to the source through the segment that holds it.
 
@@ -113,7 +113,7 @@ A writer keeps its patches small. An Update carries a new kind, new flags or new
 - The end of a segment moves.
 - A record ends up under another parent, even when its range stays the same.
 
-A run never holds a block's root, so when the root's start moves, the writer removes the block and inserts it again. A writer places no record more than 63 levels below a block's root, so that the 64 ancestor entries a Replace can hold reach every record. From the first line whose Markdown nests deeper, it shows the rest of the reply as plain text with a Plain text from here, which keeps the work for deep nesting in proportion to the input. A range end that moves where no run holds it and no ancestor entry names it goes into a Replace with an empty run, whose index is one past the end of the moving record's subtree.
+A run never holds a block's root, so when the root's start moves, the writer removes the block and inserts it again. A writer places no record more than 63 levels below a block's root, so that the 64 ancestor entries a Replace can hold reach every record. From the first line whose Markdown nests deeper, it shows the rest of the document as plain text with a Plain text from here, which keeps the work for deep nesting in proportion to the input. A range end that moves where no run holds it and no ancestor entry names it goes into a Replace with an empty run, whose index is one past the end of the moving record's subtree.
 
 A block can get several Replaces in one patch, but at most eight, because a reader moves the records after each run and more runs would make its work grow faster than the block. They go out in document order, so each index counts the records as the Replaces before it left them. A reader checks the ranges after each operation, as the `range` failure below describes. When two Replaces would leave the ranges out of order between them, the writer sends one run under a record that holds both changes instead. When text arrives at the end of a block, each run starts as deep and as late as these rules allow.
 
@@ -148,7 +148,7 @@ Plain text from here, opcode 5, takes 8 bytes. From its offset on, the platform 
 | 2 | 2 | Reserved |
 | 4 | 4 | The UTF-16 offset where plain text begins |
 
-A full replacement starts from an empty reply. It holds only Insert operations, followed by at most one Plain text from here. A reader builds the new reply aside and swaps it in whole.
+A full replacement starts from an empty text. It holds only Insert operations, followed by at most one Plain text from here. A reader builds the new document aside and swaps it in whole.
 
 An opcode that a reader does not know rejects the patch, because skipping an operation would leave the model wrong.
 
@@ -217,7 +217,7 @@ Code 1 means that the core replaced malformed UTF-8 in the range with U+FFFD.
 
 ## Applying a patch
 
-The platform holds the source text of the reply, the live generation, the last revision it applied and the blocks. It starts at generation 1 and revision 0 with no blocks. A reset gives it new source text and a newer generation, and it empties the model and sets the revision back to 0. Patches reach the platform in the order the core wrote them, so a snapshot covers every patch that arrived before it.
+The platform holds the source text of the document, the live generation, the last revision it applied and the blocks. It starts at generation 1 and revision 0 with no blocks. A reset gives it new source text and a newer generation, and it empties the model and sets the revision back to 0. Patches reach the platform in the order the core wrote them, so a snapshot covers every patch that arrived before it.
 
 A patch applies whole or not at all. The platform checks it in four stages and reports the first check that fails, in the order below, so that every reader reports the same failure for the same patch. First it checks the header.
 
@@ -275,9 +275,9 @@ Finally it applies each operation in order to a copy of its model and stops at t
 
 If every check passes, the patch's new revision becomes the last applied revision. A full replacement also ends the wait for a snapshot and the plain text that a failed one left.
 
-When a check fails, the platform keeps its model. If the patch is a full replacement that passed the header checks, the platform shows the reply as plain text and does not ask for another snapshot until the next ordinary patch arrives. Any other failed patch counts as ordinary, because a reader cannot trust the flags of a header that failed. The platform then asks for a snapshot, even when it already waits for one, because the failed patch may have been that snapshot.
+When a check fails, the platform keeps its model. If the patch is a full replacement that passed the header checks, the platform shows the document as plain text and does not ask for another snapshot until the next ordinary patch arrives. Any other failed patch counts as ordinary, because a reader cannot trust the flags of a header that failed. The platform then asks for a snapshot, even when it already waits for one, because the failed patch may have been that snapshot.
 
-The core serves at most one snapshot per revision, so a request can come back without a snapshot. If the platform still waits for one, it then shows the reply as plain text, and the next ordinary patch asks again, because the core has new input by then. If an earlier request already brought a snapshot, the empty answer changes nothing.
+The core serves at most one snapshot per revision, so a request can come back without a snapshot. If the platform still waits for one, it then shows the document as plain text, and the next ordinary patch asks again, because the core has new input by then. If an earlier request already brought a snapshot, the empty answer changes nothing.
 
 ## Versions
 
@@ -304,6 +304,6 @@ The transcript repeats each step after `> `. After a `reset`, it writes the mode
 - `gap`
 - `rejected` followed by the name of the failed check
 
-A line `request snapshot` follows when the consumer asks for a snapshot, and a line `plain text` follows when a full replacement failed and the consumer shows the reply as plain text. After an applied patch, the transcript writes a `replaced-input` line when the patch has flag bit 1, and a line such as `diagnostic replaced-input 4..5 value=0` for each diagnostic whose code it knows.
+A line `request snapshot` follows when the consumer asks for a snapshot, and a line `plain text` follows when a full replacement failed and the consumer shows the document as plain text. After an applied patch, the transcript writes a `replaced-input` line when the patch has flag bit 1, and a line such as `diagnostic replaced-input 4..5 value=0` for each diagnostic whose code it knows.
 
-The model starts with a line such as `model generation=1 revision=3`. That line ends with `plain-text-from=12` when the generation has a Plain text from here, with `awaiting-snapshot` while the consumer waits for a snapshot, and with `plain-text` while it shows the reply as plain text. Each block follows as a line such as `block 7`, and each of its records follows on its own line, indented by two spaces for the block and two more for each level of depth. A record's line holds its name, its range such as `0..12`, then `flags=1` if its flags are not 0 and `values=2,0,0,0` if any of its values is not 0, reserved ones included. A `text` segment's line ends with its source text in quotation marks, and a `replaced` segment's line ends with its string in quotation marks. Neither shows its values. A `code` record shows `info="…"` instead of its values, and a `link` or an `image` shows `destination="…" title="…"`. A record of an unknown kind shows as `unknown kind=200 3..9` with its source text in quotation marks and without its flags or values, and its subtree does not appear.
+The model starts with a line such as `model generation=1 revision=3`. That line ends with `plain-text-from=12` when the generation has a Plain text from here, with `awaiting-snapshot` while the consumer waits for a snapshot, and with `plain-text` while it shows the document as plain text. Each block follows as a line such as `block 7`, and each of its records follows on its own line, indented by two spaces for the block and two more for each level of depth. A record's line holds its name, its range such as `0..12`, then `flags=1` if its flags are not 0 and `values=2,0,0,0` if any of its values is not 0, reserved ones included. A `text` segment's line ends with its source text in quotation marks, and a `replaced` segment's line ends with its string in quotation marks. Neither shows its values. A `code` record shows `info="…"` instead of its values, and a `link` or an `image` shows `destination="…" title="…"`. A record of an unknown kind shows as `unknown kind=200 3..9` with its source text in quotation marks and without its flags or values, and its subtree does not appear.

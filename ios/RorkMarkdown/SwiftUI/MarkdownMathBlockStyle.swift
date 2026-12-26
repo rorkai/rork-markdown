@@ -19,7 +19,7 @@ public import SwiftUI
 /// ```
 ///
 /// The font sets the size of the formulas. A line height has no effect on them. The color applies
-/// inside a list or a quote too, but only a display formula at the top level of the reply gets the
+/// inside a list or a quote too, but only a display formula at the top level of the text gets the
 /// padding, the background and the border. A formula that the view cannot typeset shows its source
 /// in the color of the style.
 @MainActor

@@ -62,20 +62,20 @@ The demo app in `ios/Demo` shows the `Markdown` view in a chat, the way an app u
 
 | Scenario | What it shows |
 | --- | --- |
-| `chat` | A finished reply with headings, lists, a quote, code blocks and a thematic break. |
-| `streaming` | A reply that streams in 32 characters every 80 ms. |
-| `long` | A reply of about 34 KB, which shows its last screen in its first frame. |
-| `rtl` | An Arabic reply in a right-to-left layout. |
+| `chat` | A finished document with headings, lists, a quote, code blocks and a thematic break. |
+| `streaming` | A document that streams in 32 characters every 80 ms. |
+| `long` | A document of about 34 KB, which shows its last screen in its first frame. |
+| `rtl` | An Arabic document in a right-to-left layout. |
 | `styled` | Custom styles for each kind of block, text attributes and block spacing. |
 | `history` | The latest 20 of 120 messages, with a button above them that shows 20 earlier ones. |
-| `code` | A reply with Swift and Python code that streams in, colored by a small highlighter. |
-| `blocks` | A reply that streams in with a bar chart and a terminal, which the app's own views draw in place of two code blocks. |
-| `tables` | A reply that streams in with a table of wrapped text, a table of aligned numbers and a table that scrolls sideways. |
-| `math` | A reply that streams in with formulas in its text, in a list and in a quote, and with prices that stay text. |
-| `images` | A reply that streams in with images that a view of the app draws. |
-| `readme` | The reply at the top of the README, which streams in with a formula, a table and a code block. |
+| `code` | A document with Swift and Python code that streams in, colored by a small highlighter. |
+| `blocks` | A document that streams in with a bar chart and a terminal, which the app's own views draw in place of two code blocks. |
+| `tables` | A document that streams in with a table of wrapped text, a table of aligned numbers and a table that scrolls sideways. |
+| `math` | A document that streams in with formulas in its text, in a list and in a quote, and with prices that stay text. |
+| `images` | A document that streams in with images that a view of the app draws. |
+| `readme` | The text at the top of the README, which streams in with a formula, a table and a code block. |
 
-The sample replies are invented, and their links point only to example.com.
+The sample documents are invented, and their links point only to example.com.
 
 `StreamingReply.swift` is the example that the overview of the DocC documentation quotes and the README links to. It is a file of the app so that it always compiles. A change to it goes into the overview as well.
 
@@ -89,50 +89,50 @@ Performance numbers in a pull request come from a benchmark, measured this way.
 
 A timing from a simulator compares two versions of the code. It says nothing about how fast a phone is, so name the hardware with every number.
 
-The benchmark app in `ios/Benchmark` streams and scrolls replies in a collection view, the way a chat shows them. It adds the package by path and gives its own code the package's name, so it can drive the package's internal layout API directly. Xcode 26.6 takes that name from the folder of the checkout (2026-12-24), and the project derives it the same way. Each message keeps a `MarkdownDocument`, and the collection view sizes its rows from the documents as [Sizing rows](TextEngine.md#sizing-rows) describes, so no cell sizes itself. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario that draws. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs. `-highlight 1` colors the code of `stream-code` and `stream-long-code` with a highlighter that matches a regular expression over each block. The result then gives the number of calls, their total time and the longest call, and the median and longest time that a code line waits after it ends until a call that includes it returns. `-code-lines 2000` sets the length of the code block of `stream-code`, and `-card-lines 60` sets the number of lines in each code card of `card-sideways` and `scroll-cards`. `-table-columns 8` sets the number of columns of the table of 1,000 rows, which has 4 by default and scrolls sideways on a phone with 8. `-renderer` draws the code blocks at the top level of every reply with a cheap view of the app's own. With `closed`, a card that names the language and counts the lines replaces each block once it closes. With `streaming`, a SwiftUI view lists the lines as they arrive, with an `Equatable` view for each line. With `uikit`, a UIKit view adds a text layer for each line as the text arrives. `-select 1` selects all the text of the last message once it shows, the way a reader holds a selection while a reply streams. The result then gives the length of the selection when the run ends, which is zero for a run that lost it. The SwiftUI scenarios ignore it. `-math 0` turns math off in `stream-math`, `stream-math-limits`, `scroll-math` and `scroll-math-chat`, so that the formulas show as TeX source and a second run shows what math adds.
+The benchmark app in `ios/Benchmark` streams and scrolls documents in a collection view, the way a chat shows its messages. It adds the package by path and gives its own code the package's name, so it can drive the package's internal layout API directly. Xcode 26.6 takes that name from the folder of the checkout (2026-12-24), and the project derives it the same way. Each message keeps a `MarkdownDocument`, and the collection view sizes its rows from the documents as [Sizing rows](TextEngine.md#sizing-rows) describes, so no cell sizes itself. `make benchmark` builds it in Release, runs it on the newest iPhone simulator or on `SIMULATOR`, and prints one `BENCHMARK` line of JSON for each scenario that draws. `BENCHMARK_ARGUMENTS="-scenario stream-code,scroll-long -seconds 20"` picks the scenarios and how long each one runs. `-highlight 1` colors the code of `stream-code` and `stream-long-code` with a highlighter that matches a regular expression over each block. The result then gives the number of calls, their total time and the longest call, and the median and longest time that a code line waits after it ends until a call that includes it returns. `-code-lines 2000` sets the length of the code block of `stream-code`, and `-card-lines 60` sets the number of lines in each code card of `card-sideways` and `scroll-cards`. `-table-columns 8` sets the number of columns of the table of 1,000 rows, which has 4 by default and scrolls sideways on a phone with 8. `-renderer` draws the code blocks at the top level of every document with a cheap view of the app's own. With `closed`, a card that names the language and counts the lines replaces each block once it closes. With `streaming`, a SwiftUI view lists the lines as they arrive, with an `Equatable` view for each line. With `uikit`, a UIKit view adds a text layer for each line as the text arrives. `-select 1` selects all the text of the last message once it shows, the way a reader holds a selection while a document streams. The result then gives the length of the selection when the run ends, which is zero for a run that lost it. The SwiftUI scenarios ignore it. `-math 0` turns math off in `stream-math`, `stream-math-limits`, `scroll-math` and `scroll-math-chat`, so that the formulas show as TeX source and a second run shows what math adds.
 
-The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads. `scroll-transcript-cold` and `scroll-up-transcript` create the documents as the run starts, so they lay out in the background while the run measures. The SwiftUI scenarios lay out each message only once its view shows it. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the reply. These are the scenarios.
+The documents are synthetic. Each scenario lays out its finished messages in the background before it starts, the way an app lays out a conversation as it loads. `scroll-transcript-cold` and `scroll-up-transcript` create the documents as the run starts, so they lay out in the background while the run measures. The SwiftUI scenarios lay out each message only once its view shows it. Streaming reveals 40 UTF-16 code units every 80 ms, about 500 characters per second, and follows the end of the document. These are the scenarios.
 
 | Scenario | What it does |
 | --- | --- |
-| `stream-long` | Streams the last part of a 318 KB reply after 20 short messages |
-| `stream-long-swiftui` | Streams the same reply as text into `Markdown` views in a SwiftUI scroll view, through the core parser |
+| `stream-long` | Streams the last part of a 318 KB document after 20 short messages |
+| `stream-long-swiftui` | Streams the same document as text into `Markdown` views in a SwiftUI scroll view, through the core parser |
 | `stream-code` | Streams a code block of 400 lines |
 | `stream-long-code` | Streams the last part of a code block of about 1 MB after 20 short messages |
 | `stream-long-html` | Streams the last part of an HTML block of about 64 KB after 20 short messages |
 | `stream-scripts` | Streams Japanese and Burmese paragraphs |
 | `stream-table` | Streams a table of 50 rows and 8 columns |
-| `stream-math` | Streams a reply of 5,700 characters with 150 formulas after 20 short messages, through the core parser. Its formulas, list items and paragraphs are about as many and as long as those of a real reply that is full of math |
+| `stream-math` | Streams a document of 5,700 characters with 150 formulas after 20 short messages, through the core parser. Its formulas, list items and paragraphs are about as many and as long as those of a real reply of a language model that is full of math |
 | `stream-math-limits` | Streams a paragraph with 50 formulas in its text and then an alignment with as many rows as fit into 8,192 characters, the length of the longest formula that typesets, the same way |
 | `stream-long-table` | Streams the last part of a table of 1,000 rows after 20 short messages. Its last column holds sentences |
 | `scroll-transcript` | Scrolls down and back up through 200 finished messages at 2,400 points per second, after laying them out in the background |
 | `scroll-transcript-cold` | Scrolls through the same messages while they lay out in the background, and lays out the first screen of each row that the collection view prefetches |
-| `scroll-up-transcript` | Opens 200 messages at their end while they lay out in the background, and scrolls up toward the top at 2,400 points per second. Every 16th reply is a list of six Japanese paragraphs of 1,000 to 2,000 characters. The rows keep the text at the top of the screen in place |
+| `scroll-up-transcript` | Opens 200 messages at their end while they lay out in the background, and scrolls up toward the top at 2,400 points per second. Every 16th message is a list of six Japanese paragraphs of 1,000 to 2,000 characters. The rows keep the text at the top of the screen in place |
 | `fling-transcript` | Flings through the same messages, laid out the same way. Each fling starts at 10,000 points per second and slows down at a scroll view's normal deceleration rate until it drops below 100 points per second. The flings turn at each end of the conversation |
-| `fling-reversal` | Flings through the first 40 of those messages with a long reply after the 14th and the 28th. A fling toward the end that the run works toward starts at 10,000 points per second and a fling back at 7,000, and each turns once it slows below 3,000. Reaching an end makes the other end the goal |
-| `scroll-long` | Scrolls down and back up through the finished 318 KB reply |
+| `fling-reversal` | Flings through the first 40 of those messages with a long document after the 14th and the 28th. A fling toward the end that the run works toward starts at 10,000 points per second and a fling back at 7,000, and each turns once it slows below 3,000. Reaching an end makes the other end the goal |
+| `scroll-long` | Scrolls down and back up through the finished 318 KB document |
 | `scroll-math` | Scrolls down and back up through the finished `math` document of `fixtures/documents`, which holds formulas in almost every paragraph |
-| `scroll-math-chat` | Scrolls down and back up through eight finished replies like that of `stream-math`, 1,200 formulas in all, each with other letters in its formulas |
+| `scroll-math-chat` | Scrolls down and back up through eight finished documents like that of `stream-math`, 1,200 formulas in all, each with other letters in its formulas |
 | `scroll-long-table` | Scrolls down and back up through the finished table of 1,000 rows |
-| `restyle-long` | Scrolls through the reply of `scroll-long` and switches its text between two sizes every second |
-| `resize-long` | Shows the same reply a third of the way down, at rest, and switches its width between the full width and 40 points less every second, as a rotation does. The row keeps the text at the top of the screen in place |
-| `scroll-paragraph` | Scrolls down from the top of a finished reply that is one paragraph of about 325,000 UTF-16 code units. A run of the default length ends before the end of the paragraph |
+| `restyle-long` | Scrolls through the document of `scroll-long` and switches its text between two sizes every second |
+| `resize-long` | Shows the same document a third of the way down, at rest, and switches its width between the full width and 40 points less every second, as a rotation does. The row keeps the text at the top of the screen in place |
+| `scroll-paragraph` | Scrolls down from the top of a finished document that is one paragraph of about 325,000 UTF-16 code units. A run of the default length ends before the end of the paragraph |
 | `dark-mode-transcript` | Shows the 200 messages a third of the way down, at rest, and switches between light and dark mode every second. The run sets the appearance of the collection view, so it measures the library's switch without the status bar update that a view controller's switch adds |
-| `relayout-markers` | Runs four phases on a reply whose sections each hold a red emoji above a block in the link color and a code block whose code is a green emoji, so that a screen recording shows tiles and code cards that come apart. It switches the text size while it scrolls down and up, makes a paragraph on screen longer and shorter, removes the reply's last section and adds it again, and switches between light and dark mode beside a code block. A square in the top right corner shows the phase in its color |
+| `relayout-markers` | Runs four phases on a document whose sections each hold a red emoji above a block in the link color and a code block whose code is a green emoji, so that a screen recording shows tiles and code cards that come apart. It switches the text size while it scrolls down and up, makes a paragraph on screen longer and shorter, removes the document's last section and adds it again, and switches between light and dark mode beside a code block. A square in the top right corner shows the phase in its color |
 | `card-sideways` | Drags the code of the card with the most of it on screen sideways at 1,200 points per second for a quarter of a second, lets it slow down at a scroll view's normal deceleration rate, and drags it back the other way, in a conversation whose replies each hold two code cards of 12 lines wider than the screen. Whenever the code rests at its start, the next drag first pulls it past its start for a quarter of a second, as far as a scroll view's rubber band lets a finger at that speed pull it, and lets it spring back |
 | `scroll-cards` | Scrolls down and back up through the same conversation at 2,400 points per second |
 | `scroll-images` | Scrolls down and back up at 2,400 points per second through a conversation whose replies each hold ten photos that a renderer of the app draws. The photos are in memory from the start. Before it scrolls, the run makes the views of ten photos and gives the main thread's CPU time for the first of them, and the median and the longest time of the others |
-| `open-long-swiftui` | Opens the finished 318 KB reply below a short question in a SwiftUI scroll view that shows its end |
-| `open-tables-swiftui` | Opens a finished reply of 349 KB of release notes with tables and links the same way |
+| `open-long-swiftui` | Opens the finished 318 KB document below a short question in a SwiftUI scroll view that shows its end |
+| `open-tables-swiftui` | Opens a finished document of 349 KB of release notes with tables and links the same way |
 | `open-long-table-swiftui` | Opens the finished table of 1,000 rows the same way |
 | `core-appends` | Streams each document in `fixtures/documents` through the core's C ABI as `make benchmark-core` does, and draws nothing |
 | `core-formulas` | Lays out formulas in the core against the budgets of [Math.md](Math.md#budgets), and draws nothing |
 | `core-layout` | Lays out each document in `fixtures/documents`, and draws nothing |
-| `reply-geometry` | Writes where everything in a set of replies lies to files, as [Geometry of replies](#geometry-of-replies) describes, and measures nothing |
+| `reply-geometry` | Writes where everything in a set of documents lies to files, as [Geometry of documents](#geometry-of-documents) describes, and measures nothing |
 
 From its first drag on, `card-sideways` also counts its frames and those among them that left part of the code blank. The result also gives the footprint when the first drag started and at its peak.
 
-Each result of a scenario that draws gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run. In `stream-math` and `stream-math-limits` the reply starts to stream only then, and measuring goes on for half a second after its last update, so the result covers every formula.
+Each result of a scenario that draws gives the hitch time in milliseconds per second of the run, the longest gap between two frames, and the longest time the main thread stayed busy before its run loop slept again. A frame counts as a hitch when it arrives more than one and a half frame durations after the one before it. Measuring starts one second into each run. In `stream-math` and `stream-math-limits` the document starts to stream only then, and measuring goes on for half a second after its last update, so the result covers every formula.
 
 The busy time comes twice, as wall time and as the CPU time of the main thread, and each comes with the number of busy periods longer than 8.3 ms, one frame at 120 Hz. On a loaded Mac the simulator's main thread waits for a CPU, so wall time grows with the load while CPU time does not. Report both, with the machine's load average.
 
@@ -140,15 +140,15 @@ Each result of a scenario that draws also gives the CPU time that all threads of
 
 A streaming scenario also gives the median and the longest CPU time that the main thread spends on one streamed update, from reading the added text to applying the change to the layout. In `stream-long-swiftui` these times cover only the change of the text, because SwiftUI applies it to the view in a later layout pass, so compare its busy times instead.
 
-The `open` scenarios add their reply half a second into the measurement and end three seconds after it, so their longest busy time is the longest the main thread stalls while the reply opens.
+The `open` scenarios add their document half a second into the measurement and end three seconds after it, so their longest busy time is the longest the main thread stalls while the document opens.
 
-`restyle-long` and `resize-long` also time each change of the text size or the width. The result gives the median and the longest time until a UI update first commits with every visible row showing the change, and the median and the longest time until the whole reply is laid out again. A row shows the change once the text in its visible part is laid out at the new size or width. The times leave out the views that a renderer draws for code blocks. The result also counts the changes that missed either point before the next change or the end of the run.
+`restyle-long` and `resize-long` also time each change of the text size or the width. The result gives the median and the longest time until a UI update first commits with every visible row showing the change, and the median and the longest time until the whole document is laid out again. A row shows the change once the text in its visible part is laid out at the new size or width. The times leave out the views that a renderer draws for code blocks. The result also counts the changes that missed either point before the next change or the end of the run.
 
 Most of the frame that adds the `Markdown` view is SwiftUI's work to insert the row, which takes at least as long for an empty `UIViewRepresentable`. On an iPhone 17 Pro with iOS 27.0.1, SwiftUI's work in that frame took 2.0 to 3.5 ms of the main thread's CPU time, and the library's own work took 1.2 to 1.4 ms (2026-12-15).
 
 Every scenario that draws, except `scroll-transcript-cold`, `scroll-up-transcript` and the SwiftUI scenarios, also gives the time from creating its messages until all of them are laid out, which is the wait before the run starts.
 
-Each result of a scenario that draws also gives the process's footprint when the run ends and its peak since launch, from the kernel's footprint ledger, in megabytes of 1,048,576 bytes. `heapBytes` is the memory that `malloc` has handed out when the run ends. It leaves out the pixels of tiles, so it shows what the replies themselves keep.
+Each result of a scenario that draws also gives the process's footprint when the run ends and its peak since launch, from the kernel's footprint ledger, in megabytes of 1,048,576 bytes. `heapBytes` is the memory that `malloc` has handed out when the run ends. It leaves out the pixels of tiles, so it shows what the documents themselves keep.
 
 Every result also gives the device's thermal state and whether Low Power Mode was on, from `ProcessInfo`, when the run started and when it ended. The first reading comes before the warm-up. The core scenarios give them once for the whole run, in their last line. The system can slow the device as its thermal state rises and in Low Power Mode, so compare runs only when they started and ended in the same states.
 
@@ -169,9 +169,9 @@ The shared documents are synthetic. A seeded generator in `crates/rork-markdown-
 
 | Document | What it holds |
 | --- | --- |
-| `mixed` | A 318 KB reply of many short sections, each with a heading, paragraphs and one other block. Some paragraphs are Japanese. |
-| `steps` | A 318 KB reply that is one numbered list, whose steps each hold a code block |
-| `math` | A 318 KB reply of short sections whose prose holds inline formulas, prices and shell variables, each with a display formula, a math fence, a list or a quote |
+| `mixed` | A 318 KB document of many short sections, each with a heading, paragraphs and one other block. Some paragraphs are Japanese. |
+| `steps` | A 318 KB document that is one numbered list, whose steps each hold a code block |
+| `math` | A 318 KB document of short sections whose prose holds inline formulas, prices and shell variables, each with a display formula, a math fence, a list or a quote |
 | `code-400` | One code block of 400 lines |
 | `code-2000` | One code block of 2,000 lines |
 | `table-1000` | One table of 1,000 rows, which the core reads as a paragraph until it parses tables |
@@ -179,7 +179,7 @@ The shared documents are synthetic. A seeded generator in `crates/rork-markdown-
 
 The benchmark app's `core-appends` scenario streams the same documents on a phone or a simulator through the C ABI, on the main actor where the library appends. It streams `mixed` once to warm up, then each document five times with math off and five times with math on, and gives the same times as `make benchmark-core` at the documents' own size. Like every scenario that measures the core, it prints a `BENCHMARK` line for each measurement and ends with one that lists the budgets it went over. The [layout budget](TextEngineMeasurements.md#budgets) compares two builds, so the last line of `core-layout` leaves the budgets out. To run it on an iPhone, build the app in Release for devices with your development team, install it with `xcrun devicectl device install app`, and launch it with `xcrun devicectl device process launch --console` and the arguments `-scenario core-appends`.
 
-`core-layout` times the layout of a reply's text, 370 points wide at the standard text size. It parses each document in `fixtures/documents` whole and with math off, because `core-formulas` measures formulas, then lays out its first 800 points on the main actor, as a view's first draw does for a reply that it parses there. A view parses a text of 40,960 bytes or more off the main actor and lays out its first screen in a job, and each of these documents except `code-400` is that long, so this time measures the core's work and not the time until text shows. It lays out the whole document in a second reply, in the job that runs off the main actor, and stops the time once the last result is in place. Neither time includes the parse. Each runs five times, and the line gives the medians. It also gives the number of the reply's units, the parts of its blocks that lay out on their own such as a list's items. A unit of more than 2,048 UTF-16 code units of source waits for the job, as it does on screen, so the first 800 points of `paragraph` take almost no time. The job for the whole document prepares what drawing reads first, as it does on screen. The first 800 points lay out without any of it.
+`core-layout` times the layout of a document's text, 370 points wide at the standard text size. It parses each document in `fixtures/documents` whole and with math off, because `core-formulas` measures formulas, then lays out its first 800 points on the main actor, as a view's first draw does for a document that it parses there. A view parses a text of 40,960 bytes or more off the main actor and lays out its first screen in a job, and each of these documents except `code-400` is that long, so this time measures the core's work and not the time until text shows. It lays out the whole document in a second document, in the job that runs off the main actor, and stops the time once the last result is in place. Neither time includes the parse. Each runs five times, and the line gives the medians. It also gives the number of the document's units, the parts of its blocks that lay out on their own such as a list's items. A unit of more than 2,048 UTF-16 code units of source waits for the job, as it does on screen, so the first 800 points of `paragraph` take almost no time. The job for the whole document prepares what drawing reads first, as it does on screen. The first 800 points lay out without any of it.
 
 `core-formulas` measures the formula budgets of [Math.md](Math.md#budgets) without drawing. It lays out each formula as a paragraph of its own, 370 points wide, in a font state that holds the system fonts at 17 points and STIX Two Math at the size that matches the system font's x-height. Launch it on its own, so that its first formula is the first of the process. These are its measurements.
 
@@ -189,9 +189,9 @@ The benchmark app's `core-appends` scenario streams the same documents on a phon
 - Twenty formulas at each of three lengths that [Math.md](Math.md#what-model-replies-contain) measured, 152 code units inline and 314 and 1,520 code units in display. Each joins as many corpus formulas as fit within its length, inline ones by commas and display ones by `\\` as rows, and leaves out those with a `\tag`, which would tag a row.
 - An open display formula of 8,192 code units made of rows of corpus formulas. The parser's appends that end in its last 512 bytes are timed over five streams, and the formula is laid out 20 times while it is open.
 
-### Geometry of replies
+### Geometry of documents
 
-`make reply-geometry` writes where everything in a reply lies, so that two versions of the layout can be compared. It runs the benchmark app on a simulator, on `SIMULATOR` or the newest iPhone, and writes one text file for each reply and setting to the folder that `GEOMETRY` names. `cargo xtask compare-geometry <before> <after>` lists every row that differs, with the first words of its unit, then counts them by kind and file. It fails if there are any.
+`make reply-geometry` writes where everything in a document lies, so that two versions of the layout can be compared. It runs the benchmark app on a simulator, on `SIMULATOR` or the newest iPhone, and writes one text file for each document and setting to the folder that `GEOMETRY` names. `cargo xtask compare-geometry <before> <after>` lists every row that differs, with the first words of its unit, then counts them by kind and file. It fails if there are any.
 
 ```sh
 make reply-geometry GEOMETRY=$HOME/geometry/before
@@ -202,14 +202,14 @@ cargo xtask compare-geometry ~/geometry/before ~/geometry/after
 
 A change that should move nothing has no differences. `--tolerance 0.01` leaves out differences of at most 0.01 points. The files depend on the fonts of the iOS version, so make both on the same simulator. The repository keeps none of them.
 
-The replies in `fixtures/replies` are short and written by hand, and together they hold every kind of block. They run at 320, 370 and 700 points and at three text sizes, once in a custom look with uneven paddings, and once streamed. The documents in `fixtures/documents` are long and run in four of these settings.
+The documents in `fixtures/replies` are short and written by hand, and together they hold every kind of block. They run at 320, 370 and 700 points and at three text sizes, once in a custom look with uneven paddings, and once streamed. The documents in `fixtures/documents` are long and run in four of these settings.
 
 These are the rows of a file. Distances are in points from the top left of the unit, so a unit that changes its height leaves the rows below it alone.
 
 | Row | What it holds |
 | --- | --- |
-| `reply` | The width and height of the reply and its number of units |
-| `step` | The height of a streamed reply after each append |
+| `reply` | The width and height of the document and its number of units |
+| `step` | The height of a streamed document after each append |
 | `unit` | The space above a unit, its size and its text |
 | `card`, `background` | The boxes behind the units, from the top left of the first unit on them |
 | `ink`, `drawing` | How far the glyphs and rectangles of a unit reach, and the area that it draws in |
@@ -221,7 +221,7 @@ These are the rows of a file. Distances are in points from the top left of the u
 | `caret` | The caret before each character and after the last one |
 | `glyph` | Each glyph of a line from the left, with its color and its font, and with the slant and the variation axes that the font has |
 
-Only the files of the short replies have the last three rows. A reply of more than 2,000 bytes has them only in the standard setting.
+Only the files of the short documents have the last three rows. A document of more than 2,000 bytes has them only in the standard setting.
 
 ### Binary size
 
@@ -231,13 +231,13 @@ In the build of 2026-12-19 the core took 2,477,459 bytes. Of those, 315,109 were
 
 ## The C ABI
 
-`make check-abi` proves that the C ABI delivers the units of a reply to Swift intact. It links the Swift program in `ios/StreamChecks` with the simulator library of the core's xcframework, so the check runs the prelinked code that ships. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` and `fixtures/replies` through the C ABI. It reads the units that a change names and keeps the others, as an app does. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core alone, and the check fails if the two transcripts differ by a byte.
+`make check-abi` proves that the C ABI delivers the units of a document to Swift intact. It links the Swift program in `ios/StreamChecks` with the simulator library of the core's xcframework, so the check runs the prelinked code that ships. On the simulator that `SIMULATOR` names, or on the newest iPhone simulator, the program streams each document in `fixtures/documents` and `fixtures/replies` through the C ABI. It reads the units that a change names and keeps the others, as an app does. The `transcript` program of `crates/rork-markdown-benchmark` streams the same documents through the core alone, and the check fails if the two transcripts differ by a byte.
 
-Both programs split a document into the same appends. After the finish, each program resets the reply to generation 2 with the whole document and finishes it again. The transcript gives the parts that each call changed with a digest of their changed units, and every field of every unit after each finish. CI runs the check on iOS 26.5 and 27.2.
+Both programs split a document into the same appends. After the finish, each program resets the document to generation 2 with the whole document and finishes it again. The transcript gives the parts that each call changed with a digest of their changed units, and every field of every unit after each finish. CI runs the check on iOS 26.5 and 27.2.
 
 ## The xcframework
 
-`make check-link` proves that an app can link the core's xcframework next to a second Rust library, as [Packaging.md](Packaging.md) requires. The app in `ios/LinkCheck` adds the package by path, the way an app adds it by URL, and links the crate in `crates/rork-markdown-neighbor` from an xcframework of its own. That crate is a plain static library, so its copy of the Rust runtime keeps its global symbols. The check builds the app in Release for devices, for the simulator and for Mac Catalyst, and fails unless each architecture of each build holds two Rust personality routines, one for each library. A link error alone would prove nothing, because a Release link for a device or a simulator accepts two plain Rust libraries and keeps one routine for both. The check then launches the app on the simulator that `SIMULATOR` names, or on the newest iPhone simulator. The app streams a short reply through the core's C ABI, sends values through an unwind in the second library, and writes `LINK-CHECK passed` to a file in its data container when every step works. The check reads that file rather than the app's output, because in a CI run on iOS 27.2 on 2026-12-13, the console that `simctl launch` relays lost what the app printed just before it quit. CI runs the check on iOS 26.5 and 27.2.
+`make check-link` proves that an app can link the core's xcframework next to a second Rust library, as [Packaging.md](Packaging.md) requires. The app in `ios/LinkCheck` adds the package by path, the way an app adds it by URL, and links the crate in `crates/rork-markdown-neighbor` from an xcframework of its own. That crate is a plain static library, so its copy of the Rust runtime keeps its global symbols. The check builds the app in Release for devices, for the simulator and for Mac Catalyst, and fails unless each architecture of each build holds two Rust personality routines, one for each library. A link error alone would prove nothing, because a Release link for a device or a simulator accepts two plain Rust libraries and keeps one routine for both. The check then launches the app on the simulator that `SIMULATOR` names, or on the newest iPhone simulator. The app streams a short document through the core's C ABI, sends values through an unwind in the second library, and writes `LINK-CHECK passed` to a file in its data container when every step works. The check reads that file rather than the app's output, because in a CI run on iOS 27.2 on 2026-12-13, the console that `simctl launch` relays lost what the app printed just before it quit. CI runs the check on iOS 26.5 and 27.2.
 
 ## CI on iOS
 
@@ -265,7 +265,7 @@ The layout crate's `math` module is proven against WebKit, as [Math.md](Math.md#
 
 ## Fuzzing
 
-`make fuzz` streams seeded random replies into the core parser and checks what the platform sees after every step. A seed and a case number name the same case on every machine. A reply draws on these sources, and a few random edits change some bytes of it.
+`make fuzz` streams seeded random documents into the core parser and checks what the platform sees after every step. A seed and a case number name the same case on every machine. A document draws on these sources, and a few random edits change some bytes of it.
 
 - Lines built from Markdown syntax, with CR and CRLF line ends, malformed UTF-8 and text outside ASCII.
 - Examples from the CommonMark spec, and slices of the documents in `fixtures/documents`.
@@ -278,15 +278,15 @@ Each case also picks the TeX delimiters that its parser reads as math. Half the 
 - Runs of dollar signs.
 - Partial control words.
 
-A case cuts each reply into chunks of random sizes, so a chunk may end inside a UTF-8 sequence or between a CR and an LF. Now and then the host loses a patch and catches up with a snapshot, starts a second consumer from a snapshot, resets the reply to a newer generation or pushes after the finish. After each step the reference consumer has applied every patch, and its model, the parser's model and the parser's text equal those of a parser that read the reply so far in one push, or in one push and a finish once the reply has ended. A copy of the parser that ends the reply right there must hold the model of a one-shot parse of the text so far. A reply layout follows the parser as well, and the parts and units that a host keeps from its changes alone equal those of a layout that reads the whole reply. The core builds the text of every unit and of every table cell. The runs and the paragraphs of each text cover it without dividing a character, and its markers, its quotes and the ranges of its records lie inside it. A panic fails the case too.
+A case cuts each text into chunks of random sizes, so a chunk may end inside a UTF-8 sequence or between a CR and an LF. Now and then the host loses a patch and catches up with a snapshot, starts a second consumer from a snapshot, resets the document to a newer generation or pushes after the finish. After each step the reference consumer has applied every patch, and its model, the parser's model and the parser's text equal those of a parser that read the text so far in one push, or in one push and a finish once the text has ended. A copy of the parser that ends the text right there must hold the model of a one-shot parse of the text so far. The layout of a document follows the parser as well, and the parts and units that a host keeps from its changes alone equal those of a layout that reads the whole document. The core builds the text of every unit and of every table cell. The runs and the paragraphs of each text cover it without dividing a character, and its markers, its quotes and the ranges of its records lie inside it. A panic fails the case too.
 
-One reply in six holds only words, runs of `*`, `_`, `~` and backticks, and the marks of links, in several scripts. The parser shows bold text, code or a link before all of its marks arrive, and takes the style or the link away if they never do, so for such a reply the check also reads the text so far with comrak after each step. The finished blocks and inline content must be the ones that comrak finds.
+One text in six holds only words, runs of `*`, `_`, `~` and backticks, and the marks of links, in several scripts. The parser shows bold text, code or a link before all of its marks arrive, and takes the style or the link away if they never do, so for such a text the check also reads the text so far with comrak after each step. The finished blocks and inline content must be the ones that comrak finds.
 
 A failing case shrinks while it keeps failing, as steps and bytes are deleted and chunks merged. The fuzzer prints the shrunk steps and writes them to `.build/fuzz`. `make fuzz` runs 1,000 cases from a seed that it takes from the clock and prints. `FUZZ_ARGUMENTS="--seed 7 --seconds 600"` repeats a seed and runs for a time instead, and `FUZZ_ARGUMENTS="--seed 7 --case 12"` runs one case again. The `fuzz` profile in `Cargo.toml` builds the parser with optimizations, debug assertions and overflow checks.
 
 `make fuzz-math` reads seeded random TeX with the math crate. A case is one formula, inline or display, built from TeX's tokens, the crate's commands and environments, malformed commands and other scripts, and some cases repeat a part up to a limit and one past it. The crate reads the formula closed and open and a series of its prefixes open, and writes everything it writes for each one. A case fails on a panic, or when the formula read open and read closed disagree on whether it is within the limits. It takes the same `FUZZ_ARGUMENTS` and writes a failing case to `.build/fuzz`.
 
-`make fuzz-excerpts` checks the Markdown and the HTML that the layout crate writes for selected text. A case is a reply built from ordinary Markdown, with a selection that starts and ends at random characters. The Markdown of the selection is parsed again. Its blocks have the text of the selected ones, with the same formatting and in the same quotes and lists, and a panic of either writer fails the case too. The replies hold no mark that is missing its other half, because a selection that cuts the text around such a mark can turn it into formatting. The tests in `xtask/src/fuzz/excerpt.rs` name the known cases with the Markdown that they get. It takes the same `FUZZ_ARGUMENTS` too.
+`make fuzz-excerpts` checks the Markdown and the HTML that the layout crate writes for selected text. A case is a document built from ordinary Markdown, with a selection that starts and ends at random characters. The Markdown of the selection is parsed again. Its blocks have the text of the selected ones, with the same formatting and in the same quotes and lists, and a panic of either writer fails the case too. The documents hold no mark that is missing its other half, because a selection that cuts the text around such a mark can turn it into formatting. The tests in `xtask/src/fuzz/excerpt.rs` name the known cases with the Markdown that they get. It takes the same `FUZZ_ARGUMENTS` too.
 
 The fuzzer is a generator of its own in the `xtask` crate, because the libfuzzer-sys crate builds libFuzzer from C++ sources with `cc` (libfuzzer-sys 0.4.13, 2026-12-12), and the crates take no build dependency on C. The Nightly workflow fuzzes the core for 30 minutes and the math crate and the selections for 5 each every night with the run's ID as the seed, and it uploads a failing case as an artifact. A pull request that changes the workflow runs it too.
 

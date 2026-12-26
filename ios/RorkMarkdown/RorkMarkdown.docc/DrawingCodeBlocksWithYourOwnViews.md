@@ -8,7 +8,7 @@ that keeps streaming smooth.
 A code block can hold data that reads better as a picture, such as the values of a chart or the
 source of a diagram. Give a ``Markdown`` view a renderer, and it draws each code block that the
 renderer takes with a view of your own. Your view stands where the block would be. It is as wide
-as the block and takes the height it asks for at that width, and the rest of the reply flows
+as the block and takes the height it asks for at that width, and the rest of the text flows
 around it.
 
 ```swift
@@ -23,7 +23,7 @@ struct RainChartRenderer: MarkdownCodeBlockRenderer {
     }
 }
 
-Markdown(reply.text, isComplete: !reply.isWriting)
+Markdown(report.text, isComplete: report.isComplete)
     .markdownCodeBlockRenderer(RainChartRenderer())
 ```
 
@@ -32,7 +32,7 @@ block's fence names. A block that no renderer takes keeps the built-in look. If 
 apply, the one closest to the Markdown view that takes the block draws it.
 
 The Markdown view proposes the width of the block and no height, so your view takes its ideal
-height at that width. A block spans the width of the reply. Inside a list or a quote, it starts
+height at that width. A block spans the width of the Markdown view. Inside a list or a quote, it starts
 where the text around it does. Give a view without an ideal height, such as a chart or a shape, a
 frame with a height. When Dynamic Type changes, the Markdown view measures your view again.
 
@@ -51,10 +51,10 @@ main thread time that each streamed update costs.
 | ``MarkdownCodeBlockUIViewRepresentable`` | Your UIKit view appends the text that arrives. | What your view's append and measurement take. |
 
 Start with a ``MarkdownCodeBlockRenderer``. A chart or a diagram cannot draw half of its source,
-and a block that waits until it closes costs nothing while the reply streams. A block closes once
-a later block starts or the reply is complete. The Markdown view then calls `makeBody(code:)` once
+and a block that waits until it closes costs nothing while the text grows. A block closes once
+a later block starts or the text is complete. The Markdown view then calls `makeBody(code:)` once
 for the block and measures the result once for each width. Your view sits in a layer of its own,
-so redrawing it never lays out the rest of the reply. While the reader scrolls, the Markdown view
+so redrawing it never lays out the rest of the text. While the reader scrolls, the Markdown view
 makes and measures the views within half a screen of the visible area when the main thread has
 time to spare. A view therefore usually replaces the built-in block before it comes on screen.
 If several views that were measured before come on screen at once, for example after a jump, the

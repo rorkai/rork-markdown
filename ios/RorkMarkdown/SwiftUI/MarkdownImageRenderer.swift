@@ -35,7 +35,7 @@ public import SwiftUI
 ///     }
 /// }
 ///
-/// Markdown(reply)
+/// Markdown(text)
 ///     .markdownImageRenderer(PhotoRenderer())
 /// ```
 ///
@@ -100,7 +100,7 @@ public struct MarkdownImage: Hashable, Sendable {
     /// Whether the image shares its line of the paragraph with no text.
     ///
     /// The line can hold other images. In a list, the marker of the item does not count as text.
-    /// While a reply streams, an image that starts a line stands alone until text follows it.
+    /// While the text grows, an image that starts a line stands alone until text follows it.
     public var isAlone: Bool
 
     /// Creates an image, for example to preview a renderer.

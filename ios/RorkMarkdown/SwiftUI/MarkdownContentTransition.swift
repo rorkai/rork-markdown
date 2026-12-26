@@ -1,6 +1,6 @@
 public import SwiftUI
 
-/// How a Markdown view shows the content that it gains while a reply streams.
+/// How a Markdown view shows the content that it gains while its text grows.
 public struct MarkdownContentTransition: Equatable, Sendable {
     let fadesNewContent: Bool
 
@@ -11,7 +11,7 @@ public struct MarkdownContentTransition: Equatable, Sendable {
     ///
     /// A word takes a quarter of a second to fade in. The words of one update start shortly after
     /// one another, in the order of the text. However much text the update adds, its last word
-    /// starts within a quarter of a second, so the fade never trails far behind a fast reply.
+    /// starts within a quarter of a second, so the fade never trails far behind the text.
     ///
     /// A code block, a table, a formula or an image that an update adds fades in as a whole. A row
     /// that joins a table fades in as one piece with its background and its line, while the rows
@@ -22,19 +22,19 @@ public struct MarkdownContentTransition: Equatable, Sendable {
 }
 
 extension View {
-    /// Sets how the Markdown views inside this view show the content that they gain while a reply
-    /// streams.
+    /// Sets how the Markdown views inside this view show the content that they gain while
+    /// their text grows.
     ///
     /// New content appears at once by default. With `.opacity`, it fades in.
     ///
     /// ```swift
-    /// Markdown(message.text, isComplete: !message.isWriting)
+    /// Markdown(note.text, isComplete: note.isComplete)
     ///     .markdownContentTransition(.opacity)
     /// ```
     ///
-    /// Only content that a view gains after it first shows a reply fades in. A reply that is
+    /// Only content that a view gains after it first shows a text fades in. A text that is
     /// complete when the view first shows it appears at once, and so does the text that is there
-    /// when the reader scrolls back to a row in the middle of a reply. Text that shows already never
+    /// when the reader scrolls back to a row that is still growing. Text that shows already never
     /// fades again, for example when the view rotates, when its text size or its colors change, or
     /// when later text turns a word into a link or a heading.
     ///

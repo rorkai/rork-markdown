@@ -44,7 +44,7 @@ extension View {
     /// the others stay.
     ///
     /// ```swift
-    /// Markdown(reply)
+    /// Markdown(text)
     ///     .markdownTextAttributes(
     ///         AttributeContainer().foregroundColor(.orange).underlineStyle(.single),
     ///         for: .link

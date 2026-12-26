@@ -21,12 +21,12 @@ extension View {
     /// With `.enabled`, the menu of an `http` or `https` address shows the page instead, and the
     /// share sheet its title and icon, as in a text view. The preview loads the page as soon as the
     /// reader presses the link, before your `openURL` action runs, so that action cannot refuse the
-    /// address. Whoever writes the text also chooses the address, and an address can carry a part
-    /// of the conversation to its server. The compact menu of a right click has no preview and
+    /// address. Whoever writes the text also chooses the address, and an address can carry private
+    /// text to its server. The compact menu of a right click has no preview and
     /// shows the address in both cases.
     ///
     /// ```swift
-    /// Markdown(message.text)
+    /// Markdown(note.text)
     ///     .markdownLinkPreviews(.enabled)
     /// ```
     ///

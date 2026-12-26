@@ -1,6 +1,6 @@
 # Showing Math
 
-Typeset the TeX formulas of a reply, and know which commands the view reads.
+Typeset the TeX formulas of a text, and know which commands the view reads.
 
 ## Overview
 
@@ -37,7 +37,7 @@ size and the color. For formulas in a line of text, pass text attributes with a 
 
 ### Copy and read aloud
 
-The reader selects a formula as a whole, and a copy gives its TeX with the delimiters of the reply.
+The reader selects a formula as a whole, and a copy gives its TeX with the delimiters of the source.
 VoiceOver reads formulas in words. The words are Russian where the text around the formula is Russian,
 and English everywhere else.
 

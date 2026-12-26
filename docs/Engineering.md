@@ -21,7 +21,7 @@ This document holds the standards that every change meets. It records what is se
 - The Android library uses Kotlin's explicit API mode, so every public declaration states its visibility, and every Kotlin warning is an error.
 - The repository contains no C, C++ or Objective-C of its own. The one exception is the C header that cbindgen generates from the FFI crate, and it holds only declarations.
 - No crate has a build dependency that compiles C or generates bindings from it, such as `cc`, `cmake` or `bindgen`. A dependency that bundles C code breaks the rule as well.
-- The core lays out all text, and the library uses no TextKit. Only the tests lay out text with TextKit 2, to compare the core with it. Reading the `layoutManager` of a `UITextView` switches that view to TextKit 1 for good (2026-12-09), so nothing touches `NSLayoutManager` or other TextKit 1 API.
+- The core lays out all text. Only the tests lay out text with TextKit 2, to compare the core with it. Reading the `layoutManager` of a `UITextView` switches that view to an older engine for good (2026-12-09), so nothing touches `NSLayoutManager`.
 
 ## Safety
 
@@ -39,7 +39,7 @@ This document holds the standards that every change meets. It records what is se
 ## Text layout
 
 - The engine that measures text is the engine that draws it. A frame measured with another engine, such as `boundingRect` or Core Text, and drawn with the core misplaces lines and clips glyphs. If two engines are unavoidable, a test compares their results on the text-correctness corpus.
-- Every offset names its unit. UTF-16 offsets, as in `NSRange` and TextKit, Unicode scalar offsets, UTF-8 offsets and `Character` offsets differ for any text outside ASCII. Convert at one boundary, and test the conversion with emoji, combining marks and CJK.
+- Every offset names its unit. UTF-16 offsets, as in `NSRange`, Unicode scalar offsets, UTF-8 offsets and `Character` offsets differ for any text outside ASCII. Convert at one boundary, and test the conversion with emoji, combining marks and CJK.
 - A range never splits a grapheme cluster. Streamed chunks, animated ranges, style runs and hit-test results start and end on cluster boundaries. The one exception is a line that starts inside a cluster, between a space and a combining mark or joiner after it, where a hit test can return the line's start.
 - Text identity is compared by Unicode scalars. Swift's `==` on `String` uses canonical equivalence, so some distinct characters compare equal.
 - A change of appearance, contrast or size class updates colors without parsing or laying out the document again.
@@ -71,7 +71,7 @@ Every public API follows the canonical guidelines of its platform, so that it re
 
 - The public surface stays small. Swift's `package` access shares code between the modules of this package without making it public. Rust's `pub(crate)` keeps code inside its crate, and Kotlin's `internal` keeps it inside its Gradle module for Kotlin callers, although Java code can still reach it.
 - Every public declaration is documented, as [Writing.md](Writing.md#doc-comments) describes.
-- A concept takes the name its platform already gives it. When the platforms agree on a name, every language uses it, such as `finish` for the call that ends a reply.
+- A concept takes the name its platform already gives it. When the platforms agree on a name, every language uses it, such as `finish` for the call that ends a text.
 - Before 1.0, a breaking change is allowed and the pull request says so. From 1.0 on, a breaking change waits for a major version, and each release is compared with the previous one for breaking changes.
 
 ### Rust
@@ -142,9 +142,9 @@ Language models stream about 300 to 530 characters per second, in updates about 
 
 The core parser also has absolute budgets on the shared documents in `fixtures/documents`. They apply on an iPhone.
 
-- An append into a 318 KB reply, `mixed`, `steps` or `math`, takes at most 50 µs at the median and 250 µs at the 99th percentile, with math off or on.
+- An append into a 318 KB document, `mixed`, `steps` or `math`, takes at most 50 µs at the median and 250 µs at the 99th percentile, with math off or on.
 - An append into the 400-line code block of `code-400` takes at most 20 µs at the median and 100 µs at the 99th percentile.
-- A 318 KB reply parses in at most 10 ms when it arrives in one append.
+- A 318 KB document parses in at most 10 ms when it arrives in one append.
 - The parser adds at most 800 KB to a stripped app, and the layout at most another 2 MB.
 
 `make benchmark-core` checks the first three on the machine that builds it and fails when a document goes over one. The benchmark app's `core-appends` scenario checks them on an iPhone through the C ABI, as [Testing.md](Testing.md#benchmarks) describes. On an iPhone 17 Pro with iOS 27.0.1, every document kept every budget with math off and on in three launches (2026-12-19). The slowest was `mixed` with math on, at 1.3 µs per append at the median, 3.8 µs at the 99th percentile and 5.3 ms in one append. The link map of that build puts the core at 2,477,459 bytes of the app, of which 548,716 lie within reach of the parser's functions, as [Testing.md](Testing.md#binary-size) describes.
@@ -159,7 +159,7 @@ Every feature works with these settings, and a pull request that changes renderi
 - VoiceOver. Headings are headings and tell their level, links can be activated, lists and tables can be navigated, a nested list tells its level, a quote tells where it starts, images read their alternative text, and code reads as text. The level of a heading is an attribute of its label, and what VoiceOver says for a nested list, a quote or a task is the value of an element. The label stays the text that the reader sees and copies. VoiceOver cannot select text in the view, so the entries of the edit menu are custom actions of each text, in the category of edit actions.
 - Bold Text, Increase Contrast, Reduce Motion and Smart Invert. Formulas keep their regular weight under Bold Text, because the system's math font has no bold face. Animations that move or scale content stop when Reduce Motion is on. The fade of streamed text stays, because it moves nothing, and Apple recommends fades [in place of such animations](https://developer.apple.com/design/human-interface-guidelines/accessibility) (read 2026-12-24). Images keep their colors under Smart Invert.
 - Light and dark appearance, switched while the view is on screen.
-- Selection and copy, which return the text the reader sees. A formula is the exception, because it copies as its TeX source with the delimiters of the reply.
+- Selection and copy, which return the text the reader sees. A formula is the exception, because it copies as its TeX source with the delimiters of the text.
 
 ## Languages
 
@@ -167,7 +167,7 @@ The commands of a link's menu, the Copy action of a text and what VoiceOver read
 
 - Use the word that iOS shows for the same command. The catalog has the words of iOS 27.2 (2026-12-23), where a code block's button reads "Copy" and then "Copied". The word for a quote is that of VoiceOver's rotor, and the words for a level are those that VoiceOver reads for a folder inside another in the Files app (iOS 27.2, 2026-12-24).
 - Add a language only if iOS has every word of the catalog in it. In an app in any other language, iOS takes the reader's next language that the catalog has, or English, as it does for its own menus. A catalog with a part of the words would give a menu in two languages.
-- A word that belongs to the reply, such as "checked" for a task, follows the reply's language and stays out of the catalog. A level and the start of a quote describe the layout, so they are in the catalog. VoiceOver says the level of a heading in its own words.
+- A word that belongs to the text, such as "checked" for a task, follows the text's language and stays out of the catalog. A level and the start of a quote describe the layout, so they are in the catalog. VoiceOver says the level of a heading in its own words.
 - A regional variant with the same words as its language, such as Canadian French, needs no entry.
 
 ## Text correctness
