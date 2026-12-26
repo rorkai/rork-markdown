@@ -1,8 +1,8 @@
 import CRorkMarkdown
 package import UIKit
 
-/// The core's layout of one paragraph, which holds its line groups and finds where carets,
-/// selections and ranges of text lie in them.
+/// The core's layout of one paragraph, which reads its line groups in place and finds where
+/// carets, selections and ranges of text lie in them.
 ///
 /// Offsets count UTF-16 code units of the paragraph's text, as `NSString` and `UITextInput` do.
 /// Points and rectangles are in points from the paragraph's top left corner, with y growing down.
@@ -10,7 +10,7 @@ package import UIKit
 /// grapheme cluster, between a space and a combining mark or joiner after it, and that line start
 /// is the one offset inside a grapheme cluster that a query returns. A query reads only the lines
 /// it needs, never lays out again, and may run on any thread at the same time as the others.
-package final class CoreDisplayList: Sendable {
+package struct CoreDisplayList: Sendable {
     /// Which of the two caret positions of an offset a ``TextPosition`` means.
     ///
     /// An offset has two caret positions at a boundary between two directions and at the end of a
@@ -76,68 +76,76 @@ package final class CoreDisplayList: Sendable {
         package var extent: ClosedRange<CGFloat> { min(start, end)...max(start, end) }
     }
 
-    /// The line groups of the paragraph, from the top.
-    package let lineGroups: [LineGroup]
-
-    /// The core's pointer to the display list, which is valid as long as this object.
-    nonisolated(unsafe) let displayList: OpaquePointer
-
-    /// What keeps the display list, which this object and its line groups share.
-    private let owner: any AnyObject & Sendable
-
-    /// Takes ownership of a display list from `rmd_display_list_create` and reads its line groups.
+    /// The line groups of a paragraph from the top, each read where the core keeps it.
     ///
-    /// The line groups read their bytes where the core keeps them, so the display list stays
-    /// until this object and every copy of its line groups are gone. It is freed when the
-    /// initializer throws.
-    ///
-    /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give a line group.
-    ///   ``CoreFontState/Failure/lineGroup(_:)`` if a line group breaks the format.
-    convenience init(taking displayList: OpaquePointer) throws(CoreFontState.Failure) {
-        try self.init(displayList, owner: DisplayListHandle(displayList))
+    /// The collection keeps the display list. A line group takes one call of the core each time, so
+    /// keep the one that you read from more than once.
+    package struct LineGroups: RandomAccessCollection, Sendable {
+        /// The core's display list, which is valid as long as ``owner``.
+        private nonisolated(unsafe) let displayList: OpaquePointer
+
+        /// The object that keeps the display list.
+        private let owner: any AnyObject & Sendable
+
+        fileprivate init(_ displayList: OpaquePointer, owner: any AnyObject & Sendable) {
+            self.displayList = displayList
+            self.owner = owner
+        }
+
+        package var startIndex: Int { 0 }
+
+        package var endIndex: Int {
+            var count = 0
+            guard rmd_display_list_line_group_count(displayList, &count) == RMD_OK else {
+                preconditionFailure("The core knows how many line groups each display list holds.")
+            }
+            return count
+        }
+
+        package subscript(position: Int) -> LineGroup {
+            var bytes: UnsafePointer<UInt8>?
+            var length = 0
+            let status = rmd_display_list_line_group_bytes(displayList, position, &bytes, &length)
+            guard status == RMD_OK, let bytes else {
+                preconditionFailure(
+                    "The display list holds \(endIndex) line groups and none at \(position)."
+                )
+            }
+            return LineGroup(
+                reading: LineGroupBytes(
+                    borrowing: UnsafeBufferPointer(start: bytes, count: length),
+                    owner: owner
+                )
+            )
+        }
     }
 
-    /// Reads the line groups of a display list that belongs to another object.
+    /// The core's display list, which is valid as long as ``owner``.
+    private nonisolated(unsafe) let displayList: OpaquePointer
+
+    /// The object that keeps the display list, which this value and its line groups share.
+    private let owner: any AnyObject & Sendable
+
+    /// The line groups of the paragraph, from the top.
+    package var lineGroups: LineGroups {
+        LineGroups(displayList, owner: owner)
+    }
+
+    /// Takes ownership of a display list from `rmd_display_list_create`, which stays until this
+    /// value and every copy of its line groups are gone.
+    init(taking displayList: OpaquePointer) {
+        self.init(displayList, owner: DisplayListHandle(displayList))
+    }
+
+    /// Reads a display list that belongs to another object.
     ///
     /// - Parameters:
     ///   - displayList: The core's display list.
     ///   - owner: An object that frees the display list no earlier than its own `deinit`, which may
     ///     run on any thread.
-    /// - Throws: ``CoreFontState/Failure``, as ``init(taking:)`` does.
-    init(
-        _ displayList: OpaquePointer,
-        owner: any AnyObject & Sendable
-    ) throws(CoreFontState.Failure) {
+    init(_ displayList: OpaquePointer, owner: any AnyObject & Sendable) {
         self.displayList = displayList
         self.owner = owner
-        var lineGroups: [LineGroup] = []
-        var count = 0
-        let status = rmd_display_list_line_group_count(displayList, &count)
-        guard status == RMD_OK else {
-            throw .status(status)
-        }
-        lineGroups.reserveCapacity(count)
-        for index in 0..<count {
-            var bytes: UnsafePointer<UInt8>?
-            var length = 0
-            let status = rmd_display_list_line_group_bytes(displayList, index, &bytes, &length)
-            guard status == RMD_OK, let bytes else {
-                throw .status(status)
-            }
-            do {
-                lineGroups.append(
-                    try LineGroup(
-                        bytes: LineGroupBytes(
-                            borrowing: UnsafeBufferPointer(start: bytes, count: length),
-                            owner: owner
-                        )
-                    )
-                )
-            } catch {
-                throw .lineGroup(error)
-            }
-        }
-        self.lineGroups = lineGroups
     }
 
     /// Returns the position whose caret lies nearest a point.

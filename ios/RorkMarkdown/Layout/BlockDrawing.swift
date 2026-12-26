@@ -13,8 +13,8 @@ struct BlockDrawing: Sendable {
     /// The lines, and what their text draws besides its glyphs.
     var unit = CoreUnitLayout.empty
 
-    /// The fonts of the core's font instances that the runs use.
-    var instanceFonts: [UInt16: UIFont] = [:]
+    /// The core's font instances that the runs use, which are few, and their fonts.
+    var instanceFonts: [(instance: UInt16, font: UIFont)] = []
 
     /// The color of the text up to each UTF-16 offset of the block's text, in the order of the
     /// text.
@@ -59,6 +59,11 @@ struct BlockDrawing: Sendable {
     /// lines.
     private func decorations(onLines lines: Range<Int>, scale: CGFloat) -> [RmdUnitRectangle] {
         preparedDecorations[scale] ?? unit.decorations(onLines: lines, scale: scale)
+    }
+
+    /// Returns the font of a font instance, or `nil` for one that no run uses.
+    func font(at instance: UInt16) -> UIFont? {
+        instanceFonts.first { $0.instance == instance }?.font
     }
 
     /// Returns the color of the character at a UTF-16 offset of the block's text.
@@ -124,7 +129,7 @@ struct BlockDrawing: Sendable {
             let baseline = unitLine.offset + CGFloat(line.baseline)
             for runIndex in line.runIndices {
                 let run = group.run(at: runIndex)
-                guard let font = instanceFonts[run.fontInstance], !run.glyphIndices.isEmpty
+                guard let font = font(at: run.fontInstance), !run.glyphIndices.isEmpty
                 else {
                     continue
                 }
@@ -234,8 +239,7 @@ struct BlockDrawing: Sendable {
                 let run = group.run(at: $0)
                 let otherRun = otherGroup.run(at: $1)
                 let start = paragraph.start + run.textRange.lowerBound
-                let font = instanceFonts[run.fontInstance]
-                return font === other.instanceFonts[otherRun.fontInstance]
+                return font(at: run.fontInstance) === other.font(at: otherRun.fontInstance)
                     && run.x == otherRun.x && run.textRange.count == otherRun.textRange.count
                     && start == otherParagraph.start + otherRun.textRange.lowerBound
                     && group.hasGlyphs(of: run, like: otherRun, in: otherGroup)

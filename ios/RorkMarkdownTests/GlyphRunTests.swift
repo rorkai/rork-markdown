@@ -453,21 +453,29 @@ func linesDrawingIntoABandMatchAWalkOverEveryLine() throws {
 }
 
 @Test(
-    "Line heights that reach above earlier lines and below later ones find the lines that draw into a band as a walk over every line finds them"
+    "A search over line heights that reach above earlier lines and below later ones finds the lines in a band as a walk over every line finds them",
+    arguments: [1, 9, 32, 33, 100, 320]
 )
-func lineDrawingHeightsMatchAWalkWhenInkCrossesLines() {
-    let tops: [CGFloat] = [0, 10, -50, 30, 40, 60, 55, 200, 90]
-    let bottoms: [CGFloat] = [10, 20, 30, 300, 50, 70, 65, 210, 100]
-    let heights = LineDrawingHeights(tops: tops, bottoms: bottoms)
+func lineHeightsMatchAWalkWhenInkCrossesLines(lineCount: Int) {
+    let reaches: [Range<CGFloat>] = [
+        0..<10, 0..<10, -70..<10, 0..<270, 0..<10, 10..<20, -5..<5, 60..<60, 10..<20,
+    ]
+    let lines = (0..<lineCount).map { index in
+        let reach = reaches[index % reaches.count]
+        let top = CGFloat(index) * 10
+        return top + reach.lowerBound..<top + reach.upperBound
+    }
+    let heights = LineHeights(lineCount: lineCount) { lines[$0] }
     for unitTop: CGFloat in [0, 1_687.6] {
-        for start in stride(from: unitTop - 80, through: unitTop + 320, by: 4) {
+        for start in stride(from: -80, through: CGFloat(lineCount) * 10 + 280, by: 4) {
             for height: CGFloat in [1, 8, 40] {
-                let band = start..<start + height
-                let drawing = tops.indices.filter {
-                    unitTop + bottoms[$0] > band.lowerBound && unitTop + tops[$0] < band.upperBound
+                let band = unitTop + start..<unitTop + start + height
+                let inside = lines.indices.filter {
+                    unitTop + lines[$0].upperBound > band.lowerBound
+                        && unitTop + lines[$0].lowerBound < band.upperBound
                 }
-                let found = heights.lines(drawingIn: band, placedAt: unitTop)
-                if let first = drawing.first, let last = drawing.last {
+                let found = heights.lines(in: band, placedAt: unitTop) { lines[$0] }
+                if let first = inside.first, let last = inside.last {
                     #expect(found == first..<last + 1, "\(unitTop) \(band)")
                 } else {
                     #expect(found.isEmpty, "\(unitTop) \(band)")

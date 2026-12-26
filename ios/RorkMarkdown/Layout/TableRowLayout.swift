@@ -149,7 +149,7 @@ package final class TableRowLayout: UnitLayout {
     package let headings: [HeadingSpan] = []
     package let listItemStarts: [ListItemStart] = []
     package let quotedText: [QuotedText] = []
-    package let lines: [LaidOutLine]
+    package let lines: LaidOutLines
     package let links: [LinkArea]
     package let formulas: [LaidOutFormula]
     package let drawingBounds: CGRect
@@ -241,14 +241,16 @@ package final class TableRowLayout: UnitLayout {
         self.cells = placed
         text = texts.joined(separator: "\t")
         textLength = placed.last?.end ?? 0
-        lines = placed.flatMap { cell in
-            cell.layout.lines.enumerated().map { index, line in
-                LaidOutLine(
-                    bounds: cell.placed(line.bounds, onLine: index),
-                    baseline: line.baseline + cell.origin.y
-                )
+        lines = LaidOutLines(
+            placed.flatMap { cell in
+                cell.layout.lines.enumerated().map { index, line in
+                    LaidOutLine(
+                        bounds: cell.placed(line.bounds, onLine: index),
+                        baseline: line.baseline + cell.origin.y
+                    )
+                }
             }
-        }
+        )
         links = placed.filter { !Self.shownText(of: $0.layout.text).isEmpty }.flatMap { cell in
             cell.layout.links.map { link in
                 var link = link

@@ -19,9 +19,6 @@ package final class CoreFontState: Sendable {
     package enum Failure: Error, Equatable {
         /// The core returned a status other than `RMD_OK`.
         case status(UInt32)
-
-        /// The core returned a line group that the display list reader rejects.
-        case lineGroup(LineGroupError)
     }
 
     /// A stretch of a paragraph's text that takes one font instance and one text style.
@@ -1002,7 +999,6 @@ package final class CoreFontState: Sendable {
     /// - Throws: ``Failure/status(_:)`` if the core refuses the runs, the formulas, the
     ///   attachments or the style, such as a tab stop that aligns other than left or natural, or a
     ///   math font without a `MATH` table, or if a font cannot shape the text.
-    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
     package func displayList(
         for text: String,
         runs: [StyleRun],
@@ -1114,7 +1110,7 @@ package final class CoreFontState: Sendable {
         guard status == RMD_OK, let displayList else {
             throw .status(status)
         }
-        return try CoreDisplayList(taking: displayList)
+        return CoreDisplayList(taking: displayList)
     }
 
     /// Lays out the text of a unit.
@@ -1308,7 +1304,6 @@ package final class CoreFontState: Sendable {
     ///   - font: The font, which the call adds to the state if ``add(_:)`` has not.
     /// - Returns: The width in points.
     /// - Throws: ``Failure/status(_:)`` if the core refuses the font or cannot shape the text.
-    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
     package func width(of text: String, in font: CTFont) throws(Failure) -> CGFloat {
         try glyphPositions(of: text, in: font).width
     }
@@ -1323,7 +1318,6 @@ package final class CoreFontState: Sendable {
     ///   the line to the origin of the leftmost glyph whose cluster starts there, or `nil` where
     ///   no glyph's cluster starts, as inside a ligature.
     /// - Throws: ``Failure/status(_:)`` if the core refuses the font or cannot shape the text.
-    ///   ``Failure/lineGroup(_:)`` if the core returns a line group that breaks the format.
     package func glyphPositions(
         of text: String,
         in font: CTFont
