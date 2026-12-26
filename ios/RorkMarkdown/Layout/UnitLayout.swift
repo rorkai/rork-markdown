@@ -141,17 +141,13 @@ package protocol UnitLayout: AnyObject {
     /// The rectangle that ``draw(lines:in:for:)`` may paint.
     var drawingBounds: CGRect { get }
 
-    /// Whether ``glyphRuns(lines:)`` and ``rectangles(lines:scale:)`` hold everything that
-    /// ``draw(lines:in:for:)`` draws, so that a glyph atlas can draw the unit in its place.
-    var isDrawableFromRuns: Bool { get }
-
     /// The horizontal extent of the ink that ``glyphRuns(lines:)`` and
     /// ``rectangles(lines:scale:)`` draw for all lines, or `nil` if none of their glyphs and
     /// rectangles has bounds.
     var horizontalInkExtent: ClosedRange<CGFloat>? { get }
 
     /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
-    /// lines, which tell whether a glyph atlas holds their bitmaps.
+    /// lines.
     var largestGlyphInk: LargestGlyphInk { get }
 
     /// The heights of the highest and the lowest ink of the lines, or of their boxes when no line
@@ -368,9 +364,6 @@ package protocol UnitLayout: AnyObject {
 
     /// Returns the glyphs of some of the lines.
     ///
-    /// The glyphs sit where ``draw(lines:in:for:)`` draws them only when ``isDrawableFromRuns`` is
-    /// true.
-    ///
     /// - Parameter range: The indices in ``lines``. Indices outside ``lines`` have no glyphs.
     /// - Returns: The runs in the order of the lines.
     func glyphRuns(lines range: Range<Int>) -> [GlyphRun]
@@ -378,8 +371,7 @@ package protocol UnitLayout: AnyObject {
     /// Returns the rectangles of some of the lines, such as the backgrounds and underlines of
     /// their text.
     ///
-    /// The rectangles match what ``draw(lines:in:for:)`` fills only when ``isDrawableFromRuns``
-    /// is true. A quote rule spans every line of its quote, also outside `range`, while
+    /// A quote rule spans every line of its quote, also outside `range`, while
     /// ``draw(lines:in:for:)`` draws only the part beside the lines in `range`.
     ///
     /// - Parameters:

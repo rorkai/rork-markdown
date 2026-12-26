@@ -1,6 +1,6 @@
 # Text engine
 
-This document designs the text engine that replaced TextKit 2 in the iOS renderer, in the steps that [Migration](#migration) lists. The core lays out all text, as [The renderer today](#the-renderer-today) describes. The repository still holds a glyph rasterizer, an atlas and [shaders](#shaders) for Metal, but no surface draws with them.
+This document designs the text engine that replaced TextKit 2 in the iOS renderer, in the steps that [Migration](#migration) lists. The core lays out all text, as [The renderer today](#the-renderer-today) describes. The renderer draws it with Core Graphics, as [Drawing on iOS](#drawing-on-ios) describes.
 
 It is written for a reader who knows how text engines shape, break and draw text but does not know this repository. Each section states a decision and the alternatives it rejects. [TextEngineMeasurements.md](TextEngineMeasurements.md) owns the measurements. It lists each risk with the measurement that shows it and the bar it must meet, the budgets set before anything is measured, and the numbers measured so far. [Open decisions](#open-decisions) lists what those numbers still have to settle.
 
@@ -425,16 +425,6 @@ Core Animation runs the fade, so nothing draws again and the main thread does no
 
 Changing the alpha of the glyphs in the drawing was the alternative. It draws the tile again in every frame of the fade, on the main thread.
 
-### Shaders
-
-Xcode builds `.metal` sources only with the Metal Toolchain, which has been a separate download since Xcode 26 ([Apple](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components), read 2026-12-15). An app that adds the package must not need it. The shaders are therefore Metal Shading Language source in a Swift string, and `make shaders` compiles that source for iOS devices and for the simulator and writes both libraries into a Swift file as Base64. Only the tests of the glyph renderer load the library today, because no surface draws with Metal.
-
-On the phone, compiling the source took 62 ms on the first launch after an install and 0.5 ms once Metal's shader cache held the shaders, and building the pipelines took 24 ms more on that first launch (iOS 27.0.1, 2026-12-17). The compiled library removes that first compile.
-
-Compiling the source at run time was the alternative, and it costs those 62 ms on the first launch after an install. A resource bundle was the other way to carry the libraries. The check of the C ABI builds the library as a static library, which carries no resources, so a Swift file serves every build. A test fails if the source changed after `make shaders` last ran, so CI needs no Metal Toolchain to keep the libraries current.
-
-Metal Shading Language is a dialect of C++, so [AGENTS.md](../AGENTS.md) names the shader source as an exception to its rule against C and C++. A test draws glyphs with the shaders and compares every pixel with the rasterizer's bitmaps. It passes on the simulators of the hosted CI runner as it does on a local Mac (2026-12-16).
-
 ## Selection, hit testing and accessibility
 
 The surface keeps its `UITextInput` conformance and the system's selection interaction, so the reader gets the same handles, loupe and edit menu. It gives UIKit its bounds as `unobscuredContentRect`, so a finger can also take a handle by the round end that lies above the first line or below the last one. Positions, caret rectangles and selection rectangles come from the core's queries. Word, sentence and paragraph boundaries for the selection gestures still come from the platform's tokenizer over the rendered text, apart from the words that [Math](#math) makes of formulas.
@@ -687,15 +677,13 @@ The layout crate forbids unsafe code, like every crate except the FFI crate. If 
 
 ## Testing text quality
 
-Three kinds of tests check the text.
+Two kinds of tests check the text.
 
 Rust tests check the invariants of layout on any machine, with test fonts that the repository ships. Lines cover the text without gaps or overlaps, and no range splits a grapheme cluster. Caret positions are equivalent as [Geometry queries](#geometry-queries) defines, and layout time grows linearly with the text. The fuzz target streams random replies through layout as well as through the parser.
 
 Golden tests compare with TextKit on the CI simulator. For each sample in a corpus that covers the scripts and styles of [Engineering.md](Engineering.md#text-correctness), the test lays the text out with the core and with TextKit 2. It compares the range of every line across a sweep of widths and every Dynamic Type size, then each glyph's advance with Core Text's, then the pixels within the tolerances that [TextEngineMeasurements.md](TextEngineMeasurements.md#pixel-matrix) sets. Captures use `drawHierarchy(in:afterScreenUpdates:)` or draw into a Core Graphics context. A failing test uploads its images with the result bundle.
 
-Atlas tests delay the GPU's completion, draw from more than one queue, scroll cold through emoji and CJK, and run with an atlas far too small. One revisits an unchanged document after another document has reused its pages. They check the glyphs in the captured pixels, because a frame meter cannot see a wrong glyph.
-
-A run on an iPhone at 120 Hz, with `CADisableMinimumFrameDurationOnPhone` set, gates each step that changes drawing. It records frame counts and presented times as well as the matrix. The simulator cannot stand in for it, because it runs at 60 Hz and reports no presented times (2026-12-15).
+A run on an iPhone at 120 Hz, with `CADisableMinimumFrameDurationOnPhone` set, gates each step that changes drawing. It records frame counts as well as the matrix. The simulator cannot stand in for it, because it runs at 60 Hz (2026-12-15).
 
 Only the tests still use TextKit 2, in a small layout in the test target. The comparison of lines requires a number of matching units for each iOS version, which a run on the simulator counted, and a version without such numbers skips it until a run on that version records them. The comparisons of pixels and of geometry run on every version. A change in Apple's text can therefore fail them with nothing to fix on the library's side.
 

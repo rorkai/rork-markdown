@@ -559,30 +559,6 @@ func sharedFontStateMakesWayForANewOne(fonts: Int, kept: Int) throws {
     #expect((0..<12).prefix { _ in states.stateForLayout() === state }.count == kept)
 }
 
-@Test("Equal fonts of two font states share an identifier, although their hashes can differ")
-func equalFontsOfTwoStatesShareAnIdentifier() throws {
-    func fonts(of texts: [String]) throws -> [CTFont] {
-        let state = try CoreFontState()
-        for text in texts {
-            _ = try coreLayout(of: TestDocument([.paragraph([.text(text)])]), fonts: state)
-        }
-        return (0..<UInt16(state.fontCount)).compactMap { state.font(at: $0) }
-    }
-    let texts = ["漢字", "한국어", "→", "😀"]
-    let picked = try fonts(of: texts)
-    let listed = try fonts(of: ["A\u{E01EF}"] + texts)
-    let instances = FontInstances()
-    let identifiers = picked.map { instances.identifier(for: $0 as UIFont) }
-    var shared: [CTFont] = []
-    for font in listed {
-        for (other, identifier) in zip(picked, identifiers) where CFEqual(font, other) {
-            #expect(instances.identifier(for: font as UIFont) == identifier)
-            shared.append(font)
-        }
-    }
-    #expect(shared.contains { CTFontGetSymbolicTraits($0).contains(.traitColorGlyphs) })
-}
-
 @Test("A layout draws after the font state that it was built with is freed")
 func layoutOutlivesItsFontState() throws {
     let document = TestDocument([.paragraph([.text("Bread 面包 🍞")])])
