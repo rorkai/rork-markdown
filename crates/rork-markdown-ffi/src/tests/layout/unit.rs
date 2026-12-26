@@ -91,6 +91,7 @@ const EMPTY: RmdUnit = RmdUnit {
     context: ptr::null_mut(),
     sized_font: None,
     splits_ligature: None,
+    measured_words: RMD_MEASURED_WORDS_NONE,
     scrolls_formulas: false,
     is_plain_text: false,
 };
@@ -266,6 +267,10 @@ fn a_unit_with_an_invalid_argument_returns_no_layout() {
         },
         RmdUnit {
             styled_paragraphs: short.as_ptr(),
+            ..unit.unit(&plain)
+        },
+        RmdUnit {
+            measured_words: RMD_MEASURED_WORDS_EVERY + 1,
             ..unit.unit(&plain)
         },
         unit.unit(&plain[..1]),

@@ -9,7 +9,7 @@ package struct TableRow {
     ///
     /// The records are a row that holds only the cell. The lines wrap at the width, or not at all
     /// when it is `nil`. Lines that do not wrap start at the left edge.
-    package typealias CellLayout = (_ cell: UnitRecords, _ width: CGFloat?) -> any UnitLayout
+    package typealias CellLayout = (_ cell: UnitRecords, _ width: CGFloat?) -> CoreBlockLayout
 
     private struct Cell {
         let records: UnitRecords
@@ -19,7 +19,7 @@ package struct TableRow {
         let alignment: NSTextAlignment?
 
         /// The text on lines that do not wrap, once it is measured.
-        var layout: (any UnitLayout)?
+        var layout: CoreBlockLayout?
     }
 
     private var cells: [Cell] = []
@@ -158,10 +158,10 @@ package struct TableRow {
         else {
             return 0
         }
-        return (unwrappedLayout(ofColumn: column) as? CoreBlockLayout)?.widestFormulaPiece ?? 0
+        return unwrappedLayout(ofColumn: column).cellMeasures.piece
     }
 
-    private mutating func unwrappedLayout(ofColumn column: Int) -> any UnitLayout {
+    private mutating func unwrappedLayout(ofColumn column: Int) -> CoreBlockLayout {
         let layout = cells[column].layout ?? layOut(cells[column].records, nil)
         cells[column].layout = layout
         return layout
@@ -173,10 +173,7 @@ package struct TableRow {
         guard cells.indices.contains(column) else {
             return TableCellMeasures(text: 0, word: 0)
         }
-        return TableCellMeasures(
-            of: layOut(cells[column].records, nil),
-            isHeader: isHeader
-        )
+        return layOut(cells[column].records, nil).cellMeasures
     }
 
     /// Lays out each cell on lines that do not wrap and returns the widths of its text.
@@ -185,7 +182,7 @@ package struct TableRow {
         for index in cells.indices {
             let layout = layOut(cells[index].records, nil)
             cells[index].layout = layout
-            measures.cells.append(TableCellMeasures(of: layout, isHeader: isHeader))
+            measures.cells.append(layout.cellMeasures)
             if measures.isRightToLeft == nil {
                 measures.isRightToLeft = Self.runsRightToLeft(layout.text)
             }

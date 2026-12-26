@@ -20,17 +20,18 @@ use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle,
     StyleFont, TextStyle,
 };
+use rork_markdown_layout::table::MeasuredWords;
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, TabAlignment, TabStop};
 use rork_markdown_layout::unit::TextRun;
 
 use super::unit::pointer;
 use super::{
-    ParagraphText, RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdFontState,
-    RmdFormulaFonts, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment,
+    ParagraphText, RMD_MEASURED_WORDS_EVERY, RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_NONE,
+    RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdFontState, RmdFormulaFonts,
+    RmdMeasuredWords, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment,
     RmdTextFormula, RmdTextRun, RmdTextShape, RmdUnit, outputs, values, write,
 };
 use crate::reply::RmdLayoutUnit;
-use crate::table::RmdTextRange;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_LAYOUT_FAILED, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED,
     RmdStatus, clear, guarded, panic_if_selected,
@@ -244,7 +245,18 @@ pub struct RmdUnitText {
     shapes: Box<[RmdTextShape]>,
     thematic_breaks: Box<[RmdThematicBreak]>,
     padding: Padding,
+    measured_words: RmdMeasuredWords,
     is_plain_text: bool,
+}
+
+/// A part of a text, in UTF-16 code units from the start of the text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdTextRange {
+    /// The offset where the part starts.
+    pub start: u32,
+    /// The offset where the part ends, which is `start` for an empty one.
+    pub end: u32,
 }
 
 /// The color of a part of a line of code.
@@ -1314,6 +1326,11 @@ impl RmdUnitText {
                 .map(RmdThematicBreak::from)
                 .collect(),
             padding: text.padding,
+            measured_words: match text.measured_words {
+                None => RMD_MEASURED_WORDS_NONE,
+                Some(MeasuredWords::First) => RMD_MEASURED_WORDS_FIRST,
+                Some(MeasuredWords::Every) => RMD_MEASURED_WORDS_EVERY,
+            },
             is_plain_text: options.is_plain_text,
             text: text.text.into_boxed_slice(),
         }
@@ -1338,6 +1355,7 @@ impl RmdUnitText {
                 shape_count: self.shapes.len(),
                 left_padding: self.padding.left,
                 right_padding: self.padding.right,
+                measured_words: self.measured_words,
                 is_plain_text: self.is_plain_text,
                 ..RmdUnit::empty()
             },

@@ -40,7 +40,6 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
     )
     let width: Double = 370
     var height: Double = 0
-    var words = [RmdTextRange](repeating: RmdTextRange(start: 0, end: 0), count: 1)
     let cells = [RmdCellWidths(column: 0, text: 30, word: 30, piece: 0)]
     let metrics = RmdTableMetrics(width: 370, point_size: 17, cell_padding: 24)
     var columnWidths: [Float] = [0]
@@ -57,7 +56,6 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
         rmd_parser_last_error(parser, &message, messageCapacity, &length),
         rmd_text_counts(text, textCount, &counts),
         rmd_estimated_height(textMetrics, counts, width, height, &height),
-        rmd_word_ranges(text, textCount, &words, words.count, &length),
         rmd_table_column_widths(cells, cells.count, columnWidths.count, metrics, &columnWidths),
         rmd_buffer_free(&buffer),
         rmd_parser_free(&parser),
@@ -376,10 +374,15 @@ func withUnit(
         context: context,
         sized_font: sizedFont,
         splits_ligature: splitsLigature,
+        measured_words: measuredWords()[0],
         scrolls_formulas: true,
         is_plain_text: false
     )
     return body(&unit)
+}
+
+func measuredWords() -> [RmdMeasuredWords] {
+    [RMD_MEASURED_WORDS_NONE, RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_EVERY]
 }
 
 func mathExpressionKinds() -> [RmdMathExpressionKind] {

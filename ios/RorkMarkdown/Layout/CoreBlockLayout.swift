@@ -880,35 +880,14 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// The width in whole points of the widest part of a formula that no line can break, or 0 when
-    /// the core typesets no formula here.
-    ///
-    /// A part counts with the space between it and the part before it on its line, which a line
-    /// break between them would leave out.
-    package var widestFormulaPiece: CGFloat {
-        guard !formulas.isEmpty else {
-            return 0
-        }
-        let widths = lines.indices.lazy.flatMap { self.pieces(onLine: $0) }
-            .filter { !$0.isAttachment }
-            .map { CGFloat($0.right - $0.left) }
-        return (widths.max() ?? 0).rounded(.up)
-    }
-
-    /// The UTF-16 offsets of ``text`` where a line can break inside a formula, in order.
-    package var formulaBreaks: [Int] {
-        guard !formulas.isEmpty else {
-            return []
-        }
-        let starts = lines.indices.flatMap { line in
-            let start = paragraphStart(ofLine: line)
-            return pieces(onLine: line).map { start + $0.textRange.lowerBound }
-        }.sorted()
-        return formulas.flatMap { formula in
-            let first = starts.partitioningIndex { $0 >= formula.range.lowerBound }
-            let end = starts.partitioningIndex { $0 >= formula.range.upperBound }
-            return starts[first..<end].dropFirst()
-        }
+    /// The widths that the column of a table cell depends on, or zeros for a cell whose lines wrap
+    /// and for any other text.
+    package var cellMeasures: TableCellMeasures {
+        TableCellMeasures(
+            text: unit.contents.text_width,
+            word: unit.contents.word_width,
+            piece: unit.contents.piece_width
+        )
     }
 
     /// Returns the part of a formula that is wider than a line and has the line to itself, or `nil`

@@ -18,6 +18,7 @@ use crate::analysis::grapheme_cluster_ends;
 use crate::display_list::WritingDirection;
 use crate::reply::{FirstLetter, LayoutUnit, PartContent};
 use crate::style::{FontTraits, LayoutStyle, Padding, StyleFont, TextStyle};
+use crate::table::MeasuredWords;
 use crate::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle, TabAlignment, TabStop};
 use crate::unit::TextRun;
 use crate::unit_text::{StyledParagraphs, right_to_left};
@@ -312,6 +313,9 @@ pub struct BlockText {
     pub leading_spacing: f64,
     /// The space around the text, which the indents of the paragraphs hold.
     pub padding: Padding,
+    /// The words that the column of a table cell depends on, or `None` for other text and for a
+    /// cell whose lines wrap.
+    pub measured_words: Option<MeasuredWords>,
     paragraphs: Vec<Paragraphs>,
 }
 
@@ -603,6 +607,13 @@ impl<'a> Builder<'a> {
             place: Place::Cell,
             ..Inline::default()
         };
+        if self.options.wrapping_width.is_infinite() {
+            self.block.measured_words = Some(if is_header {
+                MeasuredWords::Every
+            } else {
+                MeasuredWords::First
+            });
+        }
         let context = self.context(text, Padding::default());
         self.add_paragraph(&context, |builder, looks, text| {
             builder.add_inlines(cell, inline, text, looks)?;

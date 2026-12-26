@@ -453,7 +453,7 @@ A code block lays out without wrapping, as paragraphs that each hold a stretch o
 
 ### Table columns
 
-The platform lays out each cell on lines that do not wrap and gives the core the width of its text, of one of its words, which `rmd_word_ranges` finds, and of the widest piece of a formula in it. `rmd_table_column_widths` turns them into the widths of the columns.
+The core lays out each cell on lines that do not wrap and measures the width of its text, of its first word or of its widest one in the header row, and of the widest piece of a formula in it. `rmd_table_column_widths` turns these widths of all cells into the widths of the columns.
 
 A table that fits the reply takes just the width of its text, in steps of 8 points for each column as far as they fit. In a wider table, columns with little text keep the width of their text, and the others share the rest equally and wrap. A column that wraps keeps at least 8 em. Two columns of 8 em miss the width of a phone by a few points in larger text, so half the width is enough for a column when it holds 6 em.
 

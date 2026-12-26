@@ -103,7 +103,8 @@ pub use layout::{
     RMD_FONT_TRAIT_MONOSPACED_DIGITS, RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING,
     RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE,
     RMD_LIST_MARKER_COMPLETED_TASK, RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE,
-    RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH, RMD_NO_INDEX,
+    RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH, RMD_MEASURED_WORDS_EVERY,
+    RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_NONE, RMD_NO_INDEX,
     RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
     RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, RMD_PATH_ELEMENT_CLOSE_SUBPATH,
     RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
@@ -116,16 +117,16 @@ pub use layout::{
     RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts,
     RmdFormulaFontsCallback, RmdFormulas, RmdGlyphBounds, RmdGraphemeEdges, RmdImageSizeCallback,
     RmdLayoutStyle, RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule,
-    RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdOutline, RmdPadding,
-    RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPoint, RmdQuote, RmdQuoteStyle,
-    RmdQuotedText, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
+    RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMeasuredWords, RmdOutline,
+    RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPoint, RmdQuote,
+    RmdQuoteStyle, RmdQuotedText, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
     RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun,
     RmdStyledParagraphs, RmdTabAlignment, RmdTabStop, RmdTextAttachment, RmdTextExtent,
-    RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRun,
-    RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit, RmdUnitContents, RmdUnitLayout,
-    RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText, RmdUnitTextContents,
-    RmdUnitTextOptions, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
-    rmd_display_list_closest_position, rmd_display_list_create,
+    RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRange,
+    RmdTextRun, RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit, RmdUnitContents,
+    RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText,
+    RmdUnitTextContents, RmdUnitTextOptions, RmdVariation, RmdWritingDirection,
+    rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
@@ -152,9 +153,7 @@ pub use reply::{
     rmd_reply_layout_show_waiting_text, rmd_reply_layout_unit, rmd_reply_layout_update,
 };
 
-pub use table::{
-    RmdCellWidths, RmdTableMetrics, RmdTextRange, rmd_table_column_widths, rmd_word_ranges,
-};
+pub use table::{RmdCellWidths, RmdTableMetrics, rmd_table_column_widths};
 
 #[cfg(feature = "panic-injection")]
 use injection::panic_if_selected;
@@ -199,7 +198,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 29_u32;
+pub const RMD_ABI_VERSION: u32 = 30_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -337,7 +336,6 @@ enum Function {
     FormulaAccessibilityFree,
     TextCounts,
     EstimatedHeight,
-    WordRanges,
     TableColumnWidths,
 }
 
@@ -1087,7 +1085,6 @@ impl Function {
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
             Self::TextCounts => "rmd_text_counts",
             Self::EstimatedHeight => "rmd_estimated_height",
-            Self::WordRanges => "rmd_word_ranges",
             Self::TableColumnWidths => "rmd_table_column_widths",
         }
     }

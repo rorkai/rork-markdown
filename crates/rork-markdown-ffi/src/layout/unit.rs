@@ -10,7 +10,9 @@ use std::ops::Range;
 use std::ptr;
 use std::sync::{Arc, PoisonError};
 
-use rork_markdown_layout::unit::{self, GlyphInk, Paragraph, TextRun, Unit, UnitLayout};
+use rork_markdown_layout::unit::{
+    self, GlyphInk, Paragraph, TextRun, TextWidths, Unit, UnitLayout,
+};
 use rork_markdown_layout::unit_text::{StyledParagraphs, text_runs};
 
 use super::unit_text::{ParagraphLayout, RmdUnit, TypesetParagraphs, UnitText};
@@ -207,6 +209,15 @@ pub struct RmdUnitContents {
     pub glyph_reach: RmdSpan,
     /// The width of the widest ink of a glyph.
     pub glyph_width: f64,
+    /// The width in whole points of the widest line with the white space at its end.
+    ///
+    /// This width and the two after it are what `rmd_table_column_widths` takes for a cell, and 0
+    /// when the unit names no `measured_words`.
+    pub text_width: f64,
+    /// The width in whole points of the widest of the measured words.
+    pub word_width: f64,
+    /// The width in whole points of the widest piece of a formula, or 0 without formulas.
+    pub piece_width: f64,
     /// Whether a line has a strikethrough or an underline.
     pub is_decorated: bool,
 }
@@ -239,6 +250,8 @@ pub struct RmdUnitLayout {
     formula_rules: Box<[RmdUnitRectangle]>,
     links: Box<[RmdTextExtent]>,
     shapes: Box<[RmdTextExtent]>,
+    /// The widths of the text for the column of a table, or zeros when the unit measures nothing.
+    widths: TextWidths,
     /// What the layout crate gave, without the lists above.
     rest: UnitLayout,
 }
@@ -533,6 +546,7 @@ impl RmdFontState {
                 style: &paragraph.display_list.style,
             })
             .collect();
+        let measures_words = unit.measured_words.is_some();
         let unit = Unit {
             paragraphs: &paragraphs,
             runs: &runs,
@@ -546,6 +560,8 @@ impl RmdFontState {
                 .unwrap_or_else(PoisonError::into_inner),
         );
         let layout = unit::lay_out(&unit, &mut cache);
+        let widths =
+            measures_words.then(|| TextWidths::measure(&unit, &layout.lines, &typeset.words));
         let mut kept = self
             .glyph_ink
             .lock()
@@ -554,13 +570,19 @@ impl RmdFontState {
             *kept = cache;
         }
         drop(kept);
-        Ok(RmdUnitLayout::new(typeset, layout, &shape_runs))
+        let widths = widths.unwrap_or_default();
+        Ok(RmdUnitLayout::new(typeset, layout, widths, &shape_runs))
     }
 }
 
 impl RmdUnitLayout {
     /// Keeps what a unit laid out as. `shape_runs` gives the indices of the runs under each shape.
-    fn new(typeset: TypesetParagraphs, mut layout: UnitLayout, shape_runs: &[Range<u32>]) -> Self {
+    fn new(
+        typeset: TypesetParagraphs,
+        mut layout: UnitLayout,
+        widths: TextWidths,
+        shape_runs: &[Range<u32>],
+    ) -> Self {
         let shapes = extents(&mem::take(&mut layout.shapes));
         Self {
             paragraphs: typeset.paragraphs.into(),
@@ -591,6 +613,7 @@ impl RmdUnitLayout {
                     }))
                 })
                 .collect(),
+            widths,
             rest: layout,
         }
     }
@@ -633,6 +656,9 @@ impl RmdUnitLayout {
                 end: right,
             },
             glyph_width: width,
+            text_width: self.widths.text,
+            word_width: self.widths.word,
+            piece_width: self.widths.piece,
             is_decorated: self.rest.is_decorated(),
         }
     }
@@ -665,6 +691,9 @@ impl RmdUnitContents {
             drawn: NOTHING,
             glyph_reach: NOTHING,
             glyph_width: 0.0,
+            text_width: 0.0,
+            word_width: 0.0,
+            piece_width: 0.0,
             is_decorated: false,
         }
     }

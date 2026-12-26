@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 29u
+#define RMD_ABI_VERSION 30u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -1756,6 +1756,11 @@ typedef bool (*RmdSplitsLigatureCallback)(void *context,
                                           size_t offset);
 
 /**
+ * The words of a unit whose widths `rmd_unit_layout_create` measures.
+ */
+typedef uint32_t RmdMeasuredWords;
+
+/**
  * The text of a block with everything that decides its layout.
  *
  * The paragraphs share one text, in which each of them holds the separator that ends it, a line
@@ -1841,6 +1846,11 @@ typedef struct {
    * Tells which ligatures the core divides, or is null to divide none.
    */
   RmdSplitsLigatureCallback splits_ligature;
+  /**
+   * The words that the layout measures for the column of a table. The styles of such text set no
+   * width at which its lines wrap.
+   */
+  RmdMeasuredWords measured_words;
   /**
    * Whether a part of a formula that is wider than its line scrolls on a card of its own, so
    * that the ink of the unit leaves that line out.
@@ -2397,6 +2407,21 @@ typedef struct {
    */
   double glyph_width;
   /**
+   * The width in whole points of the widest line with the white space at its end.
+   *
+   * This width and the two after it are what `rmd_table_column_widths` takes for a cell, and 0
+   * when the unit names no `measured_words`.
+   */
+  double text_width;
+  /**
+   * The width in whole points of the widest of the measured words.
+   */
+  double word_width;
+  /**
+   * The width in whole points of the widest piece of a formula, or 0 without formulas.
+   */
+  double piece_width;
+  /**
    * Whether a line has a strikethrough or an underline.
    */
   bool is_decorated;
@@ -2725,9 +2750,8 @@ typedef struct {
   /**
    * The width of the widest word in a cell of the header row. In any other cell, the width of
    * the text from its start to the end of its first word, so that white space before the word
-   * counts too. The words are the ranges that `rmd_word_ranges` finds. A word that reaches into
-   * a formula ends where a line can break inside the formula, and each part of it counts as a
-   * word. The width is 0 for a cell without words.
+   * counts too. The width is 0 for a cell without words. `rmd_unit_layout_create` measures the
+   * words that `RmdMeasuredWords` describes.
    */
   float word;
   /**
@@ -3184,6 +3208,22 @@ typedef struct {
  * The rectangle is a rule of a formula, such as the line of a fraction.
  */
 #define RMD_RECTANGLE_RULE 4u
+
+/**
+ * The layout measures nothing for the columns of a table.
+ */
+#define RMD_MEASURED_WORDS_NONE 0u
+
+/**
+ * The layout measures the first word with the text before it on its line, as the column of a cell
+ * below the header row needs it.
+ */
+#define RMD_MEASURED_WORDS_FIRST 1u
+
+/**
+ * The layout measures every word, as the column of a cell in the header row needs them.
+ */
+#define RMD_MEASURED_WORDS_EVERY 2u
 
 /**
  * A paragraph.
@@ -4688,43 +4728,6 @@ RmdStatus rmd_layout_unit_is_equal(const RmdLayoutUnit *first,
  * caller owns and that nothing still reads.
  */
 RmdStatus rmd_layout_unit_free(RmdLayoutUnit **unit);
-
-/**
- * Finds the words that a table column should be wide enough for, in UTF-16 code units. A host
- * measures them for `rmd_table_column_widths`.
- *
- * `text` holds UTF-8 text. A line can end between two of these words. White space and invisible
- * characters at the end of a word do not belong to it, while a no-break space before a word does.
- * No word splits a grapheme cluster. An address such as `https://example.com/docs` is several
- * words, since a line can end after a slash. A soft hyphen does not end a word, although a line
- * can end there. The scripts whose words only a dictionary finds, such as Thai, count as if a line
- * could end between any two of their grapheme clusters. The call reads the source of a formula as
- * plain text, so an unspaced sum such as `x+x+x` is one word, although lines can break between the
- * formula's pieces. A host cuts the ranges at those breaks before it measures them, and gives the
- * width of the widest piece as `piece`.
- *
- * The call writes at most `capacity` ranges to `out_ranges`, in the order of the text, and sets
- * `*out_count` to the number of words, which can exceed `capacity`. A caller that needs only the
- * first word passes room for one. `out_ranges` may be null when `capacity` is 0.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `out_count` is null, when `text` is null with a
- * nonzero length or `out_ranges` is null with a nonzero capacity, and when the text is not UTF-8
- * or is 4 GiB or longer. It reads `text` only while it runs, and it may run on any thread. A
- * panic leaves `*out_count` at 0.
- *
- * # Safety
- *
- * `text` points to `len` readable bytes unless `len` is 0, which stay unchanged during the call.
- * `out_ranges` points to `capacity` writable `RmdTextRange` values unless `capacity` is 0, and
- * they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`,
- * which may be uninitialized. The outputs do not overlap, and nothing else reads or writes them
- * during the call.
- */
-RmdStatus rmd_word_ranges(const uint8_t *text,
-                          size_t len,
-                          RmdTextRange *out_ranges,
-                          size_t capacity,
-                          size_t *out_count);
 
 /**
  * Sets the widths in points of a table's columns, without the padding of its cells.

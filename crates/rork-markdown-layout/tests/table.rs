@@ -1,5 +1,6 @@
 //! Sets the widths of table columns and finds the words that they depend on.
 
+use rork_markdown_layout::analysis::{Analysis, Analyzer};
 use rork_markdown_layout::table::{CellWidths, Error, TableMetrics, column_widths, word_ranges};
 
 const PHONE: TableMetrics = TableMetrics {
@@ -23,9 +24,9 @@ fn cells(columns: usize, widths: &[(f32, f32)]) -> Vec<CellWidths> {
 }
 
 fn words(text: &str) -> Vec<&str> {
-    word_ranges(text)
-        .into_iter()
-        .flatten()
+    let mut analysis = Analysis::new();
+    assert_eq!(Analyzer::new().analyze(text, None, &mut analysis), Ok(()));
+    word_ranges(text, &analysis)
         .map(|range| &text[range])
         .collect()
 }

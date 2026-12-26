@@ -24,7 +24,7 @@ private struct TableSample {
         self.width = width
     }
 
-    func layOut(_ cell: UnitRecords, _ width: CGFloat?) -> any UnitLayout {
+    func layOut(_ cell: UnitRecords, _ width: CGFloat?) -> CoreBlockLayout {
         do {
             return try CoreBlockLayout(
                 records: cell,
@@ -334,20 +334,19 @@ func accentsDrawOverTheBackgroundAbove() throws {
     #expect(canvas(drawing: [0..<2]) == canvas(drawing: [0..<1, 1..<2]))
 }
 
-@Test("Measuring a header cell reads each of its lines from the core once")
-func headerWordsReadTheirLineOnce() throws {
+@Test("The widest word of a header cell counts on any of its lines")
+func widestHeaderWordCountsOnAnyLine() throws {
     let header = String(repeating: "数字列", count: 60)
     let sample = try TableSample("| \(header)<br>Donau 1 |\n|---|")
     let unit = try #require(sample.units.sharedUnits(from: 0, to: .max).first)
-    var layouts: [any UnitLayout] = []
+    var layouts: [CoreBlockLayout] = []
     var row = TableRow(unit: unit) { cell, width in
         let layout = sample.layOut(cell, width)
         layouts.append(layout)
         return layout
     }
     let measures = row.measure()
-    let layout = try #require(layouts.first as? CoreBlockLayout)
-    #expect(layout.clusterReadCount == 2)
+    let layout = try #require(layouts.first)
     let word = try #require(layout.text.range(of: "Donau"))
     let rects = layout.selectionRects(in: try #require(Range(NSRange(word, in: layout.text))))
     #expect(measures.cells[0].word == rects.first?.rect.width.rounded(.up))
