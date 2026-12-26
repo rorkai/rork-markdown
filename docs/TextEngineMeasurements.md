@@ -167,6 +167,7 @@ From 419ade4 on, the benchmark keeps a `MarkdownDocument` for each message, size
 | Run | Turns over 8.3 ms in scroll-transcript | In fling-transcript | In the reversal | Longest turn |
 | --- | --- | --- | --- | --- |
 | Tiles | 0, 1 | 0, 0 | 0, 0 | 8.5 ms |
+
 The documents of these runs were laid out before each run, so no height changed while they measured, and no frame showed a stale row. One run streamed the 318 KB reply, and one scrolled the conversation while it laid out. Their heights changed 220 and 201 times, and no frame showed a row at a height other than its document's. No row was stale or still estimated when a run ended. On an iPhone 16 Pro Max simulator with iOS 27.2, the cold scroll without the handler's invalidation counted 1,331 stale row frames and ended with 200 stale rows.
 
 ## Table columns

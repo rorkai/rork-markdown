@@ -367,7 +367,7 @@ Drawing the text with Metal, from an atlas of glyph images and off the main thre
 
 A tile draws a run of lines of one [unit](#units) and is at most 512 points tall. If the ink of one line or a wide formula is taller, the tiles split it into parts of 512 points. The view keeps tiles for the visible area and for half its height above and below it. It draws the tiles on screen in the same frame as the change that needs them, and the others in the main thread's spare time, the nearest first.
 
-A tile of a paragraph, or of another block apart from a table, keeps its picture when the block lays out again and the tile's lines, their places and their colors come out the same. In a long paragraph that streams, only the tiles that hold changed lines draw again. All tiles draw again when a trait changes that a color can depend on, such as the appearance, the contrast or the size class.
+A tile that draws lines of text keeps its picture when their block lays out again and the lines, their places and their colors come out the same. The tiles of a table draw again instead, and so do those of a formula that scrolls on a card of its own. In a long paragraph that streams, only the tiles that hold changed lines draw again. All tiles draw again when a trait changes that a color can depend on, such as the appearance, the contrast or the size class.
 
 Tiles, backgrounds, code cards and the views of renderers round every height from the same origin, which moves with the text at the top of the visible area. A change above the visible area therefore moves everything below it by the same number of whole pixels, and the text there keeps its pixels.
 
@@ -401,7 +401,7 @@ The frame meter cannot show text and views apart. It measures gaps between displ
 
 The card of a code block is a view with the card's background and border. It holds the row with the language and the copy button, the line below them, and a horizontal scroll view that clips the code to the card's rounded corners. The tiles of the code lie in that scroll view, so they follow a sideways drag or a flick without drawing again.
 
-The tiles of a card are at most 512 points wide. They cover only the part of the code within half the card's width of what the reader sees, however long a line is, and the main thread draws those outside the card in its spare time.
+The tiles of a card are at most 512 points wide. A card keeps only the tiles near the part of the code that the reader sees, however long a line is, and the main thread draws those outside the card in its spare time.
 
 `card-sideways` in the benchmark drags a card's code sideways, flicks it, and pulls it past its start.
 

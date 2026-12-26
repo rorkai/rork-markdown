@@ -84,7 +84,7 @@ func tilesBelowAChangeMoveTogether() async throws {
     let after = pixelTops()
     try #require(before.count > 2 && before.count <= after.count)
     let moves = zip(before, after).map { $1 - $0 }
-    #expect(Set(moves).count == 1, "\(moves)")
+    #expect(Set(moves).count == 1 && moves[0] > 0, "\(moves)")
 }
 
 @MainActor
