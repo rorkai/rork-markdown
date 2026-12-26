@@ -2017,7 +2017,7 @@ func differentPixels(_ drawn: [UInt8], _ expected: [UInt8]) -> Int {
 /// Returns the RGBA pixels, premultiplied and from the top row down, that `render(in:)` of a
 /// surface's layer draws at the display scale.
 @MainActor
-private func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
+func layerPixels(of surface: MarkdownSurfaceView) -> [UInt8] {
     let scale = surface.traitCollection.displayScale
     let width = Int(surface.bounds.width * scale)
     let height = Int(surface.bounds.height * scale)
