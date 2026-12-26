@@ -221,6 +221,20 @@ fn a_row_lies_in_its_columns_with_and_without_its_measured_cells() {
 }
 
 #[test]
+fn a_cell_without_text_has_no_width_in_plain_text() {
+    let _exclusive = exclusive();
+    let test = TestRow::new();
+    let unit = RmdUnit {
+        is_plain_text: true,
+        ..test.unit()
+    };
+    let (status, row) = create_row(test.fonts.state(), Some(&unit));
+    assert_eq!(status, RMD_OK);
+    assert_eq!(widths(row, 3).1[2], [0.0; 3]);
+    free_row(row);
+}
+
+#[test]
 fn a_layout_of_a_row_outlives_the_measured_row_and_the_font_state() {
     let _exclusive = exclusive();
     let test = TestRow::new();
@@ -254,7 +268,15 @@ fn a_row_with_an_invalid_argument_returns_nothing() {
     unpaired_surrogate[5] = 0xD800;
     let [first, second, third] = test.cells;
     let overlapping = [first, RmdCellText { start: 4, ..second }, third];
-    let past_the_end = [first, second, RmdCellText { end: 9, ..third }];
+    let past_the_end = [
+        first,
+        second,
+        RmdCellText {
+            start: 9,
+            end: 9,
+            ..third
+        },
+    ];
     let misaligned = [RmdCellText {
         alignment: RMD_CELL_ALIGNMENT_RIGHT + 1,
         ..first
@@ -313,9 +335,20 @@ fn a_row_with_an_invalid_argument_returns_nothing() {
         let placed = place(state, Some(&unit), row, placement.as_ref());
         assert_eq!(placed, (RMD_INVALID_ARGUMENT, ptr::null_mut()));
     }
+    free_row(row);
+    free_row(short_row);
+}
+
+#[test]
+fn the_row_exports_need_their_outputs() {
+    let _exclusive = exclusive();
+    let test = TestRow::new();
+    let state = test.fonts.state();
+    let unit = test.unit();
+    let row = test.measure();
     let rejected = (RMD_INVALID_ARGUMENT, Vec::new(), 0);
     assert_eq!(widths(ptr::null_mut(), 1), rejected);
-    // SAFETY: The rows have not been freed, and each output can be null.
+    // SAFETY: The row has not been freed, and each output can be null.
     unsafe {
         let row = row.as_ref();
         let status = rmd_table_row_widths(row, ptr::null_mut(), 0, None);
@@ -329,7 +362,6 @@ fn a_row_with_an_invalid_argument_returns_nothing() {
         assert_eq!(status, RMD_INVALID_ARGUMENT);
     }
     free_row(row);
-    free_row(short_row);
 }
 
 #[cfg(feature = "panic-injection")]

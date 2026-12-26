@@ -181,8 +181,8 @@ typedef struct RmdTableRow RmdTableRow;
  *
  * Create one with `rmd_unit_layout_create`, or with `rmd_unit_layout_create_row` for a table row,
  * and free it with `rmd_unit_layout_free`. It never changes and stays valid after the font state
- * that it came from is freed. Every call that takes one, except the free call, may run on any thread
- * at the same time as others.
+ * that it came from is freed. Every call that takes one, except the free call, may run on any
+ * thread at the same time as others.
  */
 typedef struct RmdUnitLayout RmdUnitLayout;
 
@@ -621,13 +621,14 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  * Picks fonts for text that the fonts of a paragraph's runs cannot show, which is usually a
  * wrapper around Core Text's font fallback.
  *
- * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
- * `rmd_unit_layout_create`, and for the width of a list's marker during `rmd_unit_text_create` and
- * `rmd_layout_unit_card_insets`, on the thread that runs that call. Layouts on several threads can
- * call them at the same time, so each one must be safe to call while either runs on another thread. A
- * callback may call `rmd_font_state_add_font` on the same state, such as to add the font it picked
- * and give that font's index, and the core holds no lock of the state while a callback runs.
- * Either callback may be null when the provider has nothing to give that way.
+ * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`,
+ * `rmd_unit_layout_create`, `rmd_table_row_create` and `rmd_unit_layout_create_row`, and for the
+ * width of a list's marker during `rmd_unit_text_create` and `rmd_layout_unit_card_insets`, on the
+ * thread that runs that call. Layouts on several threads can call them at the same time, so each
+ * one must be safe to call while either runs on another thread. A callback may call
+ * `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
+ * font's index, and the core holds no lock of the state while a callback runs. Either callback may
+ * be null when the provider has nothing to give that way.
  *
  * The core calls `release_context` exactly once, after the last call of either callback has
  * returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -708,12 +709,12 @@ typedef void (*RmdLineBreaksCallback)(void *context,
  * Finds line breaks that take a dictionary, which the core does not carry, usually with the
  * platform's own break iterator, such as `CFStringTokenizer` on iOS.
  *
- * The core calls `line_breaks` during `rmd_display_list_create` and `rmd_unit_layout_create`, on
- * the thread that runs that call, each time it lays out a paragraph that has a character of such a
- * script. Layouts on several threads can call it at the same time, so it must be safe to call
- * while it runs on another thread. It calls no function of the core on the state. It may be null,
- * and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
- * after a space.
+ * The core calls `line_breaks` during `rmd_display_list_create`, `rmd_unit_layout_create`,
+ * `rmd_table_row_create` and `rmd_unit_layout_create_row`, on the thread that runs that call, each
+ * time it lays out a paragraph that has a character of such a script. Layouts on several threads
+ * can call it at the same time, so it must be safe to call while it runs on another thread. It
+ * calls no function of the core on the state. It may be null, and the core then breaks such text
+ * only where UAX #14 lets it without a dictionary, such as after a space.
  *
  * The core calls `release_context` exactly once, after the last call of `line_breaks` has
  * returned. It runs on whichever thread ends the last use of the iterator, which is the thread
@@ -1762,7 +1763,8 @@ typedef struct {
   uint32_t start;
   /**
    * The offset where the text ends, which is `start` for a cell without text beside other cells.
-   * In a row of one cell, `rmd_unit_text_create` gives a zero-width space to a cell without text.
+   * In a row of one cell, `rmd_unit_text_create` gives a zero-width space to a cell without
+   * text.
    */
   uint32_t end;
   /**
@@ -1778,8 +1780,8 @@ typedef struct {
    */
   uint16_t font;
   /**
-   * Whether the column should be wide enough for every word of the cell, as for one of the header
-   * row, and not only for the first one with the text before it on its line.
+   * Whether the column should be wide enough for every word of the cell, as for one of the
+   * header row, and not only for the first one with the text before it on its line.
    */
   bool measures_every_word;
 } RmdCellText;
@@ -1901,7 +1903,7 @@ typedef struct {
   RmdSplitsLigatureCallback splits_ligature;
   /**
    * Whether a part of a formula that is wider than its line scrolls on a card of its own, so
-   * that the ink of the unit leaves that line out.
+   * that the ink of the unit leaves that line out. In a table row none does.
    */
   bool scrolls_formulas;
   /**
@@ -2313,8 +2315,8 @@ typedef struct {
    */
   double top;
   /**
-   * The height of the line's box with the space below the line, apart from the spacing before the
-   * next paragraph.
+   * The height of the line's box with the space below the line, apart from the spacing before
+   * the next paragraph.
    */
   double height;
   /**
@@ -4585,9 +4587,9 @@ RmdStatus rmd_layout_unit_card_insets(const RmdLayoutUnit *unit,
  *
  * # Safety
  *
- * `state` and `unit` keep the promises that `rmd_unit_layout_create` asks for. `out_row` is null or
- * points to aligned storage for a pointer, which may be uninitialized and which nothing else reads
- * or writes until the call returns.
+ * `state` and `unit` keep the promises that `rmd_unit_layout_create` asks for. `out_row` is null
+ * or points to aligned storage for a pointer, which may be uninitialized and which nothing else
+ * reads or writes until the call returns.
  */
 RmdStatus rmd_table_row_create(const RmdFontState *state,
                                const RmdUnit *unit,
@@ -4625,8 +4627,8 @@ RmdStatus rmd_table_row_widths(const RmdTableRow *row,
  *
  * # Safety
  *
- * `row` is null or points to a null pointer or to a row from `rmd_table_row_create` that the caller
- * owns and that no other call uses.
+ * `row` is null or points to a null pointer or to a row from `rmd_table_row_create` that the
+ * caller owns and that no other call uses.
  */
 RmdStatus rmd_table_row_free(RmdTableRow **row);
 
@@ -4635,9 +4637,10 @@ RmdStatus rmd_table_row_free(RmdTableRow **row);
  *
  * The layout holds the lines of all cells in the order of the text, so the lines of the second
  * cell follow those of the first one although they lie beside them. A cell without text has a line
- * too. The first lines of the cells share a baseline, and each line lies where the alignment of its
- * cell puts the text without the white space at its end. White space can reach past the column, and
- * the backgrounds and the links end at its edges.
+ * too, whose display list holds a character that is not in the text of the row. The first lines of
+ * the cells share a baseline, and each line lies where the alignment of its cell puts the text
+ * without the white space at its end. White space can reach past the column, and the backgrounds
+ * and the links end at its edges.
  *
  * The height holds the ink of every cell, clear of the lines around the row. The layout does not
  * hold those lines or the background of a header row, which the host draws.
@@ -4646,14 +4649,14 @@ RmdStatus rmd_table_row_free(RmdTableRow **row);
  * then keeps its lines. Otherwise the core lays out each cell in its column.
  *
  * With a `least_wrapping_width` above 0, the columns can be too narrow for the row. When text
- * would wrap in a column narrower than that, or a part of a formula that no line can break is wider
- * than its column, the call returns `RMD_OK` and leaves `*out_layout` null.
+ * would wrap in a column narrower than that, or a part of a formula that no line can break is
+ * wider than its column, the call returns `RMD_OK` and leaves `*out_layout` null.
  *
  * The caller owns the layout and releases it with `rmd_unit_layout_free`. The call fails as
- * `rmd_table_row_create` does. It also returns `RMD_INVALID_ARGUMENT` when `placement` is null, has
- * fewer cells than the row or a value that is not finite or, for a width, negative, and when `row`
- * has another number of cells. Only the `text_width` of a cell can be infinite. A panic leaves
- * `*out_layout` null, and there is nothing to free.
+ * `rmd_table_row_create` does. It also returns `RMD_INVALID_ARGUMENT` when `placement` is null,
+ * has fewer cells than the row or a value that is not finite or, for a width, negative, and when
+ * `row` has another number of cells. Only the `text_width` of a cell can be infinite. A panic
+ * leaves `*out_layout` null, and there is nothing to free.
  *
  * # Safety
  *
@@ -4704,8 +4707,8 @@ RmdStatus rmd_unit_layout_create_row(const RmdFontState *state,
  * order inside the text, and each formula inside one paragraph. No run, formula or shape may end
  * or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
  * the text of a paragraph. A unit with `cells` gives `RMD_UNSUPPORTED`, because
- * `rmd_unit_layout_create_row` lays it out. A panic leaves `*out_layout` null, and there is nothing
- * to free.
+ * `rmd_unit_layout_create_row` lays it out. A panic leaves `*out_layout` null, and there is
+ * nothing to free.
  *
  * # Safety
  *
@@ -4745,9 +4748,9 @@ RmdStatus rmd_unit_layout_contents(const RmdUnitLayout *layout, RmdUnitContents 
  * # Safety
  *
  * `layout` is null or a unit layout of this library that is not being freed, and nothing uses the
- * display list of `*out_paragraph` once it is. `out_paragraph` is null or points to aligned storage
- * for the paragraph, which may be uninitialized and which nothing else reads or writes during the
- * call.
+ * display list of `*out_paragraph` once it is. `out_paragraph` is null or points to aligned
+ * storage for the paragraph, which may be uninitialized and which nothing else reads or writes
+ * during the call.
  */
 RmdStatus rmd_unit_layout_paragraph(const RmdUnitLayout *layout,
                                     size_t index,
@@ -4763,8 +4766,8 @@ RmdStatus rmd_unit_layout_paragraph(const RmdUnitLayout *layout,
  * `first_line` on, not with the unit, and lines past the last one of the unit have none.
  *
  * The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
- * number of rectangles, which can exceed `capacity`. A caller whose array was too small calls again
- * with a larger one. `out_rectangles` may be null when `capacity` is 0.
+ * number of rectangles, which can exceed `capacity`. A caller whose array was too small calls
+ * again with a larger one. `out_rectangles` may be null when `capacity` is 0.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_count` is null, when
  * `out_rectangles` is null with a nonzero capacity, and when `scale` is not finite and positive. A

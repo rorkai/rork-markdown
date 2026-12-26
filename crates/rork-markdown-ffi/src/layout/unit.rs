@@ -64,8 +64,8 @@ pub struct RmdSpan {
 pub struct RmdUnitLine {
     /// The top of the line's box.
     pub top: f64,
-    /// The height of the line's box with the space below the line, apart from the spacing before the
-    /// next paragraph.
+    /// The height of the line's box with the space below the line, apart from the spacing before
+    /// the next paragraph.
     pub height: f64,
     /// The left edge of the line's text.
     pub left: f64,
@@ -234,8 +234,8 @@ pub struct RmdUnitParagraph {
 ///
 /// Create one with `rmd_unit_layout_create`, or with `rmd_unit_layout_create_row` for a table row,
 /// and free it with `rmd_unit_layout_free`. It never changes and stays valid after the font state
-/// that it came from is freed. Every call that takes one, except the free call, may run on any thread
-/// at the same time as others.
+/// that it came from is freed. Every call that takes one, except the free call, may run on any
+/// thread at the same time as others.
 #[derive(Debug)]
 pub struct RmdUnitLayout {
     paragraphs: Box<[ParagraphLayout]>,
@@ -282,8 +282,8 @@ pub struct RmdUnitLayout {
 /// order inside the text, and each formula inside one paragraph. No run, formula or shape may end
 /// or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
 /// the text of a paragraph. A unit with `cells` gives `RMD_UNSUPPORTED`, because
-/// `rmd_unit_layout_create_row` lays it out. A panic leaves `*out_layout` null, and there is nothing
-/// to free.
+/// `rmd_unit_layout_create_row` lays it out. A panic leaves `*out_layout` null, and there is
+/// nothing to free.
 ///
 /// # Safety
 ///
@@ -360,9 +360,9 @@ pub unsafe extern "C" fn rmd_unit_layout_contents(
 /// # Safety
 ///
 /// `layout` is null or a unit layout of this library that is not being freed, and nothing uses the
-/// display list of `*out_paragraph` once it is. `out_paragraph` is null or points to aligned storage
-/// for the paragraph, which may be uninitialized and which nothing else reads or writes during the
-/// call.
+/// display list of `*out_paragraph` once it is. `out_paragraph` is null or points to aligned
+/// storage for the paragraph, which may be uninitialized and which nothing else reads or writes
+/// during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_layout_paragraph(
     layout: Option<&RmdUnitLayout>,
@@ -399,8 +399,8 @@ pub unsafe extern "C" fn rmd_unit_layout_paragraph(
 /// `first_line` on, not with the unit, and lines past the last one of the unit have none.
 ///
 /// The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
-/// number of rectangles, which can exceed `capacity`. A caller whose array was too small calls again
-/// with a larger one. `out_rectangles` may be null when `capacity` is 0.
+/// number of rectangles, which can exceed `capacity`. A caller whose array was too small calls
+/// again with a larger one. `out_rectangles` may be null when `capacity` is 0.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_count` is null, when
 /// `out_rectangles` is null with a nonzero capacity, and when `scale` is not finite and positive. A

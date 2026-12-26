@@ -84,9 +84,9 @@ pub struct RmdTableRow {
 ///
 /// # Safety
 ///
-/// `state` and `unit` keep the promises that `rmd_unit_layout_create` asks for. `out_row` is null or
-/// points to aligned storage for a pointer, which may be uninitialized and which nothing else reads
-/// or writes until the call returns.
+/// `state` and `unit` keep the promises that `rmd_unit_layout_create` asks for. `out_row` is null
+/// or points to aligned storage for a pointer, which may be uninitialized and which nothing else
+/// reads or writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_table_row_create(
     state: Option<&RmdFontState>,
@@ -170,8 +170,8 @@ pub unsafe extern "C" fn rmd_table_row_widths(
 ///
 /// # Safety
 ///
-/// `row` is null or points to a null pointer or to a row from `rmd_table_row_create` that the caller
-/// owns and that no other call uses.
+/// `row` is null or points to a null pointer or to a row from `rmd_table_row_create` that the
+/// caller owns and that no other call uses.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_table_row_free(row: Option<&mut *mut RmdTableRow>) -> RmdStatus {
     guarded(RMD_PANIC, || {
@@ -194,9 +194,10 @@ pub unsafe extern "C" fn rmd_table_row_free(row: Option<&mut *mut RmdTableRow>) 
 ///
 /// The layout holds the lines of all cells in the order of the text, so the lines of the second
 /// cell follow those of the first one although they lie beside them. A cell without text has a line
-/// too. The first lines of the cells share a baseline, and each line lies where the alignment of its
-/// cell puts the text without the white space at its end. White space can reach past the column, and
-/// the backgrounds and the links end at its edges.
+/// too, whose display list holds a character that is not in the text of the row. The first lines of
+/// the cells share a baseline, and each line lies where the alignment of its cell puts the text
+/// without the white space at its end. White space can reach past the column, and the backgrounds
+/// and the links end at its edges.
 ///
 /// The height holds the ink of every cell, clear of the lines around the row. The layout does not
 /// hold those lines or the background of a header row, which the host draws.
@@ -205,14 +206,14 @@ pub unsafe extern "C" fn rmd_table_row_free(row: Option<&mut *mut RmdTableRow>) 
 /// then keeps its lines. Otherwise the core lays out each cell in its column.
 ///
 /// With a `least_wrapping_width` above 0, the columns can be too narrow for the row. When text
-/// would wrap in a column narrower than that, or a part of a formula that no line can break is wider
-/// than its column, the call returns `RMD_OK` and leaves `*out_layout` null.
+/// would wrap in a column narrower than that, or a part of a formula that no line can break is
+/// wider than its column, the call returns `RMD_OK` and leaves `*out_layout` null.
 ///
 /// The caller owns the layout and releases it with `rmd_unit_layout_free`. The call fails as
-/// `rmd_table_row_create` does. It also returns `RMD_INVALID_ARGUMENT` when `placement` is null, has
-/// fewer cells than the row or a value that is not finite or, for a width, negative, and when `row`
-/// has another number of cells. Only the `text_width` of a cell can be infinite. A panic leaves
-/// `*out_layout` null, and there is nothing to free.
+/// `rmd_table_row_create` does. It also returns `RMD_INVALID_ARGUMENT` when `placement` is null,
+/// has fewer cells than the row or a value that is not finite or, for a width, negative, and when
+/// `row` has another number of cells. Only the `text_width` of a cell can be infinite. A panic
+/// leaves `*out_layout` null, and there is nothing to free.
 ///
 /// # Safety
 ///
