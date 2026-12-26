@@ -238,10 +238,8 @@ fn joins_cells(unit: &LayoutUnit, cell: Option<usize>, text: &BlockText) -> Resu
         }
         let size = unit.records[index].size.max(1) as usize;
         let own = text.record_ranges.iter().skip(index - first);
-        if own
-            .take(size)
-            .any(|range| range.start < start || range.end > next)
-        {
+        let mut own = own.take(size).filter(|range| !range.is_empty());
+        if own.any(|range| range.start < start || range.end > next) {
             return Err("a record lies outside of its cell".into());
         }
         end = Some(next);
@@ -319,7 +317,7 @@ mod tests {
 
     #[test]
     fn a_row_passes_and_one_whose_cells_or_records_lie_elsewhere_is_refused() {
-        let markdown = "| a<br> | b |\n| - | - |\n";
+        let markdown = "| a<br> | b<br>c |\n| - | - |\n";
         let refusal = |change: fn(&mut BlockText)| {
             let unit = unit(markdown)?;
             let mut text = build(&unit, None)?;

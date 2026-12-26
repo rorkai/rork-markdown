@@ -161,14 +161,18 @@ package struct TableRow {
 
     /// Lays out the cells on lines that do not wrap and returns the widths of their text.
     ///
-    /// The row keeps these lines for ``layout(in:measures:minimumHeight:)``.
+    /// The row keeps these lines for ``layout(in:measures:minimumHeight:)``, unless the core
+    /// refused its look. A simpler text has a font state of its own, and a long table would keep
+    /// one for each row.
     package mutating func measure() -> TableRowMeasures {
         guard let (row, measures) = unwrap(unit.records) else {
             let count = row.map { unit.records.children(of: $0).count } ?? 0
             let nothing = TableCellMeasures(text: 0, word: 0)
             return TableRowMeasures(cells: Array(repeating: nothing, count: count))
         }
-        unwrapped = row
+        if row.simplification == .none {
+            unwrapped = row
+        }
         let characters = row.text.string as NSString
         return TableRowMeasures(
             cells: measures,
