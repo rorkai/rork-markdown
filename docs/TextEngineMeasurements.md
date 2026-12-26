@@ -56,7 +56,7 @@ The matrix covers the 16 samples of the text-correctness corpus in `ios/RorkMark
 
 Both images are drawn at the device's scale in the same color space and compared in 8-bit channels. A pixel differs when any channel differs by more than 2 levels. The share of differing pixels counts the pixels inside the ink bounds of the sample's lines, not the whole image. A localized error fails a cell whatever the share. It is a connected region of more than 4 pixels that each differ by more than 64 levels, which a missing or misplaced glyph leaves and anti-aliasing does not.
 
-A cell passes when its line ranges are identical to TextKit's or differ only by accepted differences, no glyph is missing, no ink is clipped, and the ink bounds of each line are within one device pixel of TextKit's. Its share of differing pixels may be no more than the [drawing baseline](#drawing-baseline) of the same sample. The bold, italic and code rows of the baseline are not yet explained, so they serve as no tolerance until they are explained or brought to zero. Until then those cells use the baseline of the regular sample of the same script.
+A cell passes when its line ranges are identical to TextKit's or differ only by accepted differences, no glyph is missing, no ink is clipped, and the ink bounds of each line are within one device pixel of TextKit's. Its share of differing pixels may be no more than the [drawing baseline](#drawing-baseline) of the same sample, which is zero except for Thai.
 
 ### Accepted line differences
 
@@ -64,7 +64,7 @@ A line range that differs from TextKit's is accepted only when its cause is know
 
 ## Drawing baseline
 
-`GlyphRenderer.draw` draws the glyph runs, backgrounds and quote rules that the layout of a block gives. At a scale of 2, it drew every sample without an outline glyph of an emoji font within two levels of TextKit's drawing in each pixel (iOS 27.2 simulator, 2026-12-16).
+The tests draw each block of their samples with the core and with TextKit, at the standard text size and a scale of 2. Where the lines of both match, no pixel differs by more than two levels, apart from two blocks of Thai text (iOS 27.2 simulator, 2026-12-26). The test lets 900 pixels of a bold Thai heading differ, because Core Text puts the marks of bold letters where they lie on regular ones. It lets 200 pixels of a Thai paragraph differ, because one letter rounds to the next quarter of a pixel.
 
 Each run draws from the origin of its line, because TextKit draws a line from there and Core Graphics moves the image of an emoji to whole pixels from that origin. The glyphs of a run draw in one call, because Core Graphics merges overlapping glyphs of one call in the fonts of some scripts, such as Arabic. The [checks](#checks) record both rules.
 

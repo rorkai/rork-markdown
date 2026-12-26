@@ -286,6 +286,27 @@ let textDecorationSamples: [LayoutSample] = {
 }()
 
 @MainActor
+@Test("Glyphs of a run that overlap merge in a font that Core Graphics merges them in")
+func overlappingGlyphsOfARunMerge() throws {
+    let font = try #require(UIFont(name: "ArialMT", size: 40))
+    let characters = Array("Wmoxe".utf16)
+    var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+    CTFontGetGlyphsForCharacters(font as CTFont, characters, &glyphs, characters.count)
+    let positions = glyphs.indices.map { CGPoint(x: 10 + 13 * CGFloat($0), y: 50.3) }
+    let color = UIColor.red.withAlphaComponent(0.6)
+    func largestAlpha(_ runs: [GlyphRun]) -> UInt8? {
+        let canvas = InkCanvas(width: 100, height: 100) { GlyphRenderer.draw(runs, in: $0) }
+        return stride(from: 3, to: canvas.pixels.count, by: 4).map { canvas.pixels[$0] }.max()
+    }
+    let together = GlyphRun(font: font, glyphs: glyphs, positions: positions, color: color)
+    let apart = zip(glyphs, positions).map {
+        GlyphRun(font: font, glyphs: [$0], positions: [$1], color: color)
+    }
+    #expect(largestAlpha([together]) == 153)
+    #expect(try #require(largestAlpha(apart)) > 200)
+}
+
+@MainActor
 @Test("The first line of a paragraph over 10,240 UTF-16 code units kerns like that of a short one")
 func veryLongParagraphKernsLikeAShortOne() throws {
     let style = LayoutStyle.standard(for: .standard)
@@ -315,7 +336,14 @@ func measuredInkHoldsDrawnInk() throws {
         for sample in samples {
             for layout in try sample.layouts(style: style) {
                 for scale: CGFloat in [1, 2, 3] {
-                    guard let drawn = InkCanvas(layout, scale: scale).inkBounds else {
+                    let canvas = InkCanvas(
+                        width: layout.contentWidth,
+                        height: layout.height,
+                        scale: scale
+                    ) { context in
+                        layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+                    }
+                    guard let drawn = canvas.inkBounds else {
                         continue
                     }
                     let measured = try #require(layout.horizontalInkExtent, "\(sample.name)")
@@ -552,6 +580,14 @@ let drawingSamples: [LayoutSample] = {
         LayoutSample(
             name: "warning sign with a variation selector before a non-joiner",
             document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
+        ),
+        LayoutSample(
+            name: "half of a flag",
+            document: TestDocument([.paragraph([.text("Flag \u{1F1E6}")])])
+        ),
+        LayoutSample(
+            name: "keycap without its last character",
+            document: TestDocument([.paragraph([.text("Step 1\u{FE0F} next")])])
         ),
     ] + listMarkerSamples + textDecorationSamples
 }()
