@@ -1,0 +1,71 @@
+import CRorkMarkdown
+
+/// The selected part of a reply, which the core writes as Markdown or as HTML.
+///
+/// The excerpt keeps the units that were on the screen when it was made. It gives the same text
+/// after the reply changes, and any thread can write it.
+struct ReplyExcerpt: Sendable {
+    /// The units that hold the part, in document order.
+    ///
+    /// The first unit of a table or a code block always comes with the others of its block, because
+    /// only that unit holds the header row or the language.
+    let units: [LayoutUnit]
+
+    /// The UTF-16 offsets that the part covers in the source of the reply.
+    ///
+    /// The part holds the marker of a list item if the range holds the start of the item.
+    let range: Range<UInt32>
+
+    /// The start of every copy as HTML, which sets its encoding and asks for the system's body
+    /// font.
+    ///
+    /// iOS 27.2 turns HTML into styled text before a text view or a web page inserts it
+    /// (2026-12-23). Text without a font becomes Times New Roman there, and outside tables it also
+    /// grows. The style prevents both, and the document type makes tables take the style on. An app
+    /// that does not know the font's keyword ignores it and uses its own font.
+    static let opening = """
+        <!DOCTYPE html><meta charset="utf-8">\
+        <body style="font: -apple-system-body; -webkit-text-size-adjust: none">
+        """
+
+    /// Writes the part as Markdown, as `rmd_layout_units_export` describes.
+    ///
+    /// - Returns: The Markdown, or `nil` if the core fails.
+    func markdown() -> String? {
+        written(as: RMD_EXPORT_MARKDOWN)
+    }
+
+    /// Writes the part as HTML, for apps that paste text with its formatting.
+    ///
+    /// - Returns: The HTML after the ``opening``, or `nil` when the text has no formatting and if the
+    ///   core fails.
+    func html() -> String? {
+        guard let html = written(as: RMD_EXPORT_HTML), !html.isEmpty else {
+            return nil
+        }
+        return Self.opening + html
+    }
+
+    private func written(as format: RmdExportFormat) -> String? {
+        var buffer: OpaquePointer?
+        defer {
+            _ = rmd_buffer_free(&buffer)
+        }
+        let status = LayoutUnit.withPointers(to: units) { units in
+            rmd_layout_units_export(
+                units,
+                units.count,
+                range.lowerBound,
+                range.upperBound,
+                format,
+                &buffer
+            )
+        }
+        var bytes: UnsafePointer<UInt8>?
+        var count = 0
+        guard status == RMD_OK, rmd_buffer_bytes(buffer, &bytes, &count) == RMD_OK else {
+            return nil
+        }
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+    }
+}

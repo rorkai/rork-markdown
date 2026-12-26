@@ -52,9 +52,6 @@
 //! that panics drops the scratch memory it used. A free function is the exception, and the host
 //! calls it only once every other call with the object has returned.
 //!
-//! `rmd_parser_export` checks its arguments and returns `RMD_UNSUPPORTED`, because the core cannot
-//! export yet.
-//!
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
 //! variable holds its name, such as `rmd_parser_append`. The panic comes where the export's own
 //! work begins, after it has cleared its outputs and checked its arguments. `rmd_parser_create`,
@@ -73,6 +70,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
 
 mod accessibility;
+mod excerpt;
 #[cfg(feature = "panic-injection")]
 mod injection;
 mod layout;
@@ -137,6 +135,8 @@ pub use layout::{
     rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
 };
 
+pub use excerpt::{RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RmdExportFormat, rmd_layout_units_export};
+
 pub use reply::{
     RMD_LINES_PER_UNIT, RMD_PART_BLOCK_BITS, RMD_PART_CARD, RMD_PART_MARKER, RMD_PART_NEW,
     RMD_PART_REPLACED, RMD_PART_TEXT, RMD_PART_UNITS_CHANGED, RMD_PLAIN_TEXT_PART, RMD_RECORD_CELL,
@@ -199,7 +199,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 29_u32;
+pub const RMD_ABI_VERSION: u32 = 30_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -232,15 +232,6 @@ const _: () = assert!(
             | RMD_PARSER_MATH_FENCE
 );
 
-/// A format that `rmd_parser_export` writes.
-pub type RmdExportFormat = u32;
-
-/// The export format for the plain text that a reader sees.
-pub const RMD_EXPORT_PLAIN_TEXT: RmdExportFormat = 0_u32;
-
-/// The export format for HTML that escapes all text and attributes and leaves out raw HTML.
-pub const RMD_EXPORT_HTML: RmdExportFormat = 1_u32;
-
 /// A streaming parser for one reply.
 ///
 /// Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
@@ -252,14 +243,15 @@ pub struct RmdParser {
     last_error: RefCell<Vec<u8>>,
 }
 
-/// Bytes that a parser returns, such as a patch or an export.
+/// Bytes that the core returns, such as a patch or the Markdown of a selection.
 ///
 /// The buffer owns its bytes. Read them with `rmd_buffer_bytes` and free the buffer with
-/// `rmd_buffer_free`. The buffer stays valid after its parser is freed.
+/// `rmd_buffer_free`. The buffer stays valid after what it came from is freed.
 #[derive(Debug)]
 pub struct RmdBuffer {
     bytes: Box<[u8]>,
-    _lease: Lease,
+    /// What keeps the parser that returned the buffer busy, or `None` for a buffer of no parser.
+    _lease: Option<Lease>,
 }
 
 /// The core parser of a reply, with what keeps it busy while a buffer is out.
@@ -289,7 +281,6 @@ enum Function {
     Finish,
     Reset,
     Snapshot,
-    Export,
     BufferBytes,
     BufferFree,
     LastError,
@@ -329,6 +320,7 @@ enum Function {
     LayoutUnitContents,
     LayoutUnitCardInsets,
     LayoutUnitIsEqual,
+    LayoutUnitsExport,
     LayoutUnitFree,
     FormulaAccessibilityCreate,
     FormulaAccessibilityExpression,
@@ -516,46 +508,6 @@ pub unsafe extern "C" fn rmd_parser_snapshot(
             return RMD_INVALID_ARGUMENT;
         };
         parser.run(Function::Snapshot, out_buffer, State::snapshot)
-    })
-}
-
-/// Exports a range of the reply as plain text or HTML.
-///
-/// `start` and `end` are UTF-16 offsets into the reply's source text. The range is half-open, so
-/// it covers `start` up to but not including `end`, and an empty range exports nothing. If `start`
-/// is greater than `end` or `end` is past the end of the source, the call returns `RMD_INVALID_ARGUMENT`.
-/// An endpoint inside a grapheme cluster moves outward to the edge of that cluster, so an export
-/// never splits one.
-///
-/// A host maps a selection to these offsets through the source map of each block it touches.
-/// `format` is `RMD_EXPORT_PLAIN_TEXT` or `RMD_EXPORT_HTML`, and any other value returns
-/// `RMD_INVALID_ARGUMENT`. The buffer holds UTF-8.
-///
-/// On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with
-/// `rmd_buffer_free`. The call borrows `parser` only while it runs.
-///
-/// The core cannot export yet, so a call with valid arguments returns `RMD_UNSUPPORTED`.
-///
-/// # Safety
-///
-/// `parser` is null or a parser from `rmd_parser_create` that no other thread is using. `out_buffer` is
-/// null or points to aligned storage for a pointer, which may be uninitialized.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_parser_export(
-    parser: Option<&mut RmdParser>,
-    start: u32,
-    end: u32,
-    format: RmdExportFormat,
-    out_buffer: Option<&mut MaybeUninit<*mut RmdBuffer>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let out_buffer = clear(out_buffer, ptr::null_mut());
-        let (Some(parser), Some(out_buffer)) = (parser, out_buffer) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        parser.run(Function::Export, out_buffer, |state| {
-            state.export(start, end, format)
-        })
     })
 }
 
@@ -966,35 +918,6 @@ impl State {
         }
     }
 
-    fn export(&self, start: u32, end: u32, format: RmdExportFormat) -> Outcome {
-        if let Some(busy) = self.busy(Function::Export) {
-            return busy;
-        }
-        if format != RMD_EXPORT_PLAIN_TEXT && format != RMD_EXPORT_HTML {
-            return Outcome::Failure(
-                RMD_INVALID_ARGUMENT,
-                format!(
-                    "rmd_parser_export got format {format}. Pass RMD_EXPORT_PLAIN_TEXT or \
-                     RMD_EXPORT_HTML."
-                ),
-            );
-        }
-        let length = self.parser.len_utf16();
-        if start > end || usize::try_from(end).map_or(true, |end| end > length) {
-            return Outcome::Failure(
-                RMD_INVALID_ARGUMENT,
-                format!(
-                    "rmd_parser_export got the UTF-16 range {start} to {end}, and the reply holds \
-                     {length} UTF-16 units. Pass a range inside the reply."
-                ),
-            );
-        }
-        Outcome::Failure(
-            RMD_UNSUPPORTED,
-            "rmd_parser_export is not available yet, because the core cannot export.".to_owned(),
-        )
-    }
-
     /// Returns the `RMD_BUSY` outcome while a buffer from this parser is out.
     fn busy(&self, function: Function) -> Option<Outcome> {
         self.buffer_out.load(Ordering::Acquire).then(|| {
@@ -1019,8 +942,18 @@ impl State {
         self.buffer_out.store(true, Ordering::Release);
         Outcome::Buffer(Box::new(RmdBuffer {
             bytes: bytes.into_boxed_slice(),
-            _lease: Lease(Arc::clone(&self.buffer_out)),
+            _lease: Some(Lease(Arc::clone(&self.buffer_out))),
         }))
+    }
+}
+
+impl RmdBuffer {
+    /// Returns a buffer that keeps no parser busy.
+    fn new(text: String) -> Self {
+        Self {
+            bytes: text.into_bytes().into_boxed_slice(),
+            _lease: None,
+        }
     }
 }
 
@@ -1039,7 +972,6 @@ impl Function {
             Self::Finish => "rmd_parser_finish",
             Self::Reset => "rmd_parser_reset",
             Self::Snapshot => "rmd_parser_snapshot",
-            Self::Export => "rmd_parser_export",
             Self::BufferBytes => "rmd_buffer_bytes",
             Self::BufferFree => "rmd_buffer_free",
             Self::LastError => "rmd_parser_last_error",
@@ -1079,6 +1011,7 @@ impl Function {
             Self::LayoutUnitContents => "rmd_layout_unit_contents",
             Self::LayoutUnitCardInsets => "rmd_layout_unit_card_insets",
             Self::LayoutUnitIsEqual => "rmd_layout_unit_is_equal",
+            Self::LayoutUnitsExport => "rmd_layout_units_export",
             Self::LayoutUnitFree => "rmd_layout_unit_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",
             Self::FormulaAccessibilityExpression => "rmd_formula_accessibility_expression",

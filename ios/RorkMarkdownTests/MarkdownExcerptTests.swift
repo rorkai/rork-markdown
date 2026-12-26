@@ -352,7 +352,7 @@ func markdownKeepsTheFormatting(sample: MarkdownSample) async throws {
     try #require(range.location != NSNotFound, "The reply shows \(text).")
     let lower = try #require(reply.position(start, movedBy: range.location))
     let upper = try #require(reply.position(lower, movedBy: range.length))
-    #expect(reply.markdownExcerpt(from: lower, to: upper)?.markdown() == sample.markdown)
+    #expect(reply.excerpt(from: lower, to: upper)?.markdown() == sample.markdown)
 }
 
 @MainActor
@@ -379,7 +379,7 @@ func markdownClosesUnfinishedText(reply: String, markdown: String) async throws 
     await document.layout.laidOut()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
-    let excerpt = try #require(document.layout.markdownExcerpt(from: start, to: end))
+    let excerpt = try #require(document.layout.excerpt(from: start, to: end))
     #expect(excerpt.markdown() == markdown)
 }
 
@@ -404,8 +404,8 @@ func markdownCutsTheTextOfAWaitingFormula() async throws {
     let start = try #require(reply.textStart)
     let upper = try #require(await end())
     let lower = try #require(reply.position(upper, movedBy: -1))
-    #expect(reply.markdownExcerpt(from: lower, to: upper)?.markdown() == "b")
-    #expect(reply.markdownExcerpt(from: start, to: upper)?.markdown() == "It costs $a + b")
+    #expect(reply.excerpt(from: lower, to: upper)?.markdown() == "b")
+    #expect(reply.excerpt(from: start, to: upper)?.markdown() == "It costs $a + b")
 }
 
 @MainActor
@@ -416,7 +416,7 @@ func markdownKeepsTheTextOfItsMoment() async throws {
     await document.layout.laidOut()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
-    let excerpt = try #require(document.layout.markdownExcerpt(from: start, to: end))
+    let excerpt = try #require(document.layout.excerpt(from: start, to: end))
     document.update(text: "One **two** three", isComplete: true)
     await document.layout.laidOut()
     #expect(excerpt.markdown() == "One **tw**")
@@ -443,10 +443,10 @@ func markdownFitsTheTextOnTheScreen() async throws {
     jobs.isHolding = true
 
     reply.setStyle(TextSize.largest.style)
-    #expect(reply.markdownExcerpt(from: start, to: upper)?.markdown() == markdown)
-    #expect(reply.copiedHTML(from: start, to: upper) != nil)
+    #expect(reply.excerpt(from: start, to: upper)?.markdown() == markdown)
+    #expect(reply.excerpt(from: start, to: upper)?.html() != nil)
 
     reply.setImageRenderer(nil)
-    #expect(reply.markdownExcerpt(from: start, to: upper)?.markdown() == markdown)
-    #expect(reply.copiedHTML(from: start, to: upper) != nil)
+    #expect(reply.excerpt(from: start, to: upper)?.markdown() == markdown)
+    #expect(reply.excerpt(from: start, to: upper)?.html() != nil)
 }

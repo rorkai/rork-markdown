@@ -195,7 +195,7 @@ impl Builder<'_> {
         } else {
             look.paragraph_spacing
         };
-        let item_count = children(unit, index).count();
+        let item_count = children(&unit.records, index).count();
         let delimiter = delimiter(list);
         let numbers = is_ordered.then(|| ListNumbers {
             digits: self.marker_digits(index, item_count),
@@ -203,7 +203,7 @@ impl Builder<'_> {
         });
         let gutter = self.gutter(look, numbers, context.text.font)?;
         let first_position = self.first_position(index);
-        for (position, item) in (first_position..).zip(children(unit, index)) {
+        for (position, item) in (first_position..).zip(children(&unit.records, index)) {
             let start = self.next_paragraph_start();
             let flags = unit.records[item].flags;
             let kind = if flags & IS_TASK != 0 {
@@ -260,7 +260,7 @@ impl Builder<'_> {
     /// Adds the blocks of a quote or of a list item, `spacing` apart, or an empty paragraph without
     /// any. The markers that wait lie before the first of them.
     fn add_blocks(&mut self, parent: usize, context: &mut Context, spacing: f64) -> Option<()> {
-        let mut blocks = children(self.unit, parent).peekable();
+        let mut blocks = children(&self.unit.records, parent).peekable();
         if blocks.peek().is_none() {
             return self.add_paragraph(context, |_, _, _| Some(()));
         }

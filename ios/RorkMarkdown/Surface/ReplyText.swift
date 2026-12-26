@@ -408,34 +408,8 @@ extension ReplyLayout {
         }
     }
 
-    /// Returns the HTML of the text between two positions, as ``HTMLExcerpt`` describes.
-    ///
-    /// - Returns: `nil` if `end` does not come after `start`, when the text has no formatting, and
-    ///   when ``locatedRecords(of:)`` finds none for a unit.
-    package func copiedHTML(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String? {
-        var blocks: [HTMLExcerpt] = []
-        var last: ReplyUnitID?
-        var isComplete = true
-        forEachUnit(from: start, to: end) { unit, range, _ in
-            guard !range.isEmpty else {
-                return true
-            }
-            guard let excerpt = htmlExcerpt(range, of: unit) else {
-                isComplete = false
-                return false
-            }
-            if let last, last.isInSameBlock(as: unit.id) {
-                blocks[blocks.count - 1].append(excerpt)
-            } else {
-                blocks.append(HTMLExcerpt(excerpt))
-            }
-            last = unit.id
-            return true
-        }
-        return isComplete ? HTMLExcerpt.html(of: blocks) : nil
-    }
-
-    /// Returns the part of the reply between two positions, which can be written as Markdown.
+    /// Returns the part of the reply between two positions, which can be written as Markdown or as
+    /// HTML.
     ///
     /// The call builds only the text of the units that the part cuts again, and collects the others.
     /// It also builds the last one again if that has an image or a waiting formula, because either
@@ -443,10 +417,10 @@ extension ReplyLayout {
     ///
     /// - Returns: `nil` if `end` does not come after `start`, and when ``locatedRecords(of:)`` finds
     ///   no records for a unit that the part cuts.
-    func markdownExcerpt(
+    func excerpt(
         from start: ReplyTextPosition,
         to end: ReplyTextPosition
-    ) -> MarkdownExcerpt? {
+    ) -> ReplyExcerpt? {
         var selected: [(unit: PlacedUnit, shown: LayoutUnit, range: Range<Int>)] = []
         forEachUnit(from: start, to: end) { unit, range, _ in
             if !range.isEmpty, let shown = shownUnit(unit.id)?.unit {
@@ -472,23 +446,18 @@ extension ReplyLayout {
         guard let lower, let upper, lower < upper else {
             return nil
         }
-        var blocks: [MarkdownExcerpt.Block] = []
+        var units: [LayoutUnit] = []
         var above: ReplyUnitID?
         for (unit, shown, _) in selected {
-            if above?.isInSameBlock(as: unit.id) != true {
-                let needsFirst = [.table, .code].contains(shown.records.first?.kind)
-                let first = needsFirst && unit.id.index > 0 ? firstUnit(besides: unit.id) : nil
-                blocks.append(
-                    MarkdownExcerpt.Block(
-                        units: first.map { [$0] } ?? [],
-                        isPlainText: PartID.isPlainText(unit.id.block)
-                    )
-                )
+            let startsBlock = above?.isInSameBlock(as: unit.id) != true
+            let needsFirst = [.table, .code].contains(shown.records.first?.kind)
+            if startsBlock, needsFirst, unit.id.index > 0, let first = firstUnit(besides: unit.id) {
+                units.append(first)
             }
-            blocks[blocks.count - 1].units.append(shown)
+            units.append(shown)
             above = unit.id
         }
-        return MarkdownExcerpt(blocks, in: UInt32(lower)..<UInt32(upper))
+        return ReplyExcerpt(units: units, range: UInt32(lower)..<UInt32(upper))
     }
 
     /// Returns the text of a unit with its places in the source, or `nil` when
@@ -496,41 +465,6 @@ extension ReplyLayout {
     private func sourcedText(of unit: PlacedUnit) -> SourcedText? {
         locatedRecords(of: unit).map { shown, ranges in
             SourcedText(unit.layout.text, of: shown, ranges: ranges)
-        }
-    }
-
-    /// Finds the records behind a range of a unit's text, or returns `nil` when
-    /// ``locatedRecords(of:)`` finds none.
-    private func htmlExcerpt(_ selection: Range<Int>, of unit: PlacedUnit) -> HTMLExcerpt.Unit? {
-        guard let (shown, ranges) = locatedRecords(of: unit) else {
-            return nil
-        }
-        let outer = [Range<Int>?](
-            repeating: 0..<unit.layout.textLength,
-            count: shown.cardContainers.count
-        )
-        return HTMLExcerpt.Unit(
-            shown: shown,
-            ranges: outer + Self.wholeClusters(ranges, in: unit.layout.text),
-            layout: unit.layout,
-            selection: selection
-        )
-    }
-
-    /// Moves each end of a range that lies inside a grapheme cluster to the end of the cluster,
-    /// which looks like the record that it starts in.
-    private static func wholeClusters(_ ranges: [Range<Int>?], in text: String) -> [Range<Int>?] {
-        guard text.utf8.count > text.utf16.count else {
-            return ranges
-        }
-        let clusters = GraphemeClusterBoundaries(of: text)
-        func aligned(_ offset: Int) -> Int {
-            clusters.contains(offset) ? offset : clusters.cluster(containing: offset).upperBound
-        }
-        return ranges.map { range in
-            let start = aligned(range?.lowerBound ?? 0)
-            let end = aligned(range?.upperBound ?? 0)
-            return start < end ? start..<end : nil
         }
     }
 
