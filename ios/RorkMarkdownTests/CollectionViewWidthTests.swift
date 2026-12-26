@@ -71,6 +71,7 @@ private final class ListOfReplies {
                 Markdown(Self.text(ofRow: row, length))
                     .font(length == .short ? .system(size: 60) : .body)
             }
+            .margins(.vertical, 60)
         }
         source = UICollectionViewDiffableDataSource(collectionView: view) {
             $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
