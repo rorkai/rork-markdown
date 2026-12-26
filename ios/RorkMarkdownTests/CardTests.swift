@@ -34,6 +34,20 @@ func tilesDrawACardPulledPastItsStart() async throws {
 }
 
 @MainActor
+@Test("A card pulled past its start returns to it when the touch lifts without a scroll")
+func cardReturnsToItsStartWhenATouchLifts() async throws {
+    let hosted = try await HostedSurface(text: wideCode)
+    let card = try #require(firstCard(of: hosted))
+    card.touchDown()
+    moveContent(of: card, to: -64, in: hosted)
+    #expect(card.contentOffset == -64)
+    card.touchUp()
+    hosted.layOut()
+    #expect(card.contentOffset == 0)
+    try await expectNewSurfaceShowsTheSame(hosted, text: wideCode, offset: 0)
+}
+
+@MainActor
 @Test("A dark mode switch during a drag ends with the card's code in dark colors")
 func darkModeSwitchDuringADragEndsInDarkColors() async throws {
     let hosted = try await HostedSurface(text: wideCode)

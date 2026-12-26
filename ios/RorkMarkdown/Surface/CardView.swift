@@ -44,6 +44,10 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Called when the reader taps the copy button.
     var onCopy: (() -> Void)?
 
+    /// Called when a touch lands on the content or the last touch lifts, and when a scroll of the
+    /// content starts or ends.
+    var onScrollStateChange: (() -> Void)?
+
     /// Tells the card when a touch lands on the content and when the last touch lifts, from the
     /// view that holds the scroll view's pan gesture recognizer.
     package let touchRecognizer = TouchDownRecognizer()
@@ -253,6 +257,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     func prepareForReuse() {
         isHidden = true
         onScroll = nil
+        onScrollStateChange = nil
         onCopy = nil
         showsCopied = false
         isTouched = false
@@ -344,11 +349,16 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// before it drags.
     package func touchDown() {
         isTouched = true
+        onScrollStateChange?()
     }
 
     /// Tells the card that the last touch on its content lifted, as ``touchRecognizer`` does.
     package func touchUp() {
+        guard isTouched else {
+            return
+        }
         isTouched = false
+        onScrollStateChange?()
     }
 
     /// Plays the haptic that confirms a copy.
@@ -376,7 +386,22 @@ package final class CardView: UIView, UIScrollViewDelegate {
         onScroll?(contentOffset)
     }
 
+    package func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        onScrollStateChange?()
+    }
+
+    package func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+        if !willDecelerate {
+            onScrollStateChange?()
+        }
+    }
+
+    package func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        onScrollStateChange?()
+    }
+
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        onScrollStateChange?()
         if isScrollingByPage {
             isScrollingByPage = false
             UIAccessibility.post(notification: .pageScrolled, argument: pageStatus)

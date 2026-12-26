@@ -2610,6 +2610,9 @@ package final class MarkdownSurfaceView: UIView {
         card.onScroll = { [weak self] offset in
             self?.cardDidScroll(id, to: offset)
         }
+        card.onScrollStateChange = { [weak self] in
+            self?.setNeedsLayout()
+        }
         card.onCopy = { [weak self] in
             self?.copyCode(of: id.block)
         }
