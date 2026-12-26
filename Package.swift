@@ -18,7 +18,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "CRorkMarkdown",
-            path: ".build/xcframework/CRorkMarkdown.xcframework"
+            url: "https://github.com/rorkai/rork-markdown/releases/download/0.1.0-beta.8/CRorkMarkdown.xcframework.zip",
+            checksum: "ae51eb5c9027bb41f342214d7d467d35f36f13930050d1cd77b1b77a33bcfdc9"
         ),
         .target(
             name: "RorkMarkdown",
