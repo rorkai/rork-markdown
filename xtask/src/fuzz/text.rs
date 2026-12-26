@@ -60,12 +60,8 @@ struct TestHost;
 
 impl Host for TestHost {
     fn font(&mut self, _font: u32, traits: FontTraits) -> Option<StyleFont> {
-        Some(StyleFont {
-            index: u16::from(traits.is_bold) + 2 * u16::from(traits.is_italic),
-            ascent: 16.0,
-            descent: 4.0,
-            leading: 0.0,
-        })
+        let index = u16::from(traits.is_bold) + 2 * u16::from(traits.is_italic);
+        Some(StyleFont::with_metrics(index, 16.0, 4.0, 0.0))
     }
 
     fn formula_fonts(&mut self, _font: u32) -> Option<u32> {

@@ -233,7 +233,7 @@ impl Builder<'_> {
             return Some(());
         }
         let font = self.font(text.font)?;
-        let (ascent, descent) = (font.ascent.floor(), font.descent.floor());
+        let (ascent, descent) = (font.ascent().floor(), font.descent().floor());
         let line_height = ascent + descent;
         let request = ImageRequest {
             record: index,
@@ -269,7 +269,7 @@ impl Builder<'_> {
         let code_font = self.style.code_span.font.filter(|_| inline.is_code);
         let font = self.face(code_font.unwrap_or(text.font), inline.traits)?;
         Some(TextRun {
-            font: font.index,
+            font: font.index(),
             ..self.colors(inline, text)
         })
     }

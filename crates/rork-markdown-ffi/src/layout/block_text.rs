@@ -442,8 +442,8 @@ pub unsafe extern "C" fn rmd_unit_text_create(
         else {
             return RMD_INVALID_ARGUMENT;
         };
-        // SAFETY: The caller guarantees that `code_colors` points to `code_color_count` readable
-        // values unless that is 0, and `values` checks the null pointer.
+        // SAFETY: The caller guarantees that `code_colors` is null or points to `code_color_count`
+        // readable values, and `values` checks the null pointer.
         let colors = unsafe { values(options.code_colors, options.code_color_count) };
         let count = options.source_formula_count;
         // SAFETY: The caller guarantees the same for `source_formulas`.

@@ -81,7 +81,7 @@ impl Builder<'_> {
         }
         let look = self.colors(inline, text);
         let look = TextRun {
-            font: self.font(text.font)?.index,
+            font: self.font(text.font)?.index(),
             color: self.style.inline_formula_color.unwrap_or(look.color),
             ..look
         };
@@ -114,7 +114,7 @@ impl Builder<'_> {
     ) -> Option<()> {
         let record = &self.unit.records[index];
         let fonts = self.fonts_of_formulas(font);
-        let source_font = self.font(source_font).or_else(|| self.font(font))?.index;
+        let source_font = self.font(source_font).or_else(|| self.font(font))?.index();
         let (opening, closing) = self.delimiters(index, content);
         self.block.formulas.push(Formula {
             range: start..self.block.len(),

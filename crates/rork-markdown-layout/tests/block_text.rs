@@ -131,12 +131,8 @@ impl Host for TestHost {
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
         let bold = if traits.is_bold { 100 } else { 0 };
         let italic = if traits.is_italic { 200 } else { 0 };
-        (!self.lacks_fonts).then_some(StyleFont {
-            index: u16::try_from(font).ok()? + 10 + bold + italic,
-            ascent: 8.5,
-            descent: 1.5,
-            leading: 0.0,
-        })
+        let index = u16::try_from(font).ok()? + 10 + bold + italic;
+        (!self.lacks_fonts).then_some(StyleFont::with_metrics(index, 8.5, 1.5, 0.0))
     }
 
     fn formula_fonts(&mut self, font: u32) -> Option<u32> {
@@ -262,6 +258,16 @@ fn a_line_height_above_that_of_the_font_goes_half_above_and_half_below_the_text(
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_font_whose_descent_is_above_the_baseline_asks_for_lines_down_to_the_baseline() {
+    let font = StyleFont::with_metrics(3, 8.0, -2.0, 5.0);
+    assert_eq!(font.index(), 3);
+    assert_eq!((font.ascent(), font.descent()), (8.0, 0.0));
+    assert_eq!(font.leading(), 3.0);
+    let font = StyleFont::with_metrics(3, -1.0, 2.0, 0.0);
+    assert_eq!((font.ascent(), font.descent()), (0.0, 2.0));
 }
 
 #[test]
