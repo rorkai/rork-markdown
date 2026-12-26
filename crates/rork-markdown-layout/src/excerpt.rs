@@ -1,0 +1,105 @@
+//! A selected part of a reply, written as Markdown or as HTML.
+//!
+//! Both show the same text with the same formatting as the reply. They are written from the records
+//! of the units and not cut out of the source, because the source of a selection can start inside
+//! bold text or below the header row of its table, and would then mean something else.
+//!
+//! A selection is the units that it touches, in the order of the reply, with a range of UTF-16
+//! offsets in the source. The first unit of a table or a code block always comes with the others of
+//! its block, because only that unit holds the header row or the language. The range holds the
+//! marker of a list item if it holds the start of the item. The work grows with the length of the
+//! units and with the depth of their lists and quotes.
+
+mod escape;
+mod html;
+mod joined;
+mod markdown;
+
+use std::ops::Range;
+
+use crate::reply::{LayoutUnit, PLAIN_TEXT_PART};
+
+use html::HtmlWriter;
+use joined::JoinedRecords;
+use markdown::MarkdownWriter;
+
+/// Writes a selection as Markdown.
+///
+/// Blocks have an empty line between them, and none follows the last one. A selection inside a
+/// single block leaves out the lists, quotes and tables around it, except a list whose marker it
+/// holds. A part of a heading alone is only its text, and a part of code within one line is a code
+/// span, so that both paste into a line. Several cells keep the header row of their table, because
+/// Markdown has no table without one. A formula comes whole, and a link holds its destination
+/// itself.
+///
+/// The Markdown is empty when the range holds no text.
+#[must_use]
+pub fn markdown(units: &[&LayoutUnit], range: &Range<u32>) -> String {
+    if range.is_empty() {
+        return String::new();
+    }
+    let blocks = joined_blocks(units);
+    let writers: Vec<MarkdownWriter<'_>> = blocks
+        .iter()
+        .map(|(block, is_plain_text)| MarkdownWriter::new(block, range.clone(), *is_plain_text))
+        .filter(|writer| writer.holds_part(0))
+        .collect();
+    if let [writer] = &writers[..] {
+        return writer.innermost_markdown();
+    }
+    let blocks: Vec<String> = writers.iter().map(|writer| writer.markdown(0)).collect();
+    blocks.join("\n\n")
+}
+
+/// Writes a selection as HTML, for apps that paste text with its formatting.
+///
+/// The HTML has tags for the structure, bold, italic and struck text, code and links. It names no
+/// typeface and no color. A formula is its source, and an image is its alternative text, because an
+/// app would load the picture of an `<img>`. A selection inside one paragraph, heading or table
+/// cell gives only the text with its inline tags, so that it pastes into a line. The lists, quotes
+/// and tables around a selection are left out when it lies in a single block or cell inside them.
+///
+/// Returns `None` when the selection has no formatting. Text without a `<` in its HTML pastes the
+/// same as plain text.
+#[must_use]
+pub fn html(units: &[&LayoutUnit], range: &Range<u32>) -> Option<String> {
+    if range.is_empty() {
+        return None;
+    }
+    let blocks = joined_blocks(units);
+    let writers: Vec<HtmlWriter<'_>> = blocks
+        .iter()
+        .map(|(block, _)| HtmlWriter::new(block, range.clone()))
+        .filter(|writer| writer.is_selected(0))
+        .collect();
+    let mut html = String::new();
+    if let [writer] = &writers[..] {
+        writer.add_innermost(0, &mut html);
+    } else {
+        for writer in &writers {
+            writer.add(0, &mut html);
+        }
+    }
+    html.contains('<').then_some(html)
+}
+
+/// Returns the records of each block, and whether the reply shows its source as it is.
+fn joined_blocks<'a>(units: &[&'a LayoutUnit]) -> Vec<(JoinedRecords<'a>, bool)> {
+    units
+        .chunk_by(|above, below| above.block == below.block)
+        .map(|units| {
+            let is_plain_text = units[0].block & PLAIN_TEXT_PART != 0;
+            (JoinedRecords::new(units), is_plain_text)
+        })
+        .filter(|(block, _)| !block.records().is_empty())
+        .collect()
+}
+
+/// Returns UTF-16 text as a string with a line feed for each CRLF and each carriage return.
+fn with_line_feeds(text: &[u16]) -> String {
+    let text = String::from_utf16_lossy(text);
+    if text.contains('\r') {
+        return text.replace("\r\n", "\n").replace('\r', "\n");
+    }
+    text
+}

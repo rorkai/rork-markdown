@@ -354,7 +354,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
             return nil
         }
         let provider = NSItemProvider()
-        if let html = reply.copiedHTML(from: start, to: end) {
+        if let html = reply.excerpt(from: start, to: end)?.html() {
             provider.registerDataRepresentation(for: .html) { completion in
                 completion(Data(html.utf8), nil)
                 return nil
@@ -392,7 +392,7 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         guard !text.isEmpty else {
             return nil
         }
-        return reply.markdownExcerpt(from: start, to: end)
+        return reply.excerpt(from: start, to: end)
             .map { MarkdownSelection(text: text, excerpt: $0) }
             ?? MarkdownSelection(text: text, markdown: text)
     }

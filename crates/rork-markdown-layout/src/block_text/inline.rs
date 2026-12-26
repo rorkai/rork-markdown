@@ -103,7 +103,7 @@ impl Builder<'_> {
         looks: &mut ParagraphLooks,
     ) -> Option<()> {
         let unit = self.unit;
-        for child in children(unit, parent) {
+        for child in children(&unit.records, parent) {
             let start = self.block.len();
             self.add_inline(child, inline, text, looks)?;
             self.locate(child, start);
@@ -123,7 +123,7 @@ impl Builder<'_> {
         if record.depth >= MAX_DEPTH && record.size != 1 {
             let look = self.look(inline, text)?;
             self.add_text(
-                &segment_text(unit, descendants(unit, index)),
+                &segment_text(unit, &unit.records[descendants(&unit.records, index)]),
                 look,
                 inline,
                 looks,
@@ -312,27 +312,24 @@ fn add_link(unit: &LayoutUnit, links: &mut Vec<Link>, range: Range<u32>, destina
 }
 
 /// Returns the indexes of the children of a record.
-pub(super) fn children(unit: &LayoutUnit, parent: usize) -> impl Iterator<Item = usize> + '_ {
-    let descendants = descendants(unit, parent);
+pub(crate) fn children(records: &[Record], parent: usize) -> impl Iterator<Item = usize> + '_ {
+    let descendants = descendants(records, parent);
     let mut next = descendants.start;
     std::iter::from_fn(move || {
         let child = next;
-        next += size(
-            unit.records
-                .get(child)
-                .filter(|_| child < descendants.end)?,
-        );
+        next += size(records.get(child).filter(|_| child < descendants.end)?);
         Some(child)
     })
 }
 
 /// Returns the indexes of the records under a record.
-pub(super) fn descendants(unit: &LayoutUnit, index: usize) -> Range<usize> {
-    let end = index + size(&unit.records[index]);
-    index + 1..end.min(unit.records.len())
+pub(crate) fn descendants(records: &[Record], index: usize) -> Range<usize> {
+    let end = index + size(&records[index]);
+    index + 1..end.min(records.len())
 }
 
-fn size(record: &Record) -> usize {
+/// Returns the number of records from a record to the next one that lies beside it or above it.
+pub(crate) fn size(record: &Record) -> usize {
     (record.size as usize).max(1)
 }
 
@@ -342,7 +339,7 @@ const fn breaks_line(unit: u16) -> bool {
 }
 
 /// Returns whether inline HTML is a `<br>` tag.
-fn is_break(unit: &LayoutUnit, html: &Record) -> bool {
+pub(crate) fn is_break(unit: &LayoutUnit, html: &Record) -> bool {
     is_line_break(&String::from_utf16_lossy(source(
         unit,
         html.start..html.end,

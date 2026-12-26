@@ -10,7 +10,7 @@ public struct MarkdownSelection: Equatable, Sendable {
     /// Where the Markdown comes from.
     private enum Source: Sendable {
         case text(String)
-        case excerpt(MarkdownExcerpt)
+        case excerpt(ReplyExcerpt)
     }
 
     /// The text as the reader sees it, which Copy gives as plain text.
@@ -38,7 +38,7 @@ public struct MarkdownSelection: Equatable, Sendable {
     public var markdown: String {
         switch source {
         case .text(let text): text
-        case .excerpt(let excerpt): excerpt.markdown()
+        case .excerpt(let excerpt): excerpt.markdown() ?? text
         }
     }
 
@@ -53,7 +53,7 @@ public struct MarkdownSelection: Equatable, Sendable {
     }
 
     /// Creates a selection from the text that Copy gives and the part of the reply that holds it.
-    init(text: String, excerpt: MarkdownExcerpt) {
+    init(text: String, excerpt: ReplyExcerpt) {
         self.text = text
         source = .excerpt(excerpt)
     }

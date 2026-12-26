@@ -7,6 +7,7 @@ use std::thread;
 use super::*;
 
 mod accessibility;
+mod excerpt;
 mod layout;
 mod reply;
 mod table;
@@ -322,10 +323,6 @@ fn a_null_argument_returns_invalid_and_empties_the_outputs() {
             output(|buffer| rmd_parser_snapshot(None, buffer)),
             (RMD_INVALID_ARGUMENT, ptr::null_mut())
         );
-        assert_eq!(
-            output(|buffer| rmd_parser_export(None, 0, 0, RMD_EXPORT_PLAIN_TEXT, buffer)),
-            (RMD_INVALID_ARGUMENT, ptr::null_mut())
-        );
         let mut bytes = MaybeUninit::new(ptr::dangling());
         let mut len = MaybeUninit::new(usize::MAX);
         assert_eq!(
@@ -392,19 +389,13 @@ fn an_injected_panic_poisons_the_parser_and_frees_what_it_interrupts() {
         Function::Finish,
         Function::Reset,
         Function::Snapshot,
-        Function::Export,
     ] {
         let mut host = Host::new();
         let outcome = inject(function, || match function {
             Function::Append => host.append(b"text\n\n"),
             Function::Finish => host.finish(),
             Function::Reset => host.reset(2, b"text\n\n"),
-            Function::Snapshot => host.snapshot(),
-            _ => {
-                let parser = host.parser();
-                // SAFETY: The parser is valid, and `output` passes aligned storage.
-                output(|buffer| unsafe { rmd_parser_export(parser, 0, 0, RMD_EXPORT_HTML, buffer) })
-            }
+            _ => host.snapshot(),
         });
         assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));
         assert_eq!(host.append(b"more"), (RMD_POISONED, ptr::null_mut()));

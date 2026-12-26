@@ -13,7 +13,7 @@ func describe(_ status: RmdStatus) -> String {
     }
 }
 
-func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt32) -> [RmdStatus] {
+func callEveryExport(text: [UInt8], generation: UInt64) -> [RmdStatus] {
     let version: UInt32 = rmd_abi_version()
     let options: [UInt32] = [
         RMD_PARSER_MATH_DOLLAR,
@@ -30,7 +30,6 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
     var length: Int = 0
     var message = [UInt8](repeating: 0, count: 64)
     let messageCapacity: Int = message.count
-    let formats: [RmdExportFormat] = [RMD_EXPORT_PLAIN_TEXT, RMD_EXPORT_HTML]
     var counts = RmdTextCounts(half_ems: 0, lines: 0, paragraphs: 0)
     let textMetrics = RmdTextMetrics(
         point_size: 17,
@@ -51,8 +50,6 @@ func callEveryExport(text: [UInt8], generation: UInt64, start: UInt32, end: UInt
         rmd_parser_finish(parser, &buffer),
         rmd_parser_reset(parser, generation, text, textCount, &buffer),
         rmd_parser_snapshot(parser, &buffer),
-        rmd_parser_export(parser, start, end, formats[0], &buffer),
-        rmd_parser_export(parser, start, end, formats[1], &buffer),
         rmd_buffer_bytes(buffer, &bytes, &length),
         rmd_parser_last_error(parser, &message, messageCapacity, &length),
         rmd_text_counts(text, textCount, &counts),
@@ -620,6 +617,7 @@ func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] 
     var change = RmdReplyChange()
     var contents = RmdLayoutUnitContents()
     var isEqual: Bool = false
+    var excerpt: OpaquePointer?
     var statuses: [RmdStatus] = [
         rmd_reply_layout_create(&layout),
         rmd_reply_layout_update(layout, parser, &change),
@@ -635,6 +633,16 @@ func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] 
         rmd_layout_unit_contents(unit, &contents),
         rmd_layout_unit_is_equal(unit, unit, &isEqual),
     ]
+    let units: [OpaquePointer?] = [unit]
+    let formats: [RmdExportFormat] = [RMD_EXPORT_MARKDOWN, RMD_EXPORT_HTML]
+    let start = contents.text_start
+    let end = start + UInt32(contents.text_length)
+    for format in formats {
+        statuses += [
+            rmd_layout_units_export(units, units.count, start, end, format, &excerpt),
+            rmd_buffer_free(&excerpt),
+        ]
+    }
     let record: RmdRecord? = contents.records?.pointee
     let container: RmdContainer? = contents.containers?.pointee
     let cut: RmdCutContainer? = contents.cuts?.pointee
