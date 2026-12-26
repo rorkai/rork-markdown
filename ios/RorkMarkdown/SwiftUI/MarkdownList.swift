@@ -1,7 +1,7 @@
 public import SwiftUI
 import UIKit
 
-/// The look of the lists of a reply at one level.
+/// The look of the lists of a document at one level.
 ///
 /// A list style receives the default look as `configuration.content` and returns it with the
 /// changes it wants. A property that no style sets keeps the default, which grows with the text
@@ -38,7 +38,7 @@ public struct MarkdownList: Hashable, Sendable {
     /// digits. When the numbers of a list that streams in reach 100 and the width has no room for
     /// three digits, the text of all its items moves further in once, and some lines can wrap again.
     ///
-    /// Indents stop growing at two fifths of the width of the reply, so that a deep list keeps room
+    /// Indents stop growing at two fifths of the width of the view, so that a deep list keeps room
     /// for its text.
     ///
     /// - Parameter width: The distance in points.

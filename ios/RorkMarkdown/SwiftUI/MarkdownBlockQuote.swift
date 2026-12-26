@@ -1,6 +1,6 @@
 public import SwiftUI
 
-/// The look of the quotes of a reply.
+/// The look of the quotes of a document.
 ///
 /// A block quote style receives the default look as `configuration.content` and returns it with the
 /// changes it wants. A property that no style sets keeps the default, which grows with the text
@@ -51,7 +51,7 @@ public struct MarkdownBlockQuote: Hashable, Sendable {
     /// Returns the quote with a distance between the baselines of its lines.
     ///
     /// A line is never shorter than the natural height of its fonts, as
-    /// `lineHeight(_:)` describes for the reply's text.
+    /// `lineHeight(_:)` describes for the document's text.
     public func lineHeight(_ lineHeight: AttributedString.LineHeight) -> MarkdownBlockQuote {
         var quote = self
         quote.lineHeight = lineHeight
@@ -62,7 +62,7 @@ public struct MarkdownBlockQuote: Hashable, Sendable {
     ///
     /// The line of the ``leadingBorder(_:width:)`` lies inside the distance, which is never less
     /// than the width of the line. Each quote in another quote moves its text by the distance once
-    /// more, up to three fifths of the width of the reply.
+    /// more, up to three fifths of the width of the view.
     ///
     /// - Parameter width: The distance in points.
     /// - Returns: A copy of the quote with the indent.

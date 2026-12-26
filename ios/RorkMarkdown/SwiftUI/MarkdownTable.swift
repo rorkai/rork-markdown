@@ -1,10 +1,10 @@
 public import SwiftUI
 
-/// The look of the tables of a reply.
+/// The look of the tables of a document.
 ///
 /// A table style receives the default look of tables as `configuration.content` and returns it with
 /// the changes it wants. A property that no style sets keeps the default. The text takes its
-/// default font, color and line height from the reply's text, and the header row is bold.
+/// default font, color and line height from the document's text, and the header row is bold.
 ///
 /// ```swift
 /// struct ChatTableStyle: MarkdownTableStyle {
@@ -58,7 +58,7 @@ public struct MarkdownTable: Hashable, Sendable {
     /// Returns the table with a distance between the baselines of the lines in a cell.
     ///
     /// A line is never shorter than the natural height of its fonts, as
-    /// `lineHeight(_:)` describes for the reply's text.
+    /// `lineHeight(_:)` describes for the document's text.
     public func lineHeight(_ lineHeight: AttributedString.LineHeight) -> MarkdownTable {
         var table = self
         table.lineHeight = lineHeight

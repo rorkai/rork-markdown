@@ -2,7 +2,7 @@ public import SwiftUI
 
 /// A type that sets the look of every thematic break in the Markdown views inside a view.
 ///
-/// A thematic break is the line across the reply that `---` draws after an empty line. Apply a
+/// A thematic break is the line across the view that `---` draws after an empty line. Apply a
 /// style with ``SwiftUICore/View/markdownThematicBreakStyle(_:)``. A view calls
 /// ``makeBody(configuration:)`` when it appears and again after the environment changes, not for
 /// every update of its text.
@@ -18,7 +18,7 @@ public import SwiftUI
 /// ```
 ///
 /// The foreground style is the color of the line, also inside a list or a quote. A break at the top
-/// level of the reply is as tall as its line, so its margins and padding are all the space around
+/// level of the text is as tall as its line, so its margins and padding are all the space around
 /// the line. A break has no text, so a font and a line height have no effect on it.
 @MainActor
 @preconcurrency

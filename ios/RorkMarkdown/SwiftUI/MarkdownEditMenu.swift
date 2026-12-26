@@ -4,8 +4,8 @@ public import UIKit
 /// The part of a Markdown view's text that an entry of the edit menu works on.
 ///
 /// It is the text that the reader selected, or the paragraph that VoiceOver reads. The value keeps
-/// the text that was on the screen when the view asked for the menu, also while a reply goes on
-/// growing.
+/// the text that was on the screen when the view asked for the menu, also while the text of
+/// the view goes on growing.
 public struct MarkdownSelection: Equatable, Sendable {
     /// Where the Markdown comes from.
     private enum Source: Sendable {
@@ -25,7 +25,7 @@ public struct MarkdownSelection: Equatable, Sendable {
     ///
     /// The Markdown gives the same text with the same formatting. A selection can start inside bold
     /// text or below the header row of a table, so the Markdown can differ from the source of the
-    /// reply. A selected word of bold text has its own asterisks, several cells are a table with
+    /// text. A selected word of bold text has its own asterisks, several cells are a table with
     /// the header row, and a link holds its address. A formula and an image come whole.
     ///
     /// A selection that stays inside one paragraph or table cell, or takes only a part of one
@@ -52,7 +52,7 @@ public struct MarkdownSelection: Equatable, Sendable {
         source = .text(markdown)
     }
 
-    /// Creates a selection from the text that Copy gives and the part of the reply that holds it.
+    /// Creates a selection from the text that Copy gives and the part of the document that it is.
     init(text: String, excerpt: ReplyExcerpt) {
         self.text = text
         source = .excerpt(excerpt)

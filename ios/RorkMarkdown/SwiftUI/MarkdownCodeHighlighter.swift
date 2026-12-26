@@ -2,14 +2,14 @@ public import SwiftUI
 
 /// A type that colors the code in the code blocks of Markdown views.
 ///
-/// An app that shows code in replies can color it by its syntax. A highlighter receives the
-/// text of one code block with the language that its fence names, and returns the runs of the
-/// text that get a color of their own. Text outside every run keeps the color of the code block
+/// Write a highlighter to color code by its syntax. It receives the text of one code block with
+/// the language that its fence names, and returns the runs of the text that get a color of their
+/// own. Text outside every run keeps the color of the code block
 /// style.
 ///
-/// A Markdown view calls ``highlights(for:)`` off the main actor. While a reply streams, the view
+/// A Markdown view calls ``highlights(for:)`` off the main actor. While the text grows, the view
 /// calls it each time a line of a code block ends, with the text of the block's finished lines,
-/// so the line that is still arriving shows in the code block's color. When the reply is
+/// so the line that is still arriving shows in the code block's color. When the text is
 /// complete, it calls it once more for a block whose last line has no line break. A view runs at
 /// most one call for a block at a time. If more lines end during a call, the view waits for the
 /// call to return and then passes only the newest text.
@@ -44,7 +44,7 @@ public import SwiftUI
 ///     }
 /// }
 ///
-/// Markdown(reply)
+/// Markdown(text)
 ///     .markdownCodeHighlighter(TodoHighlighter())
 /// ```
 public protocol MarkdownCodeHighlighter: Equatable, Sendable {

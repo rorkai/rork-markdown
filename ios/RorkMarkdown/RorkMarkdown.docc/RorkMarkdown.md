@@ -1,12 +1,15 @@
 # ``RorkMarkdown``
 
-Show Markdown that streams in, such as a reply from a language model, in SwiftUI.
+Show Markdown in SwiftUI, whether the text is finished or still being written.
 
 ## Overview
 
-``Markdown`` shows Markdown text in a SwiftUI view. Pass the whole text each time it grows, and
-set `isComplete` once it stops. Until then, the view parses and lays out only the text that an
-update adds. In this example, a model collects the pieces of a reply as they arrive.
+``Markdown`` shows Markdown text in a SwiftUI view. For finished text, such as a saved note or the
+notes of a release, `Markdown(text)` is all you need.
+
+If the text is still being written, pass the whole text each time it grows, and set `isComplete` once
+it stops. Until then, the view parses and lays out only the text that an update adds. In this example,
+the text is the reply of a language model, and an observable class collects its pieces as they arrive.
 
 ```swift
 import RorkMarkdown
@@ -76,10 +79,10 @@ web pages to that menu. The menu is in the language of your app.
 
 The view follows Dynamic Type, Bold Text and Increase Contrast. VoiceOver reads headings, links,
 lists, tables and formulas as what they are, and it offers Copy, or the entries of your app's
-edit menu, as actions of each text.
+edit menu, as actions of the text that the reader can select.
 
 A Markdown view moves the scroll view around it so that the reader keeps following the end of a
-growing reply, or keeps the text in place that they read. If your app sets the content offset
+growing document, or keeps the text in place that they read. If your app sets the content offset
 itself, turn this off with ``SwiftUICore/View/markdownScrollAdjustmentDisabled(_:)``.
 
 ### Changing the look
@@ -102,8 +105,8 @@ and `.tint(_:)`, so these have no effect on the text. Set its colors in one of t
 - Text attributes for a ``MarkdownInlineElement`` set the look of links, code spans and formulas in a
   line, such as their color. Pass them to ``SwiftUICore/View/markdownTextAttributes(_:for:)``.
 - ``SwiftUICore/View/markdownBlockSpacing(_:)`` sets the space between blocks.
-- ``SwiftUICore/View/markdownContentTransition(_:)`` fades in the words and blocks that a reply gains
-  while it streams.
+- ``SwiftUICore/View/markdownContentTransition(_:)`` fades in the words and blocks that a document
+  gains while it grows.
 
 To color code by its syntax, write a ``MarkdownCodeHighlighter`` and pass it to
 ``SwiftUICore/View/markdownCodeHighlighter(_:)``. The library brings none of its own. The view calls it
@@ -119,9 +122,9 @@ renderer to pick.
 - Footnotes are not read. A mark such as `[^1]` shows as text, or as a link if its note is only an
   address.
 - An image in a table cell always shows its alternative text.
-- Once a text nests about 60 quotes or 30 lists in one another, the rest of it shows as plain text.
-- A text of 40 KB or more that opens at once, such as a long finished reply, has an estimated height
-  until its layout is done.
+- Once a document nests about 60 quotes or 30 lists in one another, the rest of it shows as plain
+  text.
+- A document of 40 KB or more that opens at once has an estimated height until its layout is done.
 
 The library runs on iPhone and iPad. It builds for Mac Catalyst, but nothing tests it there, and it
 does not build for macOS, visionOS, tvOS or watchOS. It is in early development, and its API can
@@ -203,8 +206,11 @@ change.
 ### Drawing Code Blocks with Your Own Views
 
 - <doc:DrawingCodeBlocksWithYourOwnViews>
+- ``SwiftUICore/View/markdownCodeBlockRenderer(_:)-(MarkdownCodeBlockRenderer)``
 - ``MarkdownCodeBlockRenderer``
+- ``SwiftUICore/View/markdownCodeBlockRenderer(_:)-(MarkdownStreamingCodeBlockRenderer)``
 - ``MarkdownStreamingCodeBlockRenderer``
+- ``SwiftUICore/View/markdownCodeBlockRenderer(_:)-(MarkdownCodeBlockUIViewRepresentable)``
 - ``MarkdownCodeBlockUIViewRepresentable``
 - ``MarkdownStreamingCode``
 - ``MarkdownCodeLine``

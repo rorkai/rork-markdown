@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Colors the keywords, strings, numbers and comments of a few languages.
 ///
-/// The demo knows a handful of words for each language. That is enough to show colors arriving
-/// line by line while a reply streams. A real app would use a full grammar for each language.
+/// The demo knows a handful of words for each language. That is enough to show colors arriving line
+/// by line while the text grows. A real app would use a full grammar for each language.
 struct DemoCodeHighlighter: MarkdownCodeHighlighter {
     private static let keywords: [String: Set<String>] = [
         "swift": [

@@ -4,7 +4,7 @@ public import SwiftUI
 ///
 /// A block style receives the default look of its blocks as `configuration.content` and returns
 /// it with the changes it wants. A property that no style sets keeps the default. Headings take
-/// their default color and line height from the reply's text, and display formulas take their
+/// their default color and line height from the document's text, and display formulas take their
 /// color from it. Code blocks have a type of their own, ``MarkdownCodeBlock``.
 ///
 /// Inside a list or a quote, a block keeps its font, but gets no padding, background, border or
@@ -55,7 +55,7 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// Returns the block with a distance between the baselines of its lines.
     ///
     /// A line is never shorter than the natural height of its fonts, as
-    /// `lineHeight(_:)` describes for the reply's text.
+    /// `lineHeight(_:)` describes for the document's text.
     public func lineHeight(_ lineHeight: AttributedString.LineHeight) -> MarkdownBlock {
         var block = self
         block.lineHeight = lineHeight
@@ -65,9 +65,9 @@ public struct MarkdownBlock: Hashable, Sendable {
     /// Returns the block with more space between its edges and its text.
     ///
     /// Space at the top or the bottom adds to the spacing between blocks and to any padding the
-    /// block already has. A block at the top or the bottom of the reply keeps its padding there
-    /// too. Space at the leading or trailing edge moves the text in from that edge of the view.
-    /// Text wraps at the narrower width. A background fills the padding as well as the text.
+    /// block already has. A block at the top or the bottom of the document keeps its padding
+    /// there too. Space at the leading or trailing edge moves the text in from that edge of the
+    /// view. Text wraps at the narrower width. A background fills the padding as well as the text.
     ///
     /// ```swift
     /// configuration.content

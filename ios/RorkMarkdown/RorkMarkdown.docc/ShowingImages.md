@@ -1,6 +1,6 @@
 # Showing Images
 
-Draw the images of a reply with a view of your own, without moving the text when one arrives.
+Draw the images of a document with a view of your own, without moving the text when one arrives.
 
 ## Overview
 
@@ -25,7 +25,7 @@ struct PhotoRenderer: MarkdownImageRenderer {
     }
 }
 
-Markdown(reply.text, isComplete: !reply.isWriting)
+Markdown(note.text, isComplete: note.isComplete)
     .markdownImageRenderer(PhotoRenderer())
 ```
 
@@ -41,7 +41,7 @@ states. ``MarkdownImage/isAlone`` tells a photo in a paragraph of its own from a
 words. Fit the picture into the box, or fill the box and clip the picture.
 
 ``MarkdownImage/isAlone`` says only what shares the line. A photo after a label, such as "Cover:", is
-not alone, so look at the address too if your replies hold such photos. While a reply streams, an
+not alone, so look at the address too if your documents hold such photos. While the text grows, an
 icon that starts a line is alone until the text after it arrives, and its box then changes.
 
 The box never changes by itself. If you learn the size of a picture later and want its box to
@@ -64,7 +64,7 @@ images keep their state, so a picture that has loaded stays. If you write `==` y
 to leave a closure out of the comparison, mark it `nonisolated`, as `size(of:in:)` is. Leave out only
 a closure that always does the same, because the view keeps the old renderer when the two are equal.
 
-While a reply streams, an image shows nothing until its whole address has arrived. Its box then
+While the text grows, an image shows nothing until its whole address has arrived. Its box then
 appears at the size that your renderer gives.
 
 ### Show loaded images at once
@@ -149,7 +149,7 @@ sets `photo` when the reader taps.
 ### Keep the text of your view readable
 
 Your view reads the environment of the Markdown view, so its text takes the font and the line height
-that you set there. A line height in points that suits the reply can cut off a larger font. Undo it
+that you set there. A line height in points that suits the Markdown can cut off a larger font. Undo it
 with `lineHeight(nil)` on a view that holds text of its own, such as a notice.
 
 ### Make your view accessible

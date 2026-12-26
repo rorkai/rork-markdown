@@ -51,7 +51,7 @@ public struct MarkdownCodeBlock: Hashable, Sendable {
     /// Returns the code block with a distance between the baselines of its lines.
     ///
     /// A line is never shorter than the natural height of its fonts, as
-    /// `lineHeight(_:)` describes for the reply's text.
+    /// `lineHeight(_:)` describes for the document's text.
     public func lineHeight(_ lineHeight: AttributedString.LineHeight) -> MarkdownCodeBlock {
         var code = self
         code.block = block.lineHeight(lineHeight)
