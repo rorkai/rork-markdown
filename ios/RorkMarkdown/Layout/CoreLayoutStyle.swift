@@ -1,5 +1,5 @@
 import CRorkMarkdown
-package import UIKit
+import UIKit
 
 /// A style with the core's copy of it, which every layout in the style shares.
 ///
