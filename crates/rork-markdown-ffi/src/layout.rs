@@ -101,7 +101,7 @@ pub struct RmdFontState {
     break_iterator: Mutex<Option<Arc<HostBreakIterator>>>,
     math: MathState,
     glyph_ink: Mutex<GlyphInkCache>,
-    marker_widths: MarkerWidths,
+    marker_widths: Mutex<Arc<MarkerWidths>>,
 }
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -513,8 +513,9 @@ pub type RmdCascadeFontCallback = Option<
 /// wrapper around Core Text's font fallback.
 ///
 /// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
-/// `rmd_unit_layout_create`, on the thread that runs that call. Layouts on several threads can call
-/// them at the same time, so each one must be safe to call while either runs on another thread. A
+/// `rmd_unit_layout_create`, and for the width of a list's marker during `rmd_unit_text_create` and
+/// `rmd_layout_unit_card_insets`, on the thread that runs that call. Layouts on several threads can
+/// call them at the same time, so each one must be safe to call while either runs on another thread. A
 /// callback may call `rmd_font_state_add_font` on the same state, such as to add the font it picked
 /// and give that font's index, and the core holds no lock of the state while a callback runs.
 /// Either callback may be null when the provider has nothing to give that way.
@@ -968,7 +969,7 @@ pub unsafe extern "C" fn rmd_font_state_create(
             break_iterator: Mutex::new(None),
             math: MathState::new(),
             glyph_ink: Mutex::default(),
-            marker_widths: MarkerWidths::new(),
+            marker_widths: Mutex::default(),
         });
         panic_if_selected(Function::FontStateCreate);
         *out_state = Box::into_raw(state);
@@ -1217,6 +1218,10 @@ pub unsafe extern "C" fn rmd_font_state_set_fallback_provider(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        *state
+            .marker_widths
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::default();
         drop(earlier);
         RMD_OK
     })
@@ -2090,6 +2095,15 @@ impl RmdFontState {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some())
+    }
+
+    /// Returns the widths of markers that the fallback provider of the state gives.
+    ///
+    /// A new provider comes with a set of its own, which the state holds only after it holds the
+    /// provider. A call that measures with the earlier one therefore never writes into the new set.
+    fn marker_widths(&self) -> Arc<MarkerWidths> {
+        let widths = self.marker_widths.lock();
+        Arc::clone(&widths.unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Returns the state's fonts for a layout that falls back through `provider`.

@@ -206,10 +206,10 @@ final class CoreUnitText: Sendable {
             base: contents.record_ranges,
             count: contents.record_range_count
         ).map { Int($0.start)..<Int($0.end) }
-        guard let cell = records.cell, !ranges.isEmpty else {
+        guard records.isCell, !ranges.isEmpty else {
             return ranges
         }
-        return [0..<contents.unit.text_length] + ranges[cell..<cell + records.count - 1]
+        return [0..<contents.unit.text_length] + ranges
     }
 
     /// The UTF-16 offsets of the paragraphs that hold only a thematic break.

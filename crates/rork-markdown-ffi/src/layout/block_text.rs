@@ -63,7 +63,8 @@ pub const RMD_FONT_TRAIT_ITALIC: RmdFontTraits = 2_u32;
 /// The face whose digits all have one width, as the numbers of ordered lists take it.
 pub const RMD_FONT_TRAIT_MONOSPACED_DIGITS: RmdFontTraits = 4_u32;
 
-/// The depth below the root of a unit from which its text shows records without their structure.
+/// The depth from which a text shows records without their structure, counted from the root of the
+/// block as in `RmdRecord`. A card inside quotes and lists counts them too.
 pub const RMD_MAXIMUM_TEXT_DEPTH: u16 = 32_u16;
 
 const _: () = assert!(RMD_MAXIMUM_TEXT_DEPTH == MAX_DEPTH);
@@ -113,7 +114,8 @@ pub struct RmdListStyle {
     /// numbers of an ordered list always need the room of the widest one with two digits, or with
     /// as many digits as the last one has.
     pub indent: f64,
-    /// The space in points between a marker and the text of its item.
+    /// The space in points between a marker and the text of its item. The core takes at least 1, so
+    /// that the tab after the marker ends at the text.
     pub marker_spacing: f64,
     /// The space in points between the items of a loose list and between the blocks of its items.
     pub paragraph_spacing: f64,
@@ -549,7 +551,8 @@ pub struct RmdUnitTextContents {
     pub list_item_starts: *const RmdListItemStart,
     /// The number of `list_item_starts`.
     pub list_item_start_count: usize,
-    /// What each record of the unit shows, or nothing unless the options ask for it.
+    /// What each record of the unit shows, or nothing unless the options ask for it. The text of a
+    /// cell tells only what the record of the cell and those below it show.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
     /// after the item's marker. It is empty for a record that shows nothing, and it can start or end
@@ -631,7 +634,8 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 ///
 /// The text of a list starts after the widest marker that can stand before it. The state keeps the
 /// widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core
-/// does not hold while it lays out a marker or runs a callback.
+/// does not hold while it lays out a marker or runs a callback. To find the width of a marker, the
+/// call may use the state's fallback provider and the sources of its fonts.
 ///
 /// # Safety
 ///
@@ -691,7 +695,7 @@ pub unsafe extern "C" fn rmd_unit_text_create(
                 shows_images: options.image_size.is_some(),
                 is_plain_text: options.is_plain_text,
                 locates_records: options.locates_records,
-                marker_widths: &state.marker_widths,
+                marker_widths: &state.marker_widths(),
             },
             &mut callbacks,
         );
@@ -771,8 +775,9 @@ pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>)
 /// `*out_count` to the number of containers, which can exceed `capacity`. `out_insets` may be null
 /// when `capacity` is 0.
 ///
-/// The call returns `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the
-/// marker of a list item. It returns `RMD_INVALID_ARGUMENT` when `unit`, `state`, `style`,
+/// As `rmd_unit_text_create`, the call may use the state's fallback provider and the sources of its
+/// fonts to find the width of a marker. It returns `RMD_LAYOUT_FAILED` when `font` finds no font or
+/// the core cannot lay out the marker of a list item. It returns `RMD_INVALID_ARGUMENT` when `unit`, `state`, `style`,
 /// `options`, `out_count`, `font` or `bullet_bounds` is null, and when `out_insets` is null with a
 /// nonzero capacity. A panic leaves `*out_count` at 0.
 ///
@@ -780,7 +785,8 @@ pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>)
 ///
 /// `unit`, `state` and `style` are null or objects of this library that are not being freed.
 /// `options` is null or points to readable options whose callbacks keep the promises of their types
-/// with its `context`. `out_insets` points to `capacity` writable values unless `capacity` is 0, and
+/// with its `context`. The options stay unchanged until the call returns, also while callbacks run.
+/// `out_insets` points to `capacity` writable values unless `capacity` is 0, and
 /// they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
 /// may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
 /// the call.
@@ -815,9 +821,9 @@ pub unsafe extern "C" fn rmd_layout_unit_card_insets(
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::LayoutUnitCardInsets);
-        let widths = &state.marker_widths;
+        let widths = state.marker_widths();
         let unit = unit.unit();
-        let insets = card_insets(unit, &style.style, options.width, widths, &mut callbacks);
+        let insets = card_insets(unit, &style.style, options.width, &widths, &mut callbacks);
         let Some(insets) = insets else {
             return RMD_LAYOUT_FAILED;
         };
@@ -1012,7 +1018,7 @@ impl From<RmdListStyle> for ListStyle {
         let not_negative = |value: f64| (value >= 0.0).then_some(value);
         Self {
             indent: not_negative(list.indent),
-            marker_spacing: list.marker_spacing,
+            marker_spacing: list.marker_spacing.max(1.0),
             paragraph_spacing: list.paragraph_spacing,
             number_color: list.number_color,
             bullet_size: not_negative(list.bullet_size),

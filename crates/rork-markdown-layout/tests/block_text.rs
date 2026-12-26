@@ -963,6 +963,24 @@ fn a_record_shows_its_text_after_the_markers_around_it() -> Result {
 }
 
 #[test]
+fn a_cell_tells_only_what_its_own_records_show() -> Result {
+    let row = &units("| a | **b** c |\n| --- | --- |\n")[0];
+    let cell = row
+        .records
+        .iter()
+        .rposition(|record| record.kind == RecordKind::Cell)
+        .ok_or("no cell")?;
+    let options = BlockTextOptions {
+        cell: Some(cell),
+        locates_records: true,
+        ..*OPTIONS
+    };
+    let ranges = block_with(row, &STYLE, &options)?.record_ranges;
+    assert_eq!(ranges, [0..3, 0..1, 0..1, 1..3]);
+    Ok(())
+}
+
+#[test]
 fn a_card_starts_where_the_text_of_the_lists_and_quotes_around_it_starts() -> Result {
     let mut parser = Parser::new();
     let _ = parser.push(b"- > 1. a\n  >\n  >    ```\n  >    b\n  >    ```\n");

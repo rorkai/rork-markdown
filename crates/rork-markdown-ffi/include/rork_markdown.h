@@ -50,7 +50,8 @@
 #define RMD_PARSER_MATH_ALL 31u
 
 /**
- * The depth below the root of a unit from which its text shows records without their structure.
+ * The depth from which a text shows records without their structure, counted from the root of the
+ * block as in `RmdRecord`. A card inside quotes and lists counts them too.
  */
 #define RMD_MAXIMUM_TEXT_DEPTH 32
 
@@ -611,8 +612,9 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  * wrapper around Core Text's font fallback.
  *
  * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
- * `rmd_unit_layout_create`, on the thread that runs that call. Layouts on several threads can call
- * them at the same time, so each one must be safe to call while either runs on another thread. A
+ * `rmd_unit_layout_create`, and for the width of a list's marker during `rmd_unit_text_create` and
+ * `rmd_layout_unit_card_insets`, on the thread that runs that call. Layouts on several threads can
+ * call them at the same time, so each one must be safe to call while either runs on another thread. A
  * callback may call `rmd_font_state_add_font` on the same state, such as to add the font it picked
  * and give that font's index, and the core holds no lock of the state while a callback runs.
  * Either callback may be null when the provider has nothing to give that way.
@@ -1234,7 +1236,8 @@ typedef struct {
    */
   double indent;
   /**
-   * The space in points between a marker and the text of its item.
+   * The space in points between a marker and the text of its item. The core takes at least 1, so
+   * that the tab after the marker ends at the text.
    */
   double marker_spacing;
   /**
@@ -2125,7 +2128,8 @@ typedef struct {
    */
   size_t list_item_start_count;
   /**
-   * What each record of the unit shows, or nothing unless the options ask for it.
+   * What each record of the unit shows, or nothing unless the options ask for it. The text of a
+   * cell tells only what the record of the cell and those below it show.
    *
    * The range of a list starts with its first marker, and that of a block inside an item starts
    * after the item's marker. It is empty for a record that shows nothing, and it can start or end
@@ -4319,7 +4323,8 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  *
  * The text of a list starts after the widest marker that can stand before it. The state keeps the
  * widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core
- * does not hold while it lays out a marker or runs a callback.
+ * does not hold while it lays out a marker or runs a callback. To find the width of a marker, the
+ * call may use the state's fallback provider and the sources of its fonts.
  *
  * # Safety
  *
@@ -4376,8 +4381,9 @@ RmdStatus rmd_unit_text_free(RmdUnitText **text);
  * `*out_count` to the number of containers, which can exceed `capacity`. `out_insets` may be null
  * when `capacity` is 0.
  *
- * The call returns `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the
- * marker of a list item. It returns `RMD_INVALID_ARGUMENT` when `unit`, `state`, `style`,
+ * As `rmd_unit_text_create`, the call may use the state's fallback provider and the sources of its
+ * fonts to find the width of a marker. It returns `RMD_LAYOUT_FAILED` when `font` finds no font or
+ * the core cannot lay out the marker of a list item. It returns `RMD_INVALID_ARGUMENT` when `unit`, `state`, `style`,
  * `options`, `out_count`, `font` or `bullet_bounds` is null, and when `out_insets` is null with a
  * nonzero capacity. A panic leaves `*out_count` at 0.
  *
@@ -4385,7 +4391,8 @@ RmdStatus rmd_unit_text_free(RmdUnitText **text);
  *
  * `unit`, `state` and `style` are null or objects of this library that are not being freed.
  * `options` is null or points to readable options whose callbacks keep the promises of their types
- * with its `context`. `out_insets` points to `capacity` writable values unless `capacity` is 0, and
+ * with its `context`. The options stay unchanged until the call returns, also while callbacks run.
+ * `out_insets` points to `capacity` writable values unless `capacity` is 0, and
  * they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
  * may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
  * the call.

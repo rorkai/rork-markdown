@@ -40,10 +40,11 @@ const ZERO_WIDTH_SPACE: u16 = 0x200B;
 /// U+2028 LINE SEPARATOR, which breaks a line inside a paragraph.
 const LINE_SEPARATOR: u16 = 0x2028;
 
-/// The depth below the root of the unit from which records lose their structure.
+/// The depth from which records lose their structure, counted from the root of the block as in
+/// [`Record::depth`].
 ///
 /// The text of a record at this depth or deeper shows as plain text, so that the recursion over the
-/// records stays shallow at any nesting depth.
+/// records stays shallow at any nesting depth. A card inside quotes and lists counts them too.
 pub const MAX_DEPTH: u16 = 32;
 
 /// The index of the row in a unit that is a table row, after the record of its table.
@@ -297,7 +298,8 @@ pub struct BlockText {
     pub quoted_text: Vec<QuotedText>,
     /// The places where the text of another list item starts, in the order of the text.
     pub list_item_starts: Vec<ListItemStart>,
-    /// What each record of the unit shows, or nothing unless the options ask for it.
+    /// What each record of the unit shows, or nothing unless the options ask for it. The text of a
+    /// cell tells only what the record of the cell and those below it show.
     ///
     /// The range of a list starts with its first marker, and that of a block inside an item starts
     /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
@@ -415,7 +417,11 @@ impl BlockText {
         }
         let mut builder = Builder::new(unit, style, options, host);
         if options.locates_records {
-            builder.block.record_ranges = vec![0..0; unit.records.len()];
+            let located = match options.cell {
+                Some(cell) => cell..descendants(unit, cell).end,
+                None => 0..unit.records.len(),
+            };
+            builder.block.record_ranges = vec![0..0; located.len()];
         }
         match options.cell {
             Some(cell) => builder.add_cell(cell)?,
@@ -507,13 +513,13 @@ impl<'a> Builder<'a> {
     /// Adds a block, and notes what it shows after the markers that wait for it.
     fn add_block(&mut self, index: usize, context: &Context) -> Option<()> {
         let start = self.next_paragraph_start();
+        let known = self.marker_ends.len();
         self.add_content(index, context, start)?;
         let markers = context.outer_markers.len() + usize::from(context.marker.is_some());
-        let ends = self
-            .marker_ends
-            .binary_search_by_key(&start, |(paragraph, _)| *paragraph);
-        let ends = ends.map_or(&[][..], |found| &self.marker_ends[found].1);
-        let marker_end = ends.iter().take(markers).next_back().copied();
+        let first = self.marker_ends.get(known);
+        let marker_end = first
+            .filter(|(paragraph, _)| *paragraph == start)
+            .and_then(|(_, ends)| ends.iter().take(markers).next_back().copied());
         self.locate(index, marker_end.unwrap_or(start));
         Some(())
     }
@@ -791,7 +797,9 @@ impl<'a> Builder<'a> {
     /// Notes that a record shows the text from an offset on.
     fn locate(&mut self, index: usize, start: u32) {
         let end = self.block.len();
-        if let Some(range) = self.block.record_ranges.get_mut(index) {
+        let position = index.checked_sub(self.options.cell.unwrap_or(0));
+        let range = position.and_then(|position| self.block.record_ranges.get_mut(position));
+        if let Some(range) = range {
             *range = start.min(end)..end;
         }
     }

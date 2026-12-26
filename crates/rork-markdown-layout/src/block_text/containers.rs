@@ -119,6 +119,7 @@ pub fn card_insets(
     };
     let mut level = 0;
     let mut numbers = None;
+    let mut number = 0;
     let mut insets = Vec::with_capacity(unit.card_containers.len());
     for (record, container) in unit.card_containers.iter().zip(&unit.containers) {
         match record.kind {
@@ -133,15 +134,14 @@ pub fn card_insets(
                     digits: container.marker_digits,
                     delimiter: delimiter(record),
                 });
+                number = u64::from(record.values[0]) + u64::from(container.position);
             }
             RecordKind::Item => {
                 let is_ordered = numbers.is_some();
                 let list = style.list(level, is_ordered);
                 let marker = match numbers {
                     _ if record.flags & IS_TASK != 0 => MarkerKind::Task { is_checked: false },
-                    Some(ListNumbers { digits, delimiter }) => {
-                        MarkerKind::Number(10_u64.pow(digits.clamp(1, 10) - 1), delimiter)
-                    }
+                    Some(ListNumbers { delimiter, .. }) => MarkerKind::Number(number, delimiter),
                     None => MarkerKind::Bullet(Bullet::of_level(level)),
                 };
                 let gutter = builder.gutter(list, numbers, font)?;
