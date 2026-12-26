@@ -154,7 +154,11 @@ private let growths = [
 @MainActor
 @Test("Only the text that an update adds is new, whatever its marks turn into", arguments: growths)
 private func findsAddedText(growth: Growth) async throws {
-    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        pause: { _ in await suspendForever() }
+    )
     func show(_ text: String) async throws -> [(text: String, source: SourcedText)] {
         document.update(text: text, isComplete: false)
         await document.layout.laidOut()
