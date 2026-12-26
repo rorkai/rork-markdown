@@ -168,6 +168,9 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// The app's menu for selected text, or `nil` for the menu of the system.
+    package var editMenu: MarkdownEditMenu?
+
     /// Whether the menu of a link to a web page shows a preview, which loads the page.
     package var showsLinkPreviews = false
 
@@ -3900,6 +3903,14 @@ private final class ReaderPlace {
     /// A table view also reports a size that is the same as before, which does not count.
     var scrollsAfterContentGrows = false
 
+    /// Whether a collection view has taken a new width and the main actor has not finished that work.
+    ///
+    /// A reader at the end then follows every change of the content's height. A row can get another
+    /// cell for the new width, and that cell can measure its reply twice before it is on screen,
+    /// first at an estimated height and then at the exact one (iOS 27.2 simulator, 2026-12-26). The
+    /// content takes both heights, but no view on screen changes its own, so none would scroll.
+    private var isSettlingAtNewWidth = false
+
     /// Whether the views also scroll to the end when the app adds other content, such as a row of
     /// buttons below a finished reply.
     ///
@@ -4165,6 +4176,10 @@ private final class ReaderPlace {
         }
         width = scrollView.bounds.width
         observedOffset = scrollView.contentOffset.y
+        isSettlingAtNewWidth = true
+        Task { [weak self] in
+            self?.isSettlingAtNewWidth = false
+        }
     }
 
     /// Notes whether a collection view is at the end of its content, unless it is taking a new
@@ -4538,7 +4553,7 @@ private final class ReaderPlace {
         recognizedGrowth = 0
         let growth = scrollView.contentSize.height - heightBeforeResize
         if growth != 0 {
-            if scrollsAfterContentGrows {
+            if scrollsAfterContentGrows || isSettlingAtNewWidth {
                 scrollsAfterContentGrows = false
                 returnToEnd()
             } else if followsOtherContent {

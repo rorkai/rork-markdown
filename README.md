@@ -105,6 +105,18 @@ Markdown(text, isComplete: isComplete)
 
 The usual source is the reply of a language model. [StreamingReply.swift](ios/Demo/Demo/StreamingReply.swift) in the demo app collects one from a stream.
 
+An app can add entries to the menu of selected text. An entry gets the selection as plain text and as Markdown.
+
+```swift
+Markdown(message.text)
+    .markdownEditMenu { selection, suggestedActions in
+        let quote = UIAction(title: "Quote") { _ in
+            draft.quote(selection.markdown)
+        }
+        return UIMenu(children: [quote] + suggestedActions)
+    }
+```
+
 ## How it works
 
 Text passes through three layers. The parser keeps it as blocks and reports the ones that a new piece changed. The layout turns their paragraphs into glyphs and lines at exact positions. The platform draws them, and it answers selection and VoiceOver from the same positions. The first two layers are the Rust core, so another platform can reuse them. Only iOS has the third one today.

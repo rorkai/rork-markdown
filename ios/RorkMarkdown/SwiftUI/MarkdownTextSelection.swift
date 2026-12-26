@@ -8,7 +8,8 @@ extension View {
     /// hides the button with `headerVisibility(.hidden)`.
     ///
     /// Selection is on by default. A long press or a double tap selects a word and shows the edit
-    /// menu, and the reader drags the handles to select more of the same view's text. The copied
+    /// menu, and the reader drags the handles to select more of the same view's text. Entries of
+    /// your app join that menu with ``SwiftUICore/View/markdownEditMenu(_:)``. The copied
     /// text joins the blocks with empty lines, and list markers and numbers stay in it. The
     /// pasteboard holds it as HTML too, so an app that pastes formatted text keeps headings, lists,
     /// tables and bold text. A link keeps its address when it opens a web page, a mail or a phone

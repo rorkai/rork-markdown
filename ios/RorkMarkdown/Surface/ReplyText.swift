@@ -404,7 +404,7 @@ extension ReplyLayout {
     /// Returns the HTML of the text between two positions, as ``HTMLExcerpt`` describes.
     ///
     /// - Returns: `nil` if `end` does not come after `start`, when the text has no formatting, and
-    ///   while a new style or image renderer waits for the layout.
+    ///   when ``locatedRecords(of:)`` finds none for a unit.
     package func copiedHTML(from start: ReplyTextPosition, to end: ReplyTextPosition) -> String? {
         var blocks: [HTMLExcerpt] = []
         var last: ReplyUnitID?
@@ -428,8 +428,72 @@ extension ReplyLayout {
         return isComplete ? HTMLExcerpt.html(of: blocks) : nil
     }
 
-    /// Finds the records behind a range of a unit's text, or returns `nil` when a new style or image
-    /// renderer waits for the layout and gives another text.
+    /// Returns the part of the reply between two positions, which can be written as Markdown.
+    ///
+    /// The call builds only the text of the units that the part cuts again, and collects the others.
+    /// It also builds the last one again if that has an image or a waiting formula, because either
+    /// can still be hidden while the reply streams.
+    ///
+    /// - Returns: `nil` if `end` does not come after `start`, and when ``locatedRecords(of:)`` finds
+    ///   no records for a unit that the part cuts.
+    func markdownExcerpt(
+        from start: ReplyTextPosition,
+        to end: ReplyTextPosition
+    ) -> MarkdownExcerpt? {
+        var selected: [(unit: PlacedUnit, shown: LayoutUnit, range: Range<Int>)] = []
+        forEachUnit(from: start, to: end) { unit, range, _ in
+            if !range.isEmpty, let shown = shownUnit(unit.id)?.unit {
+                selected.append((unit, shown, range))
+            }
+            return true
+        }
+        guard let first = selected.first, let last = selected.last else {
+            return nil
+        }
+        lazy var firstText = sourcedText(of: first.unit)
+        lazy var lastText = selected.count == 1 ? firstText : sourcedText(of: last.unit)
+        let lower =
+            first.range.lowerBound > 0
+            ? firstText?.sourceStart(at: first.range.lowerBound)
+            : first.shown.records.first.map { Int($0.start) }
+        let mayHideText = last.shown.records.contains { $0.kind == .image || $0.isWaitingFormula }
+        let upper =
+            last.range.upperBound < last.unit.layout.textLength
+            ? lastText?.sourceEnd(at: last.range.upperBound)
+            : (mayHideText ? lastText?.sourceEnd : nil)
+                ?? last.shown.records.first.map { Int($0.end) }
+        guard let lower, let upper, lower < upper else {
+            return nil
+        }
+        var blocks: [MarkdownExcerpt.Block] = []
+        var above: ReplyUnitID?
+        for (unit, shown, _) in selected {
+            if above?.isInSameBlock(as: unit.id) != true {
+                let needsFirst = [.table, .code].contains(shown.records.first?.kind)
+                let first = needsFirst && unit.id.index > 0 ? firstUnit(besides: unit.id) : nil
+                blocks.append(
+                    MarkdownExcerpt.Block(
+                        units: first.map { [$0] } ?? [],
+                        isPlainText: PartID.isPlainText(unit.id.block)
+                    )
+                )
+            }
+            blocks[blocks.count - 1].units.append(shown)
+            above = unit.id
+        }
+        return MarkdownExcerpt(blocks, in: UInt32(lower)..<UInt32(upper))
+    }
+
+    /// Returns the text of a unit with its places in the source, or `nil` when
+    /// ``locatedRecords(of:)`` finds none.
+    private func sourcedText(of unit: PlacedUnit) -> SourcedText? {
+        locatedRecords(of: unit).map { shown, ranges in
+            SourcedText(unit.layout.text, of: shown, ranges: ranges)
+        }
+    }
+
+    /// Finds the records behind a range of a unit's text, or returns `nil` when
+    /// ``locatedRecords(of:)`` finds none.
     private func htmlExcerpt(_ selection: Range<Int>, of unit: PlacedUnit) -> HTMLExcerpt.Unit? {
         guard let (shown, ranges) = locatedRecords(of: unit) else {
             return nil
@@ -469,12 +533,34 @@ extension ReplyLayout {
     ///
     /// - Parameter unit: A laid-out unit.
     /// - Returns: The unit with the UTF-16 offsets of what each of its records shows, as
-    ///   ``BlockText/recordRanges`` gives them, or `nil` when a new style or image renderer waits
-    ///   for the layout and gives another text.
+    ///   ``BlockText/recordRanges`` gives them, or `nil` when the unit is not laid out. It is also
+    ///   `nil` when a new image renderer waits for the layout, the unit shows no box of an earlier
+    ///   one, and the text leaves out an image whose address has not arrived.
     func locatedRecords(of unit: PlacedUnit) -> (shown: LayoutUnit, ranges: [Range<Int>?])? {
         guard let (shown, style) = shownUnit(unit.id) else {
             return nil
         }
+        for renderer in [imageRenderer, unit.layout.images.first?.renderer, nil] {
+            if let ranges = recordRanges(
+                of: unit,
+                showing: shown,
+                style: style,
+                imageRenderer: renderer
+            ) {
+                return (shown, ranges)
+            }
+        }
+        return nil
+    }
+
+    /// Finds what each record of a unit shows in the unit's text, or returns `nil` when a style and
+    /// an image renderer give another text.
+    private func recordRanges(
+        of unit: PlacedUnit,
+        showing shown: LayoutUnit,
+        style: LayoutStyle,
+        imageRenderer: ImageRenderer?
+    ) -> [Range<Int>?]? {
         let row = unit.layout as? TableRowLayout
         let isRow = row != nil
         let records = isRow ? TableRow.cellRecords(of: shown) : [shown.records]
@@ -514,7 +600,7 @@ extension ReplyLayout {
         if isRow {
             ranges.replaceSubrange(0..<2, with: [0..<length, 0..<length])
         }
-        return (shown, ranges)
+        return ranges
     }
 
     /// Returns the position nearest to a point.

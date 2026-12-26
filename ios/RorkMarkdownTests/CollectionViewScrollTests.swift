@@ -779,6 +779,23 @@ func appScrollsBackAfterAListFollowedTheEnd() async throws {
 }
 
 @MainActor
+@Test("A reader at the end follows rows that change height again while a list takes a new width")
+func readerAtTheEndFollowsRowsAtANewWidth() async throws {
+    let list = try await ListWithRowsAroundAReply()
+    list.scrollToEnd()
+    list.setWidth(300)
+    list.grow([3: 100])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+    list.grow([3: -60])
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+
+    let offset = list.view.contentOffset.y
+    await Task.yield()
+    list.grow([3: 100])
+    #expect(list.view.contentOffset.y == offset)
+}
+
+@MainActor
 @Test("A reply that stopped a return to the end leaves the next animated scroll alone")
 func replyLeavesAnAnimatedScrollAfterAReturnToTheEndAlone() async throws {
     let list = try await ListWithRowsAroundAReply()
@@ -1027,6 +1044,13 @@ private final class ListWithRowsAroundAReply {
     /// The distance of the text of the reply from the top of the screen.
     var distanceOfReplyFromTop: CGFloat {
         surface.convert(CGPoint.zero, to: view).y - view.contentOffset.y
+    }
+
+    /// Gives the collection view and the reply another width and leaves the rows at their heights.
+    func setWidth(_ width: CGFloat) {
+        view.frame.size.width = width
+        surface.frame.size.width = width
+        window.layoutIfNeeded()
     }
 
     /// Changes the heights of rows by the given points as UIKit does for rows that size themselves.

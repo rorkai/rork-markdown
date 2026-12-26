@@ -2569,6 +2569,21 @@ package final class ReplyLayout {
         return (entry.units[unit].shown, (entry.unitsStyle ?? styleReference).style)
     }
 
+    /// Returns the first unit of the part of a block that holds a unit, whether it is laid out or
+    /// not.
+    ///
+    /// Only this unit holds the header row of a table and the language of a code block.
+    ///
+    /// - Parameter id: The unit's id.
+    /// - Returns: `nil` if the reply removed or replaced the unit's block.
+    func firstUnit(besides id: ReplyUnitID) -> LayoutUnit? {
+        guard let index = entryIndex(of: id) else {
+            return nil
+        }
+        let entry = entries[index]
+        return entry.firstUnitIndex == 0 ? entry.units.first?.shown : entry.plan[0]
+    }
+
     /// The UTF-16 offset in the source where the last block ends.
     var sourceEnd: Int {
         entries.last.map { sourceRange(of: $0).upperBound } ?? 0

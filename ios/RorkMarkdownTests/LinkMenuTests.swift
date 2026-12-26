@@ -24,12 +24,6 @@ private func linkMenu(in view: UIView) throws -> LinkMenu {
     return menu
 }
 
-/// Returns the first view of Markdown text in a view's hierarchy.
-@MainActor
-private func markdownSurface(in view: UIView) -> MarkdownSurfaceView? {
-    (view as? MarkdownSurfaceView) ?? view.subviews.lazy.compactMap(markdownSurface).first
-}
-
 @MainActor
 @Test("The menu of a link loads a web page only if the app turns previews on")
 func linkMenuLoadsPagesOnlyWithPreviews() throws {
