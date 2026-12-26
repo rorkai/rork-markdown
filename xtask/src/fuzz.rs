@@ -21,6 +21,7 @@
 //! to a smaller one that still fails before the run reports it.
 
 mod case;
+mod excerpt;
 mod math;
 mod random;
 mod reply;
@@ -93,6 +94,26 @@ pub fn run_math(options: &HashMap<String, String>) -> Result<u8, String> {
         let case = math::case(&mut random);
         if let Err(problem) = math::run(&case, &font, &mut random) {
             return math::report(seed, number, &case, &problem, options.get("--output"));
+        }
+        number += 1;
+    }
+    finish(seed, number - first, started);
+    Ok(0)
+}
+
+/// Runs the fuzzer of selections with the options of `cargo xtask fuzz-excerpts`, and returns the
+/// exit status as [`run`] does.
+pub fn run_excerpts(options: &HashMap<String, String>) -> Result<u8, String> {
+    let (seed, cases) = plan(options)?;
+    case::catch_panics();
+    println!("Fuzzing the Markdown of selections with seed {seed}.");
+    let started = Instant::now();
+    let first = cases.first();
+    let mut number = first;
+    while cases.includes(number, started) {
+        let selection = excerpt::selection(&mut Random::for_case(seed, number));
+        if let Err(problem) = excerpt::run(&selection) {
+            return excerpt::report(seed, number, &selection, &problem, options.get("--output"));
         }
         number += 1;
     }

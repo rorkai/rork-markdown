@@ -312,7 +312,10 @@ fn add_link(unit: &LayoutUnit, links: &mut Vec<Link>, range: Range<u32>, destina
 }
 
 /// Returns the indexes of the children of a record.
-pub(crate) fn children(records: &[Record], parent: usize) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn children(
+    records: &[Record],
+    parent: usize,
+) -> impl Iterator<Item = usize> + Clone + '_ {
     let descendants = descendants(records, parent);
     let mut next = descendants.start;
     std::iter::from_fn(move || {

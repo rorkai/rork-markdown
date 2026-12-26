@@ -77,8 +77,9 @@ pub(super) fn escaping(characters: &str, text: &str) -> String {
 /// Changes a line of a paragraph that would start another block, so that it only shows its text.
 ///
 /// The line has no white space at its start. `is_continuation` tells whether it follows another
-/// line of the paragraph. A line that needs a backslash gets one. The start of a display formula is
-/// an escaped bracket already, so it becomes a character reference.
+/// line of the paragraph. A line that needs a backslash gets one, or one for each tilde of a fence,
+/// because the others could strike the text through. The start of a display formula is an escaped
+/// bracket already, so it becomes a character reference.
 pub(super) fn escaping_block_start(line: &str, is_continuation: bool) -> Cow<'_, str> {
     let Some(first) = line.chars().next() else {
         return Cow::Borrowed(line);
@@ -103,6 +104,9 @@ pub(super) fn escaping_block_start(line: &str, is_continuation: bool) -> Cow<'_,
         '[' => !is_continuation && starts_definition(line),
         _ => false,
     };
+    if starts_block && first == '~' {
+        return Cow::Owned(format!("{}{after}", "\\~".repeat(run)));
+    }
     if starts_block {
         return Cow::Owned(format!("\\{line}"));
     }

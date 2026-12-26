@@ -119,7 +119,7 @@ impl<'a> JoinedRecords<'a> {
     }
 
     /// Returns the indexes of the children of a record.
-    pub(super) fn children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+    pub(super) fn children(&self, index: usize) -> impl Iterator<Item = usize> + Clone + '_ {
         children(&self.records, index)
     }
 

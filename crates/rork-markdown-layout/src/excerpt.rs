@@ -32,7 +32,8 @@ use markdown::MarkdownWriter;
 /// Markdown has no table without one. A formula comes whole, and a link holds its destination
 /// itself.
 ///
-/// The Markdown is empty when the range holds no text.
+/// The Markdown is empty when the range is empty or holds only white space of one block, apart from
+/// a block that the reply shows as its source.
 #[must_use]
 pub fn markdown(units: &[&LayoutUnit], range: &Range<u32>) -> String {
     if range.is_empty() {

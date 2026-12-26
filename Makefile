@@ -129,7 +129,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/reply-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core reply-geometry demo-build demo fuzz fuzz-math miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link check-android check xcframework benchmark-build benchmark benchmark-core reply-geometry demo-build demo fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -312,6 +312,9 @@ check-notices:
 
 fuzz-math: $(MATH_FONTS)
 	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-math $(MATH_FONT_OPTIONS) --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
+
+fuzz-excerpts:
+	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz-excerpts --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS)
 
 fuzz: $(SPEC)
 	$(CARGO) run --quiet --locked --profile fuzz --package xtask -- fuzz --spec "$(SPEC)" --output $(FUZZ_OUTPUT) $(FUZZ_ARGUMENTS) $(DOCUMENTS)

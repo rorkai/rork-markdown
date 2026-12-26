@@ -6,7 +6,7 @@ use std::ops::Range;
 use rork_markdown_core::{Record, RecordKind};
 
 use crate::block_text::{IS_OPEN, is_break};
-use crate::reply::WAITS;
+use crate::reply::{SHOWS_WAITING_TEXT, WAITS};
 
 use super::escape::{
     code_span, escaped, escaped_lines, escaping, escaping_block_start, fenced, indent,
@@ -26,6 +26,13 @@ pub(super) struct MarkdownWriter<'a> {
     range: Range<u32>,
     /// Whether the reply shows the source of the block as it is.
     is_plain_text: bool,
+    /// The kinds of the bold, italic and struck text around the record, with a bit for each.
+    enclosing: u64,
+}
+
+/// Returns the bit of a kind in the kinds around a record.
+fn bit(kind: RecordKind) -> u64 {
+    1 << kind as u32
 }
 
 /// Where the Markdown of some text goes, and where the reply shows the text.
@@ -42,6 +49,17 @@ enum Place {
     Table,
 }
 
+/// Where a selection leaves out the text beside a text segment.
+#[derive(Clone, Copy)]
+struct Cuts {
+    /// Whether it leaves out the text before the segment, or the start of the segment.
+    start: bool,
+    /// Whether it leaves out the text after the segment, or the end of the segment.
+    end: bool,
+    /// Whether the segment belongs to a link that the selection cuts.
+    is_in_link: bool,
+}
+
 impl<'a> MarkdownWriter<'a> {
     pub(super) fn new(
         joined: &'a JoinedRecords<'a>,
@@ -52,6 +70,7 @@ impl<'a> MarkdownWriter<'a> {
             joined,
             range,
             is_plain_text,
+            enclosing: 0,
         }
     }
 
@@ -86,7 +105,9 @@ impl<'a> MarkdownWriter<'a> {
             RecordKind::Heading if !self.holds_whole(index) => self.paragraph(index),
             RecordKind::Code if !self.holds_whole(index) => {
                 let code = self.shown_text(index);
-                if code.contains('\n') {
+                if code.trim().is_empty() {
+                    String::new()
+                } else if code.contains('\n') {
                     fenced(&code, self.joined.string(index, 0))
                 } else {
                     code_span(&code)
@@ -173,13 +194,33 @@ impl<'a> MarkdownWriter<'a> {
     /// Returns whether a record is an item whose marker the selection holds.
     ///
     /// A marker at the end of a longer selection does not count, because a marker without text
-    /// below a line of text would be a part of that line or make it a heading.
+    /// below a line of text would be a part of that line or make it a heading. The same goes for
+    /// several markers of nested lists on one line.
     fn holds_marker(&self, index: usize) -> bool {
         let record = self.record(index);
         record.kind == RecordKind::Item
             && self.joined.has_marker(index)
             && self.range.contains(&record.start)
-            && (record.start == self.range.start || record.start + 1 < self.range.end)
+            && (record.start == self.range.start || self.last_marker(index) + 1 < self.range.end)
+    }
+
+    /// Returns the start of the last marker on the line of an item, which can be the marker of a
+    /// nested list.
+    fn last_marker(&self, item: usize) -> u32 {
+        let mut last = item;
+        let mut container = item;
+        while let Some(first) = self.joined.children(container).next()
+            && matches!(
+                self.record(first).kind,
+                RecordKind::Quote | RecordKind::List | RecordKind::Item
+            )
+        {
+            if self.record(first).kind == RecordKind::Item {
+                last = first;
+            }
+            container = first;
+        }
+        self.record(last).start
     }
 
     /// Returns whether the selection holds all text of a record and the marker of each list item
@@ -408,6 +449,11 @@ impl MarkdownWriter<'_> {
     ///
     /// The Markdown can start or end with white space. The backslash before an escaped character
     /// stays, although no record holds it.
+    ///
+    /// Italic text inside italic text looks the same as the text around it, and so does struck text
+    /// inside struck text. At the start or the end of that text its delimiters would join with
+    /// those outside, so it is written without them. Bold text keeps its delimiters, because they
+    /// nest where they meet.
     fn inline(&self, index: usize, place: Place) -> String {
         let parent = self.record(index);
         let is_in_code = parent.kind == RecordKind::CodeSpan;
@@ -415,8 +461,10 @@ impl MarkdownWriter<'_> {
         let mut text = String::new();
         let mut line_break = String::new();
         let mut end = parent.start;
-        for child in self.joined.children(index) {
+        let mut children = self.joined.children(index).peekable();
+        while let Some(child) = children.next() {
             let record = self.record(child);
+            let is_first = end == parent.start;
             let above = std::mem::replace(&mut end, record.end);
             if !self.holds_part(child) {
                 continue;
@@ -446,12 +494,35 @@ impl MarkdownWriter<'_> {
                 text.push('\\');
             }
             if record.kind == RecordKind::Text && !is_in_code {
-                text.push_str(&self.text(child, is_in_cut_link, is_escaped));
+                let next = children.peek().map(|next| self.record(*next).start);
+                let cuts = Cuts {
+                    start: record.start < self.range.start
+                        || (above <= self.range.start && !is_first),
+                    end: record.end > self.range.end
+                        || next.is_some_and(|next| next >= self.range.end),
+                    is_in_link: is_in_cut_link,
+                };
+                text.push_str(&self.text(child, cuts, is_escaped));
+            } else if record.kind != RecordKind::Strong
+                && self.enclosing & bit(record.kind) != 0
+                && (text.trim().is_empty() || self.is_blank(children.clone()))
+            {
+                text.push_str(&self.inline(child, place));
             } else {
                 text.push_str(&self.element(child, is_in_code, place));
             }
         }
         text
+    }
+
+    /// Returns whether the selection holds only white space of some siblings, or nothing.
+    fn is_blank(&self, mut siblings: impl Iterator<Item = usize>) -> bool {
+        siblings.all(|index| {
+            let record = self.record(index);
+            record.start >= self.range.end
+                || (record.kind == RecordKind::Text
+                    && self.selected_source(index).trim().is_empty())
+        })
     }
 
     fn is_break(&self, index: usize) -> bool {
@@ -469,12 +540,23 @@ impl MarkdownWriter<'_> {
             | RecordKind::Strong
             | RecordKind::Strikethrough
             | RecordKind::CodeSpan => self.delimited(index, place),
-            RecordKind::Link => self.link(index, &self.inline(index, place), is_in_table),
+            RecordKind::Link => {
+                let text = self.inline(index, place);
+                if text.trim().is_empty() {
+                    return text;
+                }
+                self.link(index, &text, is_in_table)
+            }
             RecordKind::Image => {
                 let text = self.whole(index).inline(index, place);
                 format!("!{}", self.link(index, &text, is_in_table))
             }
-            RecordKind::InlineMath if record.flags & WAITS != 0 => self.inline(index, place),
+            RecordKind::InlineMath if record.flags & WAITS != 0 => {
+                if record.flags & SHOWS_WAITING_TEXT == 0 {
+                    return String::new();
+                }
+                self.inline(index, place)
+            }
             RecordKind::InlineMath => self.formula(index, is_in_table),
             RecordKind::InlineHtml
                 if !(self.holds_whole(index) || is_in_table && self.is_break(index)) =>
@@ -486,36 +568,34 @@ impl MarkdownWriter<'_> {
     }
 
     /// Returns the selected part of a text segment, with a backslash before each character that
-    /// would change its meaning because the selection cuts the text around it.
+    /// would change its meaning because the selection leaves out the text beside it.
     ///
     /// The underscores of `snake_case_name` mean nothing in the source. In a part such as `_case_`,
     /// they would make the text italic. A bracket inside the text of a link would end that text if
     /// the selection leaves out the bracket that belongs to it.
     ///
     /// `is_escaped` tells whether the first character of the segment has a backslash already.
-    fn text(&self, index: usize, is_in_cut_link: bool, is_escaped: bool) -> String {
-        let record = self.record(index);
+    fn text(&self, index: usize, cuts: Cuts, is_escaped: bool) -> String {
         let text = self.selected_source(index);
-        let is_cut_at_start = record.start < self.range.start;
-        let is_cut_at_end = record.end > self.range.end;
-        if !is_cut_at_start && !is_cut_at_end && !is_in_cut_link {
+        if !cuts.start && !cuts.end && !cuts.is_in_link {
             return text;
         }
-        let delimiters = ['\\', '*', '_', '~', '$', '`'];
-        let start = if is_cut_at_start {
-            text.len() - text.trim_start_matches(delimiters).len()
+        let is_delimiter = |character| matches!(character, '\\' | '*' | '_' | '~' | '$' | '`');
+        let is_mark = |character: char| character.is_whitespace() || is_delimiter(character);
+        let start = if cuts.start {
+            text.len() - text.trim_start_matches(is_mark).len()
         } else {
             0
         };
-        let end = if is_cut_at_end {
-            text.trim_end_matches(delimiters).len()
+        let end = if cuts.end {
+            text.trim_end_matches(is_mark).len()
         } else {
             text.len()
         };
         let mut escaped = String::with_capacity(text.len() + 2);
         for (offset, character) in text.char_indices() {
-            let is_at_cut = offset < start || offset >= end;
-            let is_bracket = is_in_cut_link && matches!(character, '[' | ']');
+            let is_at_cut = is_delimiter(character) && (offset < start || offset >= end);
+            let is_bracket = cuts.is_in_link && matches!(character, '[' | ']');
             if (is_at_cut || is_bracket) && !(is_escaped && offset == 0) {
                 escaped.push('\\');
             }
@@ -561,11 +641,16 @@ impl MarkdownWriter<'_> {
     /// such white space. An element shows nothing as long as all of its text waits, such as the
     /// text of a link that is still open.
     fn delimited(&self, index: usize, place: Place) -> String {
-        let text = self.inline(index, place);
+        let record = self.record(index);
+        let inside = Self {
+            range: self.range.clone(),
+            enclosing: self.enclosing | bit(record.kind),
+            ..*self
+        };
+        let text = inside.inline(index, place);
         let Some(first) = self.joined.children(index).next() else {
             return String::new();
         };
-        let record = self.record(index);
         let start = self.source_in(index, record.start..self.record(first).start);
         let opening = start.split('\\').next().unwrap_or("");
         let closing: String = opening.chars().rev().collect();

@@ -65,6 +65,9 @@ Commands:
                             font that --font names and the text fonts, and check that neither
                             panics, that the crate's limits hold and that each layout is finite.
                             It takes the options of fuzz apart from --spec.
+  fuzz-excerpts             Select parts of seeded random replies and check that the Markdown of
+                            each shows the same text with the same formatting. It takes the
+                            options of fuzz apart from --spec.
   compare-geometry <before> <after>
                             List what lies elsewhere in the second of two folders that make
                             reply-geometry wrote. Pass --tolerance to leave out differences of
@@ -208,6 +211,7 @@ fn run(arguments: &Arguments) -> Result<u8, String> {
         "notices" => write_notices(arguments),
         "fuzz" => fuzz::run(&arguments.options, paths),
         "fuzz-math" => fuzz::run_math(&arguments.options),
+        "fuzz-excerpts" => fuzz::run_excerpts(&arguments.options),
         "compare-geometry" => geometry::run(&arguments.options, paths),
         _ => Err(USAGE.to_owned()),
     }
