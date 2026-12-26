@@ -124,7 +124,7 @@ package final class TableRowLayout: UnitLayout {
             guard let ink = layout.horizontalInkExtent else {
                 return nil
             }
-            let overhang = layout.largestGlyphInk.width
+            let overhang = layout.widestGlyphInk
             return TableRowLayout.hull(
                 zip(layout.lines, shifts).map { line, shift in
                     let left = max(ink.lowerBound, line.bounds.minX - overhang)
@@ -354,8 +354,8 @@ package final class TableRowLayout: UnitLayout {
         return Self.hull([box] + cells.map(\.horizontalInkExtent))
     }
 
-    package var largestGlyphInk: LargestGlyphInk {
-        cells.reduce(into: LargestGlyphInk()) { $0.formUnion($1.layout.largestGlyphInk) }
+    package var widestGlyphInk: CGFloat {
+        cells.map(\.layout.widestGlyphInk).max() ?? 0
     }
 
     /// Returns the smallest range that holds every range, or `nil` without ranges.

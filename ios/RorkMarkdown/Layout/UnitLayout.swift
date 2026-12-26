@@ -146,9 +146,9 @@ package protocol UnitLayout: AnyObject {
     /// rectangles has bounds.
     var horizontalInkExtent: ClosedRange<CGFloat>? { get }
 
-    /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
-    /// lines.
-    var largestGlyphInk: LargestGlyphInk { get }
+    /// The width of the widest ink among the glyphs that ``glyphRuns(lines:)`` draws for all lines,
+    /// or 0 without glyphs.
+    var widestGlyphInk: CGFloat { get }
 
     /// The heights of the highest and the lowest ink of the lines, or of their boxes when no line
     /// has ink, or `nil` without lines. The ink counts the backgrounds and the rules that the unit

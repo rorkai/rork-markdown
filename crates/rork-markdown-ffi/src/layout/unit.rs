@@ -207,15 +207,6 @@ pub struct RmdUnitContents {
     pub glyph_reach: RmdSpan,
     /// The width of the widest ink of a glyph.
     pub glyph_width: f64,
-    /// The height of the tallest ink of a glyph.
-    pub glyph_height: f64,
-    /// The largest area of the ink of a glyph from a font without color glyphs.
-    pub outline_area: f64,
-    /// The largest area of the ink of a glyph from a font with color glyphs.
-    pub color_area: f64,
-    /// Whether a line draws the outline of a glyph from a font with color glyphs, such as the lone
-    /// regional indicator of a flag that is still streaming in. It counts every line.
-    pub has_outlines_of_color_fonts: bool,
     /// Whether a line has a strikethrough or an underline.
     pub is_decorated: bool,
 }
@@ -610,10 +601,6 @@ impl RmdUnitLayout {
             left,
             right,
             width,
-            height,
-            outline_area,
-            color_area,
-            has_outlines_of_color_fonts,
         } = self.rest.glyph_ink;
         RmdUnitContents {
             lines: pointer(&self.lines),
@@ -646,10 +633,6 @@ impl RmdUnitLayout {
                 end: right,
             },
             glyph_width: width,
-            glyph_height: height,
-            outline_area,
-            color_area,
-            has_outlines_of_color_fonts,
             is_decorated: self.rest.is_decorated(),
         }
     }
@@ -682,10 +665,6 @@ impl RmdUnitContents {
             drawn: NOTHING,
             glyph_reach: NOTHING,
             glyph_width: 0.0,
-            glyph_height: 0.0,
-            outline_area: 0.0,
-            color_area: 0.0,
-            has_outlines_of_color_fonts: false,
             is_decorated: false,
         }
     }
