@@ -690,13 +690,13 @@ package final class ReplyLayout {
     /// Whether ``height`` can still change without a new change to the reply.
     ///
     /// The height holds estimates while the text waits for a parse off the main actor and while a
-    /// block has units that are not laid out. Layout work that waits or runs, and views that a
-    /// renderer still builds for code blocks, can change it as well. So can a renderer's view
-    /// that has no measurement at the current width, or new lines that wait for the next frame to
-    /// reach it.
+    /// block has units that are not laid out. A parse that ``waitForEdit()`` announced, layout work
+    /// that waits or runs, and views that a renderer still builds for code blocks can change it as
+    /// well. So can a renderer's view that has no measurement at the current width, or new lines
+    /// that wait for the next frame to reach it.
     package var isHeightEstimated: Bool {
-        awaitedText != nil || isRunningJobWithWork || !pending.isEmpty || runningCustomBuilds > 0
-            || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
+        awaitedText != nil || awaitsEdit || isRunningJobWithWork || !pending.isEmpty
+            || runningCustomBuilds > 0 || firstScreenGeneration != nil || !changedLiveBlocks.isEmpty
             || entries.contains {
                 $0.hasEstimatedHeight(atWidth: $0.custom == nil ? width : cardColumnWidth(of: $0))
             }
@@ -813,8 +813,8 @@ package final class ReplyLayout {
     /// How many times the reply has got more text or has ended since its first text, as a reply
     /// that streams does.
     ///
-    /// A new layout of the same text does not count. A text that replaces another, as in a cell that
-    /// a list uses again, counts only if it ends the reply.
+    /// A new layout of the same text does not count. Checked or unchecked task boxes, or a text that
+    /// replaces another, as in a cell that a list uses again, count only if they end the reply.
     package private(set) var updateCount: UInt64 = 0
 
     /// Whether the reply has got a text.
@@ -853,6 +853,10 @@ package final class ReplyLayout {
 
     /// The counts of the text whose blocks the reply waits for, or `nil` when it waits for none.
     private var awaitedText: TextCounts?
+
+    /// Whether the next change comes from checked or unchecked task boxes, as ``waitForEdit()``
+    /// announced.
+    private var awaitsEdit = false
 
     /// Whether the blocks came from a parse off the main actor after the reply waited for them.
     ///
@@ -907,8 +911,8 @@ package final class ReplyLayout {
     /// The formulas that showed their source while they were open, by the offsets of their opening
     /// delimiters in the reply's source.
     ///
-    /// They keep their source for as long as the source stays the same but for text at its end, so
-    /// that no formula turns from its source into its typeset form.
+    /// They keep their source for as long as the source stays the same but for its task boxes and
+    /// text at its end, so that no formula turns from its source into its typeset form.
     private var formulasShownAsSource: Set<UInt32> = []
 
     /// The number of resets that made a block id name a different block.
@@ -1716,9 +1720,11 @@ package final class ReplyLayout {
     package func apply(_ change: ReplyChange, startsOver: Bool, isComplete: Bool = false) {
         let awaitedHeight = awaitedText.map { estimateHeight(of: $0) }
         awaitedText = nil
+        let isEdit = awaitsEdit && !startsOver
+        awaitsEdit = false
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
-        if hasText, completes || !startsOver {
+        if hasText, completes || !startsOver && !isEdit {
             updateCount += 1
         }
         hasText = true
@@ -1730,7 +1736,7 @@ package final class ReplyLayout {
             startLayoutGeneration()
         }
         var firstMoved = min(removeParts(change.removed), insertParts(of: change))
-        firstMoved = min(firstMoved, updateParts(of: change))
+        firstMoved = min(firstMoved, updateParts(of: change, isEdit: isEdit))
         let changedParts = change.parts.map(\.id).filter { !PartID.isPlainText($0) }
         firstMoved = min(
             firstMoved,
@@ -1810,8 +1816,19 @@ package final class ReplyLayout {
         forgetBlocks()
         startLayoutGeneration()
         awaitedText = TextCounts(of: text)
+        awaitsEdit = false
         restack(from: 0)
         report(anchorLocation)
+    }
+
+    /// Announces that the next change comes from checked or unchecked task boxes and not from more
+    /// text at the end.
+    ///
+    /// The reply keeps its blocks until ``apply(_:startsOver:isComplete:)`` changes the ones with
+    /// those boxes, and counts the change in ``updateCount`` only if it ends the reply.
+    /// ``laidOut()`` waits for the change too, and the height counts as estimated until then.
+    package func waitForEdit() {
+        awaitsEdit = true
     }
 
     /// Returns the height of a text estimated the way the height of its blocks is estimated, as
@@ -1857,7 +1874,7 @@ package final class ReplyLayout {
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     private var isIdle: Bool {
         !isLayingOut && pending.isEmpty && runningHighlights == 0 && runningCustomBuilds == 0
-            && awaitedText == nil && firstScreenGeneration == nil
+            && awaitedText == nil && !awaitsEdit && firstScreenGeneration == nil
     }
 
     private func resumeIdleWaiters() {
@@ -2843,7 +2860,10 @@ package final class ReplyLayout {
     ///
     /// A piece that turns from text into the markers beside a card, or into a card, loses its
     /// layout. Its earlier text would otherwise still show beside the new card for a frame.
-    private func updateParts(of change: ReplyChange) -> Int {
+    ///
+    /// A renderer's view keeps the start of its code, because a stream changes code only at its
+    /// end. After an edit, the block gets a new view.
+    private func updateParts(of change: ReplyChange, isEdit: Bool) -> Int {
         var firstMoved = entries.count
         var shorterParts: Set<Int> = []
         for part in change.parts {
@@ -2861,6 +2881,12 @@ package final class ReplyLayout {
                 update(part, fromUnit: 0, record: 0)
             case let .units(from: unit, record: record):
                 update(part, fromUnit: unit, record: record)
+            }
+            if isEdit, entries[part.index].custom != nil {
+                entries[part.index].isClosed = false
+                if dropCustomBlock(at: part.index) {
+                    firstMoved = min(firstMoved, part.index)
+                }
             }
             if framesInk(entries[part.index]) != framedInk {
                 firstMoved = min(firstMoved, part.index)
@@ -4629,14 +4655,19 @@ package final class ReplyLayout {
     /// Puts a block's new units in place after the units it keeps.
     ///
     /// The result is in the latest style. A result that the block already shows, or an older one,
-    /// changes nothing. If the units that the result builds on are gone, the block lays out again
-    /// whole. If the block's units are in an earlier style, the result replaces them all, even
-    /// when a view laid them out from the same revision while the job ran.
+    /// changes nothing. Neither does one that stopped before the end of its units if the block has
+    /// fewer units now, as after an edit that turned a list into a paragraph. If the units that the
+    /// result builds on are gone, the block lays out again whole. If the block's units are in an
+    /// earlier style, the result replaces them all, even when a view laid them out from the same
+    /// revision while the job ran.
     ///
     /// - Returns: The layouts that the block no longer shows, and the layouts of the result that
     ///   it does not show. The caller releases them with `release(_:)`.
     private func install(_ result: consuming LaidOutBlock, at index: Int) -> [any UnitLayout] {
-        guard !entries[index].isCustom, result.revision >= entries[index].firstShownRevision else {
+        guard !entries[index].isCustom, result.revision >= entries[index].firstShownRevision,
+            result.isComplete
+                || result.firstUnit + result.units.count <= entries[index].plan.count
+        else {
             return result.units.map(\.layout)
         }
         if let shown = entries[index].laidOutRevision,

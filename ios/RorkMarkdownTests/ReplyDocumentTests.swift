@@ -97,7 +97,7 @@ private let finishedText = """
     First step, with **bold** text and $\\frac{a}{b}$.
 
     - One
-    - Two
+    - [ ] Two
 
     > A quote
 
@@ -114,7 +114,8 @@ private let finishedText = """
 
 /// What a host changes in a reply that has ended.
 enum ChangeAfterEnd: CaseIterable {
-    case append, longerText, otherText, width, textSize, theme, highlighter, imageRenderer
+    case append, longerText, otherText, checkedTask, width, textSize, theme, highlighter
+    case imageRenderer
 
     /// The text of the reply after the change.
     var text: String {
@@ -123,6 +124,8 @@ enum ChangeAfterEnd: CaseIterable {
             finishedText + "\n\nOne more $y$"
         case .otherText:
             "Another reply with $z$\n\n- One"
+        case .checkedTask:
+            finishedText.replacing("[ ]", with: "[x]")
         case .width, .textSize, .theme, .highlighter, .imageRenderer:
             finishedText
         }
@@ -131,7 +134,7 @@ enum ChangeAfterEnd: CaseIterable {
     @MainActor
     func applySetting(to layout: ReplyLayout) {
         switch self {
-        case .append, .longerText, .otherText:
+        case .append, .longerText, .otherText, .checkedTask:
             break
         case .width:
             layout.setWidth(LayoutSample.width / 2)
@@ -194,8 +197,121 @@ func finishedReplyTakesChanges(change: ChangeAfterEnd, largeTextLength: Int) asy
 }
 
 @MainActor
-@Test("A reply replaced by other text shows none of the old text before its first screen")
-func replacedReplyShowsNoOldText() async {
+@Test(
+    "A checked task keeps the layouts above it and of other blocks, and its old one until then",
+    arguments: [1, 40_960]
+)
+func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        largeTextLength: largeTextLength
+    )
+    let text = "# Shopping\n\n- [x] Milk\n- [ ] Bread\n- [ ] Tea\n\nThen pay $5 and"
+    document.update(text: text, isComplete: true)
+    await document.layout.laidOut()
+    let before = document.layout.allUnits().map(\.serial)
+    let updateCount = document.layout.updateCount
+
+    let checked = text.replacing("[ ] Bread", with: "[x] Bread")
+    document.update(text: checked, isComplete: false)
+    #expect(document.layout.allUnits().map(\.serial) == before)
+    await document.layout.laidOut()
+    let after = document.layout.allUnits().map(\.serial)
+    #expect(zip(before, after).map(==) == [true, true, false, false, true])
+    #expect(document.layout.updateCount == updateCount)
+
+    document.update(text: checked + " leave", isComplete: false)
+    await document.layout.laidOut()
+    #expect(document.layout.allUnits().last?.layout.text.hasPrefix("Then pay") == true)
+    #expect(!document.layout.isComplete)
+}
+
+@MainActor
+@Test("Other text that arrives while a checked task is parsed shows no old text")
+func textAfterACheckedTaskShowsNoOldText() async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        largeTextLength: 1
+    )
+    document.update(text: "- [ ] Pay\n\nOrder 1042", isComplete: true)
+    let old = await shownText(of: document)
+    document.update(text: "- [x] Pay\n\nOrder 1042", isComplete: true)
+    #expect(document.layout.allUnits().count == old.count)
+    document.update(text: "- [x] Pay\n\nOrder 1043", isComplete: true)
+    #expect(document.layout.allUnits().isEmpty)
+    #expect(await shownText(of: document).last == "Order 1043")
+}
+
+@MainActor
+@Test("A list that a changed box turns into a paragraph takes no late layout of its first items")
+func lateLayoutOfAnEditedListIsDropped() async {
+    let frames = Frames()
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        nextFrame: { frames.schedule($0) },
+        largeTextLength: 1
+    )
+    document.layout.visibleHeight = 100
+    let text = "[x]: /url\n" + String(repeating: "1. Item\n", count: 100)
+    document.update(text: text, isComplete: true)
+    await frames.held()
+    let edited = text.replacing("[x]", with: "[ ]")
+    document.update(text: edited, isComplete: true)
+    while document.text != edited {
+        await Task.yield()
+    }
+    frames.run()
+    let shown = await shownText(of: document)
+    #expect(shown.first == "[ ]: /url")
+    #expect(shown.count == 101)
+}
+
+@MainActor
+@Test("Text after a dollar sign shows even if its time ends while a checked task is parsed")
+func waitingTextShowsAfterACheckedTask() async {
+    var pauses: [CheckedContinuation<Void, Never>] = []
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        pause: { _ in await withCheckedContinuation { pauses.append($0) } },
+        largeTextLength: 1
+    )
+    func endPause() async {
+        for _ in 0..<10_000 where pauses.isEmpty {
+            await Task.yield()
+        }
+        #expect(!pauses.isEmpty)
+        pauses.popLast()?.resume()
+    }
+    let text = "- [ ] Pay\n\nIt costs $5 and"
+    document.update(text: text, isComplete: false)
+    let start = await shownText(of: document)
+    #expect(start.last == "It costs")
+
+    document.update(text: text.replacing("[ ]", with: "[x]"), isComplete: false)
+    await endPause()
+    await endPause()
+    var shown = await shownText(of: document)
+    for _ in 0..<1_000 where shown == start {
+        await Task.yield()
+        shown = await shownText(of: document)
+    }
+    #expect(shown.last == "It costs $5 and")
+}
+
+@MainActor
+@Test(
+    "A reply replaced by other text shows none of the old text before its first screen",
+    arguments: [
+        ("# Plan\n\nFirst step", "Another reply\n\nWith a second paragraph"),
+        ("Your order 1042 has shipped.", "Your order 1043 has shipped."),
+        ("- [ ] Buy milk", "- [x] Buy eggs"),
+    ]
+)
+func replacedReplyShowsNoOldText(old: String, new: String) async {
     let jobs = HeldJobs()
     jobs.isHolding = false
     let document = ReplyDocument(
@@ -203,17 +319,20 @@ func replacedReplyShowsNoOldText() async {
         style: TextSize.standard.style,
         schedule: jobs.schedule
     )
-    document.update(text: "# Plan\n\nFirst step", isComplete: true)
+    document.update(text: old, isComplete: true)
     await document.layout.laidOut()
     document.layout.didDraw()
     jobs.isHolding = true
-    document.update(text: "Another reply\n\nWith a second paragraph", isComplete: true)
+    document.update(text: new, isComplete: true)
     #expect(document.layout.allUnits().isEmpty)
     document.layout.ensureLayout(in: 0..<800)
-    let shown = document.layout.allUnits().map {
-        $0.layout.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    #expect(shown == ["Another reply", "With a second paragraph"])
+    let newReply = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    newReply.update(text: new, isComplete: true)
+    await newReply.layout.laidOut()
+    #expect(
+        document.layout.allUnits().map(\.layout.text)
+            == newReply.layout.allUnits().map(\.layout.text)
+    )
 }
 
 @MainActor
@@ -435,6 +554,25 @@ func textFromChangeHandlerWinsOverParse() async {
         document.update(text: "Another reply", isComplete: true)
     }
     #expect(await shownText(of: document) == ["Another reply"])
+}
+
+@MainActor
+@Test("Text that a change handler gives while a checked task lands replaces the text after it")
+func textFromChangeHandlerWinsOverCheckedTask() async {
+    let document = ReplyDocument(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        largeTextLength: 1
+    )
+    document.update(text: "- [ ] Pay", isComplete: false)
+    await document.layout.laidOut()
+    document.update(text: "- [x] Pay", isComplete: false)
+    document.update(text: "- [x] Pay old", isComplete: false)
+    document.layout.onChange = { _ in
+        document.layout.onChange = nil
+        document.update(text: "- [x] Pay new", isComplete: false)
+    }
+    #expect(await shownText(of: document) == ["Pay new"])
 }
 
 @MainActor

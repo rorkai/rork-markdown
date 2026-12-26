@@ -9,6 +9,11 @@ import UIKit
 /// start. To tell the two apart, the view compares the bytes of the previous text, which takes
 /// about 6 µs for a 300 KB reply on a Mac with an M5 Max.
 ///
+/// A text that only checks or unchecks tasks, such as `- [ ] Milk` that becomes `- [x] Milk`, is
+/// parsed again too, but it does not replace the reply. The blocks that it does not change stay
+/// where they are, with the reader's selection in them. The view shows the old text until the new
+/// one is ready, also if the text is long.
+///
 /// ```swift
 /// Markdown(message.text, isComplete: !message.isWriting)
 ///     .font(.body)
@@ -67,8 +72,8 @@ import UIKit
 /// within a few milliseconds has its exact height in its first frame. A longer one lays out
 /// what is on screen first and estimates the rest, then swaps in the exact heights at once.
 ///
-/// A text of 40 KB or more that does not continue the text before it, such as a finished reply
-/// that a conversation opens, is parsed away from the main thread. Until the parse ends, the
+/// A text of 40 KB or more that replaces the text before it, such as a finished reply that a
+/// conversation opens, is parsed away from the main thread. Until the parse ends, the
 /// view is as tall as an estimate from the width and the lines of the text. The
 /// blocks keep that height when they arrive, unless the spacing between them alone is taller,
 /// until their exact heights replace it. If the view was on screen during the parse, the blocks
