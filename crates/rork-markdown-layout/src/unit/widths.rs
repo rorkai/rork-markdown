@@ -5,6 +5,7 @@ use std::ops::Range;
 use super::text::{Text, parts};
 use super::{Line, Unit};
 use crate::geometry::LineGroups;
+use crate::table::MeasuredWords;
 
 /// How far apart in points two parts of a word can lie and still count as touching.
 const TOUCHING_TOLERANCE: f64 = 0.01;
@@ -27,14 +28,15 @@ pub struct TextWidths {
 impl TextWidths {
     /// Measures the text of a unit on the lines that [`lay_out`](super::lay_out) gave it.
     ///
-    /// `words` are the parts of the text that count for [`TextWidths::word`], each on one line and
-    /// in the order of the text. A line can end before each piece of a formula but the first, so
-    /// the parts of a word on both sides count on their own.
+    /// `words` are the ranges that `measured` finds in the text, each on one line and in the order
+    /// of the text. A line can end before each piece of a formula but the first, so the parts of a
+    /// word on both sides count on their own.
     #[must_use]
     pub fn measure<G: LineGroups + ?Sized>(
         unit: &Unit<'_, G>,
         lines: &[Line],
         words: &[Range<u32>],
+        measured: MeasuredWords,
     ) -> Self {
         let mut text = Text::new(unit, lines.len());
         let mut words = words.iter().peekable();
@@ -45,27 +47,31 @@ impl TextWidths {
             let mut piece_starts = Vec::new();
             for (group, part) in parts(text.line_groups(line.paragraph), line) {
                 for piece in group.pieces_of(&part).filter(|piece| !piece.is_attachment) {
-                    let width = f64::from(piece.right) - f64::from(piece.left);
-                    widths.piece = widths.piece.max(width);
+                    widths.piece = widths.piece.max(f64::from(piece.right - piece.left));
                     if piece.text_start > piece.object_text_start {
                         piece_starts.push(piece.text_start);
                     }
                 }
             }
-            let end = text.characters(lines, index).end;
-            if words.peek().is_none_or(|word| word.start >= end) {
+            let characters = text.characters(lines, index);
+            if words.peek().is_none_or(|word| word.start >= characters.end) {
                 continue;
             }
+            piece_starts.sort_unstable();
             let start = text.paragraph_start(line.paragraph);
             let mut clusters = text.clusters(index, line).iter().peekable();
-            while let Some(word) = words.next_if(|word| word.start < end) {
-                let (from, to) = (word.start.saturating_sub(start), word.end - start);
+            while let Some(word) = words.next_if(|word| word.start < characters.end) {
+                let from = match measured {
+                    MeasuredWords::First => characters.start,
+                    MeasuredWords::Every => word.start,
+                };
+                let (from, to) = (from.saturating_sub(start), word.end.saturating_sub(start));
                 while clusters
                     .next_if(|cluster| cluster.text.end <= from)
                     .is_some()
                 {}
                 while let Some(cluster) = clusters.next_if(|cluster| cluster.text.start < to) {
-                    if piece_starts.contains(&cluster.text.start) {
+                    if piece_starts.binary_search(&cluster.text.start).is_ok() {
                         widths.word = widths.word.max(joined_width(&mut extents));
                     }
                     let (left, right) = (f64::from(cluster.start), f64::from(cluster.end));

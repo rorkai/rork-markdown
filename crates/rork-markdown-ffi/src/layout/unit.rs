@@ -546,7 +546,7 @@ impl RmdFontState {
                 style: &paragraph.display_list.style,
             })
             .collect();
-        let measures_words = unit.measured_words.is_some();
+        let measured_words = unit.measured_words;
         let unit = Unit {
             paragraphs: &paragraphs,
             runs: &runs,
@@ -560,8 +560,8 @@ impl RmdFontState {
                 .unwrap_or_else(PoisonError::into_inner),
         );
         let layout = unit::lay_out(&unit, &mut cache);
-        let widths =
-            measures_words.then(|| TextWidths::measure(&unit, &layout.lines, &typeset.words));
+        let widths = measured_words
+            .map(|measured| TextWidths::measure(&unit, &layout.lines, &typeset.words, measured));
         let mut kept = self
             .glyph_ink
             .lock()

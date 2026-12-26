@@ -144,7 +144,7 @@ package struct TableRow {
         guard cells.indices.contains(column) else {
             return 0
         }
-        return unwrappedLayout(ofColumn: column).contentWidth
+        return unwrappedLayout(ofColumn: column).cellMeasures.text
     }
 
     /// Returns the width of the widest part of a formula in a cell that no line can break, or 0

@@ -6,12 +6,15 @@
 
 use std::collections::HashMap;
 
+use rork_markdown_layout::analysis::{Analysis, Analyzer};
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, RectangleKind};
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, FontMetrics};
+use rork_markdown_layout::table::MeasuredWords;
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
 use rork_markdown_layout::unit::{
-    GlyphInkCache, Paragraph, Rectangle, Shape, TextExtent, TextRun, Unit, UnitLayout, lay_out,
+    GlyphInkCache, Paragraph, Rectangle, Shape, TextExtent, TextRun, TextWidths, Unit, UnitLayout,
+    lay_out,
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -113,6 +116,19 @@ fn unit_in(
     runs: &[TextRun],
     style: &ParagraphStyle,
 ) -> Result<UnitLayout> {
+    with_unit(font, text, runs, style, |unit| {
+        lay_out(unit, &mut GlyphInkCache::default())
+    })
+}
+
+/// Typesets paragraphs that end where a line feed ends them, and passes their unit to `read`.
+fn with_unit<T>(
+    font: FontInstance,
+    text: &str,
+    runs: &[TextRun],
+    style: &ParagraphStyle,
+    read: impl FnOnce(&Unit<'_, [LineGroup<'_>]>) -> T,
+) -> Result<T> {
     let fonts = [font];
     let mut typesetter = Typesetter::new();
     let mut texts = Vec::new();
@@ -151,7 +167,7 @@ fn unit_in(
         fonts: &fonts,
         scrolls_formulas: false,
     };
-    Ok(lay_out(&unit, &mut GlyphInkCache::default()))
+    Ok(read(&unit))
 }
 
 /// A run of plain text up to an offset.
@@ -421,5 +437,24 @@ fn a_unit_without_text_has_no_lines() -> Result {
     assert_eq!(layout.lines.len(), 0);
     assert_eq!((layout.height, layout.advance), (0.0, 0.0));
     assert_eq!(layout.glyph_ink.drawn, None);
+    Ok(())
+}
+
+#[test]
+fn a_first_word_counts_with_the_text_before_it_on_its_line() -> Result {
+    let text = format!("{}aa a", "\t".repeat(13));
+    let mut analysis = Analysis::new();
+    Analyzer::new().analyze(&text, None, &mut analysis)?;
+    let widths = |measured: MeasuredWords| {
+        let style = ParagraphStyle::default();
+        let words = measured.ranges(&text, &analysis);
+        with_unit(font()?, &text, &[plain(17)], &style, |unit| {
+            let layout = lay_out(unit, &mut GlyphInkCache::default());
+            TextWidths::measure(unit, &layout.lines, &words, measured)
+        })
+    };
+    let first = widths(MeasuredWords::First)?;
+    assert_eq!((first.text, first.word), (336.0, 38.0));
+    assert_eq!(widths(MeasuredWords::Every)?.word, 10.0);
     Ok(())
 }

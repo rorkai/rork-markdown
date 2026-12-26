@@ -191,7 +191,8 @@ pub fn column_widths(
 /// The words of a cell that its column should be wide enough for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MeasuredWords {
-    /// The first word with the text before it on its line, as in a cell below the header row.
+    /// The first word, as in a cell below the header row. The text before it on its line counts
+    /// with it.
     First,
     /// Every word, as in a cell of the header row.
     Every,
@@ -212,28 +213,15 @@ impl MeasuredWords {
             utf16_position += u32::try_from(units).unwrap_or(u32::MAX);
             utf16_position
         };
-        let mut words = word_ranges(text, analysis);
-        match self {
-            Self::First => words
-                .next()
-                .map(|word| utf16_offset(line_start(analysis, word.start))..utf16_offset(word.end))
-                .into_iter()
-                .collect(),
-            Self::Every => words
-                .map(|word| utf16_offset(word.start)..utf16_offset(word.end))
-                .collect(),
-        }
+        let count = match self {
+            Self::First => 1,
+            Self::Every => usize::MAX,
+        };
+        word_ranges(text, analysis)
+            .take(count)
+            .map(|word| utf16_offset(word.start)..utf16_offset(word.end))
+            .collect()
     }
-}
-
-/// Returns the offset where the line starts that holds an offset of a text without wrapping.
-fn line_start(analysis: &Analysis, offset: usize) -> usize {
-    let opportunities = analysis.break_opportunities();
-    let before = opportunities.partition_point(|opportunity| index(opportunity.offset) <= offset);
-    opportunities[..before]
-        .iter()
-        .rfind(|opportunity| opportunity.mandatory)
-        .map_or(0, |opportunity| index(opportunity.offset))
 }
 
 /// Finds the words that a column should be wide enough for, as byte ranges in reading order.
