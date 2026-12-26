@@ -643,7 +643,7 @@ package final class MarkdownSurfaceView: UIView {
             setParentOfHostingControllers(pageController)
             reply?.didDraw()
             if setsReplyWidth {
-                reply?.estimatesNewWidths = scrollView is UICollectionView
+                reply?.estimatesNewWidths = scrollView?.isListOrTable == true
             }
             layer.setNeedsDisplay()
         }
@@ -651,6 +651,10 @@ package final class MarkdownSurfaceView: UIView {
             measureCellAtNextFrame()
         } else if needsRowHeightCheck {
             checkRowHeightAtNextFrame()
+        }
+        if let table = scrollView as? UITableView, table.animatesWidth {
+            endGrowthFromNothing()
+            readerPlace?.keepEndOnScreen(in: table)
         }
     }
 
@@ -3918,7 +3922,8 @@ private final class ReaderPlace {
     /// A table view also reports a size that is the same as before, which does not count.
     var scrollsAfterContentGrows = false
 
-    /// Whether a collection view has taken a new width and the main actor has not finished that work.
+    /// Whether a list or a table view has taken a new width and the main actor has not finished
+    /// that work.
     ///
     /// A reader at the end then follows every change of the content's height. A row can get another
     /// cell for the new width, and that cell can measure its reply twice before it is on screen,
@@ -4012,9 +4017,16 @@ private final class ReaderPlace {
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
 
-    /// Whether a collection view was at the end of its content when the place last saw it at
+    /// Whether a list or a table view was at the end of its content when the place last saw it at
     /// ``width``, or `nil` if all of the content fits.
     private var wasAtEnd: Bool?
+
+    /// The adjusted bottom inset of a list or a table view when the place last saw it at ``width``, or
+    /// `nil` if all of the content fits.
+    private var bottomInset: CGFloat?
+
+    /// The value of ``bottomInset`` before the latest new width.
+    private var bottomInsetAtEarlierWidth: CGFloat?
 
     /// The Markdown view whose text the place moves with, or `nil` if the place is an offset.
     ///
@@ -4145,39 +4157,43 @@ private final class ReaderPlace {
         }
     }
 
-    /// Returns whether a collection view has another width than the one the place belongs to.
+    /// Returns whether a list or a table view has another width than the one the place belongs to.
     ///
     /// That is the case from a new width until ``takeNewWidth(of:)``. Meanwhile UIKit moves the
-    /// offset of the collection view back and forth as its rows take the width, so no move counts
-    /// as a scroll.
+    /// offset back and forth as the rows take the width, so no move counts as a scroll.
     func isAtOtherWidth(than scrollView: UIScrollView) -> Bool {
-        scrollView is UICollectionView && width.map { $0 != scrollView.bounds.width } ?? false
+        scrollView.isListOrTable && width.map { $0 != scrollView.bounds.width } ?? false
     }
 
-    /// Moves the place with the reply that it was in or above, after a collection view took a new
-    /// width and moved its rows.
+    /// Moves the place with the reply that it was in or above, after a list or a table view took a
+    /// new width and moved its rows.
     ///
     /// The reply is the first one that the reader saw, and it stays at its distance from the place.
     /// Its view scrolls there even if the reply keeps its width, as one at its largest width does.
-    /// Without such a reply, the place becomes the offset that UIKit chose. A reader who followed
-    /// the end still does, and so does one who was there before any reply changed. For them, any
-    /// view scrolls to the end if the collection view has hidden every reply, because all rows end
-    /// above the visible area at their new heights. Under a finger, the list stays where UIKit put
-    /// it.
+    /// Without such a reply, the place becomes the offset that UIKit chose, and so does the place
+    /// in a table view for a reader above the end. A reader who followed the end still does, and so
+    /// does one who was there before any reply changed. For them, any view scrolls to the end if
+    /// the list has hidden every reply, because all rows end above the visible area at their new
+    /// heights. Under a finger, the list stays where UIKit put it.
+    ///
+    /// A new width can also take a reader above the end of a table view to its end, because the
+    /// content gets shorter. At the next width, that reader is one at the end.
     func takeNewWidth(of scrollView: UIScrollView) {
         guard isAtOtherWidth(than: scrollView) else {
             width = scrollView.bounds.width
             noteWhetherAtEnd(of: scrollView)
             return
         }
-        if takesNextChange, let wasAtEnd {
+        bottomInsetAtEarlierWidth = bottomInset
+        if let wasAtEnd, takesNextChange || wasAtEnd && scrollView is UITableView {
             followsEnd = wasAtEnd
             takesNextChange = false
         }
         let distances = views.allObjects.compactMap { view in
             view.distanceBelowReaderPlace.map { (view: view, distance: $0) }
         }
-        let nearest = distances.min { $0.distance < $1.distance }
+        let keepsText = followsEnd || !(scrollView is UITableView)
+        let nearest = keepsText ? distances.min { $0.distance < $1.distance } : nil
         if let nearest {
             offset = nearest.view.offsetOfReaderPlace(in: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
@@ -4197,15 +4213,30 @@ private final class ReaderPlace {
         }
     }
 
-    /// Notes whether a collection view is at the end of its content, unless it is taking a new
-    /// width.
+    /// Keeps the last row of a table view on screen while UIKit animates it to a new width, if the
+    /// reader follows the end and the table view is there.
+    ///
+    /// If all rows fit at the earlier width, the last row was not at the bottom, so UIKit's animation
+    /// stays as it is.
+    func keepEndOnScreen(in table: UITableView) {
+        if followsEnd, let bottomInsetAtEarlierWidth,
+            abs(table.contentOffset.y - Self.end(of: table, growth: 0)) < 1
+        {
+            table.animateOffsetWithLastRow(fromInset: bottomInsetAtEarlierWidth)
+        }
+    }
+
+    /// Notes whether a list or a table view is at the end of its content and how large its bottom
+    /// inset is, unless it is taking a new width.
     private func noteWhetherAtEnd(of scrollView: UIScrollView) {
-        guard scrollView is UICollectionView, !isAtOtherWidth(than: scrollView) else {
+        guard scrollView.isListOrTable, !isAtOtherWidth(than: scrollView) else {
             return
         }
         let end = Self.end(of: scrollView, growth: 0)
-        let fits = end <= -scrollView.adjustedContentInset.top
+        let fits =
+            end <= -scrollView.adjustedContentInset.top || Self.isTableViewAtTop(scrollView)
         wasAtEnd = fits ? nil : scrollView.contentOffset.y >= end - 1
+        bottomInset = fits ? nil : scrollView.adjustedContentInset.bottom
     }
 
     /// Returns whether the place moves with the text of a view.
@@ -4333,7 +4364,7 @@ private final class ReaderPlace {
     /// before it changes the size of the content, and it scrolls back to the end with an animation
     /// after a row on screen got shorter. A reader who followed the end makes neither move.
     private func isPastEnd(of scrollView: UIScrollView) -> Bool {
-        (scrollView is UICollectionView || scrollView is UITableView)
+        scrollView.isListOrTable
             && !scrollView.isTracking && !scrollView.isDecelerating
             && !Self.isTableViewAtTop(scrollView)
             && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
@@ -4506,7 +4537,8 @@ private final class ReaderPlace {
     ///
     /// A table view moves its offset first too, when rows above the reader take new heights and when
     /// it scrolls to a row below others that it has only estimated. Whether the reader is at its end
-    /// shows only at the new size, so the place looks again there.
+    /// shows only at the new size, so the place looks again there. At a new width it waits for
+    /// ``takeNewWidth(of:)`` instead, because the rows have still to take their heights.
     ///
     /// A table view or a SwiftUI `List` that bounces back from farther past its end than the content
     /// grows moves to the new end itself. The rest of the bounce would then push it out again, so the
@@ -4539,7 +4571,7 @@ private final class ReaderPlace {
         self.heightBeforeResize = nil
         defer { noteWhetherAtEnd(of: scrollView) }
         if scrollView is UITableView, !followsEnd, !takesNextChange,
-            scrollView.contentOffset.y == offset
+            scrollView.contentOffset.y == offset, !isAtOtherWidth(than: scrollView)
         {
             take(from: scrollView)
         }
@@ -4821,6 +4853,10 @@ private final class ReaderPlace {
     /// Updates the place for a change of a reply, before the host gives the views their new
     /// heights.
     ///
+    /// While a table view takes a new width, it gives cells to other rows, and their views start
+    /// over with the replies of those rows. That is no change to the conversation, so it leaves the
+    /// place to ``takeNewWidth(of:)``.
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - startsOver: Whether the reply that holds the place starts over, which leaves the
@@ -4837,7 +4873,9 @@ private final class ReaderPlace {
     ) {
         let current = scrollView.contentOffset.y
         followsOtherContent = followsOtherContent || isUpdate
-        if startsOver {
+        if scrollView is UITableView, isSettlingAtNewWidth || isAtOtherWidth(than: scrollView) {
+            takeUnobservedScroll(in: scrollView)
+        } else if startsOver {
             offset = current
             followsEnd = false
             pendingLayout = nil
@@ -4959,8 +4997,7 @@ private final class ReaderPlace {
         isScrolling = true
         defer { isScrolling = false }
         noteAnimation(of: scrollView)
-        let isListOrTable = scrollView is UICollectionView || scrollView is UITableView
-        if isListOrTable, isAnimationOfUIKit == true {
+        if scrollView.isListOrTable, isAnimationOfUIKit == true {
             scrollView.stopScrollingAndZooming()
             isAnimationOfUIKit = nil
         }
@@ -5157,5 +5194,12 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         reply.setHeights([block.id: height])
+    }
+}
+
+extension UIScrollView {
+    /// Whether the scroll view is a collection view, as a SwiftUI `List` is, or a table view.
+    fileprivate var isListOrTable: Bool {
+        self is UICollectionView || self is UITableView
     }
 }

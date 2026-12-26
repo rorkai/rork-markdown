@@ -551,8 +551,8 @@ package final class ReplyLayout {
     /// Whether a new width gives every block an estimated height at once, also after a view has
     /// drawn the reply.
     ///
-    /// Turn it on for a reply in a collection view. The collection view asks each row for its
-    /// height as soon as the row's width changes, and places the reader by the answer. Without
+    /// Turn it on for a reply in a collection view or a table view. Both ask each row for its
+    /// height as soon as the row's width changes, and place the reader by the answer. Without
     /// it, the reply keeps its height and its layouts at the old width until a layout job has laid
     /// it out at the new one.
     package var estimatesNewWidths = false

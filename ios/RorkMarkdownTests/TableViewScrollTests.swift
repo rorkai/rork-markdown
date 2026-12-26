@@ -78,6 +78,79 @@ func readerFollowsATableViewThatMovedBeforeItsContent(growth: CGFloat) async thr
 }
 
 @MainActor
+@Test(
+    "A reader at the end of a table view stays there while its rows take a new width",
+    arguments: [false, true]
+)
+func readerFollowsATableViewWhoseRowsTakeANewWidth(cellShowsAnotherReply: Bool) async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6), textAbove: paragraphs(12))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    try #require(abs(table.view.contentOffset.y - table.end) < 1)
+
+    table.view.frame.size.width = 300
+    if cellShowsAnotherReply {
+        table.showAnotherReplyAbove()
+    }
+    table.resize(row: 0, to: 600)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("A reader at the end of a table view stays there if a cell gets another reply after a turn")
+func readerFollowsATableViewWhoseCellGetsAnotherReplyAtTheNewWidth() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6), textAbove: paragraphs(12))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+
+    table.view.frame.size.width = 300
+    table.resize(row: 0, to: 600)
+    try #require(abs(table.view.contentOffset.y - table.end) < 1)
+    table.showAnotherReplyAbove()
+    table.resize(row: 0, to: 700)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test(
+    "A reader at the end of a table view stays there at a new width before any reply changed",
+    arguments: [false, true]
+)
+func readerAtTheEndOfATableViewStaysAtANewWidth(cellShowsAnotherReply: Bool) async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6), textAbove: paragraphs(12))
+    table.setScrollAdjustment(false)
+    table.view.contentOffset.y = table.end
+    table.setScrollAdjustment(true)
+
+    table.view.frame.size = CGSize(width: 300, height: 400)
+    if cellShowsAnotherReply {
+        table.showAnotherReplyAbove()
+    }
+    table.resize(row: 0, to: 600)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("A reader whom a new width takes to the end of a table view follows it from then on")
+func readerWhomANewWidthTakesToTheEndOfATableViewFollowsIt() async throws {
+    let table = try await TableWithReplyInARow(text: paragraphs(6), textAbove: paragraphs(12))
+    await table.stream(paragraphs(7))
+    table.view.contentOffset.y = table.end - 60
+    await table.stream(paragraphs(8))
+    try #require(table.view.contentOffset.y < table.end - 60)
+
+    table.view.frame.size.width = 300
+    table.resize(row: 1, to: 110)
+    try #require(abs(table.view.contentOffset.y - table.end) < 1)
+    table.resize(row: 0, to: 600)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+
+    table.view.frame.size.width = 320
+    table.resize(row: 0, to: 700)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
 @Test("A reader follows the end of a table view while UIKit scrolls back to it")
 func readerFollowsATableViewThatScrollsBackToItsEnd() async throws {
     let table = try await TableWithReplyInARow(text: paragraphs(6))
@@ -352,7 +425,7 @@ func tableViewKeepsItsOffsetWithoutScrollAdjustment() async throws {
     table.view.contentOffset.y = table.end
     await table.stream(paragraphs(7))
     let offset = table.view.contentOffset.y
-    await table.addRow(height: 44) { _ in table.disableScrollAdjustment() }
+    await table.addRow(height: 44) { _ in table.setScrollAdjustment(false) }
 
     #expect(table.view.contentOffset.y == offset)
 }
@@ -612,7 +685,7 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
     let view = StillTableView(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
     private var heights: [CGFloat] = [400, 0]
     private let window: UIWindow
-    private let documents = [
+    private var documents = [
         ReplyDocument(width: 320, style: TextSize.standard.style),
         ReplyDocument(width: 320, style: TextSize.standard.style),
     ]
@@ -659,6 +732,12 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         await layOut(row: row) { $0.update(text: text, isComplete: isComplete) }
     }
 
+    /// Shows another reply in the first row, as a cell does that the table view gives to another row.
+    func showAnotherReplyAbove() {
+        documents[0] = ReplyDocument(width: 320, style: TextSize.standard.style)
+        surfaces[0]?.reply = documents[0].layout
+    }
+
     /// Changes a reply and waits for its layout, but leaves its view and its row as they are.
     func layOut(row: Int = 1, _ update: (ReplyDocument) -> Void) async {
         update(documents[row])
@@ -701,11 +780,13 @@ private final class TableWithReplyInARow: NSObject, UITableViewDataSource, UITab
         window.layoutIfNeeded()
     }
 
-    /// Makes the views of the replies leave the offset alone.
-    func disableScrollAdjustment() {
+    /// Lets the views of the replies set the offset, or makes them leave it alone.
+    func setScrollAdjustment(_ isOn: Bool) {
         for surface in surfaces.values {
-            surface.keepsVisibleContentInPlace = false
+            surface.keepsVisibleContentInPlace = isOn
+            surface.setNeedsLayout()
         }
+        window.layoutIfNeeded()
     }
 
     /// Adds an empty row at the end, and lets the app scroll in the same turn of the main actor.
