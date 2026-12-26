@@ -83,14 +83,22 @@ package struct LayoutUnits: Sendable {
         sumCounts(from: 0)
     }
 
-    /// Replaces the units from an index to the end.
+    /// Replaces the units from an index to the end, or to units at the end that stay.
     ///
     /// - Parameters:
     ///   - first: The index of the first unit that changed.
     ///   - units: The units from that index on, at least one.
-    mutating func replaceUnits(from first: Int, with units: [LayoutUnit]) {
-        precondition(!units.isEmpty && first <= self.units.count, "The units follow each other.")
-        self.units.replaceSubrange(first..., with: units)
+    ///   - sameCount: The number of units at the end that stay after `units`.
+    mutating func replaceUnits(
+        from first: Int,
+        with units: [LayoutUnit],
+        keepingLast sameCount: Int = 0
+    ) {
+        precondition(
+            !units.isEmpty && first <= self.units.count - sameCount,
+            "The units follow each other."
+        )
+        self.units.replaceSubrange(first..<(self.units.count - sameCount), with: units)
         if first == 0 {
             readRoot()
         }

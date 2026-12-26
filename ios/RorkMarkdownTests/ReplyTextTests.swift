@@ -188,6 +188,28 @@ func pointsFindTheLetterUnderThem() async throws {
 @Suite(.serialized)
 @MainActor
 struct SelectionTests {
+    @Test("A checked task keeps the selection in another block and the elements of VoiceOver")
+    func checkedTaskKeepsSelectionAndElements() async throws {
+        let text = "- [ ] Milk\n- [ ] Bread\n\nThen cook"
+        let hosted = try await HostedSurface(text: text)
+        let surface = hosted.surface
+        surface.allowsTextSelection = true
+        let end = surface.endOfDocument
+        let start = try #require(surface.position(from: end, offset: -4))
+        surface.selectedTextRange = surface.textRange(from: start, to: end)
+        func elements() -> [UIAccessibilityElement] {
+            (surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+        }
+        let before = elements()
+        #expect(before.map(\.accessibilityValue) == ["not checked", "not checked", nil])
+
+        await hosted.update(text: text.replacing("[ ] Bread", with: "[x] Bread"), isComplete: true)
+        #expect(surface.selectedTextRange.flatMap(surface.text(in:)) == "cook")
+        let after = elements()
+        #expect(after.elementsEqual(before, by: ===))
+        #expect(after.map(\.accessibilityValue) == ["not checked", "checked", nil])
+    }
+
     @Test(
         "A selection that ends inside a character after the reply streams covers the character"
     )

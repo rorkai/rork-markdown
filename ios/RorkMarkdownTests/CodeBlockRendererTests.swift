@@ -1110,6 +1110,30 @@ private struct SlowLayoutView: View {
 }
 
 @MainActor
+@Test("A live view gets its code again when an app checks a task inside the code")
+func liveViewTakesCheckedTasks() async throws {
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    document.layout.codeBlockRenderers = [CodeBlockRenderer(LogViewRenderer())]
+    let window = try makeWindow()
+    window.isHidden = false
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.reply = document.layout
+    window.addSubview(surface)
+    func logViews(in view: UIView) -> [LineCountView] {
+        view.subviews.flatMap { ($0 as? LineCountView).map { [$0] } ?? logViews(in: $0) }
+    }
+    func receivedCode() async -> [String] {
+        await document.layout.laidOut()
+        surface.layoutIfNeeded()
+        return logViews(in: surface).map(\.received)
+    }
+    document.update(text: "```log\n- [ ] a\n- [ ] b\n```", isComplete: true)
+    #expect(await receivedCode() == ["- [ ] a\n- [ ] b"])
+    document.update(text: "```log\n- [ ] a\n- [x] b\n```", isComplete: true)
+    #expect(await receivedCode() == ["- [ ] a\n- [x] b"])
+}
+
+@MainActor
 @Test("A closed view that lays out slowly leaves the live views after it their measurement")
 func slowClosedViewLeavesLiveViewsTheirBudget() async throws {
     let time = TestTime()
