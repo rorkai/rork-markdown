@@ -479,7 +479,7 @@ extension ReplyLayout {
         let isRow = row != nil
         let records = isRow ? TableRow.cellRecords(of: shown) : [shown.records]
         let texts = zip(records, row?.cellLayouts ?? [unit.layout]).compactMap { records, layout in
-            text(locating: records, in: layout, style: style)
+            locatedText(of: records, in: layout, style: style)
         }
         guard texts.count == records.count else {
             return nil
@@ -515,8 +515,8 @@ extension ReplyLayout {
 
     /// Builds the text of a layout again with the places of what its records show, or returns `nil`
     /// if the core refuses the text now.
-    private func text(
-        locating records: UnitRecords,
+    private func locatedText(
+        of records: UnitRecords,
         in layout: any UnitLayout,
         style: CoreLayoutStyle
     ) -> CoreUnitText? {
