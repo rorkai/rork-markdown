@@ -80,11 +80,11 @@ pub struct StyleFont {
     /// The index of the font in the state.
     pub index: u16,
     /// The distance from the baseline up to the top of a line.
-    pub(crate) ascent: f64,
+    pub ascent: f64,
     /// The distance from the baseline down to the bottom of a line.
-    pub(crate) descent: f64,
+    pub descent: f64,
     /// The space that the font asks for below a line, at least 0.
-    leading: f64,
+    pub leading: f64,
 }
 
 impl StyleFont {

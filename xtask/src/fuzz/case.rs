@@ -11,6 +11,7 @@ use rork_markdown_core::{MathDelimiters, Parser, Record};
 use rork_markdown_layout::reply::{LayoutUnit, PartChange, ReplyLayout};
 use rork_markdown_oracle::Consumer;
 
+use super::text;
 use crate::spec;
 use crate::stream::{apply, consumer_model, deliver, model};
 
@@ -375,6 +376,9 @@ impl Layout {
                 "a host holds other units than a layout of the whole reply.\n  the host: {:?}\n  the layout: {expected:?}",
                 self.parts
             ));
+        }
+        for (_, units) in &self.parts {
+            units.iter().try_for_each(|unit| text::check(unit))?;
         }
         if self.reply.hidden_wait() != whole.hidden_wait() {
             return Err("the layout hides other text than one of the whole reply".into());

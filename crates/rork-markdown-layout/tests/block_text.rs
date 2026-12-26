@@ -3,15 +3,12 @@
 //!
 //! The font has 10 points and lines that reach 8 points above the baseline and 2 points below it.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser};
 use rork_markdown_layout::block_text::{BlockText, BlockTextOptions, CodeColor, ThematicBreak};
 use rork_markdown_layout::display_list::WritingDirection;
-use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::reply::{LayoutUnit, ReplyLayout};
-use rork_markdown_layout::shape::{FontInstance, FontMetrics};
 use rork_markdown_layout::style::{LayoutStyle, LineHeight, Padding, StyleFont, TextStyle};
 use rork_markdown_layout::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle};
 
@@ -75,23 +72,14 @@ fn units(markdown: &str) -> Vec<Arc<LayoutUnit>> {
         .map_or_default(|(_, units)| units.units().to_vec())
 }
 
-/// Returns the font of the style with an index in the state that is 10 more than its number.
-fn style_font(number: u32) -> Result<StyleFont> {
-    let mut cmap = [0_u16, 1, 3, 10].map(u16::to_be_bytes).concat();
-    cmap.extend(12_u32.to_be_bytes());
-    cmap.extend([12_u16, 0].map(u16::to_be_bytes).concat());
-    cmap.extend([16_u32, 0, 0].map(u32::to_be_bytes).concat());
-    let tables = HashMap::from([(*b"cmap", TableData::from_owner(cmap))]);
-    let font = Font::from_tables(move |tag| tables.get(&tag).cloned())?;
-    let instance = FontInstance {
-        metrics: Some(FontMetrics {
-            ascent: 8.0,
-            descent: 2.0,
-            ..FontMetrics::default()
-        }),
-        ..FontInstance::with_point_size(font, 10.0)
-    };
-    Ok(StyleFont::new(u16::try_from(number)? + 10, &instance))
+/// Finds the font of the style with a number at an index of the state that is 10 more.
+fn find_font(number: u32) -> Option<StyleFont> {
+    Some(StyleFont {
+        index: u16::try_from(number).ok()? + 10,
+        ascent: 8.0,
+        descent: 2.0,
+        leading: 0.0,
+    })
 }
 
 fn block_with(
@@ -99,7 +87,6 @@ fn block_with(
     style: &LayoutStyle,
     options: &BlockTextOptions<'_>,
 ) -> Result<BlockText> {
-    let mut find_font = |number| style_font(number).ok();
     BlockText::new(unit, style, options, &mut find_font).ok_or_else(|| "no text".into())
 }
 
@@ -328,7 +315,6 @@ fn the_host_builds_the_text_of_other_blocks() {
     for markdown in ["Text", "# Title", "- Item", "> Quote", "$$\nx\n$$\n"] {
         let units = units(markdown);
         assert!(!BlockText::is_built(&units[0]), "{markdown}");
-        let mut find_font = |number| style_font(number).ok();
         let block = BlockText::new(&units[0], &STYLE, &OPTIONS, &mut find_font);
         assert_eq!(block, None, "{markdown}");
     }
