@@ -10,11 +10,11 @@ use rork_markdown_layout::analysis::{Analysis, Analyzer};
 use rork_markdown_layout::display_list::{LineGroup, LineGroupContents, RectangleKind};
 use rork_markdown_layout::font::{Font, TableData};
 use rork_markdown_layout::shape::{FontInstance, FontMatrix, FontMetrics};
-use rork_markdown_layout::table::MeasuredWords;
+use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, Typesetter};
 use rork_markdown_layout::unit::{
-    GlyphInkCache, Paragraph, Rectangle, Shape, TextExtent, TextRun, TextWidths, Unit, UnitLayout,
-    lay_out,
+    GlyphInkCache, Paragraph, Rectangle, RowCell, RowMetrics, Shape, TextExtent, TextRun,
+    TextWidths, Unit, UnitLayout, lay_out, lay_out_row,
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -456,5 +456,97 @@ fn a_first_word_counts_with_the_text_before_it_on_its_line() -> Result {
     let first = widths(MeasuredWords::First)?;
     assert_eq!((first.text, first.word), (336.0, 38.0));
     assert_eq!(widths(MeasuredWords::Every)?.word, 10.0);
+    Ok(())
+}
+
+/// Lays out a row whose cells hold one or two letters, in columns that start at 10 and at 60 points
+/// and are 20 points wide.
+fn row(is_right_to_left: bool, second: CellAlignment) -> Result<UnitLayout> {
+    let style = ParagraphStyle::default();
+    let look = TextRun {
+        background: Some(1),
+        link: Some(0),
+        is_underlined: true,
+        ..plain(2)
+    };
+    let metrics = RowMetrics {
+        top_padding: 2.0,
+        bottom_padding: 6.0,
+        border_width: 1.0,
+        is_right_to_left,
+    };
+    with_unit(font()?, "a\u{2028}p", &[plain(3)], &style, |first| {
+        with_unit(font()?, "T ", &[look], &style, |other| {
+            let mut cache = GlyphInkCache::default();
+            let layouts = [lay_out(first, &mut cache), lay_out(other, &mut cache)];
+            let cell = |layout, paragraphs, range, alignment, left| RowCell {
+                layout,
+                paragraphs,
+                range,
+                alignment,
+                left,
+                width: 20.0,
+            };
+            let start = CellAlignment::Start;
+            let cells = [
+                cell(&layouts[0], first.paragraphs, 0..3, start, 10.0),
+                cell(&layouts[1], other.paragraphs, 4..6, second, 60.0),
+            ];
+            lay_out_row(&cells, &metrics)
+        })
+    })?
+}
+
+#[test]
+fn the_cells_of_a_row_share_a_baseline_and_their_ink_lies_in_the_row() -> Result {
+    let row = row(false, CellAlignment::Left)?;
+    let line = (5.0, 10.0, 13.0);
+    assert_eq!(boxes(&row), [line, (15.0, 10.0, 23.0), line]);
+    assert_eq!(row.lines[2].ink, Some((1.0, 13.0)));
+    assert_eq!((row.height, row.advance), (31.0, 31.0));
+    assert_eq!(row.clear_ink, Some((0.0, 31.0)));
+    let places: Vec<_> = row
+        .lines
+        .iter()
+        .map(|line| (line.paragraph, line.text_start, line.y_offset))
+        .collect();
+    assert_eq!(places, [(0, 0, 5.0), (0, 2, 5.0), (1, 4, 5.0)]);
+    Ok(())
+}
+
+#[test]
+fn a_column_aligns_text_without_the_white_space_at_its_end() -> Result {
+    for (is_right_to_left, alignment, first, second) in [
+        (false, CellAlignment::Start, 10.0, 60.0),
+        (true, CellAlignment::Start, 25.0, 75.0),
+        (true, CellAlignment::Left, 25.0, 60.0),
+        (false, CellAlignment::Center, 10.0, 67.5),
+        (false, CellAlignment::Right, 10.0, 75.0),
+    ] {
+        let row = row(is_right_to_left, alignment)?;
+        let lefts: Vec<_> = row.lines.iter().map(|line| line.left).collect();
+        assert_eq!(lefts, [first, first, second]);
+        assert_eq!(row.lines[2].x_offset, second);
+        assert_eq!(row.lines[2].drawn, Some((second, second + 6.0)));
+        let end = (second + 10.0).min(80.0);
+        assert_eq!(
+            edges(&row.backgrounds),
+            [(RectangleKind::Background, [second, 5.0, end, 15.0])]
+        );
+        let link = TextExtent {
+            source: 0,
+            line: 2,
+            left: second,
+            right: end,
+        };
+        assert_eq!(row.links, [link]);
+        assert_eq!(
+            edges(&row.decorations(2..3, 1.0)),
+            [(RectangleKind::Underline, [second, 14.0, second + 5.0, 15.0])]
+        );
+        assert_eq!(row.decorations(0..2, 1.0), []);
+        let right = end.max(second + 6.0);
+        assert_eq!(row.glyph_ink.drawn, Some((first + 1.0, right)));
+    }
     Ok(())
 }

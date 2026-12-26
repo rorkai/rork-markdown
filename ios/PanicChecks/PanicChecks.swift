@@ -31,6 +31,7 @@ enum PanicChecks {
             + [displayListSelectionRects(), displayListLineRects()]
             + [displayListGraphemeEdges(), displayListFormulasShownAsSource()]
             + [displayListFree()]
+            + [tableRowCreate(), tableRowWidths(), tableRowFree(), unitLayoutCreateRow()]
             + [unitLayoutCreate(), unitLayoutContents()]
             + [unitLayoutParagraph(), unitLayoutDecorations(), unitLayoutFree()]
             + [replyLayoutCreate(), replyLayoutUpdate()]
@@ -647,6 +648,85 @@ enum PanicChecks {
         return check.result
     }
 
+    private static func tableRowCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_row_create")
+        var state = fontState()
+        guard state != nil else {
+            return check.failing("could not create a font state before the check")
+        }
+        var row = unwritten
+        let status = panicking(in: check.export) { layOutRow(state, into: &row) }
+        check.expect(status, RMD_PANIC)
+        check.expect(row == nil, "left a table row in its output")
+        check.expect(
+            layOutRow(state, into: &row) == RMD_OK,
+            "failed with the same font state once the panic was over"
+        )
+        _ = rmd_table_row_free(&row)
+        _ = rmd_font_state_free(&state)
+        return check.result
+    }
+
+    private static func tableRowWidths() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_row_widths")
+        var row = laidOutRow()
+        guard row != nil else {
+            return check.failing("could not lay out a table row before the check")
+        }
+        var count = 99
+        let status = panicking(in: check.export) { rmd_table_row_widths(row, nil, 0, &count) }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left the count \(count) in its output")
+        check.expect(
+            rmd_table_row_widths(row, nil, 0, &count) == RMD_OK && count == 1,
+            "gave the widths of \(count) cells once the panic was over"
+        )
+        _ = rmd_table_row_free(&row)
+        return check.result
+    }
+
+    private static func tableRowFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_row_free")
+        var row = laidOutRow()
+        guard row != nil else {
+            return check.failing("could not lay out a table row before the check")
+        }
+        let status = panicking(in: check.export) { rmd_table_row_free(&row) }
+        check.expect(status, RMD_PANIC)
+        check.expect(row == nil, "left the caller's table row pointer set")
+        check.expect(rmd_table_row_free(&row) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+
+    private static func unitLayoutCreateRow() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_layout_create_row")
+        var state = fontState()
+        guard state != nil else {
+            return check.failing("could not create a font state before the check")
+        }
+        func placeRow(into layout: inout OpaquePointer?) -> RmdStatus {
+            withUnsafePointer(to: RmdCellPlacement(left: 0, width: 200, text_width: .infinity)) {
+                var placement = RmdRowPlacement()
+                placement.cells = $0
+                placement.cell_count = 1
+                return withRow {
+                    rmd_unit_layout_create_row(state, &$0, nil, &placement, &layout)
+                }
+            }
+        }
+        var layout = unwritten
+        let status = panicking(in: check.export) { placeRow(into: &layout) }
+        check.expect(status, RMD_PANIC)
+        check.expect(layout == nil, "left a unit layout in its output")
+        check.expect(
+            placeRow(into: &layout) == RMD_OK && layout != nil,
+            "failed with the same font state once the panic was over"
+        )
+        _ = rmd_unit_layout_free(&layout)
+        _ = rmd_font_state_free(&state)
+        return check.result
+    }
+
     private static func unitLayoutContents() -> PanicCheck {
         var check = Expectations(export: "rmd_unit_layout_contents")
         var layout = laidOutUnit()
@@ -1222,6 +1302,40 @@ enum PanicChecks {
         _ state: OpaquePointer?,
         into layout: inout OpaquePointer?
     ) -> RmdStatus {
+        withUnit { rmd_unit_layout_create(state, &$0, &layout) }
+    }
+
+    /// Returns a table row whose only cell holds the struck paragraph, and whose font state is freed
+    /// before the call returns.
+    private static func laidOutRow() -> OpaquePointer? {
+        var state = fontState()
+        defer { _ = rmd_font_state_free(&state) }
+        var row: OpaquePointer?
+        return layOutRow(state, into: &row) == RMD_OK ? row : nil
+    }
+
+    private static func layOutRow(
+        _ state: OpaquePointer?,
+        into row: inout OpaquePointer?
+    ) -> RmdStatus {
+        withRow { rmd_table_row_create(state, &$0, &row) }
+    }
+
+    /// Calls a closure with a table row whose only cell holds the struck paragraph.
+    private static func withRow(_ body: (inout RmdUnit) -> RmdStatus) -> RmdStatus {
+        var cell = RmdCellText()
+        cell.end = UInt32(paragraphText.utf16.count)
+        return withUnsafePointer(to: cell) { cell in
+            withUnit { unit in
+                unit.cells = cell
+                unit.cell_count = 1
+                return body(&unit)
+            }
+        }
+    }
+
+    /// Calls a closure with a unit that holds the struck paragraph.
+    private static func withUnit(_ body: (inout RmdUnit) -> RmdStatus) -> RmdStatus {
         let text = Array(paragraphText.utf16)
         var run = RmdTextRun()
         run.end = UInt32(text.count)
@@ -1242,7 +1356,7 @@ enum PanicChecks {
                     unit.run_count = 1
                     unit.styled_paragraphs = paragraphs
                     unit.styled_paragraph_count = 1
-                    return rmd_unit_layout_create(state, &unit, &layout)
+                    return body(&unit)
                 }
             }
         }

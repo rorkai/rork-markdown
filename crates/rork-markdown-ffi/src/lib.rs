@@ -97,41 +97,43 @@ pub use accessibility::{
 };
 
 pub use layout::{
-    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC,
-    RMD_FONT_TRAIT_MONOSPACED_DIGITS, RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING,
-    RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE,
-    RMD_LIST_MARKER_COMPLETED_TASK, RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE,
-    RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH, RMD_MEASURED_WORDS_EVERY,
-    RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_NONE, RMD_NO_INDEX,
-    RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
+    RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_CELL_ALIGNMENT_CENTER,
+    RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT, RMD_CELL_ALIGNMENT_START,
+    RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC, RMD_FONT_TRAIT_MONOSPACED_DIGITS,
+    RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
+    RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK,
+    RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH,
+    RMD_NO_INDEX, RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
     RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, RMD_PATH_ELEMENT_CLOSE_SUBPATH,
     RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
     RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE, RMD_TAB_ALIGNMENT_LEFT,
     RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
-    RmdBulletBoundsCallback, RmdCascadeFontCallback, RmdCodeColor, RmdCodePointRange,
-    RmdCopyOutlineCallback, RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback,
-    RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState,
-    RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts,
-    RmdFormulaFontsCallback, RmdFormulas, RmdGlyphBounds, RmdGraphemeEdges, RmdImageSizeCallback,
-    RmdLayoutStyle, RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule,
-    RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMeasuredWords, RmdOutline,
-    RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPoint, RmdQuote,
-    RmdQuoteStyle, RmdQuotedText, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
-    RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun,
-    RmdStyledParagraphs, RmdTabAlignment, RmdTabStop, RmdTextAttachment, RmdTextExtent,
-    RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRange,
-    RmdTextRun, RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit, RmdUnitContents,
-    RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText,
-    RmdUnitTextContents, RmdUnitTextOptions, RmdVariation, RmdWritingDirection,
-    rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
+    RmdBulletBoundsCallback, RmdCascadeFontCallback, RmdCellAlignment, RmdCellPlacement,
+    RmdCellText, RmdCodeColor, RmdCodePointRange, RmdCopyOutlineCallback, RmdCopyTableCallback,
+    RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix,
+    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFontTraits, RmdFormula,
+    RmdFormulaDelimiters, RmdFormulaFonts, RmdFormulaFontsCallback, RmdFormulas, RmdGlyphBounds,
+    RmdGraphemeEdges, RmdImageSizeCallback, RmdLayoutStyle, RmdLayoutStyleValues,
+    RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind,
+    RmdListStyle, RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind,
+    RmdPoint, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdRect, RmdRectangleKind,
+    RmdReleaseCallback, RmdRowPlacement, RmdSelectionRect, RmdSizedFontCallback, RmdSpan,
+    RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs,
+    RmdTabAlignment, RmdTabStop, RmdTableRow, RmdTextAttachment, RmdTextExtent, RmdTextFonts,
+    RmdTextFormula, RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRange, RmdTextRun,
+    RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit, RmdUnitContents, RmdUnitLayout,
+    RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText, RmdUnitTextContents,
+    RmdUnitTextOptions, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
+    rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
     rmd_grapheme_cluster_ends, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_layout_unit_card_insets, rmd_unit_layout_contents, rmd_unit_layout_create,
+    rmd_layout_unit_card_insets, rmd_table_row_create, rmd_table_row_free, rmd_table_row_widths,
+    rmd_unit_layout_contents, rmd_unit_layout_create, rmd_unit_layout_create_row,
     rmd_unit_layout_decorations, rmd_unit_layout_free, rmd_unit_layout_paragraph,
     rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
 };
@@ -198,7 +200,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 31_u32;
+pub const RMD_ABI_VERSION: u32 = 33_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -306,6 +308,7 @@ enum Function {
     UnitTextContents,
     UnitTextFree,
     UnitLayoutCreate,
+    UnitLayoutCreateRow,
     UnitLayoutContents,
     UnitLayoutParagraph,
     UnitLayoutDecorations,
@@ -329,6 +332,9 @@ enum Function {
     TextCounts,
     EstimatedHeight,
     TableColumnWidths,
+    TableRowCreate,
+    TableRowWidths,
+    TableRowFree,
 }
 
 /// Returns the version of this C ABI.
@@ -996,6 +1002,7 @@ impl Function {
             Self::UnitTextContents => "rmd_unit_text_contents",
             Self::UnitTextFree => "rmd_unit_text_free",
             Self::UnitLayoutCreate => "rmd_unit_layout_create",
+            Self::UnitLayoutCreateRow => "rmd_unit_layout_create_row",
             Self::UnitLayoutContents => "rmd_unit_layout_contents",
             Self::UnitLayoutParagraph => "rmd_unit_layout_paragraph",
             Self::UnitLayoutDecorations => "rmd_unit_layout_decorations",
@@ -1019,6 +1026,9 @@ impl Function {
             Self::TextCounts => "rmd_text_counts",
             Self::EstimatedHeight => "rmd_estimated_height",
             Self::TableColumnWidths => "rmd_table_column_widths",
+            Self::TableRowCreate => "rmd_table_row_create",
+            Self::TableRowWidths => "rmd_table_row_widths",
+            Self::TableRowFree => "rmd_table_row_free",
         }
     }
 }

@@ -20,16 +20,14 @@ use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle,
     StyleFont, TextStyle,
 };
-use rork_markdown_layout::table::MeasuredWords;
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun, TabAlignment, TabStop};
 use rork_markdown_layout::unit::TextRun;
 
 use super::unit::pointer;
 use super::{
-    ParagraphText, RMD_MEASURED_WORDS_EVERY, RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_NONE,
-    RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdFontState, RmdFormulaFonts,
-    RmdMeasuredWords, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment,
-    RmdTextFormula, RmdTextRun, RmdTextShape, RmdUnit, outputs, values, write,
+    ParagraphText, RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdCellText,
+    RmdFontState, RmdFormulaFonts, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop,
+    RmdTextAttachment, RmdTextFormula, RmdTextRun, RmdTextShape, RmdUnit, outputs, values, write,
 };
 use crate::reply::RmdLayoutUnit;
 use crate::{
@@ -245,7 +243,7 @@ pub struct RmdUnitText {
     shapes: Box<[RmdTextShape]>,
     thematic_breaks: Box<[RmdThematicBreak]>,
     padding: Padding,
-    measured_words: RmdMeasuredWords,
+    cells: Box<[RmdCellText]>,
     is_plain_text: bool,
 }
 
@@ -521,7 +519,8 @@ pub struct RmdTextHeading {
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdUnitTextContents {
-    /// The text as `rmd_unit_layout_create` takes it. Its shapes are those of `list_markers` and
+    /// The text as `rmd_unit_layout_create` takes it, or `rmd_table_row_create` and
+    /// `rmd_unit_layout_create_row` when it has `cells`. Its shapes are those of `list_markers` and
     /// `thematic_breaks` in the order of the text, where a marker comes before a thematic break on
     /// the same character. The host sets its callbacks, their `context` and `scrolls_formulas`,
     /// which are null and false here.
@@ -635,9 +634,12 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 
 /// Builds the text of a unit or of a table cell in the look of a style.
 ///
+/// The text of a table row has a tab between two cells, and its `cells` tell where each of them
+/// lies. It does not depend on the widths in `options`. The text of a single cell has one of
+/// `cells`.
+///
 /// On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
-/// leaves it null. It returns `RMD_UNSUPPORTED` for a whole table, whose cells each have a text, and
-/// `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs or the core cannot lay
+/// leaves it null. It returns `RMD_UNSUPPORTED` for a table without a row, and `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs or the core cannot lay
 /// out the marker of a list item. The source of a formula takes the font of the text around it when
 /// `font` does not find that of code. The call returns `RMD_INVALID_ARGUMENT` when an argument,
 /// `font` or `bullet_bounds` is null, when an array is null with a nonzero count, and when `cell` is
@@ -1326,11 +1328,7 @@ impl RmdUnitText {
                 .map(RmdThematicBreak::from)
                 .collect(),
             padding: text.padding,
-            measured_words: match text.measured_words {
-                None => RMD_MEASURED_WORDS_NONE,
-                Some(MeasuredWords::First) => RMD_MEASURED_WORDS_FIRST,
-                Some(MeasuredWords::Every) => RMD_MEASURED_WORDS_EVERY,
-            },
+            cells: text.cells.iter().map(RmdCellText::from).collect(),
             is_plain_text: options.is_plain_text,
             text: text.text.into_boxed_slice(),
         }
@@ -1355,7 +1353,8 @@ impl RmdUnitText {
                 shape_count: self.shapes.len(),
                 left_padding: self.padding.left,
                 right_padding: self.padding.right,
-                measured_words: self.measured_words,
+                cells: pointer(&self.cells),
+                cell_count: self.cells.len(),
                 is_plain_text: self.is_plain_text,
                 ..RmdUnit::empty()
             },

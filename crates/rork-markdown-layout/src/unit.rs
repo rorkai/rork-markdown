@@ -4,7 +4,8 @@
 //! list. The [typesetter](crate::typesetter) lays out each of its paragraphs alone. [`lay_out`]
 //! stacks them and keeps what one line draws clear of the ink of the lines above it. It also finds
 //! where the backgrounds, the links, the strikethroughs and the underlines lie on the lines, and
-//! how far the ink of the glyphs reaches.
+//! how far the ink of the glyphs reaches. [`lay_out_row`] puts the cells of a table row, which are
+//! units of their own, side by side.
 //!
 //! The paragraphs share one text, in which each of them holds the separator that ends it.
 //! [`TextRun`]s tell the look of that text, which the typesetter does not know, because a change of
@@ -17,6 +18,7 @@
 mod decorations;
 mod ink;
 mod lines;
+mod row;
 mod text;
 mod widths;
 
@@ -24,6 +26,7 @@ use std::ops::Range;
 
 pub use self::decorations::PREPARED_SCALES;
 pub use self::ink::{GlyphInk, GlyphInkCache};
+pub use self::row::{RowCell, RowMetrics, lay_out_row};
 pub use self::widths::TextWidths;
 
 use self::decorations::Decorations;
@@ -176,8 +179,11 @@ pub struct Line {
     /// The left and right edges of the line's glyphs, formulas, strikethroughs and underlines, or
     /// `None` when it draws none of them.
     pub drawn: Option<(f64, f64)>,
+    /// How far to the right of its place in its display list the line lies, which only a table row
+    /// moves.
+    pub x_offset: f64,
     /// How far below its place in its display list the line lies.
-    pub offset: f64,
+    pub y_offset: f64,
     /// The index of the line's paragraph.
     pub paragraph: usize,
     /// The index in the paragraph's display list of the line group that holds the line.
@@ -240,7 +246,7 @@ pub struct Rectangle {
 /// The lines of a unit and what they draw.
 #[derive(Clone, Debug, Default)]
 pub struct UnitLayout {
-    /// The lines from top to bottom.
+    /// The lines in the order of the text, which is from top to bottom except in a table row.
     pub lines: Vec<Line>,
     /// The height of the unit in whole points, which holds the box of every line.
     pub height: f64,

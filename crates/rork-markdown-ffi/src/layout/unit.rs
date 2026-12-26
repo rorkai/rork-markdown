@@ -13,11 +13,11 @@ use std::sync::{Arc, PoisonError};
 use rork_markdown_layout::unit::{
     self, GlyphInk, Paragraph, TextRun, TextWidths, Unit, UnitLayout,
 };
-use rork_markdown_layout::unit_text::{StyledParagraphs, text_runs};
+use rork_markdown_layout::unit_text::text_runs;
 
-use super::unit_text::{ParagraphLayout, RmdUnit, TypesetParagraphs, UnitText};
-use super::{CheckedLineGroups, RmdDisplayList, RmdFontState, outputs, values, write};
-use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
+use super::unit_text::{ParagraphLayout, RmdUnit, UnitText};
+use super::{CheckedLineGroups, RmdDisplayList, RmdFontState, outputs, write};
+use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_UNSUPPORTED, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
 /// The index that stands for no background and for no link in an `RmdTextRun`.
@@ -75,8 +75,11 @@ pub struct RmdUnitLine {
     pub reach: f64,
     /// The baseline.
     pub baseline: f64,
+    /// How far to the right of its place in its display list the line lies, which is 0 except in a
+    /// table row.
+    pub x_offset: f64,
     /// How far below its place in its display list the line lies.
-    pub offset: f64,
+    pub y_offset: f64,
     /// The heights of the ink of the line's glyphs.
     pub ink: RmdSpan,
     /// The heights that the backgrounds, the strikethroughs, the underlines and the shapes of the
@@ -162,7 +165,7 @@ pub struct RmdTextExtent {
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdUnitContents {
-    /// The lines from top to bottom.
+    /// The lines in the order of the text, which is from top to bottom except in a table row.
     pub lines: *const RmdUnitLine,
     /// The number of `lines`.
     pub line_count: usize,
@@ -209,15 +212,6 @@ pub struct RmdUnitContents {
     pub glyph_reach: RmdSpan,
     /// The width of the widest ink of a glyph.
     pub glyph_width: f64,
-    /// The width in whole points of the widest line with the white space at its end.
-    ///
-    /// This width and the two after it are what `rmd_table_column_widths` takes for a cell, and 0
-    /// when the unit names no `measured_words`.
-    pub text_width: f64,
-    /// The width in whole points of the widest of the measured words.
-    pub word_width: f64,
-    /// The width in whole points of the widest piece of a formula, or 0 without formulas.
-    pub piece_width: f64,
     /// Whether a line has a strikethrough or an underline.
     pub is_decorated: bool,
 }
@@ -238,9 +232,10 @@ pub struct RmdUnitParagraph {
 
 /// The paragraphs and the lines of a unit and what they draw.
 ///
-/// Create one with `rmd_unit_layout_create` and free it with `rmd_unit_layout_free`. It never
-/// changes and stays valid after the font state that it came from is freed. Every call that takes
-/// one, except the free call, may run on any thread at the same time as others.
+/// Create one with `rmd_unit_layout_create`, or with `rmd_unit_layout_create_row` for a table row,
+/// and free it with `rmd_unit_layout_free`. It never changes and stays valid after the font state
+/// that it came from is freed. Every call that takes one, except the free call, may run on any thread
+/// at the same time as others.
 #[derive(Debug)]
 pub struct RmdUnitLayout {
     paragraphs: Box<[ParagraphLayout]>,
@@ -250,8 +245,6 @@ pub struct RmdUnitLayout {
     formula_rules: Box<[RmdUnitRectangle]>,
     links: Box<[RmdTextExtent]>,
     shapes: Box<[RmdTextExtent]>,
-    /// The widths of the text for the column of a table, or zeros when the unit measures nothing.
-    widths: TextWidths,
     /// What the layout crate gave, without the lists above.
     rest: UnitLayout,
 }
@@ -288,7 +281,9 @@ pub struct RmdUnitLayout {
 /// value that is not finite. The formulas, the attachments and the shapes also have to come in
 /// order inside the text, and each formula inside one paragraph. No run, formula or shape may end
 /// or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
-/// the text of a paragraph. A panic leaves `*out_layout` null, and there is nothing to free.
+/// the text of a paragraph. A unit with `cells` gives `RMD_UNSUPPORTED`, because
+/// `rmd_unit_layout_create_row` lays it out. A panic leaves `*out_layout` null, and there is nothing
+/// to free.
 ///
 /// # Safety
 ///
@@ -311,39 +306,17 @@ pub unsafe extern "C" fn rmd_unit_layout_create(
         let (Some(state), Some(unit), Some(out_layout)) = (state, unit, out_layout) else {
             return RMD_INVALID_ARGUMENT;
         };
-        // SAFETY: The caller guarantees that `styled_paragraphs` points to
-        // `styled_paragraph_count` readable values unless that is 0, and `values` checks the null
-        // pointer.
-        let paragraphs = unsafe { values(unit.styled_paragraphs, unit.styled_paragraph_count) };
-        // SAFETY: The caller guarantees that the tab stops of each style are readable.
-        let tab_stops = paragraphs.and_then(|paragraphs| unsafe {
-            paragraphs
-                .iter()
-                .map(|paragraphs| paragraphs.style.checked_tab_stops())
-                .collect::<Option<Vec<_>>>()
-        });
-        let (Some(paragraphs), Some(tab_stops)) = (paragraphs, tab_stops) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        let styles = paragraphs
-            .iter()
-            .zip(&tab_stops)
-            .map(|(paragraphs, tab_stops)| {
-                Some(StyledParagraphs {
-                    end: paragraphs.end,
-                    // SAFETY: The caller guarantees that the language of each style is readable
-                    // until the call returns.
-                    style: unsafe { paragraphs.style.checked(tab_stops) }?,
-                })
+        // SAFETY: The caller guarantees what `read` asks for until the call returns.
+        let layout = unsafe {
+            unit.read(|unit| {
+                if !unit.cells.is_empty() {
+                    return Err(RMD_UNSUPPORTED);
+                }
+                panic_if_selected(Function::UnitLayoutCreate);
+                Ok(RmdUnitLayout::new(state.lay_out_text(unit)?))
             })
-            .collect();
-        // SAFETY: The caller guarantees that the arrays of the unit are readable until the call
-        // returns.
-        let Some(unit) = (unsafe { UnitText::new(unit, styles) }) else {
-            return RMD_INVALID_ARGUMENT;
         };
-        panic_if_selected(Function::UnitLayoutCreate);
-        match state.lay_out_unit(&unit) {
+        match layout {
             Ok(layout) => {
                 *out_layout = Box::into_raw(Box::new(layout));
                 RMD_OK
@@ -410,7 +383,7 @@ pub unsafe extern "C" fn rmd_unit_layout_paragraph(
         };
         panic_if_selected(Function::UnitLayoutParagraph);
         *out_paragraph = RmdUnitParagraph {
-            display_list: &raw const paragraph.display_list,
+            display_list: Arc::as_ptr(&paragraph.display_list),
             text_start: paragraph.range.start,
             text_length: paragraph.range.end - paragraph.range.start,
         };
@@ -511,12 +484,48 @@ pub unsafe extern "C" fn rmd_unit_layout_free(
     })
 }
 
+/// The text of a unit or of a table cell after its layout.
+#[derive(Debug, Default)]
+pub(super) struct TextLayout {
+    pub(super) paragraphs: Vec<ParagraphLayout>,
+    pub(super) formulas_shown_as_source: Vec<u32>,
+    pub(super) layout: UnitLayout,
+    /// The widths of the text for the column of a table, or zeros when the text measures no words.
+    pub(super) widths: TextWidths,
+    /// The indices of the runs under each shape.
+    pub(super) shape_runs: Vec<Range<u32>>,
+}
+
+/// Returns the line groups of some paragraphs.
+pub(super) fn line_groups(paragraphs: &[ParagraphLayout]) -> Vec<CheckedLineGroups<'_>> {
+    paragraphs
+        .iter()
+        .map(|paragraph| CheckedLineGroups::new(&paragraph.display_list))
+        .collect()
+}
+
+/// Returns some paragraphs as the layout crate takes them, with their line groups.
+pub(super) fn paragraphs<'a>(
+    paragraphs: &'a [ParagraphLayout],
+    line_groups: &'a [CheckedLineGroups<'a>],
+) -> Vec<Paragraph<'a, CheckedLineGroups<'a>>> {
+    paragraphs
+        .iter()
+        .zip(line_groups)
+        .map(|(paragraph, line_groups)| Paragraph {
+            line_groups,
+            text: &paragraph.display_list.text,
+            style: &paragraph.display_list.style,
+        })
+        .collect()
+}
+
 impl RmdFontState {
-    /// Lays out a unit.
+    /// Lays out the text of a unit or of a table cell.
     ///
     /// The layout takes the bounds of the glyphs that the state keeps and gives them back, so two
     /// layouts at a time do not wait for each other, and the state keeps the larger set.
-    fn lay_out_unit(&self, unit: &UnitText<'_>) -> Result<RmdUnitLayout, RmdStatus> {
+    pub(super) fn lay_out_text(&self, unit: &UnitText<'_>) -> Result<TextLayout, RmdStatus> {
         let formulas: Vec<Range<u32>> = unit
             .formulas
             .iter()
@@ -531,21 +540,8 @@ impl RmdFontState {
             &typeset.split_glyphs,
         );
         let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
-        let line_groups: Vec<CheckedLineGroups<'_>> = typeset
-            .paragraphs
-            .iter()
-            .map(|paragraph| CheckedLineGroups::new(&paragraph.display_list))
-            .collect();
-        let paragraphs: Vec<Paragraph<'_, CheckedLineGroups<'_>>> = typeset
-            .paragraphs
-            .iter()
-            .zip(&line_groups)
-            .map(|(paragraph, line_groups)| Paragraph {
-                line_groups,
-                text: &paragraph.display_list.text,
-                style: &paragraph.display_list.style,
-            })
-            .collect();
+        let line_groups = line_groups(&typeset.paragraphs);
+        let paragraphs = paragraphs(&typeset.paragraphs, &line_groups);
         let measured_words = unit.measured_words;
         let unit = Unit {
             paragraphs: &paragraphs,
@@ -570,23 +566,24 @@ impl RmdFontState {
             *kept = cache;
         }
         drop(kept);
-        let widths = widths.unwrap_or_default();
-        Ok(RmdUnitLayout::new(typeset, layout, widths, &shape_runs))
+        Ok(TextLayout {
+            paragraphs: typeset.paragraphs,
+            formulas_shown_as_source: typeset.formulas_shown_as_source,
+            layout,
+            widths: widths.unwrap_or_default(),
+            shape_runs,
+        })
     }
 }
 
 impl RmdUnitLayout {
-    /// Keeps what a unit laid out as. `shape_runs` gives the indices of the runs under each shape.
-    fn new(
-        typeset: TypesetParagraphs,
-        mut layout: UnitLayout,
-        widths: TextWidths,
-        shape_runs: &[Range<u32>],
-    ) -> Self {
+    /// Keeps what a unit laid out as.
+    pub(super) fn new(text: TextLayout) -> Self {
+        let mut layout = text.layout;
         let shapes = extents(&mem::take(&mut layout.shapes));
         Self {
-            paragraphs: typeset.paragraphs.into(),
-            formulas_shown_as_source: typeset.formulas_shown_as_source.into(),
+            paragraphs: text.paragraphs.into(),
+            formulas_shown_as_source: text.formulas_shown_as_source.into(),
             lines: mem::take(&mut layout.lines)
                 .iter()
                 .map(RmdUnitLine::from)
@@ -595,7 +592,7 @@ impl RmdUnitLayout {
             formula_rules: rectangles(&mem::take(&mut layout.formula_rules)),
             links: extents(&mem::take(&mut layout.links)),
             shapes: (0..)
-                .zip(shape_runs)
+                .zip(&text.shape_runs)
                 .filter_map(|(source, runs)| {
                     let first = shapes.partition_point(|extent| extent.source < runs.start);
                     let mut parts = shapes[first..]
@@ -613,7 +610,6 @@ impl RmdUnitLayout {
                     }))
                 })
                 .collect(),
-            widths,
             rest: layout,
         }
     }
@@ -656,9 +652,6 @@ impl RmdUnitLayout {
                 end: right,
             },
             glyph_width: width,
-            text_width: self.widths.text,
-            word_width: self.widths.word,
-            piece_width: self.widths.piece,
             is_decorated: self.rest.is_decorated(),
         }
     }
@@ -691,9 +684,6 @@ impl RmdUnitContents {
             drawn: NOTHING,
             glyph_reach: NOTHING,
             glyph_width: 0.0,
-            text_width: 0.0,
-            word_width: 0.0,
-            piece_width: 0.0,
             is_decorated: false,
         }
     }
@@ -725,7 +715,7 @@ fn extents(extents: &[unit::TextExtent]) -> Box<[RmdTextExtent]> {
 }
 
 /// Returns an index as the C ABI holds it. A unit has fewer lines than code units, which fit.
-fn narrow(index: usize) -> u32 {
+pub(super) fn narrow(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
 
@@ -745,7 +735,8 @@ impl From<&unit::Line> for RmdUnitLine {
             width: line.width,
             reach: line.reach,
             baseline: line.baseline,
-            offset: line.offset,
+            x_offset: line.x_offset,
+            y_offset: line.y_offset,
             ink: RmdSpan::from(line.ink),
             painted: RmdSpan::from(line.painted),
             held: RmdSpan::from(Some(line.held)),

@@ -18,7 +18,7 @@ extension TestDocument {
 }
 
 extension CoreBlockLayout {
-    /// Lays out a unit or a table cell in a style that nothing else shares.
+    /// Lays out a unit that is not a table row in a style that nothing else shares.
     convenience init(
         records: UnitRecords,
         style: LayoutStyle,
@@ -28,7 +28,6 @@ extension CoreBlockLayout {
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
-        wrapsLines: Bool = true,
         imageRenderer: ImageRenderer? = nil,
         simplification: Simplification = .none
     ) throws(CoreFontState.Failure) {
@@ -41,7 +40,6 @@ extension CoreBlockLayout {
             codeColors: codeColors,
             firstCodeLine: firstCodeLine,
             sourceFormulas: sourceFormulas,
-            wrapsLines: wrapsLines,
             imageRenderer: imageRenderer,
             simplification: simplification
         )

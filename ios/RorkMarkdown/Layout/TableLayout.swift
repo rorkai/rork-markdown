@@ -57,8 +57,8 @@ package struct MeasuredTable: Sendable {
 ///
 /// The widths of the columns depend on the text of every row. A view that has to show the first
 /// rows of a long table at once cannot wait for that, so this layout can also estimate the columns
-/// from a few rows, as ``init(units:earlier:room:style:showing:maximumRowLength:while:layOut:)``
-/// describes.
+/// from a few rows, as
+/// ``init(units:earlier:room:style:sourceFormulas:showing:maximumRowLength:while:)`` describes.
 package struct TableLayout {
     /// The measures and the columns that the rows lie in.
     package let measured: MeasuredTable
@@ -103,9 +103,8 @@ package struct TableLayout {
     private static let comparedRecordCount = 65_536
 
     private let units: ArraySlice<LayoutUnit>
-    private let pointSize: CGFloat
-    private let style: TableStyle
-    private let layOut: TableRow.CellLayout
+    private let style: CoreLayoutStyle
+    private let sourceFormulas: Set<UInt32>
 
     /// The rows with cells that this layout laid out already, by their index in the table.
     private var measuredRows: [Int: TableRow]
@@ -139,26 +138,33 @@ package struct TableLayout {
     ///     measure every row.
     ///   - room: The part of the reply's width that the columns can take.
     ///   - style: The style of the text.
+    ///   - sourceFormulas: The formulas that show their source without the core reading them, by
+    ///     the offsets of their opening delimiters in the reply's source.
     ///   - shown: The rows that show, the most important first, or `nil` to get no estimate.
     ///   - maximumRowLength: The most UTF-16 code units of source in a row to measure, or `nil` to
     ///     measure every row however long that takes.
     ///   - shouldContinue: Whether to go on. The layout asks before it measures each row, unless it
     ///     estimates the columns.
-    ///   - layOut: Lays out the text of a cell.
     package init?(
         units: ArraySlice<LayoutUnit>,
         earlier: MeasuredTable?,
         room: TableRoom,
-        style: LayoutStyle,
+        style: CoreLayoutStyle,
+        sourceFormulas: Set<UInt32> = [],
         showing shown: [Int]? = nil,
         maximumRowLength: Int? = nil,
-        while shouldContinue: () -> Bool = { true },
-        layOut: @escaping TableRow.CellLayout
+        while shouldContinue: () -> Bool = { true }
     ) {
         self.units = units
-        pointSize = style.tableText.font.pointSize
-        self.style = style.table
-        self.layOut = layOut
+        self.style = style
+        self.sourceFormulas = sourceFormulas
+        func row(_ index: Int) -> TableRow {
+            TableRow(
+                unit: units[units.startIndex + index],
+                style: style,
+                sourceFormulas: sourceFormulas
+            )
+        }
         let columnCount = units.first.map(Self.cellCount) ?? 0
         if maximumRowLength != nil, columnCount > Self.largestSample {
             return nil
@@ -201,7 +207,7 @@ package struct TableLayout {
         }
         var measuredRows: [Int: TableRow] = [:]
         func measure(_ index: Int) -> TableRowMeasures {
-            var row = TableRow(unit: units[units.startIndex + index], layOut: layOut)
+            var row = row(index)
             var rowMeasures = row.measure()
             if let earlier, !isResized, index < earlier.rows.count {
                 let current = rowMeasures
@@ -219,22 +225,22 @@ package struct TableLayout {
                 columnCount: columnCount,
                 maximumRowLength: estimateLength
             )
-            let halfEm = pointSize / 2
+            let halfEm = style.style.tableText.font.pointSize / 2
             var remainingLength = 2 * estimateLength
             var fitted =
                 measures
-                + sample.map { row, textLengths in
+                + sample.map { index, textLengths in
                     guard let textLengths else {
-                        return measure(row)
+                        return measure(index)
                     }
                     var cells = [TableCellMeasures](
                         repeating: TableCellMeasures(text: 0, word: 0),
                         count: columnCount
                     )
-                    let unit = TableRow(unit: units[units.startIndex + row], layOut: layOut)
+                    let row = row(index)
                     for (column, length) in textLengths.sorted(by: { $0.key < $1.key }) {
                         let estimate = CGFloat(length) * halfEm
-                        let sourceLength = unit.sourceLength(ofColumn: column)
+                        let sourceLength = row.sourceLength(ofColumn: column)
                         guard estimate <= 2 * room.width,
                             sourceLength <= min(estimateLength, remainingLength)
                         else {
@@ -242,7 +248,7 @@ package struct TableLayout {
                             continue
                         }
                         remainingLength -= sourceLength
-                        cells[column] = unit.measures(ofColumn: column)
+                        cells[column] = row.measures(ofColumn: column)
                     }
                     return TableRowMeasures(cells: cells)
                 }
@@ -254,7 +260,7 @@ package struct TableLayout {
                 rows: isResized ? measures : earlier?.rows ?? [],
                 narrowerRows: narrowerRows,
                 currentRowCount: known,
-                columns: Self.columns(fitting: fitted, room: room, style: style),
+                columns: Self.columns(fitting: fitted, room: room, style: style.style),
                 room: room,
                 isEstimate: true
             )
@@ -270,7 +276,7 @@ package struct TableLayout {
                 rows: measures,
                 narrowerRows: narrowerRows,
                 currentRowCount: units.count,
-                columns: Self.columns(fitting: measures, room: room, style: style),
+                columns: Self.columns(fitting: measures, room: room, style: style.style),
                 room: room,
                 isEstimate: false
             )
@@ -380,15 +386,20 @@ package struct TableLayout {
         guard measured.isEstimate else {
             return true
         }
-        var row =
-            measuredRows[index]
-            ?? TableRow(unit: units[units.startIndex + index], layOut: layOut)
-        let hasRoom = measured.columns.widths.enumerated().allSatisfy { column, width in
-            row.widestFormulaPiece(ofColumn: column) <= width
-                && (width >= 2 * pointSize || row.unwrappedWidth(ofColumn: column) <= width)
-        }
+        var row = row(at: index)
+        let hasRoom = row.fits(measured.columns)
         measuredRows[index] = row
         return hasRoom
+    }
+
+    /// Returns a row with what this layout knows of it already.
+    private func row(at index: Int) -> TableRow {
+        measuredRows[index]
+            ?? TableRow(
+                unit: units[units.startIndex + index],
+                style: style,
+                sourceFormulas: sourceFormulas
+            )
     }
 
     /// Lays out one row.
@@ -398,13 +409,9 @@ package struct TableLayout {
     ///   - minimumHeight: The least height of the row in points.
     /// - Returns: The row in the columns of ``measured``.
     package func row(_ index: Int, minimumHeight: CGFloat = 0) -> TableRowLayout {
-        let row =
-            measuredRows[index]
-            ?? TableRow(unit: units[units.startIndex + index], layOut: layOut)
-        return row.layout(
+        row(at: index).layout(
             in: measured.columns,
             measures: index < measured.currentRowCount ? measured.rows[index] : nil,
-            style: style,
             minimumHeight: minimumHeight
         )
     }

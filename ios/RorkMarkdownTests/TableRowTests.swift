@@ -24,19 +24,9 @@ private struct TableSample {
         self.width = width
     }
 
-    func layOut(_ cell: UnitRecords, _ width: CGFloat?) -> CoreBlockLayout {
-        do {
-            return try CoreBlockLayout(
-                records: cell,
-                style: style,
-                width: width ?? 0,
-                fonts: #require(CoreFontState.shared),
-                wrapsLines: width != nil
-            )
-        } catch {
-            Issue.record(error)
-            return CoreBlockLayout(emptyWithWidth: width ?? 0)
-        }
+    func row(_ index: Int) throws -> TableRow {
+        let unit = try #require(units.sharedUnits(from: index, to: index + 1).first)
+        return TableRow(unit: unit, style: CoreLayoutStyle(style))
     }
 
     func table(
@@ -48,8 +38,7 @@ private struct TableSample {
                 units: units.sharedUnits(from: 0, to: .max),
                 earlier: earlier,
                 room: room ?? TableRoom(width: width),
-                style: style,
-                layOut: layOut
+                style: CoreLayoutStyle(style)
             )
         )
     }
@@ -59,10 +48,9 @@ private struct TableSample {
             units: units.sharedUnits(from: 0, to: .max),
             earlier: nil,
             room: TableRoom(width: width),
-            style: style,
+            style: CoreLayoutStyle(style),
             showing: shown,
-            maximumRowLength: 2_048,
-            layOut: layOut
+            maximumRowLength: 2_048
         )
     }
 
@@ -338,15 +326,15 @@ func accentsDrawOverTheBackgroundAbove() throws {
 func widestHeaderWordCountsOnAnyLine() throws {
     let header = String(repeating: "数字列", count: 60)
     let sample = try TableSample("| \(header)<br>Donau 1 |\n|---|")
-    let unit = try #require(sample.units.sharedUnits(from: 0, to: .max).first)
-    var layouts: [CoreBlockLayout] = []
-    var row = TableRow(unit: unit) { cell, width in
-        let layout = sample.layOut(cell, width)
-        layouts.append(layout)
-        return layout
-    }
+    var row = try sample.row(0)
     let measures = row.measure()
-    let layout = try #require(layouts.first)
+    let columns = TableColumns(
+        widths: [measures.cells[0].text],
+        padding: .zero,
+        isRightToLeft: false,
+        room: TableRoom(width: 370)
+    )
+    let layout = row.layout(in: columns, measures: measures)
     let word = try #require(layout.text.range(of: "Donau"))
     let rects = layout.selectionRects(in: try #require(Range(NSRange(word, in: layout.text))))
     #expect(measures.cells[0].word == rects.first?.rect.width.rounded(.up))
@@ -357,8 +345,7 @@ func widestHeaderWordCountsOnAnyLine() throws {
 )
 func wordOfBothDirectionsIsNarrow() throws {
     let sample = try TableSample("| USD:שלום | USD:שלום חברים יקרים |\n|---|---|")
-    let unit = try #require(sample.units.sharedUnits(from: 0, to: .max).first)
-    var row = TableRow(unit: unit, layOut: sample.layOut)
+    var row = try sample.row(0)
     let cells = row.measure().cells
     #expect(abs(cells[0].word - cells[1].word) <= 1)
     #expect(cells[1].word < cells[1].text)
@@ -451,7 +438,7 @@ func measuresTellWhenACellWraps() throws {
             size: size
         )
         for index in 0..<sample.units.count {
-            var row = TableRow(unit: sample.units[index], layOut: sample.layOut)
+            var row = try sample.row(index)
             let rowMeasures = row.measure()
             for (column, measures) in rowMeasures.cells.enumerated() {
                 for (extra, wraps) in [(CGFloat(0), false), (-3, true)] {
@@ -464,11 +451,7 @@ func measuresTellWhenACellWraps() throws {
                         isRightToLeft: false,
                         room: TableRoom(width: 370)
                     )
-                    let lines = row.layout(
-                        in: columns,
-                        measures: rowMeasures,
-                        style: sample.style.table
-                    ).lines.count
+                    let lines = row.layout(in: columns, measures: rowMeasures).lines.count
                     #expect(
                         (lines > rowMeasures.cells.count) == wraps,
                         "\(size) \(index) \(column)"
@@ -533,37 +516,29 @@ func tableWithTooMuchToMeasureWaits() throws {
             units: sample.units.sharedUnits(from: 0, to: .max),
             earlier: nil,
             room: TableRoom(width: sample.width),
-            style: sample.style,
-            maximumRowLength: 2_048,
-            layOut: sample.layOut
+            style: CoreLayoutStyle(sample.style),
+            maximumRowLength: 2_048
         )
         #expect((table != nil) == fits, "\(name)")
     }
 }
 
-@Test("A row answers points and offsets beside a cell that the core could not lay out")
-func rowWithACellWithoutLines() throws {
-    let sample = try TableSample("| A | B |\n|---|---|\n| refused | c |")
-    let table = try #require(
-        TableLayout(
-            units: sample.units.sharedUnits(from: 0, to: .max),
-            earlier: nil,
-            room: TableRoom(width: sample.width),
-            style: sample.style
-        ) { cell, width in
-            let layout = sample.layOut(cell, width)
-            return layout.text == "refused"
-                ? CoreBlockLayout(emptyWithWidth: width ?? 0) : layout
-        }
+@Test("A row that the core could not lay out answers points and offsets")
+func rowWithoutLines() throws {
+    let sample = try TableSample("| A | B |\n|---|---|")
+    let row = TableRowLayout(
+        block: CoreBlockLayout(emptyWithWidth: sample.width),
+        columns: try sample.table().measured.columns,
+        style: sample.style.table,
+        isHeader: true,
+        minimumHeight: 20
     )
-    let row = table.row(1)
-    #expect(row.text == "\tc")
-    for x in stride(from: 0, to: sample.width, by: 10) {
-        let offset = row.offset(closestTo: CGPoint(x: x, y: row.height / 2))
-        #expect((0...2).contains(offset))
-        #expect(row.caretRect(at: offset).minX.isFinite)
-    }
-    #expect(row.selectionRects(in: 0..<2).count == 1)
+    #expect(row.height == 20)
+    #expect(row.offset(closestTo: CGPoint(x: 100, y: 10)) == 0)
+    #expect(row.caretRect(at: 0).minX.isFinite)
+    #expect(row.characterRange(at: CGPoint(x: 100, y: 10)) == nil)
+    #expect(row.selectionRects(in: 0..<1).isEmpty)
+    #expect(row.lineIndices(drawingIn: 0..<20, placedAt: 0).isEmpty)
 }
 
 @Test("Every cell of a table with many columns keeps to its column")

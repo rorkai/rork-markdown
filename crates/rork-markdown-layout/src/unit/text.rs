@@ -107,6 +107,34 @@ impl<'a, G: LineGroups + ?Sized> Text<'a, G> {
         })
     }
 
+    /// Returns the left and right edges of the text of a line without the white space at its end.
+    ///
+    /// The edges of a [`Line`] leave out most white space there, but they count a tab.
+    pub(super) fn trimmed_edges(&mut self, lines: &[Line], index: usize) -> (f64, f64) {
+        let line = &lines[index];
+        let (left, right) = (line.left, line.left + line.width);
+        let characters = self.characters(lines, index);
+        let is_shown = |&offset: &u32| !self.unit(offset).is_some_and(is_white_space);
+        let Some(last) = characters.clone().rev().find(is_shown) else {
+            return (left, left);
+        };
+        let last = last - self.paragraph_start(line.paragraph);
+        let end = characters.end - self.paragraph_start(line.paragraph);
+        let clusters = self.clusters(index, line);
+        let shown = &clusters[..clusters.partition_point(|cluster| cluster.text.start <= last)];
+        if shown.last().is_none_or(|cluster| cluster.text.end >= end) {
+            return (left, right);
+        }
+        let edges = shown
+            .iter()
+            .flat_map(|cluster| [cluster.start, cluster.end]);
+        let (first, last) = edges.fold((f32::INFINITY, f32::NEG_INFINITY), |hull, edge| {
+            (hull.0.min(edge), hull.1.max(edge))
+        });
+        let left = left.max(f64::from(first));
+        (left, right.min(f64::from(last)).max(left))
+    }
+
     /// Returns the line groups of a paragraph.
     pub(super) fn line_groups(&self, paragraph: usize) -> &'a G {
         self.paragraphs[paragraph].line_groups
@@ -242,6 +270,12 @@ fn holds_only_line_ends(text: &[u16], run: &display_list::Run) -> bool {
     let end = run.text_start.saturating_add(u32::from(run.text_length));
     text.get(bounds(&(run.text_start..end)))
         .is_some_and(|units| units.iter().all(|&unit| is_line_end(unit)))
+}
+
+/// Returns whether a code unit is white space or a zero-width space.
+fn is_white_space(unit: u16) -> bool {
+    char::from_u32(u32::from(unit))
+        .is_some_and(|character| character.is_whitespace() || character == '\u{200B}')
 }
 
 /// Returns a range of offsets as indices.

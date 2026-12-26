@@ -1,39 +1,49 @@
 package import UIKit
 
-/// The cells of a table row before they lie in the columns of the table.
+/// A row of a table before its cells lie in the columns.
 ///
 /// The widths of the columns come from cells on lines that do not wrap. A cell whose text fits its
-/// column keeps that layout, so measuring a table lays out twice only the cells that wrap.
+/// column keeps these lines, so measuring a table lays out twice only the cells that wrap.
 package struct TableRow {
-    /// Lays out the text of one cell.
-    ///
-    /// The records are a row that holds only the cell. The lines wrap at the width, or not at all
-    /// when it is `nil`. Lines that do not wrap start at the left edge.
-    package typealias CellLayout = (_ cell: UnitRecords, _ width: CGFloat?) -> CoreBlockLayout
+    /// The text of the row with its cells on lines that do not wrap.
+    private struct Unwrapped {
+        /// The font state that built the text.
+        let fonts: CoreFontState
 
-    private struct Cell {
-        let records: UnitRecords
-
-        /// The alignment that the table's delimiter row gives the column, or `nil` for the side
-        /// where the table starts.
-        let alignment: NSTextAlignment?
-
-        /// The text on lines that do not wrap, once it is measured.
-        var layout: CoreBlockLayout?
+        let simplification: CoreBlockLayout.Simplification
+        let text: CoreUnitText
+        let cells: CoreTableRow
     }
 
-    private var cells: [Cell] = []
-    private let isHeader: Bool
-    private let layOut: CellLayout
+    /// What placing the row in columns gives.
+    private enum Placement {
+        case placed(CoreBlockLayout)
 
-    /// Splits a row into its cells.
+        /// A column is too narrow for its cell, as ``fits(_:)`` describes.
+        case tooNarrow
+    }
+
+    private let unit: LayoutUnit
+    private let style: CoreLayoutStyle
+    private let sourceFormulas: Set<UInt32>
+
+    /// The row on lines that do not wrap, once it is measured.
+    private var unwrapped: Unwrapped?
+
+    /// The row in the columns that ``fits(_:)`` last found wide enough.
+    private var placed: CoreBlockLayout?
+
+    /// Creates a row.
     ///
     /// - Parameters:
     ///   - unit: A unit of a table, which holds the table's record and one row.
-    ///   - layOut: Lays out the text of a cell.
-    package init(unit: LayoutUnit, layOut: @escaping CellLayout) {
-        self.layOut = layOut
-        (cells, isHeader) = Self.cells(of: unit)
+    ///   - style: The look of the text.
+    ///   - sourceFormulas: The formulas that show their source without the core reading them, by
+    ///     the offsets of their opening delimiters in the reply's source.
+    package init(unit: LayoutUnit, style: CoreLayoutStyle, sourceFormulas: Set<UInt32> = []) {
+        self.unit = unit
+        self.style = style
+        self.sourceFormulas = sourceFormulas
     }
 
     /// Builds what VoiceOver reads for a cell without laying out its row.
@@ -48,49 +58,59 @@ package struct TableRow {
         in unit: LayoutUnit,
         style: CoreLayoutStyle
     ) -> SpokenText? {
-        let cells = cells(of: unit).cells
-        guard cells.indices.contains(column) else {
+        let row = TableRow(unit: unit, style: style)
+        guard let records = row.records(ofColumn: column) else {
             return nil
         }
         let text = CoreFontState.simplifyingOnFailure { fonts, simplification in
-            try fonts.unitText(
-                of: cells[column].records,
-                style: style.simplified(by: simplification),
-                width: 0,
-                wrappingWidth: .infinity,
-                simplification: simplification
-            )
+            try row.text(of: records, fonts: fonts, simplification: simplification)
         }
         return text.map(SpokenText.init(ofCell:))
     }
 
-    /// Splits the records of a row into one row for each of its cells.
-    ///
-    /// - Parameter unit: A unit of a table, which holds the table's record and one row.
-    /// - Returns: For each cell, the record of the row followed by the records of the cell.
-    static func cellRecords(of unit: LayoutUnit) -> [UnitRecords] {
-        cells(of: unit).cells.map(\.records)
+    /// The index of the row among the records of the unit.
+    private var row: Int? { unit.records.firstIndex { $0.kind == .row } }
+
+    /// Returns the records of a cell, or `nil` if the row has no such cell.
+    private func records(ofColumn column: Int) -> UnitRecords? {
+        guard let row, let cell = unit.records.children(of: row).dropFirst(column).first else {
+            return nil
+        }
+        return UnitRecords(cell: cell, ofRow: row, in: unit)
     }
 
-    private static func cells(of unit: LayoutUnit) -> (cells: [Cell], isHeader: Bool) {
-        let records = unit.records
-        guard let row = records.firstIndex(where: { $0.kind == .row }) else {
-            return ([], false)
-        }
-        let cells = records.children(of: row).map { cell in
-            let alignment: NSTextAlignment? =
-                switch records[cell].values[0] {
-                case 1: .left
-                case 2: .center
-                case 3: .right
-                default: nil
-                }
-            return Cell(
-                records: UnitRecords(cell: cell, ofRow: row, in: unit),
-                alignment: alignment
+    /// Builds the text of the row or of one of its cells.
+    private func text(
+        of records: UnitRecords,
+        fonts: CoreFontState,
+        simplification: CoreBlockLayout.Simplification
+    ) throws(CoreFontState.Failure) -> CoreUnitText {
+        try fonts.unitText(
+            of: records,
+            style: style.simplified(by: simplification),
+            width: 0,
+            wrappingWidth: .infinity,
+            sourceFormulas: sourceFormulas,
+            simplification: simplification
+        )
+    }
+
+    /// Lays out the row or one of its cells on lines that do not wrap, or returns `nil` if the core
+    /// refuses even its plain text.
+    private func unwrap(
+        _ records: UnitRecords
+    ) -> (row: Unwrapped, measures: [TableCellMeasures])? {
+        CoreFontState.simplifyingOnFailure { fonts, simplification in
+            let text = try text(of: records, fonts: fonts, simplification: simplification)
+            let cells = try fonts.unwrappedRow(of: text)
+            let row = Unwrapped(
+                fonts: fonts,
+                simplification: simplification,
+                text: text,
+                cells: cells
             )
+            return (row, try cells.measures(cellCount: text.cells.count))
         }
-        return (cells, records[row].flags & 1 != 0)
     }
 
     /// Returns the length of the text in each cell of a row.
@@ -129,101 +149,141 @@ package struct TableRow {
 
     /// Returns how many UTF-16 code units of source a cell holds, or 0 when the row has no such cell.
     func sourceLength(ofColumn column: Int) -> Int {
-        guard cells.indices.contains(column) else {
-            return 0
-        }
-        let cell = cells[column].records[0]
-        return Int(cell.end - cell.start)
-    }
-
-    /// Returns the width that the text of a cell takes without wrapping, or 0 when the row has no
-    /// such cell.
-    ///
-    /// The row keeps the layout of the cell for ``layout(in:measures:style:minimumHeight:)``.
-    mutating func unwrappedWidth(ofColumn column: Int) -> CGFloat {
-        guard cells.indices.contains(column) else {
-            return 0
-        }
-        return unwrappedLayout(ofColumn: column).cellMeasures.text
-    }
-
-    /// Returns the width of the widest part of a formula in a cell that no line can break, or 0
-    /// when the row has no such cell or the cell has no formula.
-    ///
-    /// The row lays out the cell only if it has a formula, and keeps the layout as
-    /// ``unwrappedWidth(ofColumn:)`` does.
-    mutating func widestFormulaPiece(ofColumn column: Int) -> CGFloat {
-        guard cells.indices.contains(column),
-            cells[column].records.contains(where: { $0.kind == .inlineMath })
-        else {
-            return 0
-        }
-        return unwrappedLayout(ofColumn: column).cellMeasures.piece
-    }
-
-    private mutating func unwrappedLayout(ofColumn column: Int) -> CoreBlockLayout {
-        let layout = cells[column].layout ?? layOut(cells[column].records, nil)
-        cells[column].layout = layout
-        return layout
+        records(ofColumn: column).map { Int($0[0].end - $0[0].start) } ?? 0
     }
 
     /// Lays out one cell on lines that do not wrap and returns the widths of its text, which are 0
     /// when the row has no such cell.
     func measures(ofColumn column: Int) -> TableCellMeasures {
-        guard cells.indices.contains(column) else {
-            return TableCellMeasures(text: 0, word: 0)
-        }
-        return layOut(cells[column].records, nil).cellMeasures
+        records(ofColumn: column).flatMap(unwrap)?.measures.first
+            ?? TableCellMeasures(text: 0, word: 0)
     }
 
-    /// Lays out each cell on lines that do not wrap and returns the widths of its text.
+    /// Lays out the cells on lines that do not wrap and returns the widths of their text.
+    ///
+    /// The row keeps these lines for ``layout(in:measures:minimumHeight:)``.
     package mutating func measure() -> TableRowMeasures {
-        var measures = TableRowMeasures(cells: [])
-        for index in cells.indices {
-            let layout = layOut(cells[index].records, nil)
-            cells[index].layout = layout
-            measures.cells.append(layout.cellMeasures)
-            if measures.isRightToLeft == nil {
-                measures.isRightToLeft = Self.runsRightToLeft(layout.text)
-            }
+        guard let (row, measures) = unwrap(unit.records) else {
+            let count = row.map { unit.records.children(of: $0).count } ?? 0
+            let nothing = TableCellMeasures(text: 0, word: 0)
+            return TableRowMeasures(cells: Array(repeating: nothing, count: count))
         }
-        return measures
+        unwrapped = row
+        let characters = row.text.string as NSString
+        return TableRowMeasures(
+            cells: measures,
+            isRightToLeft: row.text.cellRanges.lazy.compactMap { cell in
+                Self.runsRightToLeft(characters.substring(with: NSRange(cell)))
+            }.first
+        )
     }
 
     /// Lays out the row in the columns of its table.
     ///
     /// - Parameters:
     ///   - columns: The table's columns, at least one for each cell.
-    ///   - measures: The widths of the row's cells, which tell whether a cell that this value has
-    ///     not measured wraps, or `nil` when they are not known.
-    ///   - style: The look of the table.
+    ///   - measures: The widths of the row's cells, which tell whether a cell of a row that this
+    ///     value has not measured wraps, or `nil` when they are not known.
     ///   - minimumHeight: The least height of the row in points. While a reply streams, its table
     ///     passes the height that the row had, so that the row does not get shorter.
     /// - Returns: The cells side by side, with their first lines on one baseline.
     package func layout(
         in columns: TableColumns,
         measures: TableRowMeasures?,
-        style: TableStyle,
         minimumHeight: CGFloat = 0
     ) -> TableRowLayout {
-        let placed = cells.enumerated().map { column, cell in
-            let width = columns.widths[column]
-            let alignment = cell.alignment ?? (columns.isRightToLeft ? .right : .left)
-            let known = measures.map { $0.cells.dropFirst(column).first?.text ?? .infinity }
-            let mayFit = known.map { $0 <= width } ?? false
-            let unwrapped = cell.layout ?? (mayFit ? layOut(cell.records, nil) : nil)
-            let layout =
-                unwrapped.flatMap { $0.contentWidth <= width ? $0 : nil }
-                ?? layOut(cell.records, width)
-            return (layout: layout, alignment: alignment)
+        var block = placed
+        if block == nil,
+            case let .placed(layout) = place(in: columns, measures: measures, leastWrappingWidth: 0)
+        {
+            block = layout
         }
         return TableRowLayout(
-            cells: placed,
+            block: block ?? CoreBlockLayout(emptyWithWidth: columns.extent.upperBound),
             columns: columns,
-            style: style,
-            isHeader: isHeader,
+            style: style.style.table,
+            isHeader: row.map { unit.records[$0].flags & 1 != 0 } ?? false,
             minimumHeight: minimumHeight
         )
+    }
+
+    /// Returns whether columns that were estimated from other rows have room for the row.
+    ///
+    /// The row keeps its lines in these columns for ``layout(in:measures:minimumHeight:)``, which
+    /// then takes the same columns.
+    ///
+    /// - Returns: `false` if text wraps in a column narrower than 2 em, or if a part of a formula
+    ///   that no line can break is wider than its column.
+    mutating func fits(_ columns: TableColumns) -> Bool {
+        guard placed == nil else {
+            return true
+        }
+        let leastWidth = 2 * style.style.tableText.font.pointSize
+        switch place(in: columns, measures: nil, leastWrappingWidth: leastWidth) {
+        case let .placed(layout):
+            placed = layout
+            return true
+        case .tooNarrow:
+            return false
+        case nil:
+            return true
+        }
+    }
+
+    /// Places the cells in the columns of the table, or returns `nil` if the core refuses even the
+    /// plain text of the row.
+    private func place(
+        in columns: TableColumns,
+        measures: TableRowMeasures?,
+        leastWrappingWidth: CGFloat
+    ) -> Placement? {
+        func place(
+            _ text: CoreUnitText,
+            unwrapped: CoreTableRow?,
+            fonts: CoreFontState,
+            simplification: CoreBlockLayout.Simplification
+        ) throws(CoreFontState.Failure) -> Placement {
+            let layout = try fonts.rowLayout(
+                of: text,
+                unwrapped: unwrapped,
+                in: columns,
+                measures: measures,
+                borderWidth: style.style.table.card.borderWidth,
+                leastWrappingWidth: leastWrappingWidth
+            )
+            guard let layout else {
+                return .tooNarrow
+            }
+            return .placed(
+                try CoreBlockLayout(
+                    text: text,
+                    unit: layout,
+                    records: unit.records,
+                    style: style.simplified(by: simplification),
+                    width: columns.extent.upperBound,
+                    fonts: fonts,
+                    simplification: simplification,
+                    columns: zip(columns.widths.indices, columns.widths).map { column, width in
+                        let left = columns.textEdge(ofColumn: column)
+                        return left...left + width
+                    }
+                )
+            )
+        }
+        if let unwrapped,
+            let placement = try? place(
+                unwrapped.text,
+                unwrapped: unwrapped.cells,
+                fonts: unwrapped.fonts,
+                simplification: unwrapped.simplification
+            )
+        {
+            return placement
+        }
+        return CoreFontState.simplifyingOnFailure { fonts, simplification in
+            let text = try text(of: unit.records, fonts: fonts, simplification: simplification)
+            return try place(text, unwrapped: nil, fonts: fonts, simplification: simplification)
+        }
     }
 
     /// Returns whether the first letter or directional mark of a text outside directional isolates

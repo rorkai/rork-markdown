@@ -1149,11 +1149,7 @@ package final class CoreFontState: Sendable {
         scrollsFormulas: Bool
     ) throws(Failure) -> CoreUnitLayout {
         var layout: OpaquePointer?
-        let status = withExtendedLifetime(text) {
-            var unit = text.contents.unit
-            unit.context = Unmanaged.passUnretained(self).toOpaque()
-            unit.sized_font = Self.sizedFont
-            unit.splits_ligature = Self.splitsLigature
+        let status = withUnit(of: text) { unit in
             unit.scrolls_formulas = scrollsFormulas
             return rmd_unit_layout_create(state, &unit, &layout)
         }
@@ -1161,6 +1157,97 @@ package final class CoreFontState: Sendable {
             throw .status(status)
         }
         return try CoreUnitLayout(taking: layout)
+    }
+
+    /// Lays out the cells of a table row on lines that do not wrap.
+    ///
+    /// - Parameter text: The text of the row, which the core built with this state.
+    /// - Returns: The cells with the widths of their text.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
+    func unwrappedRow(of text: CoreUnitText) throws(Failure) -> CoreTableRow {
+        var row: OpaquePointer?
+        let status = withUnit(of: text) { rmd_table_row_create(state, &$0, &row) }
+        guard status == RMD_OK, let row else {
+            throw .status(status)
+        }
+        return CoreTableRow(taking: row)
+    }
+
+    /// Lays out a table row in the columns of its table.
+    ///
+    /// - Parameters:
+    ///   - text: The text of the row, which the core built with this state.
+    ///   - unwrapped: What ``unwrappedRow(of:)`` gave for the text, or `nil` when nothing measured
+    ///     the row. A cell that fits its column keeps its lines.
+    ///   - columns: The columns of the table, at least one for each cell.
+    ///   - measures: The widths of the cells, which tell whether a cell wraps when `unwrapped` is
+    ///     `nil`, or `nil` when they are not known.
+    ///   - borderWidth: The width in points of the lines between two rows.
+    ///   - leastWrappingWidth: The least width in points of a column in which text may wrap, or 0
+    ///     for columns that fit the text of the row.
+    /// - Returns: The lines of all cells, or `nil` when text would wrap in a narrower column or a
+    ///   part of a formula that no line can break is wider than its column.
+    /// - Throws: ``Failure/status(_:)`` if the core refuses the text.
+    func rowLayout(
+        of text: CoreUnitText,
+        unwrapped: CoreTableRow?,
+        in columns: TableColumns,
+        measures: TableRowMeasures?,
+        borderWidth: CGFloat,
+        leastWrappingWidth: CGFloat
+    ) throws(Failure) -> CoreUnitLayout? {
+        let widths = measures?.cells.map(\.text) ?? []
+        let cells = text.cells.indices.map { column in
+            RmdCellPlacement(
+                left: columns.textEdge(ofColumn: column),
+                width: columns.widths[column],
+                text_width: widths[safe: column] ?? .infinity
+            )
+        }
+        var layout: OpaquePointer?
+        let status = cells.withUnsafeBufferPointer { cells in
+            var placement = RmdRowPlacement(
+                cells: cells.baseAddress,
+                cell_count: cells.count,
+                top_padding: columns.padding.top,
+                bottom_padding: columns.padding.bottom,
+                border_width: borderWidth,
+                least_wrapping_width: leastWrappingWidth,
+                is_right_to_left: columns.isRightToLeft
+            )
+            return withUnit(of: text) { unit in
+                withExtendedLifetime(unwrapped) {
+                    rmd_unit_layout_create_row(
+                        state,
+                        &unit,
+                        unwrapped?.pointer,
+                        &placement,
+                        &layout
+                    )
+                }
+            }
+        }
+        guard status == RMD_OK else {
+            throw .status(status)
+        }
+        guard let layout else {
+            return nil
+        }
+        return try CoreUnitLayout(taking: layout)
+    }
+
+    /// Calls a closure with a text and what the core asks this state for while it lays it out.
+    private func withUnit(
+        of text: CoreUnitText,
+        _ body: (inout RmdUnit) -> RmdStatus
+    ) -> RmdStatus {
+        withExtendedLifetime(text) {
+            var unit = text.contents.unit
+            unit.context = Unmanaged.passUnretained(self).toOpaque()
+            unit.sized_font = Self.sizedFont
+            unit.splits_ligature = Self.splitsLigature
+            return body(&unit)
+        }
     }
 
     /// Calls ``splitsLigature(in:at:font:)`` of the state that the context is.

@@ -18,8 +18,8 @@ pub struct RmdCellWidths {
     pub text: f32,
     /// The width of the widest word in a cell of the header row. In any other cell, the width of
     /// the text from its start to the end of its first word, so that white space before the word
-    /// counts too. The width is 0 for a cell without words. `rmd_unit_layout_create` measures the
-    /// words that `RmdMeasuredWords` describes.
+    /// counts too. The width is 0 for a cell without words. `rmd_table_row_widths` measures
+    /// the words that `RmdCellText` asks for.
     pub word: f32,
     /// The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
     /// piece is a part that no line can break, such as a fraction.

@@ -14,6 +14,7 @@
 
 mod block_text;
 pub(crate) mod formulas;
+mod row;
 pub(crate) mod unit;
 mod unit_text;
 
@@ -56,6 +57,10 @@ pub use block_text::{
     rmd_layout_unit_card_insets, rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
+pub use row::{
+    RmdCellPlacement, RmdRowPlacement, RmdTableRow, rmd_table_row_create, rmd_table_row_free,
+    rmd_table_row_widths, rmd_unit_layout_create_row,
+};
 pub(crate) use unit::pointer;
 pub use unit::{
     RMD_NO_INDEX, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH,
@@ -65,9 +70,10 @@ pub use unit::{
     rmd_unit_layout_paragraph,
 };
 pub use unit_text::{
-    RMD_MEASURED_WORDS_EVERY, RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_NONE, RmdFormulaFonts,
-    RmdMeasuredWords, RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment,
-    RmdTextFormula, RmdTextShape, RmdUnit,
+    RMD_CELL_ALIGNMENT_CENTER, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT,
+    RMD_CELL_ALIGNMENT_START, RmdCellAlignment, RmdCellText, RmdFormulaFonts,
+    RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment, RmdTextFormula,
+    RmdTextShape, RmdUnit,
 };
 
 use formulas::{BoxKey, Formulas, MathState, Shown, Typeset};

@@ -10,7 +10,7 @@ struct TestUnit {
     paragraphs: [RmdStyledParagraphs; 1],
 }
 
-const PLAIN: RmdTextRun = RmdTextRun {
+pub(super) const PLAIN: RmdTextRun = RmdTextRun {
     end: 3,
     color: 0,
     background: RMD_NO_INDEX,
@@ -71,7 +71,7 @@ impl TestUnit {
     }
 }
 
-const EMPTY: RmdUnit = RmdUnit {
+pub(super) const EMPTY: RmdUnit = RmdUnit {
     text: ptr::null(),
     text_length: 0,
     runs: ptr::null(),
@@ -86,12 +86,13 @@ const EMPTY: RmdUnit = RmdUnit {
     attachment_count: 0,
     shapes: ptr::null(),
     shape_count: 0,
+    cells: ptr::null(),
+    cell_count: 0,
     left_padding: 0.0,
     right_padding: 0.0,
     context: ptr::null_mut(),
     sized_font: None,
     splits_ligature: None,
-    measured_words: RMD_MEASURED_WORDS_NONE,
     scrolls_formulas: false,
     is_plain_text: false,
 };
@@ -118,7 +119,10 @@ pub(super) fn contents(layout: *mut RmdUnitLayout) -> (RmdStatus, RmdUnitContent
 }
 
 /// Returns the offset and the length of a paragraph's text and the number of its line groups.
-fn paragraph(layout: *mut RmdUnitLayout, index: usize) -> (RmdStatus, Option<(u32, u32, usize)>) {
+pub(super) fn paragraph(
+    layout: *mut RmdUnitLayout,
+    index: usize,
+) -> (RmdStatus, Option<(u32, u32, usize)>) {
     let mut paragraph = MaybeUninit::uninit();
     // SAFETY: The layout is null or came from `rmd_unit_layout_create` and has not been freed.
     let status = unsafe { rmd_unit_layout_paragraph(layout.as_ref(), index, Some(&mut paragraph)) };
@@ -270,7 +274,7 @@ fn a_unit_with_an_invalid_argument_returns_no_layout() {
             ..unit.unit(&plain)
         },
         RmdUnit {
-            measured_words: RMD_MEASURED_WORDS_EVERY + 1,
+            cell_count: 1,
             ..unit.unit(&plain)
         },
         unit.unit(&plain[..1]),

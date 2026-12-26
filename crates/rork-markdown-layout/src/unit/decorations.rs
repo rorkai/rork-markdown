@@ -42,6 +42,8 @@ struct DecoratedLine {
     index: usize,
     /// The line's baseline once [`Decorations::set_baselines`] has read it.
     baseline: f64,
+    /// How far to the right of its segments and glyphs the line lies.
+    x_offset: f64,
     segments: Range<usize>,
 }
 
@@ -138,6 +140,32 @@ impl Decorations {
         }
     }
 
+    /// Adds those of a cell, whose lines count from `first_line` on, lie to the right by `x_offsets`
+    /// and down by `y_offset`.
+    pub(super) fn add_moved(
+        &mut self,
+        cell: &Self,
+        first_line: usize,
+        x_offsets: &[f64],
+        y_offset: f64,
+    ) {
+        let moved = |range: &Range<usize>, by: usize| range.start + by..range.end + by;
+        let (first_segment, first_glyph) = (self.segments.len(), self.glyphs.len());
+        self.lines
+            .extend(cell.lines.iter().map(|line| DecoratedLine {
+                index: first_line + line.index,
+                baseline: line.baseline + y_offset,
+                x_offset: line.x_offset + x_offsets[line.index],
+                segments: moved(&line.segments, first_segment),
+            }));
+        self.segments
+            .extend(cell.segments.iter().map(|segment| Segment {
+                glyphs: moved(&segment.glyphs, first_glyph),
+                ..segment.clone()
+            }));
+        self.glyphs.extend_from_slice(&cell.glyphs);
+    }
+
     fn on_line(&self, index: usize) -> &[Segment] {
         self.lines
             .binary_search_by_key(&index, |line| line.index)
@@ -201,7 +229,7 @@ impl Decorations {
                         kind,
                         color: band.color,
                         line: line.index,
-                        x: left,
+                        x: line.x_offset + left,
                         y: line.baseline + band.top,
                         width: right - left,
                         height: band.thickness,
@@ -422,6 +450,7 @@ impl Collector<'_> {
         found.lines.push(DecoratedLine {
             index,
             baseline: 0.0,
+            x_offset: 0.0,
             segments: first_segment..found.segments.len(),
         });
     }

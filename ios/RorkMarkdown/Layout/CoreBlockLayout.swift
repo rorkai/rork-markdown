@@ -2,7 +2,8 @@ import CRorkMarkdown
 import CoreText
 package import UIKit
 
-/// One block laid out by the core at a fixed width, ready to draw, to select in and to hit-test.
+/// One block or one table row laid out by the core at a fixed width, ready to draw, to select in
+/// and to hit-test.
 ///
 /// The core builds the text of the block, lays out its paragraphs and stacks them as TextKit 2
 /// does. A line keeps the space that its paragraph's line spacing adds below it, and a paragraph's
@@ -41,8 +42,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// Whether lines wrap at ``width``.
     ///
     /// The lines of a code block at the root of the reply do not wrap. A line wraps only past
-    /// ``maximumUnwrappedWidth``. The lines of a table cell do not wrap at all while the table
-    /// measures them.
+    /// ``maximumUnwrappedWidth``.
     package let wrapsLines: Bool
 
     /// The height in points, which holds every line.
@@ -216,10 +216,10 @@ package final class CoreBlockLayout: UnitLayout {
         case plainText
     }
 
-    /// Lays out a unit or a table cell.
+    /// Lays out a unit that is not a table row.
     ///
     /// - Parameters:
-    ///   - records: The records of the unit or of the cell.
+    ///   - records: The records of the unit.
     ///   - style: The fonts, colors and spacing of the block. The layout does not keep the style,
     ///     because the hundreds of layouts of a long reply would each hold a copy.
     ///   - width: The width in points that the text wraps at. A width of 0 or less sets no
@@ -232,13 +232,11 @@ package final class CoreBlockLayout: UnitLayout {
     ///   - firstCodeLine: The index in the whole code block of the first line to lay out.
     ///   - sourceFormulas: The formulas that show their source without the core reading them, by
     ///     the offsets of their opening delimiters in the reply's source.
-    ///   - wrapsLines: Whether lines wrap at `width`. The lines of a code block at the root never
-    ///     do.
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image.
     ///   - simplification: What the block gives up of its look.
     /// - Throws: ``CoreFontState/Failure`` if the core refuses a font or a paragraph.
-    package init(
+    package convenience init(
         records: UnitRecords,
         style: CoreLayoutStyle,
         width: CGFloat,
@@ -247,28 +245,13 @@ package final class CoreBlockLayout: UnitLayout {
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
         sourceFormulas: Set<UInt32> = [],
-        wrapsLines: Bool = true,
         imageRenderer: ImageRenderer? = nil,
         simplification: Simplification = .none
     ) throws(CoreFontState.Failure) {
         let style = style.simplified(by: simplification)
-        self.width = width
-        self.simplification = simplification
         let kind = records.first?.kind
-        rootKind = kind
-        self.wrapsLines = wrapsLines && kind != .code
-        if kind == .code {
-            wrappingWidth = Self.maximumUnwrappedWidth
-        } else {
-            wrappingWidth = wrapsLines && width > 0 ? width : .infinity
-        }
-        trailingPadding =
-            switch kind {
-            case .code: style.style.codeBlockPadding.right
-            case .math: style.style.mathBlockPadding.right
-            default: 0
-            }
-        let scrollsFormulas = self.wrapsLines && kind != .math && kind != .row
+        let wrappingWidth =
+            kind == .code ? Self.maximumUnwrappedWidth : width > 0 ? width : .infinity
         let text = try fonts.unitText(
             of: records,
             style: style,
@@ -281,6 +264,52 @@ package final class CoreBlockLayout: UnitLayout {
             imageRenderer: imageRenderer,
             simplification: simplification
         )
+        let scrollsFormulas = kind != .code && kind != .math
+        try self.init(
+            text: text,
+            unit: fonts.unitLayout(of: text, scrollsFormulas: scrollsFormulas),
+            records: records,
+            style: style,
+            width: width,
+            fonts: fonts,
+            simplification: simplification
+        )
+    }
+
+    /// Reads a unit that the core laid out.
+    ///
+    /// - Parameters:
+    ///   - text: The text of the unit.
+    ///   - unit: The core's layout of the text.
+    ///   - records: The records of the unit.
+    ///   - style: The style that the core built the text in.
+    ///   - width: The width in points of the area that the block fills, or the distance from the
+    ///     left edge of the reply to the right edge of the table for a row.
+    ///   - fonts: The font state that laid out the text.
+    ///   - simplification: What the text gave up of its look.
+    ///   - columns: Where the text of each cell of a table row can lie across the row, in points.
+    /// - Throws: ``CoreFontState/Failure`` if the core does not give a paragraph.
+    init(
+        text: CoreUnitText,
+        unit: CoreUnitLayout,
+        records: UnitRecords,
+        style: CoreLayoutStyle,
+        width: CGFloat,
+        fonts: CoreFontState,
+        simplification: Simplification,
+        columns: [ClosedRange<CGFloat>] = []
+    ) throws(CoreFontState.Failure) {
+        self.width = width
+        self.simplification = simplification
+        let kind = records.first?.kind
+        rootKind = kind
+        wrapsLines = kind != .code
+        trailingPadding =
+            switch kind {
+            case .code: style.style.codeBlockPadding.right
+            case .math: style.style.mathBlockPadding.right
+            default: 0
+            }
         self.text = text.string
         textLength = text.contents.unit.text_length
         thematicBreakParagraphs = text.thematicBreakParagraphs
@@ -290,11 +319,18 @@ package final class CoreBlockLayout: UnitLayout {
         quotedText = text.quotedText
         leadingSpacing =
             text.contents.leading_spacing + (text.styledParagraphs.first?.style.line_spacing ?? 0)
-        let unit = try fonts.unitLayout(of: text, scrollsFormulas: scrollsFormulas)
         blockDrawing.unit = unit
         blockDrawing.paragraphs = try unit.paragraphs()
+        stacks = Self.stacks(of: text, in: unit)
         placeFormulas(text.formulas)
         prepareDrawing(of: text, links: text.links(in: records.unit), style: style, fonts: fonts)
+        for index in stacks.indices {
+            var stack = stacks[index]
+            stack.columns = columns[safe: index] ?? 0...max(0, contentWidth)
+            stack.readHeights(held: heights(ofLine:), drawn: drawingHeights(ofLine:))
+            stacks[index] = stack
+        }
+        retainedBytes = estimateRetainedBytes()
     }
 
     /// Creates a layout without text, lines or height.
@@ -305,7 +341,6 @@ package final class CoreBlockLayout: UnitLayout {
         simplification = .plainText
         rootKind = nil
         wrapsLines = true
-        wrappingWidth = width > 0 ? width : .infinity
         trailingPadding = 0
         text = ""
         textLength = 0
@@ -326,17 +361,46 @@ package final class CoreBlockLayout: UnitLayout {
     /// The space in points to the right of lines that do not wrap and of a wide display formula.
     private let trailingPadding: CGFloat
 
-    /// The width in points that the core wraps lines at.
-    ///
-    /// It has no end when the lines of a table cell do not wrap, because right-to-left text then
-    /// starts at the left edge instead of the right one.
-    private let wrappingWidth: CGFloat
+    /// The lines of each cell of a table row, or all lines of any other block.
+    private(set) var stacks: [LineStack] = []
 
-    /// Finds lines by ``heights(ofLine:)``.
-    private var heldLineHeights = LineHeights(lineCount: 0) { _ in 0..<0 }
+    /// All lines of a block that is not a table row.
+    private var onlyStack: LineStack {
+        stacks.first ?? LineStack(lines: 0..<0, text: 0..<0, heights: 0..<0)
+    }
 
-    /// Finds lines by the heights that they draw over, which ``drawingHeights(ofLine:)`` gives.
-    private var drawingLineHeights = LineHeights(lineCount: 0) { _ in 0..<0 }
+    /// Returns the lines of each cell of a table row, or all lines of any other unit.
+    private static func stacks(
+        of text: CoreUnitText,
+        in unit: CoreUnitLayout
+    ) -> [LineStack] {
+        let lines = unit.lines
+        let cells = text.cellRanges
+        guard !cells.isEmpty else {
+            return [
+                LineStack(
+                    lines: lines.indices,
+                    text: 0..<text.contents.unit.text_length,
+                    heights: 0..<max(0, unit.contents.height)
+                )
+            ]
+        }
+        let starts = cells.map { cell in lines.partitioningIndex { $0.start >= cell.lowerBound } }
+        let ends = starts.dropFirst() + [lines.count]
+        return zip(cells, zip(starts, ends)).map { cell, ends in
+            let indices = ends.0..<ends.1
+            let boxes = lines[indices].map(\.bounds)
+            let top = boxes.map(\.minY).min() ?? 0
+            let bottom = boxes.map(\.maxY).max() ?? top
+            return LineStack(lines: indices, text: cell, heights: top..<max(top, bottom))
+        }
+    }
+
+    /// Returns the lines above and below a line, with the line itself.
+    private func stack(ofLine line: Int) -> LineStack {
+        let next = stacks.partitioningIndex { $0.lines.lowerBound > line }
+        return next > 0 ? stacks[next - 1] : onlyStack
+    }
 
     /// Returns whether a UTF-16 code unit ends a line, so that a paragraph that holds nothing but
     /// it is empty to TextKit 2.
@@ -384,7 +448,16 @@ package final class CoreBlockLayout: UnitLayout {
     ///   or an empty range when no line overlaps the band. The last line of a paragraph holds the
     ///   separator that ends it.
     package func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int> {
-        let band = lineIndices(in: heights)
+        textRange(onLinesIn: heights, of: onlyStack)
+    }
+
+    /// Returns the UTF-16 range of ``text`` on the lines of a stack that overlap a band of heights,
+    /// as ``textRange(onLinesIn:)`` does for a block.
+    func textRange(onLinesIn heights: Range<CGFloat>, of stack: LineStack) -> Range<Int> {
+        let band = lineIndices(in: heights, of: stack)
+        func start(ofLineOrEnd line: Int) -> Int {
+            line < stack.lines.upperBound ? self.start(ofLine: line) : stack.text.upperBound
+        }
         return start(ofLineOrEnd: band.lowerBound)..<start(ofLineOrEnd: band.upperBound)
     }
 
@@ -491,18 +564,18 @@ package final class CoreBlockLayout: UnitLayout {
             objects.insert(contentsOf: self.shapes.colors)
             blockDrawing.colors = objects.colors
         }
-        measureHeights()
-        self.links = findLinks(links)
+        measureInk()
         horizontalInkExtent = measureHorizontalInk()
         contentWidth = width
         if wrapsLines {
             let wideFormulas =
-                formulas.isEmpty ? [] : lines.indices.compactMap { wideFormula(onLine: $0) }
+                formulas.isEmpty || rootKind == .table
+                ? [] : lines.indices.compactMap { wideFormula(onLine: $0) }
             if rootKind == .math {
                 if let formula = wideFormulas.first {
                     contentWidth = max(width, formula.content.upperBound + trailingPadding)
                 }
-            } else if rootKind != .row {
+            } else {
                 blockDrawing.formulaCards = wideFormulas
             }
         } else {
@@ -513,11 +586,11 @@ package final class CoreBlockLayout: UnitLayout {
                 contentWidth = (widestLine + trailingPadding).rounded(.up)
             }
         }
-        retainedBytes = estimateRetainedBytes()
+        self.links = findLinks(links)
     }
 
-    /// Finds the heights of what the lines draw and hold.
-    private func measureHeights() {
+    /// Finds the heights of what the lines draw.
+    private func measureInk() {
         let ink = unit.lines.compactMap(\.ink.range)
         if let top = ink.map(\.lowerBound).min(), let bottom = ink.map(\.upperBound).max() {
             verticalInkExtent = top...bottom
@@ -533,8 +606,6 @@ package final class CoreBlockLayout: UnitLayout {
         {
             verticalInkExtent = min(extent.lowerBound, top)...max(extent.upperBound, bottom)
         }
-        heldLineHeights = LineHeights(lineCount: lines.count, heights: heights(ofLine:))
-        drawingLineHeights = LineHeights(lineCount: lines.count, heights: drawingHeights(ofLine:))
     }
 
     /// Returns the heights from ``top(ofLines:)`` to ``bottom(ofLines:)`` of a line alone.
@@ -626,7 +697,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns about how many bytes of memory the layout keeps.
     private func estimateRetainedBytes() -> Int {
         var bytes = 1_000 + 2 * textLength + unit.contents.byte_count
-        bytes += heldLineHeights.byteCount + drawingLineHeights.byteCount
+        bytes += stacks.reduce(0) { $0 + $1.byteCount }
         for paragraph in paragraphs {
             let groupBytes = paragraph.displayList.lineGroups.reduce(0) { $0 + $1.bytes.count }
             bytes += 1_000 + groupBytes * 3 / 2
@@ -645,7 +716,7 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Returns the index of the line that holds a UTF-16 offset of ``text``.
-    private func line(containing offset: Int) -> Int? {
+    func line(containing offset: Int) -> Int? {
         guard offset >= 0, !lines.isEmpty else {
             return nil
         }
@@ -698,18 +769,10 @@ package final class CoreBlockLayout: UnitLayout {
         paragraphs[Int(unit.lines[index].paragraph)].start
     }
 
-    /// Returns the index of the line at a height, or of the nearest line when no line holds it.
-    private func lineIndex(around y: CGFloat) -> Int? {
-        guard !lines.isEmpty else {
-            return nil
-        }
-        return min(lines.partitioningIndex { $0.bounds.maxY > y }, lines.count - 1)
-    }
-
     /// Returns the run of lines from the first to the last whose ``heights(ofLine:)`` overlap a
     /// band of heights from the top of the block.
-    private func lineIndices(in heights: Range<CGFloat>) -> Range<Int> {
-        heldLineHeights.lines(in: heights, heights: self.heights(ofLine:))
+    private func lineIndices(in heights: Range<CGFloat>, of stack: LineStack) -> Range<Int> {
+        stack.lines(holding: heights, held: self.heights(ofLine:))
     }
 
     /// Returns the band of a line in the coordinates of its paragraph's display list, as wide as
@@ -725,7 +788,8 @@ package final class CoreBlockLayout: UnitLayout {
         )
     }
 
-    /// Returns the grapheme clusters of a line, with offsets from the start of its paragraph.
+    /// Returns the grapheme clusters of a line, with offsets from the start of its paragraph and
+    /// edges in the coordinates of the block.
     ///
     /// While the layout finds the frames of several ranges, it reads the clusters of each line from
     /// the core once, however many ranges the line holds.
@@ -735,11 +799,17 @@ package final class CoreBlockLayout: UnitLayout {
         }
         clusterReadCount += 1
         let line = unit.lines[index]
-        let clusters =
+        var clusters =
             (try? paragraphs[Int(line.paragraph)].displayList.graphemeEdges(
                 ofLine: Int(line.line),
                 inLineGroup: Int(line.line_group)
             )) ?? []
+        if line.x_offset != 0 {
+            for index in clusters.indices {
+                clusters[index].start += line.x_offset
+                clusters[index].end += line.x_offset
+            }
+        }
         readClusters?[index] = clusters
         return clusters
     }
@@ -880,16 +950,6 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// The widths that the column of a table cell depends on, or zeros for a cell whose lines wrap
-    /// and for any other text.
-    package var cellMeasures: TableCellMeasures {
-        TableCellMeasures(
-            text: unit.contents.text_width,
-            word: unit.contents.word_width,
-            piece: unit.contents.piece_width
-        )
-    }
-
     /// Returns the part of a formula that is wider than a line and has the line to itself, or `nil`
     /// for any other line.
     ///
@@ -940,8 +1000,9 @@ package final class CoreBlockLayout: UnitLayout {
 
     private func measureDrawingBounds() -> CGRect {
         let ink = horizontalInkExtent
-        let minX = min(0, ink?.lowerBound ?? 0)
-        let maxX = max(contentWidth, ink?.upperBound ?? 0)
+        let areas = stacks.map(\.columns) + (ink.map { [$0] } ?? [])
+        let minX = areas.map(\.lowerBound).min() ?? 0
+        let maxX = areas.map(\.upperBound).max() ?? 0
         let minY = min(0, top(ofLines: lines.indices).rounded(.down))
         let maxY = max(height, bottom(ofLines: lines.indices).rounded(.up))
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
@@ -949,14 +1010,22 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns where the boxes of a run of lines start, in points from the top of the block.
     private func boxTop(ofLines range: Range<Int>) -> CGFloat {
-        range.lowerBound <= 0 || range.lowerBound >= lines.count
-            ? 0 : lines[range.lowerBound].bounds.minY
+        guard range.lowerBound < lines.count else {
+            return 0
+        }
+        let stack = stack(ofLine: range.lowerBound)
+        return range.lowerBound <= stack.lines.lowerBound
+            ? stack.heights.lowerBound : lines[range.lowerBound].bounds.minY
     }
 
     /// Returns where the boxes of a run of lines end, in points from the top of the block.
     private func boxBottom(ofLines range: Range<Int>) -> CGFloat {
-        range.upperBound < lines.count && range.upperBound > 0
-            ? lines[range.upperBound].bounds.minY : height
+        guard range.upperBound > 0 else {
+            return height
+        }
+        let stack = stack(ofLine: range.upperBound - 1)
+        return range.upperBound < stack.lines.upperBound
+            ? lines[range.upperBound].bounds.minY : stack.heights.upperBound
     }
 
     /// Returns where ``draw(lines:in:for:)`` starts to draw a run of lines, in points from the top
@@ -1007,7 +1076,7 @@ package final class CoreBlockLayout: UnitLayout {
     }
 
     /// Returns the run of lines from the first to the last that draws into a band of heights,
-    /// with the block's top at a height.
+    /// with the block's top at a height, or one such run for each cell of a table row.
     ///
     /// A line draws from ``top(ofLines:)`` to ``bottom(ofLines:)`` of the line alone, which hold
     /// the ink of its glyphs.
@@ -1015,18 +1084,35 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameters:
     ///   - heights: Distances in points in the coordinates that `top` is in.
     ///   - top: The height of the block's top.
-    /// - Returns: One run of line indices, or none when no line draws into the band.
+    /// - Returns: The indices in ``lines``, or none when no line draws into the band.
     package func lineIndices(
         drawingIn heights: Range<CGFloat>,
         placedAt top: CGFloat
     ) -> RangeSet<Int> {
-        RangeSet(
-            drawingLineHeights.lines(
-                in: heights,
-                placedAt: top,
-                heights: drawingHeights(ofLine:)
-            )
-        )
+        var found = RangeSet<Int>()
+        for stack in stacks {
+            found.insert(contentsOf: lineIndices(of: stack, drawingIn: heights, placedAt: top))
+        }
+        return found
+    }
+
+    /// Returns the run of lines of a stack that draws into a band of heights, as
+    /// ``lineIndices(drawingIn:placedAt:)`` finds them.
+    func lineIndices(
+        of stack: LineStack,
+        drawingIn heights: Range<CGFloat>,
+        placedAt top: CGFloat
+    ) -> Range<Int> {
+        stack.lines(drawingIn: heights, placedAt: top, drawn: drawingHeights(ofLine:))
+    }
+
+    /// Returns whether some lines draw between two horizontal places.
+    func draws(lines range: Range<Int>, between left: CGFloat, and right: CGFloat) -> Bool {
+        unit.lines[range].contains { line in
+            line.drawn.range.map(Self.drawingExtent).map {
+                $0.lowerBound < right && $0.upperBound > left
+            } ?? false
+        }
     }
 
     /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
@@ -1285,11 +1371,18 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameter point: A point in the block's coordinates.
     /// - Returns: An offset from 0 to ``textLength``.
     package func offset(closestTo point: CGPoint) -> Int {
-        guard let index = heldLine(at: point.y) else {
+        guard let line = heldLine(at: point.y, of: onlyStack) else {
             return 0
         }
-        return coreOffset(closestTo: point.x, onLine: index)
-            ?? (point.y < lines[0].bounds.minY ? 0 : textLength)
+        return offset(closestTo: point, foundOnLine: line)
+    }
+
+    /// Returns the offset of the caret position nearest to a point on the line that
+    /// ``heldLine(at:of:)`` finds for its height.
+    func offset(closestTo point: CGPoint, foundOnLine line: Int) -> Int {
+        let text = stack(ofLine: line).text
+        return coreOffset(closestTo: point.x, onLine: line)
+            ?? (point.y < lines[line].bounds.minY ? text.lowerBound : text.upperBound)
     }
 
     /// Returns the offset whose caret lies nearest a horizontal place on a line.
@@ -1329,7 +1422,13 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Parameter point: A point in the block's coordinates.
     /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
     package func characterRange(at point: CGPoint) -> Range<Int>? {
-        guard textLength > 0, let index = heldLine(at: point.y) else {
+        characterRange(at: point, in: onlyStack)
+    }
+
+    /// Returns the character on the lines of a stack that is under a point or nearest to it, as
+    /// ``characterRange(at:)`` finds it, or `nil` if the stack has no text.
+    func characterRange(at point: CGPoint, in stack: LineStack) -> Range<Int>? {
+        guard !stack.text.isEmpty, let index = heldLine(at: point.y, of: stack) else {
             return nil
         }
         let characters = text as NSString
@@ -1348,7 +1447,7 @@ package final class CoreBlockLayout: UnitLayout {
                 .min() ?? .infinity
         }
         let caret = offset(closestTo: point.x, onLine: index)
-        return [caret, caret - 1].filter { (0..<textLength).contains($0) }
+        return [caret, caret - 1].filter(stack.text.contains)
             .map { characterRange(containing: $0) }
             .min { distance(to: $0) < distance(to: $1) }
     }
@@ -1356,18 +1455,22 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns the card on the line that a height finds, as ``offset(closestTo:)`` describes, or
     /// `nil` when that line has none.
     package func formulaCard(at y: CGFloat) -> FormulaCard? {
-        formulaCards.isEmpty ? nil : heldLine(at: y).flatMap(formulaCard(onLine:))
+        formulaCards.isEmpty ? nil : heldLine(at: y, of: onlyStack).flatMap(formulaCard(onLine:))
     }
 
-    /// Returns the index of the line that holds a height, as ``offset(closestTo:)`` describes, or
-    /// `nil` without lines.
-    private func heldLine(at y: CGFloat) -> Int? {
-        guard let first = lines.first, let last = lines.last else {
+    /// Returns the index of the line of a stack that holds a height, as ``offset(closestTo:)``
+    /// describes, or `nil` without lines.
+    func heldLine(at y: CGFloat, of stack: LineStack) -> Int? {
+        guard let first = stack.lines.first, let last = stack.lines.last else {
             return nil
         }
-        let clamped = min(max(y, first.bounds.minY), last.bounds.maxY - 0.5)
-        return lineIndices(in: y..<y.nextUp).first { heldHeights(ofLine: $0).contains(y) }
-            ?? lineIndex(around: clamped)
+        if let line = lineIndices(in: y..<y.nextUp, of: stack).first(where: {
+            heldHeights(ofLine: $0).contains(y)
+        }) {
+            return line
+        }
+        let nearest = min(max(y, lines[first].bounds.minY), lines[last].bounds.maxY - 0.5)
+        return min(stack.lines.partitioningIndex { lines[$0].bounds.maxY > nearest }, last)
     }
 
     /// Returns the offset whose caret the core puts nearest a horizontal place on a line, or
@@ -1386,12 +1489,15 @@ package final class CoreBlockLayout: UnitLayout {
             coreBottom = min(coreBottom, CGFloat(coreLine(at: index + 1).top))
         }
         let coreY = (coreTop + max(coreTop, coreBottom)) / 2
-        guard
-            let position = try? paragraph.displayList.closestPosition(to: CGPoint(x: x, y: coreY))
-        else {
+        let point = CGPoint(x: x - unit.lines[index].x_offset, y: coreY)
+        guard let position = try? paragraph.displayList.closestPosition(to: point) else {
             return nil
         }
-        let offset = min(max(0, paragraph.start + position.offset), textLength)
+        let text = stack(ofLine: index).text
+        let offset = min(
+            max(text.lowerBound, paragraph.start + position.offset),
+            text.upperBound
+        )
         guard let formula = formulas(in: offset..<(offset + 1)).first?.range,
             formula.lowerBound < offset
         else {
@@ -1402,7 +1508,7 @@ package final class CoreBlockLayout: UnitLayout {
             case let extents = horizontalExtents(
                 of: formula,
                 onLine: index,
-                characters: text as NSString
+                characters: self.text as NSString
             ),
             let left = extents.first?.lowerBound, let right = extents.last?.upperBound
         {
@@ -1434,7 +1540,7 @@ package final class CoreBlockLayout: UnitLayout {
         }
         let heights = heights(ofLine: index)
         return CGRect(
-            x: caret.minX,
+            x: caret.minX + unit.lines[index].x_offset,
             y: heights.lowerBound,
             width: 2,
             height: heights.upperBound - heights.lowerBound
@@ -1456,7 +1562,25 @@ package final class CoreBlockLayout: UnitLayout {
         in range: Range<Int>,
         onLinesIn heights: Range<CGFloat>
     ) -> [UnitSelectionRect] {
-        selectionRects(in: range, onLines: lineIndices(in: heights))
+        selectionRects(in: range, onLinesIn: heights, of: onlyStack)
+    }
+
+    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines of a
+    /// stack whose ``heights(ofLine:)`` overlap a band of heights.
+    ///
+    /// - Parameters:
+    ///   - range: UTF-16 offsets of ``text`` that lie on the lines of the stack.
+    ///   - heights: Distances in points from the top of the block, or `nil` for all lines.
+    ///   - stack: One of ``stacks``.
+    /// - Returns: The rectangles, where one that runs to the end of a line stops at the right edge
+    ///   of the stack's ``LineStack/columns``.
+    func selectionRects(
+        in range: Range<Int>,
+        onLinesIn heights: Range<CGFloat>?,
+        of stack: LineStack
+    ) -> [UnitSelectionRect] {
+        let kept = heights.map { lineIndices(in: $0, of: stack) } ?? stack.lines
+        return selectionRects(in: range, onLines: kept, of: stack)
     }
 
     /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as the
@@ -1477,7 +1601,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Returns: One rectangle for each part of a line that the range covers, in the block's
     ///   coordinates, with whether its paragraph runs right to left.
     package func selectionRects(in range: Range<Int>) -> [UnitSelectionRect] {
-        selectionRects(in: range, onLines: lines.indices)
+        selectionRects(in: range, onLinesIn: nil, of: onlyStack)
     }
 
     /// Returns the rectangles that each of some ranges of ``text`` covers.
@@ -1500,13 +1624,14 @@ package final class CoreBlockLayout: UnitLayout {
         }
     }
 
-    /// Returns the rectangles that a selection of a range of ``text`` covers on some of the lines.
+    /// Returns the rectangles that a selection of a range of ``text`` covers on some of the lines
+    /// of a stack.
     private func selectionRects(
         in range: Range<Int>,
-        onLines kept: Range<Int>
+        onLines kept: Range<Int>,
+        of stack: LineStack
     ) -> [UnitSelectionRect] {
-        let range = range.clamped(to: 0..<textLength)
-        let kept = kept.clamped(to: lines.indices)
+        let range = range.clamped(to: stack.text)
         guard !range.isEmpty, !kept.isEmpty else {
             return []
         }
@@ -1539,7 +1664,7 @@ package final class CoreBlockLayout: UnitLayout {
                 continue
             }
             if range.lowerBound < paragraph.start, shown.lowerBound == lines.lowerBound {
-                coverIndent(beforeLine: lines.lowerBound, in: &parts)
+                coverIndent(beforeLine: lines.lowerBound, of: stack, in: &parts)
             }
             if range.lowerBound >= paragraph.start,
                 let start = parts.firstIndex(where: \.containsStart)
@@ -1567,13 +1692,15 @@ package final class CoreBlockLayout: UnitLayout {
                     continue
                 }
                 let heights = heights(ofLine: line)
-                let width = max(0, min(part.rect.maxX, contentWidth) - part.rect.minX)
+                let shift = unit.lines[line].x_offset
+                let left = part.rect.minX + shift
+                let right = min(part.rect.maxX + shift, stack.columns.upperBound)
                 rects.append(
                     UnitSelectionRect(
                         rect: CGRect(
-                            x: part.rect.minX,
+                            x: left,
                             y: heights.lowerBound,
-                            width: width,
+                            width: max(0, right - left),
                             height: heights.upperBound - heights.lowerBound
                         ),
                         isRightToLeft: unit.lines[line].is_right_to_left
@@ -1653,13 +1780,17 @@ package final class CoreBlockLayout: UnitLayout {
     ///
     /// - Parameters:
     ///   - index: The index in ``lines`` of the paragraph's first line.
+    ///   - stack: The stack that holds the line.
     ///   - parts: The rectangles of the paragraph's selection from its display list, line by line
     ///     and from left to right on each line.
     private func coverIndent(
         beforeLine index: Int,
+        of stack: LineStack,
         in parts: inout [CoreDisplayList.SelectionRect]
     ) {
         let line = unit.lines[index]
+        let edges =
+            (stack.columns.lowerBound - line.x_offset)...(stack.columns.upperBound - line.x_offset)
         let count = parts.prefix {
             lineIndex(paragraph: Int(line.paragraph), coreY: $0.rect.midY) == index
         }.count
@@ -1674,19 +1805,19 @@ package final class CoreBlockLayout: UnitLayout {
                 coreLines.map { CGFloat($0.right) }.max() ?? 0,
                 parts[..<count].map(\.rect.maxX).max() ?? 0
             )
-            guard start < contentWidth else {
+            guard start < edges.upperBound else {
                 return
             }
             let last = parts[count - 1]
             if last.writingDirection == .rightToLeft, last.rect.maxX >= start - tolerance {
-                parts[count - 1].rect.size.width = contentWidth - last.rect.minX
+                parts[count - 1].rect.size.width = edges.upperBound - last.rect.minX
             } else {
                 parts.insert(
                     CoreDisplayList.SelectionRect(
                         rect: CGRect(
                             x: start,
                             y: last.rect.minY,
-                            width: contentWidth - start,
+                            width: edges.upperBound - start,
                             height: last.rect.height
                         ),
                         writingDirection: .rightToLeft,
@@ -1701,24 +1832,24 @@ package final class CoreBlockLayout: UnitLayout {
                 coreLines.map { CGFloat($0.left) }.min() ?? 0,
                 parts[..<count].map(\.rect.minX).min() ?? 0
             )
-            guard start > 0 else {
+            guard start > edges.lowerBound else {
                 return
             }
             let first = parts[0]
             if first.writingDirection == .leftToRight, first.rect.minX <= start + tolerance {
                 parts[0].rect = CGRect(
-                    x: 0,
+                    x: edges.lowerBound,
                     y: first.rect.minY,
-                    width: first.rect.maxX,
+                    width: first.rect.maxX - edges.lowerBound,
                     height: first.rect.height
                 )
             } else {
                 parts.insert(
                     CoreDisplayList.SelectionRect(
                         rect: CGRect(
-                            x: 0,
+                            x: edges.lowerBound,
                             y: first.rect.minY,
-                            width: start,
+                            width: start - edges.lowerBound,
                             height: first.rect.height
                         ),
                         writingDirection: .leftToRight,
@@ -1746,9 +1877,12 @@ package final class CoreBlockLayout: UnitLayout {
 
     /// Returns whether the paragraph that holds a UTF-16 offset of ``text`` runs right to left.
     package func isRightToLeft(at offset: Int) -> Bool {
-        guard let line = line(containing: min(max(0, offset), max(0, textLength - 1))) else {
-            return false
-        }
-        return unit.lines[line].is_right_to_left
+        line(containing: min(max(0, offset), max(0, textLength - 1)))
+            .map(isRightToLeft(onLine:)) ?? false
+    }
+
+    /// Returns whether the paragraph of a line runs right to left.
+    func isRightToLeft(onLine line: Int) -> Bool {
+        unit.lines[line].is_right_to_left
     }
 }
