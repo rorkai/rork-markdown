@@ -127,45 +127,49 @@ package final class MarkdownSurfaceView: UIView {
     /// the view came on screen or got another reply.
     private var heightAfterLatestPass: CGFloat?
 
-    /// The check of the row's height since the reply got its height.
+    /// The check of the height of the view's row.
     private var rowHeightCheck = RowHeightCheck()
 
     /// Whether the next frame runs ``checkRowHeight()``.
     private var isRowHeightCheckScheduled = false
 
-    /// The comparisons of the height of the view's row with the height that the content needs.
+    /// A comparison of the height of the view's row with the height that the content needs.
     private struct RowHeightCheck {
-        /// The comparisons that the view makes for one height of the reply.
+        /// The requests that the view makes for one height of the reply.
         ///
         /// A host can give a cell another height on purpose, so the view stops asking at some
         /// point. With a limit of three, some rows kept a wrong height while the scroll bar was
-        /// dragged through long replies (iOS 27.2 simulator, 2026-12-26). The limit also ends the
-        /// comparisons if each of them makes the cell lay out the reply at another width.
-        static let mostComparisons = 10
+        /// dragged through long replies (iOS 27.2 simulator, 2026-12-26).
+        static let mostRequests = 10
 
         /// The largest difference that the view accepts between the heights, in points.
         ///
         /// A host can round the height of a cell to a whole point, which adds less than 1 point.
-        static let largestDifference: CGFloat = 0.9
+        static let largestDifference: CGFloat = 0.99
 
         /// Whether the view still has to compare the heights.
         var isPending = false
 
-        /// Whether the reply changed its height since the view came on screen or got the reply.
+        /// Whether the reply changed its height since the heights were last the same.
         ///
-        /// It is `false` again once the view has asked a cell for that change without a comparison.
+        /// It is also `false` once the view has asked a cell for that change without a comparison.
         var followsChange = false
 
-        /// How often the view has compared the heights or asked a cell without a comparison.
-        var comparisons = 0
+        /// The height of the reply at the latest check.
+        var height: CGFloat?
+
+        /// How often the view has asked the cell to measure its content again for ``height``.
+        ///
+        /// New text starts the count over, even if the reply ends at the same height.
+        var requests = 0
     }
 
     /// The cell that a view measures to compare the height of its row, or `nil` between the
     /// comparisons.
     ///
     /// A cell can lay out its Markdown views while it measures its content, for example at another
-    /// width. The heights that the replies have in between start no comparison. A view that keeps
-    /// such a height starts one in its next layout pass.
+    /// width. The heights that the replies have in between start no check. A view that keeps such a
+    /// height starts one in its next layout pass.
     private static weak var measuredCell: UIView?
 
     /// The distance that the content at the anchor has moved since the view last called
@@ -688,18 +692,14 @@ package final class MarkdownSurfaceView: UIView {
         }
         let height = intrinsicContentSize.height
         if Self.measuredCell == nil || Self.measuredCell !== enclosingCell {
-            if height != heightAfterLatestPass {
-                rowHeightCheck = RowHeightCheck(
-                    isPending: true,
-                    followsChange: height != heightAfterLatestPass ?? heightBeforePass
-                )
-                heightAfterLatestPass = height
-            } else if height != heightBeforePass,
-                rowHeightCheck.comparisons < RowHeightCheck.mostComparisons
-            {
+            if heightAfterLatestPass == nil {
+                rowHeightCheck = RowHeightCheck(isPending: true)
+            }
+            if height != heightBeforePass || height != heightAfterLatestPass ?? height {
                 rowHeightCheck.isPending = true
                 rowHeightCheck.followsChange = true
             }
+            heightAfterLatestPass = height
         }
         if rowHeightCheck.isPending {
             checkRowHeightAtNextFrame()
@@ -750,27 +750,35 @@ package final class MarkdownSurfaceView: UIView {
         else {
             return
         }
+        let height = intrinsicContentSize.height
+        if height != rowHeightCheck.height {
+            rowHeightCheck.height = height
+            rowHeightCheck.requests = 0
+        }
+        guard rowHeightCheck.requests < RowHeightCheck.mostRequests else {
+            rowHeightCheck.isPending = false
+            return
+        }
         let isUnderBar = cell.safeAreaInsets.top != 0 || cell.safeAreaInsets.bottom != 0
         guard !isUnderBar, let missingHeight = missingHeight(of: cell) else {
             let asks =
-                rowHeightCheck.followsChange
-                || isInHeaderOrFooter && rowHeightCheck.comparisons == 0
+                rowHeightCheck.followsChange || isInHeaderOrFooter && rowHeightCheck.requests == 0
             rowHeightCheck.isPending = isUnderBar
             rowHeightCheck.followsChange = false
             if asks {
-                rowHeightCheck.comparisons += 1
+                rowHeightCheck.requests += 1
                 cell.invalidateIntrinsicContentSize()
             }
             return
         }
-        rowHeightCheck.isPending =
-            abs(missingHeight) > RowHeightCheck.largestDifference
-            && rowHeightCheck.comparisons < RowHeightCheck.mostComparisons
-        rowHeightCheck.comparisons += 1
-        if rowHeightCheck.isPending {
-            cell.invalidateIntrinsicContentSize()
-            checkRowHeightAtNextFrame()
+        guard abs(missingHeight) > RowHeightCheck.largestDifference else {
+            rowHeightCheck.isPending = false
+            rowHeightCheck.followsChange = false
+            return
         }
+        rowHeightCheck.requests += 1
+        cell.invalidateIntrinsicContentSize()
+        checkRowHeightAtNextFrame()
     }
 
     /// Whether the enclosing list ignores every request of a cell to measure its content again.
@@ -806,13 +814,15 @@ package final class MarkdownSurfaceView: UIView {
     /// another height there than the one that its content needs.
     ///
     /// If the cell leaves the reply at the width of another attempt, the view lays the cell out
-    /// again. The next measurement of the list then starts at the width of the row.
+    /// again. The next measurement of the list then starts at the width of the row. The view also
+    /// takes another layout pass, which starts a check if the reply has kept another height.
     private func missingHeight(of cell: UIView) -> CGFloat? {
         let earlierHeight = intrinsicContentSize.height
         Self.measuredCell = cell
         defer {
             if intrinsicContentSize.height != earlierHeight {
                 cell.layoutIfNeeded()
+                setNeedsLayout()
             }
             Self.measuredCell = nil
         }
@@ -1180,11 +1190,15 @@ package final class MarkdownSurfaceView: UIView {
                 && reply?.lastResetRemovedTextAtAnchor == true)
         if resets != shownResets {
             forgetElements()
+            rowHeightCheck.requests = 0
         }
         shownResets = resets
         let updateCount = reply?.updateCount ?? shownUpdateCount
         let isUpdate = updateCount != shownUpdateCount
         shownUpdateCount = updateCount
+        if isUpdate {
+            rowHeightCheck.requests = 0
+        }
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
             readerPlace.changeDidArrive(
                 in: scrollView,

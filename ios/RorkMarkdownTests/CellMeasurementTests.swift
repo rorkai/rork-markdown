@@ -81,21 +81,25 @@ func cellMeasuresAHeightThatALayoutPassChanged() throws {
 }
 
 @MainActor
-@Test("A cell measures its reply again if new text ends at the old height after a wrong estimate")
+@Test("A cell measures its reply again each time new text ends at the old height after an estimate")
 func cellMeasuresAHeightThatReturnedToItsOldValue() throws {
     let row = try EstimatedReplyInACell()
-    row.setText(Array(repeating: "The gauge was clean.", count: 5).joined(separator: "\n\n"))
+    let paragraphs = ["It is still a little ill, if its till is filled.", "The gauge was clean."]
+    let texts = paragraphs.map { Array(repeating: $0, count: 5).joined(separator: "\n\n") }
+    row.setText(texts[1])
     _ = row.show(height: 300)
     row.frames.run()
-    let earlier = (height: row.surface.intrinsicContentSize.height, row.cell.measurements)
+    let height = row.surface.intrinsicContentSize.height
 
-    let narrow = "It is still a little ill, if its till is filled."
-    row.setText(Array(repeating: narrow, count: 5).joined(separator: "\n\n"))
-    try #require(row.surface.intrinsicContentSize.height != earlier.height)
-    #expect(row.show(height: 300))
-    try #require(row.surface.intrinsicContentSize.height == earlier.height)
-    row.frames.run()
-    #expect(row.cell.measurements == earlier.1 + 1)
+    for number in 0..<12 {
+        let earlier = row.cell.measurements
+        row.setText(texts[number % 2])
+        try #require(row.surface.intrinsicContentSize.height != height)
+        #expect(row.show(height: 300))
+        try #require(row.surface.intrinsicContentSize.height == height)
+        row.frames.run()
+        #expect(row.cell.measurements == earlier + 1)
+    }
 }
 
 @MainActor
@@ -120,7 +124,8 @@ private final class ReplyCell: UICollectionViewListCell {
     /// Whether the cell drops each request to measure its content again.
     ///
     /// A list does that once it has measured its cells again twice since the last commit (iOS 26.5
-    /// and 27.2 simulators, 2026-12-26).
+    /// and 27.2 simulators, 2026-12-26). If the cell tries another width, it still does so, as in a
+    /// list that measures its cells but gives them another height.
     var ignoresRequests = false
     /// The points that the cell adds to the height of the reply in its preferred attributes.
     var extraHeight: CGFloat = 0
@@ -129,27 +134,35 @@ private final class ReplyCell: UICollectionViewListCell {
     /// Whether the cell lays the reply out at its own width again before the measurement ends.
     var restoresWidthAtOnce = true
     private(set) var requests = 0
+    private(set) var measurements = 0
 
     override func preferredLayoutAttributesFitting(
         _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
+        measurements += 1
         let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
         attributes.size.height += extraHeight
         if triesAnotherWidth {
-            contentView.bounds.size.width = bounds.width / 2
-            contentView.layoutIfNeeded()
-            contentView.bounds.size.width = bounds.width
-            if restoresWidthAtOnce {
-                contentView.layoutIfNeeded()
-            }
+            layOutAtAnotherWidth()
         }
         return attributes
+    }
+
+    private func layOutAtAnotherWidth() {
+        contentView.bounds.size.width = bounds.width / 2
+        contentView.layoutIfNeeded()
+        contentView.bounds.size.width = bounds.width
+        if restoresWidthAtOnce {
+            contentView.layoutIfNeeded()
+        }
     }
 
     override func invalidateIntrinsicContentSize() {
         requests += 1
         if !ignoresRequests {
             super.invalidateIntrinsicContentSize()
+        } else if triesAnotherWidth {
+            layOutAtAnotherWidth()
         }
     }
 
@@ -361,15 +374,20 @@ func rowGetsTheExactHeightFromACellThatTriesAnotherWidth(restoresAtOnce: Bool) a
 }
 
 @MainActor
-@Test("A view asks a cell that keeps another height only ten times")
-func viewStopsAskingACellThatKeepsAnotherHeight() async throws {
+@Test(
+    "A view measures a cell that keeps another height only ten times",
+    arguments: [false, true]
+)
+func viewStopsAskingACellThatKeepsAnotherHeight(triesAnotherWidth: Bool) async throws {
     let row = try await ReplyInAList()
     row.comeOnScreen()
     await row.layOutRest()
     let cell = try row.cell
     cell.ignoresRequests = true
-    let earlier = cell.requests
+    cell.triesAnotherWidth = triesAnotherWidth
+    let earlier = (requests: cell.requests, measurements: cell.measurements)
     row.showFrame()
     row.showFrames()
-    #expect(cell.requests == earlier + 10)
+    #expect(cell.requests == earlier.requests + 10)
+    #expect(cell.measurements == earlier.measurements + 10)
 }
