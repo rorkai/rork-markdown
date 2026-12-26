@@ -90,7 +90,7 @@ package struct GlyphRun: Sendable {
 }
 
 /// A rectangle that a renderer fills, or draws a list item's marker in, with glyph runs.
-package struct TextRectangle: Sendable {
+package struct TextRectangle: Equatable, Sendable {
     /// What a rectangle stands for, which decides what it draws and whether it draws below or
     /// above the glyphs.
     package enum Kind: Hashable, Sendable {

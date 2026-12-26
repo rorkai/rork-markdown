@@ -669,8 +669,9 @@ package final class MarkdownSurfaceView: UIView {
         var source: Range<Int>
     }
 
+    /// Names a tile across the layouts of its unit.
     private struct TileKey: Hashable {
-        var serial: UInt64
+        var unit: ReplyUnitID
 
         /// The index in ``PlacedUnit/lineRuns`` of the lines that the tile draws, or `nil` for a
         /// tile of a wide formula.
@@ -2338,7 +2339,7 @@ package final class MarkdownSurfaceView: UIView {
                     let rowDistance = max(0, visible.minY - bottom, top - visible.maxY)
                     for (column, span) in host.columns(of: drawing) {
                         let key = TileKey(
-                            serial: unit.serial,
+                            unit: unit.id,
                             run: part.run,
                             formulaPiece: part.card?.formulaPiece,
                             row: row,
@@ -2354,38 +2355,53 @@ package final class MarkdownSurfaceView: UIView {
                         let origin = CGPoint(x: span.lowerBound, y: top - unitTop)
                         let distance = max(rowDistance, host.distance(to: span))
                         showsTile = showsTile || distance == 0
-                        if let tile = tiles[key] {
-                            if tile.superlayer !== host.layer {
-                                insert(tile, into: host.layer)
+                        let shown = tiles[key]
+                        let isCurrent = shown?.layout === unit.layout
+                        let staysDrawn =
+                            isCurrent
+                            || shown?.takeLayout(
+                                unit.layout,
+                                content: part.content,
+                                size: frame.size,
+                                origin: origin,
+                                traits: traitCollection
+                            ) == true
+                        let tile = shown ?? reusableTiles.popLast() ?? TileLayer()
+                        if !staysDrawn {
+                            shown?.clear()
+                            tile.configure(
+                                layout: unit.layout,
+                                content: part.content,
+                                origin: origin,
+                                traits: traitCollection,
+                                scale: scale
+                            )
+                            tile.frame = frame
+                        }
+                        if !isCurrent {
+                            var areas: [FadeArea] = []
+                            if part.run != nil, !stripsDraw || !isInStrips {
+                                fadingAreas =
+                                    fadingAreas ?? self.fadingAreas(of: unit, in: reply, near: area)
+                                areas = fadingAreas ?? []
                             }
+                            tile.fadeIn(areas)
+                        }
+                        if tile.superlayer !== host.layer {
+                            insert(tile, into: host.layer)
+                        }
+                        guard !staysDrawn else {
                             tile.setFrame(frame, origin: origin)
                             if distance == 0, !waitsForMove, tile.waitsToDraw {
                                 tile.drawInNextCommit()
                             }
                             continue
                         }
-                        let tile = reusableTiles.popLast() ?? TileLayer()
-                        tile.configure(
-                            layout: unit.layout,
-                            content: part.content,
-                            origin: origin,
-                            traits: traitCollection,
-                            scale: scale
-                        )
-                        tile.frame = frame
-                        if part.run != nil, !stripsDraw || !isInStrips {
-                            fadingAreas =
-                                fadingAreas ?? self.fadingAreas(of: unit, in: reply, near: area)
-                            if let fadingAreas {
-                                tile.fadeIn(fadingAreas)
-                            }
-                        }
                         if distance == 0, !waitsForMove {
                             tile.drawInNextCommit()
                         } else {
                             tilesOffScreen.append((tile, distance))
                         }
-                        insert(tile, into: host.layer)
                         tiles[key] = tile
                     }
                 }
@@ -5356,7 +5372,8 @@ final class TileLayer: CALayer {
         case formula(FormulaCard)
     }
 
-    private var layout: (any UnitLayout)?
+    /// The layout that the tile draws, or `nil` for a tile that shows nothing.
+    private(set) var layout: (any UnitLayout)?
     private var content = Content.lines(0..<0)
     private var origin: CGPoint = .zero
     private var traits = UITraitCollection()
@@ -5365,6 +5382,11 @@ final class TileLayer: CALayer {
     ///
     /// A waiting tile has no contents yet.
     var waitsToDraw = false
+
+    /// The colors of the layout as the tile drew them.
+    ///
+    /// A dynamic color can give another color later although the traits stay the same.
+    private var drawnColors: [UIColor] = []
 
     /// The parts of the unit that fade in, in the unit's coordinates.
     private var fadingAreas: [FadeArea] = []
@@ -5406,6 +5428,47 @@ final class TileLayer: CALayer {
         contentsScale = scale
     }
 
+    /// Takes a later layout of the tile's unit if the tile's lines draw the same in it.
+    ///
+    /// Text that streams in lays out its whole paragraph again, but most of the lines stay as they
+    /// are. Their tiles keep their pictures, because drawing them again takes most of the time that
+    /// such a change needs on the main thread.
+    ///
+    /// - Parameters:
+    ///   - layout: The later layout.
+    ///   - content: The part of the later layout that the tile would draw.
+    ///   - size: The size that the tile would have.
+    ///   - origin: The point of the unit's coordinates that would lie at the tile's top-left corner.
+    ///   - traits: The traits that dynamic colors resolve with now.
+    /// - Returns: Whether the tile took the layout. Otherwise it stays as it was, and its picture
+    ///   does not show the later layout.
+    func takeLayout(
+        _ layout: any UnitLayout,
+        content: Content,
+        size: CGSize,
+        origin: CGPoint,
+        traits: UITraitCollection
+    ) -> Bool {
+        guard case .lines(let lines) = content, case .lines(lines) = self.content,
+            self.origin == origin, bounds.size == size, let shown = self.layout,
+            contents == nil || resolvedColors(of: shown, with: traits) == drawnColors,
+            layout.draws(lines: lines, like: shown, scale: contentsScale)
+        else {
+            return false
+        }
+        self.layout = layout
+        self.traits = traits
+        drawnColors = resolvedColors(of: layout, with: traits)
+        return true
+    }
+
+    private func resolvedColors(
+        of layout: any UnitLayout,
+        with traits: UITraitCollection
+    ) -> [UIColor] {
+        layout.comparedColors.map { $0.resolvedColor(with: traits) }
+    }
+
     /// Moves the tile, and draws it again if the point of the unit at its top-left corner changed.
     ///
     /// That point moves when the display scale changes, because the tile's edges stay on device
@@ -5434,12 +5497,13 @@ final class TileLayer: CALayer {
 
     /// Fades some areas of the unit in, while the rest of the tile shows.
     ///
-    /// - Parameter areas: The areas in the unit's coordinates.
+    /// - Parameter areas: The areas in the unit's coordinates, or none to show all of the tile.
     func fadeIn(_ areas: [FadeArea]) {
-        fadingAreas = areas
         guard !areas.isEmpty else {
+            removeFade()
             return
         }
+        fadingAreas = areas
         fadeIn(
             areas.map {
                 FadeArea(frame: $0.frame.offsetBy(dx: -origin.x, dy: -origin.y), start: $0.start)
@@ -5494,6 +5558,7 @@ final class TileLayer: CALayer {
     func clear() {
         removeFade()
         layout = nil
+        drawnColors = []
         contents = nil
         waitsToDraw = false
     }
@@ -5502,6 +5567,7 @@ final class TileLayer: CALayer {
         guard let layout else {
             return
         }
+        drawnColors = resolvedColors(of: layout, with: traits)
         context.translateBy(x: -origin.x, y: -origin.y)
         switch content {
         case .lines(let lines): layout.draw(lines: lines, in: context, for: traits)
