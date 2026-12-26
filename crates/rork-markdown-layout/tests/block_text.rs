@@ -74,12 +74,8 @@ fn units(markdown: &str) -> Vec<Arc<LayoutUnit>> {
 
 /// Finds the font of the style with a number at an index of the state that is 10 more.
 fn find_font(number: u32) -> Option<StyleFont> {
-    Some(StyleFont {
-        index: u16::try_from(number).ok()? + 10,
-        ascent: 8.0,
-        descent: 2.0,
-        leading: 0.0,
-    })
+    let index = u16::try_from(number).ok()? + 10;
+    Some(StyleFont::with_metrics(index, 8.0, 2.0, 0.0))
 }
 
 fn block_with(
@@ -194,6 +190,16 @@ fn a_line_height_above_that_of_the_font_goes_half_above_and_half_below_the_text(
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_font_whose_descent_is_above_the_baseline_asks_for_lines_down_to_the_baseline() {
+    let font = StyleFont::with_metrics(3, 8.0, -2.0, 5.0);
+    assert_eq!(font.index(), 3);
+    assert_eq!((font.ascent(), font.descent()), (8.0, 0.0));
+    assert_eq!(font.leading(), 3.0);
+    let font = StyleFont::with_metrics(3, -1.0, 2.0, 0.0);
+    assert_eq!((font.ascent(), font.descent()), (0.0, 2.0));
 }
 
 #[test]

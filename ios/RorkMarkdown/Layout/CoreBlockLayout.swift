@@ -4,12 +4,12 @@ package import UIKit
 
 /// One block laid out by the core at a fixed width, ready to draw, to select in and to hit-test.
 ///
-/// The core builds the text of a code block, of raw HTML and of a thematic break. For any other
-/// block, the layout builds the text with ``BlockText`` and hands it to the core with the styles of
-/// its paragraphs in one call. The core lays out the paragraphs and stacks them as TextKit 2
-/// does. A line keeps the space that its paragraph's line spacing adds below it, and a paragraph's
-/// spacing before it lies above its first line. The core picks the fonts of characters that the
-/// style's fonts cannot show.
+/// The core builds the text of a code block, of raw HTML, of a thematic break and of a display
+/// formula whose source is too long to typeset. For any other block, the layout builds the text
+/// with ``BlockText`` and hands it to the core with the styles of its paragraphs in one call. The
+/// core lays out the paragraphs and stacks them as TextKit 2 does. A line keeps the space that its
+/// paragraph's line spacing adds below it, and a paragraph's spacing before it lies above its first
+/// line. The core picks the fonts of characters that the style's fonts cannot show.
 ///
 /// The core keeps the ink of each line clear of the ink of the lines above it. A line whose ink
 /// would reach into theirs grows by whole points above its glyphs. Only what box-drawing characters

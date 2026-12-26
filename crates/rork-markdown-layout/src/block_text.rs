@@ -177,7 +177,7 @@ impl BlockText {
             ..Self::default()
         };
         let look = TextRun {
-            font: font.index,
+            font: font.index(),
             color: text.color,
             ..TextRun::default()
         };
@@ -187,7 +187,7 @@ impl BlockText {
                 offset: 0,
                 inset: padding.left,
                 trailing_inset: padding.right,
-                ascent: f64::midpoint(font.ascent - font.descent, style.thematic_break_height),
+                ascent: f64::midpoint(font.ascent() - font.descent(), style.thematic_break_height),
             });
         } else {
             let colors = if is_code { options.code_colors } else { &[] };

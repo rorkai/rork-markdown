@@ -273,8 +273,8 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 /// # Safety
 ///
 /// `state`, `style` and `unit` are null or objects of this library that are not being freed.
-/// `options` is null or points to readable options whose `code_colors` point to `code_color_count`
-/// readable values, unless that is 0. Its `font` keeps the promises of `RmdStyleFontCallback` with
+/// `options` is null or points to readable options whose `code_colors` are null or point to
+/// `code_color_count` readable values. Its `font` keeps the promises of `RmdStyleFontCallback` with
 /// its `context`. The options stay unchanged until the call returns, also while the callback runs.
 /// `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
 /// which nothing else reads or writes until the call returns.
@@ -293,8 +293,8 @@ pub unsafe extern "C" fn rmd_unit_text_create(
         else {
             return RMD_INVALID_ARGUMENT;
         };
-        // SAFETY: The caller guarantees that `code_colors` points to `code_color_count` readable
-        // values unless that is 0, and `values` checks the null pointer.
+        // SAFETY: The caller guarantees that `code_colors` is null or points to `code_color_count`
+        // readable values, and `values` checks the null pointer.
         let colors = unsafe { values(options.code_colors, options.code_color_count) };
         let (Some(colors), Some(callback)) = (colors, options.font) else {
             return RMD_INVALID_ARGUMENT;

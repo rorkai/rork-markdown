@@ -77,30 +77,57 @@ pub struct Padding {
 /// A font of a style in a font state, with the height that its lines ask for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StyleFont {
-    /// The index of the font in the state.
-    pub index: u16,
-    /// The distance from the baseline up to the top of a line.
-    pub ascent: f64,
-    /// The distance from the baseline down to the bottom of a line.
-    pub descent: f64,
-    /// The space that the font asks for below a line, at least 0.
-    pub leading: f64,
+    index: u16,
+    ascent: f64,
+    descent: f64,
+    leading: f64,
 }
 
 impl StyleFont {
     /// Reads the metrics of the font that a state holds at an index.
-    ///
-    /// A line reaches at least to its baseline from both sides, so an ascent or a descent below 0
-    /// counts as 0.
     #[must_use]
     pub fn new(index: u16, instance: &FontInstance) -> Self {
         let (ascent, descent, leading) = font_line_metrics(instance, false);
+        Self::with_metrics(index, ascent, descent, leading)
+    }
+
+    /// Makes the font that a state holds at an index from metrics that the host knows.
+    ///
+    /// The ascent and the descent are the distances from the baseline to the top and the bottom of
+    /// a line, and the leading is the space that the font asks for below it. A line reaches at least
+    /// to its baseline from both sides, so an ascent or a descent below 0 counts as 0.
+    #[must_use]
+    pub const fn with_metrics(index: u16, ascent: f64, descent: f64, leading: f64) -> Self {
         Self {
             index,
             ascent: ascent.max(0.0),
             descent: descent.max(0.0),
             leading: (leading + descent.min(0.0)).max(0.0),
         }
+    }
+
+    /// Returns the index of the font in the state.
+    #[must_use]
+    pub const fn index(&self) -> u16 {
+        self.index
+    }
+
+    /// Returns the distance from the baseline up to the top of a line, at least 0.
+    #[must_use]
+    pub const fn ascent(&self) -> f64 {
+        self.ascent
+    }
+
+    /// Returns the distance from the baseline down to the bottom of a line, at least 0.
+    #[must_use]
+    pub const fn descent(&self) -> f64 {
+        self.descent
+    }
+
+    /// Returns the space that the font asks for below a line, at least 0.
+    #[must_use]
+    pub const fn leading(&self) -> f64 {
+        self.leading
     }
 }
 

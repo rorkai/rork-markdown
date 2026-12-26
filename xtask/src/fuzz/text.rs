@@ -60,14 +60,7 @@ fn build(unit: &LayoutUnit) -> Option<BlockText> {
         code_colors: &colors,
         is_plain_text: false,
     };
-    let mut find_font = |_| {
-        Some(StyleFont {
-            index: 0,
-            ascent: 16.0,
-            descent: 4.0,
-            leading: 0.0,
-        })
-    };
+    let mut find_font = |_| Some(StyleFont::with_metrics(0, 16.0, 4.0, 0.0));
     BlockText::new(unit, &STYLE, &options, &mut find_font)
 }
 
