@@ -23,12 +23,15 @@ package final class CoreLayoutStyle: Sendable {
     /// Gives a style to the core.
     package init(_ style: LayoutStyle) {
         self.style = style
-        var fonts = NumberedValues<UIFont>()
+        var fonts = NumberedValues<SharedFont>()
         var colors = NumberedValues<UIColor>()
+        func number(of font: UIFont?) -> UInt32 {
+            fonts.number(of: font.map { SharedFont($0 as CTFont) })
+        }
         func core(_ text: TextStyle) -> RmdTextStyle {
             RmdTextStyle(
                 text,
-                font: fonts.number(of: text.font),
+                font: number(of: text.font),
                 color: colors.number(of: text.color)
             )
         }
@@ -74,17 +77,17 @@ package final class CoreLayoutStyle: Sendable {
             tab_interval: style.tabInterval,
             thematic_break_height: style.thematicBreakHeight,
             hidden_color: colors.number(of: .clear),
-            code_span_font: fonts.number(of: style.codeSpan.font),
+            code_span_font: number(of: style.codeSpan.font),
             code_span_color: colors.number(of: style.codeSpan.color),
             code_span_background: colors.number(of: style.codeSpan.background),
             link_color: colors.number(of: style.link.color),
             inline_formula_color: colors.number(of: style.inlineMath.color),
-            formula_font: fonts.number(of: style.mathBlock.font),
+            formula_font: number(of: style.mathBlock.font),
             formula_color: colors.number(of: style.mathBlock.color),
             is_link_underlined: style.link.isUnderlined,
             is_table_header_bold: style.table.headerFont == nil
         )
-        self.fonts = fonts.values
+        self.fonts = fonts.values.map { $0.font as UIFont }
         self.colors = colors.values
         var pointer: OpaquePointer?
         guard rmd_layout_style_create(&values, &pointer) == RMD_OK, let pointer else {

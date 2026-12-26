@@ -46,6 +46,9 @@ const LINE_SEPARATOR: u16 = 0x2028;
 /// records stays shallow at any nesting depth.
 pub const MAX_DEPTH: u16 = 32;
 
+/// The index of the row in a unit that is a table row, after the record of its table.
+const ROW: usize = 1;
+
 const LINE_FEED: u16 = 0x0A;
 const CARRIAGE_RETURN: u16 = 0x0D;
 
@@ -102,7 +105,7 @@ pub struct BlockTextOptions<'a> {
     /// Whether the host shows images. Their alternative texts show otherwise, as in table cells.
     pub shows_images: bool,
     /// Whether the paragraphs take the default style in place of that of the block, for text that
-    /// the typesetter refuses in the style.
+    /// the typesetter refuses in the style. Images then show their alternative texts.
     pub is_plain_text: bool,
     /// Whether the text tells what each record shows, in [`BlockText::record_ranges`].
     pub locates_records: bool,
@@ -380,12 +383,14 @@ struct Builder<'a> {
 }
 
 impl BlockText {
-    /// Returns whether [`BlockText::new`] builds the text of a unit or of a cell in it.
+    /// Returns whether [`BlockText::new`] builds the text of a unit, or of a cell in a unit that is a
+    /// table row.
     #[must_use]
     pub fn is_built(unit: &LayoutUnit, cell: Option<usize>) -> bool {
         match cell {
             Some(cell) => {
-                unit.records.get(cell).map(|record| record.kind) == Some(RecordKind::Cell)
+                let kind_of = |index: usize| unit.records.get(index).map(|record| record.kind);
+                kind_of(ROW) == Some(RecordKind::Row) && kind_of(cell) == Some(RecordKind::Cell)
             }
             None => unit
                 .records
@@ -577,11 +582,7 @@ impl<'a> Builder<'a> {
     /// line, on which a tap finds the start of the cell.
     fn add_cell(&mut self, cell: usize) -> Option<()> {
         let (unit, style) = (self.unit, self.style);
-        let row = unit
-            .records
-            .iter()
-            .find(|record| record.kind == RecordKind::Row)?;
-        let is_header = row.flags & 1 != 0;
+        let is_header = unit.records.get(ROW)?.flags & 1 != 0;
         let text = if is_header {
             style.table_header
         } else {
