@@ -34,6 +34,7 @@ STREAM_BUILD := .build/stream
 SIMULATOR_RUST_TARGET := aarch64-apple-ios-sim
 SIMULATOR_SWIFTC = xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios26.0-simulator -O -swift-version 6 -package-name rork_markdown -enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault -enable-upcoming-feature MemberImportVisibility
 DOCUMENTS = $(sort $(wildcard fixtures/documents/*.md))
+STREAM_DOCUMENTS = $(DOCUMENTS) $(sort $(wildcard fixtures/replies/*.md))
 XCFRAMEWORK := .build/xcframework/CRorkMarkdown.xcframework
 SIMULATOR_SLICE := $(XCFRAMEWORK)/ios-arm64_x86_64-simulator
 NEIGHBOR_CRATE := rork-markdown-neighbor
@@ -336,15 +337,14 @@ check-panics:
 
 check-abi-build: xcframework
 	mkdir -p $(STREAM_BUILD)
-	$(SIMULATOR_SWIFTC) -I $(SIMULATOR_SLICE)/Headers -parse-as-library -module-name RorkMarkdown -emit-module -emit-module-path $(STREAM_BUILD)/RorkMarkdown.swiftmodule -emit-library -static -o $(STREAM_BUILD)/libRorkMarkdown.a $(shell find ios/RorkMarkdown -name '*.swift')
-	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(STREAM_BUILD) -I $(SIMULATOR_SLICE)/Headers $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift $(STREAM_CHECKS)/ReplyAppends.swift ios/RorkMarkdownTests/PatchTranscript.swift $(STREAM_BUILD)/libRorkMarkdown.a $(SIMULATOR_SLICE)/librork_markdown.a -o $(STREAM_BUILD)/stream-checks
-	$(CARGO) run --quiet --release --locked -p rork-markdown-benchmark --bin transcript -- $(DOCUMENTS) > $(STREAM_BUILD)/rust.txt
+	$(SIMULATOR_SWIFTC) -warnings-as-errors -I $(SIMULATOR_SLICE)/Headers $(STREAM_CHECKS)/main.swift $(STREAM_CHECKS)/StreamTranscript.swift $(STREAM_CHECKS)/ReplyAppends.swift $(SIMULATOR_SLICE)/librork_markdown.a -o $(STREAM_BUILD)/stream-checks
+	$(CARGO) run --quiet --release --locked -p rork-markdown-benchmark --bin transcript -- $(STREAM_DOCUMENTS) > $(STREAM_BUILD)/rust.txt
 
 check-abi: check-abi-build
 	xcrun simctl bootstatus $(SIMULATOR) -b
-	xcrun simctl spawn $(SIMULATOR) $(CURDIR)/$(STREAM_BUILD)/stream-checks $(addprefix $(CURDIR)/,$(DOCUMENTS)) > $(STREAM_BUILD)/swift.txt
+	xcrun simctl spawn $(SIMULATOR) $(CURDIR)/$(STREAM_BUILD)/stream-checks $(addprefix $(CURDIR)/,$(STREAM_DOCUMENTS)) > $(STREAM_BUILD)/swift.txt
 	@cmp -s $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt || { diff $(STREAM_BUILD)/rust.txt $(STREAM_BUILD)/swift.txt | head -40; echo "The Swift program's transcript in $(STREAM_BUILD)/swift.txt differs from the Rust one in $(STREAM_BUILD)/rust.txt." >&2; exit 1; }
-	@echo "The Swift program's transcript of $(words $(DOCUMENTS)) documents matches the Rust one."
+	@echo "The Swift program's transcript of $(words $(STREAM_DOCUMENTS)) documents matches the Rust one."
 
 check-link-build: xcframework
 	rm -rf $(LINK_CHECK_BUILD)/CNeighbor.xcframework $(LINK_CHECK_BUILD)/headers

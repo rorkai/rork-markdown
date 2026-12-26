@@ -2,42 +2,9 @@ import CRorkMarkdown
 
 /// The core parser of one reply, called through its C ABI.
 ///
-/// A ``CoreReplyLayout`` reads the blocks that the parser finds. Each call that changes the reply
-/// also returns a patch for a ``PatchConsumer``. The parser is not thread-safe, so one owner calls
-/// it from one actor at a time.
+/// A ``CoreReplyLayout`` reads the blocks that the parser finds. The parser is not thread-safe, so
+/// one owner calls it from one actor at a time.
 package final class CoreParser {
-    /// What a call that can change the reply returned.
-    package enum Reply {
-        /// The change to the reply as a patch.
-        case patch(Patch)
-
-        /// The call changed nothing that the reader sees.
-        case noChange
-    }
-
-    /// The bytes of a patch, which the core keeps until nothing holds the patch.
-    package final class Patch {
-        private var buffer: OpaquePointer?
-
-        fileprivate init(taking buffer: OpaquePointer?) {
-            self.buffer = buffer
-        }
-
-        deinit {
-            _ = rmd_buffer_free(&buffer)
-        }
-
-        /// A copy of the bytes.
-        package var bytes: [UInt8] {
-            var bytes: UnsafePointer<UInt8>?
-            var count = 0
-            guard rmd_buffer_bytes(buffer, &bytes, &count) == RMD_OK else {
-                return []
-            }
-            return Array(UnsafeBufferPointer(start: bytes, count: count))
-        }
-    }
-
     /// A call that the core refused or that failed inside the core.
     package struct Failure: Error, Equatable {
         /// The status code that the call returned.
@@ -72,20 +39,24 @@ package final class CoreParser {
     /// Appends text to the end of the reply.
     ///
     /// - Throws: ``Failure`` after ``finish()``, or if the core fails.
-    @discardableResult
-    package func append(_ text: Substring) throws(Failure) -> Reply {
-        try withBytes(of: text) { parser, bytes, buffer in
-            rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
+    package func append(_ text: Substring) throws(Failure) {
+        var text = text
+        let result = text.withUTF8 { bytes in
+            Result { () throws(Failure) in
+                try call { parser, buffer in
+                    rmd_parser_append(parser, bytes.baseAddress, bytes.count, &buffer)
+                }
+            }
         }
+        try result.get()
     }
 
     /// Ends the reply, so that text the parser still withholds shows as what it is.
     ///
-    /// A second call returns ``Reply/noChange``.
+    /// A second call changes nothing.
     ///
     /// - Throws: ``Failure`` if the core fails.
-    @discardableResult
-    package func finish() throws(Failure) -> Reply {
+    package func finish() throws(Failure) {
         try call { parser, buffer in
             rmd_parser_finish(parser, &buffer)
         }
@@ -98,33 +69,14 @@ package final class CoreParser {
         try withExtendedLifetime(self) { () throws(Failure) -> Result in try body(parser) }
     }
 
-    private func withBytes(
-        of text: Substring,
-        _ export: (OpaquePointer?, UnsafeBufferPointer<UInt8>, inout OpaquePointer?) -> RmdStatus
-    ) throws(Failure) -> Reply {
-        var text = text
-        let result: Result<Reply, Failure> = text.withUTF8 { bytes in
-            Result { () throws(Failure) -> Reply in
-                try call { parser, buffer in
-                    export(parser, bytes, &buffer)
-                }
-            }
-        }
-        return try result.get()
-    }
-
+    /// Calls an export that changes the reply, and frees the patch that it returns.
     private func call(
         _ export: (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
-    ) throws(Failure) -> Reply {
-        var buffer: OpaquePointer?
-        let status = export(parser, &buffer)
-        let patch = Patch(taking: buffer)
-        switch status {
-        case RMD_OK:
-            return .patch(patch)
-        case RMD_NO_CHANGE:
-            return .noChange
-        default:
+    ) throws(Failure) {
+        var patch: OpaquePointer?
+        let status = export(parser, &patch)
+        _ = rmd_buffer_free(&patch)
+        guard status == RMD_OK || status == RMD_NO_CHANGE else {
             throw Failure(status: status, message: lastError())
         }
     }

@@ -128,13 +128,17 @@ struct TestDocument: Sendable {
     /// Returns whether two units say the same, although they can lie at different offsets.
     private static func isSame(_ first: LayoutUnit, as second: LayoutUnit) -> Bool {
         let (records, others) = (first.records, second.records)
+        let strings = { (unit: LayoutUnit, record: UnitRecord) in
+            [0, 1].map { Array(unit.string(at: record.values[$0]).unicodeScalars) }
+        }
+        let text = records.text(in: records.indices).unicodeScalars
         return first.content == second.content
-            && records.text(in: records.indices) == others.text(in: others.indices)
+            && text.elementsEqual(others.text(in: others.indices).unicodeScalars)
             && records.elementsEqual(others) { record, other in
                 record.kind == other.kind && record.flags == other.flags
                     && record.depth == other.depth && record.size == other.size
                     && record.values == other.values
-                    && records.string(of: record) == others.string(of: other)
+                    && strings(first, record) == strings(second, other)
             }
     }
 

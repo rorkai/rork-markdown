@@ -1523,7 +1523,8 @@ typedef struct {
   uint32_t first_unit;
   /**
    * The index in the block of the first record that changed, or 0 unless `change` is
-   * `RMD_PART_UNITS_CHANGED`.
+   * `RMD_PART_UNITS_CHANGED`. If the part only lost records at its end, it is the index of the
+   * last one that stayed or of the first one that is gone, which lies past the end.
    */
   uint32_t first_record;
 } RmdChangedPart;
@@ -1606,6 +1607,8 @@ typedef struct {
 
 /**
  * A list, an item or a quote around the first record of a unit.
+ *
+ * When a block or a card splits into units, its root is the container of each unit too.
  */
 typedef struct {
   /**
@@ -1733,9 +1736,9 @@ typedef struct {
    */
   uint32_t first_record;
   /**
-   * The position of the unit's first child among the children of the block's root, or
-   * `RMD_NO_INDEX` when the unit does not start with the root of a block that splits into its
-   * children. That child comes right after the root in `records`.
+   * The position of the unit's first child among the children of the root, or `RMD_NO_INDEX` when
+   * the unit does not start with the root of a block or of a card that splits into its children.
+   * That child comes right after the root in `records`.
    */
   uint32_t first_child;
   /**

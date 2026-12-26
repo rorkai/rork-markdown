@@ -1,6 +1,6 @@
 # Patch format
 
-The core describes every change to a streamed reply as a patch, a byte buffer that the platform decodes and applies to its own model of the reply. This document specifies version 1.0 of that format. The reference consumer in `crates/rork-markdown-oracle` implements it, and the cases in `fixtures/patches` hold golden and malformed patches with the result that every consumer must produce.
+The core describes every change to a streamed reply as a patch, a byte buffer that a platform decodes and applies to its own model of the reply. The iOS library keeps no such model, because it reads the layout units of the core, as [TextEngine.md](TextEngine.md#the-renderer-today) describes. This document specifies version 1.0 of that format. The reference consumer in `crates/rork-markdown-oracle` implements it, and the cases in `fixtures/patches` hold golden and malformed patches with the result that every consumer must produce.
 
 Version 1.0 is a draft until the library's first release, and until then it changes without a new version number. From that release on, a change to the meaning of any byte changes the version, as [Versions](#versions) describes.
 
