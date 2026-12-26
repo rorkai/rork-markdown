@@ -219,7 +219,7 @@ These are the rows of a file. Distances are in points from the top left of the u
 | `card-rectangle` | A rule or underline of a formula that scrolls on a card of its own |
 | `selection` | The rectangles of a selection of each line |
 | `caret` | The caret before each character and after the last one |
-| `glyph` | Each glyph of a line from the left, with its font and color |
+| `glyph` | Each glyph of a line from the left, with its color and its font, and with the slant and the variation axes that the font has |
 
 Only the files of the short replies have the last three rows. A reply of more than 2,000 bytes has them only in the standard setting.
 

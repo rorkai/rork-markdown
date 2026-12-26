@@ -17,7 +17,7 @@ const SHOWN_WORDS: usize = 5;
 const SHOWN_CHARACTERS: usize = 40;
 
 /// The values that are no distances, so a tolerance does not apply to them.
-const COUNTS: [&str; 3] = ["end", "id", "units"];
+const EXACT_VALUES: [&str; 4] = ["end", "id", "slant", "units"];
 
 /// Half of the last digit that a file writes, which is more than the error of a subtraction.
 const HALF_DIGIT: f64 = 0.000_000_5;
@@ -241,7 +241,7 @@ fn changes(old: &Row, new: &Row, tolerance: f64) -> Vec<String> {
     let mut changes = Vec::new();
     for (name, value) in &old.values {
         let other = new.value(name).unwrap_or("nothing");
-        let tolerance = if COUNTS.contains(name) {
+        let tolerance = if EXACT_VALUES.contains(name) {
             0.0
         } else {
             tolerance
@@ -318,10 +318,14 @@ mod tests {
     }
 
     #[test]
-    fn a_count_differs_whatever_the_tolerance() {
+    fn a_value_that_is_no_distance_differs_whatever_the_tolerance() {
         assert_eq!(
-            shown("glyph 0/0/0 id=42 x=1", "glyph 0/0/0 id=43 x=2", 5.0),
-            ["glyph 0/0/0: id 42 -> 43"]
+            shown(
+                "glyph 0/0/0 id=42 slant=0.2 x=1",
+                "glyph 0/0/0 id=43 slant=0.3 x=2",
+                5.0
+            ),
+            ["glyph 0/0/0: id 42 -> 43, slant 0.2 -> 0.3"]
         );
     }
 
