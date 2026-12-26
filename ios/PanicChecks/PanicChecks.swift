@@ -1015,7 +1015,8 @@ enum PanicChecks {
         var options = RmdUnitTextOptions()
         options.width = 100
         options.wrapping_width = 100
-        options.font = { _, font, _ in font == 0 }
+        options.font = { _, font, _, _ in font == 0 }
+        options.cell = RMD_NO_INDEX
         return rmd_unit_text_create(state, style, unit, &options, &text)
     }
 

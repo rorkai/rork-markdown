@@ -1,0 +1,356 @@
+//! The text of paragraphs, headings and table cells, with emphasis, links, code spans and images.
+
+use std::ops::Range;
+
+use rork_markdown_core::{Record, RecordKind};
+
+use crate::reply::{LayoutUnit, is_line_break};
+use crate::shape::narrow;
+use crate::style::{FontTraits, TextStyle};
+use crate::unit::TextRun;
+
+use super::{
+    Attachment, BlockText, Boundaries, Builder, CARRIAGE_RETURN, ImageRequest, LINE_FEED,
+    LINE_SEPARATOR, Link, add_run, segment_text, source, to_u32,
+};
+
+/// The depth below the root of the unit from which records lose their structure.
+///
+/// The text of a record at this depth or deeper shows as plain text, so that the recursion over the
+/// records stays shallow at any nesting depth.
+const MAX_DEPTH: u16 = 32;
+
+/// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment.
+const ATTACHMENT: u16 = 0xFFFC;
+
+/// What the inline elements around some text change about it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Inline {
+    pub(super) traits: FontTraits,
+    /// The index of the address of the link around the text among the strings of the unit.
+    pub(super) destination: Option<u32>,
+    pub(super) is_struck: bool,
+    pub(super) is_code: bool,
+    pub(super) place: Place,
+}
+
+/// Where the inline elements stand, which decides how images and `<br>` show.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Place {
+    #[default]
+    Paragraph,
+    /// A table cell, in which `<br>` is the only way to break a line and images show their
+    /// alternative text.
+    Cell,
+    /// The alternative text of an image, which holds no boxes of other images.
+    AlternativeText,
+}
+
+/// The looks of the parts of a paragraph, before the grapheme clusters decide where they change.
+#[derive(Default)]
+pub(super) struct ParagraphLooks {
+    parts: Vec<Part>,
+}
+
+/// A part of a paragraph in one look.
+struct Part {
+    end: u32,
+    look: TextRun,
+    /// The index of the address of the part's link among the strings of the unit.
+    destination: Option<u32>,
+}
+
+impl ParagraphLooks {
+    /// Gives the text of the block from the last part up to `end` a look.
+    pub(super) fn add(&mut self, end: u32, look: TextRun, destination: Option<u32>) {
+        self.parts.push(Part {
+            end,
+            look,
+            destination,
+        });
+    }
+
+    /// Turns the parts of the paragraph that starts at `start` into runs and links of the block.
+    ///
+    /// A record can end inside a grapheme cluster, for example when the text of a link is a letter
+    /// and the text after it starts with a combining accent. The cluster then takes the look and
+    /// the link of its first character.
+    pub(super) fn finish(self, unit: &LayoutUnit, block: &mut BlockText, start: usize) {
+        let text = &block.text[start..];
+        let mut boundaries = Boundaries::new(text);
+        let base = to_u32(start);
+        let mut first = base;
+        for part in self.parts {
+            let end = (part.end - base).min(to_u32(text.len()));
+            let end = base + boundaries.at_or_after(end);
+            if end <= first {
+                continue;
+            }
+            let link = part
+                .destination
+                .filter(|&destination| {
+                    unit.string(destination)
+                        .is_some_and(|text| !text.is_empty())
+                })
+                .map(|destination| add_link(unit, &mut block.links, first..end, destination));
+            add_run(&mut block.runs, end, &TextRun { link, ..part.look });
+            first = end;
+        }
+    }
+}
+
+impl Builder<'_> {
+    /// Adds the text of the children of a record.
+    pub(super) fn add_inlines(
+        &mut self,
+        parent: usize,
+        inline: Inline,
+        text: &TextStyle,
+        looks: &mut ParagraphLooks,
+    ) -> Option<()> {
+        let unit = self.unit;
+        for child in children(unit, parent) {
+            self.add_inline(child, inline, text, looks)?;
+        }
+        Some(())
+    }
+
+    fn add_inline(
+        &mut self,
+        index: usize,
+        inline: Inline,
+        text: &TextStyle,
+        looks: &mut ParagraphLooks,
+    ) -> Option<()> {
+        let unit = self.unit;
+        let record = &unit.records[index];
+        if record.depth >= MAX_DEPTH && record.size != 1 {
+            let look = self.look(inline, text)?;
+            self.add_text(
+                &segment_text(unit, descendants(unit, index)),
+                look,
+                inline,
+                looks,
+            );
+            return Some(());
+        }
+        let nested = match record.kind {
+            RecordKind::Text => {
+                let look = self.look(inline, text)?;
+                self.add_text(source(unit, record.start..record.end), look, inline, looks);
+                return Some(());
+            }
+            RecordKind::Replaced => {
+                let look = self.look(inline, text)?;
+                let string: Vec<u16> = unit
+                    .string(record.values[0])
+                    .unwrap_or("")
+                    .encode_utf16()
+                    .collect();
+                self.add_text(&string, look, inline, looks);
+                return Some(());
+            }
+            RecordKind::InlineMath => return self.add_inline_formula(index, inline, text, looks),
+            RecordKind::Image if self.options.shows_images && inline.place == Place::Paragraph => {
+                return self.add_image(index, inline, text, looks);
+            }
+            RecordKind::InlineHtml if inline.place == Place::Cell && is_break(unit, record) => {
+                let look = self.look(inline, text)?;
+                self.add_text(&[LINE_FEED], look, inline, looks);
+                return Some(());
+            }
+            RecordKind::Emphasis => Inline {
+                traits: FontTraits {
+                    is_italic: true,
+                    ..inline.traits
+                },
+                ..inline
+            },
+            RecordKind::Strong => Inline {
+                traits: FontTraits {
+                    is_bold: true,
+                    ..inline.traits
+                },
+                ..inline
+            },
+            RecordKind::Strikethrough => Inline {
+                is_struck: true,
+                ..inline
+            },
+            RecordKind::CodeSpan => Inline {
+                is_code: true,
+                ..inline
+            },
+            RecordKind::Link => Inline {
+                destination: Some(record.values[0]),
+                ..inline
+            },
+            _ => inline,
+        };
+        self.add_inlines(index, nested, text, looks)
+    }
+
+    /// Adds text in a look, with U+2028 in place of each line break so that it stays inside the
+    /// paragraph.
+    pub(super) fn add_text(
+        &mut self,
+        text: &[u16],
+        look: TextRun,
+        inline: Inline,
+        looks: &mut ParagraphLooks,
+    ) {
+        let mut rest = text;
+        while let Some(position) = rest.iter().position(|unit| breaks_line(*unit)) {
+            self.block.text.extend_from_slice(&rest[..position]);
+            self.block.text.push(LINE_SEPARATOR);
+            let is_pair = rest[position..].starts_with(&[CARRIAGE_RETURN, LINE_FEED]);
+            rest = &rest[position + 1 + usize::from(is_pair)..];
+        }
+        self.block.text.extend_from_slice(rest);
+        looks.add(self.block.len(), look, inline.destination);
+    }
+
+    /// Adds the U+FFFC that stands for the box of an image, or the alternative text when the host
+    /// gives the image no size.
+    ///
+    /// An image whose address has not arrived shows nothing, because the size of its box can depend
+    /// on the address.
+    ///
+    /// A box that is at least as high as a line of letters reaches as far below the baseline as the
+    /// font does, so that a line of only an image has no gap below it. A lower box lies in the
+    /// middle of the letters. No line is drawn through or below the box, where it would cross the
+    /// image or show in the gap below it.
+    fn add_image(
+        &mut self,
+        index: usize,
+        inline: Inline,
+        text: &TextStyle,
+        looks: &mut ParagraphLooks,
+    ) -> Option<()> {
+        let unit = self.unit;
+        let image = &unit.records[index];
+        if waits_for_address(unit, image) {
+            return Some(());
+        }
+        let font = self.font(text.font)?;
+        let (ascent, descent) = (font.ascent.floor(), font.descent.floor());
+        let line_height = ascent + descent;
+        let request = ImageRequest {
+            record: index,
+            maximum_width: self.line_width,
+            line_height,
+        };
+        let Some((width, height)) = self.host.image_size(&request) else {
+            let inline = Inline {
+                place: Place::AlternativeText,
+                ..inline
+            };
+            return self.add_inlines(index, inline, text, looks);
+        };
+        let depth = descent - (line_height - height).max(0.0) / 2.0;
+        self.block.attachments.push(Attachment {
+            offset: self.block.len(),
+            identity: image.start,
+            width: narrow(width),
+            height: narrow(height - depth),
+            depth: narrow(depth),
+        });
+        let look = TextRun {
+            is_struck: false,
+            is_underlined: false,
+            ..self.look(inline, text)?
+        };
+        self.add_text(&[ATTACHMENT], look, inline, looks);
+        Some(())
+    }
+
+    /// Returns the look of text inside some inline elements.
+    pub(super) fn look(&mut self, inline: Inline, text: &TextStyle) -> Option<TextRun> {
+        let code_font = self.style.code_span.font.filter(|_| inline.is_code);
+        let font = self.face(code_font.unwrap_or(text.font), inline.traits)?;
+        Some(TextRun {
+            font: font.index,
+            ..self.colors(inline, text)
+        })
+    }
+
+    /// Returns the look of text inside some inline elements without its font.
+    pub(super) fn colors(&self, inline: Inline, text: &TextStyle) -> TextRun {
+        let style = self.style;
+        let mut look = TextRun {
+            color: text.color,
+            is_struck: inline.is_struck,
+            ..TextRun::default()
+        };
+        if inline.is_code {
+            look.color = style.code_span.color.unwrap_or(look.color);
+            look.background = style.code_span.background;
+        }
+        if inline.destination.is_some() {
+            look.color = style.link.color.unwrap_or(look.color);
+            look.is_underlined = style.link.is_underlined;
+        }
+        look
+    }
+}
+
+/// Adds a link over a stretch of text, and returns its index.
+///
+/// A stretch that follows a link to the same address goes on with that link.
+fn add_link(unit: &LayoutUnit, links: &mut Vec<Link>, range: Range<u32>, destination: u32) -> u32 {
+    match links.last_mut() {
+        Some(last)
+            if last.range.end == range.start
+                && unit.string(last.destination) == unit.string(destination) =>
+        {
+            last.range.end = range.end;
+        }
+        _ => links.push(Link { range, destination }),
+    }
+    to_u32(links.len() - 1)
+}
+
+/// Returns the indexes of the children of a record.
+fn children(unit: &LayoutUnit, parent: usize) -> impl Iterator<Item = usize> + '_ {
+    let descendants = descendants(unit, parent);
+    let mut next = descendants.start;
+    std::iter::from_fn(move || {
+        let child = next;
+        next += size(
+            unit.records
+                .get(child)
+                .filter(|_| child < descendants.end)?,
+        );
+        Some(child)
+    })
+}
+
+/// Returns the indexes of the records under a record.
+pub(super) fn descendants(unit: &LayoutUnit, index: usize) -> Range<usize> {
+    let end = index + size(&unit.records[index]);
+    index + 1..end.min(unit.records.len())
+}
+
+fn size(record: &Record) -> usize {
+    (record.size as usize).max(1)
+}
+
+/// Returns whether a code unit ends a line or a paragraph.
+const fn breaks_line(unit: u16) -> bool {
+    matches!(unit, LINE_FEED | CARRIAGE_RETURN | 0x85 | 0x2029)
+}
+
+/// Returns whether inline HTML is a `<br>` tag.
+fn is_break(unit: &LayoutUnit, html: &Record) -> bool {
+    is_line_break(&String::from_utf16_lossy(source(
+        unit,
+        html.start..html.end,
+    )))
+}
+
+/// Returns whether the address of an image is still arriving.
+///
+/// The record of such an image ends with the parenthesis that opens the address.
+fn waits_for_address(unit: &LayoutUnit, image: &Record) -> bool {
+    source(unit, image.start..image.end).last() == Some(&0x28)
+}

@@ -42,11 +42,13 @@ use rork_markdown_layout::unit::GlyphInkCache;
 use rork_markdown_math::Formula;
 
 pub use block_text::{
-    RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
-    RMD_LINE_HEIGHT_NATURAL, RmdCodeColor, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineHeightRule,
-    RmdPadding, RmdStyleFontCallback, RmdTextStyle, RmdThematicBreak, RmdUnitText,
-    RmdUnitTextContents, RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
+    RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC, RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING,
+    RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL, RmdCodeColor, RmdFontTraits,
+    RmdFormulaDelimiters, RmdFormulaFontsCallback, RmdImageSizeCallback, RmdLayoutStyle,
+    RmdLayoutStyleValues, RmdLineHeightRule, RmdPadding, RmdStyleFontCallback, RmdTextHeading,
+    RmdTextLink, RmdTextStyle, RmdThematicBreak, RmdUnitText, RmdUnitTextContents,
+    RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free, rmd_unit_text_contents,
+    rmd_unit_text_create, rmd_unit_text_free,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use unit::pointer;

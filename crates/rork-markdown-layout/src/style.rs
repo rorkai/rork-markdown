@@ -12,12 +12,31 @@ use crate::typesetter::{ParagraphStyle, font_line_metrics};
 pub struct LayoutStyle {
     /// The text outside of blocks with a style of their own.
     pub body: TextStyle,
+    /// The headings of levels 1 to 6.
+    pub headings: [TextStyle; 6],
     /// The text of code blocks, and of display formulas that show their source.
     pub code: TextStyle,
     /// The line that holds a thematic break of its own.
     pub thematic_break: TextStyle,
+    /// The text in the rows of tables below the header row.
+    pub table: TextStyle,
+    /// The text in the header rows of tables.
+    pub table_header: TextStyle,
+    /// Whether header rows take the bold face of their font.
+    pub is_table_header_bold: bool,
+    /// The look of code spans.
+    pub code_span: CodeSpanStyle,
+    /// The look of links.
+    pub link: LinkStyle,
+    /// The color of inline formulas, or `None` for that of the text around them.
+    pub inline_formula_color: Option<u32>,
+    /// The host's number of the font of the text that display formulas are as large as, or `None`
+    /// for that of the text around them.
+    pub formula_font: Option<u32>,
     /// The color of display formulas, or `None` for that of the text around them.
     pub formula_color: Option<u32>,
+    /// The space around headings of levels 1 to 6.
+    pub heading_padding: [Padding; 6],
     /// The space around code blocks.
     pub code_padding: Padding,
     /// The space around display formulas.
@@ -43,6 +62,35 @@ pub struct TextStyle {
     pub color: u32,
     /// The distance between lines.
     pub line_height: LineHeight,
+}
+
+/// What a code span changes about the text around it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeSpanStyle {
+    /// The host's number of the font, or `None` for that of the text around the span.
+    pub font: Option<u32>,
+    /// The host's number of the color, or `None` for that of the text around the span.
+    pub color: Option<u32>,
+    /// The host's number of the color behind the span, or `None` without one.
+    pub background: Option<u32>,
+}
+
+/// What a link changes about the text around it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinkStyle {
+    /// The host's number of the color, or `None` for that of the text around the link.
+    pub color: Option<u32>,
+    /// Whether links are underlined.
+    pub is_underlined: bool,
+}
+
+/// The face of a font that strong or emphasized text takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FontTraits {
+    /// Whether the face is bold.
+    pub is_bold: bool,
+    /// Whether the face is italic.
+    pub is_italic: bool,
 }
 
 /// The distance in points between the baselines of consecutive lines that a style asks for.

@@ -9,15 +9,21 @@ use std::mem::{self, MaybeUninit};
 use std::ptr;
 use std::sync::{Arc, PoisonError};
 
-use rork_markdown_layout::block_text::{BlockText, BlockTextOptions, CodeColor, ThematicBreak};
-use rork_markdown_layout::style::{LayoutStyle, LineHeight, Padding, StyleFont, TextStyle};
+use rork_markdown_layout::block_text::{
+    Attachment, BlockText, BlockTextOptions, CodeColor, Formula, FormulaKind, Heading, Host,
+    ImageRequest, Link, ThematicBreak,
+};
+use rork_markdown_layout::style::{
+    CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, Padding, StyleFont, TextStyle,
+};
 use rork_markdown_layout::typesetter::{TabAlignment, TabStop};
 use rork_markdown_layout::unit::TextRun;
 
 use super::unit::pointer;
 use super::{
-    RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdFontState,
-    RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextRun, RmdTextShape, RmdUnit, values,
+    RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdFontState, RmdFormulaFonts,
+    RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment, RmdTextFormula,
+    RmdTextRun, RmdTextShape, RmdUnit, values,
 };
 use crate::reply::RmdLayoutUnit;
 use crate::{
@@ -39,6 +45,15 @@ pub const RMD_LINE_HEIGHT_MULTIPLE: RmdLineHeightRule = 2_u32;
 
 /// The distance is the point size of the font plus `line_height` points.
 pub const RMD_LINE_HEIGHT_LEADING: RmdLineHeightRule = 3_u32;
+
+/// The faces of a font that some text takes, as a sum of the `RMD_FONT_TRAIT` constants.
+pub type RmdFontTraits = u32;
+
+/// The bold face.
+pub const RMD_FONT_TRAIT_BOLD: RmdFontTraits = 1_u32;
+
+/// The italic face.
+pub const RMD_FONT_TRAIT_ITALIC: RmdFontTraits = 2_u32;
 
 /// The font, the color and the line height of some text.
 ///
@@ -84,6 +99,14 @@ pub struct RmdLayoutStyleValues {
     pub code: RmdTextStyle,
     /// The line that holds a thematic break of its own.
     pub thematic_break: RmdTextStyle,
+    /// The headings of levels 1 to 6.
+    pub headings: [RmdTextStyle; 6],
+    /// The text in the rows of tables below the header row.
+    pub table: RmdTextStyle,
+    /// The text in the header rows of tables.
+    pub table_header: RmdTextStyle,
+    /// The space around headings of levels 1 to 6.
+    pub heading_padding: [RmdPadding; 6],
     /// The space around code blocks.
     pub code_padding: RmdPadding,
     /// The space around display formulas.
@@ -96,9 +119,29 @@ pub struct RmdLayoutStyleValues {
     pub tab_interval: f64,
     /// The height in points of the rule that a thematic break draws.
     pub thematic_break_height: f64,
+    /// The host's number of the font of code spans, or `RMD_NO_INDEX` for that of the text around
+    /// them.
+    pub code_span_font: u32,
+    /// The host's number of the color of code spans, or `RMD_NO_INDEX` for that of the text around
+    /// them.
+    pub code_span_color: u32,
+    /// The host's number of the color behind code spans, or `RMD_NO_INDEX` for none.
+    pub code_span_background: u32,
+    /// The host's number of the color of links, or `RMD_NO_INDEX` for that of the text around them.
+    pub link_color: u32,
+    /// The host's number of the color of inline formulas, or `RMD_NO_INDEX` for that of the text
+    /// around them.
+    pub inline_formula_color: u32,
+    /// The host's number of the font of the text that display formulas are as large as, or
+    /// `RMD_NO_INDEX` for that of the text around them.
+    pub formula_font: u32,
     /// The host's number of the color of display formulas, or `RMD_NO_INDEX` for that of the text
     /// around them.
     pub formula_color: u32,
+    /// Whether links are underlined.
+    pub is_link_underlined: bool,
+    /// Whether the text in header rows takes the bold face of its font.
+    pub is_table_header_bold: bool,
 }
 
 /// The fonts, colors and distances that the text of a reply takes.
@@ -119,6 +162,14 @@ pub struct RmdLayoutStyle {
 pub struct RmdUnitText {
     text: Box<[u16]>,
     runs: Box<[RmdTextRun]>,
+    links: Box<[RmdTextLink]>,
+    formulas: Box<[RmdTextFormula]>,
+    formula_fonts: Box<[RmdFormulaFonts]>,
+    delimiters: Box<[RmdFormulaDelimiters]>,
+    /// The texts that `delimiters` point to.
+    _delimiter_texts: Box<[[Box<[u16]>; 2]]>,
+    attachments: Box<[RmdTextAttachment]>,
+    headings: Box<[RmdTextHeading]>,
     styled_paragraphs: Box<[RmdStyledParagraphs]>,
     /// The tab stops that `styled_paragraphs` point to.
     _tab_stops: Box<[Box<[RmdTabStop]>]>,
@@ -142,15 +193,51 @@ pub struct RmdCodeColor {
     pub color: u32,
 }
 
-/// Finds a font of the style in the font state of the call.
+/// Finds a face of a font of the style in the font state of the call.
 ///
-/// `font` is the host's number of the font. `out_font` points to a `uint16_t` of the core that it
-/// has set to 0. The callback writes there the index that `rmd_font_state_add_font` gave the font
-/// in the state and returns true, or returns false when the state refuses the font. It may call
-/// `rmd_font_state_add_font` on the same state, and the core holds no lock of the state while it
-/// runs. `out_font` is valid only during the call.
-pub type RmdStyleFontCallback =
-    Option<unsafe extern "C" fn(context: *mut c_void, font: u32, out_font: *mut u16) -> bool>;
+/// `font` is the host's number of the font, and `traits` name the face. `out_font` points to a
+/// `uint16_t` of the core that it has set to 0. The callback writes there the index that
+/// `rmd_font_state_add_font` gave the face in the state and returns true, or returns false when the
+/// state refuses the face. It may call `rmd_font_state_add_font` on the same state, and the core
+/// holds no lock of the state while it runs. `out_font` is valid only during the call.
+pub type RmdStyleFontCallback = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        font: u32,
+        traits: RmdFontTraits,
+        out_font: *mut u16,
+    ) -> bool,
+>;
+
+/// Finds the fonts that formulas take beside text in a font of the style.
+///
+/// `font` is the host's number of the font of the text. `out_fonts` points to fonts of the core
+/// that are all 0. The callback writes there indices in the font state of the call and returns
+/// true, or returns false to show the source of the formulas. It may add fonts as
+/// `RmdStyleFontCallback` may. `out_fonts` is valid only during the call.
+pub type RmdFormulaFontsCallback = Option<
+    unsafe extern "C" fn(context: *mut c_void, font: u32, out_fonts: *mut RmdFormulaFonts) -> bool,
+>;
+
+/// Gives the size of the box that takes the place of an image.
+///
+/// `image` is the index of the image's record in the unit. The lines of its paragraph are
+/// `maximum_width` points wide, and a line of letters around it is `line_height` points high.
+/// `out_width` and `out_height` point to numbers of the core that are 0. The callback writes there
+/// the size in points and returns true, or returns false to show the alternative text of the image.
+/// The core asks once for each image whose address has arrived, in the order of the text, but not
+/// for one in the alternative text of another image. It holds no lock while the callback runs. The
+/// outputs are valid only during the call.
+pub type RmdImageSizeCallback = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        image: u32,
+        maximum_width: f64,
+        line_height: f64,
+        out_width: *mut f64,
+        out_height: *mut f64,
+    ) -> bool,
+>;
 
 /// What the text of a unit depends on besides its records and the style.
 #[derive(Debug)]
@@ -166,11 +253,22 @@ pub struct RmdUnitTextOptions {
     pub code_colors: *const RmdCodeColor,
     /// The number of `code_colors`.
     pub code_color_count: usize,
-    /// What `font` works with, such as an object of the host. The caller keeps it valid until the
-    /// call returns, and the core never retains or releases it.
+    /// The formulas that show their source without the core reading them, by their identities.
+    pub source_formulas: *const u32,
+    /// The number of `source_formulas`.
+    pub source_formula_count: usize,
+    /// What the callbacks work with, such as an object of the host. The caller keeps it valid until
+    /// the call returns, and the core never retains or releases it.
     pub context: *mut c_void,
     /// Finds the fonts of the style.
     pub font: RmdStyleFontCallback,
+    /// Finds the fonts of formulas, or is null to show the source of every formula.
+    pub formula_fonts: RmdFormulaFontsCallback,
+    /// Gives the sizes of images, or is null to show the alternative text of every image.
+    pub image_size: RmdImageSizeCallback,
+    /// The index of the record of a table cell, whose text the call builds in place of that of the
+    /// unit, or `RMD_NO_INDEX`. A cell shows the alternative texts of its images.
+    pub cell: u32,
     /// Whether the paragraphs take the default style in place of that of the block and
     /// `is_plain_text` of the unit is true, for text that the core refuses in the style.
     pub is_plain_text: bool,
@@ -188,6 +286,45 @@ pub struct RmdThematicBreak {
     pub offset: u32,
 }
 
+/// A link in the text of a unit whose address is not empty.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdTextLink {
+    /// The offset in UTF-16 code units where the text of the link starts.
+    pub start: u32,
+    /// The offset where the text ends.
+    pub end: u32,
+    /// The index of the address among the strings of the unit.
+    pub destination: u32,
+}
+
+/// The source around the text of a formula in UTF-16.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdFormulaDelimiters {
+    /// The source before the text, such as `$`.
+    pub opening: *const u16,
+    /// The number of code units of `opening`.
+    pub opening_length: usize,
+    /// The source after the text. After an open formula, it is the start of a command that has not
+    /// arrived in full.
+    pub closing: *const u16,
+    /// The number of code units of `closing`.
+    pub closing_length: usize,
+}
+
+/// A heading in the text of a unit.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RmdTextHeading {
+    /// The offset in UTF-16 code units where the heading starts.
+    pub start: u32,
+    /// The offset where the heading ends.
+    pub end: u32,
+    /// The level of the heading, from 1 to 6.
+    pub level: u32,
+}
+
 /// What the text of a unit holds. The pointers stay valid until `rmd_unit_text_free`.
 #[derive(Debug)]
 #[repr(C)]
@@ -196,6 +333,18 @@ pub struct RmdUnitTextContents {
     /// the same order. The host sets its callbacks, their `context` and `scrolls_formulas`, which
     /// are null and false here.
     pub unit: RmdUnit,
+    /// The links in the order of the text, which the runs name by their indices.
+    pub links: *const RmdTextLink,
+    /// The number of `links`.
+    pub link_count: usize,
+    /// The source around each formula of `unit`, in the same order.
+    pub delimiters: *const RmdFormulaDelimiters,
+    /// The number of `delimiters`.
+    pub delimiter_count: usize,
+    /// The headings in the order of the text.
+    pub headings: *const RmdTextHeading,
+    /// The number of `headings`.
+    pub heading_count: usize,
     /// The thematic breaks in the order of the text.
     pub thematic_breaks: *const RmdThematicBreak,
     /// The number of `thematic_breaks`.
@@ -261,22 +410,22 @@ pub unsafe extern "C" fn rmd_layout_style_free(
     })
 }
 
-/// Builds the text of a code block, of raw HTML, of a thematic break, or of a display formula whose
-/// source is too long to typeset.
+/// Builds the text of a unit or of a table cell in the look of a style.
 ///
 /// On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
-/// leaves it null. It returns `RMD_UNSUPPORTED` for a unit with another root, whose text the host
-/// builds, and `RMD_LAYOUT_FAILED` when `font` finds no font. It returns `RMD_INVALID_ARGUMENT` when
-/// an argument or `font` is null, or when `code_colors` is null with a nonzero count. A panic leaves
-/// `*out_text` null, and there is nothing to free.
+/// leaves it null. It returns `RMD_UNSUPPORTED` for a list, a quote and a whole table, whose text
+/// the host builds, and `RMD_LAYOUT_FAILED` when `font` finds no font. It returns
+/// `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null with a nonzero
+/// count, and when `cell` names a record that is not a cell of the unit. A panic leaves `*out_text`
+/// null, and there is nothing to free.
 ///
 /// # Safety
 ///
 /// `state`, `style` and `unit` are null or objects of this library that are not being freed.
-/// `options` is null or points to readable options whose `code_colors` point to `code_color_count`
-/// readable values, unless that is 0. Its `font` keeps the promises of `RmdStyleFontCallback` with
-/// its `context`. The options stay unchanged until the call returns, also while the callback runs.
-/// `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
+/// `options` is null or points to readable options whose arrays are null or point to as many
+/// readable values as their counts tell. Its callbacks keep the promises of their types with its
+/// `context`. The options and the arrays stay unchanged until the call returns, also while callbacks
+/// run. `out_text` is null or points to aligned storage for a pointer, which may be uninitialized and
 /// which nothing else reads or writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_text_create(
@@ -296,40 +445,51 @@ pub unsafe extern "C" fn rmd_unit_text_create(
         // SAFETY: The caller guarantees that `code_colors` points to `code_color_count` readable
         // values unless that is 0, and `values` checks the null pointer.
         let colors = unsafe { values(options.code_colors, options.code_color_count) };
-        let (Some(colors), Some(callback)) = (colors, options.font) else {
+        let count = options.source_formula_count;
+        // SAFETY: The caller guarantees the same for `source_formulas`.
+        let source_formulas = unsafe { values(options.source_formulas, count) };
+        let (Some(colors), Some(source_formulas), Some(font)) =
+            (colors, source_formulas, options.font)
+        else {
             return RMD_INVALID_ARGUMENT;
         };
-        if !BlockText::is_built(unit.unit()) {
-            return RMD_UNSUPPORTED;
+        let unit = unit.unit();
+        let cell = (options.cell != RMD_NO_INDEX).then_some(options.cell as usize);
+        if !BlockText::is_built(unit, cell) {
+            return if cell.is_some() {
+                RMD_INVALID_ARGUMENT
+            } else {
+                RMD_UNSUPPORTED
+            };
         }
         let colors: Vec<CodeColor> = colors.iter().map(CodeColor::from).collect();
-        let mut find_font = |font| {
-            let mut index = 0;
-            // SAFETY: The caller guarantees that the callback keeps the promises of
-            // `RmdStyleFontCallback` with its context during the call. `index` is valid until the
-            // callback returns, and no lock of the state is held.
-            let is_found = unsafe { callback(options.context, font, &raw mut index) };
-            let fonts = Arc::clone(&state.fonts.lock().unwrap_or_else(PoisonError::into_inner));
-            let instance = fonts.get(usize::from(index)).filter(|_| is_found)?;
-            Some(StyleFont::new(index, instance))
+        let mut callbacks = Callbacks {
+            state,
+            options,
+            font,
+            formula_fonts: Vec::new(),
         };
         let text = BlockText::new(
-            unit.unit(),
+            unit,
             &style.style,
             &BlockTextOptions {
+                cell,
                 width: options.width,
                 wrapping_width: options.wrapping_width,
                 inset: options.inset,
                 code_colors: &colors,
+                source_formulas,
+                shows_images: options.image_size.is_some(),
                 is_plain_text: options.is_plain_text,
             },
-            &mut find_font,
+            &mut callbacks,
         );
         panic_if_selected(Function::UnitTextCreate);
         let Some(text) = text else {
             return RMD_LAYOUT_FAILED;
         };
-        *out_text = Box::into_raw(Box::new(RmdUnitText::new(text, &style.style, options)));
+        let text = RmdUnitText::new(text, callbacks.formula_fonts, &style.style, options);
+        *out_text = Box::into_raw(Box::new(text));
         RMD_OK
     })
 }
@@ -389,13 +549,106 @@ pub unsafe extern "C" fn rmd_unit_text_free(text: Option<&mut *mut RmdUnitText>)
     })
 }
 
+/// The callbacks of a call that builds a text.
+struct Callbacks<'a> {
+    state: &'a RmdFontState,
+    options: &'a RmdUnitTextOptions,
+    font: unsafe extern "C" fn(*mut c_void, u32, RmdFontTraits, *mut u16) -> bool,
+    /// The fonts of formulas that the host has given.
+    formula_fonts: Vec<RmdFormulaFonts>,
+}
+
+impl Host for Callbacks<'_> {
+    fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
+        let bold = if traits.is_bold {
+            RMD_FONT_TRAIT_BOLD
+        } else {
+            0
+        };
+        let italic = if traits.is_italic {
+            RMD_FONT_TRAIT_ITALIC
+        } else {
+            0
+        };
+        let context = self.options.context;
+        let mut index = 0;
+        // SAFETY: The caller of `rmd_unit_text_create` guarantees that the callback keeps the
+        // promises of `RmdStyleFontCallback` with its context during the call. `index` is valid
+        // until the callback returns, and no lock of the state is held.
+        let is_found = unsafe { (self.font)(context, font, bold | italic, &raw mut index) };
+        let fonts = self
+            .state
+            .fonts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let fonts = Arc::clone(&fonts);
+        let instance = fonts.get(usize::from(index)).filter(|_| is_found)?;
+        Some(StyleFont::new(index, instance))
+    }
+
+    fn formula_fonts(&mut self, font: u32) -> Option<u32> {
+        let callback = self.options.formula_fonts?;
+        let mut fonts = RmdFormulaFonts::default();
+        // SAFETY: As in `font`, for `RmdFormulaFontsCallback` and `fonts`.
+        let is_found = unsafe { callback(self.options.context, font, &raw mut fonts) };
+        let index = u32::try_from(self.formula_fonts.len()).ok()?;
+        is_found.then(|| {
+            self.formula_fonts.push(fonts);
+            index
+        })
+    }
+
+    fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
+        let callback = self.options.image_size?;
+        let record = u32::try_from(image.record).ok()?;
+        let (mut width, mut height) = (0.0, 0.0);
+        // SAFETY: As in `font`, for `RmdImageSizeCallback`, `width` and `height`.
+        let has_size = unsafe {
+            callback(
+                self.options.context,
+                record,
+                image.maximum_width,
+                image.line_height,
+                &raw mut width,
+                &raw mut height,
+            )
+        };
+        has_size.then_some((width, height))
+    }
+}
+
+/// Returns the number that a host gives for a font or a color, or `None` for `RMD_NO_INDEX`.
+fn number(value: u32) -> Option<u32> {
+    (value != RMD_NO_INDEX).then_some(value)
+}
+
 impl RmdLayoutStyleValues {
     fn style(&self) -> Option<LayoutStyle> {
+        let mut headings = [self.body.style()?; 6];
+        for (heading, values) in headings.iter_mut().zip(self.headings) {
+            *heading = values.style()?;
+        }
         Some(LayoutStyle {
             body: self.body.style()?,
+            headings,
             code: self.code.style()?,
             thematic_break: self.thematic_break.style()?,
-            formula_color: Some(self.formula_color).filter(|color| *color != RMD_NO_INDEX),
+            table: self.table.style()?,
+            table_header: self.table_header.style()?,
+            is_table_header_bold: self.is_table_header_bold,
+            code_span: CodeSpanStyle {
+                font: number(self.code_span_font),
+                color: number(self.code_span_color),
+                background: number(self.code_span_background),
+            },
+            link: LinkStyle {
+                color: number(self.link_color),
+                is_underlined: self.is_link_underlined,
+            },
+            inline_formula_color: number(self.inline_formula_color),
+            formula_font: number(self.formula_font),
+            formula_color: number(self.formula_color),
+            heading_padding: self.heading_padding.map(Padding::from),
             code_padding: self.code_padding.into(),
             formula_padding: self.formula_padding.into(),
             thematic_break_padding: self.thematic_break_padding.into(),
@@ -470,8 +723,71 @@ impl From<&TextRun> for RmdTextRun {
     }
 }
 
+impl From<&Link> for RmdTextLink {
+    fn from(link: &Link) -> Self {
+        Self {
+            start: link.range.start,
+            end: link.range.end,
+            destination: link.destination,
+        }
+    }
+}
+
+impl From<&Formula> for RmdTextFormula {
+    fn from(formula: &Formula) -> Self {
+        Self {
+            start: formula.range.start,
+            end: formula.range.end,
+            identity: formula.identity,
+            fonts: formula.fonts.unwrap_or(RMD_NO_INDEX),
+            source_font: formula.source_font,
+            is_closed: formula.is_closed,
+            is_display: formula.kind == FormulaKind::Display,
+            shows_source: formula.shows_source,
+        }
+    }
+}
+
+impl From<&Attachment> for RmdTextAttachment {
+    fn from(attachment: &Attachment) -> Self {
+        Self {
+            offset: attachment.offset,
+            identity: attachment.identity,
+            width: attachment.width,
+            height: attachment.height,
+            depth: attachment.depth,
+        }
+    }
+}
+
+impl From<&Heading> for RmdTextHeading {
+    fn from(heading: &Heading) -> Self {
+        Self {
+            start: heading.range.start,
+            end: heading.range.end,
+            level: heading.level,
+        }
+    }
+}
+
+impl RmdFormulaDelimiters {
+    fn new([opening, closing]: &[Box<[u16]>; 2]) -> Self {
+        Self {
+            opening: pointer(opening),
+            opening_length: opening.len(),
+            closing: pointer(closing),
+            closing_length: closing.len(),
+        }
+    }
+}
+
 impl RmdUnitText {
-    fn new(text: BlockText, style: &LayoutStyle, options: &RmdUnitTextOptions) -> Self {
+    fn new(
+        text: BlockText,
+        formula_fonts: Vec<RmdFormulaFonts>,
+        style: &LayoutStyle,
+        options: &RmdUnitTextOptions,
+    ) -> Self {
         let tab_stops: Box<[Box<[RmdTabStop]>]> = text
             .paragraphs()
             .map(|paragraphs| {
@@ -491,10 +807,30 @@ impl RmdUnitText {
                 end: paragraphs.end,
             })
             .collect();
+        let formulas = text.formulas.iter().map(RmdTextFormula::from).collect();
+        let delimiter_texts: Box<[_]> = text
+            .formulas
+            .into_iter()
+            .map(|formula| [formula.opening, formula.closing].map(Vec::into_boxed_slice))
+            .collect();
         Self {
             styled_paragraphs,
             _tab_stops: tab_stops,
             runs: text.runs.iter().map(RmdTextRun::from).collect(),
+            links: text.links.iter().map(RmdTextLink::from).collect(),
+            formulas,
+            formula_fonts: formula_fonts.into_boxed_slice(),
+            delimiters: delimiter_texts
+                .iter()
+                .map(RmdFormulaDelimiters::new)
+                .collect(),
+            _delimiter_texts: delimiter_texts,
+            attachments: text
+                .attachments
+                .iter()
+                .map(RmdTextAttachment::from)
+                .collect(),
+            headings: text.headings.iter().map(RmdTextHeading::from).collect(),
             shapes: text
                 .thematic_breaks
                 .iter()
@@ -526,6 +862,12 @@ impl RmdUnitText {
                 run_count: self.runs.len(),
                 styled_paragraphs: pointer(&self.styled_paragraphs),
                 styled_paragraph_count: self.styled_paragraphs.len(),
+                formulas: pointer(&self.formulas),
+                formula_count: self.formulas.len(),
+                formula_fonts: pointer(&self.formula_fonts),
+                formula_font_count: self.formula_fonts.len(),
+                attachments: pointer(&self.attachments),
+                attachment_count: self.attachments.len(),
                 shapes: pointer(&self.shapes),
                 shape_count: self.shapes.len(),
                 left_padding: self.padding.left,
@@ -533,6 +875,12 @@ impl RmdUnitText {
                 is_plain_text: self.is_plain_text,
                 ..RmdUnit::empty()
             },
+            links: pointer(&self.links),
+            link_count: self.links.len(),
+            delimiters: pointer(&self.delimiters),
+            delimiter_count: self.delimiters.len(),
+            headings: pointer(&self.headings),
+            heading_count: self.headings.len(),
             thematic_breaks: pointer(&self.thematic_breaks),
             thematic_break_count: self.thematic_breaks.len(),
         }
@@ -543,6 +891,12 @@ impl RmdUnitTextContents {
     const fn empty() -> Self {
         Self {
             unit: RmdUnit::empty(),
+            links: ptr::null(),
+            link_count: 0,
+            delimiters: ptr::null(),
+            delimiter_count: 0,
+            headings: ptr::null(),
+            heading_count: 0,
             thematic_breaks: ptr::null(),
             thematic_break_count: 0,
         }
