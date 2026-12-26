@@ -4,15 +4,22 @@
 //! applies the patches that the parser returns. Every patch and every export comes back in a
 //! buffer that owns its bytes until the host frees it.
 //!
+//! A host that shows the reply also creates a reply layout and updates it with the parser after
+//! each append. The layout splits the reply into parts, one for most blocks and one for each piece
+//! of a long list or quote, and each part into units that are laid out on their own. An update
+//! says which parts and units changed, and the host takes those units and reads their records and
+//! text.
+//!
 //! A host lays out each paragraph into a display list, with the fonts that it adds to a font
 //! state, and draws the display list's line groups, whose bytes `docs/DisplayList.md` specifies.
 //! It reads the accessibility tree and the spoken form of each formula that a screen reader asks
 //! for. It measures the cells of a table and takes the widths of the table's columns.
 //!
 //! Every symbol starts with the prefix rmd. A function that acts on an object is named
-//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a font state, a
-//! display list or a formula's accessibility with its `_create` function, and frees it, like the
-//! buffers that a parser returns, with its `_free` function.
+//! `rmd_<object>_<verb>`, such as `rmd_parser_append`. A host creates a parser, a reply layout, a
+//! font state, a display list or a formula's accessibility with its `_create` function. It frees
+//! it, like the buffers that a parser returns and the units of a reply layout, with its `_free`
+//! function.
 //!
 //! An export borrows its pointer inputs only while it runs and keeps no pointer to them. The free
 //! functions are the exception, because they take ownership of the object that their argument
@@ -22,7 +29,9 @@
 //! An object that a call returns with `RMD_OK` belongs to the host, and the call's documentation
 //! names the function that frees it. The bytes that `rmd_buffer_bytes` and
 //! `rmd_display_list_line_group_bytes` return stay their object's, and so do the nodes, tokens
-//! and text that a formula's accessibility lends. They are valid until the host frees the object.
+//! and text that a formula's accessibility lends and the records and text that a unit lends. They
+//! are valid until the host frees the object. What an update of a reply layout lends is valid for as
+//! long as `RmdReplyChange` says.
 //!
 //! Every export except `rmd_abi_version` returns a status code. Before an export does anything
 //! else, it sets each output pointer and length to null or zero, so an output the call did not
@@ -33,21 +42,25 @@
 //! A parser allows one buffer out at a time, so a call that would return a second one returns
 //! `RMD_BUSY` until the host frees the first. Each export catches a panic inside itself and
 //! returns `RMD_PANIC` with empty outputs, so a panic never unwinds into the caller. A panic in a
-//! call that takes a parser poisons that parser. A parser is not thread-safe. The host calls it
-//! from one thread at a time. Every call that takes a font state, a display list or a formula's
-//! accessibility, except its free function, may run on several threads at once. A panic leaves
-//! each of them usable, because a layout that panics drops the scratch memory it used and a
-//! formula's accessibility never changes once it is created.
+//! call that takes a parser poisons that parser, and a panic in a call that changes a reply layout
+//! empties that layout.
+//!
+//! A parser and a reply layout are not thread-safe, so the host calls each of them from one thread
+//! at a time. A unit of a reply layout and a formula's accessibility never change once they are
+//! created, so several threads may read one at once. Several threads may also call into one font
+//! state or display list at once. A panic in such a call leaves the object usable, because a layout
+//! that panics drops the scratch memory it used. A free function is the exception, and the host
+//! calls it only once every other call with the object has returned.
 //!
 //! `rmd_parser_export` checks its arguments and returns `RMD_UNSUPPORTED`, because the core cannot
 //! export yet.
 //!
 //! With the `panic-injection` feature, an export panics while the `RMD_INJECT_PANIC` environment
 //! variable holds its name, such as `rmd_parser_append`. The panic comes where the export's own
-//! work begins, after it has cleared its outputs and checked its arguments. `rmd_parser_create`
-//! and `rmd_font_state_create` panic after they allocate their object, and each free function
-//! panics after it has taken the caller's pointer and before it drops what it pointed to. A build
-//! without the feature holds no injection code.
+//! work begins, after it has cleared its outputs and checked its arguments. `rmd_parser_create`,
+//! `rmd_reply_layout_create` and `rmd_font_state_create` panic after they allocate their object,
+//! and each free function panics after it has taken the caller's pointer and before it drops what
+//! it pointed to. A build without the feature holds no injection code.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -63,6 +76,7 @@ mod accessibility;
 #[cfg(feature = "panic-injection")]
 mod injection;
 mod layout;
+mod reply;
 mod table;
 
 pub use accessibility::{
@@ -94,20 +108,36 @@ pub use layout::{
     RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
     RmdCascadeFontCallback, RmdCodePointRange, RmdCopyOutlineCallback, RmdCopyTableCallback,
     RmdDisplayList, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix,
-    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulas,
-    RmdGraphemeEdges, RmdLineBreaksCallback, RmdOutline, RmdParagraphStyle, RmdPathElement,
-    RmdPathElementKind, RmdPoint, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
-    RmdSizedFontCallback, RmdSpan, RmdStyleRun, RmdTabAlignment, RmdTabStop, RmdTextExtent,
-    RmdTextFonts, RmdTextPosition, RmdTextRun, RmdUnit, RmdUnitContents, RmdUnitLayout,
-    RmdUnitLine, RmdUnitRectangle, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
-    rmd_display_list_closest_position, rmd_display_list_create,
-    rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
+    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFormula, RmdFormulaFonts,
+    RmdFormulas, RmdGraphemeEdges, RmdLineBreaksCallback, RmdOutline, RmdParagraphStyle,
+    RmdPathElement, RmdPathElementKind, RmdPoint, RmdRect, RmdRectangleKind, RmdReleaseCallback,
+    RmdSelectionRect, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback, RmdStyleRun,
+    RmdStyledParagraphs, RmdTabAlignment, RmdTabStop, RmdTextAttachment, RmdTextExtent,
+    RmdTextFonts, RmdTextFormula, RmdTextPosition, RmdTextRun, RmdTextShape, RmdUnit,
+    RmdUnitContents, RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdVariation,
+    RmdWritingDirection, rmd_display_list_caret_rect, rmd_display_list_closest_position,
+    rmd_display_list_create, rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
     rmd_grapheme_cluster_ends, rmd_unit_layout_contents, rmd_unit_layout_create,
-    rmd_unit_layout_decorations, rmd_unit_layout_free,
+    rmd_unit_layout_decorations, rmd_unit_layout_free, rmd_unit_layout_paragraph,
+};
+
+pub use reply::{
+    RMD_LINES_PER_UNIT, RMD_PART_BLOCK_BITS, RMD_PART_CARD, RMD_PART_MARKER, RMD_PART_NEW,
+    RMD_PART_REPLACED, RMD_PART_TEXT, RMD_PART_UNITS_CHANGED, RMD_PLAIN_TEXT_PART, RMD_RECORD_CELL,
+    RMD_RECORD_CODE, RMD_RECORD_CODE_SPAN, RMD_RECORD_EMPHASIS, RMD_RECORD_HEADING,
+    RMD_RECORD_HTML, RMD_RECORD_IMAGE, RMD_RECORD_INLINE_HTML, RMD_RECORD_INLINE_MATH,
+    RMD_RECORD_ITEM, RMD_RECORD_LINK, RMD_RECORD_LIST, RMD_RECORD_MATH, RMD_RECORD_PARAGRAPH,
+    RMD_RECORD_QUOTE, RMD_RECORD_REPLACED, RMD_RECORD_ROW, RMD_RECORD_SHOWS_WAITING_TEXT,
+    RMD_RECORD_STRIKETHROUGH, RMD_RECORD_STRONG, RMD_RECORD_TABLE, RMD_RECORD_TEXT,
+    RMD_RECORD_THEMATIC_BREAK, RmdChangedPart, RmdContainer, RmdCutContainer, RmdLayoutUnit,
+    RmdLayoutUnitContents, RmdPartChange, RmdPartContent, RmdRecord, RmdRecordKind, RmdReplyChange,
+    RmdReplyLayout, rmd_layout_unit_contents, rmd_layout_unit_free, rmd_layout_unit_is_equal,
+    rmd_reply_layout_create, rmd_reply_layout_free, rmd_reply_layout_show_plain_text,
+    rmd_reply_layout_show_waiting_text, rmd_reply_layout_unit, rmd_reply_layout_update,
 };
 
 pub use table::{
@@ -157,7 +187,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 24_u32;
+pub const RMD_ABI_VERSION: u32 = 25_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -270,8 +300,18 @@ enum Function {
     DisplayListFree,
     UnitLayoutCreate,
     UnitLayoutContents,
+    UnitLayoutParagraph,
     UnitLayoutDecorations,
     UnitLayoutFree,
+    ReplyLayoutCreate,
+    ReplyLayoutUpdate,
+    ReplyLayoutShowPlainText,
+    ReplyLayoutShowWaitingText,
+    ReplyLayoutUnit,
+    ReplyLayoutFree,
+    LayoutUnitContents,
+    LayoutUnitIsEqual,
+    LayoutUnitFree,
     FormulaAccessibilityCreate,
     FormulaAccessibilityExpression,
     FormulaAccessibilitySpokenForm,
@@ -810,40 +850,48 @@ impl RmdParser {
     }
 
     /// Runs an export's work on the parser and writes the buffer it returns.
-    ///
-    /// A poisoned parser returns `RMD_POISONED` without running the work. If the work panics, the
-    /// parser is poisoned and keeps the panic's message as its last error.
     fn run(
         &mut self,
         function: Function,
         out_buffer: &mut *mut RmdBuffer,
         work: impl FnOnce(&mut State) -> Outcome,
     ) -> RmdStatus {
-        if self.poisoned.get() {
-            return RMD_POISONED;
-        }
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-            panic_if_selected(function);
-            work(&mut self.state)
-        }));
-        match outcome {
+        match self.call(function, work) {
             Ok(Outcome::Buffer(buffer)) => {
                 *out_buffer = Box::into_raw(buffer);
                 RMD_OK
             }
-            Ok(Outcome::Status(status)) => status,
+            Ok(Outcome::Status(status)) | Err(status) => status,
             Ok(Outcome::Failure(status, message)) => {
                 self.last_error.replace(message.into_bytes());
                 status
             }
-            Err(payload) => {
-                self.poisoned.set(true);
-                let message = panic_message(function, payload.as_ref());
-                discard(payload);
-                self.last_error.replace(message.into_bytes());
-                RMD_PANIC
-            }
         }
+    }
+
+    /// Runs an export's work on the parser.
+    ///
+    /// A poisoned parser gives `RMD_POISONED` without running the work. If the work panics, the
+    /// parser is poisoned and keeps the panic's message as its last error.
+    fn call<T>(
+        &mut self,
+        function: Function,
+        work: impl FnOnce(&mut State) -> T,
+    ) -> Result<T, RmdStatus> {
+        if self.poisoned.get() {
+            return Err(RMD_POISONED);
+        }
+        panic::catch_unwind(AssertUnwindSafe(|| {
+            panic_if_selected(function);
+            work(&mut self.state)
+        }))
+        .map_err(|payload| {
+            self.poisoned.set(true);
+            let message = panic_message(function, payload.as_ref());
+            discard(payload);
+            self.last_error.replace(message.into_bytes());
+            RMD_PANIC
+        })
     }
 }
 
@@ -996,8 +1044,18 @@ impl Function {
             Self::DisplayListFree => "rmd_display_list_free",
             Self::UnitLayoutCreate => "rmd_unit_layout_create",
             Self::UnitLayoutContents => "rmd_unit_layout_contents",
+            Self::UnitLayoutParagraph => "rmd_unit_layout_paragraph",
             Self::UnitLayoutDecorations => "rmd_unit_layout_decorations",
             Self::UnitLayoutFree => "rmd_unit_layout_free",
+            Self::ReplyLayoutCreate => "rmd_reply_layout_create",
+            Self::ReplyLayoutUpdate => "rmd_reply_layout_update",
+            Self::ReplyLayoutShowPlainText => "rmd_reply_layout_show_plain_text",
+            Self::ReplyLayoutShowWaitingText => "rmd_reply_layout_show_waiting_text",
+            Self::ReplyLayoutUnit => "rmd_reply_layout_unit",
+            Self::ReplyLayoutFree => "rmd_reply_layout_free",
+            Self::LayoutUnitContents => "rmd_layout_unit_contents",
+            Self::LayoutUnitIsEqual => "rmd_layout_unit_is_equal",
+            Self::LayoutUnitFree => "rmd_layout_unit_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",
             Self::FormulaAccessibilityExpression => "rmd_formula_accessibility_expression",
             Self::FormulaAccessibilitySpokenForm => "rmd_formula_accessibility_spoken_form",

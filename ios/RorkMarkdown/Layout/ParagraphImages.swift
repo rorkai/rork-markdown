@@ -17,9 +17,8 @@ struct ParagraphImages {
     ///
     /// - Parameters:
     ///   - paragraph: The position of the paragraph or the heading in `records`.
-    ///   - records: The records of a block.
-    ///   - source: The source that the ranges of the records count in.
-    init(under paragraph: Int, in records: [PatchRecord], source: SourceSpan) {
+    ///   - records: The records of a unit or of a table cell.
+    init(under paragraph: Int, in records: UnitRecords) {
         let end = min(records.count, paragraph + Int(records[paragraph].size))
         guard records[paragraph..<end].contains(where: { $0.kind == .image }) else {
             return
@@ -29,15 +28,15 @@ struct ParagraphImages {
         var position = paragraph + 1
         while position < end {
             let record = records[position]
-            let next = min(end, position + max(1, Int(record.size)))
+            let next = min(end, position + record.step)
             switch record.kind {
             case .image:
-                if !Self.waitsForAddress(record, in: source) {
+                if !Self.waitsForAddress(record, in: records.unit) {
                     line.images.append(position)
-                    let text = source.text(of: records[position..<next])
+                    let text = records.text(in: position..<next)
                     images[position] = MarkdownImage(
-                        source: record.strings.first ?? "",
-                        title: record.strings.dropFirst().first.flatMap(Self.nonempty),
+                        source: records.string(of: record),
+                        title: Self.nonempty(records.unit.string(at: record.values[1])),
                         alternativeText: BlockText.lines(of: text).joined(separator: " "),
                         linkDestination: position < link.end ? link.destination : nil,
                         isAlone: false
@@ -46,9 +45,9 @@ struct ParagraphImages {
                 position = next
                 continue
             case .link:
-                link = (record.strings.first.flatMap(Self.nonempty), next)
+                link = (Self.nonempty(records.string(of: record)), next)
             default:
-                for scalar in source.text(of: records[position...position]).unicodeScalars {
+                for scalar in records.text(of: record).unicodeScalars {
                     if BlockText.breaksLine(scalar) {
                         finish(&line)
                     } else if !scalar.properties.isWhitespace {
@@ -84,8 +83,8 @@ struct ParagraphImages {
     /// Returns whether the address of an image is still arriving.
     ///
     /// The record of such an image ends with the parenthesis that opens the address.
-    private static func waitsForAddress(_ image: PatchRecord, in source: SourceSpan) -> Bool {
-        source.unit(before: image.end) == 0x28
+    private static func waitsForAddress(_ image: UnitRecord, in unit: LayoutUnit) -> Bool {
+        unit.codeUnit(before: image.end) == 0x28
     }
 
     private static func nonempty(_ text: String) -> String? {

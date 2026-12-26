@@ -473,7 +473,7 @@ func shortenedListLaysOutAfterDeepScroll() async throws {
     reply.ensureLayout(in: 0..<300)
     reply.anchor = 6_000
     reply.ensureLayout(in: 6_000..<6_300)
-    reply.show(short)
+    reply.update(from: long, to: short)
     reply.anchor = 0
     reply.ensureLayout(in: 0..<300)
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 300)
@@ -671,22 +671,22 @@ func firstScreenInsideUnfinishedBlock() async throws {
 @Test(
     "A full replacement shows its own plain text when the old text had the same offset and length"
 )
-func fullReplacementReplacesPlainText() async {
+func fullReplacementReplacesPlainText() async throws {
     let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
-    reply.showPlainText("First")
+    try reply.showPlainText("First")
     await reply.laidOut()
-    reply.showPlainText("Other")
+    try reply.showPlainText("Other")
     await reply.laidOut()
     #expect(reply.allUnits().map(\.layout.text) == ["Other"])
 }
 
 @MainActor
 @Test("A plain text tail is estimated with a line for each line ending, a CRLF counting once")
-func plainTextTailEstimateCountsLineEndings() async {
+func plainTextTailEstimateCountsLineEndings() async throws {
     let text = (1...8).map { "Line \($0) of a short poem" }.joined(separator: "\r\n")
     let reply = ReplyLayout(width: LayoutSample.width, style: TextSize.standard.style)
     reply.synchronousBudget = .zero
-    reply.showPlainText(text)
+    try reply.showPlainText(text)
     let estimate = reply.height
     await reply.laidOut()
     #expect(abs(estimate - reply.height) < reply.height / 10, "\(estimate) for \(reply.height)")
@@ -1195,7 +1195,6 @@ func anchorStaysOnTheTextUntilTheHostResizes() async throws {
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
     surface.keepsVisibleContentInPlace = true
-    surface.drawsTextWithMetal = false
     surface.reply = reply
     scrollView.addSubview(surface)
     func resize() {
@@ -1242,7 +1241,6 @@ func scrollThatKeepsTextInPlaceStopsAtTheTop() throws {
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: CGRect(origin: .zero, size: window.bounds.size))
     surface.keepsVisibleContentInPlace = true
-    surface.drawsTextWithMetal = false
     surface.reply = reply
     scrollView.addSubview(surface)
     func resize() {
@@ -1630,46 +1628,6 @@ func changingFarBlocksGetTheirTurnsWhileNewBlocksArrive() async throws {
 }
 
 @MainActor
-@Test("A list item that streams stays current until its new layout replaces it")
-func streamingListItemStaysCurrentUntilItsNewLayout() async throws {
-    func list(lastItem: String) -> TestDocument {
-        TestDocument([
-            .list(
-                TestList(
-                    items: (1...30).map {
-                        (nil, [.paragraph([.text($0 == 30 ? lastItem : "Item number \($0)")])])
-                    }
-                )
-            )
-        ])
-    }
-    let jobs = HeldJobs()
-    jobs.isHolding = false
-    let earlier = list(lastItem: "Item number 30")
-    let reply = unlaidOut(earlier, jobs: jobs)
-    await reply.laidOut()
-    jobs.isHolding = true
-    reply.synchronousBudget = .zero
-    let changed = list(lastItem: "Item number 30, which grows as it streams")
-    reply.update(from: earlier, to: changed)
-    try #require(jobs.isHoldingAJob)
-    let units = reply.allUnits()
-    try #require(units.count == 30)
-
-    #expect(reply.hasCurrentLayout(units[29]))
-    jobs.isHolding = false
-    jobs.startNext()
-    await reply.laidOut()
-    let latest = reply.allUnits()
-    #expect(latest[29].serial != units[29].serial)
-    #expect(!reply.hasCurrentLayout(units[29]))
-    #expect(reply.hasCurrentLayout(latest[29]))
-    jobs.isHolding = true
-    reply.setStyle(TextSize.largest.style)
-    #expect(!reply.hasCurrentLayout(latest[29]))
-}
-
-@MainActor
 @Test("Text in view stays laid out when a block above it changes its padding with the style")
 func textInViewStaysLaidOutWhenTheStyleChangesThePaddingAbove() throws {
     var padded = TextSize.standard.style
@@ -1806,7 +1764,6 @@ func viewJoiningAfterTheContentGotShorterKeepsTheReadersPlace() async throws {
     host.attach()
     host.viewBelow = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
     host.viewBelow?.keepsVisibleContentInPlace = true
-    host.viewBelow?.drawsTextWithMetal = false
     host.viewBelow?.reply = next.layout
     host.resize()
     host.scroll(to: host.end - 60)
@@ -1889,7 +1846,6 @@ func resetOfAReplyAboveTheVisibleAreaMovesTheOffsetOnce() throws {
     let host = try ScrolledReply(above)
     let view = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: below.width, height: 1))
     view.keepsVisibleContentInPlace = true
-    view.drawsTextWithMetal = false
     view.reply = below
     host.viewBelow = view
     host.attach()
@@ -1938,7 +1894,6 @@ private func notesAboveRows(
     let host = try ScrolledReply(notes(count))
     let view = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: below.width, height: 1))
     view.keepsVisibleContentInPlace = true
-    view.drawsTextWithMetal = false
     view.reply = below
     host.viewBelow = view
     host.attach()
@@ -2451,7 +2406,6 @@ private final class ScrolledReply {
         window.isHidden = false
         surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
         surface.keepsVisibleContentInPlace = true
-        surface.drawsTextWithMetal = false
         surface.reply = reply
     }
 
@@ -2543,7 +2497,6 @@ func viewMovedToTheEndByAResetFollowsTheNextReply() throws {
     window.isHidden = false
     let surface = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: reply.width, height: 1))
     surface.keepsVisibleContentInPlace = true
-    surface.drawsTextWithMetal = false
     surface.reply = reply
     scrollView.addSubview(surface)
     func resize() {
@@ -2869,7 +2822,7 @@ func fullReplacementDropsRunningLayouts() async {
     let jobs = HeldJobs()
     let reply = unlaidOut(first, jobs: jobs)
     jobs.startNext()
-    reply.show(second)
+    reply.restart(with: second)
     await jobs.held()
     #expect(reply.allUnits().isEmpty)
     jobs.isHolding = false

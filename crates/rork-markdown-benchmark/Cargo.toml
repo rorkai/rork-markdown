@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 rork-markdown-core = { path = "../rork-markdown-core" }
-rork-markdown-oracle = { path = "../rork-markdown-oracle" }
+rork-markdown-layout = { path = "../rork-markdown-layout" }
 
 [lints]
 workspace = true

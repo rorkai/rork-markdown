@@ -20,7 +20,7 @@ func tableElementsFollowRowsAndColumns() async throws {
         | [Tipping](https://example.com/1) | 40 € | See the [guide](https://example.com/2) |
         | Optical | | |
         """
-    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let hosted = try await HostedSurface(text: text)
     var opened: [String] = []
     hosted.surface.onOpenLink = { opened.append($0) }
     #expect(hosted.surface.accessibilityElements?.count == 2)
@@ -62,7 +62,7 @@ func activationPointOfLinkCellIsOnTheLink() async throws {
         | [A](https://example.com) | Fits a small garden |
         | A tipping bucket with a level base | |
         """
-    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let hosted = try await HostedSurface(text: text)
     let table = try table(of: hosted)
     let cell = try #require(
         table.accessibilityDataTableCellElement(forRow: 1, column: 0) as? UIAccessibilityElement
@@ -85,7 +85,6 @@ func tableElementsStayWhileTextStreamsIn() async throws {
         """
     let hosted = try await HostedSurface(
         text: start,
-        drawsTextWithMetal: false,
         isComplete: false
     )
     var opened: [String] = []
@@ -116,12 +115,10 @@ func tableElementsStayWhileTextStreamsIn() async throws {
 @Test("The elements of a table read and open nothing after the view has shown another reply")
 func tableElementsOfAnotherReplyAreEmpty() async throws {
     let hosted = try await HostedSurface(
-        text: "| Gauge | Notes |\n| --- | --- |\n| Tipping | [Guide](https://example.com/1) |",
-        drawsTextWithMetal: false
+        text: "| Gauge | Notes |\n| --- | --- |\n| Tipping | [Guide](https://example.com/1) |"
     )
     let other = try await HostedSurface(
-        text: "| Gauge |\n| --- |\n| [Optical](https://example.com/2) |",
-        drawsTextWithMetal: false
+        text: "| Gauge |\n| --- |\n| [Optical](https://example.com/2) |"
     )
     var opened: [String] = []
     hosted.surface.onOpenLink = { opened.append($0) }
@@ -229,7 +226,6 @@ func silentLinksOfATable() async throws {
             | Hidden | [\u{200B}](https://example.com/1) |
             | Space | [$\\quad$](https://example.com/2) |
             """,
-        drawsTextWithMetal: false,
         mathDelimiters: .all
     )
     let table = try table(of: hosted)
@@ -246,8 +242,7 @@ func silentLinksOfATable() async throws {
 )
 func emptyCellOfOneColumnHasNoText(cell: String) async throws {
     let hosted = try await HostedSurface(
-        text: "| Notes |\n| --- |\n| \(cell) |",
-        drawsTextWithMetal: false
+        text: "| Notes |\n| --- |\n| \(cell) |"
     )
     let table = try table(of: hosted)
     #expect(table.accessibilityElementCount() == 2)
@@ -267,8 +262,7 @@ func focusedCellScrollsIntoItsTable(isRightToLeft: Bool, item: String?) async th
     let separator = "|" + String(repeating: " --- |", count: 8)
     let hosted = try await HostedSurface(
         text: item.map { "- \($0)\n\n  \(row)\n  \(separator)\n  \(row)" }
-            ?? [row, separator, row].joined(separator: "\n"),
-        drawsTextWithMetal: false
+            ?? [row, separator, row].joined(separator: "\n")
     )
     let table = try #require(
         hosted.surface.accessibilityElements?.lazy.compactMap { $0 as? TableElement }.first

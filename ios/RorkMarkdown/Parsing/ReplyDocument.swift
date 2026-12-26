@@ -25,11 +25,62 @@ package final class ReplyDocument {
     /// The TeX delimiters that the parser reads as math.
     private let mathDelimiters: MarkdownMathDelimiters
 
-    /// The parser of the text, or `nil` after the core failed or the reply ended.
-    private var parser: CoreParser?
+    /// The core's parser of a text and the layout that follows it.
+    private struct Core {
+        /// The parser, or `nil` after it failed, when the layout shows the text as plain text.
+        private var parser: CoreParser?
+        let layout: CoreReplyLayout
 
-    /// The parsed blocks of the text and its source, which are empty after the reply ended.
-    private var consumer = PatchConsumer()
+        /// Creates a layout for a new text.
+        ///
+        /// - Parameter parser: The parser of the text, or `nil` to show it as plain text.
+        /// - Throws: ``CoreParser/Failure`` if the core cannot create a layout.
+        init(parser: CoreParser?) throws(CoreParser.Failure) {
+            self.parser = parser
+            layout = try CoreReplyLayout()
+        }
+
+        /// Reads what a text got at its end, or shows the whole text as plain text once its parser
+        /// failed.
+        ///
+        /// - Parameters:
+        ///   - added: The end of the text, which the parser has not read.
+        ///   - text: The whole text.
+        ///   - isComplete: Whether the text is final.
+        /// - Returns: What changed in the parts of the reply.
+        /// - Throws: ``CoreParser/Failure`` if the layout fails.
+        mutating func read(
+            _ added: Substring,
+            endOf text: String,
+            isComplete: Bool
+        ) throws(CoreParser.Failure) -> ReplyChange {
+            do {
+                if !added.isEmpty {
+                    try parser?.append(added)
+                }
+                if isComplete {
+                    try parser?.finish()
+                }
+            } catch {
+                parser = nil
+            }
+            guard let parser else {
+                return try layout.showPlainText(text)
+            }
+            return try layout.update(to: parser)
+        }
+    }
+
+    /// The parser and the layout of the text, or `nil` when the core gives none and after the reply
+    /// ended.
+    private var core: Core?
+
+    /// The number of texts that a new parser read.
+    private var generation: UInt64 = 0
+
+    /// The offset of the `$` from which text may still turn out to be a formula and stays hidden,
+    /// or `nil` when no text waits.
+    private var waitingStart: UInt32?
 
     /// The text from a single `$` on that may still turn out to be a formula.
     private struct Wait: Equatable {
@@ -42,21 +93,10 @@ package final class ReplyDocument {
     /// The longest time that such text stays hidden.
     private static let longestWait = Duration.milliseconds(400)
 
-    /// The most records that follow the record of such text, which ends the reply and has at most
-    /// 64 UTF-16 code units after its `$`.
-    private static let maximumRecordsInWait = 65
-
     /// The last wait that a pause limits.
     private var limitedWait: Wait?
 
-    /// The last wait that took too long, so that its text shows.
-    private var endedWait: Wait?
-
     private let pause: ReplyLayout.HighlightPause
-
-    /// Whether the layout shows the whole source as plain text, after the core failed or could
-    /// not send a snapshot.
-    private var showsOnlyPlainText = false
 
     /// The length in UTF-8 bytes from which a text that the parser reads whole parses off the
     /// main actor.
@@ -105,10 +145,7 @@ package final class ReplyDocument {
         if !mathDelimiters.isEmpty {
             style.formulaFonts.prepare(beside: style.body.font, of: style.faces)
         }
-        parser = try? CoreParser(mathDelimiters: mathDelimiters)
-        if parser == nil {
-            consumer.receiveNoSnapshot()
-        }
+        core = try? Core(parser: try? CoreParser(mathDelimiters: mathDelimiters))
     }
 
     /// Shows new text, and ends the reply if it is complete.
@@ -125,39 +162,23 @@ package final class ReplyDocument {
             textAfterParse = (text, isComplete)
             return
         }
+        let shownLength = self.text.utf8.count
         let startsWithText = Self.utf8(of: text, startsWith: self.text)
-        if startsWithText, text.utf8.count == self.text.utf8.count, isComplete == self.isComplete {
+        if startsWithText, text.utf8.count == shownLength, isComplete == self.isComplete {
             return
         }
-        let readsWhole = !startsWithText || self.isComplete || self.text.isEmpty
-        if readsWhole, text.utf8.count >= largeTextLength {
+        let wasComplete = self.isComplete
+        if !startsWithText || wasComplete || shownLength == 0, text.utf8.count >= largeTextLength {
             parseOffMainActor(text, isComplete: isComplete)
             return
         }
-        var changes = PatchChanges()
-        if startsWithText, !self.isComplete {
-            let start = text.utf8.index(text.startIndex, offsetBy: self.text.utf8.count)
-            let added = text[start...]
-            if !added.isEmpty {
-                consumer.append(String(added))
-                changes = deliver { parser throws(CoreParser.Failure) in try parser.append(added) }
-            }
-        } else {
-            let generation = consumer.generation + 1
-            consumer.reset(generation: generation, source: text)
-            parser = try? CoreParser(mathDelimiters: mathDelimiters)
-            changes = deliver { parser throws(CoreParser.Failure) in
-                try parser.reset(generation: generation, text: text[...])
-            }
-            changes.isFullReplacement = true
-            changes.startsNewGeneration = true
-        }
         self.text = text
         self.isComplete = isComplete
-        if isComplete {
-            changes.merge(deliver { parser throws(CoreParser.Failure) in try parser.finish() })
+        if startsWithText, !wasComplete {
+            follow(text[text.utf8.index(text.startIndex, offsetBy: shownLength)...])
+        } else {
+            startOver(with: Self.read(text, isComplete: isComplete, mathDelimiters: mathDelimiters))
         }
-        showModel(changes)
         releaseParsedBlocks()
     }
 
@@ -170,8 +191,8 @@ package final class ReplyDocument {
         guard isComplete else {
             return
         }
-        parser = nil
-        consumer.reset(generation: consumer.generation + 1, source: "")
+        core = nil
+        waitingStart = nil
     }
 
     /// The newest text, including text that waits for a parse off the main actor to end.
@@ -182,8 +203,7 @@ package final class ReplyDocument {
     /// Whether the height that the layout shows can still change without a change to the text, the
     /// style or the width, as it does when the text after a single `$` shows.
     package var isHeightEstimated: Bool {
-        layout.isHeightEstimated || layout.shownHeight != layout.height
-            || currentWait.map { $0.wait != endedWait } ?? false
+        layout.isHeightEstimated || waitingStart != nil
     }
 
     /// Adds text to the end of an open reply, and reads only the added text.
@@ -206,10 +226,8 @@ package final class ReplyDocument {
             update(text: text + added, isComplete: false)
             return
         }
-        consumer.append(added)
-        let changes = deliver { parser throws(CoreParser.Failure) in try parser.append(added[...]) }
         text.append(added)
-        showModel(changes)
+        follow(added[...])
     }
 
     /// Parses a whole text with a new parser off the main actor, and shows it once it is ready.
@@ -219,82 +237,71 @@ package final class ReplyDocument {
     private func parseOffMainActor(_ text: String, isComplete: Bool) {
         textAfterParse = (text, isComplete)
         layout.waitForBlocks(of: text)
-        let generation = consumer.generation + 1
         Task { [weak self, mathDelimiters] in
-            let parsed = await BackgroundRelease.shared.pausing {
-                await Self.parse(
+            let read = await BackgroundRelease.shared.pausing {
+                await Self.readOffMainActor(
                     text,
-                    generation: generation,
                     isComplete: isComplete,
                     mathDelimiters: mathDelimiters
                 )
             }
-            self?.show(parsed)
+            self?.show(read, of: text, isComplete: isComplete)
         }
     }
 
-    /// The parser and the blocks of a text that a parse off the main actor read whole.
-    private struct ParsedText {
-        let text: String
-        let isComplete: Bool
+    /// A text that a new parser read whole.
+    private struct ReadText {
+        var core: Core?
 
-        /// The parser, or `nil` when the core could not parse the text.
-        let parser: CoreParser?
-        let consumer: PatchConsumer
-        let changes: PatchChanges
-
-        /// The layout units of the consumer's blocks.
-        let plan: ReplyPlan
+        /// The parts of the text, which are all new.
+        var change: ReplyChange
     }
 
     @concurrent
-    private nonisolated static func parse(
+    private nonisolated static func readOffMainActor(
         _ text: String,
-        generation: UInt64,
         isComplete: Bool,
         mathDelimiters: MarkdownMathDelimiters
-    ) async -> sending ParsedText {
-        var consumer = PatchConsumer()
-        consumer.reset(generation: generation, source: text)
-        var parser = try? CoreParser(mathDelimiters: mathDelimiters)
-        var changes = PatchChanges()
-        if parser != nil {
-            changes = deliver(to: &consumer, from: &parser) { parser throws(CoreParser.Failure) in
-                try parser.reset(generation: generation, text: text[...])
-            }
-            changes.isFullReplacement = true
-            changes.startsNewGeneration = true
-            if isComplete {
-                changes.merge(
-                    deliver(to: &consumer, from: &parser) { parser throws(CoreParser.Failure) in
-                        try parser.finish()
-                    }
-                )
-            }
+    ) async -> sending ReadText {
+        read(text, isComplete: isComplete, mathDelimiters: mathDelimiters)
+    }
+
+    /// Reads a whole text with a new parser and a new layout of the core.
+    ///
+    /// - Returns: The parser and the layout with all parts of the text, which are plain text when
+    ///   the core fails.
+    private nonisolated static func read(
+        _ text: String,
+        isComplete: Bool,
+        mathDelimiters: MarkdownMathDelimiters
+    ) -> sending ReadText {
+        let parser = try? CoreParser(mathDelimiters: mathDelimiters)
+        guard var core = try? Core(parser: parser),
+            let change = try? core.read(text[...], endOf: text, isComplete: isComplete)
+        else {
+            return readPlainText(text)
         }
-        let source = consumer.source
-        let showsBlocks = parser != nil && !consumer.showsPlainText
-        let plan = ReplyPlan(blocks: showsBlocks ? consumer.blocks : [], source: source)
-        return ParsedText(
-            text: text,
-            isComplete: isComplete,
-            parser: parser,
-            consumer: consumer,
-            changes: changes,
-            plan: plan
-        )
+        return ReadText(core: core, change: change)
+    }
+
+    /// Reads a whole text as plain text with a new layout, after the core failed.
+    private nonisolated static func readPlainText(_ text: String) -> sending ReadText {
+        guard let core = try? Core(parser: nil),
+            let change = try? core.layout.showPlainText(text)
+        else {
+            return ReadText(core: nil, change: ReplyChange())
+        }
+        return ReadText(core: core, change: change)
     }
 
     /// Shows a text that a parse off the main actor read, then the text that arrived meanwhile.
     ///
     /// Text keeps waiting until the parsed blocks show, so that the newest text wins even when
     /// it arrives from a change handler that showing them calls.
-    private func show(_ parsed: ParsedText) {
-        parser = parsed.parser
-        consumer = parsed.consumer
-        text = parsed.text
-        isComplete = parsed.isComplete
-        showModel(parsed.changes, plan: parsed.plan)
+    private func show(_ read: sending ReadText, of text: String, isComplete: Bool) {
+        self.text = text
+        self.isComplete = isComplete
+        startOver(with: read)
         releaseParsedBlocks()
         let latest = textAfterParse
         textAfterParse = nil
@@ -319,165 +326,63 @@ package final class ReplyDocument {
         return (comparison ?? nil) ?? text.utf8.starts(with: prefix.utf8)
     }
 
-    /// Calls the parser and hands each patch it returns to the consumer, with the snapshot the
-    /// consumer asks for after a gap or a rejected patch.
+    /// Reads the text that an open reply got since the last change and shows what changed.
     ///
-    /// - Returns: The changes of every patch the consumer applied.
-    private func deliver(
-        _ call: (CoreParser) throws(CoreParser.Failure) -> CoreParser.Reply
-    ) -> PatchChanges {
-        Self.deliver(to: &consumer, from: &parser, call)
+    /// After the parser fails, the reply shows its text as plain paragraphs until another text
+    /// replaces it.
+    ///
+    /// - Parameter added: The end of ``text``, which the parser has not read.
+    private func follow(_ added: Substring) {
+        show(try? core?.read(added, endOf: text, isComplete: isComplete))
     }
 
-    /// Calls a parser and hands each patch it returns to a consumer, with the snapshot the
-    /// consumer asks for after a gap or a rejected patch.
-    ///
-    /// A parser that fails is dropped, so the reply shows its text as plain paragraphs from then
-    /// on.
-    ///
-    /// - Returns: The changes of every patch the consumer applied.
-    private nonisolated static func deliver(
-        to consumer: inout PatchConsumer,
-        from parser: inout CoreParser?,
-        _ call: (CoreParser) throws(CoreParser.Failure) -> CoreParser.Reply
-    ) -> PatchChanges {
-        guard let reader = parser else {
-            return PatchChanges()
-        }
-        var changes = PatchChanges()
-        var reply: CoreParser.Reply
-        do {
-            reply = try call(reader)
-        } catch {
-            parser = nil
-            consumer.receiveNoSnapshot()
-            return changes
-        }
-        while true {
-            switch reply {
-            case .noChange:
-                return changes
-            case .snapshotServed:
-                consumer.receiveNoSnapshot()
-                return changes
-            case .patch(let patch):
-                let delivery = consumer.receive(patch)
-                changes.merge(delivery.changes)
-                guard delivery.requestsSnapshot else {
-                    return changes
-                }
-                do {
-                    reply = try reader.snapshot()
-                } catch {
-                    parser = nil
-                    consumer.receiveNoSnapshot()
-                    return changes
-                }
-            }
-        }
-    }
-
-    /// Shows the consumer's model, or the source as plain text after the core failed.
-    ///
-    /// - Parameters:
-    ///   - changes: The changes that the patches made.
-    ///   - plan: The layout units of the consumer's blocks, made off the main actor, or `nil` to
-    ///     make them here.
-    private func showModel(_ changes: PatchChanges, plan: ReplyPlan? = nil) {
-        var changes = changes
-        guard parser != nil, !consumer.showsPlainText else {
-            changes.isFullReplacement = changes.isFullReplacement || !showsOnlyPlainText
-            changes.changedBlocks = [:]
-            changes.removedBlocks = []
-            showsOnlyPlainText = true
-            layout.apply(
-                changes,
-                blocks: [],
-                source: consumer.source,
-                plainTextFrom: 0,
-                isComplete: isComplete
-            )
+    /// Shows what changed in the core's layout, or the whole text as plain text if the layout
+    /// failed.
+    private func show(_ change: ReplyChange?) {
+        guard let change else {
+            startOver(with: Self.readPlainText(text))
             return
         }
-        if showsOnlyPlainText {
-            changes.isFullReplacement = true
-            showsOnlyPlainText = false
-        }
+        show(change, startsOver: false)
+    }
+
+    /// Shows a text that was read whole in place of the blocks that the layout has.
+    private func startOver(with read: ReadText) {
+        core = read.core
+        generation += 1
+        show(read.change, startsOver: true)
+    }
+
+    /// Shows what changed in the parts of the reply, and limits the time that text at its end stays
+    /// hidden.
+    private func show(_ change: ReplyChange, startsOver: Bool) {
+        waitingStart = change.waitingStart
+        layout.apply(change, startsOver: startsOver, isComplete: isComplete)
         limitWait()
-        layout.apply(
-            changes,
-            blocks: consumer.blocks,
-            source: consumer.source,
-            plainTextFrom: consumer.plainTextFrom,
-            isComplete: isComplete,
-            plan: plan
-        )
     }
 
-    /// The wait that the text ends with, and the place of its record in the consumer's blocks.
-    private var currentWait: (wait: Wait, block: Int, record: Int)? {
-        guard !mathDelimiters.isEmpty, let block = consumer.blocks.indices.last else {
-            return nil
-        }
-        let records = consumer.blocks[block].records
-        guard
-            let record = records.suffix(Self.maximumRecordsInWait + 1)
-                .lastIndex(where: \.isWaitingFormula)
-        else {
-            return nil
-        }
-        let wait = Wait(generation: consumer.generation, start: records[record].start)
-        return (wait, block, record)
-    }
-
-    /// Shows the text of a wait that took too long, or starts the pause that limits a new wait.
+    /// Starts the pause that limits a new wait.
     private func limitWait() {
-        guard let (wait, block, record) = currentWait else {
+        guard let waitingStart else {
             return
         }
-        if endedWait == wait {
-            consumer.showWaitingText(ofRecord: record, inBlock: block)
-        } else if limitedWait != wait {
-            limitedWait = wait
-            Task { [weak self, pause] in
-                await pause(Self.longestWait)
-                self?.end(wait)
-            }
+        let wait = Wait(generation: generation, start: waitingStart)
+        guard limitedWait != wait else {
+            return
+        }
+        limitedWait = wait
+        Task { [weak self, pause] in
+            await pause(Self.longestWait)
+            self?.end(wait)
         }
     }
 
     /// Shows the text of a wait, unless something ended the wait before.
     private func end(_ wait: Wait) {
-        guard textAfterParse == nil, let current = currentWait, current.wait == wait else {
+        guard textAfterParse == nil, wait.generation == generation, wait.start == waitingStart
+        else {
             return
         }
-        endedWait = wait
-        var changes = PatchChanges()
-        changes.changedBlocks[consumer.blocks[current.block].id] = current.record
-        showModel(changes)
-    }
-}
-
-extension PatchChanges {
-    /// Adds the changes of a later patch.
-    ///
-    /// A block keeps the earliest changed record that either patch names, and a later full
-    /// replacement makes the sum one too. The sum starts a new generation if either part does.
-    package mutating func merge(_ later: PatchChanges) {
-        if later.isFullReplacement {
-            let startsNewGeneration = startsNewGeneration || later.startsNewGeneration
-            self = later
-            self.startsNewGeneration = startsNewGeneration
-            return
-        }
-        for (id, record) in later.changedBlocks {
-            changedBlocks[id] = min(changedBlocks[id] ?? record, record)
-            removedBlocks.remove(id)
-        }
-        for id in later.removedBlocks {
-            changedBlocks[id] = nil
-            removedBlocks.insert(id)
-        }
-        startsPlainText = startsPlainText || later.startsPlainText
+        show(try? core?.layout.showWaitingText())
     }
 }

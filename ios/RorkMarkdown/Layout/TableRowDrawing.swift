@@ -159,9 +159,6 @@ struct TableRowShapes: Sendable {
         )
     }
 
-    /// The colors of the shapes.
-    var colors: [UIColor] { [background, borderColor].compactMap(\.self) }
-
     /// Returns the shapes in a part of the row's width, in the width and the color of the table's
     /// border.
     ///
@@ -211,63 +208,5 @@ struct TableRowShapes: Sendable {
             )
         }
         return shapes
-    }
-}
-
-/// What a ``TableRowLayout`` draws, which any thread can read.
-struct TableRowDrawing: UnitDrawing {
-    struct Cell: PlacedTableCell {
-        let placement: TableCellPlacement
-        let drawing: any UnitDrawing
-    }
-
-    /// The cells in the order of their columns.
-    let cells: [Cell]
-
-    let shapes: TableRowShapes
-
-    /// The number of lines in all cells.
-    let lineCount: Int
-
-    var colors: [UIColor] {
-        var found = ColorObjects()
-        found.insert(contentsOf: shapes.colors)
-        for cell in cells {
-            found.insert(contentsOf: cell.drawing.colors)
-        }
-        return found.colors
-    }
-
-    func glyphRuns(lines: RangeSet<Int>, drawingIn heights: Range<CGFloat>) -> [GlyphRun] {
-        var runs: [GlyphRun] = []
-        cells.forEachCell(lines: lines) { cell, lines in
-            let heights = cell.placement.local(heights: heights)
-            runs += cell.placement.glyphRuns(lines: lines) {
-                cell.drawing.glyphRuns(lines: RangeSet($0), drawingIn: heights)
-            }
-        }
-        return runs
-    }
-
-    func rectangles(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        guard !lines.intersection(RangeSet(0..<lineCount)).isEmpty else {
-            return []
-        }
-        var rectangles = shapes.rectangles(from: -.infinity, to: .infinity)
-        cells.forEachCell(lines: lines) { cell, lines in
-            let heights = cell.placement.local(heights: heights)
-            rectangles += cell.placement.rectangles(lines: lines) {
-                cell.drawing.rectangles(
-                    lines: RangeSet($0),
-                    drawingIn: heights,
-                    scale: scale
-                )
-            }
-        }
-        return rectangles
     }
 }

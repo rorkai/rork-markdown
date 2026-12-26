@@ -534,7 +534,7 @@ name = "rork-markdown-benchmark"
 version = "0.1.0"
 dependencies = [
  "rork-markdown-core",
- "rork-markdown-oracle",
+ "rork-markdown-layout",
 ]
 
 [[package]]
@@ -563,6 +563,7 @@ dependencies = [
  "icu_segmenter",
  "parley_engine",
  "read-fonts",
+ "rork-markdown-core",
  "rork-markdown-math",
  "rustix",
 ]

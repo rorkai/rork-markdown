@@ -13,27 +13,7 @@ import UIKit
 /// frees it, runs only after the last read has ended.
 final class CoreUnitLayout: Sendable {
     /// Some of the values that a layout holds, read in place.
-    struct Values<Element>: RandomAccessCollection {
-        private let owner: CoreUnitLayout
-        private let base: UnsafePointer<Element>?
-        let count: Int
-
-        fileprivate init(owner: CoreUnitLayout, base: UnsafePointer<Element>?, count: Int) {
-            self.owner = owner
-            self.base = base
-            self.count = base == nil ? 0 : count
-        }
-
-        var startIndex: Int { 0 }
-        var endIndex: Int { count }
-
-        subscript(position: Int) -> Element {
-            precondition(position >= 0 && position < count)
-            return withExtendedLifetime(owner) {
-                UnsafeBufferPointer(start: base, count: count)[position]
-            }
-        }
-    }
+    typealias Values<Element> = CoreValues<CoreUnitLayout, Element>
 
     /// The layout of a unit without text.
     static let empty = CoreUnitLayout()
@@ -102,9 +82,39 @@ final class CoreUnitLayout: Sendable {
         Values(owner: self, base: contents.links, count: contents.link_count)
     }
 
-    /// Where the runs with a shape lie, in the order of the text.
+    /// Where the shapes lie, in the order of the text.
     var shapes: Values<RmdTextExtent> {
         Values(owner: self, base: contents.shapes, count: contents.shape_count)
+    }
+
+    /// The formulas that lay out as their source, by the offsets of their opening delimiters in the
+    /// reply's source.
+    var sourceFormulas: Values<UInt32> {
+        Values(owner: self, base: contents.source_formulas, count: contents.source_formula_count)
+    }
+
+    /// Returns the display lists of the paragraphs in the order of the text, which keep the layout.
+    ///
+    /// - Throws: ``CoreFontState/Failure`` if the core does not give a paragraph or gives one that
+    ///   breaks the format.
+    func paragraphs() throws(CoreFontState.Failure) -> [BlockDrawing.Paragraph] {
+        var paragraphs: [BlockDrawing.Paragraph] = []
+        paragraphs.reserveCapacity(contents.paragraph_count)
+        for index in 0..<contents.paragraph_count {
+            var paragraph = RmdUnitParagraph()
+            let status = rmd_unit_layout_paragraph(pointer, index, &paragraph)
+            guard status == RMD_OK, let displayList = paragraph.display_list else {
+                throw .status(status)
+            }
+            paragraphs.append(
+                BlockDrawing.Paragraph(
+                    displayList: try CoreDisplayList(displayList, owner: self),
+                    start: Int(paragraph.text_start),
+                    length: Int(paragraph.text_length)
+                )
+            )
+        }
+        return paragraphs
     }
 
     /// Returns the strikethroughs and the underlines of some lines on a display with `scale` pixels
@@ -147,35 +157,6 @@ extension RandomAccessCollection where Element == RmdUnitRectangle, Index == Int
     /// Returns the rectangles on a line, from rectangles in the order of their lines.
     func onLine(_ line: Int) -> SubSequence {
         self[partitioningIndex { $0.line >= line }..<partitioningIndex { $0.line > line }]
-    }
-}
-
-extension RmdTextRun {
-    /// Keeps the lines around clear of a shape that the host draws over the stretch, in addition
-    /// to the shapes that the stretch already holds.
-    ///
-    /// - Parameters:
-    ///   - ascent: The distance in points from the baseline up to the top of the shape.
-    ///   - height: The height of the shape in points.
-    ///   - isAligned: Whether the top of the shape moves to the nearest whole point of the unit.
-    mutating func keepClear(
-        ofShapeWithAscent ascent: CGFloat,
-        height: CGFloat,
-        isAligned: Bool
-    ) {
-        guard has_shape else {
-            has_shape = true
-            shape_ascent = ascent
-            shape_height = height
-            is_shape_aligned = isAligned
-            return
-        }
-        let bottom = min(shape_ascent - shape_height, ascent - height)
-        if ascent > shape_ascent {
-            shape_ascent = ascent
-            is_shape_aligned = isAligned
-        }
-        shape_height = shape_ascent - bottom
     }
 }
 

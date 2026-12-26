@@ -102,7 +102,6 @@ package struct PlacedUnit {
 /// the block.
 package struct ReplyUnitID: Hashable, Sendable {
     let block: UInt64
-    fileprivate let isPlainText: Bool
     fileprivate let version: UInt64
 
     /// The unit's index among the units of its block.
@@ -110,14 +109,12 @@ package struct ReplyUnitID: Hashable, Sendable {
 
     /// The name of the unit right after this one in the same part of its block.
     var next: Self {
-        ReplyUnitID(block: block, isPlainText: isPlainText, version: version, index: index + 1)
+        ReplyUnitID(block: block, version: version, index: index + 1)
     }
 
     /// Returns whether two units belong to the same block, also when it splits at a card.
     package func isInSameBlock(as other: Self) -> Bool {
-        version == other.version
-            || (!isPlainText && !other.isPlainText
-                && ReplyBlocks.block(ofPart: block) == ReplyBlocks.block(ofPart: other.block))
+        version == other.version || PartID.areInSameBlock(block, other.block)
     }
 }
 
@@ -290,28 +287,27 @@ package struct PlacedCard {
     }
 }
 
-/// The layout of one reply, kept up to date as patches change its blocks.
+/// The layout of one reply, kept up to date as its blocks change.
 ///
-/// The reply splits each block into units, as ``LayoutUnits`` describes, and stacks the units from
-/// top to bottom. After a patch, only the units from the first changed one to the end of each
-/// changed block lay out again. Applying the patch copies the records and source of only those
-/// units, so the time that an update at the end of a block takes does not grow with the block. The
-/// layout runs off the main actor, one job at a time. Each job takes the waiting blocks near the
+/// The core splits each block into units, as ``LayoutUnits`` describes, and the reply stacks the
+/// units from top to bottom. After a change, only the units from the first changed one to the end of
+/// each changed block lay out again. The core copies the records and the text of only those units,
+/// so the time that an update at the end of a block takes does not grow with the block. The layout
+/// runs off the main actor, one job at a time. Each job takes the waiting blocks near the
 /// visible area, and then the others nearest to it until their text reaches a budget, so that a new
 /// width or style shows on screen before the rest of the reply lays out. Changes that arrive while
 /// a job runs wait for a later job, and a unit keeps its earlier layout until its new one is ready.
 ///
-/// Until a reply is first laid out, its blocks have heights estimated from the width of their
-/// text, its paragraphs and its line breaks. A view that is about to show the reply calls
+/// Until a reply is first laid out, its blocks have heights estimated from the width of their text,
+/// its paragraphs and its line breaks. A view that is about to show the reply calls
 /// ``ensureLayout(in:followsAnchor:)``, which lays out the units in the visible area on the main
-/// actor, so the first frame already shows text.
-/// While ``synchronousBudget`` lasts, it lays out more units from the top. Jobs lay out the rest,
-/// and each swaps in the exact heights of its blocks at once. A view that takes its height from the reply calls
-/// ``layoutFromTop()`` before it reports its size, so that a short reply needs no estimate. A
-/// scroll can show blocks with estimated heights before the job reaches them, and the view then
-/// lays out their visible units the same way. If changes start a new generation, the reply drops
-/// every layout and starts over this way, so it never shows the lines of the text that a reset
-/// replaced.
+/// actor, so the first frame already shows text. While ``synchronousBudget`` lasts, it lays out
+/// more units from the top. Jobs lay out the rest, and each swaps in the exact heights of its
+/// blocks at once. A view that takes its height from the reply calls ``layoutFromTop()`` before it
+/// reports its size, so that a short reply needs no estimate. A scroll can show blocks with
+/// estimated heights before the job reaches them, and the view then lays out their visible units
+/// the same way. If changes start a new generation, the reply drops every layout and starts over
+/// this way, so it never shows the lines of the text that a reset replaced.
 ///
 /// Every change reports how far it moved the content at ``anchor``, so that a scroll view can keep
 /// the content the reader is looking at where it is.
@@ -467,10 +463,10 @@ package final class ReplyLayout {
             )
             var height: CGFloat = 0
             for unit in units {
-                let records = unit.block.records
+                let records = unit.records
                 for index in records.indices
                 where records[index].kind == .paragraph || records[index].kind == .heading {
-                    let images = ParagraphImages(under: index, in: records, source: unit.source)
+                    let images = ParagraphImages(under: index, in: records)
                     for image in images.withoutText {
                         let box = renderer.size(of: image, in: context)
                         height += max(0, (box?.height ?? 0) - body.lineHeight)
@@ -614,7 +610,7 @@ package final class ReplyLayout {
     /// the anchor, every handler then receives zero.
     package weak var anchorOwner: AnyObject?
 
-    /// Called after a change of ``shownHeight``, with the height before it.
+    /// Called after a change of ``height``, with the height before it.
     ///
     /// The call comes in the run-loop turn that commits the change, after ``onChange``, so a host
     /// that resizes its row here never shows the row at a height other than the one that the
@@ -628,58 +624,12 @@ package final class ReplyLayout {
     /// shows the latest layout.
     package private(set) var revision: UInt64 = 0
 
-    /// The distance in points from the top of the reply to the top of the strip at index 0.
+    /// The height that the views round the places of the content from, in points from the top of the
+    /// reply.
     ///
-    /// The reply moves it with the content at ``anchor``, so a strip whose units only moved with
-    /// that content keeps its index and the pixels it drew. Strips 128 points tall stack from it
-    /// up and down.
-    package private(set) var stripOrigin: CGFloat = 0
-
-    /// The heights that views show while they wait for the strips of a newer layout, by the
-    /// identities of the views.
-    private var heldHeights: [ObjectIdentifier: HeldHeight] = [:]
-
-    /// The height that the views of the reply show, which a host sizes the reply's row to.
-    ///
-    /// It is ``height`` unless a view in a window still shows an earlier layout while the strips
-    /// of the new one draw. It is then the height of that earlier layout, and it changes to
-    /// ``height`` in the run-loop turn in which the view shows the new layout.
-    package var shownHeight: CGFloat {
-        for (id, held) in heldHeights {
-            guard let owner = held.owner else {
-                heldHeights[id] = nil
-                continue
-            }
-            if owner.window != nil {
-                return held.height
-            }
-        }
-        return height
-    }
-
-    /// Reports the height that a view shows while it waits for the strips of a newer layout.
-    ///
-    /// ``shownHeight`` and ``onHeightChange`` report it until the view calls
-    /// ``releaseHeight(for:)``.
-    ///
-    /// - Parameters:
-    ///   - height: The height of the layout that the view shows.
-    ///   - owner: The view. The reply keeps a weak reference to it.
-    package func holdHeight(_ height: CGFloat, for owner: UIView) {
-        heldHeights[ObjectIdentifier(owner)] = HeldHeight(owner: owner, height: height)
-        reportHeightChange()
-    }
-
-    /// Ends the height that a view held with ``holdHeight(_:for:)``, once the view shows the
-    /// latest layout.
-    ///
-    /// - Parameter owner: The view.
-    package func releaseHeight(for owner: UIView) {
-        guard heldHeights.removeValue(forKey: ObjectIdentifier(owner)) != nil else {
-            return
-        }
-        reportHeightChange()
-    }
+    /// The reply moves it with the content at ``anchor``. A change above that content then moves
+    /// everything below by the same number of whole pixels.
+    package private(set) var pixelOrigin: CGFloat = 0
 
     /// Adds a handler that the reply calls after each change of its layout, until the owner
     /// removes it or goes away.
@@ -869,14 +819,6 @@ package final class ReplyLayout {
 
     /// The number of ``entries`` that belong to blocks and not to the plain text tail.
     private var blockCount = 0
-
-    /// The number of blocks in the reply, where a block that splits counts once.
-    private var wholeBlockCount = 0
-
-    /// The blocks that split at a code block or a table inside a list or a quote.
-    private var splitBlocks = SplitBlocks()
-    private var plainTextChunks: [PlainTextChunk] = []
-    private var plainTextEnd = 0
     private var pending: [Key: Int] = [:]
     private var isLayingOut = false
 
@@ -991,18 +933,17 @@ package final class ReplyLayout {
     /// Whether the next frame shows the changes of ``changedLiveBlocks``.
     private var isLiveFrameScheduled = false
 
-    /// The lines of plain text in one block of the plain text tail.
-    private static let plainTextLinesPerBlock = 32
-
     /// The end of the time that first layouts share, or `nil` before the first one.
     ///
     /// Tests set it to `nil` to give a layout all of its own time.
     static var sharedFirstLayoutDeadline: ContinuousClock.Instant?
 
-    /// Names a block of the reply or a block of its plain text tail, whose ids could match.
+    /// Names a part of the reply by the id that the core gives it.
     private struct Key: Hashable {
         var id: UInt64
-        var isPlainText = false
+
+        /// Whether the part holds text that the parser did not read.
+        var isPlainText: Bool { PartID.isPlainText(id) }
     }
 
     private struct Entry {
@@ -1026,7 +967,7 @@ package final class ReplyLayout {
         /// is now in other parts of the same list or quote.
         var firstShownRevision: UInt64 = 0
 
-        /// The part of the same list or quote whose text can go on in this one, which a patch split
+        /// The part of the same list or quote whose text can go on in this one, which a change split
         /// off, or `nil` for another block.
         var partAbove: Key?
 
@@ -1042,8 +983,7 @@ package final class ReplyLayout {
         /// The units of the block's latest revision.
         ///
         /// The layout that the reply shows can be from an older revision. Change the units only
-        /// through ``updatePlan(to:piece:source:fromRecord:)`` or ``replacePlan(with:)``. Both keep
-        /// ``estimatedHeights`` in step with the units.
+        /// through ``replacePlan(from:with:)``, which keeps ``estimatedHeights`` in step with them.
         private(set) var plan: LayoutUnits
 
         private var estimatedHeights = EstimatedUnitHeights()
@@ -1165,7 +1105,7 @@ package final class ReplyLayout {
         /// Whether the block is only the markers of the list items that start with the card in the
         /// next block.
         var isMarker: Bool {
-            plan.piece?.content == .marker
+            plan.content == .marker
         }
 
         /// Whether a renderer's view shows the block in place of its laid-out units, which the
@@ -1288,29 +1228,12 @@ package final class ReplyLayout {
             }
         }
 
-        /// Splits the changed block into units again and discards the estimated heights of the
-        /// units that changed.
-        ///
-        /// See ``LayoutUnits/update(to:piece:source:fromRecord:)`` for the unit that the split
-        /// starts at.
-        ///
-        /// - Returns: The index of the first unit that changed, or 0 when every unit changed.
-        mutating func updatePlan(
-            to block: PatchBlock,
-            piece: BlockPiece?,
-            source: [UInt16],
-            fromRecord record: Int
-        ) -> Int {
-            let unit = plan.update(to: block, piece: piece, source: source, fromRecord: record)
-            estimatedHeights.discard(from: unit)
-            table?.discardRows(from: unit)
-            return unit
-        }
-
-        mutating func replacePlan(with plan: LayoutUnits) {
-            self.plan = plan
-            estimatedHeights = EstimatedUnitHeights()
-            table = nil
+        /// Replaces the units from an index on, and discards the estimated heights and the measures
+        /// of table rows from there.
+        mutating func replacePlan(from first: Int, with units: [LayoutUnit]) {
+            plan.replaceUnits(from: first, with: units)
+            estimatedHeights.discard(from: first)
+            table?.discardRows(from: first)
         }
 
         /// Keeps the columns of a table whose rows the block now shows.
@@ -1776,117 +1699,44 @@ package final class ReplyLayout {
         }
     }
 
-    /// Applies the changes of one patch, or the text that an append adds to a plain text tail.
-    ///
-    /// The reply copies the records and source of the units that changed, and keeps no
-    /// reference to `blocks` or `source`. The caller can then change them in place without a
-    /// copy.
+    /// Applies what changed in the parts of the reply.
     ///
     /// - Parameters:
-    ///   - changes: The changes that the patch made, or no changes after an append.
-    ///   - blocks: The blocks of the reply in document order after the patch.
-    ///   - source: The reply's source as UTF-16 code units.
-    ///   - plainTextFrom: The UTF-16 offset from which the reply shows its source as plain text, or
-    ///     `nil` when it has no plain text tail.
-    ///   - isComplete: Whether the text after the changes is final.
-    ///   - plan: The layout units of the blocks, made off the main actor, or `nil` to make the
-    ///     units of new blocks here.
-    package func apply(
-        _ changes: PatchChanges,
-        blocks: [PatchBlock],
-        source: [UInt16],
-        plainTextFrom: UInt32?,
-        isComplete: Bool = false,
-        plan: ReplyPlan? = nil
-    ) {
+    ///   - change: The change that the core's layout made to its parts after the last change that
+    ///     this reply applied.
+    ///   - startsOver: Whether the change comes from a new layout of the core, whose every part is
+    ///     new. The reply then drops the blocks that it has.
+    ///   - isComplete: Whether the text after the change is final.
+    package func apply(_ change: ReplyChange, startsOver: Bool, isComplete: Bool = false) {
         let awaitedHeight = awaitedText.map { estimateHeight(of: $0) }
         awaitedText = nil
         let completes = isComplete && !self.isComplete
         self.isComplete = isComplete
-        if hasText, completes || !changes.startsNewGeneration {
+        if hasText, completes || !startsOver {
             updateCount += 1
         }
         hasText = true
         let anchorLocation = locateAnchor()
         let lastBlock = blockCount > 0 ? entries[blockCount - 1].key : nil
         let earlierHeight = height
-        var newParts: Set<UInt64> = []
-        var firstMoved = 0
-        var replacedBlocks = false
-        if changes.startsNewGeneration {
+        if startsOver {
             forgetBlocks()
+            startLayoutGeneration()
         }
-        var changedParts = Array(changes.changedBlocks.keys)
-        if changes.isFullReplacement || !mirrors(blocks, after: changes) {
-            replaceBlocks(with: blocks, source: source, plan: plan)
-            replacedBlocks = true
-        } else {
-            var parts = split(blocks, after: changes, source: source)
-            changedParts = Array(parts.changed.keys)
-            newParts = Set(parts.changed.keys.filter { positions[Key(id: $0)] == nil })
-            firstMoved = min(
-                removeBlocks(parts.removed),
-                insertBlocks(newParts, from: &parts.blocks, source: source)
-            )
-            for (id, above) in parts.partsAbove {
-                if let index = positions[Key(id: id)] {
-                    entries[index].partAbove = Key(id: above)
-                }
-            }
-            for id in parts.replaced {
-                if let index = positions[Key(id: id)] {
-                    dropUnits(at: index)
-                    firstMoved = min(firstMoved, index)
-                }
-            }
-            let changed = parts.changed.compactMap { id, record in
-                positions[Key(id: id)].map { (index: $0, record: record) }
-            }
-            if parts.blocks.count == blockCount,
-                changed.allSatisfy({
-                    $0.index < blockCount
-                        && parts.blocks.id(at: $0.index) == entries[$0.index].key.id
-                })
-            {
-                for (index, record) in changed
-                where !newParts.contains(entries[index].key.id) {
-                    let framedInk = framesInk(entries[index])
-                    update(
-                        at: index,
-                        to: parts.blocks.block(at: index),
-                        piece: parts.blocks.piece(at: index),
-                        source: source,
-                        from: record
-                    )
-                    if framesInk(entries[index]) != framedInk {
-                        firstMoved = min(firstMoved, index)
-                    }
-                }
-                for id in parts.replaced.union(parts.partsAbove.values) {
-                    if let index = positions[Key(id: id)], entries[index].laidOutRevision == nil {
-                        entries[index].firstShownRevision = entries[index].revision
-                    }
-                }
-            } else {
-                replaceBlocks(with: blocks, source: source)
-                replacedBlocks = true
-                firstMoved = 0
-            }
-            newParts.formUnion(parts.replaced)
-        }
-        wholeBlockCount = blocks.count
-        firstMoved = min(firstMoved, updatePlainText(from: plainTextFrom, source: source))
+        var firstMoved = min(removeParts(change.removed), insertParts(of: change))
+        firstMoved = min(firstMoved, updateParts(of: change))
+        let changedParts = change.parts.map(\.id).filter { !PartID.isPlainText($0) }
         firstMoved = min(
             firstMoved,
             updateCustomBlocks(
                 changed: changedParts,
                 lastBlock: lastBlock,
-                all: replacedBlocks || completes
+                all: startsOver || completes
             )
         )
         restack(from: firstMoved)
-        if height < earlierHeight {
-            estimateHeights(ofNewParts: newParts)
+        if height < earlierHeight, !startsOver {
+            estimateHeights(ofNewParts: change)
         }
         if let awaitedHeight {
             keepHeight(awaitedHeight)
@@ -1894,7 +1744,7 @@ package final class ReplyLayout {
         }
         report(anchorLocation)
         if codeHighlighter != nil {
-            if replacedBlocks || completes {
+            if startsOver || completes {
                 for index in 0..<blockCount {
                     highlightIfNeeded(at: index)
                     shareColorsIfFinished(at: index)
@@ -1925,15 +1775,16 @@ package final class ReplyLayout {
     /// text on the screen, as a table does once the line below its header row arrives, would then
     /// leave a gap for a frame. With an estimate, the frame that shows the change lays the part
     /// out.
-    private func estimateHeights(ofNewParts parts: Set<UInt64>) {
-        let indexes = parts.compactMap { positions[Key(id: $0)] }
+    private func estimateHeights(ofNewParts change: ReplyChange) {
+        let indexes = change.parts.filter { $0.change == .new || $0.change == .replaced }
+            .map(\.index)
         for index in indexes where entries[index].units.isEmpty && !entries[index].isCustom {
             entries[index].estimate = estimateHeight(
                 of: entries[index],
                 units: 0..<entries[index].plan.count
             )
         }
-        if let first = indexes.min() {
+        if let first = indexes.first {
             restack(from: first)
         }
     }
@@ -1943,17 +1794,15 @@ package final class ReplyLayout {
     ///
     /// A parse off the main actor calls this when it starts, so that a view keeps a place for
     /// the reply while it parses and shows none of the text that it replaces. The next
-    /// ``apply(_:blocks:source:plainTextFrom:isComplete:plan:)`` gives the blocks estimated
-    /// heights that add up to the same height, so that the content around the reply stays where
-    /// it is when they arrive. ``laidOut()`` waits for the blocks too.
+    /// ``apply(_:startsOver:isComplete:)`` gives the blocks estimated heights that add up to the
+    /// same height, so that the content around the reply stays where it is when they arrive.
+    /// ``laidOut()`` waits for the blocks too.
     ///
     /// - Parameter text: The text whose blocks the reply waits for.
     package func waitForBlocks(of text: String) {
         let anchorLocation = locateAnchor()
         forgetBlocks()
         startLayoutGeneration()
-        plainTextChunks = []
-        plainTextEnd = 0
         awaitedText = TextCounts(of: text)
         restack(from: 0)
         report(anchorLocation)
@@ -2110,7 +1959,7 @@ package final class ReplyLayout {
         } else if estimatesNewWidths {
             return estimateHeight(atNewWidth: max(0, proposedWidth))
         }
-        return shownHeight
+        return height
     }
 
     /// Estimates the height of the reply at another width from its height at the current one.
@@ -2313,7 +2162,7 @@ package final class ReplyLayout {
     /// start higher than the card.
     private func quoteRules(besideCardAt index: Int) -> [PlacedBackground] {
         let entry = entries[index]
-        guard entry.height > 0, let piece = entry.plan.piece, piece.content == .card else {
+        guard entry.height > 0, entry.plan.content == .card else {
             return []
         }
         let insets = shownCardInsets(of: entry)
@@ -2326,18 +2175,17 @@ package final class ReplyLayout {
         let below = entries[(index + 1)...].first { !$0.isMarker }
         return insets.quoteRules.map { quote, distance in
             var top = entry.top - padding(of: entry).top
-            if let above, let records = above.plan.piece?.records,
-                quote < records.upperBound, records.upperBound <= piece.records.lowerBound,
-                isPart(above, ofBlockWith: entry)
+            if let above, PartID.areInSameBlock(above.key.id, entry.key.id),
+                quote < above.plan.recordEnd
             {
                 top = bottom(of: above)
             } else if index > 0, entries[index - 1].isMarker, entry.plan.holdsItem(inQuote: quote) {
                 top = min(top, entries[index - 1].top)
             }
             var bottom = bottom(of: entry)
-            if let below, isPart(below, ofBlockWith: entry),
-                let next = below.plan.piece, next.content == .text,
-                next.containers.contains(where: { $0.record == quote })
+            if let below, PartID.areInSameBlock(below.key.id, entry.key.id),
+                below.plan.content == .text,
+                below.plan[0].containers.contains(where: { $0.record == quote })
             {
                 bottom = max(bottom, below.top)
             }
@@ -2353,12 +2201,6 @@ package final class ReplyLayout {
                 background: BlockBackground(color: style.quoteRuleColor, cornerRadius: 0)
             )
         }
-    }
-
-    /// Returns whether two parts of the reply are pieces of the same block.
-    private func isPart(_ entry: Entry, ofBlockWith other: Entry) -> Bool {
-        !entry.key.isPlainText
-            && ReplyBlocks.block(ofPart: entry.key.id) == ReplyBlocks.block(ofPart: other.key.id)
     }
 
     /// Finds the cards that overlap an area of the reply.
@@ -2396,7 +2238,7 @@ package final class ReplyLayout {
                         content: content(of: entry),
                         language: entry.plan.codeLanguage,
                         hasCode: kind == .code && entry.firstUnitIndex == 0
-                            && (entry.units.first?.shown.block.records.count ?? 0) > 1,
+                            && (entry.units.first?.shown.records.count ?? 0) > 1,
                         style: styleReference(of: entry).style
                     )
                 )
@@ -2481,7 +2323,7 @@ package final class ReplyLayout {
         }
         return BlockText.insets(
             ofCardIn: plan.cardContainers,
-            isRightToLeft: plan.piece?.isRightToLeft ?? false,
+            isRightToLeft: plan.isRightToLeft,
             style: reference.style,
             width: width
         )
@@ -2545,14 +2387,6 @@ package final class ReplyLayout {
             index += 1
         }
         return placed
-    }
-
-    /// Finds a code block that a renderer of the app draws by its id.
-    ///
-    /// - Parameter id: The id of the block.
-    /// - Returns: The block, or `nil` if the reply has no such block or no renderer draws it.
-    package func customBlock(withID id: UInt64) -> PlacedCustomBlock? {
-        positions[Key(id: id)].flatMap { customBlock(of: entries[$0]) }
     }
 
     /// Returns the block of an entry with its frame, or `nil` if no renderer of the app draws it.
@@ -2766,8 +2600,8 @@ package final class ReplyLayout {
     }
 
     private func sourceRange(of entry: Entry) -> Range<Int> {
-        guard let first = entry.plan[0].block.records.first,
-            let last = entry.plan[entry.plan.count - 1].block.records.first
+        guard let first = entry.plan[0].records.first,
+            let last = entry.plan[entry.plan.count - 1].records.first
         else {
             return 0..<0
         }
@@ -2825,7 +2659,7 @@ package final class ReplyLayout {
     }
 
     private func entryIndex(of id: ReplyUnitID) -> Int? {
-        guard let index = positions[Key(id: id.block, isPlainText: id.isPlainText)],
+        guard let index = positions[Key(id: id.block)],
             entries[index].version == id.version
         else {
             return nil
@@ -2846,18 +2680,14 @@ package final class ReplyLayout {
     ///   - point: The point in points from the top-left corner of the reply.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing card has an offset of 0.
-    ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
-    ///     The method skips the links of a unit for which it returns `false`.
     /// - Returns: The link whose text covers the point and the link's unit, or `nil` when no link
     ///   does.
     package func link(
         at point: CGPoint,
-        scrolledBy offsets: [CardID: CGFloat] = [:],
-        where isShown: (PlacedUnit) -> Bool = { _ in true }
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedLink? {
         var owners: [PlacedUnit] = []
-        for unit in units(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0))
-        where isShown(unit) {
+        for unit in units(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0)) {
             if let upper = owners.last {
                 if PlacedUnit.inksOverlap(upper: upper, lower: unit) {
                     owners.append(unit)
@@ -2897,7 +2727,6 @@ package final class ReplyLayout {
             serial: unit.serial,
             id: ReplyUnitID(
                 block: entry.key.id,
-                isPlainText: entry.key.isPlainText,
                 version: entry.version,
                 index: entry.firstUnitIndex + index
             ),
@@ -2910,145 +2739,97 @@ package final class ReplyLayout {
         )
     }
 
-    /// Returns whether the entries hold the blocks that the patch kept, in the order of `blocks`.
-    private func mirrors(_ blocks: [PatchBlock], after changes: PatchChanges) -> Bool {
-        let removed = changes.removedBlocks.count { positions[Key(id: $0)] != nil }
-        let inserted = changes.changedBlocks.keys.count { positions[Key(id: $0)] == nil }
-        return wholeBlockCount - removed + inserted == blocks.count
+    /// Removes parts and returns the first index that moved.
+    private func removeParts(_ ids: [UInt64]) -> Int {
+        let indexes = ids.compactMap { positions[Key(id: $0)] }.sorted(by: >)
+        for index in indexes {
+            let key = entries[index].key
+            positions[key] = nil
+            pending[key] = nil
+            entries.remove(at: index)
+            blockCount -= key.isPlainText ? 0 : 1
+        }
+        guard let first = indexes.last else {
+            return entries.count
+        }
+        reindex(from: first)
+        return first
     }
 
-    /// What a patch changes in the parts of the blocks, which are the pieces of a block that splits
-    /// and every other block whole.
-    private struct ChangedParts {
-        var blocks: ReplyBlocks
-
-        /// The first changed record of each part that changed or is new, by the id of the part.
-        ///
-        /// The record is an index in the whole block.
-        var changed: [UInt64: Int]
-
-        /// The ids of the parts that are gone.
-        var removed: Set<UInt64>
-
-        /// The ids of the parts in ``changed`` that turned from text into the markers beside a card
-        /// or into a card, or the other way round.
-        var replaced: Set<UInt64> = []
-
-        /// The ids of the changed parts above new parts of the same block, by the ids of the new
-        /// parts.
-        var partsAbove: [UInt64: UInt64] = [:]
+    /// Inserts the new parts of a change and returns the first index that moved.
+    ///
+    /// A new part can go on with the text of a changed part above it in the same block, when a card
+    /// split that part.
+    private func insertParts(of change: ReplyChange) -> Int {
+        var firstMoved = entries.count
+        var above: (id: UInt64, index: Int)?
+        for part in change.parts {
+            if let last = above, last.index + 1 == part.index,
+                PartID.areInSameBlock(last.id, part.id)
+            {
+                above?.index = part.index
+            } else {
+                above = nil
+            }
+            switch part.change {
+            case .new:
+                let key = Key(id: part.id)
+                var entry = makeEntry(key: key, plan: LayoutUnits(part.units))
+                entry.partAbove = above.map { Key(id: $0.id) }
+                entries.insert(entry, at: part.index)
+                blockCount += key.isPlainText ? 0 : 1
+                pending[key] = 0
+                firstMoved = min(firstMoved, part.index)
+            case .replaced:
+                above = nil
+            case .units:
+                above = (part.id, part.index)
+            }
+        }
+        reindex(from: firstMoved)
+        return firstMoved
     }
 
-    /// Splits the blocks that a patch changed at the code blocks and tables inside their lists and
-    /// quotes.
+    /// Replaces the changed units of the parts that the reply already had, and returns the first
+    /// index whose place can have changed.
     ///
     /// A piece that turns from text into the markers beside a card, or into a card, loses its
     /// layout. Its earlier text would otherwise still show beside the new card for a frame.
-    ///
-    /// The time this takes grows with the changed end of each block, the number of pieces in the
-    /// changed blocks and the distance of the first of them from the end of the reply.
-    private func split(
-        _ blocks: [PatchBlock],
-        after changes: PatchChanges,
-        source: [UInt16]
-    ) -> ChangedParts {
-        var changed = changes.changedBlocks
-        var removed = changes.removedBlocks
-        var replaced: Set<UInt64> = []
-        var partsAbove: [UInt64: UInt64] = [:]
-        for id in changes.removedBlocks {
-            for piece in 1..<max(1, splitBlocks[id]?.count ?? 0) {
-                removed.insert(ReplyBlocks.id(ofPiece: piece, in: id))
-            }
-            splitBlocks[id] = nil
-        }
-        let indexes = indexes(ofBlocks: Set(changes.changedBlocks.keys), in: blocks)
-        for (id, record) in changes.changedBlocks {
-            guard let index = indexes[id] else {
-                continue
-            }
-            let block = blocks[index]
-            let earlier = splitBlocks[id]
-            let latest = BlockPiece.pieces(
-                of: block,
-                source: source,
-                after: earlier,
-                fromRecord: positions[Key(id: id)] == nil ? 0 : record
-            ) { piece, unchanged in
-                let key = Key(id: ReplyBlocks.id(ofPiece: piece, in: id))
-                return positions[key].map {
-                    entries[$0].plan.searchStart(holding: unchanged)
-                } ?? BlockPiece.SearchStart()
-            }
-            guard earlier != nil || latest != nil else {
-                continue
-            }
-            splitBlocks[id] = latest
-            changed[id] = nil
-            var above: UInt64?
-            for piece in 0..<max(latest?.count ?? 1, earlier?.count ?? 1) {
-                let part = ReplyBlocks.id(ofPiece: piece, in: id)
-                if piece >= latest?.count ?? 1 {
-                    removed.insert(part)
-                } else if positions[Key(id: part)] == nil {
-                    changed[part] = 0
-                    partsAbove[part] = above
-                } else if latest?[piece].content ?? .text != earlier?[piece].content ?? .text {
-                    replaced.insert(part)
-                    changed[part] = 0
-                    above = nil
-                } else {
-                    changed[part] = BlockPiece.firstChange(
-                        in: latest?[piece],
-                        since: earlier?[piece],
-                        changedFrom: record
-                    )
-                    above = changed[part] == nil ? nil : part
+    private func updateParts(of change: ReplyChange) -> Int {
+        var firstMoved = entries.count
+        var shorterParts: Set<Int> = []
+        for part in change.parts {
+            let framedInk = framesInk(entries[part.index])
+            switch part.change {
+            case .new:
+                if let above = entries[part.index].partAbove, let index = positions[above] {
+                    shorterParts.insert(index)
                 }
+                continue
+            case .replaced:
+                dropUnits(at: part.index)
+                firstMoved = min(firstMoved, part.index)
+                shorterParts.insert(part.index)
+                update(part, fromUnit: 0, record: 0)
+            case let .units(from: unit, record: record):
+                update(part, fromUnit: unit, record: record)
+            }
+            if framesInk(entries[part.index]) != framedInk {
+                firstMoved = min(firstMoved, part.index)
             }
         }
-        return ChangedParts(
-            blocks: ReplyBlocks(blocks, splitBlocks: splitBlocks),
-            changed: changed,
-            removed: removed,
-            replaced: replaced,
-            partsAbove: partsAbove
-        )
-    }
-
-    /// Finds blocks by their ids in one pass from the end of the reply, where streamed changes lie.
-    private func indexes(
-        ofBlocks ids: Set<UInt64>,
-        in blocks: [PatchBlock]
-    ) -> [UInt64: Int] {
-        var missing = ids
-        var indexes: [UInt64: Int] = [:]
-        var index = blocks.count
-        while !missing.isEmpty, index > 0 {
-            index -= 1
-            if let id = missing.remove(blocks[index].id) {
-                indexes[id] = index
-            }
+        for index in shorterParts where entries[index].laidOutRevision == nil {
+            entries[index].firstShownRevision = entries[index].revision
         }
-        return indexes
+        return firstMoved
     }
 
-    private func update(
-        at index: Int,
-        to block: PatchBlock,
-        piece: BlockPiece?,
-        source: [UInt16],
-        from record: Int
-    ) {
+    private func update(_ part: ReplyChange.Part, fromUnit unit: Int, record: Int) {
+        let index = part.index
         let highlighted = entries[index].highlightedCode(from: record)
         let shownCode =
-            record <= piece?.records.lowerBound ?? 0 ? shownCode(of: entries[index]) : nil
-        let unit = entries[index].updatePlan(
-            to: block,
-            piece: piece,
-            source: source,
-            fromRecord: record
-        )
+            record <= entries[index].plan.rootRecord ? shownCode(of: entries[index]) : nil
+        entries[index].replacePlan(from: unit, with: part.units)
         entries[index].revision += 1
         let key = entries[index].key
         if !entries[index].isCustom {
@@ -3072,53 +2853,6 @@ package final class ReplyLayout {
         }
     }
 
-    private func replaceBlocks(
-        with blocks: [PatchBlock],
-        source: [UInt16],
-        plan: ReplyPlan? = nil
-    ) {
-        let plan = plan ?? ReplyPlan(blocks: blocks, source: source)
-        splitBlocks = plan.splitBlocks
-        var replacement: [Entry] = []
-        replacement.reserveCapacity(plan.parts.count)
-        startLayoutGeneration()
-        var replacementPending: [Key: Int] = [:]
-        for part in plan.parts {
-            let key = Key(id: part.id)
-            if let index = positions[key] {
-                var entry = entries[index]
-                let highlighted = entry.highlightedCode(from: 0)
-                let shownCode = shownCode(of: entry)
-                entry.replacePlan(with: part.units)
-                entry.revision += 1
-                entry.dropCodeColors(unlessMatching: highlighted)
-                if entry.custom != nil, shownCode?.matches(entry.plan) != true {
-                    changedLiveBlocks.remove(key)
-                    if entry.isCustom {
-                        entry.estimate = estimateHeight(of: entry, units: 0..<entry.plan.count)
-                    }
-                    entry.custom = nil
-                    entry.isClosed = false
-                }
-                replacement.append(entry)
-            } else {
-                replacement.append(makeEntry(key: key, plan: part.units))
-            }
-            if replacement.last?.isCustom != true {
-                replacementPending[key] = 0
-            }
-        }
-        let dropped = entries
-        entries = replacement
-        Self.release(consume dropped)
-        blockCount = entries.count
-        plainTextChunks = []
-        plainTextEnd = 0
-        pending = replacementPending
-        positions = [:]
-        reindex(from: 0)
-    }
-
     /// Forgets every block and its layout, so that the next blocks have estimated heights and lay
     /// out their first screen again, as the blocks of a new reply do.
     ///
@@ -3127,7 +2861,7 @@ package final class ReplyLayout {
     private func forgetBlocks() {
         resets += 1
         lastResetRemovedTextAtAnchor = !entries.isEmpty && anchor >= 0 && anchor < height
-        stripOrigin = 0
+        pixelOrigin = 0
         let dropped = entries
         entries = []
         Self.release(consume dropped)
@@ -3137,158 +2871,10 @@ package final class ReplyLayout {
         pending = [:]
         changedLiveBlocks = []
         blockCount = 0
-        wholeBlockCount = 0
-        splitBlocks = SplitBlocks()
         hasLaidOut = false
         hasLaidOutFirstScreen = false
         leftBlocksForFirstScreen = false
         arrivedWithEstimates = false
-    }
-
-    /// Removes blocks and returns the first index that moved.
-    private func removeBlocks(_ ids: Set<UInt64>) -> Int {
-        let indexes = ids.compactMap { positions[Key(id: $0)] }.sorted(by: >)
-        for index in indexes {
-            positions[entries[index].key] = nil
-            pending[entries[index].key] = nil
-            entries.remove(at: index)
-            blockCount -= 1
-        }
-        guard let first = indexes.last else {
-            return entries.count
-        }
-        reindex(from: first)
-        return first
-    }
-
-    /// Inserts the blocks of a patch that the reply does not hold yet and returns the first index
-    /// that moved.
-    private func insertBlocks(
-        _ ids: Set<UInt64>,
-        from blocks: inout ReplyBlocks,
-        source: [UInt16]
-    ) -> Int {
-        var missing = ids
-        var inserted: [Int] = []
-        var index = blocks.count
-        while !missing.isEmpty, index > 0 {
-            index -= 1
-            if missing.remove(blocks.id(at: index)) != nil {
-                inserted.append(index)
-            }
-        }
-        inserted.reverse()
-        for index in inserted where index <= entries.count {
-            let key = Key(id: blocks.id(at: index))
-            entries.insert(
-                makeEntry(key: key, plan: blocks.units(at: index, source: source)),
-                at: index
-            )
-            blockCount += 1
-            pending[key] = 0
-        }
-        guard let first = inserted.first else {
-            return entries.count
-        }
-        reindex(from: first)
-        return first
-    }
-
-    /// Splits the plain text tail into blocks of whole lines and returns the first index whose
-    /// block changed.
-    private func updatePlainText(from offset: UInt32?, source: [UInt16]) -> Int {
-        let start = offset.map { min(Int($0), source.count) }
-        let end = source.count
-        guard let start, start < end else {
-            return removePlainText()
-        }
-        var firstChanged = entries.count
-        if plainTextChunks.first?.start != start || end < plainTextEnd {
-            firstChanged = removePlainText()
-            plainTextChunks = [PlainTextChunk(start: start)]
-        } else if plainTextEnd == end {
-            return entries.count
-        }
-        var lines = 0
-        var index = plainTextChunks[plainTextChunks.count - 1].start
-        while index < end {
-            if source[index] == 0x0A || (source[index] == 0x0D && source[safe: index + 1] != 0x0A) {
-                lines += 1
-                if lines == Self.plainTextLinesPerBlock, index + 1 < end {
-                    plainTextChunks.append(PlainTextChunk(start: index + 1))
-                    lines = 0
-                }
-            }
-            index += 1
-        }
-        plainTextEnd = end
-        let existing = entries.count - blockCount
-        for chunk in min(max(0, existing - 1), plainTextChunks.count)..<plainTextChunks.count {
-            let chunkEnd =
-                chunk + 1 < plainTextChunks.count ? plainTextChunks[chunk + 1].start : end
-            plainTextChunks[chunk].count(upTo: chunkEnd, of: source)
-            let key = Key(id: UInt64(chunk), isPlainText: true)
-            let block = Self.plainTextBlock(id: key.id, chunk: plainTextChunks[chunk])
-            if let index = positions[key] {
-                update(at: index, to: block, piece: nil, source: source, from: 0)
-                firstChanged = min(firstChanged, index)
-            } else {
-                positions[key] = entries.count
-                firstChanged = min(firstChanged, entries.count)
-                entries.append(makeEntry(key: key, plan: LayoutUnits(of: block, source: source)))
-                pending[key] = 0
-            }
-        }
-        return firstChanged
-    }
-
-    private func removePlainText() -> Int {
-        guard entries.count > blockCount else {
-            plainTextChunks = []
-            return entries.count
-        }
-        for entry in entries[blockCount...] {
-            positions[entry.key] = nil
-            pending[entry.key] = nil
-        }
-        let dropped = Array(entries[blockCount...])
-        entries.removeSubrange(blockCount...)
-        Self.release(consume dropped)
-        plainTextChunks = []
-        plainTextEnd = 0
-        return blockCount
-    }
-
-    private static func plainTextBlock(id: UInt64, chunk: PlainTextChunk) -> PatchBlock {
-        let halfEms = UInt32(clamping: chunk.halfEms)
-        let lineEndings = UInt32(clamping: chunk.lineEndings)
-        let start = UInt32(chunk.start)
-        let end = UInt32(chunk.end)
-        return PatchBlock(
-            id: id,
-            records: [
-                PatchRecord(
-                    kind: .paragraph,
-                    flags: 0,
-                    depth: 0,
-                    size: 2,
-                    start: start,
-                    end: end,
-                    values: [],
-                    strings: []
-                ),
-                PatchRecord(
-                    kind: .text,
-                    flags: 0,
-                    depth: 1,
-                    size: 1,
-                    start: start,
-                    end: end,
-                    values: [0, 0, halfEms, lineEndings],
-                    strings: []
-                ),
-            ]
-        )
     }
 
     /// Makes the entry of a new block, which has an estimated height until a view first shows
@@ -3535,7 +3121,7 @@ package final class ReplyLayout {
     /// Returns whether a block counts as ink across its frame, as a card, a renderer's view
     /// and a block with a background do.
     ///
-    /// A block that a patch turns into one or out of one moves, so that its frame stays clear of
+    /// A block that a change turns into one or out of one moves, so that its frame stays clear of
     /// the ink above it.
     private func framesInk(_ entry: Entry) -> Bool {
         entry.isCustom || entry.cardKind != nil
@@ -3816,71 +3402,11 @@ package final class ReplyLayout {
         return true
     }
 
-    /// Returns whether every built-in block in an area shows units that were laid out at a width.
-    ///
-    /// After a new width, a block keeps showing units of the earlier width until a layout job
-    /// lays it out again. A change to the block's text after the job started does not count
-    /// here, so a block that streams while the job runs passes once the job's units arrive. A
-    /// block that was added after the job started shows nothing yet, so it passes too.
-    ///
-    /// - Parameters:
-    ///   - width: The width in points.
-    ///   - visible: The heights to check, in points from the top of the reply.
-    /// - Returns: `false` if a block in the area shows units of another width or an estimated
-    ///   height.
-    package func showsUnits(laidOutAt width: CGFloat, in visible: Range<CGFloat>) -> Bool {
-        var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
-        while index < entries.count, entries[index].top < visible.upperBound {
-            let entry = entries[index]
-            let showsOtherWidth = !entry.units.isEmpty && entry.unitsWidth != width
-            if !entry.isCustom, showsOtherWidth || showsEstimate(entry, in: visible) {
-                return false
-            }
-            index += 1
-        }
-        return true
-    }
-
-    /// Returns whether a unit's block shows units that were laid out at a width.
-    ///
-    /// - Parameters:
-    ///   - unit: A unit that the reply returned.
-    ///   - width: The width in points.
-    /// - Returns: `false` if the block's units have another width, or if the block is gone.
-    package func isLaidOut(_ unit: PlacedUnit, atWidth width: CGFloat) -> Bool {
-        let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
-        guard let index = positions[key], entries[index].version == unit.id.version else {
-            return false
-        }
-        return entries[index].unitsWidth == width
-    }
-
-    /// Returns whether the reply still shows a unit, in the current style.
-    ///
-    /// A unit stays current while a job waits to lay out newer text of its block. The last
-    /// paragraph of a fast stream always waits for such a job, and the reply shows the unit until
-    /// that job replaces it.
-    ///
-    /// - Parameter unit: A unit that the reply returned.
-    /// - Returns: `false` if the unit is in an earlier style, if another layout replaced it, or if
-    ///   its block is gone.
-    package func hasCurrentLayout(_ unit: PlacedUnit) -> Bool {
-        let key = Key(id: unit.id.block, isPlainText: unit.id.isPlainText)
-        guard let index = positions[key], entries[index].version == unit.id.version else {
-            return false
-        }
-        let entry = entries[index]
-        let position = unit.id.index - entry.firstUnitIndex
-        return styleReference(of: entry) === styleReference
-            && entry.units.indices.contains(position)
-            && entry.units[position].serial == unit.serial
-    }
-
     /// Returns whether the visible area shows units of a block that are not laid out and so have
     /// only an estimated height.
     ///
     /// A block that is not laid out at all counts only if its estimated height is more than zero. A
-    /// block that a patch adds after the first layout has no height until a job lays it out, unless
+    /// block that a change adds after the first layout has no height until a job lays it out, unless
     /// it takes the place of text that showed.
     private func showsEstimate(_ entry: Entry, in visible: Range<CGFloat>) -> Bool {
         guard !entry.isCustom else {
@@ -4956,7 +4482,7 @@ package final class ReplyLayout {
     /// The most blocks in the group at the edge of a job's budget that the job sorts by their
     /// distance.
     ///
-    /// Blocks that a patch adds after the first layout have no height until a job lays them
+    /// Blocks that a change adds after the first layout have no height until a job lays them
     /// out, so a large addition puts them all at one distance.
     private static let largestSortedGroup = 64
 
@@ -5338,10 +4864,9 @@ package final class ReplyLayout {
             showing: shown,
             maximumRowLength: work.tableMeasuring == .everyRow ? nil : largestSynchronousUnit,
             while: shouldContinue
-        ) { block, source, width in
+        ) { cell, width in
             coreLayout(
-                of: block,
-                source: source,
+                of: cell,
                 width: width ?? 0,
                 style: style,
                 sourceFormulas: formulas,
@@ -5396,8 +4921,8 @@ package final class ReplyLayout {
     /// per point.
     nonisolated static let drawingShift: CGFloat = 0.5
 
-    /// How far a line's box may lie outside a strip or a tile for it to draw the line, in points,
-    /// because a line's ink can reach past its box.
+    /// How far a line's box may lie outside a tile for it to draw the line, in points, because a
+    /// line's ink can reach past its box.
     nonisolated static let lineReach: CGFloat = 48
 
     /// Returns the whole points that end an overlap of ink, which may be up to
@@ -5414,12 +4939,9 @@ package final class ReplyLayout {
     /// describes. Text that the core still refuses takes no room.
     @inline(never)
     private nonisolated static func coreLayout(
-        of block: PatchBlock,
-        source: SourceSpan,
+        of records: UnitRecords,
         width: CGFloat,
         style: LayoutStyle,
-        children: UnitChildren? = nil,
-        cuts: UnitCuts = UnitCuts(),
         inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
@@ -5435,13 +4957,10 @@ package final class ReplyLayout {
                 return nil
             }
             return try? CoreBlockLayout(
-                block: block,
-                source: source,
+                records: records,
                 style: style,
                 width: width,
                 fonts: fonts,
-                children: children,
-                cuts: cuts,
                 inset: inset,
                 codeColors: codeColors,
                 firstCodeLine: firstCodeLine,
@@ -5454,7 +4973,7 @@ package final class ReplyLayout {
         return layOut(with: .shared)
             ?? layOut(with: try? CoreFontState(), simplification: .systemFonts)
             ?? layOut(with: try? CoreFontState(), simplification: .plainText)
-            ?? CoreBlockLayout(emptyWithWidth: width, style: style)
+            ?? CoreBlockLayout(emptyWithWidth: width)
     }
 
     /// Lays out the unit at an index in a block, in the columns of `table` if it is a table row.
@@ -5476,12 +4995,9 @@ package final class ReplyLayout {
             return (unit, row, [row.lines.indices])
         }
         let layout = coreLayout(
-            of: unit.block,
-            source: unit.source,
+            of: unit.records,
             width: width - work.cardInsets.right,
             style: style,
-            children: unit.children,
-            cuts: unit.cuts,
             inset: work.cardInsets.left,
             codeColors: work.codeColors,
             firstCodeLine: index * LayoutUnits.linesPerUnit,
@@ -5942,15 +5458,15 @@ package final class ReplyLayout {
             anchorInUnitPart = awaitsUnit(of: moved) ? moved : nil
         }
         if location?.isInText == true {
-            stripOrigin += shift
+            pixelOrigin += shift
         }
         notifyChange(shift)
         reportHeightChange()
     }
 
-    /// Calls ``onHeightChange`` if ``shownHeight`` differs from the height it last reported.
+    /// Calls ``onHeightChange`` if ``height`` differs from the height it last reported.
     private func reportHeightChange() {
-        let height = shownHeight
+        let height = height
         guard height != reportedHeight else {
             return
         }
@@ -6349,15 +5865,6 @@ extension ReplyLayout {
     }
 }
 
-/// The height of an earlier layout that a view shows while the strips of a newer one draw.
-private struct HeldHeight {
-    /// The view that shows the earlier layout.
-    weak var owner: UIView?
-
-    /// The height of that layout in points.
-    let height: CGFloat
-}
-
 /// A handler that a view added to follow the changes of a reply.
 private struct ChangeObserver {
     /// The view that shows the reply.
@@ -6367,49 +5874,9 @@ private struct ChangeObserver {
     let handler: (_ anchorShift: CGFloat) -> Void
 }
 
-/// A block of the plain text tail, with the width of its text in half ems.
-///
-/// The text of a chunk only grows until the tail starts again, so each update counts only the
-/// text that it adds.
-private struct PlainTextChunk {
-    /// The offset of the chunk's first UTF-16 code unit in the reply's source.
-    let start: Int
-
-    /// The end of the chunk, up to which its width is counted.
-    private(set) var end: Int
-
-    /// The width of the text from `start` to `end` in half ems.
-    private(set) var halfEms = 0
-
-    /// The number of line endings from `start` to `end`, with a CRLF as one.
-    private(set) var lineEndings = 0
-
-    init(start: Int) {
-        self.start = start
-        end = start
-    }
-
-    /// Adds the width and the line endings of the text from the current end up to a later one.
-    ///
-    /// A CR counts as a line ending and an LF counts unless a CR comes right before it, so a CRLF
-    /// that arrives in two updates still counts once.
-    mutating func count(upTo end: Int, of source: [UInt16]) {
-        guard end > self.end else {
-            return
-        }
-        let added = String(decoding: source[self.end..<end], as: UTF16.self)
-        halfEms += TextCounts(of: added).halfEms
-        for index in self.end..<end
-        where source[index] == 0x0D || (source[index] == 0x0A && source[safe: index - 1] != 0x0D) {
-            lineEndings += 1
-        }
-        self.end = end
-    }
-}
-
 /// The counts of a text that estimate its height before it is laid out.
 ///
-/// Each character counts as it counts in the width that the core gives each segment of a patch.
+/// Each character counts as it counts in the width that the core gives each segment.
 package struct TextCounts: Equatable {
     /// The width of the text in half ems.
     ///

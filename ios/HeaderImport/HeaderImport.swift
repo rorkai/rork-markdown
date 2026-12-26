@@ -200,20 +200,37 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 context: context,
                 sized_font: sizedFont
             )
+            let unitText: [UInt16] = [0x2066, 0x78, 0x2069, 0xFFFC]
             let unitRun = RmdTextRun(
-                shape_ascent: 0,
-                shape_height: 0,
-                end: 0,
+                end: 4,
                 color: 0,
                 background: RMD_NO_INDEX,
                 link: RMD_NO_INDEX,
                 font: 0,
                 is_struck: false,
-                is_underlined: false,
-                is_formula: false,
-                has_shape: false,
-                is_shape_aligned: false
+                is_underlined: false
             )
+            let styledParagraphs = RmdStyledParagraphs(style: style, end: 4)
+            let unitFormula = RmdTextFormula(
+                start: 0,
+                end: 3,
+                identity: 0,
+                fonts: 0,
+                source_font: 0,
+                is_closed: true,
+                is_display: false,
+                shows_source: false
+            )
+            let formulaFonts = RmdFormulaFonts(math: 0, text: formulas.text_fonts)
+            let unitAttachment = RmdTextAttachment(
+                offset: 3,
+                identity: 0,
+                width: 1,
+                height: 1,
+                depth: 0
+            )
+            let shape = RmdTextShape(ascent: 1, height: 1, start: 0, end: 1, is_aligned: true)
+            var unitParagraph = RmdUnitParagraph()
             var unitLayout: OpaquePointer?
             var unitContents = RmdUnitContents()
             var decorations = [RmdUnitRectangle](repeating: RmdUnitRectangle(), count: 4)
@@ -292,19 +309,19 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                     identities.count,
                     &identityCount
                 ),
-                withUnsafePointer(to: displayList) { paragraphs in
-                    withUnsafePointer(to: unitRun) { runs in
-                        var unit = RmdUnit(
-                            paragraphs: paragraphs,
-                            paragraph_count: 1,
-                            runs: runs,
-                            run_count: 1,
-                            scrolls_formulas: true
-                        )
-                        return rmd_unit_layout_create(state, &unit, &unitLayout)
-                    }
-                },
+                withUnit(
+                    text: unitText,
+                    textLength: unitText.count,
+                    run: [unitRun],
+                    paragraphs: [styledParagraphs],
+                    formula: [unitFormula],
+                    formulaFonts: [formulaFonts],
+                    attachment: [unitAttachment],
+                    shape: [shape],
+                    context: context
+                ) { rmd_unit_layout_create(state, $0, &unitLayout) },
                 rmd_unit_layout_contents(unitLayout, &unitContents),
+                rmd_unit_layout_paragraph(unitLayout, 0, &unitParagraph),
                 rmd_unit_layout_decorations(
                     unitLayout,
                     0,
@@ -320,6 +337,49 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
             ]
         }
     }
+}
+
+func withUnit(
+    text: UnsafePointer<UInt16>,
+    textLength: Int,
+    run: UnsafePointer<RmdTextRun>,
+    paragraphs: UnsafePointer<RmdStyledParagraphs>,
+    formula: UnsafePointer<RmdTextFormula>,
+    formulaFonts: UnsafePointer<RmdFormulaFonts>,
+    attachment: UnsafePointer<RmdTextAttachment>,
+    shape: UnsafePointer<RmdTextShape>,
+    context: UnsafeMutableRawPointer?,
+    _ body: (UnsafePointer<RmdUnit>) -> RmdStatus
+) -> RmdStatus {
+    let sizedFont: RmdSizedFontCallback = { _, _, _, _ in false }
+    let splitsLigature: RmdSplitsLigatureCallback = { _, font, text, length, change in
+        guard let text, change < length else { return false }
+        return font == 0 && text[change] == 0x66
+    }
+    var unit = RmdUnit(
+        text: text,
+        text_length: textLength,
+        runs: run,
+        run_count: 1,
+        styled_paragraphs: paragraphs,
+        styled_paragraph_count: 1,
+        formulas: formula,
+        formula_count: 1,
+        formula_fonts: formulaFonts,
+        formula_font_count: 1,
+        attachments: attachment,
+        attachment_count: 1,
+        shapes: shape,
+        shape_count: 1,
+        left_padding: 0,
+        right_padding: 0,
+        context: context,
+        sized_font: sizedFont,
+        splits_ligature: splitsLigature,
+        scrolls_formulas: true,
+        is_plain_text: false
+    )
+    return body(&unit)
 }
 
 func mathExpressionKinds() -> [RmdMathExpressionKind] {
@@ -373,4 +433,70 @@ func callEveryAccessibilityExport(source: [UInt8], display: Bool) -> [RmdStatus]
         fields.allSatisfy { $0 < UInt32.max } ? RMD_OK : RMD_INVALID_ARGUMENT,
         rmd_formula_accessibility_free(&accessibility),
     ]
+}
+
+func recordKinds() -> [RmdRecordKind] {
+    [
+        RmdRecordKind(RMD_RECORD_PARAGRAPH), RmdRecordKind(RMD_RECORD_HEADING),
+        RmdRecordKind(RMD_RECORD_QUOTE), RmdRecordKind(RMD_RECORD_LIST),
+        RmdRecordKind(RMD_RECORD_ITEM), RmdRecordKind(RMD_RECORD_CODE),
+        RmdRecordKind(RMD_RECORD_MATH), RmdRecordKind(RMD_RECORD_TABLE),
+        RmdRecordKind(RMD_RECORD_ROW), RmdRecordKind(RMD_RECORD_CELL),
+        RmdRecordKind(RMD_RECORD_THEMATIC_BREAK), RmdRecordKind(RMD_RECORD_HTML),
+        RmdRecordKind(RMD_RECORD_TEXT), RmdRecordKind(RMD_RECORD_REPLACED),
+        RmdRecordKind(RMD_RECORD_EMPHASIS), RmdRecordKind(RMD_RECORD_STRONG),
+        RmdRecordKind(RMD_RECORD_STRIKETHROUGH), RmdRecordKind(RMD_RECORD_CODE_SPAN),
+        RmdRecordKind(RMD_RECORD_LINK), RmdRecordKind(RMD_RECORD_IMAGE),
+        RmdRecordKind(RMD_RECORD_INLINE_MATH), RmdRecordKind(RMD_RECORD_INLINE_HTML),
+    ]
+}
+
+func partContents() -> [RmdPartContent] {
+    [RMD_PART_TEXT, RMD_PART_MARKER, RMD_PART_CARD]
+}
+
+func partChanges() -> [RmdPartChange] {
+    [RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_UNITS_CHANGED]
+}
+
+func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {
+    var layout: OpaquePointer?
+    var unit: OpaquePointer?
+    var change = RmdReplyChange()
+    var contents = RmdLayoutUnitContents()
+    var isEqual: Bool = false
+    var statuses: [RmdStatus] = [
+        rmd_reply_layout_create(&layout),
+        rmd_reply_layout_update(layout, parser, &change),
+        rmd_reply_layout_show_waiting_text(layout, &change),
+        rmd_reply_layout_show_plain_text(layout, text, text.count, &change),
+    ]
+    let part: RmdChangedPart? = change.part_count > 0 ? change.parts?.pointee : nil
+    let removed: UInt64? = change.removed_count > 0 ? change.removed?.pointee : nil
+    let isPlainText = (part?.id ?? removed ?? 0) & RMD_PLAIN_TEXT_PART != 0
+    let block: UInt64 = (part?.id ?? 0) & (1 << RMD_PART_BLOCK_BITS - 1)
+    statuses += [
+        rmd_reply_layout_unit(layout, part?.index ?? 0, Int(part?.first_unit ?? 0), &unit),
+        rmd_layout_unit_contents(unit, &contents),
+        rmd_layout_unit_is_equal(unit, unit, &isEqual),
+    ]
+    let record: RmdRecord? = contents.records?.pointee
+    let container: RmdContainer? = contents.containers?.pointee
+    let cut: RmdCutContainer? = contents.cuts?.pointee
+    let showsWaitingText = (record?.flags ?? 0) & UInt16(RMD_RECORD_SHOWS_WAITING_TEXT) != 0
+    let numbers: [UInt32] = [
+        record?.values.0 ?? 0, container?.record ?? 0, cut?.first_position ?? 0,
+        change.waiting_start, part?.first_record ?? 0, UInt32(RMD_LINES_PER_UNIT),
+    ]
+    let isKnown =
+        partContents().contains(contents.content)
+        && partChanges().contains(part?.change ?? RMD_PART_NEW)
+        && recordKinds().contains(record?.kind ?? RmdRecordKind(RMD_RECORD_TEXT))
+    statuses += [
+        isKnown && isEqual && isPlainText && !showsWaitingText && block < UInt64(numbers.count)
+            ? RMD_OK : RMD_INVALID_ARGUMENT,
+        rmd_layout_unit_free(&unit),
+        rmd_reply_layout_free(&layout),
+    ]
+    return statuses
 }

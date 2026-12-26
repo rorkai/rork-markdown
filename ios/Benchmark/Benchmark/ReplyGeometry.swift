@@ -343,14 +343,13 @@ enum ReplyGeometry {
                 rows.add(
                     "glyph",
                     "\(unit)/\(range.lowerBound)/\(index)",
-                    ("id", .count(Int(glyph.id))),
-                    ("font", .text(glyph.font.fontName)),
-                    ("size", .number(glyph.font.pointSize)),
-                    ("color", .color(glyph.color)),
-                    ("x", .number(glyph.position.x)),
-                    ("y", .number(glyph.position.y)),
-                    ("line-x", .number(glyph.lineOrigin.x)),
-                    ("line-y", .number(glyph.lineOrigin.y))
+                    [("id", .count(Int(glyph.id)))] + glyph.font + [
+                        ("color", .color(glyph.color)),
+                        ("x", .number(glyph.position.x)),
+                        ("y", .number(glyph.position.y)),
+                        ("line-x", .number(glyph.lineOrigin.x)),
+                        ("line-y", .number(glyph.lineOrigin.y)),
+                    ]
                 )
             }
         }
@@ -370,7 +369,10 @@ enum ReplyGeometry {
 
     private struct Glyph {
         var id: CGGlyph
-        var font: UIFont
+
+        /// The fields of the font that the glyph draws in.
+        var font: [(String, Rows.Value)]
+
         var color: UIColor
         var position: CGPoint
 
@@ -389,10 +391,11 @@ enum ReplyGeometry {
             runs += layout.glyphRuns(on: card, drawingIn: allHeights)
         }
         return runs.flatMap { run in
-            zip(run.glyphs, run.positions).map { glyph, position in
+            let font = Rows.fields(of: run.font)
+            return zip(run.glyphs, run.positions).map { glyph, position in
                 Glyph(
                     id: glyph,
-                    font: run.font,
+                    font: font,
                     color: run.color,
                     position: CGPoint(x: Rows.rounded(position.x), y: Rows.rounded(position.y)),
                     lineOrigin: run.lineOrigin
@@ -439,6 +442,29 @@ enum ReplyGeometry {
                 ("x", .number(frame.origin.x)), ("y", .number(frame.origin.y)),
                 ("width", .number(frame.width)), ("height", .number(frame.height)),
             ]
+        }
+
+        /// Returns the name and the size of a font, with its slant and the values of its variation
+        /// axes if it has them.
+        ///
+        /// Fonts that draw differently can share a name, such as the system font in two optical
+        /// sizes. The axes come from Core Graphics, because `CTFontCopyVariation` reports none for
+        /// some hidden fonts, such as `.ThonburiUI-Bold` (iOS 27.2 simulator, 2026-12-22).
+        static func fields(of font: UIFont) -> [(String, Value)] {
+            var fields: [(String, Value)] = [
+                ("font", .text(font.fontName)), ("size", .number(font.pointSize)),
+            ]
+            let slant = CTFontGetMatrix(font).c
+            if slant != 0 {
+                fields.append(("slant", .number(slant)))
+            }
+            let axes = CTFontCopyGraphicsFont(font, nil).variations as? [String: CGFloat] ?? [:]
+            if !axes.isEmpty {
+                let values = axes.sorted { $0.key < $1.key }
+                    .map { "\($0.key) \(written($0.value))" }
+                fields.append(("axes", .text(values.joined(separator: ", "))))
+            }
+            return fields
         }
 
         /// Returns the look of a box, or no fields for a box that draws nothing.
@@ -520,6 +546,7 @@ enum ReplyGeometry {
             borderWidth: 2
         )
         let serif = UIFont(name: "Georgia", size: standard.body.font.pointSize)
+        let slant = CGAffineTransform(a: 1, b: 0, c: 0.25, d: 1, tx: 0, ty: 0)
         var style = standard
         style.body.lineHeight = .multiple(factor: 1.6)
         style.headings[0].lineHeight = .leading(increase: 14)
@@ -540,7 +567,9 @@ enum ReplyGeometry {
         style.table.lineHeight = .multiple(factor: 1.4)
         style.table.cellPadding = BlockPadding(top: 3, left: 17, bottom: 6, right: 5)
         style.table.card = box
-        style.quoteFont = serif
+        style.quoteFont = serif.map {
+            UIFont(descriptor: $0.fontDescriptor.withMatrix(slant), size: $0.pointSize)
+        }
         style.quoteLineHeight = .leading(increase: 9)
         style.quoteParagraphSpacing = 3
         style.quoteRuleWidth = 6

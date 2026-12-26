@@ -482,6 +482,24 @@ package struct LineGroup: Sendable {
         return Glyph(id: uint16(at: start), cluster: uint16(at: start + 2), x: float(at: start + 4))
     }
 
+    /// Returns whether a run has the same glyphs as a run of another line group, at the same
+    /// distances from the run's left edge and from the baseline.
+    func hasGlyphs(of run: Run, like other: Run, in group: LineGroup) -> Bool {
+        glyphBytes(of: run).elementsEqual(group.glyphBytes(of: other))
+            && verticalOffsetBytes(of: run).elementsEqual(group.verticalOffsetBytes(of: other))
+    }
+
+    private func glyphBytes(of run: Run) -> Slice<LineGroupBytes> {
+        let start = glyphsStart + run.glyphIndices.lowerBound * Self.glyphLength
+        return bytes[start..<start + run.glyphIndices.count * Self.glyphLength]
+    }
+
+    private func verticalOffsetBytes(of run: Run) -> Slice<LineGroupBytes> {
+        let indices = run.verticalOffsetIndices
+        let start = verticalOffsetsStart + indices.lowerBound * Self.verticalOffsetLength
+        return bytes[start..<start + indices.count * Self.verticalOffsetLength]
+    }
+
     /// Returns how far a glyph moves down from the baseline.
     ///
     /// - Parameter index: The vertical offset's index, less than ``verticalOffsetCount``.

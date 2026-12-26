@@ -472,7 +472,7 @@ func quotedTableLooksLikeTheQuote() async throws {
 @Test("VoiceOver reads the number of an item before the table that the item starts with")
 func voiceOverReadsNumbersBesideTables() async throws {
     let table = "| Day | Rain |\n   | --- | --- |\n   | One | 4.2 |"
-    let hosted = try await HostedSurface(text: "1. \(table)\n2. Text", drawsTextWithMetal: false)
+    let hosted = try await HostedSurface(text: "1. \(table)\n2. Text")
     let elements = hosted.surface.accessibilityElements ?? []
     try #require(elements.count == 3)
     #expect((elements[0] as? UIAccessibilityElement)?.accessibilityLabel == "1.")
@@ -485,7 +485,7 @@ func voiceOverReadsNumbersBesideTables() async throws {
 @Test("VoiceOver says whether a task is done that starts with a table")
 func voiceOverReadsTasksBesideTables() async throws {
     let text = "- [x]\n\n  | Day |\n  | --- |\n- [ ] Text"
-    let hosted = try await HostedSurface(text: text, drawsTextWithMetal: false)
+    let hosted = try await HostedSurface(text: text)
     let elements = (hosted.surface.accessibilityElements ?? []).map {
         $0 as? UIAccessibilityElement
     }
@@ -493,7 +493,7 @@ func voiceOverReadsTasksBesideTables() async throws {
     #expect(elements.map { $0?.accessibilityValue } == ["checked", nil, "not checked"])
 
     let russian = "- [x]\n\n  | Спальный мешок и палатка |\n  | --- |"
-    let other = try await HostedSurface(text: russian, drawsTextWithMetal: false)
+    let other = try await HostedSurface(text: russian)
     let task = other.surface.accessibilityElements?.first as? UIAccessibilityElement
     #expect(task?.accessibilityValue == "отмечено")
 }
@@ -508,7 +508,6 @@ func numbersKeepTheirElements() async throws {
     ] {
         let hosted = try await HostedSurface(
             text: text,
-            drawsTextWithMetal: false,
             isComplete: false
         )
         let known = hosted.surface.accessibilityElements?.compactMap { $0 as? NSObject } ?? []

@@ -141,14 +141,10 @@ public import CoreGraphics
 
     /// The height of the laid-out text in points, with estimates for blocks that are not laid out.
     ///
-    /// While a view that shows the document waits for the strips of a change, the height stays
-    /// at the height of the layout that the view shows. It changes, and ``layoutChangeHandler``
-    /// reports it, in the run-loop turn in which the view shows the new layout.
-    ///
     /// Round it up to whole pixels of the display before you give it to a row, as a ``Markdown``
     /// view rounds its own height.
     public var height: CGFloat {
-        reply.layout.shownHeight
+        reply.layout.height
     }
 
     /// Whether ``height`` can still change without a change to the text, the theme or the width.
@@ -156,10 +152,8 @@ public import CoreGraphics
     /// The height is an estimate before the first layout and while blocks wait for layout work
     /// off the main thread. A long text that a parse off the main thread reads also keeps an
     /// estimate until the parse ends. Text after a single `$` that can still be a formula or a
-    /// price is hidden for at most 400 milliseconds, and the height leaves it out. While a view
-    /// waits for the strips of a change, the height is that of the layout the view shows, and it
-    /// changes once the view shows the new layout. Each change of the height reports through
-    /// ``layoutChangeHandler``.
+    /// price is hidden for at most 400 milliseconds, and the height leaves it out. Each change of
+    /// the height reports through ``layoutChangeHandler``.
     public var isHeightEstimated: Bool {
         reply.isHeightEstimated
     }

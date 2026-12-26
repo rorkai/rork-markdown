@@ -1,0 +1,184 @@
+import CRorkMarkdown
+
+/// The parts of a reply that stack from top to bottom, each split into units, as the core follows
+/// them while the reply grows.
+///
+/// The layout is not thread-safe, so one owner calls it from one actor at a time, as it calls the
+/// ``CoreParser`` that the layout follows.
+package final class CoreReplyLayout {
+    private var layout: OpaquePointer?
+
+    /// Creates the layout of an empty reply.
+    ///
+    /// - Throws: ``CoreParser/Failure`` if the core was built for another version of the C ABI or
+    ///   cannot create a layout.
+    package init() throws(CoreParser.Failure) {
+        guard rmd_abi_version() == RMD_ABI_VERSION else {
+            throw CoreParser.Failure(status: RMD_UNSUPPORTED, message: "")
+        }
+        let status = rmd_reply_layout_create(&layout)
+        guard status == RMD_OK, layout != nil else {
+            throw CoreParser.Failure(status: status, message: "")
+        }
+    }
+
+    deinit {
+        _ = rmd_reply_layout_free(&layout)
+    }
+
+    /// Follows the blocks that a parser found.
+    ///
+    /// One call can follow several calls of the parser. The work grows with the end of the reply
+    /// that changed.
+    ///
+    /// - Parameter parser: The parser of the reply. A layout can move on to a new parser of the same
+    ///   generation that no layout has followed yet, and then compares the whole reply with the one
+    ///   that it had.
+    /// - Returns: What changed since the last call.
+    /// - Throws: ``CoreParser/Failure`` if the core fails. The reply needs a new layout then.
+    package func update(to parser: CoreParser) throws(CoreParser.Failure) -> ReplyChange {
+        try parser.withPointer { parser throws(CoreParser.Failure) in
+            try change { rmd_reply_layout_update($0, parser, &$1) }
+        }
+    }
+
+    /// Shows a whole reply as plain text in place of its blocks, after its parser failed.
+    ///
+    /// - Parameter text: The whole text of the reply so far, which starts with the text of the last
+    ///   call. The call splits only the last part again.
+    /// - Returns: What changed since the last call.
+    /// - Throws: ``CoreParser/Failure`` if the core fails.
+    package func showPlainText(_ text: String) throws(CoreParser.Failure) -> ReplyChange {
+        var text = text
+        let result = text.withUTF8 { bytes in
+            Result { () throws(CoreParser.Failure) -> ReplyChange in
+                try change {
+                    rmd_reply_layout_show_plain_text($0, bytes.baseAddress, bytes.count, &$1)
+                }
+            }
+        }
+        return try result.get()
+    }
+
+    /// Shows the text that waits, because it can still turn out to be a formula, until the parser
+    /// knows what it is.
+    ///
+    /// - Returns: What changed, which is nothing when no text waits.
+    /// - Throws: ``CoreParser/Failure`` if the core fails.
+    func showWaitingText() throws(CoreParser.Failure) -> ReplyChange {
+        try change { rmd_reply_layout_show_waiting_text($0, &$1) }
+    }
+
+    private func change(
+        _ export: (OpaquePointer?, inout RmdReplyChange) -> RmdStatus
+    ) throws(CoreParser.Failure) -> ReplyChange {
+        var change = RmdReplyChange()
+        let status = export(layout, &change)
+        guard status == RMD_OK else {
+            throw CoreParser.Failure(status: status, message: "")
+        }
+        var parts: [ReplyChange.Part] = []
+        parts.reserveCapacity(change.part_count)
+        for part in UnsafeBufferPointer(start: change.parts, count: change.part_count) {
+            parts.append(try readPart(part))
+        }
+        return ReplyChange(
+            parts: parts,
+            removed: Array(
+                UnsafeBufferPointer(start: change.removed, count: change.removed_count)
+            ),
+            waitingStart: change.waiting_start == RMD_NO_INDEX ? nil : change.waiting_start
+        )
+    }
+
+    /// Takes the units of a part that changed.
+    private func readPart(
+        _ part: RmdChangedPart
+    ) throws(CoreParser.Failure) -> ReplyChange.Part {
+        var units: [LayoutUnit] = []
+        units.reserveCapacity(part.unit_count - Int(part.first_unit))
+        for index in Int(part.first_unit)..<part.unit_count {
+            var unit: OpaquePointer?
+            let status = rmd_reply_layout_unit(layout, part.index, index, &unit)
+            guard status == RMD_OK, let unit else {
+                throw CoreParser.Failure(status: status, message: "")
+            }
+            units.append(try LayoutUnit(taking: unit))
+        }
+        let change: ReplyChange.Part.Change =
+            switch part.change {
+            case RMD_PART_NEW: .new
+            case RMD_PART_REPLACED: .replaced
+            default: .units(from: Int(part.first_unit), record: Int(part.first_record))
+            }
+        return ReplyChange.Part(
+            id: part.id,
+            index: part.index,
+            change: change,
+            units: units
+        )
+    }
+}
+
+/// Reads the ids that the core gives the parts of a reply.
+///
+/// The first piece of a block has the id of its block. Another piece holds its position among the
+/// pieces of the block in the bits above.
+package enum PartID {
+    /// Returns whether a part holds text that the parser did not read, and so belongs to no block.
+    package static func isPlainText(_ part: UInt64) -> Bool {
+        part & RMD_PLAIN_TEXT_PART != 0
+    }
+
+    /// Returns whether two parts are pieces of the same block.
+    static func areInSameBlock(_ first: UInt64, _ second: UInt64) -> Bool {
+        !isPlainText(first) && !isPlainText(second)
+            && (first ^ second) & (1 << RMD_PART_BLOCK_BITS - 1) == 0
+    }
+
+    /// Returns whether a part is the piece right after another one in the same block.
+    static func isPart(_ part: UInt64, rightAfter other: UInt64) -> Bool {
+        part == other + 1 << RMD_PART_BLOCK_BITS
+    }
+}
+
+/// What changed in the parts of a reply.
+package struct ReplyChange: Sendable {
+    /// A part of the reply that changed.
+    package struct Part: Sendable {
+        /// How a part changed.
+        enum Change: Equatable, Sendable {
+            /// The part is new.
+            case new
+
+            /// Another block or another piece took the place of the part under the same id.
+            case replaced
+
+            /// The units from an index on changed, the first of them at a record of the block.
+            case units(from: Int, record: Int)
+        }
+
+        /// The id of the part, which ``PartID`` describes.
+        package let id: UInt64
+
+        /// The index of the part among all parts of the reply after the change.
+        let index: Int
+
+        let change: Change
+
+        /// The units from the first one that changed to the end of the part, at least one.
+        package let units: [LayoutUnit]
+    }
+
+    /// The parts that changed, from top to bottom.
+    ///
+    /// The other parts keep their order.
+    package var parts: [Part] = []
+
+    /// The ids of the parts that are gone.
+    private(set) var removed: [UInt64] = []
+
+    /// The offset in UTF-16 code units where text starts that no part shows, because it can still
+    /// turn out to be a formula, or `nil` when no text waits.
+    private(set) var waitingStart: UInt32?
+}

@@ -1,11 +1,14 @@
 //! The steps of a case, how a case runs and how a failing case shrinks.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rork_markdown_core::{MathDelimiters, Parser};
+use rork_markdown_core::{MathDelimiters, Parser, Record};
+use rork_markdown_layout::reply::{LayoutUnit, PartChange, ReplyLayout};
 use rork_markdown_oracle::Consumer;
 
 use crate::spec;
@@ -130,6 +133,7 @@ pub fn run(steps: &[Step], math: MathDelimiters) -> Result<(), Failure> {
         parser: Parser::with_math(math),
         math,
         consumer: Consumer::new(),
+        layout: Layout::default(),
         shown: 0,
         reply: Vec::new(),
         step: 0,
@@ -156,6 +160,7 @@ struct Run {
     parser: Parser,
     math: MathDelimiters,
     consumer: Consumer,
+    layout: Layout,
     shown: usize,
     reply: Vec<u8>,
     step: usize,
@@ -167,6 +172,7 @@ impl Run {
             self.step = index;
             self.take(step)?;
             self.compare()?;
+            self.layout.follow(&mut self.parser)?;
         }
         Ok(())
     }
@@ -303,6 +309,127 @@ impl Run {
         }
         Ok(())
     }
+}
+
+/// The layout of the reply, with the parts that a host holds after it applied every change.
+#[derive(Default)]
+struct Layout {
+    reply: ReplyLayout,
+    generation: u64,
+    parts: Vec<Part>,
+}
+
+/// The id of a part of the reply and its units.
+type Part = (u64, Vec<Arc<LayoutUnit>>);
+
+impl Layout {
+    /// Applies what changed in the parser's document, and compares the parts that a host then holds
+    /// with those of a layout that reads the document whole.
+    fn follow(&mut self, parser: &mut Parser) -> Result<(), String> {
+        if self.generation != parser.generation() {
+            self.generation = parser.generation();
+            self.parts.clear();
+        }
+        let mut whole = ReplyLayout::new();
+        let _ = whole.update(&mut parser.clone());
+        let change = self.reply.update(parser);
+        self.parts.retain(|(id, _)| !change.removed.contains(id));
+        for part in &change.parts {
+            let Some((id, units)) = self.reply.part(part.index) else {
+                return Err(format!("the layout has no part {}", part.index));
+            };
+            let units = units.units();
+            if part.change == PartChange::New && part.index <= self.parts.len() {
+                self.parts.insert(part.index, (id, units.to_vec()));
+                continue;
+            }
+            let (from, record) = match part.change {
+                PartChange::Units { from, record } => (from, record),
+                PartChange::New | PartChange::Replaced => (0, 0),
+            };
+            match self.parts.get_mut(part.index) {
+                Some((held, earlier))
+                    if *held == id && from <= earlier.len() && from < units.len() =>
+                {
+                    let mut before = descriptions(earlier);
+                    let mut now = descriptions(units);
+                    before.retain(|&index, _| (index as usize) < record);
+                    now.retain(|&index, _| (index as usize) < record);
+                    if before != now {
+                        return Err(format!(
+                            "part {id} changed before record {record}.\n  before: {before:?}\n  now: {now:?}"
+                        ));
+                    }
+                    earlier.truncate(from);
+                    earlier.extend_from_slice(&units[from..]);
+                }
+                _ => return Err(format!("the change of part {id} names a wrong place")),
+            }
+        }
+        let expected = (0..whole.part_count())
+            .filter_map(|index| whole.part(index))
+            .map(|(id, units)| (id, units.units().to_vec()));
+        let expected: Vec<Part> = expected.collect();
+        if self.parts != expected {
+            return Err(format!(
+                "a host holds other units than a layout of the whole reply.\n  the host: {:?}\n  the layout: {expected:?}",
+                self.parts
+            ));
+        }
+        if self.reply.hidden_wait() != whole.hidden_wait() {
+            return Err("the layout hides other text than one of the whole reply".into());
+        }
+        Ok(())
+    }
+}
+
+/// Describes the records that the units of a part hold, by their indexes in the block.
+///
+/// The records around the units' own ones leave out their sizes and ranges, which follow from what
+/// they hold. The root of a card has the direction of the text around the card.
+fn descriptions(units: &[Arc<LayoutUnit>]) -> BTreeMap<u32, String> {
+    let mut descriptions = BTreeMap::new();
+    for unit in units {
+        let describe = |record: &Record| {
+            let (strings, values) = record.values.split_at(record.kind.string_count());
+            let strings: Vec<_> = strings.iter().map(|&index| unit.string(index)).collect();
+            format!("{:?} {} {values:?} {strings:?}", record.kind, record.flags)
+        };
+        let shared = unit.containers.len() - unit.card_containers.len();
+        let around = unit.card_containers.iter().chain(&unit.records[..shared]);
+        for (place, record) in unit.containers.iter().zip(around) {
+            descriptions
+                .entry(place.record)
+                .or_insert_with(|| format!("{} {place:?}", describe(record)));
+        }
+        for (index, record) in (0..).zip(&unit.records).skip(shared) {
+            let cut = unit.cuts.iter().find(|cut| cut.record == index);
+            let index = unit.first_record + index - u32::try_from(shared).unwrap_or(u32::MAX);
+            let range = record.start..record.end;
+            let start = (range.start - unit.text_start) as usize;
+            let end = (range.end - unit.text_start) as usize;
+            let text = String::from_utf16_lossy(match record.size {
+                1 => &unit.text[start..end],
+                _ => &[],
+            });
+            let (depth, size) = (record.depth, record.size);
+            descriptions.insert(
+                index,
+                format!(
+                    "{} {depth} {size} {range:?} {text:?} {cut:?}",
+                    describe(record)
+                ),
+            );
+        }
+    }
+    if let Some(unit) = units.first() {
+        let root = unit.containers.get(unit.card_containers.len());
+        let root = root.map_or(unit.first_record, |root| root.record);
+        if let (Some(direction), Some(root)) = (unit.direction, descriptions.get_mut(&root)) {
+            let _ = write!(root, " {direction:?}");
+        }
+    }
+    descriptions
 }
 
 /// Returns whether the check compares the content of a reply with what comrak finds.

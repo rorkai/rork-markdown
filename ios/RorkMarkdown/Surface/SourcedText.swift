@@ -41,7 +41,7 @@ struct SourcedText {
     ///
     /// - Parameters:
     ///   - text: The text of the layout.
-    ///   - unit: The records and the source that the layout shows.
+    ///   - unit: The unit that the layout shows.
     ///   - ranges: The UTF-16 offsets in the text of what each record shows, or `nil` for a record
     ///     that shows nothing.
     init(_ text: String, of unit: LayoutUnit, ranges: [Range<Int>?]) {
@@ -49,7 +49,7 @@ struct SourcedText {
         clusters =
             text.utf8.count > self.text.count
             ? GraphemeClusterBoundaries(of: text) : nil
-        let records = unit.block.records
+        let records = unit.records
         var nextShown = Array(repeating: records.count, count: records.count)
         var next = records.count
         for index in records.indices.reversed() {
@@ -62,7 +62,7 @@ struct SourcedText {
         while index < records.count {
             let record = records[index]
             let start = Int(record.start)
-            let end = min(records.count, index + max(1, Int(record.size)))
+            let end = min(records.count, index + record.step)
             guard let content = ranges[index], !content.isEmpty else {
                 index += 1
                 continue
@@ -84,7 +84,7 @@ struct SourcedText {
                 if isWhole {
                     wholeEnd = Int(record.end)
                 } else if record.kind != .item {
-                    append(records[index..<end], of: unit.source, shownAt: content)
+                    append(index..<end, of: records, shownAt: content)
                 }
                 fill(
                     upTo: content.upperBound,
@@ -115,7 +115,7 @@ struct SourcedText {
 
     /// Returns whether a record shows a typeset formula or the box of an image, which come from one
     /// place in their source as a whole.
-    private func showsWhole(_ record: PatchRecord, in content: Range<Int>) -> Bool {
+    private func showsWhole(_ record: UnitRecord, in content: Range<Int>) -> Bool {
         switch record.kind {
         case .math, .inlineMath: !record.isWaitingFormula
         case .image: content.count == 1 && text[content.lowerBound] == 0xFFFC
@@ -135,17 +135,17 @@ struct SourcedText {
     /// leaves out the last line break. A segment with other text than its source comes from its
     /// start.
     private mutating func append(
-        _ records: ArraySlice<PatchRecord>,
-        of source: SourceSpan,
+        _ range: Range<Int>,
+        of records: UnitRecords,
         shownAt content: Range<Int>
     ) {
         var shown: [Int] = []
-        for record in records where record.kind == .text || record.kind == .replaced {
+        for record in records[range] where record.kind.isSegment {
             let isReplaced = record.kind == .replaced
             let units =
                 isReplaced
-                ? Array((record.strings.first ?? "").utf16)
-                : source.units(from: record.start, to: record.end)
+                ? Array(records.string(of: record).utf16)
+                : records.unit.codeUnits(from: record.start, to: record.end)
             var index = 0
             while index < units.count, shown.count < content.count {
                 shown.append(Int(record.start) + (isReplaced ? 0 : index))

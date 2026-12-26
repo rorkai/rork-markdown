@@ -1,0 +1,362 @@
+//! Tests of the exports that split a reply into parts and units.
+
+use super::*;
+
+/// A reply layout from `rmd_reply_layout_create`, which is freed when it is dropped.
+struct Reply(*mut RmdReplyLayout);
+
+impl Reply {
+    fn new() -> Self {
+        let mut layout = MaybeUninit::new(ptr::dangling_mut());
+        // SAFETY: `layout` is aligned storage for a pointer.
+        let status = unsafe { rmd_reply_layout_create(Some(&mut layout)) };
+        assert_eq!(status, RMD_OK);
+        // SAFETY: `rmd_reply_layout_create` writes its output before anything else.
+        Self(unsafe { layout.assume_init() })
+    }
+
+    fn layout(&mut self) -> Option<&mut RmdReplyLayout> {
+        // SAFETY: The pointer came from `rmd_reply_layout_create`, and only `drop` frees it.
+        unsafe { self.0.as_mut() }
+    }
+
+    fn update(&mut self, host: &mut Host) -> (RmdStatus, Change) {
+        let layout = self.layout();
+        // SAFETY: Both objects are valid, and `change` passes aligned storage.
+        change(|output| unsafe { rmd_reply_layout_update(layout, host.parser(), output) })
+    }
+
+    fn show_plain_text(&mut self, text: &str) -> (RmdStatus, Change) {
+        let layout = self.layout();
+        // SAFETY: `text` holds `text.len()` readable bytes, and `change` passes aligned storage.
+        change(|output| unsafe {
+            rmd_reply_layout_show_plain_text(layout, text.as_ptr(), text.len(), output)
+        })
+    }
+
+    fn show_waiting_text(&mut self) -> (RmdStatus, Change) {
+        let layout = self.layout();
+        // SAFETY: The layout is valid, and `change` passes aligned storage.
+        change(|output| unsafe { rmd_reply_layout_show_waiting_text(layout, output) })
+    }
+
+    fn unit(&mut self, part: usize, unit: usize) -> (RmdStatus, *mut RmdLayoutUnit) {
+        let layout = self.layout().map(|layout| &*layout);
+        let mut taken = MaybeUninit::new(ptr::dangling_mut());
+        // SAFETY: The layout is valid, and `taken` is aligned storage for a pointer.
+        let status = unsafe { rmd_reply_layout_unit(layout, part, unit, Some(&mut taken)) };
+        // SAFETY: `rmd_reply_layout_unit` writes its output before anything else.
+        (status, unsafe { taken.assume_init() })
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        // SAFETY: The pointer came from `rmd_reply_layout_create`, and nothing else frees it.
+        let status = unsafe { rmd_reply_layout_free(Some(&mut self.0)) };
+        if !thread::panicking() {
+            assert_eq!(status, RMD_OK);
+            assert!(self.0.is_null());
+        }
+    }
+}
+
+/// A copy of what a change lends.
+#[derive(Debug, PartialEq)]
+struct Change {
+    parts: Vec<RmdChangedPart>,
+    removed: Vec<u64>,
+    waiting_start: u32,
+}
+
+const NO_CHANGE: Change = Change {
+    parts: Vec::new(),
+    removed: Vec::new(),
+    waiting_start: RMD_NO_INDEX,
+};
+
+fn change(
+    call: impl FnOnce(Option<&mut MaybeUninit<RmdReplyChange>>) -> RmdStatus,
+) -> (RmdStatus, Change) {
+    let mut output = MaybeUninit::new(RmdReplyChange {
+        parts: ptr::dangling(),
+        part_count: usize::MAX,
+        removed: ptr::dangling(),
+        removed_count: usize::MAX,
+        waiting_start: 0,
+    });
+    let status = call(Some(&mut output));
+    // SAFETY: Every export writes its outputs before anything else.
+    let output = unsafe { output.assume_init() };
+    let change = Change {
+        // SAFETY: The layout keeps what it lends until the next call that takes it.
+        parts: unsafe { lent(output.parts, output.part_count) },
+        // SAFETY: As above.
+        removed: unsafe { lent(output.removed, output.removed_count) },
+        waiting_start: output.waiting_start,
+    };
+    (status, change)
+}
+
+/// Returns a copy of values that an object lends.
+///
+/// # Safety
+///
+/// `values` points to `count` readable values unless `count` is 0.
+unsafe fn lent<T: Clone>(values: *const T, count: usize) -> Vec<T> {
+    assert_eq!(values.is_null(), count == 0);
+    if count == 0 {
+        return Vec::new();
+    }
+    // SAFETY: The caller guarantees that `values` points to `count` readable values.
+    unsafe { std::slice::from_raw_parts(values, count) }.to_vec()
+}
+
+fn contents(unit: *mut RmdLayoutUnit) -> (RmdStatus, RmdLayoutUnitContents) {
+    let mut contents = MaybeUninit::<RmdLayoutUnitContents>::uninit();
+    // SAFETY: The unit is null or valid, and `contents` is aligned storage.
+    let status = unsafe { rmd_layout_unit_contents(unit.as_ref(), Some(&mut contents)) };
+    // SAFETY: `rmd_layout_unit_contents` writes its output before anything else.
+    (status, unsafe { contents.assume_init() })
+}
+
+fn is_equal(first: *mut RmdLayoutUnit, second: *mut RmdLayoutUnit) -> (RmdStatus, bool) {
+    let mut answer = MaybeUninit::new(true);
+    // SAFETY: The units are null or valid.
+    let (first, second) = unsafe { (first.as_ref(), second.as_ref()) };
+    // SAFETY: The units have not been freed, and `answer` is storage for a `bool`.
+    let status = unsafe { rmd_layout_unit_is_equal(first, second, Some(&mut answer)) };
+    // SAFETY: `rmd_layout_unit_is_equal` writes its output before anything else.
+    (status, unsafe { answer.assume_init() })
+}
+
+fn free(mut unit: *mut RmdLayoutUnit) {
+    // SAFETY: The unit came from `rmd_reply_layout_unit`, and nothing reads it any more.
+    assert_eq!(unsafe { rmd_layout_unit_free(Some(&mut unit)) }, RMD_OK);
+    assert!(unit.is_null());
+}
+
+fn take_patch((status, buffer): (RmdStatus, *mut RmdBuffer)) {
+    assert_eq!(status, RMD_OK);
+    assert!(take(buffer).is_some());
+}
+
+#[test]
+fn a_unit_outlives_its_layout_and_lends_what_it_holds() {
+    let _exclusive = exclusive();
+    let mut host = Host::new();
+    let mut reply = Reply::new();
+    take_patch(host.append(b"1. [a](b)\n2. ```\n   code\n   ```\n"));
+    let (status, change) = reply.update(&mut host);
+    assert_eq!(status, RMD_OK);
+    let ids: Vec<_> = change
+        .parts
+        .iter()
+        .map(|part| (part.index, part.id))
+        .collect();
+    let block = change.parts[0].id;
+    let piece = |position: u64| block | position << RMD_PART_BLOCK_BITS;
+    assert_eq!(ids, [(0, block), (1, piece(1)), (2, piece(2))]);
+    assert!(
+        change
+            .parts
+            .iter()
+            .all(|part| (part.change, part.unit_count) == (RMD_PART_NEW, 1))
+    );
+
+    let (status, first) = reply.unit(0, 0);
+    let (_, card) = reply.unit(2, 0);
+    assert_eq!(status, RMD_OK);
+    drop(reply);
+    let (status, held) = contents(first);
+    assert_eq!(
+        (status, held.block, held.content),
+        (RMD_OK, block, RMD_PART_TEXT)
+    );
+    assert_eq!(
+        (held.first_child, held.end_child, held.marker_digits),
+        (0, 1, 2)
+    );
+    // SAFETY: The unit keeps what it lends until it is freed below.
+    let (records, strings, ends, text) = unsafe {
+        (
+            lent(held.records, held.record_count),
+            lent(held.strings, held.strings_length),
+            lent(held.string_ends, held.string_count),
+            lent(held.text, held.text_length),
+        )
+    };
+    let kinds: Vec<_> = records.iter().map(|record| record.kind).collect();
+    let expected = [
+        RMD_RECORD_LIST,
+        RMD_RECORD_ITEM,
+        RMD_RECORD_PARAGRAPH,
+        RMD_RECORD_LINK,
+        RMD_RECORD_TEXT,
+    ];
+    assert_eq!(kinds, expected);
+    assert_eq!((records[3].start, records[3].end), (3, 9));
+    assert_eq!(records[3].values[..2], [0, 1]);
+    assert_eq!((strings, ends), (b"b".to_vec(), vec![1, 1]));
+    assert_eq!(String::from_utf16(&text).unwrap(), "1. [a](b)\n");
+
+    let (_, held) = contents(card);
+    assert_eq!(
+        (held.content, held.card_container_count),
+        (RMD_PART_CARD, 2)
+    );
+    // SAFETY: As above.
+    let containers = unsafe { lent(held.containers, held.container_count) };
+    assert_eq!(
+        containers[0],
+        RmdContainer {
+            record: 0,
+            position: 1,
+            marker_digits: 2
+        }
+    );
+    assert_eq!(is_equal(first, first), (RMD_OK, true));
+    assert_eq!(is_equal(first, card), (RMD_OK, false));
+    free(first);
+    free(card);
+}
+
+#[test]
+fn a_change_names_the_units_that_changed_and_the_parts_that_are_gone() {
+    let _exclusive = exclusive();
+    let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
+    let mut reply = Reply::new();
+    take_patch(host.append(b"```\none\ntw"));
+    reply.update(&mut host);
+    assert_eq!(reply.update(&mut host), (RMD_OK, NO_CHANGE));
+    take_patch(host.append(b"o\n```\n\nIt costs $5"));
+    let (_, change) = reply.update(&mut host);
+    let [code, paragraph] = change.parts[..] else {
+        panic!("The change names other parts: {change:?}");
+    };
+    let (kind, unit, record) = (code.change, code.first_unit, code.first_record);
+    assert_eq!((kind, unit, record), (RMD_PART_UNITS_CHANGED, 0, 2));
+    assert_eq!((paragraph.change, change.waiting_start), (RMD_PART_NEW, 26));
+
+    let (status, change) = reply.show_waiting_text();
+    assert_eq!((status, change.waiting_start), (RMD_OK, RMD_NO_INDEX));
+    let (_, unit) = reply.unit(1, 0);
+    let (_, held) = contents(unit);
+    // SAFETY: The unit keeps its records until it is freed below.
+    let records = unsafe { lent(held.records, held.record_count) };
+    assert!(
+        records
+            .iter()
+            .any(|record| record.flags & RMD_RECORD_SHOWS_WAITING_TEXT != 0)
+    );
+    free(unit);
+
+    let (status, change) = reply.show_plain_text("all of it");
+    assert_eq!(
+        (status, &*change.removed),
+        (RMD_OK, &[code.id, paragraph.id][..])
+    );
+    assert_eq!(change.parts[0].id, RMD_PLAIN_TEXT_PART);
+}
+
+#[test]
+fn a_null_or_wrong_argument_returns_invalid_and_empties_the_outputs() {
+    let _exclusive = exclusive();
+    let mut host = Host::new();
+    let mut reply = Reply::new();
+    let invalid = (RMD_INVALID_ARGUMENT, NO_CHANGE);
+    // SAFETY: Null arguments are allowed, and `change` passes aligned storage.
+    unsafe {
+        assert_eq!(rmd_reply_layout_create(None), RMD_INVALID_ARGUMENT);
+        assert_eq!(
+            change(|output| rmd_reply_layout_update(None, host.parser(), output)),
+            invalid
+        );
+        let layout = reply.layout();
+        assert_eq!(
+            change(|output| rmd_reply_layout_update(layout, None, output)),
+            invalid
+        );
+        let layout = reply.layout();
+        assert_eq!(
+            change(|output| rmd_reply_layout_show_plain_text(layout, ptr::null(), 1, output)),
+            invalid
+        );
+        assert_eq!(
+            change(|output| rmd_reply_layout_show_waiting_text(None, output)),
+            invalid
+        );
+        assert_eq!(rmd_reply_layout_free(None), RMD_INVALID_ARGUMENT);
+        assert_eq!(rmd_reply_layout_free(Some(&mut ptr::null_mut())), RMD_OK);
+        assert_eq!(rmd_layout_unit_free(None), RMD_INVALID_ARGUMENT);
+        assert_eq!(rmd_layout_unit_free(Some(&mut ptr::null_mut())), RMD_OK);
+    }
+    assert_eq!(reply.unit(0, 0), (RMD_INVALID_ARGUMENT, ptr::null_mut()));
+    let (status, held) = contents(ptr::null_mut());
+    assert_eq!((status, held.record_count), (RMD_INVALID_ARGUMENT, 0));
+    assert_eq!(
+        is_equal(ptr::null_mut(), ptr::null_mut()),
+        (RMD_INVALID_ARGUMENT, false)
+    );
+}
+
+#[cfg(feature = "panic-injection")]
+#[test]
+fn an_injected_panic_empties_the_layout_and_poisons_only_the_parser() {
+    let _exclusive = exclusive();
+    let mut host = Host::new();
+    let mut reply = Reply::new();
+    take_patch(host.append(b"text\n\nmore\n\n"));
+    let (_, change) = reply.update(&mut host);
+    assert_eq!(change.parts.len(), 2);
+
+    let (_, unit) = reply.unit(0, 0);
+    let taken = inject(Function::ReplyLayoutUnit, || reply.unit(0, 0));
+    assert_eq!(taken, (RMD_PANIC, ptr::null_mut()));
+    let (status, held) = inject(Function::LayoutUnitContents, || contents(unit));
+    assert_eq!((status, held.record_count), (RMD_PANIC, 0));
+    let answer = inject(Function::LayoutUnitIsEqual, || is_equal(unit, unit));
+    assert_eq!(answer, (RMD_PANIC, false));
+    let mut freed = unit;
+    // SAFETY: The unit came from `rmd_reply_layout_unit`, and nothing reads it any more.
+    let status = inject(Function::LayoutUnitFree, || unsafe {
+        rmd_layout_unit_free(Some(&mut freed))
+    });
+    assert_eq!((status, freed), (RMD_PANIC, ptr::null_mut()));
+
+    let failed = (RMD_PANIC, NO_CHANGE);
+    let outcome = inject(Function::ReplyLayoutShowWaitingText, || {
+        reply.show_waiting_text()
+    });
+    assert_eq!(outcome, failed);
+    assert_eq!(reply.unit(0, 0).0, RMD_INVALID_ARGUMENT);
+    let (_, change) = reply.update(&mut host);
+    assert_eq!(change.parts.len(), 2);
+    let outcome = inject(Function::ReplyLayoutShowPlainText, || {
+        reply.show_plain_text("text")
+    });
+    assert_eq!(outcome, failed);
+
+    let outcome = inject(Function::ReplyLayoutUpdate, || reply.update(&mut host));
+    assert_eq!(outcome, failed);
+    assert_eq!(reply.update(&mut host), (RMD_POISONED, NO_CHANGE));
+    assert!(
+        host.last_error()
+            .starts_with("rmd_reply_layout_update panicked")
+    );
+
+    let mut layout = MaybeUninit::new(ptr::dangling_mut());
+    // SAFETY: `layout` is aligned storage for a pointer.
+    let status = inject(Function::ReplyLayoutCreate, || unsafe {
+        rmd_reply_layout_create(Some(&mut layout))
+    });
+    // SAFETY: `rmd_reply_layout_create` writes its output before anything else.
+    let created = unsafe { layout.assume_init() };
+    assert_eq!((status, created), (RMD_PANIC, ptr::null_mut()));
+    let mut layout = mem::replace(&mut reply.0, ptr::null_mut());
+    // SAFETY: The layout came from `rmd_reply_layout_create`, and nothing else frees it.
+    let status = inject(Function::ReplyLayoutFree, || unsafe {
+        rmd_reply_layout_free(Some(&mut layout))
+    });
+    assert_eq!((status, layout), (RMD_PANIC, ptr::null_mut()));
+}

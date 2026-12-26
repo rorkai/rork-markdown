@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import UIKit
 
@@ -218,7 +219,6 @@ private let longWord = String(repeating: "wide", count: 40)
 func voiceOverPagesACard(text: String) async throws {
     let hosted = try await HostedSurface(
         text: text,
-        drawsTextWithMetal: false,
         mathDelimiters: .all
     )
     let card = try #require(hosted.surface.cards.first)
@@ -331,6 +331,79 @@ func tilesEndOnPixels() async throws {
     }
 }
 
+/// Returns whether a view that fills a window has the pixels that a new view draws for its reply.
+@MainActor
+private func showsWhatNewViewDraws(
+    _ surface: MarkdownSurfaceView,
+    in window: UIWindow
+) -> Bool {
+    let newSurface = MarkdownSurfaceView(frame: window.bounds)
+    newSurface.reply = surface.reply
+    window.addSubview(newSurface)
+    newSurface.layoutIfNeeded()
+    CATransaction.flush()
+    defer { newSurface.removeFromSuperview() }
+    return Data(layerPixels(of: surface)) == Data(layerPixels(of: newSurface))
+}
+
+@MainActor
+@Test(
+    "Tiles that keep their pictures while a paragraph grows show what a new view draws",
+    arguments: [
+        ("", "Some **bold words** and a [link](https://example.com) with `code` that wrap. "),
+        ("> ", "A quote with a [link](https://example.com), ~~struck~~ words, g\u{332}j\u{332}. "),
+        ("- [x] ", "A task with <u>underlined gjpqy text</u> and a tail that wraps. "),
+        ("", "هذا نص طويل يلتف على عدة أسطر with some Latin في الوسط. "),
+        ("", "Marks e\u{301}\u{302}\u{303}\u{304} above a line of words, then 日本語 and 👩‍👩‍👧‍👦🇫🇷. "),
+    ]
+)
+func tilesKeepPicturesOfUnchangedLines(opening: String, sentence: String) async throws {
+    let text = opening + String(repeating: sentence, count: 30)
+    let window = try makeWindow()
+    window.isHidden = false
+    let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.reply = document.layout
+    window.addSubview(surface)
+    var pictures: [AnyObject] = []
+    var keptPictures = 0
+    for length in stride(from: text.count * 3 / 4, to: text.count, by: 29) {
+        document.update(text: String(text.prefix(length)), isComplete: false)
+        await document.layout.laidOut()
+        surface.layoutIfNeeded()
+        #expect(showsWhatNewViewDraws(surface, in: window), "\(length) characters")
+        let shown = (surface.layer.sublayers ?? []).compactMap { ($0 as? TileLayer)?.contents }
+            .map { $0 as AnyObject }
+        keptPictures += shown.count { picture in pictures.contains { $0 === picture } }
+        pictures = shown
+    }
+    #expect(keptPictures > 0)
+}
+
+/// The color reads the theme on the main actor, because a view resolves the colors of its tiles
+/// only there.
+@MainActor
+@Test("Every tile of a paragraph draws again after a color changes without a change of the traits")
+func tilesFollowColorsThatChangeWithoutTraits() async throws {
+    var theme = UIColor.black
+    var style = TextSize.standard.style
+    style.body.color = UIColor { _ in MainActor.assumeIsolated { theme } }
+    let window = try makeWindow()
+    window.isHidden = false
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    let surface = MarkdownSurfaceView(frame: window.bounds)
+    surface.reply = document.layout
+    window.addSubview(surface)
+    let text = String(repeating: "Several words that fill more than one tile. ", count: 35)
+    for (length, color) in [(text.count - 8, UIColor.black), (text.count, .red)] {
+        theme = color
+        document.update(text: String(text.prefix(length)), isComplete: false)
+        await document.layout.laidOut()
+        surface.layoutIfNeeded()
+        #expect(showsWhatNewViewDraws(surface, in: window))
+    }
+}
+
 @MainActor
 @Test(
     "Every view that shows a reply lays out again after the reply grows, until it stops showing it"
@@ -359,4 +432,35 @@ func everyViewOfAReplyFollowsItsChanges() async {
     await document.layout.laidOut()
     #expect(first.layer.needsLayout())
     #expect(!second.layer.needsLayout())
+}
+
+@MainActor
+@Test("A scroll moves the reply's anchor before the layout pass")
+func scrollMovesTheAnchorBeforeTheLayoutPass() async throws {
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text)
+    hosted.scrollView.contentOffset.y = 900
+    #expect(hosted.document.layout.anchor == 900)
+    hosted.scrollView.contentOffset.y = 0
+    #expect(hosted.document.layout.anchor == 0)
+}
+
+@MainActor
+@Test("VoiceOver finds the text of a unit whose ink lies far above its box where the ink lies")
+func voiceOverFrameCoversInkFarAboveItsUnit() async throws {
+    let marks = String(repeating: "\u{0301}", count: 160)
+    let hosted = try await HostedSurface(
+        text: "An introduction.\n\nA\(marks) rises far above its line.",
+        viewportHeight: 320
+    )
+    let units = hosted.document.layout.allUnits()
+    try #require(units.count == 2)
+    let ink = try #require(units[1].layout.verticalInkExtent)
+    let element = try #require(
+        (hosted.surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+            .first { $0.accessibilityLabel?.hasSuffix("rises far above its line.") == true }
+    )
+    let frame = element.accessibilityFrameInContainerSpace
+    #expect(frame.minY <= units[1].top + ink.lowerBound)
+    #expect(frame.maxY >= units[1].top + units[1].layout.height)
 }

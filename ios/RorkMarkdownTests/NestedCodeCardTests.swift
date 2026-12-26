@@ -293,7 +293,6 @@ func markerSitsBesideTheFirstLineOfItsCard(showsLanguage: Bool) async throws {
     }
     let hosted = try await HostedSurface(
         text: "1. ```swift\n   let a = 1\n   ```\n2. Text",
-        drawsTextWithMetal: false,
         style: style
     )
     let units = hosted.document.layout.allUnits()

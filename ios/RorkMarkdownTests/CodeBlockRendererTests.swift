@@ -67,13 +67,18 @@ func closedBlockCallsRendererOnce() async {
 }
 
 @MainActor
-@Test("A closed code block in a list keeps its view when an empty line spreads the list out")
-func nestedBlockKeepsItsViewInALooseList() async {
+@Test(
+    "A closed code block in a list keeps its view when a new item changes the list",
+    arguments: [
+        ("1. ```swift\n   let a = 1\n   ```\n2. Two", "\n\n3. Three"),
+        ("98. ```swift\n    let a = 1\n    ```\n99. Two", "\n100. Three"),
+    ]
+)
+func nestedBlockKeepsItsView(list: String, item: String) async {
     let probe = RendererProbe()
     let document = ReplyDocument(width: LayoutSample.width, style: TextSize.standard.style)
     document.layout.codeBlockRenderers = [CodeBlockRenderer(CountingRenderer(probe: probe))]
-    let tight = "1. ```swift\n   let a = 1\n   ```\n2. Two"
-    for text in [tight, tight + "\n\n3. Three"] {
+    for text in [list, list + item] {
         document.update(text: text, isComplete: false)
         await document.layout.laidOut()
     }

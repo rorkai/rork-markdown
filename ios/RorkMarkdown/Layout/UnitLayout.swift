@@ -338,6 +338,26 @@ package protocol UnitLayout: AnyObject {
     ///   - traits: The traits that dynamic colors resolve with.
     func draw(lines range: Range<Int>, in context: CGContext, for traits: UITraitCollection)
 
+    /// The color objects that ``draws(lines:like:scale:)`` compares, or none if it always returns
+    /// `false`.
+    ///
+    /// A dynamic color can give another color after a picture was drawn, so what draws the picture
+    /// has to notice that itself.
+    var comparedColors: [UIColor] { get }
+
+    /// Returns whether ``draw(lines:in:for:)`` draws the same for some lines as another layout does
+    /// for its lines at the same indices, so that a picture of those lines can stay.
+    ///
+    /// A layout can return `false` for lines that draw the same. A table row always does.
+    ///
+    /// - Parameters:
+    ///   - range: The indices in ``lines``.
+    ///   - other: An earlier layout of the same unit.
+    ///   - scale: The pixels per point of the display that the picture is for.
+    /// - Returns: `true` only if both layouts have all of the lines and every pixel is the same
+    ///   while ``comparedColors`` give the same colors.
+    func draws(lines range: Range<Int>, like other: any UnitLayout, scale: CGFloat) -> Bool
+
     /// Draws the formula of a card where it lies before a scroll.
     ///
     /// - Parameters:
@@ -367,9 +387,6 @@ package protocol UnitLayout: AnyObject {
     ///   - scale: The pixels per point of the display that the rectangles draw on.
     /// - Returns: The rectangles in the unit's coordinates.
     func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle]
-
-    /// The glyphs and rectangles of all lines as a value that any thread can read.
-    var drawing: any UnitDrawing { get }
 }
 
 extension UnitLayout {
@@ -400,6 +417,18 @@ extension UnitLayout {
         in context: CGContext,
         for traits: UITraitCollection
     ) {}
+
+    package var comparedColors: [UIColor] {
+        []
+    }
+
+    package func draws(
+        lines range: Range<Int>,
+        like other: any UnitLayout,
+        scale: CGFloat
+    ) -> Bool {
+        false
+    }
 
     /// Returns the card on a line.
     ///

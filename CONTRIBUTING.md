@@ -20,7 +20,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make test` | Builds the tests with `make test-build`, then runs them on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, with `LICENSE` and `NOTICE` next to its libraries, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
-| `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. `DEMO_METAL=1` draws the text with Metal. |
+| `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
 | `make reply-geometry` | Writes where everything in a set of replies lies to the folder that `GEOMETRY` names, for a comparison before and after a change to the layout, as [Testing.md](docs/Testing.md#geometry-of-replies) describes. |
 | `make header` | Regenerates the C header of the FFI crate with cbindgen. |
 | `make fixtures` | Writes the patch fixtures in `fixtures/patches` and the display list fixtures in `fixtures/display-lists` again from their cases. |
@@ -37,7 +37,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make check-android` | Builds the Android library with Gradle, runs its unit tests and Android lint, and fails if the release AAR holds a path of the machine that built it. |
 | `make check-header-import` | Type-checks a Swift file that uses every export and constant of the C header, so a header that Swift imports with the wrong types fails. |
 | `make check-panics` | Makes each export of a Release build of the FFI crate panic once and checks what the export leaves behind, as [Testing.md](docs/Testing.md#panics) describes. |
-| `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into the Swift decoder on a simulator and fails if its transcript differs from the Rust one, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
+| `make check-abi` | Builds its programs with `make check-abi-build`, then streams the shared documents through the C ABI into a Swift program on a simulator and fails if the units that it reads differ from those of a Rust program, as [Testing.md](docs/Testing.md#the-c-abi) describes. |
 | `make check-link` | Builds an app that links the core next to a second Rust library and checks that each library keeps its own Rust runtime, which `make check-link-build` does alone, then runs the app on a simulator, as [Testing.md](docs/Testing.md#the-xcframework) describes. |
 | `make check-release` | Builds the zip of a release and an empty app that depends on it, then runs the app on a simulator, without publishing anything. `RELEASE_VERSION` names the version. [Packaging.md](docs/Packaging.md#releasing) describes how to release. |
 | `make check` | Runs `lint`, `check-rust`, `test-layout-release`, `check-header-import`, `check-panics`, `check-android`, `test-check-swift`, `test`, `check-abi`, `check-link` and `docs`. CI selects checks by path and also checks the pull request's title, description and commits. |
@@ -103,7 +103,7 @@ cargo xtask pull-request --title "<title>" --body-file <file>
 
 ## Review
 
-CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust and iOS checks, and a change to the shared patch fixtures runs the Android checks too. An unfamiliar path runs every check.
+CI lints every pull request and every push to `main`. It selects platform checks from the entire pull request or the changes in the push. A change under `docs/` needs no simulator. A change to the Rust core runs the Rust and iOS checks, and a change to the shared patch fixtures runs the Rust and Android checks. An unfamiliar path runs every check.
 
 Both required iOS checks report the result of the whole matrix. When iOS checks apply, look at the Tests and Integration jobs for each version to see which step failed. When they do not apply, both required checks confirm that CI skipped the matrix.
 

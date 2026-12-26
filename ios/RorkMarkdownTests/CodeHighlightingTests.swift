@@ -137,17 +137,17 @@ func replacementOfHighlightedLinesColorsAgain() async {
         schedule: jobs.schedule
     )
     reply.codeHighlighter = CodeHighlighter(highlighter)
-    func show(_ language: String, _ line: String) {
-        reply.show(TestDocument([.code(info: language, lines: [line])]), isComplete: true)
-    }
-    show("swift", "let a")
+    let first = TestDocument([.code(info: "swift", lines: ["let a"])])
+    let otherText = TestDocument([.code(info: "swift", lines: ["var b"])])
+    let otherLanguage = TestDocument([.code(info: "python", lines: ["var b"])])
+    reply.show(first, isComplete: true)
     while jobs.isHoldingAJob {
         jobs.startNext()
     }
     jobs.isHolding = false
-    show("swift", "var b")
+    reply.update(from: first, to: otherText, isComplete: true)
     await reply.laidOut()
-    show("python", "var b")
+    reply.update(from: otherText, to: otherLanguage, isComplete: true)
     await reply.laidOut()
     #expect(
         highlighter.receivedCode == [
@@ -205,11 +205,9 @@ func highlightAcrossUnitsColorsEachUnit() throws {
     )
     let texts = (0..<units.count).map { index in
         BlockText(
-            block: units[index].block,
-            source: units[index].source,
+            records: units[index].records,
             style: TextSize.standard.style,
             width: LayoutSample.width,
-            children: units[index].children,
             codeColors: colors,
             firstCodeLine: index * 32
         )

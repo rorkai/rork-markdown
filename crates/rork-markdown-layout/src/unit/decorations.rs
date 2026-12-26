@@ -460,11 +460,16 @@ struct TouchingSegments {
 /// Returns the strikethroughs or the underlines of a line at a scale, from left to right.
 ///
 /// A segment strikes through its font's x-height at half height, and segments that touch, share a
-/// color and center on the same row of pixels draw as one strikethrough. Underlined segments that
-/// touch and share a color always draw as one underline, which centers where the lowest underline
-/// of their fonts would. Both are as thick as the thickest of their segments. They start where the
-/// first segment that is no whitespace at the end of the line starts, and are as wide as those
-/// segments rounded up to whole points.
+/// color and center on the same row of pixels draw as one strikethrough.
+///
+/// An underline centers where its font asks for it. If it would end below the font's descent
+/// there, as in the Arabic system font, it moves up until it ends within the descent, but never
+/// closer to the baseline than its own thickness. Underlined segments that touch and share a color
+/// draw as one underline, which centers where the lowest underline of their fonts would.
+///
+/// Both kinds are as thick as the thickest of their segments. They start where the first segment
+/// that is no whitespace at the end of the line starts, and are as wide as those segments rounded
+/// up to whole points.
 fn bands(segments: &[Segment], kind: RectangleKind, scale: f64) -> Vec<Band> {
     let is_underline = kind == RectangleKind::Underline;
     let mut pieces: Vec<TouchingSegments> = Vec::new();
@@ -475,7 +480,11 @@ fn bands(segments: &[Segment], kind: RectangleKind, scale: f64) -> Vec<Band> {
         let thickness = (segment.font.underline_thickness * scale).ceil().max(1.0);
         let top = if is_underline {
             let position = -segment.font.underline_position * scale;
-            (position - thickness / 2.0).round().max(thickness)
+            let lowest = (segment.font.descent * scale).floor() - thickness;
+            (position - thickness / 2.0)
+                .round()
+                .min(lowest)
+                .max(thickness)
         } else {
             (-segment.font.x_height / 2.0 * scale - thickness / 2.0).round()
         };

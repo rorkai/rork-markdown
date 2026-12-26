@@ -5,7 +5,7 @@ final class StreamedDocument {
     private let markdown: [UInt16]
     private let endsReply: Bool
     private let parser: CoreParser
-    private var consumer = PatchConsumer()
+    private var layout: CoreReplyLayout
 
     /// The number of UTF-16 code units that the parser has read.
     private(set) var length = 0
@@ -16,15 +16,19 @@ final class StreamedDocument {
     ///   - markdown: The whole source.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
     ///   - endsReply: Whether the reply ends after the source.
+    ///   - earlier: The stream of another source whose reply this one updates, or `nil` for a new
+    ///     reply.
     init(
         _ markdown: String,
         mathDelimiters: MarkdownMathDelimiters = [],
-        endsReply: Bool = true
+        endsReply: Bool = true,
+        after earlier: StreamedDocument? = nil
     ) {
         self.markdown = Array(markdown.utf16)
         self.endsReply = endsReply
         do {
             parser = try CoreParser(mathDelimiters: mathDelimiters)
+            layout = try earlier?.layout ?? CoreReplyLayout()
         } catch {
             preconditionFailure("The core gives no parser: \(error)")
         }
@@ -33,16 +37,6 @@ final class StreamedDocument {
     /// Creates a stream of a document that has not started.
     convenience init(_ document: TestDocument) {
         self.init(String(decoding: document.source, as: UTF16.self))
-    }
-
-    /// The blocks of the text that the parser has read, in document order.
-    var blocks: [PatchBlock] {
-        consumer.blocks
-    }
-
-    /// The source that the parser has read.
-    var source: [UInt16] {
-        consumer.source
     }
 
     /// Whether the parser has read the whole source.
@@ -54,34 +48,45 @@ final class StreamedDocument {
     ///
     /// - Parameter offset: The offset in UTF-16 code units, which moves forward out of a surrogate
     ///   pair.
-    /// - Returns: The changes since the last step.
-    func reveal(upTo offset: Int) -> PatchChanges {
+    /// - Returns: What changed in the parts of the reply since the last step.
+    func reveal(upTo offset: Int) -> ReplyChange {
         var end = min(max(offset, length), markdown.count)
         while end < markdown.count, UTF16.isTrailSurrogate(markdown[end]) {
             end += 1
         }
         let added = String(decoding: markdown[length..<end], as: UTF16.self)
         length = end
-        consumer.append(added)
-        var changes = PatchChanges()
         do {
-            changes.merge(receive(try parser.append(added[...])))
+            try parser.append(added[...])
             if isComplete, endsReply {
-                changes.merge(receive(try parser.finish()))
+                try parser.finish()
             }
         } catch {
             preconditionFailure("The core cannot read the source: \(error)")
         }
-        return changes
+        return readParts()
     }
 
-    private func receive(_ reply: CoreParser.Reply) -> PatchChanges {
-        guard case .patch(let patch) = reply else {
-            return PatchChanges()
+    /// Returns every part of the text that the parser has read, as new ones.
+    func wholeReply() -> ReplyChange {
+        do {
+            layout = try CoreReplyLayout()
+        } catch {
+            preconditionFailure("The core gives no layout: \(error)")
         }
-        let delivery = consumer.receive(patch)
-        precondition(delivery.outcome == .applied, "The patch was not applied: \(delivery)")
-        precondition(consumer.plainTextFrom == nil, "The parser gave up on part of the source.")
-        return delivery.changes
+        return readParts()
+    }
+
+    private func readParts() -> ReplyChange {
+        do {
+            let change = try layout.update(to: parser)
+            precondition(
+                change.parts.allSatisfy { !PartID.isPlainText($0.id) },
+                "The parser gave up on part of the source."
+            )
+            return change
+        } catch {
+            preconditionFailure("The core cannot split the reply: \(error)")
+        }
     }
 }

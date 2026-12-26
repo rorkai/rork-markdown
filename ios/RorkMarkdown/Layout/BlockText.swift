@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import CoreText
 import SwiftUI
 package import UIKit
@@ -240,8 +241,7 @@ package struct BlockText {
     /// It stays empty when the text is built without ``recordRanges``.
     private var markerEnds: [Int: [Int]] = [:]
 
-    private let records: [PatchRecord]
-    private let source: SourceSpan
+    private let records: UnitRecords
 
     /// The style, behind a reference to keep this value small.
     ///
@@ -249,15 +249,10 @@ package struct BlockText {
     /// copies of this value in the stack frame of each.
     private let styleReference: StyleReference
 
-    private var style: LayoutStyle {
+    /// The fonts, colors and spacing of the text.
+    var style: LayoutStyle {
         styleReference.style
     }
-
-    /// The root's children to build, or `nil` for all of them.
-    private let rootChildren: UnitChildren?
-
-    /// What the text leaves out of the lists, items and quotes that a card splits.
-    private let cuts: UnitCuts
 
     /// The colors of the lines of a code block at the root.
     private let codeColors: CodeColors
@@ -282,22 +277,19 @@ package struct BlockText {
     private var paragraphImages = ParagraphImages()
 
     /// The space around the text of the block's root, which the indents include.
-    private var padding = BlockPadding.zero
+    private(set) var padding = BlockPadding.zero
 
-    /// Builds the text of a block from the reply's source.
+    /// Builds the text of a unit or of a table cell.
+    ///
+    /// The items of a unit keep their numbers and markers. An item that starts above a card gets no
+    /// marker in the unit below the card, and the numbers go on from there.
     ///
     /// - Parameters:
-    ///   - block: The block, whose ranges count UTF-16 code units of `source`.
-    ///   - source: The reply's source as UTF-16 code units.
+    ///   - records: The records of the unit or of the cell.
     ///   - style: The fonts, colors and spacing of the text.
     ///   - width: The width in points that the text wraps at. Nested lists stop indenting at two
     ///     fifths of it and quotes at three fifths, so deeply nested text still has room. A heading
     ///     or a code block at the root wraps inside the left and right space of its padding.
-    ///   - children: The positions among the root's children to build, such as the items of a list
-    ///     from the third one on, or `nil` for the whole block. Only lists, code, math and HTML
-    ///     build part of their children. Items keep their numbers and markers.
-    ///   - cuts: What the block lacks of the lists, items and quotes that a card splits. An item
-    ///     that starts above the card gets no marker, and the numbers go on from there.
     ///   - inset: The space in points between the left edge of the reply and the block's padding,
     ///     which a code block inside a list or a quote has.
     ///   - codeColors: The colors of the lines of a code block at the root. Code inside a list or
@@ -311,12 +303,9 @@ package struct BlockText {
     ///   - locatesRecords: Whether to fill ``recordRanges``, which only copying and the fade of new
     ///     text need.
     package init(
-        block: PatchBlock,
-        source: SourceSpan,
+        records: UnitRecords,
         style: LayoutStyle,
         width: CGFloat,
-        children: UnitChildren? = nil,
-        cuts: UnitCuts = UnitCuts(),
         inset: CGFloat = 0,
         codeColors: CodeColors = CodeColors(),
         firstCodeLine: Int = 0,
@@ -324,12 +313,9 @@ package struct BlockText {
         imageRenderer: ImageRenderer? = nil,
         locatesRecords: Bool = false
     ) {
-        records = block.records
-        recordRanges = locatesRecords ? Array(repeating: nil, count: block.records.count) : []
-        self.source = source
+        self.records = records
+        recordRanges = locatesRecords ? Array(repeating: nil, count: records.count) : []
         styleReference = StyleReference(style)
-        rootChildren = children
-        self.cuts = cuts
         self.codeColors = codeColors
         self.firstCodeLine = firstCodeLine
         self.fonts = fonts
@@ -338,7 +324,7 @@ package struct BlockText {
         if let root = records.first {
             var padding = style.blockPadding.value(
                 kind: root.kind,
-                headingLevel: root.kind == .heading ? Int(root.values.first ?? 1) : nil
+                headingLevel: root.kind == .heading ? Int(root.values[0]) : nil
             )
             padding.left += inset
             self.padding = padding
@@ -368,7 +354,7 @@ package struct BlockText {
             appendBlock(at: 0, context: context)
         }
         alignRunsToClusters()
-        if cuts.isMarker, cuts.isRightToLeft {
+        if records.unit.isMarker, records.unit.isRightToLeft {
             runMarkersRightToLeft()
         }
         directThematicBreaks()
@@ -722,7 +708,7 @@ package struct BlockText {
         case .paragraph:
             appendText(of: index, context: context)
         case .heading:
-            let level = Int(record.values.first ?? 1)
+            let level = Int(record.values[0])
             var heading = context
             heading.text = style.heading(level: level)
             if context.isQuoted {
@@ -778,7 +764,7 @@ package struct BlockText {
         let spacing = quoteParagraphSpacing
         let start = nextParagraphStart
         var isFirst = true
-        for child in children(of: index) {
+        for child in records.children(of: index) {
             appendBlock(at: child, context: inner)
             if isFirst {
                 inner.marker = nil
@@ -791,16 +777,16 @@ package struct BlockText {
             appendParagraph(context: inner) { _ in }
         }
         quotedText.append(
-            QuotedText(range: start..<string.length, isStart: cuts.containers[index] == nil)
+            QuotedText(range: start..<string.length, isStart: records.cut(ofRecord: index) == nil)
         )
-        guard !cuts.isMarker else {
+        guard !records.unit.isMarker else {
             return
         }
         quotes.append(
             QuoteSpan(
                 range: NSRange(location: start, length: string.length - start),
                 inset: inset,
-                isOpen: cuts.openQuotes.contains(index)
+                isOpen: records.unit.isOpenQuote(index)
             )
         )
     }
@@ -888,19 +874,24 @@ package struct BlockText {
     private mutating func appendList(at index: Int, context: Context) {
         let list = records[index]
         let isLoose = list.flags & 2 != 0
-        let items = builtChildren(of: index)
+        let items = records.children(of: index)
+        let firstPosition = firstPosition(ofChildrenOf: index)
         let level = context.listLevel + 1
         let look = style.lists[level: level, isOrdered: list.isOrderedList]
         let spacing = isLoose ? look.paragraphSpacing ?? style.paragraphSpacing : 0
         let gutter = Self.gutter(
             of: look,
             numbers: list.isOrderedList
-                ? ListNumbers(of: list, itemCount: childCount(of: index)) : nil,
+                ? ListNumbers(
+                    digits: markerDigits(of: index, itemCount: items.count),
+                    delimiter: list.markerDelimiter
+                )
+                : nil,
             font: context.text.font,
             markers: style.listMarkers,
             fonts: fonts
         )
-        for (position, item) in items {
+        for (position, item) in zip(firstPosition..., items) {
             let start = nextParagraphStart
             defer {
                 locate(item, from: start)
@@ -921,9 +912,7 @@ package struct BlockText {
             if records[item].flags & 1 != 0 {
                 marker = .task(isChecked: records[item].flags & 2 != 0)
             } else if list.isOrderedList {
-                marker = .number(
-                    "\(list.lastNumber(itemCount: position + 1))\(list.markerDelimiter)"
-                )
+                marker = .number("\(Int(list.values[0]) + position)\(list.markerDelimiter)")
             } else {
                 marker = .bullet(Bullet(level: level))
             }
@@ -942,7 +931,7 @@ package struct BlockText {
                 fonts: fonts
             )
             itemContext.marker =
-                cuts.containers[item] == nil
+                records.cut(ofRecord: item) == nil
                 ? Marker(
                     kind: marker,
                     list: look,
@@ -954,7 +943,7 @@ package struct BlockText {
                 itemContext.spacingBefore = spacing
             }
             var isFirst = true
-            for child in children(of: item) {
+            for child in records.children(of: item) {
                 appendBlock(at: child, context: itemContext)
                 if isFirst {
                     itemContext.marker = nil
@@ -1017,7 +1006,7 @@ package struct BlockText {
         }
         var widest = [".", ")"].map { (digits: ListMarkers.minimumDigits, delimiter: $0) }
         if let numbers {
-            widest.append((numbers.last.count, numbers.delimiter))
+            widest.append((numbers.digits, numbers.delimiter))
         }
         lazy var markerFont = monospacedDigits(font)
         let widths = widest.map { number in
@@ -1130,7 +1119,9 @@ package struct BlockText {
                 let marker =
                     isTask
                     ? Marker.Kind.task(isChecked: false)
-                    : numbers.map { .number($0.last + $0.delimiter) }
+                    : numbers.map {
+                        .number(String(repeating: "0", count: $0.digits) + $0.delimiter)
+                    }
                         ?? .bullet(Bullet(level: level))
                 insets.leading = textStart(
                     ofItemWith: marker,
@@ -1153,7 +1144,7 @@ package struct BlockText {
     ///
     /// A formula that splits into units is longer than the core typesets, so it shows its source.
     private func typesetsFormula(at index: Int) -> Bool {
-        index > 0 || rootChildren == nil
+        index > 0 || records.isCell || records.unit.children == nil
     }
 
     /// Returns the color of a display formula, which is that of the text around it unless the style
@@ -1225,12 +1216,12 @@ package struct BlockText {
         content: String
     ) -> (opening: String, closing: String) {
         let record = records[index]
-        let segments = records[(index + 1)..<max(index + 1, index + Int(record.size))]
+        let segments = records[(index + 1)..<(index + record.step)]
         let endsLine = content.last?.isNewline == true
         var opening: String
         var closing: String
         var closesOnItsOwnLine = endsLine
-        switch record.values.first ?? 0 {
+        switch record.values[0] {
         case 1: (opening, closing) = ("$", "$")
         case 2: (opening, closing) = ("$$", "$$")
         case 3: (opening, closing) = ("\\(", "\\)")
@@ -1242,13 +1233,14 @@ package struct BlockText {
         }
         if record.isOpenFormula {
             closing = Self.withoutContainerMarkers(
-                sourceText(segments.last?.end ?? record.end, record.end),
+                records.unit.text(from: segments.last?.end ?? record.end, to: record.end),
                 startsLine: endsLine
             )
             closesOnItsOwnLine = endsLine
         }
         if record.kind == .math {
-            let gap = segments.first.map { sourceText(record.start, $0.start) } ?? ""
+            let gap =
+                segments.first.map { records.unit.text(from: record.start, to: $0.start) } ?? ""
             if gap.contains(where: \.isNewline) {
                 opening += "\n"
             }
@@ -1293,18 +1285,9 @@ package struct BlockText {
     private mutating func appendLines(at index: Int, context: Context) {
         var context = context
         var isFirst = true
-        var text = ""
-        if index == 0, rootChildren != nil {
-            let lines = builtChildren(of: index)
-            if let first = lines.first?.record, let last = lines.last?.record {
-                text = segmentText(in: first..<(last + max(1, Int(records[last].size))))
-            }
-        } else {
-            text = segmentText(of: index)
-        }
         let colorsLines = index == 0 && records[index].kind == .code
         var colors = ColorCache()
-        for (position, line) in Self.lines(of: text).enumerated() {
+        for (position, line) in Self.lines(of: segmentText(of: index)).enumerated() {
             appendParagraph(context: context) { text in
                 let start = text.string.length
                 text.string.append(
@@ -1358,7 +1341,7 @@ package struct BlockText {
             inline.isBold = style.table.headerFont == nil
         }
         appendParagraph(context: context) { text in
-            for cell in text.children(of: index) {
+            for cell in text.records.children(of: index) {
                 let start = text.string.length
                 text.appendInlines(of: cell, inline: inline, style: context.text)
                 text.locate(cell, from: start)
@@ -1453,8 +1436,7 @@ package struct BlockText {
             if text.imageRenderer != nil {
                 text.paragraphImages = ParagraphImages(
                     under: index,
-                    in: text.records,
-                    source: text.source
+                    in: text.records
                 )
             }
             text.appendInlines(of: index, inline: Inline(), style: context.text)
@@ -1563,7 +1545,7 @@ package struct BlockText {
     }
 
     private mutating func appendInlines(of parent: Int, inline: Inline, style text: TextStyle) {
-        for child in children(of: parent) {
+        for child in records.children(of: parent) {
             let record = records[child]
             let start = string.length
             defer {
@@ -1578,7 +1560,7 @@ package struct BlockText {
             case .text:
                 appendSource(of: record, attributes: runAttributes(inline, text))
             case .replaced:
-                append(record.strings.first ?? "", attributes: runAttributes(inline, text))
+                append(records.string(of: record), attributes: runAttributes(inline, text))
             case .emphasis:
                 nested.isItalic = true
                 appendInlines(of: child, inline: nested, style: text)
@@ -1592,9 +1574,9 @@ package struct BlockText {
                 nested.isCode = true
                 appendInlines(of: child, inline: nested, style: text)
             case .link:
-                nested.destination = record.strings.first
+                nested.destination = records.string(of: record)
                 appendInlines(of: child, inline: nested, style: text)
-            case .inlineHTML where inline.isInCell && Self.isLineBreak(record, in: source):
+            case .inlineHTML where inline.isInCell && Self.isLineBreak(record, in: records.unit):
                 append("\n", attributes: runAttributes(inline, text))
             case .image where imageRenderer != nil && !inline.isInCell:
                 appendImage(at: child, inline: inline, style: text)
@@ -1647,8 +1629,8 @@ package struct BlockText {
 
     /// Returns whether inline HTML is a `<br>` tag, in any letter case and with or without a slash
     /// at its end.
-    static func isLineBreak(_ html: PatchRecord, in source: SourceSpan) -> Bool {
-        let tag = source.text(from: html.start, to: html.end).lowercased()
+    static func isLineBreak(_ html: UnitRecord, in unit: LayoutUnit) -> Bool {
+        let tag = unit.text(from: html.start, to: html.end).lowercased()
         guard tag.hasPrefix("<br"), tag.hasSuffix(">") else {
             return false
         }
@@ -1732,10 +1714,10 @@ package struct BlockText {
     }
 
     private mutating func appendSource(
-        of record: PatchRecord,
+        of record: UnitRecord,
         attributes: [NSAttributedString.Key: Any]
     ) {
-        append(sourceText(record.start, record.end), attributes: attributes)
+        append(records.unit.text(from: record.start, to: record.end), attributes: attributes)
     }
 
     /// Appends text, turning each line break into U+2028 so that it stays inside the paragraph.
@@ -1791,59 +1773,33 @@ package struct BlockText {
 
     /// Returns the text of every segment under a record, in order.
     private func segmentText(of index: Int) -> String {
-        segmentText(in: (index + 1)..<max(index + 1, index + Int(records[index].size)))
+        records.text(in: (index + 1)..<(index + records[index].step))
     }
 
-    private func segmentText(in range: Range<Int>) -> String {
-        source.text(of: records[range.clamped(to: records.indices)])
+    /// Returns the position of the first child that this text builds of a record, among all of the
+    /// record's children.
+    private func firstPosition(ofChildrenOf index: Int) -> Int {
+        if index == 0, !records.isCell, let children = records.unit.children {
+            return children.lowerBound
+        }
+        return records.cut(ofRecord: index).map { Int($0.first_position) } ?? 0
     }
 
-    private func sourceText(_ start: UInt32, _ end: UInt32) -> String {
-        source.text(from: start, to: end)
-    }
-
-    /// Returns the children of a record that this text builds, with their positions among all of
-    /// the record's children.
+    /// Returns the number of digits that an ordered list keeps room for.
     ///
-    /// A unit of the root reads only its own children, so laying out a long block unit by unit
-    /// takes time that grows with the block, not with its square.
-    private func builtChildren(of index: Int) -> [(position: Int, record: Int)] {
-        guard let unit = unitChildren(of: index) else {
-            return children(of: index).enumerated().map {
-                (position: $0.offset, record: $0.element)
-            }
+    /// - Parameters:
+    ///   - index: The index of the list's record.
+    ///   - itemCount: The number of items that this text builds, which are all items of a list that
+    ///     the unit holds whole.
+    /// - Returns: The number of digits of the list's last number, which the unit can lack.
+    private func markerDigits(of index: Int, itemCount: Int) -> Int {
+        if let cut = records.cut(ofRecord: index) {
+            return Int(cut.marker_digits)
         }
-        var built: [(position: Int, record: Int)] = []
-        let end = min(index + Int(records[index].size), records.count)
-        var position = unit.positions.lowerBound
-        var record = unit.firstRecord
-        while position < unit.positions.upperBound, record < end {
-            built.append((position: position, record: record))
-            position += 1
-            record += max(1, Int(records[record].size))
+        if index == 0 {
+            return Int(records.unit.contents.marker_digits)
         }
-        return built
-    }
-
-    private func childCount(of index: Int) -> Int {
-        unitChildren(of: index)?.count ?? children(of: index).count
-    }
-
-    /// Returns which children of a record this text builds, or `nil` for all of them.
-    private func unitChildren(of index: Int) -> UnitChildren? {
-        (index == 0 ? rootChildren : nil) ?? cuts.containers[index]
-    }
-
-    /// Returns the positions of a record's children in ``records``.
-    private func children(of index: Int) -> [Int] {
-        var children: [Int] = []
-        let end = index + Int(records[index].size)
-        var position = index + 1
-        while position < min(end, records.count) {
-            children.append(position)
-            position += max(1, Int(records[position].size))
-        }
-        return children
+        return String(Int(records[index].values[0]) + max(0, itemCount - 1)).count
     }
 
     /// How far in points a marker's column may reach past the start of the next one and still

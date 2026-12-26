@@ -6,11 +6,9 @@ package import UIKit
 /// The card of a code block has a row above the code that names its language and copies it. A line
 /// lies between the row and the code.
 ///
-/// While the ``MarkdownSurfaceView`` draws the card in tiles, as it does throughout a sideways
-/// scroll, it adds the tiles of the card's lines to ``contentView``, so the content scrolls
-/// without drawing again. The card then clips the content to its rounded corners and draws its
-/// border above the content. While the surface's strips draw the card, the card draws neither its
-/// background nor its border.
+/// The ``MarkdownSurfaceView`` adds the tiles of the card's lines to ``contentView``, so the content
+/// scrolls without drawing again. The card clips the content to its rounded corners and draws its
+/// border above the content.
 ///
 /// Touches anywhere on the card except the copy button go to the surface below, because the
 /// surface's text interaction selects only text under touches that land on the surface itself.
@@ -56,18 +54,6 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     /// Whether a touch landed on the content and has not lifted yet.
     private(set) var isTouched = false
-
-    /// Whether the card draws its background and border, which it leaves to the surface's strips
-    /// while they draw the card.
-    var drawsCard = true {
-        didSet {
-            guard drawsCard != oldValue else {
-                return
-            }
-            layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
-            updateColors(traits: traitCollection)
-        }
-    }
 
     /// The time at which the card started to fade in with its content, or `nil` when it appeared at
     /// once.
@@ -227,7 +213,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
         if card != block.background {
             card = block.background
             layer.cornerRadius = card?.cornerRadius ?? 0
-            layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
+            layer.borderWidth = card?.borderWidth ?? 0
             updateColors(traits: traits)
         }
         let headerHeight = configureHeader(block, width: frame.width, scale: traits.displayScale)
@@ -275,9 +261,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
         onCopy = nil
         showsCopied = false
         isTouched = false
-        drawsCard = true
         fadeStart = nil
-        contentView.isHidden = false
         scrollToStart()
         let pan = scrollView.panGestureRecognizer
         if let holder = pan.view, holder !== scrollView {
@@ -355,7 +339,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     /// Resolves the card's colors again with new traits.
     func updateColors(traits: UITraitCollection) {
-        layer.backgroundColor = drawsCard ? card?.color.resolvedColor(with: traits).cgColor : nil
+        layer.backgroundColor = card?.color.resolvedColor(with: traits).cgColor
         layer.borderColor = card?.borderColor.resolvedColor(with: traits).cgColor
     }
 

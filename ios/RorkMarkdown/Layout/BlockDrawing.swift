@@ -6,7 +6,7 @@ import UIKit
 ///
 /// The arrays share their storage with the layout, so a copy takes no more memory than the
 /// references. Lines count as in ``UnitLayout/lines``.
-struct BlockDrawing: UnitDrawing {
+struct BlockDrawing: Sendable {
     /// The paragraphs of the block's text, in order.
     var paragraphs: [Paragraph] = []
 
@@ -65,13 +65,6 @@ struct BlockDrawing: UnitDrawing {
     func color(at offset: Int) -> UIColor {
         let index = textColors.partitioningIndex { $0.end > offset }
         return index < textColors.count ? textColors[index].color : textColors.last?.color ?? .black
-    }
-
-    func glyphRuns(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>
-    ) -> [GlyphRun] {
-        lines.ranges.flatMap { glyphRuns(lines: $0, drawingIn: heights, origins: Self.allOrigins) }
     }
 
     /// Returns the glyphs of some of the block's lines, as
@@ -182,25 +175,105 @@ struct BlockDrawing: UnitDrawing {
         return runs
     }
 
-    func rectangles(
-        lines: RangeSet<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        lines.ranges.flatMap { rectangles(lines: $0, drawingIn: heights, scale: scale) }
+    /// Returns whether the text of some lines draws the same as those lines of another block, with
+    /// the same glyphs and rectangles at the same places and in equal colors.
+    ///
+    /// Two lines of ``formulaCards`` draw no text here, so they are alike. The comparison starts
+    /// with the last line, because text that streams in changes the end of a block.
+    func drawsText(onLines lines: Range<Int>, like other: Self, scale: CGFloat) -> Bool {
+        let decorations = decorations(onLines: lines, scale: scale)
+        let otherDecorations = other.decorations(onLines: lines, scale: scale)
+        return lines.reversed().allSatisfy { line in
+            let isOnCard = formulaCards.card(onLine: line) != nil
+            guard isOnCard == (other.formulaCards.card(onLine: line) != nil) else {
+                return false
+            }
+            guard !isOnCard else {
+                return true
+            }
+            let rectangles = textRectangles(
+                onLine: line,
+                decorations: decorations,
+                drawingIn: Self.allHeights,
+                scale: scale
+            )
+            let otherRectangles = other.textRectangles(
+                onLine: line,
+                decorations: otherDecorations,
+                drawingIn: Self.allHeights,
+                scale: scale
+            )
+            return rectangles == otherRectangles && drawsGlyphs(onLine: line, like: other)
+        }
     }
 
-    private func rectangles(
-        lines range: Range<Int>,
-        drawingIn heights: Range<CGFloat>,
-        scale: CGFloat
-    ) -> [TextRectangle] {
-        textRectangles(lines: range, drawingIn: heights, scale: scale)
+    /// Returns whether ``glyphRuns(onLine:drawingIn:origins:)`` gives equal runs for a line of two
+    /// blocks.
+    ///
+    /// It compares what the core stores, because building the runs of both blocks takes several
+    /// times as long.
+    private func drawsGlyphs(onLine index: Int, like other: Self) -> Bool {
+        let line = unit.lines[index]
+        let otherLine = other.unit.lines[index]
+        guard line.offset == otherLine.offset, line.part_count == otherLine.part_count else {
+            return false
+        }
+        let paragraph = paragraphs[Int(line.paragraph)]
+        let otherParagraph = other.paragraphs[Int(otherLine.paragraph)]
+        return zip(line.parts, otherLine.parts).allSatisfy { part, otherPart in
+            let group = paragraph.displayList.lineGroups[part.group]
+            let otherGroup = otherParagraph.displayList.lineGroups[otherPart.group]
+            let placed = group.line(at: part.line)
+            let otherPlaced = otherGroup.line(at: otherPart.line)
+            guard placed.baseline == otherPlaced.baseline,
+                placed.runIndices.count == otherPlaced.runIndices.count
+            else {
+                return false
+            }
+            return zip(placed.runIndices, otherPlaced.runIndices).allSatisfy {
+                let run = group.run(at: $0)
+                let otherRun = otherGroup.run(at: $1)
+                let start = paragraph.start + run.textRange.lowerBound
+                let font = instanceFonts[run.fontInstance]
+                return font === other.instanceFonts[otherRun.fontInstance]
+                    && run.x == otherRun.x && run.textRange.count == otherRun.textRange.count
+                    && start == otherParagraph.start + otherRun.textRange.lowerBound
+                    && group.hasGlyphs(of: run, like: otherRun, in: otherGroup)
+                    && hasColors(of: other, from: start, to: start + max(1, run.textRange.count))
+            }
+        }
+    }
+
+    /// Returns whether the characters between two UTF-16 offsets have the colors that they have in
+    /// another block.
+    private func hasColors(of other: Self, from start: Int, to end: Int) -> Bool {
+        var offset = start
+        var index = textColors.partitioningIndex { $0.end > start }
+        var otherIndex = other.textColors.partitioningIndex { $0.end > start }
+        while offset < end {
+            guard index < textColors.count, otherIndex < other.textColors.count else {
+                return false
+            }
+            let (stretchEnd, color) = textColors[index]
+            let (otherStretchEnd, otherColor) = other.textColors[otherIndex]
+            guard color === otherColor || color == otherColor else {
+                return false
+            }
+            offset = min(stretchEnd, otherStretchEnd)
+            index += stretchEnd == offset ? 1 : 0
+            otherIndex += otherStretchEnd == offset ? 1 : 0
+        }
+        return true
+    }
+
+    /// Returns the rectangles of some of the block's lines, those that move with the text first.
+    func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
+        textRectangles(lines: range, drawingIn: Self.allHeights, scale: scale)
             + shapes.rectangles(lines: range)
     }
 
     /// Returns the rectangles that move with the text of some of the block's lines, as
-    /// ``rectangles(lines:drawingIn:scale:)`` orders them, without those on the lines of
+    /// ``rectangles(lines:scale:)`` orders them, without those on the lines of
     /// ``formulaCards`` and without the rules of formulas that lie outside a band of heights.
     func textRectangles(
         lines range: Range<Int>,

@@ -28,7 +28,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         let arguments = ProcessInfo.processInfo.arguments
-        MarkdownSurfaceView.drawsTextWithMetalByDefault = Scenario.drawsTextWithMetal(arguments)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = BenchmarkViewController(scenarios: Scenario.parse(arguments))
         window.makeKeyAndVisible()

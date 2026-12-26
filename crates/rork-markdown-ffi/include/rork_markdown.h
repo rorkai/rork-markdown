@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 24u
+#define RMD_ABI_VERSION 25u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -55,6 +55,30 @@
 #define RMD_NO_INDEX 4294967295u
 
 /**
+ * The flag of an inline formula whose closing `$` can still arrive and whose text shows meanwhile,
+ * after `rmd_reply_layout_show_waiting_text`.
+ */
+#define RMD_RECORD_SHOWS_WAITING_TEXT (1 << 15)
+
+/**
+ * The number of lines of code, HTML or a long display formula in each unit but the last one.
+ */
+#define RMD_LINES_PER_UNIT 32u
+
+/**
+ * The number of low bits of a part's id that hold the id of its block.
+ *
+ * The bits above them hold the position of the part among the pieces of its block, which is 0 for
+ * a block that stays whole.
+ */
+#define RMD_PART_BLOCK_BITS 40u
+
+/**
+ * The bit that marks the id of a part of plain text, whose low bits hold its position.
+ */
+#define RMD_PLAIN_TEXT_PART (1ull << 63)
+
+/**
  * Bytes that a parser returns, such as a patch or an export.
  *
  * The buffer owns its bytes. Read them with `rmd_buffer_bytes` and free the buffer with
@@ -65,10 +89,10 @@ typedef struct RmdBuffer RmdBuffer;
 /**
  * The layout of one paragraph, as the line groups of its display list.
  *
- * Create one with `rmd_display_list_create` and free it with `rmd_display_list_free`. It owns its
- * bytes, never changes and stays valid after the font state that laid it out is freed. Every
- * call that takes a display list, except the free call, may run on any thread at the same time
- * as others.
+ * Create one with `rmd_display_list_create` and free it with `rmd_display_list_free`. One that
+ * `rmd_unit_layout_paragraph` gives belongs to its unit layout. A display list owns its bytes,
+ * never changes and stays valid after the font state that laid it out is freed. Every call that
+ * takes a display list, except the free call, may run on any thread at the same time as others.
  */
 typedef struct RmdDisplayList RmdDisplayList;
 
@@ -100,6 +124,16 @@ typedef struct RmdFontState RmdFontState;
 typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
 
 /**
+ * One part of a block that lays out on its own, with its own copy of the records, the strings and
+ * the text that it reads.
+ *
+ * `rmd_reply_layout_unit` gives one, and `rmd_layout_unit_free` frees it. It never changes, and it
+ * stays valid after its reply layout changes or is freed. Several threads can read it at once. The
+ * host never reads the fields.
+ */
+typedef struct RmdLayoutUnit RmdLayoutUnit;
+
+/**
  * A streaming parser for one reply.
  *
  * Create one with `rmd_parser_create` and destroy it with `rmd_parser_free`. The host never reads
@@ -108,12 +142,21 @@ typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
 typedef struct RmdParser RmdParser;
 
 /**
- * The lines of a unit and what they draw.
+ * The parts of a reply that stack from top to bottom, each split into units.
+ *
+ * Create one with `rmd_reply_layout_create` and free it with `rmd_reply_layout_free`. A list or a
+ * quote with code blocks or tables inside gives a part for each of its pieces, and every other
+ * block is one part. Text that the parser does not read comes after the blocks, as parts of whole
+ * lines. The host never reads the fields.
+ */
+typedef struct RmdReplyLayout RmdReplyLayout;
+
+/**
+ * The paragraphs and the lines of a unit and what they draw.
  *
  * Create one with `rmd_unit_layout_create` and free it with `rmd_unit_layout_free`. It never
- * changes and stays valid after the font state and the display lists that it came from are freed.
- * Every call that takes one, except the free call, may run on any thread at the same time as
- * others.
+ * changes and stays valid after the font state that it came from is freed. Every call that takes
+ * one, except the free call, may run on any thread at the same time as others.
  */
 typedef struct RmdUnitLayout RmdUnitLayout;
 
@@ -544,12 +587,12 @@ typedef bool (*RmdCascadeFontCallback)(void *context,
  * Picks fonts for text that the fonts of a paragraph's runs cannot show, which is usually a
  * wrapper around Core Text's font fallback.
  *
- * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create`, on the
- * thread that runs that call. Layouts on several threads can call them at the same time, so each
- * one must be safe to call while either runs on another thread. A callback may call
- * `rmd_font_state_add_font` on the same state, such as to add the font it picked and give that
- * font's index, and the core holds no lock of the state while a callback runs. Either callback
- * may be null when the provider has nothing to give that way.
+ * The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
+ * `rmd_unit_layout_create`, on the thread that runs that call. Layouts on several threads can call
+ * them at the same time, so each one must be safe to call while either runs on another thread. A
+ * callback may call `rmd_font_state_add_font` on the same state, such as to add the font it picked
+ * and give that font's index, and the core holds no lock of the state while a callback runs.
+ * Either callback may be null when the provider has nothing to give that way.
  *
  * The core calls `release_context` exactly once, after the last call of either callback has
  * returned. It runs on whichever thread ends the last use of the provider, which is the thread
@@ -630,11 +673,12 @@ typedef void (*RmdLineBreaksCallback)(void *context,
  * Finds line breaks that take a dictionary, which the core does not carry, usually with the
  * platform's own break iterator, such as `CFStringTokenizer` on iOS.
  *
- * The core calls `line_breaks` during `rmd_display_list_create`, on the thread that runs that
- * call, once for each paragraph of its text that has a character of such a script. Layouts on
- * several threads can call it at the same time, so it must be safe to call while it runs on
- * another thread. It calls no function of the core on the state. It may be null, and the core
- * then breaks such text only where UAX #14 lets it without a dictionary, such as after a space.
+ * The core calls `line_breaks` during `rmd_display_list_create` and `rmd_unit_layout_create`, on
+ * the thread that runs that call, each time it lays out a paragraph that has a character of such a
+ * script. Layouts on several threads can call it at the same time, so it must be safe to call
+ * while it runs on another thread. It calls no function of the core on the state. It may be null,
+ * and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
+ * after a space.
  *
  * The core calls `release_context` exactly once, after the last call of `line_breaks` has
  * returned. It runs on whichever thread ends the last use of the iterator, which is the thread
@@ -1104,15 +1148,6 @@ typedef struct {
  */
 typedef struct {
   /**
-   * The distance in points from the baseline up to the top of the shape that the host draws over
-   * the stretch.
-   */
-  double shape_ascent;
-  /**
-   * The height of that shape in points.
-   */
-  double shape_height;
-  /**
    * The offset in UTF-16 code units where the stretch ends. It starts where the one before it
    * ends.
    */
@@ -1141,36 +1176,170 @@ typedef struct {
    * Whether the text is underlined.
    */
   bool is_underlined;
-  /**
-   * Whether the text belongs to a formula, where a line break is a symbol.
-   */
-  bool is_formula;
-  /**
-   * Whether the host draws a shape over the stretch, such as the bullet of a list item, which
-   * the lines around stay clear of.
-   */
-  bool has_shape;
-  /**
-   * Whether the top of the shape moves to the nearest whole point of the unit.
-   */
-  bool is_shape_aligned;
 } RmdTextRun;
 
 /**
- * The paragraphs of a block and the looks of their text.
+ * A stretch of a unit's text whose paragraphs have one style.
  */
 typedef struct {
   /**
-   * The display lists of the paragraphs in the order of the text, each laid out with the
-   * separator that ends its paragraph.
+   * The style of the paragraphs.
    */
-  const RmdDisplayList *const *paragraphs;
+  RmdParagraphStyle style;
   /**
-   * The number of `paragraphs`.
+   * The offset in UTF-16 code units where the stretch ends. It starts where the one before it
+   * ends.
    */
-  size_t paragraph_count;
+  uint32_t end;
+} RmdStyledParagraphs;
+
+/**
+ * A formula in the text of a unit, which lies there as `rmd_display_list_create` describes.
+ *
+ * A line break inside a formula is U+2028, which the core reads as a line feed.
+ */
+typedef struct {
   /**
-   * The runs, which cover the text of all paragraphs in order.
+   * The offset in UTF-16 code units where the formula starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the formula ends.
+   */
+  uint32_t end;
+  /**
+   * The formula's identity, as `RmdFormula` gives it.
+   */
+  uint32_t identity;
+  /**
+   * The index of the formula's fonts in `formula_fonts` of the unit, or `RMD_NO_INDEX` to lay
+   * out its source as text that wraps. The formulas of a paragraph take the fonts of its first
+   * one.
+   */
+  uint32_t fonts;
+  /**
+   * The index of the font that the formula's source takes when it shows, in place of the font of
+   * its runs. A display formula at the start of a paragraph gives it to the whole paragraph.
+   */
+  uint16_t source_font;
+  /**
+   * Whether the formula's closing delimiter has arrived.
+   */
+  bool is_closed;
+  /**
+   * Whether the formula is a display formula rather than an inline one.
+   */
+  bool is_display;
+  /**
+   * Whether the formula shows its source without the core reading it, as `shows_source` of
+   * `RmdFormula` does.
+   */
+  bool shows_source;
+} RmdTextFormula;
+
+/**
+ * The fonts that formulas typeset with, by the indices that `rmd_font_state_add_font` gave them.
+ */
+typedef struct {
+  /**
+   * The math font, a font with a `MATH` table, at the point size of display and text style.
+   */
+  uint16_t math;
+  /**
+   * The fonts of text inside the formulas.
+   */
+  RmdTextFonts text;
+} RmdFormulaFonts;
+
+/**
+ * A box in the text of a unit where the host shows a picture, as `RmdAttachment` describes it.
+ */
+typedef struct {
+  /**
+   * The offset in UTF-16 code units of the attachment's U+FFFC.
+   */
+  uint32_t offset;
+  /**
+   * The attachment's identity, which its piece in the display list keeps.
+   */
+  uint32_t identity;
+  /**
+   * The width of the box in points, at least 0.
+   */
+  float width;
+  /**
+   * The height of the box above the baseline in points.
+   */
+  float height;
+  /**
+   * The depth of the box below the baseline in points, which can be negative but not below the
+   * negative of the height.
+   */
+  float depth;
+} RmdTextAttachment;
+
+/**
+ * A shape that the host draws over a stretch of text, such as the bullet of a list item, which the
+ * lines around stay clear of.
+ */
+typedef struct {
+  /**
+   * The distance in points from the baseline up to the top of the shape.
+   */
+  double ascent;
+  /**
+   * The height of the shape in points.
+   */
+  double height;
+  /**
+   * The offset in UTF-16 code units where the text starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the text ends, which exceeds `start`.
+   */
+  uint32_t end;
+  /**
+   * Whether the top of the shape moves to the nearest whole point of the unit.
+   */
+  bool is_aligned;
+} RmdTextShape;
+
+/**
+ * Tells whether the host's own text engine starts a glyph at a change of look, as Core Text does
+ * where it splits a ligature.
+ *
+ * The core calls it for a glyph whose characters differ in look. `font` is the index of the font
+ * that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's characters
+ * and the letters around them, up to a space, the end of a line or 16 code units on each side. The
+ * form of an Arabic ligature can depend on those letters. `offset` is where the look changes in
+ * `text`. When the callback returns true, the core shapes the letters on both sides apart, and
+ * otherwise the glyph stays whole in the look of its first character. The text is valid only
+ * during the call, and the core holds no lock of the state while the callback runs.
+ */
+typedef bool (*RmdSplitsLigatureCallback)(void *context,
+                                          uint16_t font,
+                                          const uint16_t *text,
+                                          size_t length,
+                                          size_t offset);
+
+/**
+ * The text of a block with everything that decides its layout.
+ *
+ * The paragraphs share one text, in which each of them holds the separator that ends it, a line
+ * feed or U+2029. Offsets count from the start of that text.
+ */
+typedef struct {
+  /**
+   * The text in UTF-16.
+   */
+  const uint16_t *text;
+  /**
+   * The number of code units of `text`.
+   */
+  size_t text_length;
+  /**
+   * The runs, which cover the text in order.
    */
   const RmdTextRun *runs;
   /**
@@ -1178,10 +1347,78 @@ typedef struct {
    */
   size_t run_count;
   /**
+   * The styles of the paragraphs, which cover the text in order. A paragraph takes the style of
+   * its first character.
+   */
+  const RmdStyledParagraphs *styled_paragraphs;
+  /**
+   * The number of `styled_paragraphs`.
+   */
+  size_t styled_paragraph_count;
+  /**
+   * The formulas in the order of the text, each inside one paragraph.
+   */
+  const RmdTextFormula *formulas;
+  /**
+   * The number of `formulas`.
+   */
+  size_t formula_count;
+  /**
+   * The fonts that `formulas` name.
+   */
+  const RmdFormulaFonts *formula_fonts;
+  /**
+   * The number of `formula_fonts`.
+   */
+  size_t formula_font_count;
+  /**
+   * The attachments in the order of the text.
+   */
+  const RmdTextAttachment *attachments;
+  /**
+   * The number of `attachments`.
+   */
+  size_t attachment_count;
+  /**
+   * The shapes in the order of the text, which can lie over one another.
+   */
+  const RmdTextShape *shapes;
+  /**
+   * The number of `shapes`.
+   */
+  size_t shape_count;
+  /**
+   * The space in points left of the text that the indents of the styles hold.
+   */
+  double left_padding;
+  /**
+   * The space in points right of the text that the tail indents of the styles hold.
+   */
+  double right_padding;
+  /**
+   * What `sized_font` and `splits_ligature` work with, such as an object of the host. The caller
+   * keeps it valid until the call returns, and the core never retains or releases it.
+   */
+  void *context;
+  /**
+   * Gives a font of the formulas at another point size, or is null when the host has none to
+   * give.
+   */
+  RmdSizedFontCallback sized_font;
+  /**
+   * Tells which ligatures the core divides, or is null to divide none.
+   */
+  RmdSplitsLigatureCallback splits_ligature;
+  /**
    * Whether a part of a formula that is wider than its line scrolls on a card of its own, so
    * that the ink of the unit leaves that line out.
    */
   bool scrolls_formulas;
+  /**
+   * Whether each character that starts outside ASCII lays out as a question mark and each
+   * formula as its source, which a host asks for when the core cannot lay out the text itself.
+   */
+  bool is_plain_text;
 } RmdUnit;
 
 /**
@@ -1337,7 +1574,7 @@ typedef struct {
    */
   double right;
   /**
-   * The number of the link, or the index of the run with the shape.
+   * The number of the link, or the index of the shape.
    */
   uint32_t source;
   /**
@@ -1385,7 +1622,8 @@ typedef struct {
    */
   size_t link_count;
   /**
-   * Where the runs with a shape lie, in the order of the text.
+   * Where the shapes lie on the lines that hold their first characters, in the order of the
+   * text.
    */
   const RmdTextExtent *shapes;
   /**
@@ -1393,7 +1631,21 @@ typedef struct {
    */
   size_t shape_count;
   /**
-   * About how many bytes of memory the layout takes.
+   * The identities of the formulas that lay out as their source, in the order of the text. A
+   * host that finds an open formula here sets its `shows_source` in each later layout, as
+   * `rmd_display_list_formulas_shown_as_source` describes.
+   */
+  const uint32_t *source_formulas;
+  /**
+   * The number of `source_formulas`.
+   */
+  size_t source_formula_count;
+  /**
+   * The number of paragraphs, which `rmd_unit_layout_paragraph` gives.
+   */
+  size_t paragraph_count;
+  /**
+   * About how many bytes of memory the layout takes apart from its display lists.
    */
   size_t byte_count;
   /**
@@ -1445,6 +1697,313 @@ typedef struct {
    */
   bool is_decorated;
 } RmdUnitContents;
+
+/**
+ * A paragraph of a unit layout, or several that share one display list, which
+ * `rmd_unit_layout_paragraph` gives.
+ */
+typedef struct {
+  /**
+   * The display list, which belongs to the layout and stays valid until the layout is freed. The
+   * caller does not free it.
+   */
+  const RmdDisplayList *display_list;
+  /**
+   * The offset in UTF-16 code units where the paragraph starts in the text of the unit.
+   */
+  uint32_t text_start;
+  /**
+   * The number of code units of the paragraph with the separator that ends it.
+   */
+  uint32_t text_length;
+} RmdUnitParagraph;
+
+/**
+ * How a part of a reply changed.
+ */
+typedef uint32_t RmdPartChange;
+
+/**
+ * A part of the reply that a change touched.
+ */
+typedef struct {
+  /**
+   * The id of the part.
+   */
+  uint64_t id;
+  /**
+   * The index of the part among all parts of the reply after the change.
+   */
+  size_t index;
+  /**
+   * The number of units that the part has after the change, which is at least 1.
+   */
+  size_t unit_count;
+  /**
+   * How the part changed.
+   */
+  RmdPartChange change;
+  /**
+   * The index of the first unit that changed, or 0 unless `change` is
+   * `RMD_PART_UNITS_CHANGED`. If the part only lost units at its end, it is the index of the
+   * last one that stayed.
+   */
+  uint32_t first_unit;
+  /**
+   * The index in the block of the first record that changed, or 0 unless `change` is
+   * `RMD_PART_UNITS_CHANGED`. If the part only lost records at its end, it is the index of the
+   * last one that stayed or of the first one that is gone, which lies past the end.
+   */
+  uint32_t first_record;
+} RmdChangedPart;
+
+/**
+ * What changed in the parts of a reply.
+ *
+ * The pointers stay valid until the reply layout is freed or a call follows the parser or shows
+ * text again, even one that changes nothing. Reading units keeps them valid. Each pointer is null
+ * when its count is 0.
+ */
+typedef struct {
+  /**
+   * The parts that changed, from top to bottom. The other parts keep their order.
+   */
+  const RmdChangedPart *parts;
+  /**
+   * The number of `parts`.
+   */
+  size_t part_count;
+  /**
+   * The ids of the parts that are gone. After a reset of the parser every part is new, and the
+   * list leaves out the earlier ones.
+   */
+  const uint64_t *removed;
+  /**
+   * The number of `removed`.
+   */
+  size_t removed_count;
+  /**
+   * The offset in UTF-16 code units where text starts that no part shows, because it can still
+   * turn out to be a formula, or `RMD_NO_INDEX` when no text waits.
+   */
+  uint32_t waiting_start;
+} RmdReplyChange;
+
+/**
+ * The kind of a record, with the number that `docs/PatchFormat.md` gives it.
+ */
+typedef uint16_t RmdRecordKind;
+
+/**
+ * One node of a unit's tree, as `docs/PatchFormat.md` describes a record.
+ *
+ * The records of a unit are in preorder. Offsets count UTF-16 code units from the start of the
+ * reply.
+ */
+typedef struct {
+  /**
+   * The kind of the record.
+   */
+  RmdRecordKind kind;
+  /**
+   * Flags whose meaning depends on the kind.
+   */
+  uint16_t flags;
+  /**
+   * The depth below the block's root, at most 63.
+   */
+  uint16_t depth;
+  /**
+   * The number of records in the subtree that this record starts.
+   */
+  uint32_t size;
+  /**
+   * The offset where the record's source starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the record's source ends.
+   */
+  uint32_t end;
+  /**
+   * Values whose meaning depends on the kind. A kind with one string holds its index among the
+   * unit's strings at value 0, and a kind with two strings holds the other one at value 1. Only
+   * the first unit of a code block has its info string, which is empty in the others.
+   */
+  uint32_t values[4];
+} RmdRecord;
+
+/**
+ * A list, an item or a quote around the first record of a unit.
+ *
+ * When a block or a card splits into units, its root is the container of each unit too.
+ */
+typedef struct {
+  /**
+   * The index of the container's record in the block.
+   */
+  uint32_t record;
+  /**
+   * The position among the container's children of the child that holds the first record.
+   */
+  uint32_t position;
+  /**
+   * The number of digits that an ordered list keeps room for, or 0 for another container.
+   */
+  uint32_t marker_digits;
+} RmdContainer;
+
+/**
+ * A list, an item or a quote of which a unit lacks the children before a card or after it.
+ */
+typedef struct {
+  /**
+   * The index of the container's record in the unit. Its first child in the unit comes right
+   * after it.
+   */
+  uint32_t record;
+  /**
+   * The position of that child among all of the container's children. An item that is a cut
+   * container started above the card, so the unit draws no marker for it.
+   */
+  uint32_t first_position;
+  /**
+   * The number of digits that an ordered list keeps room for, or 0 for another container.
+   */
+  uint32_t marker_digits;
+} RmdCutContainer;
+
+/**
+ * What a part of a block holds.
+ */
+typedef uint32_t RmdPartContent;
+
+/**
+ * What a unit holds, which `rmd_layout_unit_contents` gives.
+ *
+ * The pointers stay valid until the host frees the unit, and each is null when its count is 0.
+ */
+typedef struct {
+  /**
+   * The id of the block that holds the unit.
+   */
+  uint64_t block;
+  /**
+   * The records around the unit's own ones, outermost first, and then those. They cover only the
+   * unit, so the unit stays the same when the block grows after it.
+   */
+  const RmdRecord *records;
+  /**
+   * The number of `records`.
+   */
+  size_t record_count;
+  /**
+   * The part of the source that the unit covers.
+   */
+  const uint16_t *text;
+  /**
+   * The number of UTF-16 code units in `text`.
+   */
+  size_t text_length;
+  /**
+   * The strings that the records reference, one after the other in UTF-8.
+   */
+  const uint8_t *strings;
+  /**
+   * The number of bytes in `strings`.
+   */
+  size_t strings_length;
+  /**
+   * The offset in `strings` where each string ends and the next one starts.
+   */
+  const uint32_t *string_ends;
+  /**
+   * The number of `string_ends`.
+   */
+  size_t string_count;
+  /**
+   * The records that hold the unit's own ones and that other units can share, outermost first.
+   * Those around a card come first, and `records` lacks them. `records` starts with the others.
+   */
+  const RmdContainer *containers;
+  /**
+   * The number of `containers`.
+   */
+  size_t container_count;
+  /**
+   * The records of the lists, items and quotes around a card, which cover only the unit.
+   */
+  const RmdRecord *card_containers;
+  /**
+   * The number of `card_containers`.
+   */
+  size_t card_container_count;
+  /**
+   * The lists, items and quotes that the unit holds in part, because a card splits them.
+   */
+  const RmdCutContainer *cuts;
+  /**
+   * The number of `cuts`.
+   */
+  size_t cut_count;
+  /**
+   * The indexes in `records` of the quotes that go on below the unit. Their rules reach the
+   * bottom of the unit, where the rules beside the card start.
+   */
+  const uint32_t *open_quotes;
+  /**
+   * The number of `open_quotes`.
+   */
+  size_t open_quote_count;
+  /**
+   * The offset of `text` in the reply.
+   */
+  uint32_t text_start;
+  /**
+   * The index in the block of the unit's first record that no other unit has.
+   */
+  uint32_t first_record;
+  /**
+   * The position of the unit's first child among the children of the root, or `RMD_NO_INDEX` when
+   * the unit does not start with the root of a block or of a card that splits into its children.
+   * That child comes right after the root in `records`.
+   */
+  uint32_t first_child;
+  /**
+   * The position after the unit's last child, or `RMD_NO_INDEX` as for `first_child`.
+   */
+  uint32_t end_child;
+  /**
+   * The number of digits that the block's root keeps room for when it is an ordered list, or 0.
+   */
+  uint32_t marker_digits;
+  /**
+   * The width of the text in half ems.
+   */
+  uint32_t half_ems;
+  /**
+   * The number of paragraphs, headings, table rows and lines of code.
+   */
+  uint32_t paragraph_count;
+  /**
+   * The number of line breaks in the text, hard or soft, with a CRLF as one.
+   */
+  uint32_t line_break_count;
+  /**
+   * What the unit's part of the block holds.
+   */
+  RmdPartContent content;
+  /**
+   * The direction of the text around a card, which decides the side that the card leaves free
+   * and that its markers lie on. It is `RMD_WRITING_DIRECTION_NATURAL` when no text gives one
+   * and in a unit of text.
+   */
+  RmdWritingDirection direction;
+  /**
+   * Whether the unit holds an image outside the cells of a table.
+   */
+  bool has_images;
+} RmdLayoutUnitContents;
 
 /**
  * A part of a text, in UTF-16 code units from the start of the text.
@@ -1875,6 +2434,149 @@ typedef struct {
  * The rectangle is a rule of a formula, such as the line of a fraction.
  */
 #define RMD_RECTANGLE_RULE 4u
+
+/**
+ * A paragraph.
+ */
+#define RMD_RECORD_PARAGRAPH 1
+
+/**
+ * A heading. Flag bit 0 marks a setext heading, and value 0 is the level from 1 to 6.
+ */
+#define RMD_RECORD_HEADING 2
+
+/**
+ * A block quote.
+ */
+#define RMD_RECORD_QUOTE 3
+
+/**
+ * A list. Flag bit 0 marks an ordered list and bit 1 a loose one. Value 0 is the start number of
+ * an ordered list and value 1 the ASCII code of its delimiter.
+ */
+#define RMD_RECORD_LIST 4
+
+/**
+ * A list item. Flag bit 0 marks a task and bit 1 a checked task.
+ */
+#define RMD_RECORD_ITEM 5
+
+/**
+ * A code block. Flag bit 0 marks a fenced block, and its string is the info string.
+ */
+#define RMD_RECORD_CODE 6
+
+/**
+ * A display math block.
+ */
+#define RMD_RECORD_MATH 7
+
+/**
+ * A table. Value 0 is the number of columns.
+ */
+#define RMD_RECORD_TABLE 8
+
+/**
+ * A table row. Flag bit 0 marks the header row.
+ */
+#define RMD_RECORD_ROW 9
+
+/**
+ * A table cell. Value 0 is the alignment, which is 0 for none, 1 for left, 2 for center and 3 for
+ * right.
+ */
+#define RMD_RECORD_CELL 10
+
+/**
+ * A thematic break, which has no children.
+ */
+#define RMD_RECORD_THEMATIC_BREAK 11
+
+/**
+ * A raw HTML block, which holds one segment for each line.
+ */
+#define RMD_RECORD_HTML 12
+
+/**
+ * A segment that shows its source range unchanged.
+ */
+#define RMD_RECORD_TEXT 32
+
+/**
+ * A segment that shows its string instead of its source range.
+ */
+#define RMD_RECORD_REPLACED 33
+
+/**
+ * Emphasis.
+ */
+#define RMD_RECORD_EMPHASIS 34
+
+/**
+ * Strong emphasis.
+ */
+#define RMD_RECORD_STRONG 35
+
+/**
+ * Strikethrough.
+ */
+#define RMD_RECORD_STRIKETHROUGH 36
+
+/**
+ * A code span.
+ */
+#define RMD_RECORD_CODE_SPAN 37
+
+/**
+ * A link. Flag bit 0 marks an autolink. Its strings are the destination and the title.
+ */
+#define RMD_RECORD_LINK 38
+
+/**
+ * An image. Its strings are the destination and the title.
+ */
+#define RMD_RECORD_IMAGE 39
+
+/**
+ * Inline math.
+ */
+#define RMD_RECORD_INLINE_MATH 40
+
+/**
+ * An inline HTML tag, which holds the segments of the tag.
+ */
+#define RMD_RECORD_INLINE_HTML 41
+
+/**
+ * A whole block, or the text of a list or a quote without any code block or table on a card.
+ */
+#define RMD_PART_TEXT 0u
+
+/**
+ * The markers of the list items whose first content is the card in the next part. They belong
+ * beside the card instead of above it.
+ */
+#define RMD_PART_MARKER 1u
+
+/**
+ * A code block or a table inside a list or a quote, on a card of its own.
+ */
+#define RMD_PART_CARD 2u
+
+/**
+ * The reply had no part with this id before.
+ */
+#define RMD_PART_NEW 0u
+
+/**
+ * The part has another content than before, such as a card in place of text.
+ */
+#define RMD_PART_REPLACED 1u
+
+/**
+ * The units from `first_unit` on changed.
+ */
+#define RMD_PART_UNITS_CHANGED 2u
 
 #ifdef __cplusplus
 extern "C" {
@@ -2578,9 +3280,8 @@ RmdStatus rmd_display_list_create(const RmdFontState *state,
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_count` is null or points to aligned storage for a `size_t`, which may be
- * uninitialized.
+ * `display_list` is null or a display list from the core that is not being freed. `out_count` is
+ * null or points to aligned storage for a `size_t`, which may be uninitialized.
  */
 RmdStatus rmd_display_list_line_group_count(const RmdDisplayList *display_list, size_t *out_count);
 
@@ -2596,10 +3297,9 @@ RmdStatus rmd_display_list_line_group_count(const RmdDisplayList *display_list, 
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_bytes` and `out_len` are null or point to aligned storage for their types, which
- * may be uninitialized. The two outputs do not overlap, and nothing else reads or writes them
- * during the call.
+ * `display_list` is null or a display list from the core that is not being freed. `out_bytes` and
+ * `out_len` are null or point to aligned storage for their types, which may be uninitialized. The
+ * two outputs do not overlap, and nothing else reads or writes them during the call.
  */
 RmdStatus rmd_display_list_line_group_bytes(const RmdDisplayList *display_list,
                                             size_t index,
@@ -2625,9 +3325,9 @@ RmdStatus rmd_display_list_line_group_bytes(const RmdDisplayList *display_list,
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_position` is null or points to aligned storage for a text position, which may be
- * uninitialized and which nothing else reads or writes during the call.
+ * `display_list` is null or a display list from the core that is not being freed. `out_position`
+ * is null or points to aligned storage for a text position, which may be uninitialized and which
+ * nothing else reads or writes during the call.
  */
 RmdStatus rmd_display_list_closest_position(const RmdDisplayList *display_list,
                                             RmdPoint point,
@@ -2654,9 +3354,9 @@ RmdStatus rmd_display_list_closest_position(const RmdDisplayList *display_list,
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_rect` is null or points to aligned storage for a rectangle, which may be
- * uninitialized and which nothing else reads or writes during the call.
+ * `display_list` is null or a display list from the core that is not being freed. `out_rect` is
+ * null or points to aligned storage for a rectangle, which may be uninitialized and which nothing
+ * else reads or writes during the call.
  */
 RmdStatus rmd_display_list_caret_rect(const RmdDisplayList *display_list,
                                       RmdTextPosition position,
@@ -2699,11 +3399,11 @@ RmdStatus rmd_display_list_caret_rect(const RmdDisplayList *display_list,
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_rects` points to `capacity` writable selection rectangles unless `capacity` is 0,
- * and they may be uninitialized. `out_count` is null or points to aligned storage for a
- * `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
- * writes them during the call.
+ * `display_list` is null or a display list from the core that is not being freed. `out_rects`
+ * points to `capacity` writable selection rectangles unless `capacity` is 0, and they may be
+ * uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+ * call.
  */
 RmdStatus rmd_display_list_selection_rects(const RmdDisplayList *display_list,
                                            uint32_t start,
@@ -2735,11 +3435,10 @@ RmdStatus rmd_display_list_selection_rects(const RmdDisplayList *display_list,
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_rects` points to `capacity` writable rectangles unless `capacity` is 0, and they
- * may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which
- * may be uninitialized. The outputs do not overlap, and nothing else reads or writes them during
- * the call.
+ * `display_list` is null or a display list from the core that is not being freed. `out_rects`
+ * points to `capacity` writable rectangles unless `capacity` is 0, and they may be uninitialized.
+ * `out_count` is null or points to aligned storage for a `size_t`, which may be uninitialized. The
+ * outputs do not overlap, and nothing else reads or writes them during the call.
  */
 RmdStatus rmd_display_list_line_rects(const RmdDisplayList *display_list,
                                       uint32_t start,
@@ -2771,11 +3470,11 @@ RmdStatus rmd_display_list_line_rects(const RmdDisplayList *display_list,
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_edges` points to `capacity` writable `RmdGraphemeEdges` values unless `capacity` is
- * 0, and they may be uninitialized. `out_count` is null or points to aligned storage for a
- * `size_t`, which may be uninitialized. The outputs do not overlap, and nothing else reads or
- * writes them during the call.
+ * `display_list` is null or a display list from the core that is not being freed. `out_edges`
+ * points to `capacity` writable `RmdGraphemeEdges` values unless `capacity` is 0, and they may be
+ * uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+ * call.
  */
 RmdStatus rmd_display_list_grapheme_edges(const RmdDisplayList *display_list,
                                           size_t line_group,
@@ -2804,11 +3503,11 @@ RmdStatus rmd_display_list_grapheme_edges(const RmdDisplayList *display_list,
  *
  * # Safety
  *
- * `display_list` is null or a display list from `rmd_display_list_create` that is not being
- * freed. `out_identities` points to `capacity` writable `uint32_t` values unless `capacity` is 0,
- * and they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`,
- * which may be uninitialized. The outputs do not overlap, and nothing else reads or writes them
- * during the call.
+ * `display_list` is null or a display list from the core that is not being freed. `out_identities`
+ * points to `capacity` writable `uint32_t` values unless `capacity` is 0, and they may be
+ * uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized. The outputs do not overlap, and nothing else reads or writes them during the
+ * call.
  */
 RmdStatus rmd_display_list_formulas_shown_as_source(const RmdDisplayList *display_list,
                                                     uint32_t *out_identities,
@@ -2835,37 +3534,50 @@ RmdStatus rmd_display_list_formulas_shown_as_source(const RmdDisplayList *displa
 RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
 
 /**
- * Stacks the paragraphs of a unit and places what their text draws besides its glyphs.
+ * Lays out the text of a unit.
  *
- * The paragraphs share one text, in which each holds the separator that ends it, and the offsets of
- * the runs count from its start. A line keeps its paragraph's line spacing below it, the spacing
- * before a paragraph lies above its first line, and the spacing after it below its last line. A
- * line grows above its glyphs by whole points where its ink would reach into the ink of an earlier
- * paragraph, or where a background, a strikethrough, an underline or a shape on it would reach into
- * the ink of an earlier line, or its ink into those of one. The lines below it move down by as
- * much.
+ * The core lays out each paragraph as `rmd_display_list_create` does, with the fonts of the runs.
+ * Paragraphs of one style whose direction is set and that have no space between them, such as the
+ * lines of code, can share a display list. A paragraph whose first line turns out to run from
+ * right to left while its direction is `RMD_WRITING_DIRECTION_NATURAL` has its indents and tab
+ * stops mirrored to the other side, apart from `left_padding` and `right_padding`. A font can join
+ * letters of different looks in one glyph, and `splits_ligature` tells whether the core shapes
+ * them apart. A link that holds the first character of a glyph and ends inside it covers the rest
+ * of the glyph too, up to the next link. A vertical tab lays out as a space, and so does each tab
+ * after the 256th of a paragraph.
  *
- * The caller owns the layout and releases it with `rmd_unit_layout_free`. It keeps no pointer to the
- * unit, the display lists or the state, so those can go before it. The state keeps the bounds of the
- * glyphs that it measures here for the next unit.
+ * The core then stacks the paragraphs and places what their text draws besides its glyphs. A line
+ * keeps its paragraph's line spacing below it, the spacing before a paragraph lies above its first
+ * line, and the spacing after it below its last line. A line grows above its glyphs by whole
+ * points where its ink would reach into the ink of an earlier paragraph, or where a background, a
+ * strikethrough, an underline or a shape on it would reach into the ink of an earlier line, or its
+ * ink into those of one. The lines below it move down by as much.
+ *
+ * The caller owns the layout and releases it with `rmd_unit_layout_free`. It keeps no pointer to
+ * the unit or the state, so those can go before it. The state keeps the bounds of the glyphs that
+ * it measures here for the next unit. The call can run the callbacks that
+ * `rmd_display_list_create` runs.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `state`, `unit` or `out_layout` is null, when an
- * array is null with a nonzero count, and when a paragraph is null. It returns the same when the
- * ends of the runs decrease or the last one is not the length of the text, when a run names a font
- * that the state does not hold, when a shape has a value that is not finite, and when the text has
- * more code units than a `uint32_t` counts. A panic leaves `*out_layout` null, and there is nothing
- * to free.
+ * array is null with a nonzero count, and when the text is not valid UTF-16 or has more code units
+ * than a `uint32_t` counts. It returns the same when the ends of the runs or of the styles
+ * decrease or the last one is not the length of the text, when something names a font that the
+ * state does not hold or fonts that `formula_fonts` lacks, and when a shape is empty or has a
+ * value that is not finite. The formulas, the attachments and the shapes also have to come in
+ * order inside the text, and each formula inside one paragraph. No run, formula or shape may end
+ * or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
+ * the text of a paragraph. A panic leaves `*out_layout` null, and there is nothing to free.
  *
  * # Safety
  *
  * `state` is null or a font state from `rmd_font_state_create` that is not being freed. `unit` is
- * null or points to a readable unit whose `paragraphs` points to `paragraph_count` readable
- * pointers unless `paragraph_count` is 0, and whose `runs` points to `run_count` readable runs
- * unless `run_count` is 0. Each of those pointers is null or holds a display list that
- * `rmd_display_list_create` laid out with `state` and that is not being freed. The unit and its
- * arrays stay unchanged until the call returns. `out_layout` is null or points to aligned storage
- * for a pointer, which may be uninitialized and which nothing else reads or writes until the call
- * returns.
+ * null or points to a readable unit whose arrays point to as many readable values as their counts
+ * tell, unless the count is 0. The style of each of `styled_paragraphs` keeps the promises that
+ * `rmd_display_list_create` asks of its style. The callbacks of the unit keep the promises of
+ * `RmdSizedFontCallback` and `RmdSplitsLigatureCallback` with its `context`. The unit and all that
+ * it points to stay unchanged until the call returns, also while callbacks run. `out_layout` is
+ * null or points to aligned storage for a pointer, which may be uninitialized and which nothing
+ * else reads or writes until the call returns.
  */
 RmdStatus rmd_unit_layout_create(const RmdFontState *state,
                                  const RmdUnit *unit,
@@ -2887,12 +3599,30 @@ RmdStatus rmd_unit_layout_create(const RmdFontState *state,
 RmdStatus rmd_unit_layout_contents(const RmdUnitLayout *layout, RmdUnitContents *out_contents);
 
 /**
+ * Gives a paragraph of a unit layout by its index.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_paragraph` is null and when the
+ * layout has no such paragraph. That and a panic leave the display list of `*out_paragraph` null.
+ *
+ * # Safety
+ *
+ * `layout` is null or a unit layout from `rmd_unit_layout_create` that is not being freed, and
+ * nothing uses the display list of `*out_paragraph` once it is. `out_paragraph` is null or points
+ * to aligned storage for the paragraph, which may be uninitialized and which nothing else reads or
+ * writes during the call.
+ */
+RmdStatus rmd_unit_layout_paragraph(const RmdUnitLayout *layout,
+                                    size_t index,
+                                    RmdUnitParagraph *out_paragraph);
+
+/**
  * Places the strikethroughs and the underlines of some lines of a unit at a scale.
  *
  * They come in the order of the lines, with the strikethroughs of a line before its underlines.
- * They lie on whole pixels from the baseline, and an underline breaks around the ink of the glyphs
- * that cross it. The work grows with the `line_count` lines from `first_line` on, not with the
- * unit, and lines past the last one of the unit have none.
+ * They lie on whole pixels from the baseline, except an underline that joins fonts whose
+ * underlines differ in thickness. Its top and bottom can lie on half pixels. An underline breaks
+ * around the ink of the glyphs that cross it. The work grows with the `line_count` lines from
+ * `first_line` on, not with the unit, and lines past the last one of the unit have none.
  *
  * The call writes up to `capacity` rectangles to `out_rectangles` and sets `*out_count` to the
  * number of rectangles, which can exceed `capacity`. A caller whose array was too small calls again
@@ -2935,6 +3665,157 @@ RmdStatus rmd_unit_layout_decorations(const RmdUnitLayout *layout,
  * pointer from `rmd_unit_layout_contents` is read once the call begins.
  */
 RmdStatus rmd_unit_layout_free(RmdUnitLayout **layout);
+
+/**
+ * Creates the layout of an empty reply.
+ *
+ * On `RMD_OK`, `*out_layout` holds a reply layout that the caller owns and frees with
+ * `rmd_reply_layout_free`. A null `out_layout` returns `RMD_INVALID_ARGUMENT`. A panic leaves
+ * `*out_layout` null, and there is nothing to free.
+ *
+ * # Safety
+ *
+ * `out_layout` is null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_reply_layout_create(RmdReplyLayout **out_layout);
+
+/**
+ * Follows the blocks that a parser found and returns what changed in the parts of the reply.
+ *
+ * The host calls it after the calls that change the parser. One call can follow several of them.
+ * The work grows with the end of the reply that changed, as long as the layout follows the same
+ * parser. A layout can move on to a new parser of the same generation that no layout has followed
+ * yet. It then reads the whole reply and finds what differs.
+ *
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+ * null argument returns `RMD_INVALID_ARGUMENT`, and a parser that an earlier panic poisoned
+ * returns `RMD_POISONED`. The call reads the parser only while it runs. A panic poisons the parser
+ * and leaves the layout empty, without telling which parts are gone.
+ *
+ * # Safety
+ *
+ * `layout` is null or a reply layout from `rmd_reply_layout_create`, and `parser` is null or a
+ * parser from `rmd_parser_create`. No other thread is using either. `out_change` is null or points
+ * to aligned storage for the change, which may be uninitialized.
+ */
+RmdStatus rmd_reply_layout_update(RmdReplyLayout *layout,
+                                  RmdParser *parser,
+                                  RmdReplyChange *out_change);
+
+/**
+ * Shows a whole reply as plain text in place of its blocks, after its parser failed.
+ *
+ * `bytes` holds the UTF-8 text of the reply so far. When the reply grows, the host passes all of
+ * it again, and the call splits only the last part again. A text that does not start with the text
+ * of the last call needs a new layout.
+ *
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says.
+ * `bytes` may be null when `len` is 0. Another null argument returns `RMD_INVALID_ARGUMENT`. The
+ * call keeps no pointer to `bytes`. A panic leaves the layout empty.
+ *
+ * # Safety
+ *
+ * `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+ * `bytes` points to `len` readable bytes unless `len` is 0. `out_change` is null or points to
+ * aligned storage for the change, which may be uninitialized.
+ */
+RmdStatus rmd_reply_layout_show_plain_text(RmdReplyLayout *layout,
+                                           const uint8_t *bytes,
+                                           size_t len,
+                                           RmdReplyChange *out_change);
+
+/**
+ * Shows the text that waits, because it can still turn out to be a formula, until the parser knows
+ * what it is.
+ *
+ * The text starts at the `waiting_start` of the last change. A call while no text waits changes
+ * nothing.
+ *
+ * On `RMD_OK`, `*out_change` holds what changed, for as long as `RmdReplyChange` says. A
+ * null argument returns `RMD_INVALID_ARGUMENT`. A panic leaves the layout empty.
+ *
+ * # Safety
+ *
+ * `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is using.
+ * `out_change` is null or points to aligned storage for the change, which may be uninitialized.
+ */
+RmdStatus rmd_reply_layout_show_waiting_text(RmdReplyLayout *layout, RmdReplyChange *out_change);
+
+/**
+ * Returns a unit of a part.
+ *
+ * On `RMD_OK`, `*out_unit` holds a unit that the caller owns and frees with
+ * `rmd_layout_unit_free`. An index that is not less than the number of parts or units returns
+ * `RMD_INVALID_ARGUMENT`, and so does a null argument. A panic leaves `*out_unit` null.
+ *
+ * # Safety
+ *
+ * `layout` is null or a reply layout from `rmd_reply_layout_create` that no other thread is
+ * changing. `out_unit` is null or points to aligned storage for a pointer, which may be
+ * uninitialized.
+ */
+RmdStatus rmd_reply_layout_unit(const RmdReplyLayout *layout,
+                                size_t part,
+                                size_t unit,
+                                RmdLayoutUnit **out_unit);
+
+/**
+ * Frees a reply layout and sets the caller's pointer to null.
+ *
+ * The units that the caller took from it stay valid. A null `layout` returns
+ * `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and returns `RMD_OK`. If
+ * freeing it panics, the call returns `RMD_PANIC` and the pointer is null anyway.
+ *
+ * # Safety
+ *
+ * `layout` is null or points to a null pointer or to a reply layout from
+ * `rmd_reply_layout_create` that nothing else frees or uses.
+ */
+RmdStatus rmd_reply_layout_free(RmdReplyLayout **layout);
+
+/**
+ * Returns what a unit holds.
+ *
+ * On `RMD_OK`, `*out_contents` holds pointers into the unit, which stay valid until the host frees
+ * the unit. A null argument returns `RMD_INVALID_ARGUMENT`. Several threads may call it for one
+ * unit at once. A panic leaves `*out_contents` without records.
+ *
+ * # Safety
+ *
+ * `unit` is null or a unit from `rmd_reply_layout_unit` that has not been freed. `out_contents` is
+ * null or points to aligned storage for the contents, which may be uninitialized.
+ */
+RmdStatus rmd_layout_unit_contents(const RmdLayoutUnit *unit, RmdLayoutUnitContents *out_contents);
+
+/**
+ * Returns whether two units hold the same records, strings and text at the same offsets, so that
+ * they lay out the same.
+ *
+ * On `RMD_OK`, `*out_is_equal` holds the answer. A null argument returns `RMD_INVALID_ARGUMENT`.
+ * Several threads may call it for one unit at once. A panic leaves `*out_is_equal` false.
+ *
+ * # Safety
+ *
+ * `first` and `second` are null or units from `rmd_reply_layout_unit` that have not been freed.
+ * `out_is_equal` is null or points to storage for a `bool`, which may be uninitialized.
+ */
+RmdStatus rmd_layout_unit_is_equal(const RmdLayoutUnit *first,
+                                   const RmdLayoutUnit *second,
+                                   bool *out_is_equal);
+
+/**
+ * Frees a unit and sets the caller's pointer to null.
+ *
+ * What the unit lent is no longer valid. A null `unit` returns `RMD_INVALID_ARGUMENT`, and a
+ * pointer to a null pointer does nothing and returns `RMD_OK`. If freeing it panics, the call
+ * returns `RMD_PANIC` and the pointer is null anyway. The call may run on any thread.
+ *
+ * # Safety
+ *
+ * `unit` is null or points to a null pointer or to a unit from `rmd_reply_layout_unit` that the
+ * caller owns and that nothing still reads.
+ */
+RmdStatus rmd_layout_unit_free(RmdLayoutUnit **unit);
 
 /**
  * Finds the words that a table column should be wide enough for, in UTF-16 code units. A host
