@@ -1,0 +1,752 @@
+//! The text of a unit as the host gives it, and its way through the typesetter.
+
+use std::borrow::Cow;
+use std::ffi::c_void;
+use std::ops::Range;
+use std::sync::Arc;
+
+use rork_markdown_layout::display_list::{LineGroupContents, WritingDirection};
+use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
+use rork_markdown_layout::unit::{Shape, TextRun};
+use rork_markdown_layout::unit_text::{
+    self, Paragraph, SplitGlyph, StyledParagraphs, TextFont, TextShape, Utf8Offsets,
+};
+
+use super::formulas::{Formulas, Typeset};
+use super::{
+    LayoutFonts, ParagraphText, RMD_NO_INDEX, RmdAttachment, RmdDisplayList, RmdFontState,
+    RmdFormula, RmdFormulas, RmdParagraphStyle, RmdSizedFontCallback, RmdTextFonts, RmdTextRun,
+    unwrapped, values,
+};
+use crate::{RMD_INVALID_ARGUMENT, RmdStatus};
+
+/// The most times that a paragraph looks for glyphs to divide, which bounds the work for a
+/// paragraph where each one divided joins letters in another.
+const MAX_DIVISION_PASSES: usize = 4;
+
+/// A stretch of a unit's text whose paragraphs have one style.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdStyledParagraphs {
+    /// The style of the paragraphs.
+    pub style: RmdParagraphStyle,
+    /// The offset in UTF-16 code units where the stretch ends. It starts where the one before it
+    /// ends.
+    pub end: u32,
+}
+
+/// The fonts that formulas typeset with, by the indices that `rmd_font_state_add_font` gave them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdFormulaFonts {
+    /// The math font, a font with a `MATH` table, at the point size of display and text style.
+    pub math: u16,
+    /// The fonts of text inside the formulas.
+    pub text: RmdTextFonts,
+}
+
+/// A formula in the text of a unit, which lies there as `rmd_display_list_create` describes.
+///
+/// A line break inside a formula is U+2028, which the core reads as a line feed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct RmdTextFormula {
+    /// The offset in UTF-16 code units where the formula starts.
+    pub start: u32,
+    /// The offset where the formula ends.
+    pub end: u32,
+    /// The formula's identity, as `RmdFormula` gives it.
+    pub identity: u32,
+    /// The index of the formula's fonts in `formula_fonts` of the unit, or `RMD_NO_INDEX` to lay
+    /// out its source as text that wraps. The formulas of a paragraph take the fonts of its first
+    /// one.
+    pub fonts: u32,
+    /// The index of the font that the formula's source takes when it shows, in place of the font of
+    /// its runs. A display formula at the start of a paragraph gives it to the whole paragraph.
+    pub source_font: u16,
+    /// Whether the formula's closing delimiter has arrived.
+    pub is_closed: bool,
+    /// Whether the formula is a display formula rather than an inline one.
+    pub is_display: bool,
+    /// Whether the formula shows its source without the core reading it, as `shows_source` of
+    /// `RmdFormula` does.
+    pub shows_source: bool,
+}
+
+/// A box in the text of a unit where the host shows a picture, as `RmdAttachment` describes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdTextAttachment {
+    /// The offset in UTF-16 code units of the attachment's U+FFFC.
+    pub offset: u32,
+    /// The attachment's identity, which its piece in the display list keeps.
+    pub identity: u32,
+    /// The width of the box in points, at least 0.
+    pub width: f32,
+    /// The height of the box above the baseline in points.
+    pub height: f32,
+    /// The depth of the box below the baseline in points, which can be negative but not below the
+    /// negative of the height.
+    pub depth: f32,
+}
+
+/// A shape that the host draws over a stretch of text, such as the bullet of a list item, which the
+/// lines around stay clear of.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdTextShape {
+    /// The distance in points from the baseline up to the top of the shape.
+    pub ascent: f64,
+    /// The height of the shape in points.
+    pub height: f64,
+    /// The offset in UTF-16 code units where the text starts.
+    pub start: u32,
+    /// The offset where the text ends, which exceeds `start`.
+    pub end: u32,
+    /// Whether the top of the shape moves to the nearest whole point of the unit.
+    pub is_aligned: bool,
+}
+
+/// Tells whether the host's own text engine starts a glyph at a change of look, as Core Text does
+/// where it splits a ligature.
+///
+/// The core calls it for a glyph whose characters differ in look. `font` is the index of the font
+/// that draws the glyph. `text` holds `length` UTF-16 code units, which are the glyph's characters
+/// and the letters around them, up to a space, the end of a line or 16 code units on each side. The
+/// form of an Arabic ligature can depend on those letters. `offset` is where the look changes in
+/// `text`. When the callback returns true, the core shapes the letters on both sides apart, and
+/// otherwise the glyph stays whole in the look of its first character. The text is valid only
+/// during the call, and the core holds no lock of the state while the callback runs.
+pub type RmdSplitsLigatureCallback = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        font: u16,
+        text: *const u16,
+        length: usize,
+        offset: usize,
+    ) -> bool,
+>;
+
+/// The text of a block with everything that decides its layout.
+///
+/// The paragraphs share one text, in which each of them holds the separator that ends it, a line
+/// feed or U+2029. Offsets count from the start of that text.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdUnit {
+    /// The text in UTF-16.
+    pub text: *const u16,
+    /// The number of code units of `text`.
+    pub text_length: usize,
+    /// The runs, which cover the text in order.
+    pub runs: *const RmdTextRun,
+    /// The number of `runs`.
+    pub run_count: usize,
+    /// The styles of the paragraphs, which cover the text in order. A paragraph takes the style of
+    /// its first character.
+    pub styled_paragraphs: *const RmdStyledParagraphs,
+    /// The number of `styled_paragraphs`.
+    pub styled_paragraph_count: usize,
+    /// The formulas in the order of the text, each inside one paragraph.
+    pub formulas: *const RmdTextFormula,
+    /// The number of `formulas`.
+    pub formula_count: usize,
+    /// The fonts that `formulas` name.
+    pub formula_fonts: *const RmdFormulaFonts,
+    /// The number of `formula_fonts`.
+    pub formula_font_count: usize,
+    /// The attachments in the order of the text.
+    pub attachments: *const RmdTextAttachment,
+    /// The number of `attachments`.
+    pub attachment_count: usize,
+    /// The shapes in the order of the text, which can lie over one another.
+    pub shapes: *const RmdTextShape,
+    /// The number of `shapes`.
+    pub shape_count: usize,
+    /// The space in points left of the text that the indents of the styles hold.
+    pub left_padding: f64,
+    /// The space in points right of the text that the tail indents of the styles hold.
+    pub right_padding: f64,
+    /// What `sized_font` and `splits_ligature` work with, such as an object of the host. The caller
+    /// keeps it valid until the call returns, and the core never retains or releases it.
+    pub context: *mut c_void,
+    /// Gives a font of the formulas at another point size, or is null when the host has none to
+    /// give.
+    pub sized_font: RmdSizedFontCallback,
+    /// Tells which ligatures the core divides, or is null to divide none.
+    pub splits_ligature: RmdSplitsLigatureCallback,
+    /// Whether a part of a formula that is wider than its line scrolls on a card of its own, so
+    /// that the ink of the unit leaves that line out.
+    pub scrolls_formulas: bool,
+    /// Whether each character that starts outside ASCII lays out as a question mark and each
+    /// formula as its source, which a host asks for when the core cannot lay out the text itself.
+    pub is_plain_text: bool,
+}
+
+/// A unit's text and all that lies in it, read from the pointers of an [`RmdUnit`].
+pub(super) struct UnitText<'a> {
+    pub(super) text: &'a [u16],
+    pub(super) runs: Vec<TextRun>,
+    pub(super) styles: Vec<StyledParagraphs<'a>>,
+    pub(super) formulas: &'a [RmdTextFormula],
+    pub(super) formula_fonts: &'a [RmdFormulaFonts],
+    pub(super) attachments: &'a [RmdTextAttachment],
+    pub(super) shapes: Vec<TextShape>,
+    /// The space left and right of the text.
+    pub(super) padding: (f64, f64),
+    pub(super) context: *mut c_void,
+    pub(super) sized_font: RmdSizedFontCallback,
+    pub(super) splits_ligature: RmdSplitsLigatureCallback,
+    pub(super) scrolls_formulas: bool,
+    pub(super) is_plain_text: bool,
+}
+
+/// The formulas and the attachments of one paragraph, and the changes of look inside it.
+#[derive(Clone, Copy)]
+struct Contents<'a> {
+    formulas: &'a [RmdTextFormula],
+    attachments: &'a [RmdTextAttachment],
+    changes: &'a [u32],
+}
+
+/// The paragraphs of a unit after the typesetter, with the fonts that their text took.
+#[derive(Default)]
+pub(super) struct TypesetParagraphs {
+    pub(super) paragraphs: Vec<ParagraphLayout>,
+    pub(super) fonts: Vec<TextFont>,
+    pub(super) split_glyphs: Vec<SplitGlyph>,
+    pub(super) formulas_shown_as_source: Vec<u32>,
+}
+
+/// A paragraph of a unit, with the offsets of its text.
+#[derive(Debug)]
+pub(super) struct ParagraphLayout {
+    pub(super) display_list: RmdDisplayList,
+    pub(super) range: Range<u32>,
+}
+
+impl<'a> UnitText<'a> {
+    /// Reads the arrays of a unit, or returns `None` when one is null with a nonzero count or
+    /// `styles` is `None`.
+    ///
+    /// # Safety
+    ///
+    /// Each array of `unit` points to as many readable values as its count tells, unless that is 0,
+    /// and they stay unchanged for `'a`.
+    pub(super) unsafe fn new(
+        unit: &RmdUnit,
+        styles: Option<Vec<StyledParagraphs<'a>>>,
+    ) -> Option<Self> {
+        // SAFETY: The caller guarantees what `values` asks for, and `values` checks the null
+        // pointers.
+        let (text, runs, formulas, formula_fonts, attachments, shapes) = unsafe {
+            (
+                values(unit.text, unit.text_length)?,
+                values(unit.runs, unit.run_count)?,
+                values(unit.formulas, unit.formula_count)?,
+                values(unit.formula_fonts, unit.formula_font_count)?,
+                values(unit.attachments, unit.attachment_count)?,
+                values(unit.shapes, unit.shape_count)?,
+            )
+        };
+        Some(Self {
+            text,
+            runs: runs.iter().map(TextRun::from).collect(),
+            styles: styles?,
+            formulas,
+            formula_fonts,
+            attachments,
+            shapes: shapes
+                .iter()
+                .map(|shape| TextShape {
+                    range: shape.start..shape.end,
+                    shape: Shape {
+                        ascent: shape.ascent,
+                        height: shape.height,
+                        is_aligned: shape.is_aligned,
+                    },
+                })
+                .collect(),
+            padding: (unit.left_padding, unit.right_padding),
+            context: unit.context,
+            sized_font: unit.sized_font,
+            splits_ligature: unit.splits_ligature,
+            scrolls_formulas: unit.scrolls_formulas,
+            is_plain_text: unit.is_plain_text,
+        })
+    }
+
+    /// Returns whether everything that names an offset or a font names one that exists, in the
+    /// order of the text. `font_count` is the number of fonts in the state.
+    ///
+    /// The formulas of a paragraph are checked against its text when it lays out.
+    fn is_valid(&self, font_count: usize) -> bool {
+        let is_font = |font: u16| usize::from(font) < font_count;
+        let is_boundary = |offset: u32| unit_text::is_boundary(self.text, offset);
+        let length = u32::try_from(self.text.len()).ok();
+        let mut formula_end = 0;
+        let mut next_attachment = 0;
+        let mut shape_start = 0;
+        Some(self.runs.last().map_or(0, |run| run.end)) == length
+            && self.runs.windows(2).all(|pair| pair[0].end <= pair[1].end)
+            && self
+                .runs
+                .iter()
+                .all(|run| is_font(run.font) && is_boundary(run.end))
+            && self.formula_fonts.iter().all(|fonts| {
+                let text = &fonts.text;
+                [
+                    fonts.math,
+                    text.regular,
+                    text.bold,
+                    text.italic,
+                    text.bold_italic,
+                    text.sans_serif,
+                    text.monospace,
+                ]
+                .into_iter()
+                .all(is_font)
+            })
+            && self.formulas.iter().all(|formula| {
+                let follows = formula_end <= formula.start && formula.start <= formula.end;
+                formula_end = formula.end;
+                follows
+                    && is_boundary(formula.start)
+                    && is_boundary(formula.end)
+                    && is_font(formula.source_font)
+                    && (formula.fonts == RMD_NO_INDEX || self.fonts_of(formula).is_some())
+            })
+            && self.attachments.iter().all(|attachment| {
+                let follows = next_attachment <= attachment.offset;
+                next_attachment = attachment.offset.saturating_add(1);
+                follows && Some(attachment.offset) < length
+            })
+            && self.shapes.iter().all(|shape| {
+                let follows = shape_start <= shape.range.start;
+                shape_start = shape.range.start;
+                follows
+                    && !shape.range.is_empty()
+                    && Some(shape.range.end) <= length
+                    && is_boundary(shape.range.start)
+                    && is_boundary(shape.range.end)
+                    && shape.shape.ascent.is_finite()
+                    && shape.shape.height.is_finite()
+            })
+    }
+
+    fn fonts_of(&self, formula: &RmdTextFormula) -> Option<&RmdFormulaFonts> {
+        self.formula_fonts.get(usize::try_from(formula.fonts).ok()?)
+    }
+
+    /// Returns the formulas of a paragraph with their fonts, or an error when they do not fit its
+    /// text.
+    fn formulas<'l>(
+        &self,
+        fonts: &RmdFormulaFonts,
+        list: &'l [RmdFormula],
+        text: &str,
+    ) -> Result<Formulas<'l>, RmdStatus> {
+        let input = RmdFormulas {
+            formulas: list.as_ptr(),
+            formula_count: list.len(),
+            math_font: fonts.math,
+            text_fonts: fonts.text,
+            style: 0,
+            error_style: 0,
+            rule_color: 0,
+            context: self.context,
+            sized_font: self.sized_font,
+        };
+        Formulas::new(&input, list, text).ok_or(RMD_INVALID_ARGUMENT)
+    }
+
+    /// Returns the changes of look where the core divides the glyphs of `glyphs`, apart from those
+    /// in `known`.
+    fn divisions(&self, glyphs: &[SplitGlyph], known: &[u32]) -> Vec<u32> {
+        let Some(callback) = self.splits_ligature else {
+            return Vec::new();
+        };
+        let is_divided = |glyph: &&SplitGlyph| {
+            let word = unit_text::word_around(self.text, &glyph.range);
+            let text = part(self.text, &word);
+            let change = (glyph.change - word.start) as usize;
+            // SAFETY: `rmd_unit_layout_create` requires the callback to keep the promises of
+            // `RmdSplitsLigatureCallback` with its context during the call. The text is readable
+            // until the call returns, and no lock of the state is held.
+            unsafe { callback(self.context, glyph.font, text.as_ptr(), text.len(), change) }
+        };
+        glyphs
+            .iter()
+            .filter(|glyph| known.binary_search(&glyph.change).is_err())
+            .filter(is_divided)
+            .map(|glyph| glyph.change)
+            .collect()
+    }
+}
+
+impl RmdFontState {
+    /// Lays out the paragraphs of a unit one by one. `formulas` hold the offsets of its formulas.
+    pub(super) fn lay_out_paragraphs(
+        &self,
+        unit: &UnitText<'_>,
+        formulas: &[Range<u32>],
+    ) -> Result<TypesetParagraphs, RmdStatus> {
+        let provider = self.provider();
+        let mut fonts = self.layout_fonts(provider.as_deref());
+        if !unit.is_valid(fonts.fonts().len()) {
+            return Err(RMD_INVALID_ARGUMENT);
+        }
+        let paragraphs =
+            unit_text::paragraphs(unit.text, &unit.styles, formulas).ok_or(RMD_INVALID_ARGUMENT)?;
+        let changes = unit_text::look_changes(&unit.runs);
+        let mut typeset = TypesetParagraphs::default();
+        let (mut formulas, mut attachments) = (unit.formulas, unit.attachments);
+        let mut changes = changes.as_slice();
+        for paragraph in &paragraphs {
+            let contents = Contents {
+                formulas: take_before(&mut formulas, |formula| formula.start < paragraph.range.end),
+                attachments: take_before(&mut attachments, |attachment| {
+                    attachment.offset < paragraph.range.end
+                }),
+                changes: take_before(&mut changes, |&change| change < paragraph.range.end),
+            };
+            if contents
+                .formulas
+                .last()
+                .is_some_and(|formula| formula.end > paragraph.range.end)
+            {
+                return Err(RMD_INVALID_ARGUMENT);
+            }
+            self.lay_out_paragraph(unit, paragraph, contents, &mut fonts, &mut typeset)?;
+        }
+        if formulas.is_empty() {
+            Ok(typeset)
+        } else {
+            Err(RMD_INVALID_ARGUMENT)
+        }
+    }
+
+    /// Lays out a paragraph and adds it to `typeset`.
+    ///
+    /// Each run of the typesetter's text has one font, whatever the look of the text, so that a
+    /// change of color alone keeps the kerning and the ligatures across it.
+    fn lay_out_paragraph(
+        &self,
+        unit: &UnitText<'_>,
+        paragraph: &Paragraph,
+        contents: Contents<'_>,
+        fonts: &mut LayoutFonts<'_>,
+        typeset: &mut TypesetParagraphs,
+    ) -> Result<(), RmdStatus> {
+        let start = paragraph.range.start;
+        let styled = unit.styles[paragraph.style].style;
+        let typeset_text = self.typeset_formulas(unit, paragraph, contents, fonts)?;
+        let text = &typeset_text.text;
+        let fills = |formula: &RmdTextFormula| formula.is_display && formula.start == start;
+        let shown_as_source = || {
+            let formulas = contents.formulas.iter().enumerate();
+            formulas
+                .filter_map(|(index, formula)| typeset_text.shows_source(index).then_some(formula))
+        };
+        let source_fonts: Vec<(Range<u32>, u16)> = shown_as_source()
+            .map(|formula| {
+                let range = if fills(formula) {
+                    paragraph.range.clone()
+                } else {
+                    formula.start..formula.end
+                };
+                (range, formula.source_font)
+            })
+            .collect();
+        let text_fonts = unit_text::fonts(&unit.runs, &source_fonts, &paragraph.range);
+        let prepared = PreparedParagraph {
+            state: self,
+            start,
+            text,
+            runs: text.runs(&text_fonts, start),
+            formulas: match &typeset_text.formula_fonts {
+                Some(fonts) => Some(unit.formulas(fonts, &typeset_text.list, &text.utf8)?),
+                None => None,
+            },
+            boxes: typeset_text.boxes.as_deref(),
+            attachments: text.attachments(contents.attachments, start),
+        };
+        if !Formulas::lie_inside_runs(&typeset_text.list, &prepared.runs) {
+            return Err(RMD_INVALID_ARGUMENT);
+        }
+        let shows_display_source = prepared.boxes.is_some() && shown_as_source().any(fills);
+        let mut style = styled;
+        if shows_display_source {
+            style = unwrapped(&style);
+        }
+        let mut line_groups = prepared.lay_out(&[], &style, fonts)?;
+        let mut tab_stops = Vec::new();
+        let is_indented = styled.first_line_head_indent != 0.0
+            || styled.head_indent != 0.0
+            || styled.tail_indent != 0.0;
+        if is_indented && styled.direction.is_none() && runs_right_to_left(&line_groups) {
+            style = unit_text::right_to_left(&styled, unit.padding, &mut tab_stops);
+            if shows_display_source {
+                style = unwrapped(&style);
+            }
+            line_groups = prepared.lay_out(&[], &style, fonts)?;
+        }
+        if !contents.changes.is_empty() {
+            let split_glyphs = prepared.divide_ligatures(
+                unit,
+                contents.changes,
+                &style,
+                fonts,
+                &mut line_groups,
+            )?;
+            typeset.split_glyphs.extend(split_glyphs);
+        }
+        let shown_as_source: Box<[u32]> =
+            shown_as_source().map(|formula| formula.identity).collect();
+        typeset
+            .formulas_shown_as_source
+            .extend_from_slice(&shown_as_source);
+        typeset.fonts.extend(text_fonts);
+        let text = text.utf16.as_ref().into();
+        typeset.paragraphs.push(ParagraphLayout {
+            display_list: RmdDisplayList::new(&line_groups, text, &style, shown_as_source)?,
+            range: paragraph.range.clone(),
+        });
+        Ok(())
+    }
+
+    /// Typesets the formulas of a paragraph.
+    ///
+    /// A display formula beside a marker that shows its source gets its U+2028 back, so that the
+    /// lines after the first start where the item's text does.
+    fn typeset_formulas<'a>(
+        &self,
+        unit: &UnitText<'a>,
+        paragraph: &Paragraph,
+        contents: Contents<'a>,
+        fonts: &mut LayoutFonts<'_>,
+    ) -> Result<TypesetText<'a>, RmdStatus> {
+        let start = paragraph.range.start;
+        let source = part(unit.text, &paragraph.range);
+        let ranges: Vec<Range<u32>> = contents
+            .formulas
+            .iter()
+            .map(|formula| formula.start - start..formula.end - start)
+            .collect();
+        let mut typeset = TypesetText {
+            text: Text::new(source, &ranges, unit.is_plain_text)?,
+            list: Vec::new(),
+            formula_fonts: contents
+                .formulas
+                .first()
+                .filter(|_| !unit.is_plain_text)
+                .and_then(|first| unit.fonts_of(first))
+                .copied(),
+            boxes: None,
+        };
+        let Some(first) = contents.formulas.first() else {
+            return Ok(typeset);
+        };
+        if let Some(formula_fonts) = &typeset.formula_fonts {
+            let text = &typeset.text;
+            typeset.list = text.formulas(contents.formulas, start);
+            let formulas = unit.formulas(formula_fonts, &typeset.list, &text.utf8)?;
+            let language = unit.styles[paragraph.style].style.language;
+            typeset.boxes = Some(self.typeset(&text.utf8, &formulas, fonts, language)?);
+        }
+        if first.is_display && first.start > start && typeset.shows_source(0) {
+            typeset.text = Text::new(source, &ranges[1..], unit.is_plain_text)?;
+            if typeset.boxes.is_some() {
+                typeset.list = typeset.text.formulas(contents.formulas, start);
+            }
+        }
+        Ok(typeset)
+    }
+}
+
+/// A paragraph with the fonts of its text, which can lay out more than once.
+struct PreparedParagraph<'a> {
+    state: &'a RmdFontState,
+    start: u32,
+    text: &'a Text<'a>,
+    runs: Vec<StyleRun>,
+    formulas: Option<Formulas<'a>>,
+    boxes: Option<&'a [Option<Arc<Typeset>>]>,
+    attachments: Vec<RmdAttachment>,
+}
+
+impl PreparedParagraph<'_> {
+    /// Lays out the paragraph with no ligature across the offsets in `divided`.
+    fn lay_out(
+        &self,
+        divided: &[u32],
+        style: &ParagraphStyle<'_>,
+        fonts: &mut LayoutFonts<'_>,
+    ) -> Result<Vec<LineGroupContents>, RmdStatus> {
+        let mut offsets = Utf8Offsets::new(&self.text.utf16);
+        let divided: Vec<u32> = divided
+            .iter()
+            .map(|&offset| offsets.at(offset - self.start))
+            .collect();
+        let parts = (!divided.is_empty()).then(|| unit_text::divide(&self.runs, &divided));
+        let paragraph = ParagraphText {
+            text: &self.text.utf8,
+            runs: parts.as_ref().unwrap_or(&self.runs),
+            formulas: self.formulas.as_ref().zip(self.boxes),
+            attachments: &self.attachments,
+        };
+        self.state.line_groups(fonts, &paragraph, style)
+    }
+
+    /// Lays out the paragraph again without the ligatures that the host's text engine splits at
+    /// one of `changes`, and returns the glyphs that a change still lies inside.
+    ///
+    /// Dividing one ligature can join letters in another, as in
+    /// `Schif[f](https://example.com)fahrt` or where the line breaks move. A paragraph with a
+    /// ligature to divide therefore also lays out without wrapping, which shows most of them at
+    /// once, and the core looks again until it finds no other or has looked [`MAX_DIVISION_PASSES`]
+    /// times.
+    fn divide_ligatures(
+        &self,
+        unit: &UnitText<'_>,
+        changes: &[u32],
+        style: &ParagraphStyle<'_>,
+        fonts: &mut LayoutFonts<'_>,
+        line_groups: &mut Vec<LineGroupContents>,
+    ) -> Result<Vec<SplitGlyph>, RmdStatus> {
+        let endless = ParagraphStyle {
+            width: f64::INFINITY,
+            ..*style
+        };
+        let mut divided = Vec::new();
+        let mut split_glyphs = unit_text::split_glyphs(line_groups, self.start, changes);
+        for _ in 0..MAX_DIVISION_PASSES {
+            let found = unit.divisions(&split_glyphs, &divided);
+            if found.is_empty() {
+                break;
+            }
+            merge(&mut divided, found);
+            let long_lines = self.lay_out(&divided, &endless, fonts)?;
+            let split_in_long_lines = unit_text::split_glyphs(&long_lines, self.start, changes);
+            let found = unit.divisions(&split_in_long_lines, &divided);
+            merge(&mut divided, found);
+            *line_groups = self.lay_out(&divided, style, fonts)?;
+            split_glyphs = unit_text::split_glyphs(line_groups, self.start, changes);
+        }
+        Ok(split_glyphs)
+    }
+}
+
+/// The text of a paragraph as the typesetter takes it, with the boxes of its formulas.
+struct TypesetText<'a> {
+    text: Text<'a>,
+    /// The formulas, or nothing when the paragraph has no fonts for them.
+    list: Vec<RmdFormula>,
+    formula_fonts: Option<RmdFormulaFonts>,
+    boxes: Option<Vec<Option<Arc<Typeset>>>>,
+}
+
+impl TypesetText<'_> {
+    /// Returns whether the formula at an index lays out as its source.
+    fn shows_source(&self, formula: usize) -> bool {
+        self.boxes
+            .as_ref()
+            .is_none_or(|boxes| boxes[formula].is_none())
+    }
+}
+
+/// The text of a paragraph in UTF-16 and in UTF-8.
+struct Text<'a> {
+    utf16: Cow<'a, [u16]>,
+    utf8: String,
+}
+
+impl<'a> Text<'a> {
+    /// Returns the typesetter's text for `source`, or an error when that is not valid UTF-16.
+    fn new(
+        source: &'a [u16],
+        formulas: &[Range<u32>],
+        is_plain_text: bool,
+    ) -> Result<Self, RmdStatus> {
+        if is_plain_text && char::decode_utf16(source.iter().copied()).any(|unit| unit.is_err()) {
+            return Err(RMD_INVALID_ARGUMENT);
+        }
+        let utf16 = unit_text::typesetter_text(source, formulas, is_plain_text);
+        let utf8 = String::from_utf16(&utf16).map_err(|_| RMD_INVALID_ARGUMENT)?;
+        Ok(Self { utf16, utf8 })
+    }
+
+    /// Returns the runs of the text, whose paragraph starts at `start` in the unit.
+    fn runs(&self, fonts: &[TextFont], start: u32) -> Vec<StyleRun> {
+        let mut offsets = Utf8Offsets::new(&self.utf16);
+        let mut run_start = 0;
+        fonts
+            .iter()
+            .map(|font| {
+                let range = run_start..offsets.at(font.end - start);
+                run_start = range.end;
+                StyleRun {
+                    range,
+                    font: font.font,
+                    style: 0,
+                }
+            })
+            .collect()
+    }
+
+    fn formulas(&self, formulas: &[RmdTextFormula], start: u32) -> Vec<RmdFormula> {
+        let mut offsets = Utf8Offsets::new(&self.utf16);
+        formulas
+            .iter()
+            .map(|formula| RmdFormula {
+                start: offsets.at(formula.start - start),
+                end: offsets.at(formula.end - start),
+                identity: formula.identity,
+                closed: formula.is_closed,
+                display: formula.is_display,
+                shows_source: formula.shows_source,
+            })
+            .collect()
+    }
+
+    fn attachments(&self, attachments: &[RmdTextAttachment], start: u32) -> Vec<RmdAttachment> {
+        let mut offsets = Utf8Offsets::new(&self.utf16);
+        attachments
+            .iter()
+            .map(|attachment| RmdAttachment {
+                start: offsets.at(attachment.offset - start),
+                identity: attachment.identity,
+                width: attachment.width,
+                height: attachment.height,
+                depth: attachment.depth,
+            })
+            .collect()
+    }
+}
+
+/// Returns whether the first line of a paragraph runs from right to left.
+fn runs_right_to_left(line_groups: &[LineGroupContents]) -> bool {
+    line_groups
+        .first()
+        .and_then(|group| group.lines.first())
+        .is_some_and(|line| line.direction == WritingDirection::RightToLeft)
+}
+
+/// Adds some offsets to others and keeps them all in order.
+fn merge(offsets: &mut Vec<u32>, others: Vec<u32>) {
+    offsets.extend(others);
+    offsets.sort_unstable();
+    offsets.dedup();
+}
+
+/// Returns the code units of a text in a range that lies inside it.
+fn part<'a>(text: &'a [u16], range: &Range<u32>) -> &'a [u16] {
+    &text[range.start as usize..range.end as usize]
+}
+
+/// Returns the values at the start of `values` that `is_before` holds for, and leaves the others.
+fn take_before<'a, T>(values: &mut &'a [T], is_before: impl FnMut(&T) -> bool) -> &'a [T] {
+    let (before, rest) = values.split_at(values.partition_point(is_before));
+    *values = rest;
+    before
+}

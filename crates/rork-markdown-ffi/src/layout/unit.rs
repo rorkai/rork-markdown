@@ -1,17 +1,19 @@
-//! The exports that stack the paragraphs of a block and place what their text draws besides its
-//! glyphs.
+//! The exports that lay out a block of a reply.
 //!
-//! A host lays out each paragraph of a block with `rmd_display_list_create` and tells the looks of
-//! the whole text in one array of runs. `rmd_unit_layout_create` then gives the lines, the
-//! backgrounds, the links, the strikethroughs and the underlines, the rules of the formulas and the
-//! reach of the ink, all in the coordinates of the block.
+//! A host gives the text of a block with its fonts, its looks and the styles of its paragraphs to
+//! `rmd_unit_layout_create`. The layout holds the display list of each paragraph, and in the
+//! coordinates of the block the lines, the backgrounds, the links, the strikethroughs and the
+//! underlines, the rules of the formulas and the reach of the ink.
 
 use std::mem::{self, MaybeUninit};
+use std::ops::Range;
 use std::ptr;
 use std::sync::{Arc, PoisonError};
 
-use rork_markdown_layout::unit::{self, GlyphInk, Paragraph, Shape, TextRun, Unit, UnitLayout};
+use rork_markdown_layout::unit::{self, GlyphInk, Paragraph, TextRun, Unit, UnitLayout};
+use rork_markdown_layout::unit_text::{StyledParagraphs, text_runs};
 
+use super::unit_text::{ParagraphLayout, RmdUnit, TypesetParagraphs, UnitText};
 use super::{CheckedLineGroups, RmdDisplayList, RmdFontState, outputs, values, write};
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
@@ -26,11 +28,6 @@ pub const RMD_NO_INDEX: u32 = 0xFFFF_FFFF_u32;
 #[derive(Debug)]
 #[repr(C)]
 pub struct RmdTextRun {
-    /// The distance in points from the baseline up to the top of the shape that the host draws over
-    /// the stretch.
-    pub shape_ascent: f64,
-    /// The height of that shape in points.
-    pub shape_height: f64,
     /// The offset in UTF-16 code units where the stretch ends. It starts where the one before it
     /// ends.
     pub end: u32,
@@ -46,31 +43,6 @@ pub struct RmdTextRun {
     pub is_struck: bool,
     /// Whether the text is underlined.
     pub is_underlined: bool,
-    /// Whether the text belongs to a formula, where a line break is a symbol.
-    pub is_formula: bool,
-    /// Whether the host draws a shape over the stretch, such as the bullet of a list item, which
-    /// the lines around stay clear of.
-    pub has_shape: bool,
-    /// Whether the top of the shape moves to the nearest whole point of the unit.
-    pub is_shape_aligned: bool,
-}
-
-/// The paragraphs of a block and the looks of their text.
-#[derive(Debug)]
-#[repr(C)]
-pub struct RmdUnit {
-    /// The display lists of the paragraphs in the order of the text, each laid out with the
-    /// separator that ends its paragraph.
-    pub paragraphs: *const *const RmdDisplayList,
-    /// The number of `paragraphs`.
-    pub paragraph_count: usize,
-    /// The runs, which cover the text of all paragraphs in order.
-    pub runs: *const RmdTextRun,
-    /// The number of `runs`.
-    pub run_count: usize,
-    /// Whether a part of a formula that is wider than its line scrolls on a card of its own, so
-    /// that the ink of the unit leaves that line out.
-    pub scrolls_formulas: bool,
 }
 
 /// Two edges or two heights in points. The start lies past the end when there is nothing between
@@ -170,14 +142,14 @@ pub struct RmdUnitRectangle {
 }
 
 /// Where a stretch of text lies on a line, in points from the left edge of the unit.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RmdTextExtent {
     /// The left edge.
     pub left: f64,
     /// The right edge.
     pub right: f64,
-    /// The number of the link, or the index of the run with the shape.
+    /// The number of the link, or the index of the shape.
     pub source: u32,
     /// The index of the line.
     pub line: u32,
@@ -205,11 +177,20 @@ pub struct RmdUnitContents {
     pub links: *const RmdTextExtent,
     /// The number of `links`.
     pub link_count: usize,
-    /// Where the runs with a shape lie, in the order of the text.
+    /// Where the shapes lie on the lines that hold their first characters, in the order of the
+    /// text.
     pub shapes: *const RmdTextExtent,
     /// The number of `shapes`.
     pub shape_count: usize,
-    /// About how many bytes of memory the layout takes.
+    /// The identities of the formulas that lay out as their source, in the order of the text. A
+    /// host that finds an open formula here sets its `shows_source` in each later layout, as
+    /// `rmd_display_list_formulas_shown_as_source` describes.
+    pub source_formulas: *const u32,
+    /// The number of `source_formulas`.
+    pub source_formula_count: usize,
+    /// The number of paragraphs, which `rmd_unit_layout_paragraph` gives.
+    pub paragraph_count: usize,
+    /// About how many bytes of memory the layout takes apart from its display lists.
     pub byte_count: usize,
     /// The height of the unit in whole points, which holds the box of every line.
     pub height: f64,
@@ -239,14 +220,29 @@ pub struct RmdUnitContents {
     pub is_decorated: bool,
 }
 
-/// The lines of a unit and what they draw.
+/// A paragraph of a unit layout, or several that share one display list, which
+/// `rmd_unit_layout_paragraph` gives.
+#[derive(Debug)]
+#[repr(C)]
+pub struct RmdUnitParagraph {
+    /// The display list, which belongs to the layout and stays valid until the layout is freed. The
+    /// caller does not free it.
+    pub display_list: *const RmdDisplayList,
+    /// The offset in UTF-16 code units where the paragraph starts in the text of the unit.
+    pub text_start: u32,
+    /// The number of code units of the paragraph with the separator that ends it.
+    pub text_length: u32,
+}
+
+/// The paragraphs and the lines of a unit and what they draw.
 ///
 /// Create one with `rmd_unit_layout_create` and free it with `rmd_unit_layout_free`. It never
-/// changes and stays valid after the font state and the display lists that it came from are freed.
-/// Every call that takes one, except the free call, may run on any thread at the same time as
-/// others.
+/// changes and stays valid after the font state that it came from is freed. Every call that takes
+/// one, except the free call, may run on any thread at the same time as others.
 #[derive(Debug)]
 pub struct RmdUnitLayout {
+    paragraphs: Box<[ParagraphLayout]>,
+    formulas_shown_as_source: Box<[u32]>,
     lines: Box<[RmdUnitLine]>,
     backgrounds: Box<[RmdUnitRectangle]>,
     formula_rules: Box<[RmdUnitRectangle]>,
@@ -256,37 +252,50 @@ pub struct RmdUnitLayout {
     rest: UnitLayout,
 }
 
-/// Stacks the paragraphs of a unit and places what their text draws besides its glyphs.
+/// Lays out the text of a unit.
 ///
-/// The paragraphs share one text, in which each holds the separator that ends it, and the offsets of
-/// the runs count from its start. A line keeps its paragraph's line spacing below it, the spacing
-/// before a paragraph lies above its first line, and the spacing after it below its last line. A
-/// line grows above its glyphs by whole points where its ink would reach into the ink of an earlier
-/// paragraph, or where a background, a strikethrough, an underline or a shape on it would reach into
-/// the ink of an earlier line, or its ink into those of one. The lines below it move down by as
-/// much.
+/// The core lays out each paragraph as `rmd_display_list_create` does, with the fonts of the runs.
+/// Paragraphs of one style whose direction is set and that have no space between them, such as the
+/// lines of code, can share a display list. A paragraph whose first line turns out to run from
+/// right to left while its direction is `RMD_WRITING_DIRECTION_NATURAL` has its indents and tab
+/// stops mirrored to the other side, apart from `left_padding` and `right_padding`. A font can join
+/// letters of different looks in one glyph, and `splits_ligature` tells whether the core shapes
+/// them apart. A link that holds the first character of a glyph and ends inside it covers the rest
+/// of the glyph too, up to the next link. A vertical tab lays out as a space, and so does each tab
+/// after the 256th of a paragraph.
 ///
-/// The caller owns the layout and releases it with `rmd_unit_layout_free`. It keeps no pointer to the
-/// unit, the display lists or the state, so those can go before it. The state keeps the bounds of the
-/// glyphs that it measures here for the next unit.
+/// The core then stacks the paragraphs and places what their text draws besides its glyphs. A line
+/// keeps its paragraph's line spacing below it, the spacing before a paragraph lies above its first
+/// line, and the spacing after it below its last line. A line grows above its glyphs by whole
+/// points where its ink would reach into the ink of an earlier paragraph, or where a background, a
+/// strikethrough, an underline or a shape on it would reach into the ink of an earlier line, or its
+/// ink into those of one. The lines below it move down by as much.
+///
+/// The caller owns the layout and releases it with `rmd_unit_layout_free`. It keeps no pointer to
+/// the unit or the state, so those can go before it. The state keeps the bounds of the glyphs that
+/// it measures here for the next unit. The call can run the callbacks that
+/// `rmd_display_list_create` runs.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `state`, `unit` or `out_layout` is null, when an
-/// array is null with a nonzero count, and when a paragraph is null. It returns the same when the
-/// ends of the runs decrease or the last one is not the length of the text, when a run names a font
-/// that the state does not hold, when a shape has a value that is not finite, and when the text has
-/// more code units than a `uint32_t` counts. A panic leaves `*out_layout` null, and there is nothing
-/// to free.
+/// array is null with a nonzero count, and when the text is not valid UTF-16 or has more code units
+/// than a `uint32_t` counts. It returns the same when the ends of the runs or of the styles
+/// decrease or the last one is not the length of the text, when something names a font that the
+/// state does not hold or fonts that `formula_fonts` lacks, and when a shape is empty or has a
+/// value that is not finite. The formulas, the attachments and the shapes also have to come in
+/// order inside the text, and each formula inside one paragraph. No run, formula or shape may end
+/// or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
+/// the text of a paragraph. A panic leaves `*out_layout` null, and there is nothing to free.
 ///
 /// # Safety
 ///
 /// `state` is null or a font state from `rmd_font_state_create` that is not being freed. `unit` is
-/// null or points to a readable unit whose `paragraphs` points to `paragraph_count` readable
-/// pointers unless `paragraph_count` is 0, and whose `runs` points to `run_count` readable runs
-/// unless `run_count` is 0. Each of those pointers is null or holds a display list that
-/// `rmd_display_list_create` laid out with `state` and that is not being freed. The unit and its
-/// arrays stay unchanged until the call returns. `out_layout` is null or points to aligned storage
-/// for a pointer, which may be uninitialized and which nothing else reads or writes until the call
-/// returns.
+/// null or points to a readable unit whose arrays point to as many readable values as their counts
+/// tell, unless the count is 0. The style of each of `styled_paragraphs` keeps the promises that
+/// `rmd_display_list_create` asks of its style. The callbacks of the unit keep the promises of
+/// `RmdSizedFontCallback` and `RmdSplitsLigatureCallback` with its `context`. The unit and all that
+/// it points to stay unchanged until the call returns, also while callbacks run. `out_layout` is
+/// null or points to aligned storage for a pointer, which may be uninitialized and which nothing
+/// else reads or writes until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_unit_layout_create(
     state: Option<&RmdFontState>,
@@ -298,29 +307,44 @@ pub unsafe extern "C" fn rmd_unit_layout_create(
         let (Some(state), Some(unit), Some(out_layout)) = (state, unit, out_layout) else {
             return RMD_INVALID_ARGUMENT;
         };
-        let paragraphs = unit.paragraphs.cast::<Option<&RmdDisplayList>>();
-        // SAFETY: The caller guarantees that `paragraphs` points to `paragraph_count` readable
-        // pointers unless `paragraph_count` is 0, and `values` checks the null pointer. Each of
-        // them is null or points to a display list that is not being freed, and an optional
-        // reference has the layout of a pointer that can be null.
-        let paragraphs = unsafe { values(paragraphs, unit.paragraph_count) };
-        // SAFETY: The caller guarantees that `runs` points to `run_count` readable runs unless
-        // `run_count` is 0, and `values` checks the null pointer.
-        let runs = unsafe { values(unit.runs, unit.run_count) };
-        let (Some(paragraphs), Some(runs)) = (paragraphs, runs) else {
+        // SAFETY: The caller guarantees that `styled_paragraphs` points to
+        // `styled_paragraph_count` readable values unless that is 0, and `values` checks the null
+        // pointer.
+        let paragraphs = unsafe { values(unit.styled_paragraphs, unit.styled_paragraph_count) };
+        // SAFETY: The caller guarantees that the tab stops of each style are readable.
+        let tab_stops = paragraphs.and_then(|paragraphs| unsafe {
+            paragraphs
+                .iter()
+                .map(|paragraphs| paragraphs.style.checked_tab_stops())
+                .collect::<Option<Vec<_>>>()
+        });
+        let (Some(paragraphs), Some(tab_stops)) = (paragraphs, tab_stops) else {
             return RMD_INVALID_ARGUMENT;
         };
-        let paragraphs: Option<Vec<&RmdDisplayList>> = paragraphs.iter().copied().collect();
-        let Some(paragraphs) = paragraphs else {
+        let styles = paragraphs
+            .iter()
+            .zip(&tab_stops)
+            .map(|(paragraphs, tab_stops)| {
+                Some(StyledParagraphs {
+                    end: paragraphs.end,
+                    // SAFETY: The caller guarantees that the language of each style is readable
+                    // until the call returns.
+                    style: unsafe { paragraphs.style.checked(tab_stops) }?,
+                })
+            })
+            .collect();
+        // SAFETY: The caller guarantees that the arrays of the unit are readable until the call
+        // returns.
+        let Some(unit) = (unsafe { UnitText::new(unit, styles) }) else {
             return RMD_INVALID_ARGUMENT;
         };
         panic_if_selected(Function::UnitLayoutCreate);
-        match state.lay_out_unit(&paragraphs, runs, unit.scrolls_formulas) {
-            Some(layout) => {
+        match state.lay_out_unit(&unit) {
+            Ok(layout) => {
                 *out_layout = Box::into_raw(Box::new(layout));
                 RMD_OK
             }
-            None => RMD_INVALID_ARGUMENT,
+            Err(status) => status,
         }
     })
 }
@@ -348,6 +372,44 @@ pub unsafe extern "C" fn rmd_unit_layout_contents(
         };
         panic_if_selected(Function::UnitLayoutContents);
         *out_contents = layout.contents();
+        RMD_OK
+    })
+}
+
+/// Gives a paragraph of a unit layout by its index.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_paragraph` is null and when the
+/// layout has no such paragraph. That and a panic leave the display list of `*out_paragraph` null.
+///
+/// # Safety
+///
+/// `layout` is null or a unit layout from `rmd_unit_layout_create` that is not being freed, and
+/// nothing uses the display list of `*out_paragraph` once it is. `out_paragraph` is null or points
+/// to aligned storage for the paragraph, which may be uninitialized and which nothing else reads or
+/// writes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_unit_layout_paragraph(
+    layout: Option<&RmdUnitLayout>,
+    index: usize,
+    out_paragraph: Option<&mut MaybeUninit<RmdUnitParagraph>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let nothing = RmdUnitParagraph {
+            display_list: ptr::null(),
+            text_start: 0,
+            text_length: 0,
+        };
+        let out_paragraph = clear(out_paragraph, nothing);
+        let paragraph = layout.and_then(|layout| layout.paragraphs.get(index));
+        let (Some(paragraph), Some(out_paragraph)) = (paragraph, out_paragraph) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::UnitLayoutParagraph);
+        *out_paragraph = RmdUnitParagraph {
+            display_list: &raw const paragraph.display_list,
+            text_start: paragraph.range.start,
+            text_length: paragraph.range.end - paragraph.range.start,
+        };
         RMD_OK
     })
 }
@@ -446,49 +508,45 @@ pub unsafe extern "C" fn rmd_unit_layout_free(
 }
 
 impl RmdFontState {
-    /// Lays out a unit, or returns `None` when its runs do not fit its text or the state's fonts.
+    /// Lays out a unit.
     ///
     /// The layout takes the bounds of the glyphs that the state keeps and gives them back, so two
     /// layouts at a time do not wait for each other, and the state keeps the larger set.
-    fn lay_out_unit(
-        &self,
-        paragraphs: &[&RmdDisplayList],
-        runs: &[RmdTextRun],
-        scrolls_formulas: bool,
-    ) -> Option<RmdUnitLayout> {
-        let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
-        let length = paragraphs.iter().try_fold(0_u32, |length, paragraph| {
-            length.checked_add(u32::try_from(paragraph.text.len()).ok()?)
-        })?;
-        if runs.last().map_or(0, |run| run.end) != length
-            || runs.windows(2).any(|pair| pair[1].end < pair[0].end)
-            || runs.iter().any(|run| {
-                usize::from(run.font) >= fonts.len()
-                    || !run.shape_ascent.is_finite()
-                    || !run.shape_height.is_finite()
-            })
-        {
-            return None;
-        }
-        let runs: Vec<TextRun> = runs.iter().map(TextRun::from).collect();
-        let line_groups: Vec<CheckedLineGroups<'_>> = paragraphs
+    fn lay_out_unit(&self, unit: &UnitText<'_>) -> Result<RmdUnitLayout, RmdStatus> {
+        let formulas: Vec<Range<u32>> = unit
+            .formulas
             .iter()
-            .map(|paragraph| CheckedLineGroups::new(paragraph))
+            .map(|formula| formula.start..formula.end)
             .collect();
-        let paragraphs: Vec<Paragraph<'_, CheckedLineGroups<'_>>> = paragraphs
+        let typeset = self.lay_out_paragraphs(unit, &formulas)?;
+        let (runs, shape_runs) = text_runs(
+            &unit.runs,
+            &typeset.fonts,
+            &formulas,
+            &unit.shapes,
+            &typeset.split_glyphs,
+        );
+        let fonts = Arc::clone(&self.fonts.lock().unwrap_or_else(PoisonError::into_inner));
+        let line_groups: Vec<CheckedLineGroups<'_>> = typeset
+            .paragraphs
+            .iter()
+            .map(|paragraph| CheckedLineGroups::new(&paragraph.display_list))
+            .collect();
+        let paragraphs: Vec<Paragraph<'_, CheckedLineGroups<'_>>> = typeset
+            .paragraphs
             .iter()
             .zip(&line_groups)
             .map(|(paragraph, line_groups)| Paragraph {
                 line_groups,
-                text: &paragraph.text,
-                style: &paragraph.style,
+                text: &paragraph.display_list.text,
+                style: &paragraph.display_list.style,
             })
             .collect();
         let unit = Unit {
             paragraphs: &paragraphs,
             runs: &runs,
             fonts: &fonts,
-            scrolls_formulas,
+            scrolls_formulas: unit.scrolls_formulas,
         };
         let mut cache = mem::take(
             &mut *self
@@ -505,13 +563,17 @@ impl RmdFontState {
             *kept = cache;
         }
         drop(kept);
-        Some(RmdUnitLayout::new(layout))
+        Ok(RmdUnitLayout::new(typeset, layout, &shape_runs))
     }
 }
 
 impl RmdUnitLayout {
-    fn new(mut layout: UnitLayout) -> Self {
+    /// Keeps what a unit laid out as. `shape_runs` gives the indices of the runs under each shape.
+    fn new(typeset: TypesetParagraphs, mut layout: UnitLayout, shape_runs: &[Range<u32>]) -> Self {
+        let shapes = extents(&mem::take(&mut layout.shapes));
         Self {
+            paragraphs: typeset.paragraphs.into(),
+            formulas_shown_as_source: typeset.formulas_shown_as_source.into(),
             lines: mem::take(&mut layout.lines)
                 .iter()
                 .map(RmdUnitLine::from)
@@ -519,7 +581,25 @@ impl RmdUnitLayout {
             backgrounds: rectangles(&mem::take(&mut layout.backgrounds)),
             formula_rules: rectangles(&mem::take(&mut layout.formula_rules)),
             links: extents(&mem::take(&mut layout.links)),
-            shapes: extents(&mem::take(&mut layout.shapes)),
+            shapes: (0..)
+                .zip(shape_runs)
+                .filter_map(|(source, runs)| {
+                    let first = shapes.partition_point(|extent| extent.source < runs.start);
+                    let mut parts = shapes[first..]
+                        .iter()
+                        .take_while(|extent| extent.source < runs.end);
+                    let first = RmdTextExtent {
+                        source,
+                        ..*parts.next()?
+                    };
+                    let on_its_line = parts.filter(|part| part.line == first.line);
+                    Some(on_its_line.fold(first, |whole, part| RmdTextExtent {
+                        left: whole.left.min(part.left),
+                        right: whole.right.max(part.right),
+                        ..whole
+                    }))
+                })
+                .collect(),
             rest: layout,
         }
     }
@@ -546,7 +626,11 @@ impl RmdUnitLayout {
             link_count: self.links.len(),
             shapes: pointer(&self.shapes),
             shape_count: self.shapes.len(),
+            source_formulas: pointer(&self.formulas_shown_as_source),
+            source_formula_count: self.formulas_shown_as_source.len(),
+            paragraph_count: self.paragraphs.len(),
             byte_count: size_of::<Self>()
+                + size_of_val(&*self.formulas_shown_as_source)
                 + size_of_val(&*self.lines)
                 + size_of_val(&*self.backgrounds)
                 + size_of_val(&*self.formula_rules)
@@ -588,6 +672,9 @@ impl RmdUnitContents {
             link_count: 0,
             shapes: ptr::null(),
             shape_count: 0,
+            source_formulas: ptr::null(),
+            source_formula_count: 0,
+            paragraph_count: 0,
             byte_count: 0,
             height: 0.0,
             advance: 0.0,
@@ -691,12 +778,8 @@ impl From<&RmdTextRun> for TextRun {
             link: index(run.link),
             is_struck: run.is_struck,
             is_underlined: run.is_underlined,
-            is_formula: run.is_formula,
-            shape: run.has_shape.then_some(Shape {
-                ascent: run.shape_ascent,
-                height: run.shape_height,
-                is_aligned: run.is_shape_aligned,
-            }),
+            is_formula: false,
+            shape: None,
         }
     }
 }

@@ -277,7 +277,7 @@ package struct BlockText {
     private var paragraphImages = ParagraphImages()
 
     /// The space around the text of the block's root, which the indents include.
-    private var padding = BlockPadding.zero
+    private(set) var padding = BlockPadding.zero
 
     /// Builds the text of a unit or of a table cell.
     ///

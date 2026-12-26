@@ -374,6 +374,13 @@ func wideDisplayFormulaOfAListItemScrolls() async throws {
 }
 
 @MainActor
+@Test("Display formulas one below another in a list item typeset")
+func displayFormulasOfOneListItemTypeset() async throws {
+    let layout = try await firstLayout(of: "- A\n  $$x$$\n  $$y$$")
+    #expect(layout.formulas.map(\.showsSource) == [false, false])
+}
+
+@MainActor
 @Test("An empty display formula leaves only the marker of its list item")
 func emptyDisplayFormulaOfAListItemHoldsNothing() async throws {
     let layout = try await firstLayout(of: "- $$\n  $$\n- Next")

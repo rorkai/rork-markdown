@@ -719,6 +719,18 @@ func formulaBesideARefusedFontShowsItsSource() async throws {
     #expect(glyphCount >= "Some code and x^2.".count)
 }
 
+@MainActor
+@Test("A formula typesets though the core refuses the font of code")
+func refusedCodeFontLeavesFormulasTypeset() async throws {
+    var style = TextSize.standard.style
+    style.codeSpan.font = try refusedFont()
+    let document = ReplyDocument(width: LayoutSample.width, style: style)
+    document.update(text: "Some $x^2$.", isComplete: true)
+    await document.layout.laidOut()
+    let layout = try #require(document.layout.allUnits().first).layout
+    #expect(layout.formulas.map(\.showsSource) == [false])
+}
+
 /// The general combining marks, those for symbols, such as an enclosing circle, and the Cyrillic
 /// ones.
 private let commonMarks = [0x0300...0x036F, 0x0483...0x0489, 0x20D0...0x20F0]
