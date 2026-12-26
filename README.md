@@ -69,14 +69,14 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android, 
     <td valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/2a1da38c-dbae-4213-a688-9e11d750a264">
-        <img src="https://github.com/user-attachments/assets/595c011f-5409-4d06-b360-90f7f25f5023" alt="A text with indigo headings, teal bullets and an orange line beside a quote.">
+        <img src="https://github.com/user-attachments/assets/595c011f-5409-4d06-b360-90f7f25f5023" alt="A document with indigo headings, teal bullets and an orange line beside a quote.">
       </picture>
       <p>Your own fonts, colors and bullets</p>
     </td>
     <td valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/53e9d98b-09e3-4127-96e0-73b85e914b17">
-        <img src="https://github.com/user-attachments/assets/727b7b02-9d0e-4f2b-a4b4-251650b67414" alt="An Arabic text whose heading, list and quote start on the right.">
+        <img src="https://github.com/user-attachments/assets/727b7b02-9d0e-4f2b-a4b4-251650b67414" alt="An Arabic document whose heading, list and quote start on the right.">
       </picture>
       <p>Arabic text, with its bullets on the right</p>
     </td>

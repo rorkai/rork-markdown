@@ -32,7 +32,7 @@ extension View {
     ///     .markdownContentTransition(.opacity)
     /// ```
     ///
-    /// Only content that a view gains after it first shows a text fades in. A text that is
+    /// Only content that a view gains after it first shows a document fades in. A document that is
     /// complete when the view first shows it appears at once, and so does the text that is there
     /// when the reader scrolls back to a row that is still growing. Text that shows already never
     /// fades again, for example when the view rotates, when its text size or its colors change, or

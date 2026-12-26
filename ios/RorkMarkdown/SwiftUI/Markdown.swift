@@ -3,11 +3,11 @@ import UIKit
 
 /// A view that shows Markdown text, whether it is finished or still being written.
 ///
-/// Pass the whole text each time it grows, with `isComplete` set to `false` until it stops. If
-/// the new text starts with the text before it and that text was not complete, the view parses
-/// and lays out only what it adds. Any other text replaces the earlier one and is parsed from the
-/// start. To tell the two apart, the view compares the bytes of the previous text, which takes
-/// about 6 µs for a text of 300 KB on a Mac with an M5 Max.
+/// Pass the whole text each time it grows, with `isComplete` set to `false` until it stops. If the
+/// new text starts with the text before it and that text was not complete, the view parses and lays
+/// out only what it adds. Any other text replaces the old one and is parsed from the start. To tell
+/// the two apart, the view compares the bytes of the previous text, which takes about 6 µs for a
+/// document of 300 KB on a Mac with an M5 Max.
 ///
 /// ```swift
 /// Markdown(note.text, isComplete: note.isComplete)
@@ -63,9 +63,9 @@ import UIKit
 /// height the environment asks for. A smaller line height leaves the natural height, so the
 /// glyphs of one line never reach into the next.
 ///
-/// The view takes the width it is offered and the height its text needs. A text that lays out
-/// within a few milliseconds has its exact height in its first frame. A longer one lays out
-/// what is on screen first and estimates the rest, then swaps in the exact heights at once.
+/// The view takes the width it is offered and the height its text needs. A document that lays out
+/// within a few milliseconds has its exact height in its first frame. A longer one lays out what is
+/// on screen first and estimates the rest, then swaps in the exact heights at once.
 ///
 /// A text of 40 KB or more that does not continue the text before it, such as a finished reply
 /// that a conversation opens, is parsed away from the main thread. Until the parse ends, the

@@ -148,7 +148,7 @@ Plain text from here, opcode 5, takes 8 bytes. From its offset on, the platform 
 | 2 | 2 | Reserved |
 | 4 | 4 | The UTF-16 offset where plain text begins |
 
-A full replacement starts from an empty text. It holds only Insert operations, followed by at most one Plain text from here. A reader builds the new document aside and swaps it in whole.
+A full replacement starts from an empty document. It holds only Insert operations, followed by at most one Plain text from here. A reader builds the new document aside and swaps it in whole.
 
 An opcode that a reader does not know rejects the patch, because skipping an operation would leave the model wrong.
 

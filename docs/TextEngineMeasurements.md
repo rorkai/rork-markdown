@@ -23,7 +23,7 @@ If a measurement misses a budget, the design changes.
 
 ## Comparison with TextKit 2
 
-The tests lay out the same samples with the core and with TextKit 2. The samples hold headings, paragraphs, lists, quotes and code, but no table, HTML or display formula. They add Chinese text with quotation marks, scripts without spaces between words and the 16 texts of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`. The corpus includes mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names.
+The tests lay out the same samples with the core and with TextKit 2. The samples hold headings, paragraphs, lists, quotes and code, but no table, HTML or display formula. They add Chinese text with quotation marks, scripts without spaces between words and the 16 samples of the text-correctness corpus in `ios/RorkMarkdownTests/Fixtures/TextCorrectness.json`. The corpus includes mixed direction, stacked marks and every script that [Engineering.md](Engineering.md#text-correctness) names.
 
 ### Lines
 
@@ -176,7 +176,7 @@ A streamed update of that table took 0.06 to 0.07 ms of the main thread at the m
 
 ## Tiles against Metal
 
-A renderer that drew the text with Metal from an atlas of glyph images ran against the tiles on an iPhone 17 Pro with iOS 27.0.1 (2026-12-25). Neither showed a late frame in 30 runs. While a long text streamed, the tiles took 145 ms of processor time per second and Metal 213. In a fling through a conversation, they took 202 and 303. The peak footprint of the streaming run was 76.3 MB with the tiles and 119.2 MB with Metal. A scroll moves pictures that are usually finished before they reach the screen, so drawing them faster gained nothing.
+A renderer that drew the text with Metal from an atlas of glyph images ran against the tiles on an iPhone 17 Pro with iOS 27.0.1 (2026-12-25). Neither showed a late frame in 30 runs. While a long document streamed, the tiles took 145 ms of processor time per second and Metal 213. In a fling through a conversation, they took 202 and 303. The peak footprint of the streaming run was 76.3 MB with the tiles and 119.2 MB with Metal. A scroll moves pictures that are usually finished before they reach the screen, so drawing them faster gained nothing.
 
 No phone slower than the iPhone 17 Pro was measured. On such a phone, a paragraph that fills the screen while it streams is the first case to measure, because the main thread draws its changed tiles again with every update.
 

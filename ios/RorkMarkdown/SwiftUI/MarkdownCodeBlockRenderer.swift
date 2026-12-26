@@ -164,8 +164,8 @@ extension MarkdownStreamingCodeBlockRenderer {
 /// off lays out all of its text when it is measured, so it slows down as the block grows.
 ///
 /// Once the block leaves the area near the screen, the Markdown view lets go of its view. If the
-/// block comes back, it makes a new view and appends the whole code again. In rare cases, a
-/// growing text changes code before its end. The view then also starts over with a new view.
+/// block comes back, it makes a new view and appends the whole code again. In rare cases, text that
+/// arrives later changes code before its end. The view then also starts over with a new view.
 ///
 /// ```swift
 /// struct LogRenderer: MarkdownCodeBlockUIViewRepresentable {

@@ -1,6 +1,6 @@
 # Showing Images
 
-Draw the images of a text with a view of your own, without moving the text when one arrives.
+Draw the images of a document with a view of your own, without moving the text when one arrives.
 
 ## Overview
 
@@ -41,7 +41,7 @@ states. ``MarkdownImage/isAlone`` tells a photo in a paragraph of its own from a
 words. Fit the picture into the box, or fill the box and clip the picture.
 
 ``MarkdownImage/isAlone`` says only what shares the line. A photo after a label, such as "Cover:", is
-not alone, so look at the address too if your texts hold such photos. While the text grows, an
+not alone, so look at the address too if your documents hold such photos. While the text grows, an
 icon that starts a line is alone until the text after it arrives, and its box then changes.
 
 The box never changes by itself. If you learn the size of a picture later and want its box to
