@@ -124,22 +124,25 @@ private final class ReplyCell: UICollectionViewListCell {
     var ignoresRequests = false
     /// The points that the cell adds to the height of the reply in its preferred attributes.
     var extraHeight: CGFloat = 0
-    /// Whether the cell lays its reply out at another width while it measures its content.
+    /// Whether the cell lays its reply out at another width after it has measured its content.
     var triesAnotherWidth = false
+    /// Whether the cell lays the reply out at its own width again before the measurement ends.
+    var restoresWidthAtOnce = true
     private(set) var requests = 0
 
     override func preferredLayoutAttributesFitting(
         _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
+        let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
+        attributes.size.height += extraHeight
         if triesAnotherWidth {
-            for width in [bounds.width / 2, bounds.width] {
-                contentView.bounds.size.width = width
-                contentView.setNeedsLayout()
+            contentView.bounds.size.width = bounds.width / 2
+            contentView.layoutIfNeeded()
+            contentView.bounds.size.width = bounds.width
+            if restoresWidthAtOnce {
                 contentView.layoutIfNeeded()
             }
         }
-        let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
-        attributes.size.height += extraHeight
         return attributes
     }
 
@@ -340,13 +343,19 @@ func viewAcceptsTheSpaceThatACellAdds() async throws {
 }
 
 @MainActor
-@Test("A row gets the exact height although its cell tries another width when it measures itself")
-func rowGetsTheExactHeightFromACellThatTriesAnotherWidth() async throws {
+@Test(
+    "A row gets the exact height although its cell tries another width when it measures itself",
+    arguments: [true, false]
+)
+func rowGetsTheExactHeightFromACellThatTriesAnotherWidth(restoresAtOnce: Bool) async throws {
     let row = try await ReplyInAList()
     row.comeOnScreen()
-    try row.cell.triesAnotherWidth = true
     await row.layOutRest()
+    try row.cell.triesAnotherWidth = true
+    try row.cell.restoresWidthAtOnce = restoresAtOnce
     row.showFrame()
+    row.showFrames()
+    await row.layOutRest()
     row.showFrames()
     #expect(abs(try row.extraHeight) < 1)
 }
