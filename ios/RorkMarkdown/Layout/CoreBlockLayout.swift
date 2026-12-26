@@ -132,7 +132,8 @@ package final class CoreBlockLayout: UnitLayout {
     /// On an iOS 27.2 simulator (2026-12-25), the estimate lay between 18% below and 18% above
     /// the median of what the malloc statistics grew by over seven layouts of a block, before and
     /// after ``prepareForDrawing()``. The sample held up to 98 blocks from each of six documents
-    /// in `fixtures/documents`.
+    /// in `fixtures/documents`. For the rows of five tables, whose cells take less memory than
+    /// other paragraphs, it lay between 2% below and 7% above (2026-12-26).
     package private(set) var retainedBytes = 0
 
     package private(set) var formulas: [LaidOutFormula] = []
@@ -698,9 +699,10 @@ package final class CoreBlockLayout: UnitLayout {
     private func estimateRetainedBytes() -> Int {
         var bytes = 1_000 + 2 * textLength + unit.contents.byte_count
         bytes += stacks.reduce(0) { $0 + $1.byteCount }
+        let paragraphBytes = rootKind == .table ? 350 : 1_000
         for paragraph in paragraphs {
             let groupBytes = paragraph.displayList.lineGroups.reduce(0) { $0 + $1.bytes.count }
-            bytes += 1_000 + groupBytes * 3 / 2
+            bytes += paragraphBytes + groupBytes * 3 / 2
         }
         bytes += blockDrawing.preparedDecorations.values.reduce(0) {
             $0 + MemoryLayout<RmdUnitRectangle>.stride * $1.count
