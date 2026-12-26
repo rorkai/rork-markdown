@@ -22,7 +22,6 @@ func geometryFollowsEachScrolledFormula() async throws {
     ].joined(separator: "\n\n  ")
     let hosted = try await HostedSurface(
         text: start,
-        drawsTextWithMetal: false,
         isComplete: false,
         mathDelimiters: .all
     )
@@ -101,7 +100,6 @@ func geometryFollowsEachScrolledFormula() async throws {
 func linkMovesWithAScrolledFormula() async throws {
     let hosted = try await HostedSurface(
         text: "The [\\(\\frac{\(sum) + \(product)}{2}\\) here](https://example.com) is a link",
-        drawsTextWithMetal: false,
         mathDelimiters: .all
     )
     let surface = hosted.surface
@@ -134,7 +132,6 @@ func indentStaysSelectedBesideAScrolledFormula() async throws {
     ] {
         let hosted = try await HostedSurface(
             text: text,
-            drawsTextWithMetal: false,
             mathDelimiters: .all
         )
         let surface = hosted.surface
@@ -265,7 +262,6 @@ func scrolledFormulaKeepsItsPlaceAcrossWidths() async throws {
     for text in ["$$\(sum)$$", "> $$\(sum)$$"] {
         let hosted = try await HostedSurface(
             text: text,
-            drawsTextWithMetal: false,
             mathDelimiters: .all
         )
         let surface = hosted.surface

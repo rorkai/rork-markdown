@@ -6,11 +6,9 @@ package import UIKit
 /// The card of a code block has a row above the code that names its language and copies it. A line
 /// lies between the row and the code.
 ///
-/// While the ``MarkdownSurfaceView`` draws the card in tiles, as it does throughout a sideways
-/// scroll, it adds the tiles of the card's lines to ``contentView``, so the content scrolls
-/// without drawing again. The card then clips the content to its rounded corners and draws its
-/// border above the content. While the surface's strips draw the card, the card draws neither its
-/// background nor its border.
+/// The ``MarkdownSurfaceView`` adds the tiles of the card's lines to ``contentView``, so the content
+/// scrolls without drawing again. The card clips the content to its rounded corners and draws its
+/// border above the content.
 ///
 /// Touches anywhere on the card except the copy button go to the surface below, because the
 /// surface's text interaction selects only text under touches that land on the surface itself.
@@ -46,28 +44,12 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Called when the reader taps the copy button.
     var onCopy: (() -> Void)?
 
-    /// Called when a touch lands on the content or the last touch lifts, and when a scroll of the
-    /// content starts or ends.
-    var onScrollStateChange: (() -> Void)?
-
     /// Tells the card when a touch lands on the content and when the last touch lifts, from the
     /// view that holds the scroll view's pan gesture recognizer.
     package let touchRecognizer = TouchDownRecognizer()
 
     /// Whether a touch landed on the content and has not lifted yet.
     private(set) var isTouched = false
-
-    /// Whether the card draws its background and border, which it leaves to the surface's strips
-    /// while they draw the card.
-    var drawsCard = true {
-        didSet {
-            guard drawsCard != oldValue else {
-                return
-            }
-            layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
-            updateColors(traits: traitCollection)
-        }
-    }
 
     /// The time at which the card started to fade in with its content, or `nil` when it appeared at
     /// once.
@@ -227,7 +209,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
         if card != block.background {
             card = block.background
             layer.cornerRadius = card?.cornerRadius ?? 0
-            layer.borderWidth = drawsCard ? card?.borderWidth ?? 0 : 0
+            layer.borderWidth = card?.borderWidth ?? 0
             updateColors(traits: traits)
         }
         let headerHeight = configureHeader(block, width: frame.width, scale: traits.displayScale)
@@ -271,13 +253,10 @@ package final class CardView: UIView, UIScrollViewDelegate {
     func prepareForReuse() {
         isHidden = true
         onScroll = nil
-        onScrollStateChange = nil
         onCopy = nil
         showsCopied = false
         isTouched = false
-        drawsCard = true
         fadeStart = nil
-        contentView.isHidden = false
         scrollToStart()
         let pan = scrollView.panGestureRecognizer
         if let holder = pan.view, holder !== scrollView {
@@ -355,7 +334,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     /// Resolves the card's colors again with new traits.
     func updateColors(traits: UITraitCollection) {
-        layer.backgroundColor = drawsCard ? card?.color.resolvedColor(with: traits).cgColor : nil
+        layer.backgroundColor = card?.color.resolvedColor(with: traits).cgColor
         layer.borderColor = card?.borderColor.resolvedColor(with: traits).cgColor
     }
 
@@ -365,16 +344,11 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// before it drags.
     package func touchDown() {
         isTouched = true
-        onScrollStateChange?()
     }
 
     /// Tells the card that the last touch on its content lifted, as ``touchRecognizer`` does.
     package func touchUp() {
-        guard isTouched else {
-            return
-        }
         isTouched = false
-        onScrollStateChange?()
     }
 
     /// Plays the haptic that confirms a copy.
@@ -402,22 +376,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
         onScroll?(contentOffset)
     }
 
-    package func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        onScrollStateChange?()
-    }
-
-    package func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
-        if !willDecelerate {
-            onScrollStateChange?()
-        }
-    }
-
-    package func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        onScrollStateChange?()
-    }
-
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        onScrollStateChange?()
         if isScrollingByPage {
             isScrollingByPage = false
             UIAccessibility.post(notification: .pageScrolled, argument: pageStatus)

@@ -610,7 +610,7 @@ package final class ReplyLayout {
     /// the anchor, every handler then receives zero.
     package weak var anchorOwner: AnyObject?
 
-    /// Called after a change of ``shownHeight``, with the height before it.
+    /// Called after a change of ``height``, with the height before it.
     ///
     /// The call comes in the run-loop turn that commits the change, after ``onChange``, so a host
     /// that resizes its row here never shows the row at a height other than the one that the
@@ -624,58 +624,12 @@ package final class ReplyLayout {
     /// shows the latest layout.
     package private(set) var revision: UInt64 = 0
 
-    /// The distance in points from the top of the reply to the top of the strip at index 0.
+    /// The height that the views round the places of the content from, in points from the top of the
+    /// reply.
     ///
-    /// The reply moves it with the content at ``anchor``, so a strip whose units only moved with
-    /// that content keeps its index and the pixels it drew. Strips 128 points tall stack from it
-    /// up and down.
-    package private(set) var stripOrigin: CGFloat = 0
-
-    /// The heights that views show while they wait for the strips of a newer layout, by the
-    /// identities of the views.
-    private var heldHeights: [ObjectIdentifier: HeldHeight] = [:]
-
-    /// The height that the views of the reply show, which a host sizes the reply's row to.
-    ///
-    /// It is ``height`` unless a view in a window still shows an earlier layout while the strips
-    /// of the new one draw. It is then the height of that earlier layout, and it changes to
-    /// ``height`` in the run-loop turn in which the view shows the new layout.
-    package var shownHeight: CGFloat {
-        for (id, held) in heldHeights {
-            guard let owner = held.owner else {
-                heldHeights[id] = nil
-                continue
-            }
-            if owner.window != nil {
-                return held.height
-            }
-        }
-        return height
-    }
-
-    /// Reports the height that a view shows while it waits for the strips of a newer layout.
-    ///
-    /// ``shownHeight`` and ``onHeightChange`` report it until the view calls
-    /// ``releaseHeight(for:)``.
-    ///
-    /// - Parameters:
-    ///   - height: The height of the layout that the view shows.
-    ///   - owner: The view. The reply keeps a weak reference to it.
-    package func holdHeight(_ height: CGFloat, for owner: UIView) {
-        heldHeights[ObjectIdentifier(owner)] = HeldHeight(owner: owner, height: height)
-        reportHeightChange()
-    }
-
-    /// Ends the height that a view held with ``holdHeight(_:for:)``, once the view shows the
-    /// latest layout.
-    ///
-    /// - Parameter owner: The view.
-    package func releaseHeight(for owner: UIView) {
-        guard heldHeights.removeValue(forKey: ObjectIdentifier(owner)) != nil else {
-            return
-        }
-        reportHeightChange()
-    }
+    /// The reply moves it with the content at ``anchor``. A change above that content then moves
+    /// everything below by the same number of whole pixels.
+    package private(set) var pixelOrigin: CGFloat = 0
 
     /// Adds a handler that the reply calls after each change of its layout, until the owner
     /// removes it or goes away.
@@ -2005,7 +1959,7 @@ package final class ReplyLayout {
         } else if estimatesNewWidths {
             return estimateHeight(atNewWidth: max(0, proposedWidth))
         }
-        return shownHeight
+        return height
     }
 
     /// Estimates the height of the reply at another width from its height at the current one.
@@ -2734,18 +2688,14 @@ package final class ReplyLayout {
     ///   - point: The point in points from the top-left corner of the reply.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing card has an offset of 0.
-    ///   - isShown: Returns whether the reader sees a unit where the latest layout places it.
-    ///     The method skips the links of a unit for which it returns `false`.
     /// - Returns: The link whose text covers the point and the link's unit, or `nil` when no link
     ///   does.
     package func link(
         at point: CGPoint,
-        scrolledBy offsets: [CardID: CGFloat] = [:],
-        where isShown: (PlacedUnit) -> Bool = { _ in true }
+        scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedLink? {
         var owners: [PlacedUnit] = []
-        for unit in units(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0))
-        where isShown(unit) {
+        for unit in units(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0)) {
             if let upper = owners.last {
                 if PlacedUnit.inksOverlap(upper: upper, lower: unit) {
                     owners.append(unit)
@@ -2919,7 +2869,7 @@ package final class ReplyLayout {
     private func forgetBlocks() {
         resets += 1
         lastResetRemovedTextAtAnchor = !entries.isEmpty && anchor >= 0 && anchor < height
-        stripOrigin = 0
+        pixelOrigin = 0
         let dropped = entries
         entries = []
         Self.release(consume dropped)
@@ -3458,66 +3408,6 @@ package final class ReplyLayout {
             index += 1
         }
         return true
-    }
-
-    /// Returns whether every built-in block in an area shows units that were laid out at a width.
-    ///
-    /// After a new width, a block keeps showing units of the earlier width until a layout job
-    /// lays it out again. A change to the block's text after the job started does not count
-    /// here, so a block that streams while the job runs passes once the job's units arrive. A
-    /// block that was added after the job started shows nothing yet, so it passes too.
-    ///
-    /// - Parameters:
-    ///   - width: The width in points.
-    ///   - visible: The heights to check, in points from the top of the reply.
-    /// - Returns: `false` if a block in the area shows units of another width or an estimated
-    ///   height.
-    package func showsUnits(laidOutAt width: CGFloat, in visible: Range<CGFloat>) -> Bool {
-        var index = entries.partitioningIndex { contentBottom(of: $0) > visible.lowerBound }
-        while index < entries.count, entries[index].top < visible.upperBound {
-            let entry = entries[index]
-            let showsOtherWidth = !entry.units.isEmpty && entry.unitsWidth != width
-            if !entry.isCustom, showsOtherWidth || showsEstimate(entry, in: visible) {
-                return false
-            }
-            index += 1
-        }
-        return true
-    }
-
-    /// Returns whether a unit's block shows units that were laid out at a width.
-    ///
-    /// - Parameters:
-    ///   - unit: A unit that the reply returned.
-    ///   - width: The width in points.
-    /// - Returns: `false` if the block's units have another width, or if the block is gone.
-    package func isLaidOut(_ unit: PlacedUnit, atWidth width: CGFloat) -> Bool {
-        let key = Key(id: unit.id.block)
-        guard let index = positions[key], entries[index].version == unit.id.version else {
-            return false
-        }
-        return entries[index].unitsWidth == width
-    }
-
-    /// Returns whether the reply still shows a unit, in the current style.
-    ///
-    /// A unit stays current while a job waits to lay out newer text of its block. The last
-    /// paragraph of a fast stream always waits for such a job, and the reply shows the unit until
-    /// that job replaces it.
-    ///
-    /// - Parameter unit: A unit that the reply returned.
-    /// - Returns: `false` if the unit is in an earlier style, if another layout replaced it, or if
-    ///   its block is gone.
-    package func hasCurrentLayout(_ unit: PlacedUnit) -> Bool {
-        let key = Key(id: unit.id.block)
-        guard let index = positions[key], entries[index].version == unit.id.version else {
-            return false
-        }
-        let entry = entries[index]
-        let position = unit.id.index - entry.firstUnitIndex
-        return styleReference(of: entry) === styleReference
-            && entry.units.indices.contains(position)
-            && entry.units[position].serial == unit.serial
     }
 
     /// Returns whether the visible area shows units of a block that are not laid out and so have
@@ -5039,8 +4929,8 @@ package final class ReplyLayout {
     /// per point.
     nonisolated static let drawingShift: CGFloat = 0.5
 
-    /// How far a line's box may lie outside a strip or a tile for it to draw the line, in points,
-    /// because a line's ink can reach past its box.
+    /// How far a line's box may lie outside a tile for it to draw the line, in points, because a
+    /// line's ink can reach past its box.
     nonisolated static let lineReach: CGFloat = 48
 
     /// Returns the whole points that end an overlap of ink, which may be up to
@@ -5576,15 +5466,15 @@ package final class ReplyLayout {
             anchorInUnitPart = awaitsUnit(of: moved) ? moved : nil
         }
         if location?.isInText == true {
-            stripOrigin += shift
+            pixelOrigin += shift
         }
         notifyChange(shift)
         reportHeightChange()
     }
 
-    /// Calls ``onHeightChange`` if ``shownHeight`` differs from the height it last reported.
+    /// Calls ``onHeightChange`` if ``height`` differs from the height it last reported.
     private func reportHeightChange() {
-        let height = shownHeight
+        let height = height
         guard height != reportedHeight else {
             return
         }
@@ -5981,15 +5871,6 @@ extension ReplyLayout {
             reportHeightChange()
         }
     }
-}
-
-/// The height of an earlier layout that a view shows while the strips of a newer one draw.
-private struct HeldHeight {
-    /// The view that shows the earlier layout.
-    weak var owner: UIView?
-
-    /// The height of that layout in points.
-    let height: CGFloat
 }
 
 /// A handler that a view added to follow the changes of a reply.

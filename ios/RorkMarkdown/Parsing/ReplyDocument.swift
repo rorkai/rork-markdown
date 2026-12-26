@@ -203,8 +203,7 @@ package final class ReplyDocument {
     /// Whether the height that the layout shows can still change without a change to the text, the
     /// style or the width, as it does when the text after a single `$` shows.
     package var isHeightEstimated: Bool {
-        layout.isHeightEstimated || layout.shownHeight != layout.height
-            || waitingStart != nil
+        layout.isHeightEstimated || waitingStart != nil
     }
 
     /// Adds text to the end of an open reply, and reads only the added text.

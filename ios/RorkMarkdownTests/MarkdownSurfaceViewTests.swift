@@ -219,7 +219,6 @@ private let longWord = String(repeating: "wide", count: 40)
 func voiceOverPagesACard(text: String) async throws {
     let hosted = try await HostedSurface(
         text: text,
-        drawsTextWithMetal: false,
         mathDelimiters: .all
     )
     let card = try #require(hosted.surface.cards.first)
@@ -433,4 +432,35 @@ func everyViewOfAReplyFollowsItsChanges() async {
     await document.layout.laidOut()
     #expect(first.layer.needsLayout())
     #expect(!second.layer.needsLayout())
+}
+
+@MainActor
+@Test("A scroll moves the reply's anchor before the layout pass")
+func scrollMovesTheAnchorBeforeTheLayoutPass() async throws {
+    let text = Array(repeating: LayoutSamples.latin, count: 40).joined(separator: "\n\n")
+    let hosted = try await HostedSurface(text: text)
+    hosted.scrollView.contentOffset.y = 900
+    #expect(hosted.document.layout.anchor == 900)
+    hosted.scrollView.contentOffset.y = 0
+    #expect(hosted.document.layout.anchor == 0)
+}
+
+@MainActor
+@Test("VoiceOver finds the text of a unit whose ink lies far above its box where the ink lies")
+func voiceOverFrameCoversInkFarAboveItsUnit() async throws {
+    let marks = String(repeating: "\u{0301}", count: 160)
+    let hosted = try await HostedSurface(
+        text: "An introduction.\n\nA\(marks) rises far above its line.",
+        viewportHeight: 320
+    )
+    let units = hosted.document.layout.allUnits()
+    try #require(units.count == 2)
+    let ink = try #require(units[1].layout.verticalInkExtent)
+    let element = try #require(
+        (hosted.surface.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+            .first { $0.accessibilityLabel?.hasSuffix("rises far above its line.") == true }
+    )
+    let frame = element.accessibilityFrameInContainerSpace
+    #expect(frame.minY <= units[1].top + ink.lowerBound)
+    #expect(frame.maxY >= units[1].top + units[1].layout.height)
 }

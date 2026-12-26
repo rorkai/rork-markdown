@@ -115,44 +115,6 @@ public struct Markdown: View {
     public var body: some View {
         MarkdownSurface(content: content)
     }
-
-    /// Whether Markdown views created from now on draw their text with Metal.
-    ///
-    /// With Metal, a view draws its text from a glyph atlas once the shaders compile, a moment
-    /// after the first view needs them. Views that exist keep the renderer they started with. The
-    /// default is `false`.
-    ///
-    /// The view makes the choice for each paragraph, heading, quote, list item and table row. One
-    /// draws in tiles if either of the following is true:
-    ///
-    /// - It draws an outline glyph of an emoji font, such as half of a flag.
-    /// - One of its glyphs is too large for the glyph atlas, such as an emoji more than 340
-    ///   points tall at 3x.
-    /// - Its ink reaches more than 64 points past a side of the view, as the swash of a script font
-    ///   can. Text on a card does not count here, because the card cuts its ink off.
-    ///
-    /// The built-in card of a code block or of a table at the top level of the reply draws with
-    /// Metal, with its code or its cells, and draws in tiles while the reader scrolls it sideways.
-    /// The whole card always draws in tiles if any of the following is true:
-    ///
-    /// - A part of its text near the screen draws in tiles by the list above.
-    /// - Its content is wider than the card, and the card's background is not opaque. A table has
-    ///   no background by default.
-    /// - Its corners need an image of more than 262,144 pixels, as a tall card with a corner
-    ///   radius of 60 points at 3x does.
-    ///
-    /// A whole view keeps its tiles at a display scale that is not a whole number, and when its
-    /// width with 64 points on each side is more than 8,192 pixels.
-    ///
-    /// With ``MarkdownContentTransition/opacity``, a card that draws with Metal fades in as a whole
-    /// when it is new. The rows and the lines of code that join it later appear at once.
-    ///
-    /// The switch lets you compare the two renderers. Set it before the first Markdown view
-    /// appears, for example in your app's initializer.
-    @_spi(TextEngine) @MainActor public static var drawsTextWithMetal: Bool {
-        get { MarkdownSurfaceView.drawsTextWithMetalByDefault }
-        set { MarkdownSurfaceView.drawsTextWithMetalByDefault = newValue }
-    }
 }
 
 /// What a ``Markdown`` view shows.

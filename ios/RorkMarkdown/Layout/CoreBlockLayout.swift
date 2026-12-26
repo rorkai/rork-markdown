@@ -206,8 +206,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// before the line grows, which is the tolerance that the core uses.
     package static let inkTolerance: CGFloat = 1.0 / 64.0
 
-    /// What the block draws, which the layout fills in while it lays out and a strip reads later on
-    /// another thread.
+    /// What the block draws, which the layout fills in while it lays out.
     private var blockDrawing = BlockDrawing()
 
     private var paragraphs: [BlockDrawing.Paragraph] { blockDrawing.paragraphs }
@@ -1926,7 +1925,11 @@ package final class CoreBlockLayout: UnitLayout {
     /// - Returns: The runs in the order of the lines and of the core's runs on each line, with
     ///   origins in the block's coordinates.
     package func glyphRuns(lines range: Range<Int>) -> [GlyphRun] {
-        blockDrawing.glyphRuns(lines: RangeSet(range), drawingIn: BlockDrawing.allHeights)
+        blockDrawing.glyphRuns(
+            lines: range,
+            drawingIn: BlockDrawing.allHeights,
+            origins: BlockDrawing.allOrigins
+        )
     }
 
     /// Returns the backgrounds, strikethroughs and underlines of the text on some of the block's
@@ -1946,14 +1949,8 @@ package final class CoreBlockLayout: UnitLayout {
     ///   bullets, with the check mark of a checked box after it. All are in the block's
     ///   coordinates.
     package func rectangles(lines range: Range<Int>, scale: CGFloat) -> [TextRectangle] {
-        blockDrawing.rectangles(
-            lines: RangeSet(range),
-            drawingIn: BlockDrawing.allHeights,
-            scale: scale
-        )
+        blockDrawing.rectangles(lines: range, scale: scale)
     }
-
-    package var drawing: any UnitDrawing { blockDrawing }
 
     /// Draws some of the block's lines with Core Graphics, with the parts of quote rules beside
     /// them.

@@ -252,14 +252,6 @@ struct Scenario {
     /// host that only resizes its rows.
     var keepsReadingPlace = true
 
-    /// Returns whether every run draws text with Metal, which `-metal 1` turns on.
-    ///
-    /// The setting holds for the whole launch, because a cell keeps the renderer that its
-    /// Markdown view started with.
-    static func drawsTextWithMetal(_ arguments: [String]) -> Bool {
-        value(of: "-metal", in: arguments) == "1"
-    }
-
     /// Returns the path of the folder that `reply-geometry` writes its files to, which `-output`
     /// names, or `nil` without one.
     static func outputFolder(_ arguments: [String]) -> String? {

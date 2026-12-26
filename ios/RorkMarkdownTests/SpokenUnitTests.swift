@@ -23,7 +23,6 @@ func elementsStayWhileTextStreamsIn() async throws {
         """
     let hosted = try await HostedSurface(
         text: start,
-        drawsTextWithMetal: false,
         isComplete: false,
         mathDelimiters: .all
     )
@@ -67,7 +66,6 @@ func elementsStayWhileCodeInAListStreamsIn() async throws {
     ]
     let hosted = try await HostedSurface(
         text: steps[0],
-        drawsTextWithMetal: false,
         isComplete: false
     )
     var known: [UIAccessibilityElement] = []
@@ -104,7 +102,6 @@ func elementsStayWhileTablesInAListStreamIn() async throws {
     ]
     let hosted = try await HostedSurface(
         text: steps[0],
-        drawsTextWithMetal: false,
         isComplete: false
     )
     var known: [UIAccessibilityElement] = []
@@ -142,7 +139,6 @@ func linkStaysWhenAnEarlierLinkArrives() async throws {
     let start = "See [this][ref] or [the guide](https://example.com/1)."
     let hosted = try await HostedSurface(
         text: start,
-        drawsTextWithMetal: false,
         isComplete: false
     )
     var opened: [String] = []
