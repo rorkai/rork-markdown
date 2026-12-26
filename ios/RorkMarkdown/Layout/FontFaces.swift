@@ -8,6 +8,7 @@ package import UIKit
 /// strong runs and picking a face takes several microseconds.
 package final class FontFaces: Equatable, Sendable {
     private let picked = Mutex<[FaceRequest: UIFont]>([:])
+    private let monospacedDigits = Mutex<[SharedFont: UIFont]>([:])
 
     /// Creates an empty set of faces.
     package init() {}
@@ -48,6 +49,27 @@ package final class FontFaces: Equatable, Sendable {
         let face = request.pick()
         picked.withLock { $0[request] = face }
         return face
+    }
+
+    /// Returns a font whose digits all have one width, as the numbers of ordered lists take it.
+    package func withMonospacedDigits(_ font: UIFont) -> UIFont {
+        let key = SharedFont(font)
+        return monospacedDigits.withLock { fonts in
+            if let known = fonts[key] {
+                return known
+            }
+            let descriptor = font.fontDescriptor.addingAttributes([
+                .featureSettings: [
+                    [
+                        UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                        UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+                    ]
+                ]
+            ])
+            let monospaced = UIFont(descriptor: descriptor, size: font.pointSize)
+            fonts[key] = monospaced
+            return monospaced
+        }
     }
 }
 

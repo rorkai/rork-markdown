@@ -3,17 +3,19 @@
 //!
 //! The font has 10 points and lines that reach 8 points above the baseline and 2 points below it.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rork_markdown_core::{MathDelimiters, Parser, RecordKind};
 use rork_markdown_layout::block_text::{
-    Attachment, BlockText, BlockTextOptions, CodeColor, Formula, FormulaKind, Heading, Host,
-    ImageRequest, ThematicBreak,
+    Attachment, BlockText, BlockTextOptions, Bounds, Bullet, CodeColor, Formula, FormulaKind,
+    Heading, Host, ImageRequest, ListItemStart, MarkerWidths, MeasuredLine, Quote, QuotedText,
+    TextMarker, TextMarkerKind, ThematicBreak, card_insets,
 };
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::reply::{LayoutUnit, ReplyLayout};
 use rork_markdown_layout::style::{
-    CodeSpanStyle, FontTraits, LayoutStyle, LineHeight, LinkStyle, Padding, StyleFont, TextStyle,
+    CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
+    QuoteStyle, StyleFont, TextStyle,
 };
 use rork_markdown_layout::typesetter::{DEFAULT_TAB_STOPS, ParagraphStyle};
 
@@ -22,6 +24,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const BODY: TextStyle = TextStyle {
     font: 0,
     point_size: 10.0,
+    x_height: 5.0,
     color: 0,
     line_height: LineHeight::Natural,
 };
@@ -32,8 +35,25 @@ const HEADING: TextStyle = TextStyle {
     ..BODY
 };
 
+const BULLETED: ListStyle = ListStyle {
+    indent: None,
+    marker_spacing: 4.0,
+    paragraph_spacing: 6.0,
+    number_color: 9,
+    bullet_size: None,
+    task_box_size: 12.0,
+};
+
 const STYLE: LayoutStyle = LayoutStyle {
     body: BODY,
+    quote: QuoteStyle {
+        text: TextStyle { color: 11, ..BODY },
+        indent: 16.0,
+        paragraph_spacing: 8.0,
+    },
+    bulleted_lists: [BULLETED; LIST_LEVELS],
+    ordered_lists: [BULLETED; LIST_LEVELS],
+    hidden_color: 10,
     code: TextStyle {
         font: 1,
         color: 1,
@@ -95,7 +115,9 @@ const STYLE: LayoutStyle = LayoutStyle {
     thematic_break_height: 1.0,
 };
 
-const OPTIONS: BlockTextOptions<'_> = BlockTextOptions {
+static WIDTHS: LazyLock<MarkerWidths> = LazyLock::new(MarkerWidths::new);
+
+static OPTIONS: LazyLock<BlockTextOptions<'_>> = LazyLock::new(|| BlockTextOptions {
     width: 100.0,
     wrapping_width: 100.0,
     inset: 0.0,
@@ -104,7 +126,9 @@ const OPTIONS: BlockTextOptions<'_> = BlockTextOptions {
     source_formulas: &[],
     shows_images: true,
     is_plain_text: false,
-};
+    locates_records: false,
+    marker_widths: &WIDTHS,
+});
 
 /// Returns the units of the first part of a reply.
 fn units(markdown: &str) -> Vec<Arc<LayoutUnit>> {
@@ -118,20 +142,25 @@ fn units(markdown: &str) -> Vec<Arc<LayoutUnit>> {
 }
 
 /// A host that finds the font of the style with a number at an index of the state that is 10 more,
-/// or 110 more for the bold face and 210 more for the italic one.
+/// or 110 more for the bold face, 210 more for the italic one and 410 more for that of numbers.
+///
+/// Each character is 5 points wide, and the ink of a bullet 4 points.
 #[derive(Default)]
 struct TestHost {
     /// The size of each image, or `None` to show its alternative text.
     image: Option<(f64, f64)>,
     requests: Vec<ImageRequest>,
     lacks_fonts: bool,
+    /// The number of texts that the host laid out.
+    measured: usize,
 }
 
 impl Host for TestHost {
     fn font(&mut self, font: u32, traits: FontTraits) -> Option<StyleFont> {
         let bold = if traits.is_bold { 100 } else { 0 };
         let italic = if traits.is_italic { 200 } else { 0 };
-        let index = u16::try_from(font).ok()? + 10 + bold + italic;
+        let digits = if traits.has_monospaced_digits { 400 } else { 0 };
+        let index = u16::try_from(font).ok()? + 10 + bold + italic + digits;
         (!self.lacks_fonts).then_some(StyleFont::with_metrics(index, 8.5, 1.5, 0.0))
     }
 
@@ -142,6 +171,26 @@ impl Host for TestHost {
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
         self.requests.push(*image);
         self.image
+    }
+
+    fn measure(&mut self, text: &str, _font: u16) -> Option<MeasuredLine> {
+        self.measured += 1;
+        let characters = u16::try_from(text.encode_utf16().count()).ok()?;
+        Some(MeasuredLine {
+            positions: (0..characters)
+                .map(|index| Some(5.0 * f64::from(index)))
+                .collect(),
+            width: 5.0 * f64::from(characters),
+        })
+    }
+
+    fn bullet_bounds(&mut self, _font: u32) -> Bounds {
+        Bounds {
+            x: 1.0,
+            y: 2.0,
+            width: 4.0,
+            height: 4.0,
+        }
     }
 }
 
@@ -202,7 +251,7 @@ fn a_block_of_code_puts_its_padding_into_the_indents_and_runs_left_to_right() ->
     let options = BlockTextOptions {
         wrapping_width: 5_000.0,
         inset: 3.0,
-        ..OPTIONS
+        ..*OPTIONS
     };
     let code = block("```\na\n```\n", &options)?;
     let paragraphs = code.paragraphs().next().ok_or("no paragraph")?;
@@ -281,7 +330,7 @@ fn code_colors_go_to_their_lines_and_never_cut_a_grapheme_cluster() -> Result {
     ];
     let options = BlockTextOptions {
         code_colors: &colors,
-        ..OPTIONS
+        ..*OPTIONS
     };
     let code = block(
         "```\nlet a\n\n\u{1F469}\u{200D}\u{1F680}bc\n```\n",
@@ -301,7 +350,7 @@ fn a_color_that_ends_with_its_line_colors_the_separator() -> Result {
     let colors = [colored(0, 0..1, 5)];
     let options = BlockTextOptions {
         code_colors: &colors,
-        ..OPTIONS
+        ..*OPTIONS
     };
     let code = block("```\na\nb\n```\n", &options)?;
     assert_eq!(runs(&code), [(2, 11, 5), (3, 11, 1)]);
@@ -314,7 +363,7 @@ fn code_has_64_tab_stops_and_other_text_has_those_that_its_width_holds() -> Resu
     let code = tab_locations(&block("```\na\n```\n", &OPTIONS)?);
     assert_eq!((code.len(), code[0], code[63]), (64, 32.0, 1_292.0));
     let html = |inset| {
-        let options = BlockTextOptions { inset, ..OPTIONS };
+        let options = BlockTextOptions { inset, ..*OPTIONS };
         block("<div>", &options).map(|html| tab_locations(&html))
     };
     assert_eq!(
@@ -331,7 +380,7 @@ fn code_has_64_tab_stops_and_other_text_has_those_that_its_width_holds() -> Resu
 fn a_thematic_break_lies_on_a_zero_width_space_halfway_up_its_line() -> Result {
     let options = BlockTextOptions {
         inset: 3.0,
-        ..OPTIONS
+        ..*OPTIONS
     };
     let rule = block("---\n", &options)?;
     assert_eq!(text(&rule), "\u{200B}");
@@ -368,7 +417,7 @@ fn a_formula_that_takes_several_units_shows_its_source_in_the_font_of_code() -> 
 fn plain_text_gives_up_the_style_of_its_paragraphs() -> Result {
     let options = BlockTextOptions {
         is_plain_text: true,
-        ..OPTIONS
+        ..*OPTIONS
     };
     let code = block("```\na\nb\n```\n", &options)?;
     let paragraphs = code.paragraphs().next().ok_or("no paragraph")?;
@@ -405,14 +454,12 @@ fn a_cell_of_a_table_that_lies_in_text_has_no_text_of_its_own() {
 }
 
 #[test]
-fn the_host_builds_the_text_of_other_blocks() {
-    for markdown in ["- Item", "> Quote", "| Table |\n| --- |\n"] {
-        let units = units(markdown);
-        assert!(!BlockText::is_built(&units[0], None), "{markdown}");
-        let mut host = TestHost::default();
-        let block = BlockText::new(&units[0], &STYLE, &OPTIONS, &mut host);
-        assert_eq!(block, None, "{markdown}");
-    }
+fn a_table_has_a_text_for_each_cell_and_none_for_itself() {
+    let units = units("| Table |\n| --- |\n");
+    assert!(!BlockText::is_built(&units[0], None));
+    let mut host = TestHost::default();
+    let block = BlockText::new(&units[0], &STYLE, &OPTIONS, &mut host);
+    assert_eq!(block, None);
 }
 
 #[test]
@@ -466,7 +513,7 @@ fn cell(row: &str, before: usize) -> Result<BlockText> {
     let mut cells = (0..unit.records.len()).filter(|&index| BlockText::is_built(unit, Some(index)));
     let options = BlockTextOptions {
         cell: cells.nth(before % 2),
-        ..OPTIONS
+        ..*OPTIONS
     };
     block_with(unit, &STYLE, &options)
 }
@@ -660,7 +707,7 @@ fn a_formula_names_its_fonts_and_takes_the_color_of_formulas() -> Result {
     assert_eq!((inline.kind, inline.identity), (FormulaKind::Inline, 6));
     let options = BlockTextOptions {
         source_formulas: &[0],
-        ..OPTIONS
+        ..*OPTIONS
     };
     let display = block("$$\nx\n", &options)?;
     assert_eq!(runs(&display), [(1, 10, 2)]);
@@ -675,5 +722,303 @@ fn text_that_can_turn_out_to_be_a_formula_stays_hidden() -> Result {
     let (_, block) = built("a $x", None)?;
     assert_eq!(text(&block), "a ");
     assert_eq!(block.formulas, []);
+    Ok(())
+}
+
+/// Returns where the first line and the other lines of each paragraph style start, and where its
+/// tabs go.
+fn indents(block: &BlockText) -> Vec<(f64, f64, Vec<f64>)> {
+    let styles = block.paragraphs().map(|paragraphs| {
+        let style = paragraphs.style;
+        let stops = style.tab_stops.iter().map(|stop| stop.location).collect();
+        (style.first_line_head_indent, style.head_indent, stops)
+    });
+    styles.collect()
+}
+
+/// Returns the space above each paragraph style of a text.
+fn spacings(block: &BlockText) -> Vec<f64> {
+    let styles = block.paragraphs();
+    styles
+        .map(|paragraphs| paragraphs.style.paragraph_spacing_before)
+        .collect()
+}
+
+/// Returns the text of each unit of a reply.
+fn blocks(markdown: &str) -> Result<Vec<BlockText>> {
+    let units = units(markdown);
+    let blocks = units.iter().map(|unit| block_with(unit, &STYLE, &OPTIONS));
+    blocks.collect()
+}
+
+#[test]
+fn a_bullet_draws_nothing_and_ends_before_the_room_of_two_digits() -> Result {
+    let item = block("- a\n", &OPTIONS)?;
+    assert_eq!(text(&item), "\u{2022}\ta");
+    assert_eq!(runs(&item), [(2, 410, 10), (3, 10, 0)]);
+    assert_eq!(indents(&item), [(11.0, 19.0, vec![19.0])]);
+    assert_eq!(
+        item.markers,
+        [TextMarker {
+            range: 0..1,
+            kind: TextMarkerKind::Bullet {
+                bullet: Bullet::Disc,
+                bounds: Bounds {
+                    x: 0.0,
+                    y: 2.0,
+                    width: 4.0,
+                    height: 4.0,
+                },
+            },
+            level: 1,
+            is_ordered: false,
+            font: 0,
+            ascent: 6.0,
+            height: 4.0,
+        }]
+    );
+    let start = ListItemStart {
+        offset: 0,
+        level: Some(1),
+    };
+    assert_eq!(item.list_item_starts, [start]);
+    Ok(())
+}
+
+#[test]
+fn numbers_end_before_the_text_and_only_the_items_of_a_loose_list_lie_apart() -> Result {
+    let expected = |start, text| vec![(start, text, vec![text])];
+    let items = blocks("9) a\n10) b\n")?;
+    assert_eq!(
+        (text(&items[0]), text(&items[1])),
+        ("9)\ta".into(), "10)\tb".into())
+    );
+    assert_eq!(runs(&items[0]), [(3, 410, 9), (4, 10, 0)]);
+    assert_eq!(indents(&items[0]), expected(5.0, 19.0));
+    assert_eq!(indents(&items[1]), expected(0.0, 19.0));
+    assert_eq!((items[1].leading_spacing, items[1].markers.len()), (0.0, 0));
+    let items = blocks("999. a\n\n1000. b\n\n       c\n")?;
+    assert_eq!(indents(&items[0]), expected(5.0, 29.0));
+    assert_eq!(indents(&items[1])[0], (0.0, 29.0, vec![29.0]));
+    let leading: Vec<_> = items.iter().map(|item| item.leading_spacing).collect();
+    assert_eq!(
+        (leading, spacings(&items[1])),
+        (vec![0.0, 6.0], vec![0.0, 6.0])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_task_holds_the_place_of_its_box_with_a_tab() -> Result {
+    let items = blocks("- [x] a\n- [ ] b\n")?;
+    assert_eq!(
+        (text(&items[0]), runs(&items[0])),
+        ("\ta".into(), vec![(2, 10, 0)])
+    );
+    assert_eq!(indents(&items[0]), [(3.0, 19.0, vec![19.0])]);
+    for (item, is_checked) in items.iter().zip([true, false]) {
+        let marker = TextMarker {
+            range: 0..1,
+            kind: TextMarkerKind::TaskBox { is_checked },
+            level: 1,
+            is_ordered: false,
+            font: 0,
+            ascent: 8.5,
+            height: 12.0,
+        };
+        assert_eq!(item.markers, [marker]);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_markers_of_items_that_start_with_a_list_share_a_line() -> Result {
+    let list = block("- 1. a\n  2. b\n\n  c\n", &OPTIONS)?;
+    assert_eq!(text(&list), "\u{2022}\t1.\ta\n2.\tb\nc");
+    assert_eq!(
+        indents(&list),
+        [
+            (11.0, 38.0, vec![24.0, 38.0]),
+            (24.0, 38.0, vec![38.0]),
+            (19.0, 19.0, vec![19.0]),
+        ]
+    );
+    let starts: Vec<_> = list.list_item_starts.iter().collect();
+    let starts: Vec<_> = starts
+        .iter()
+        .map(|item| (item.offset, item.level))
+        .collect();
+    assert_eq!(starts, [(0, Some(2)), (7, Some(2)), (12, None)]);
+    Ok(())
+}
+
+#[test]
+fn a_quote_moves_its_text_and_has_a_rule_where_the_text_around_it_starts() -> Result {
+    let quote = block("> a\n>\n> > b\n", &OPTIONS)?;
+    assert_eq!(text(&quote), "a\nb");
+    assert_eq!(runs(&quote), [(3, 10, 11)]);
+    let expected = [(16.0, 16.0, vec![16.0]), (32.0, 32.0, vec![32.0])];
+    assert_eq!(indents(&quote), expected);
+    assert_eq!(spacings(&quote), [0.0, 8.0]);
+    let rule = |range, inset| Quote {
+        range,
+        inset,
+        is_open: false,
+    };
+    assert_eq!(quote.quotes, [rule(2..3, 16.0), rule(0..3, 0.0)]);
+    let part = |range| QuotedText {
+        range,
+        is_start: true,
+    };
+    assert_eq!(quote.quoted_text, [part(2..3), part(0..3)]);
+    Ok(())
+}
+
+#[test]
+fn a_thematic_break_and_a_formula_start_an_item_after_its_marker() -> Result {
+    let item = block("- ***\n", &OPTIONS)?;
+    assert_eq!(text(&item), "\u{2022}\t");
+    assert_eq!(
+        item.thematic_breaks,
+        [ThematicBreak {
+            offset: 1,
+            inset: 19.0,
+            trailing_inset: 0.0,
+            ascent: 4.0,
+        }]
+    );
+    let item = block("- $$x$$\n", &OPTIONS)?;
+    assert_eq!(text(&item), "\u{2022}\t\u{2066}x\u{2069}");
+    let formulas: Vec<_> = item
+        .formulas
+        .iter()
+        .map(|formula| (formula.range.clone(), formula.kind))
+        .collect();
+    assert_eq!(formulas, [(2..5, FormulaKind::DisplayAfterMarker)]);
+    Ok(())
+}
+
+#[test]
+fn a_thematic_break_runs_the_way_of_the_text_before_it() -> Result {
+    let quote = block("> \u{5D0}\n>\n> ---\n>\n> b\n", &OPTIONS)?;
+    let styles: Vec<_> = quote
+        .paragraphs()
+        .map(|paragraphs| (paragraphs.end, paragraphs.style.direction))
+        .collect();
+    assert_eq!(
+        styles,
+        [
+            (2, None),
+            (4, Some(WritingDirection::RightToLeft)),
+            (5, None)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_space_above_raw_html_lies_only_above_its_first_line() -> Result {
+    let quote = block("> a\n>\n> <div>\n> b\n> </div>\n", &OPTIONS)?;
+    assert_eq!(text(&quote), "a\n<div>\nb\n</div>");
+    let ends: Vec<_> = quote.paragraphs().map(|style| style.end).collect();
+    assert_eq!(
+        (ends, spacings(&quote)),
+        (vec![2, 8, 16], vec![0.0, 8.0, 0.0])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_record_shows_its_text_after_the_markers_around_it() -> Result {
+    let options = BlockTextOptions {
+        locates_records: true,
+        ..*OPTIONS
+    };
+    let markdown = "- 1. b\n  2. c\n\n  d\n";
+    let list = block(markdown, &options)?;
+    assert_eq!(text(&list), "\u{2022}\t1.\tb\n2.\tc\nd");
+    let unit = &units(markdown)[0];
+    let ranges: Vec<_> = unit
+        .records
+        .iter()
+        .zip(&list.record_ranges)
+        .filter(|(record, _)| record.kind != RecordKind::Text)
+        .map(|(record, range)| (record.kind, range.clone()))
+        .collect();
+    assert_eq!(
+        ranges,
+        [
+            (RecordKind::List, 0..13),
+            (RecordKind::Item, 0..13),
+            (RecordKind::List, 2..11),
+            (RecordKind::Item, 0..6),
+            (RecordKind::Paragraph, 5..6),
+            (RecordKind::Item, 7..11),
+            (RecordKind::Paragraph, 10..11),
+            (RecordKind::Paragraph, 12..13),
+        ]
+    );
+    assert_eq!(block("- a\n", &OPTIONS)?.record_ranges, []);
+    let narrow = BlockTextOptions {
+        width: 53.0,
+        wrapping_width: 53.0,
+        ..options
+    };
+    let list = block("1. 1. b\n", &narrow)?;
+    assert_eq!(text(&list), "1.\tb");
+    assert_eq!(list.record_ranges[..3], [0..4, 0..4, 0..4]);
+    Ok(())
+}
+
+#[test]
+fn a_cell_tells_only_what_its_own_records_show() -> Result {
+    let row = &units("| a | **b** c |\n| --- | --- |\n")[0];
+    let cell = row
+        .records
+        .iter()
+        .rposition(|record| record.kind == RecordKind::Cell)
+        .ok_or("no cell")?;
+    let options = BlockTextOptions {
+        cell: Some(cell),
+        locates_records: true,
+        ..*OPTIONS
+    };
+    let ranges = block_with(row, &STYLE, &options)?.record_ranges;
+    assert_eq!(ranges, [0..3, 0..1, 0..1, 1..3]);
+    Ok(())
+}
+
+#[test]
+fn a_card_starts_where_the_text_of_the_lists_and_quotes_around_it_starts() -> Result {
+    let mut parser = Parser::new();
+    let _ = parser.push(b"- > 1. a\n  >\n  >    ```\n  >    b\n  >    ```\n");
+    let mut layout = ReplyLayout::new();
+    layout.update(&mut parser);
+    let cards = (0..).map_while(|part| layout.part(part));
+    let units: Vec<_> = cards
+        .flat_map(|(_, units)| units.units().to_vec())
+        .collect();
+    let mut cards = units.iter().filter(|unit| !unit.card_containers.is_empty());
+    let card = cards.next().ok_or("no card")?;
+    let mut host = TestHost::default();
+    let insets = card_insets(card, &STYLE, 100.0, &WIDTHS, &mut host).ok_or("no font")?;
+    assert_eq!(insets, [0.0, 19.0, 35.0, 35.0, 54.0]);
+    Ok(())
+}
+
+#[test]
+fn a_set_of_marker_widths_measures_each_marker_once() -> Result {
+    let widths = MarkerWidths::new();
+    let options = BlockTextOptions {
+        marker_widths: &widths,
+        ..*OPTIONS
+    };
+    let unit = &units("1. a\n2. b\n")[0];
+    let mut host = TestHost::default();
+    let first = BlockText::new(unit, &STYLE, &options, &mut host).ok_or("no text")?;
+    let measured = host.measured;
+    assert!(measured > 0);
+    let second = BlockText::new(unit, &STYLE, &options, &mut host).ok_or("no text")?;
+    assert_eq!((host.measured, second), (measured, first));
     Ok(())
 }

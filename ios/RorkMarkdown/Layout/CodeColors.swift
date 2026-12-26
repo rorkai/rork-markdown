@@ -403,7 +403,7 @@ extension LayoutUnit {
 
     /// Returns the lines of a code unit as its layout shows them.
     package func codeLines() -> [String] {
-        BlockText.lines(of: records.text(in: 1..<max(1, records.count)))
+        records.text(in: 1..<max(1, records.count)).lines
     }
 
     /// Returns the last UTF-16 code unit of a record of a code unit, or `nil` if the record shows

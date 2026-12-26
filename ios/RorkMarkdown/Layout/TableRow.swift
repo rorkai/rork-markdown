@@ -46,19 +46,22 @@ package struct TableRow {
     static func spokenText(
         ofColumn column: Int,
         in unit: LayoutUnit,
-        style: LayoutStyle
+        style: CoreLayoutStyle
     ) -> SpokenText? {
         let cells = cells(of: unit).cells
         guard cells.indices.contains(column) else {
             return nil
         }
-        return SpokenText(
-            ofCell: BlockText(
-                records: cells[column].records,
-                style: style,
-                width: 0
+        let text = CoreFontState.simplifyingOnFailure { fonts, simplification in
+            try fonts.unitText(
+                of: cells[column].records,
+                style: style.simplified(by: simplification),
+                width: 0,
+                wrappingWidth: .infinity,
+                simplification: simplification
             )
-        )
+        }
+        return text.map(SpokenText.init(ofCell:))
     }
 
     /// Splits the records of a row into one row for each of its cells.
@@ -110,7 +113,7 @@ package struct TableRow {
             while index < next {
                 let record = records[index]
                 if record.kind == .inlineHTML, record.end - record.start <= 16,
-                    BlockText.isLineBreak(record, in: unit)
+                    unit.isLineBreak(record)
                 {
                     index += record.step
                     continue
@@ -184,7 +187,7 @@ package struct TableRow {
             cells[index].layout = layout
             measures.cells.append(TableCellMeasures(of: layout, isHeader: isHeader))
             if measures.isRightToLeft == nil {
-                measures.isRightToLeft = BlockText.runsRightToLeft(layout.text)
+                measures.isRightToLeft = Self.runsRightToLeft(layout.text)
             }
         }
         return measures
@@ -224,5 +227,47 @@ package struct TableRow {
             isHeader: isHeader,
             minimumHeight: minimumHeight
         )
+    }
+
+    /// Returns whether the first letter or directional mark of a text outside directional isolates
+    /// belongs to right-to-left text, or `nil` without one.
+    private static func runsRightToLeft(_ text: String) -> Bool? {
+        var openIsolates = 0
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\u{2066}"..."\u{2068}": openIsolates += 1
+            case "\u{2069}": openIsolates = max(0, openIsolates - 1)
+            case _ where openIsolates > 0: continue
+            case "\u{200E}": return false
+            case "\u{200F}", "\u{061C}": return true
+            default:
+                if scalar.properties.isAlphabetic {
+                    return rightToLeftCharacters.contains(scalar)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// The letters of right-to-left scripts, with the right-to-left mark.
+    ///
+    /// The set holds the blocks of these scripts in the Basic Multilingual Plane and beyond it.
+    private static let rightToLeftCharacters = CharacterSet(charactersIn: "\u{0590}"..."\u{08FF}")
+        .union(CharacterSet(charactersIn: "\u{200F}"))
+        .union(CharacterSet(charactersIn: "\u{FB1D}"..."\u{FDFF}"))
+        .union(CharacterSet(charactersIn: "\u{FE70}"..."\u{FEFC}"))
+        .union(CharacterSet(charactersIn: "\u{10800}"..."\u{10FFF}"))
+        .union(CharacterSet(charactersIn: "\u{1E800}"..."\u{1EFFF}"))
+}
+
+extension LayoutUnit {
+    /// Returns whether inline HTML is a `<br>` tag, in any letter case and with or without a slash
+    /// at its end.
+    fileprivate func isLineBreak(_ html: UnitRecord) -> Bool {
+        let tag = text(from: html.start, to: html.end).lowercased()
+        guard tag.hasPrefix("<br"), tag.hasSuffix(">") else {
+            return false
+        }
+        return ["", "/"].contains(tag.dropFirst(3).dropLast().filter { !$0.isWhitespace })
     }
 }

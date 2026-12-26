@@ -100,36 +100,41 @@ pub use accessibility::{
 
 pub use layout::{
     RMD_AFFINITY_DOWNSTREAM, RMD_AFFINITY_UPSTREAM, RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC,
-    RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
-    RMD_LINE_HEIGHT_NATURAL, RMD_NO_INDEX, RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT,
-    RMD_PATH_ELEMENT_ADD_LINE_TO_POINT, RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT,
-    RMD_PATH_ELEMENT_CLOSE_SUBPATH, RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND,
-    RMD_RECTANGLE_RULE, RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE,
-    RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT,
-    RMD_WRITING_DIRECTION_NATURAL, RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment,
-    RmdBreakIterator, RmdCascadeFontCallback, RmdCodeColor, RmdCodePointRange,
+    RMD_FONT_TRAIT_MONOSPACED_DIGITS, RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING,
+    RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE,
+    RMD_LIST_MARKER_COMPLETED_TASK, RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE,
+    RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH, RMD_NO_INDEX,
+    RMD_PATH_ELEMENT_ADD_CURVE_TO_POINT, RMD_PATH_ELEMENT_ADD_LINE_TO_POINT,
+    RMD_PATH_ELEMENT_ADD_QUAD_CURVE_TO_POINT, RMD_PATH_ELEMENT_CLOSE_SUBPATH,
+    RMD_PATH_ELEMENT_MOVE_TO_POINT, RMD_RECTANGLE_BACKGROUND, RMD_RECTANGLE_RULE,
+    RMD_RECTANGLE_STRIKETHROUGH, RMD_RECTANGLE_UNDERLINE, RMD_TAB_ALIGNMENT_LEFT,
+    RMD_TAB_ALIGNMENT_NATURAL, RMD_WRITING_DIRECTION_LEFT_TO_RIGHT, RMD_WRITING_DIRECTION_NATURAL,
+    RMD_WRITING_DIRECTION_RIGHT_TO_LEFT, RmdAffinity, RmdAttachment, RmdBreakIterator,
+    RmdBulletBoundsCallback, RmdCascadeFontCallback, RmdCodeColor, RmdCodePointRange,
     RmdCopyOutlineCallback, RmdCopyTableCallback, RmdDisplayList, RmdFallbackFontCallback,
     RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics, RmdFontSource, RmdFontState,
     RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts,
-    RmdFormulaFontsCallback, RmdFormulas, RmdGraphemeEdges, RmdImageSizeCallback, RmdLayoutStyle,
-    RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdOutline, RmdPadding,
-    RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPoint, RmdRect, RmdRectangleKind,
-    RmdReleaseCallback, RmdSelectionRect, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
-    RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs, RmdTabAlignment, RmdTabStop,
-    RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink,
-    RmdTextPosition, RmdTextRun, RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit,
-    RmdUnitContents, RmdUnitLayout, RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText,
-    RmdUnitTextContents, RmdUnitTextOptions, RmdVariation, RmdWritingDirection,
-    rmd_display_list_caret_rect, rmd_display_list_closest_position, rmd_display_list_create,
+    RmdFormulaFontsCallback, RmdFormulas, RmdGlyphBounds, RmdGraphemeEdges, RmdImageSizeCallback,
+    RmdLayoutStyle, RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule,
+    RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdOutline, RmdPadding,
+    RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPoint, RmdQuote, RmdQuoteStyle,
+    RmdQuotedText, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdSelectionRect,
+    RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun,
+    RmdStyledParagraphs, RmdTabAlignment, RmdTabStop, RmdTextAttachment, RmdTextExtent,
+    RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRun,
+    RmdTextShape, RmdTextStyle, RmdThematicBreak, RmdUnit, RmdUnitContents, RmdUnitLayout,
+    RmdUnitLine, RmdUnitParagraph, RmdUnitRectangle, RmdUnitText, RmdUnitTextContents,
+    RmdUnitTextOptions, RmdVariation, RmdWritingDirection, rmd_display_list_caret_rect,
+    rmd_display_list_closest_position, rmd_display_list_create,
     rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
     rmd_grapheme_cluster_ends, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_unit_layout_contents, rmd_unit_layout_create, rmd_unit_layout_decorations,
-    rmd_unit_layout_free, rmd_unit_layout_paragraph, rmd_unit_text_contents, rmd_unit_text_create,
-    rmd_unit_text_free,
+    rmd_layout_unit_card_insets, rmd_unit_layout_contents, rmd_unit_layout_create,
+    rmd_unit_layout_decorations, rmd_unit_layout_free, rmd_unit_layout_paragraph,
+    rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
 };
 
 pub use reply::{
@@ -194,7 +199,7 @@ pub const RMD_LAYOUT_FAILED: RmdStatus = 8_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 28_u32;
+pub const RMD_ABI_VERSION: u32 = 29_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -322,6 +327,7 @@ enum Function {
     ReplyLayoutUnit,
     ReplyLayoutFree,
     LayoutUnitContents,
+    LayoutUnitCardInsets,
     LayoutUnitIsEqual,
     LayoutUnitFree,
     FormulaAccessibilityCreate,
@@ -1071,6 +1077,7 @@ impl Function {
             Self::ReplyLayoutUnit => "rmd_reply_layout_unit",
             Self::ReplyLayoutFree => "rmd_reply_layout_free",
             Self::LayoutUnitContents => "rmd_layout_unit_contents",
+            Self::LayoutUnitCardInsets => "rmd_layout_unit_card_insets",
             Self::LayoutUnitIsEqual => "rmd_layout_unit_is_equal",
             Self::LayoutUnitFree => "rmd_layout_unit_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",

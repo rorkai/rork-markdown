@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rork_markdown_layout::analysis::{self, BreakIterator};
+use rork_markdown_layout::block_text::MarkerWidths;
 use rork_markdown_layout::display_list::{self, LineGroupContents, WritingDirection};
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
 use rork_markdown_layout::font::{Font, PathElement, TableData};
@@ -42,13 +43,17 @@ use rork_markdown_layout::unit::GlyphInkCache;
 use rork_markdown_math::Formula;
 
 pub use block_text::{
-    RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC, RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING,
-    RMD_LINE_HEIGHT_MULTIPLE, RMD_LINE_HEIGHT_NATURAL, RmdCodeColor, RmdFontTraits,
-    RmdFormulaDelimiters, RmdFormulaFontsCallback, RmdImageSizeCallback, RmdLayoutStyle,
-    RmdLayoutStyleValues, RmdLineHeightRule, RmdPadding, RmdStyleFontCallback, RmdTextHeading,
-    RmdTextLink, RmdTextStyle, RmdThematicBreak, RmdUnitText, RmdUnitTextContents,
-    RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free, rmd_unit_text_contents,
-    rmd_unit_text_create, rmd_unit_text_free,
+    RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC, RMD_FONT_TRAIT_MONOSPACED_DIGITS,
+    RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
+    RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK,
+    RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RMD_MAXIMUM_TEXT_DEPTH,
+    RmdBulletBoundsCallback, RmdCodeColor, RmdFontTraits, RmdFormulaDelimiters,
+    RmdFormulaFontsCallback, RmdGlyphBounds, RmdImageSizeCallback, RmdLayoutStyle,
+    RmdLayoutStyleValues, RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind,
+    RmdListStyle, RmdPadding, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdStyleFontCallback,
+    RmdTextHeading, RmdTextLink, RmdTextStyle, RmdThematicBreak, RmdUnitText, RmdUnitTextContents,
+    RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free,
+    rmd_layout_unit_card_insets, rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use unit::pointer;
@@ -86,7 +91,8 @@ use crate::{
 /// kind, its math font and its text fonts, and with a fallback provider under that provider and
 /// the paragraph's language too. A later layout of the same formula takes the box without
 /// typesetting it again. The boxes take at most 256 KiB, and the box used least recently goes
-/// first. The bounds of up to 4,096 glyphs stay with the state too, for the next unit.
+/// first. The bounds of up to 4,096 glyphs stay with the state too, for the next unit, and so do
+/// the widths of the markers of lists.
 #[derive(Debug)]
 pub struct RmdFontState {
     fonts: Mutex<Arc<Vec<FontInstance>>>,
@@ -95,6 +101,7 @@ pub struct RmdFontState {
     break_iterator: Mutex<Option<Arc<HostBreakIterator>>>,
     math: MathState,
     glyph_ink: Mutex<GlyphInkCache>,
+    marker_widths: Mutex<Arc<MarkerWidths>>,
 }
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -506,8 +513,9 @@ pub type RmdCascadeFontCallback = Option<
 /// wrapper around Core Text's font fallback.
 ///
 /// The core calls `fallback_font` and `cascade_font` during `rmd_display_list_create` and
-/// `rmd_unit_layout_create`, on the thread that runs that call. Layouts on several threads can call
-/// them at the same time, so each one must be safe to call while either runs on another thread. A
+/// `rmd_unit_layout_create`, and for the width of a list's marker during `rmd_unit_text_create` and
+/// `rmd_layout_unit_card_insets`, on the thread that runs that call. Layouts on several threads can
+/// call them at the same time, so each one must be safe to call while either runs on another thread. A
 /// callback may call `rmd_font_state_add_font` on the same state, such as to add the font it picked
 /// and give that font's index, and the core holds no lock of the state while a callback runs.
 /// Either callback may be null when the provider has nothing to give that way.
@@ -961,6 +969,7 @@ pub unsafe extern "C" fn rmd_font_state_create(
             break_iterator: Mutex::new(None),
             math: MathState::new(),
             glyph_ink: Mutex::default(),
+            marker_widths: Mutex::default(),
         });
         panic_if_selected(Function::FontStateCreate);
         *out_state = Box::into_raw(state);
@@ -1209,6 +1218,10 @@ pub unsafe extern "C" fn rmd_font_state_set_fallback_provider(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        *state
+            .marker_widths
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::default();
         drop(earlier);
         RMD_OK
     })
@@ -2082,6 +2095,15 @@ impl RmdFontState {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .filter(|provider| provider.fallback_font.is_some() || provider.cascade_font.is_some())
+    }
+
+    /// Returns the widths of markers that the fallback provider of the state gives.
+    ///
+    /// A new provider comes with a set of its own, which the state holds only after it holds the
+    /// provider. A call that measures with the earlier one therefore never writes into the new set.
+    fn marker_widths(&self) -> Arc<MarkerWidths> {
+        let widths = self.marker_widths.lock();
+        Arc::clone(&widths.unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Returns the state's fonts for a layout that falls back through `provider`.

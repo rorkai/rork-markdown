@@ -116,29 +116,6 @@ package final class LayoutUnit: Sendable {
             + MemoryLayout<UInt32>.stride * contents.open_quote_count
     }
 
-    /// Returns what the unit lacks of a list, an item or a quote.
-    ///
-    /// - Parameter record: The index of the container in ``records``.
-    /// - Returns: The place of the first child that the unit holds, or `nil` when the unit holds all
-    ///   of the container.
-    func cut(ofRecord record: Int) -> RmdCutContainer? {
-        withExtendedLifetime(self) {
-            UnsafeBufferPointer(start: contents.cuts, count: contents.cut_count)
-                .first { Int($0.record) == record }
-        }
-    }
-
-    /// Returns whether a quote goes on below the unit.
-    ///
-    /// - Parameter record: The index of the quote in ``records``.
-    /// - Returns: `true` if the rule beside the quote reaches the bottom of the unit.
-    func isOpenQuote(_ record: Int) -> Bool {
-        withExtendedLifetime(self) {
-            UnsafeBufferPointer(start: contents.open_quotes, count: contents.open_quote_count)
-                .contains { Int($0) == record }
-        }
-    }
-
     /// Returns a string of a record by the index that the record holds among its values, or an
     /// empty one when the unit has no string with the index.
     package func string(at index: UInt32) -> String {
@@ -266,21 +243,9 @@ package struct UnitRecord: Equatable, Sendable {
     /// The number of records from this one to the next one that lies beside it or above it.
     var step: Int { max(1, Int(size)) }
 
-    /// Whether the items of the list have numbers.
-    var isOrderedList: Bool { flags & 1 != 0 }
-
-    /// The text that follows each number of an ordered list.
-    var markerDelimiter: String { values[1] == 0x29 ? ")" : "." }
-
-    /// Whether the closing delimiter of a formula has not arrived.
-    var isOpenFormula: Bool { flags & 1 != 0 }
-
     /// Whether the record is the text from a single `$` on that may still turn out to be a formula
     /// or a price.
     var isWaitingFormula: Bool { kind == .inlineMath && flags & 2 != 0 }
-
-    /// Whether the text of a waiting record shows, because the wait took too long.
-    var showsWaitingText: Bool { flags & UInt16(RMD_RECORD_SHOWS_WAITING_TEXT) != 0 }
 }
 
 /// The records of a unit, or a row of a table with only one of its cells, in document order.
@@ -378,10 +343,5 @@ package struct UnitRecords: RandomAccessCollection, Sendable {
             child += self[child].step
         }
         return children
-    }
-
-    /// Returns what the unit lacks of a list, an item or a quote, or `nil` when it holds all of it.
-    func cut(ofRecord record: Int) -> RmdCutContainer? {
-        isCell ? nil : unit.cut(ofRecord: record)
     }
 }

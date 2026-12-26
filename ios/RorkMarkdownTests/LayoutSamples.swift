@@ -31,12 +31,8 @@ extension LayoutStyle {
     var listIndent: CGFloat {
         let list = TestBlock.list(TestList(items: [(nil, [.paragraph([.text("a")])])]))
         let document = TestDocument([list])
-        let text = BlockText(
-            unit: document.units[0],
-            style: self,
-            width: 1_000
-        ).string
-        let paragraph = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+        let text = try? UnitString(unit: document.units[0], style: self, width: 1_000).string
+        let paragraph = text?.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
         return (paragraph as? NSParagraphStyle)?.headIndent ?? .nan
     }
 }

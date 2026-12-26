@@ -37,7 +37,7 @@ struct ParagraphImages {
                     images[position] = MarkdownImage(
                         source: records.string(of: record),
                         title: Self.nonempty(records.unit.string(at: record.values[1])),
-                        alternativeText: BlockText.lines(of: text).joined(separator: " "),
+                        alternativeText: text.lines.joined(separator: " "),
                         linkDestination: position < link.end ? link.destination : nil,
                         isAlone: false
                     )
@@ -48,7 +48,7 @@ struct ParagraphImages {
                 link = (Self.nonempty(records.string(of: record)), next)
             default:
                 for scalar in records.text(of: record).unicodeScalars {
-                    if BlockText.breaksLine(scalar) {
+                    if Self.breaksLine(scalar) {
                         finish(&line)
                     } else if !scalar.properties.isWhitespace {
                         line.hasText = true
@@ -85,6 +85,13 @@ struct ParagraphImages {
     /// The record of such an image ends with the parenthesis that opens the address.
     private static func waitsForAddress(_ image: UnitRecord, in unit: LayoutUnit) -> Bool {
         unit.codeUnit(before: image.end) == 0x28
+    }
+
+    private static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar {
+        case "\n", "\r", "\u{85}", "\u{2029}": true
+        default: false
+        }
     }
 
     private static func nonempty(_ text: String) -> String? {

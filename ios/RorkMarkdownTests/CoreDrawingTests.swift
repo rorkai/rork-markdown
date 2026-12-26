@@ -26,7 +26,7 @@ func matchedBlocks(
     var unmatched = 0
     for sample in samples {
         for (index, unit) in sample.document.units.enumerated() {
-            let textKit = TextKitLayout(unit: unit, style: style, width: LayoutSample.width)
+            let textKit = try TextKitLayout(unit: unit, style: style, width: LayoutSample.width)
             let core = try CoreBlockLayout(
                 unit: unit,
                 style: style,
@@ -394,7 +394,7 @@ func coreCodeContentHoldsTrailingWhitespace() throws {
         let document = TestDocument([
             .code(info: "", lines: ["x" + String(repeating: space, count: count)])
         ])
-        let textKit = TextKitLayout(
+        let textKit = try TextKitLayout(
             unit: document.units[0],
             style: style,
             width: LayoutSample.width

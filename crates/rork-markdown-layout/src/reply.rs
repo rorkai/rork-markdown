@@ -38,6 +38,7 @@ use rork_markdown_core::{
 pub use piece::PartContent;
 pub use units::{Container, CutContainer, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
 
+pub(crate) use direction::FirstLetter;
 pub(crate) use piece::is_line_break;
 use piece::{Piece, SearchStart};
 use plain_text::PlainText;
@@ -450,6 +451,7 @@ fn split(block: &Block<'_>, earlier: &[Units], hint: usize) -> Option<Vec<Piece>
     )
 }
 
-fn is_numbered(record: &Record) -> bool {
+/// Returns whether a record is a list whose items have numbers.
+pub(crate) fn is_numbered(record: &Record) -> bool {
     record.kind == RecordKind::List && record.flags & 1 != 0
 }

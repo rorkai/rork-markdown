@@ -469,12 +469,22 @@ func lineHeightRules() -> [RmdLineHeightRule] {
 func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdStatus] {
     let text = RmdTextStyle(
         point_size: 17,
+        x_height: 9,
         line_height: 24,
         line_height_rule: lineHeightRules()[1],
         font: 0,
         color: 0
     )
     let padding = RmdPadding(top: 0, left: 0, bottom: 0, right: 0)
+    let list = RmdListStyle(
+        indent: .nan,
+        marker_spacing: 8,
+        paragraph_spacing: 12,
+        bullet_size: .nan,
+        task_box_size: 17,
+        number_color: 0
+    )
+    let lists = (list, list, list, list, list, list, list, list, list, list)
     var values = RmdLayoutStyleValues(
         body: text,
         code: text,
@@ -482,6 +492,9 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
         headings: (text, text, text, text, text, text),
         table: text,
         table_header: text,
+        quote: RmdQuoteStyle(text: text, indent: 16, paragraph_spacing: 12),
+        bulleted_lists: lists,
+        ordered_lists: lists,
         heading_padding: (padding, padding, padding, padding, padding, padding),
         code_padding: padding,
         formula_padding: padding,
@@ -489,6 +502,7 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
         code_tab_interval: 40,
         tab_interval: 28,
         thematic_break_height: 1,
+        hidden_color: 0,
         code_span_font: RMD_NO_INDEX,
         code_span_color: RMD_NO_INDEX,
         code_span_background: RMD_NO_INDEX,
@@ -502,7 +516,9 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
     let codeColors = [RmdCodeColor(line: 0, start: 0, end: 1, color: 1)]
     let font: RmdStyleFontCallback = { _, font, traits, index in
         index?.pointee = UInt16(font)
-        return traits & (RMD_FONT_TRAIT_BOLD | RMD_FONT_TRAIT_ITALIC) == traits
+        let known =
+            RMD_FONT_TRAIT_BOLD | RMD_FONT_TRAIT_ITALIC | RMD_FONT_TRAIT_MONOSPACED_DIGITS
+        return traits & known == traits
     }
     let formulaFonts: RmdFormulaFontsCallback = { _, _, fonts in fonts != nil }
     let imageSize: RmdImageSizeCallback = { _, _, width, height, outWidth, outHeight in
@@ -510,11 +526,16 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
         outHeight?.pointee = height
         return true
     }
+    let bulletBounds: RmdBulletBoundsCallback = { _, _, bounds in
+        bounds?.pointee = RmdGlyphBounds(x: 1, y: 4, width: 6, height: 6)
+    }
     var style: OpaquePointer?
     var unitText: OpaquePointer?
     var contents = RmdUnitTextContents()
+    var insets = [Double](repeating: 0, count: Int(RMD_MAXIMUM_TEXT_DEPTH))
+    var insetCount = 0
     let created = rmd_layout_style_create(&values, &style)
-    let status = codeColors.withUnsafeBufferPointer { codeColors in
+    let statuses = codeColors.withUnsafeBufferPointer { codeColors in
         var options = RmdUnitTextOptions(
             width: 370,
             wrapping_width: .infinity,
@@ -527,10 +548,23 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
             font: font,
             formula_fonts: formulaFonts,
             image_size: imageSize,
+            bullet_bounds: bulletBounds,
             cell: RMD_NO_INDEX,
-            is_plain_text: false
+            is_plain_text: false,
+            locates_records: true
         )
-        return rmd_unit_text_create(state, style, unit, &options, &unitText)
+        return [
+            rmd_unit_text_create(state, style, unit, &options, &unitText),
+            rmd_layout_unit_card_insets(
+                unit,
+                state,
+                style,
+                &options,
+                &insets,
+                insets.count,
+                &insetCount
+            ),
+        ]
     }
     let read = rmd_unit_text_contents(unitText, &contents)
     let rule: RmdThematicBreak? =
@@ -547,12 +581,37 @@ func callEveryTextExport(state: OpaquePointer?, unit: OpaquePointer?) -> [RmdSta
         && delimiters?.opening_length ?? 1 > 0 && delimiters?.closing_length ?? 0 >= 0
     return [
         created,
-        status,
         read,
-        isInside ? RMD_OK : RMD_INVALID_ARGUMENT,
+        isInside && isInsideContainers(contents) ? RMD_OK : RMD_INVALID_ARGUMENT,
         rmd_unit_text_free(&unitText),
         rmd_layout_style_free(&style),
+    ] + statuses
+}
+
+/// Returns whether the markers, the quotes, the list items and the records of a text lie inside it.
+private func isInsideContainers(_ contents: RmdUnitTextContents) -> Bool {
+    let marker: RmdListMarker? =
+        contents.list_marker_count > 0 ? contents.list_markers?.pointee : nil
+    let quote: RmdQuote? = contents.quote_count > 0 ? contents.quotes?.pointee : nil
+    let quoted: RmdQuotedText? =
+        contents.quoted_text_count > 0 ? contents.quoted_text?.pointee : nil
+    let item: RmdListItemStart? =
+        contents.list_item_start_count > 0 ? contents.list_item_starts?.pointee : nil
+    let record: RmdTextRange? =
+        contents.record_range_count > 0 ? contents.record_ranges?.pointee : nil
+    let kinds: [RmdListMarkerKind] = [
+        RMD_LIST_MARKER_TASK,
+        RMD_LIST_MARKER_COMPLETED_TASK,
+        RMD_LIST_MARKER_DISC,
+        RMD_LIST_MARKER_CIRCLE,
+        RMD_LIST_MARKER_SQUARE,
     ]
+    let ends: [UInt32] = [marker?.end, quote?.end, quoted?.end, item?.offset, record?.end]
+        .compactMap(\.self)
+    return ends.allSatisfy { Int($0) <= contents.unit.text_length }
+        && kinds.contains(marker?.kind ?? RMD_LIST_MARKER_TASK)
+        && marker?.level ?? 1 > 0 && marker?.is_ordered != true
+        && quote?.inset ?? 0 >= 0 && quoted?.is_start ?? true && quote?.is_open != true
 }
 
 func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] {

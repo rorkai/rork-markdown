@@ -16,7 +16,7 @@ use crate::{
 pub struct RmdTextRange {
     /// The offset where the part starts.
     pub start: u32,
-    /// The offset where the part ends, which exceeds `start`.
+    /// The offset where the part ends, which is `start` for an empty one.
     pub end: u32,
 }
 

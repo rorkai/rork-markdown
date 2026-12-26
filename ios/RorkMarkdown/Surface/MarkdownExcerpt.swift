@@ -413,9 +413,19 @@ extension MarkdownWriter {
         return text
     }
 
+    /// Returns whether inline HTML is a `<br>` tag, in any letter case and with or without a slash
+    /// at its end.
+    private static func isLineBreak(_ html: UnitRecord, in unit: LayoutUnit) -> Bool {
+        let tag = unit.text(from: html.start, to: html.end).lowercased()
+        guard tag.hasPrefix("<br"), tag.hasSuffix(">") else {
+            return false
+        }
+        return ["", "/"].contains(tag.dropFirst(3).dropLast().filter { !$0.isWhitespace })
+    }
+
     private func isLineBreakTag(_ index: Int) -> Bool {
         records[index].kind == .inlineHTML
-            && BlockText.isLineBreak(records[index], in: joined.unit(of: index))
+            && Self.isLineBreak(records[index], in: joined.unit(of: index))
     }
 
     private func element(_ index: Int, isInCode: Bool, in place: Place) -> String {
@@ -686,4 +696,15 @@ private func escapingBlockStart(_ line: Substring, isContinuation: Bool) -> Stri
         return String(line)
     }
     return "\(digits)\\\(line.dropFirst(digits.count))"
+}
+
+extension UnitRecord {
+    /// Whether the items of the list have numbers.
+    fileprivate var isOrderedList: Bool { flags & 1 != 0 }
+
+    /// The text that follows each number of an ordered list.
+    fileprivate var markerDelimiter: String { values[1] == 0x29 ? ")" : "." }
+
+    /// Whether the closing delimiter of a formula has not arrived.
+    fileprivate var isOpenFormula: Bool { flags & 1 != 0 }
 }

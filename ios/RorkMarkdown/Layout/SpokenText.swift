@@ -24,9 +24,9 @@ struct SpokenText {
     /// Creates the text of a table cell that is not laid out.
     ///
     /// - Parameter cell: The text of the cell, where every image is its alternative text.
-    init(ofCell cell: BlockText) {
-        characters = TableRowLayout.shownText(of: cell.string.string) as NSString
-        formulas = cell.formulas.map(LaidOutFormula.init)
+    init(ofCell cell: CoreUnitText) {
+        characters = TableRowLayout.shownText(of: cell.string) as NSString
+        formulas = cell.formulas.map(\.formula)
         images = []
     }
 

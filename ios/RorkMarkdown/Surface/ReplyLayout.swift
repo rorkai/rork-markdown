@@ -383,7 +383,10 @@ package final class ReplyLayout {
         private let body: TextMetrics
         private let table: TextMetrics
         private let code: TextMetrics
+
+        /// The height in points that a box can have without making a line of letters higher.
         private let letterHeight: CGFloat
+
         private let dynamicTypeSize: DynamicTypeSize
         private let thematicBreakHeight: CGFloat
 
@@ -395,16 +398,16 @@ package final class ReplyLayout {
             )
             table = TextMetrics(
                 pointSize: style.tableText.font.pointSize,
-                lineHeight: BlockText.lineDistance(of: style.tableText),
+                lineHeight: style.tableText.lineDistance,
                 paragraphSpacing: style.table.cellPadding.top + style.table.cellPadding.bottom
             )
             code = TextMetrics(
                 pointSize: style.code.font.pointSize,
-                lineHeight: BlockText.lineDistance(of: style.code),
+                lineHeight: style.code.lineDistance,
                 paragraphSpacing: 0
             )
-            let reach = BlockText.reach(of: style.body.font)
-            letterHeight = reach.ascent + reach.descent
+            let font = style.body.font
+            letterHeight = font.ascender.rounded(.down) + (-font.descender).rounded(.down)
             dynamicTypeSize = style.dynamicTypeSize
             thematicBreakHeight = style.thematicBreakHeight
         }
@@ -981,7 +984,7 @@ package final class ReplyLayout {
         var unitsWidth: CGFloat?
 
         /// Where the card that ``units`` were laid out for lies.
-        var unitsCardInsets = BlockText.CardInsets()
+        var unitsCardInsets = CardInsets()
 
         /// The units of the block's latest revision.
         ///
@@ -1375,7 +1378,7 @@ package final class ReplyLayout {
         let codeColors: CodeColors
 
         /// Where the card of a code block or a table inside lists and quotes lies.
-        let cardInsets: BlockText.CardInsets
+        let cardInsets: CardInsets
 
         /// Whether the layout calls ``CoreBlockLayout/prepareForDrawing()`` on each unit.
         let preparesDrawing: Bool
@@ -1502,7 +1505,7 @@ package final class ReplyLayout {
         let table: MeasuredTable?
 
         /// Where the card of a code block or a table inside lists and quotes lies.
-        let cardInsets: BlockText.CardInsets
+        let cardInsets: CardInsets
 
         init(
             _ work: Work,
@@ -2310,7 +2313,7 @@ package final class ReplyLayout {
 
     /// Returns where the card lies that a block's units were laid out for, or where the card of a
     /// block without units will lie.
-    private func shownCardInsets(of entry: Entry) -> BlockText.CardInsets {
+    private func shownCardInsets(of entry: Entry) -> CardInsets {
         entry.units.isEmpty
             ? cardInsets(of: entry.plan, in: styleReference) : entry.unitsCardInsets
     }
@@ -2320,16 +2323,9 @@ package final class ReplyLayout {
     private func cardInsets(
         of plan: LayoutUnits,
         in reference: StyleReference
-    ) -> BlockText.CardInsets {
-        guard !plan.cardContainers.isEmpty else {
-            return BlockText.CardInsets()
-        }
-        return BlockText.insets(
-            ofCardIn: plan.cardContainers,
-            isRightToLeft: plan.isRightToLeft,
-            style: reference.style,
-            width: width
-        )
+    ) -> CardInsets {
+        plan.cardContainers.isEmpty
+            ? CardInsets() : CardInsets(ofCardIn: plan[0], style: reference.core, width: width)
     }
 
     /// Returns the width that the card of a block fits.
@@ -2557,7 +2553,7 @@ package final class ReplyLayout {
     /// - Parameter id: The unit's id.
     /// - Returns: `nil` if the reply removed or replaced the unit's block or the unit is not laid
     ///   out.
-    func shownUnit(_ id: ReplyUnitID) -> (unit: LayoutUnit, style: LayoutStyle)? {
+    func shownUnit(_ id: ReplyUnitID) -> (unit: LayoutUnit, style: CoreLayoutStyle)? {
         guard let index = entryIndex(of: id) else {
             return nil
         }
@@ -2566,7 +2562,7 @@ package final class ReplyLayout {
         guard entry.units.indices.contains(unit) else {
             return nil
         }
-        return (entry.units[unit].shown, (entry.unitsStyle ?? styleReference).style)
+        return (entry.units[unit].shown, (entry.unitsStyle ?? styleReference).core)
     }
 
     /// Returns the first unit of the part of a block that holds a unit, whether it is laid out or
@@ -3280,11 +3276,10 @@ package final class ReplyLayout {
         else {
             return nil
         }
-        let style = styleReference(of: entries[index]).style
         return TableRow.spokenText(
             ofColumn: column,
             in: header,
-            style: style
+            style: styleReference(of: entries[index]).core
         )
     }
 
@@ -4340,7 +4335,7 @@ package final class ReplyLayout {
     /// tall.
     private func tableWork(
         of entry: Entry,
-        cardInsets: BlockText.CardInsets,
+        cardInsets: CardInsets,
         sharesUnits: Bool,
         style: StyleReference
     ) -> TableWork {
@@ -4989,9 +4984,9 @@ package final class ReplyLayout {
 
     /// Lays out a unit or a table cell with the core.
     ///
-    /// When the core refuses the text or one of its fonts, the text lays out in system fonts with a
-    /// font state of its own, and then as plain text, as ``CoreBlockLayout/Simplification``
-    /// describes. Text that the core still refuses takes no room.
+    /// The text gives up its look while the core refuses it, as
+    /// ``CoreFontState/simplifyingOnFailure(_:)`` describes. Text that the core still refuses takes
+    /// no room.
     @inline(never)
     private nonisolated static func coreLayout(
         of records: UnitRecords,
@@ -5004,14 +4999,8 @@ package final class ReplyLayout {
         imageRenderer: ImageRenderer? = nil,
         wrapsLines: Bool = true
     ) -> CoreBlockLayout {
-        func layOut(
-            with fonts: CoreFontState?,
-            simplification: CoreBlockLayout.Simplification = .none
-        ) -> CoreBlockLayout? {
-            guard let fonts else {
-                return nil
-            }
-            return try? CoreBlockLayout(
+        CoreFontState.simplifyingOnFailure { fonts, simplification in
+            try CoreBlockLayout(
                 records: records,
                 style: style,
                 width: width,
@@ -5024,11 +5013,7 @@ package final class ReplyLayout {
                 imageRenderer: imageRenderer,
                 simplification: simplification
             )
-        }
-        return layOut(with: .shared)
-            ?? layOut(with: try? CoreFontState(), simplification: .systemFonts)
-            ?? layOut(with: try? CoreFontState(), simplification: .plainText)
-            ?? CoreBlockLayout(emptyWithWidth: width)
+        } ?? CoreBlockLayout(emptyWithWidth: width)
     }
 
     /// Lays out the unit at an index in a block, in the columns of `table` if it is a table row.

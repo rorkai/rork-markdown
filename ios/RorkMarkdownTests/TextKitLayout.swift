@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import UIKit
 
 @testable import RorkMarkdown
@@ -58,12 +59,13 @@ final class TextKitLayout {
     ///   - unit: The unit.
     ///   - style: The fonts, colors and spacing of the unit.
     ///   - width: The width in points that the text wraps at.
-    init(unit: LayoutUnit, style: LayoutStyle, width: CGFloat) {
+    /// - Throws: ``CoreFontState/Failure`` if the core refuses a font.
+    init(unit: LayoutUnit, style: LayoutStyle, width: CGFloat) throws {
         self.width = width
         self.style = style
         contentWidth = width
-        let blockText = BlockText(unit: unit, style: style, width: width)
-        let string = blockText.string
+        let unitString = try UnitString(unit: unit, style: style, width: width)
+        let string = unitString.string
         text = string.string
         Self.breakKoreanBetweenWords(in: string)
         string.fixAttributes(in: NSRange(location: 0, length: string.length))
@@ -78,7 +80,7 @@ final class TextKitLayout {
         contentStorage.addTextLayoutManager(layoutManager)
         layoutManager.textContainer = container
         contentStorage.attributedString = string
-        if directRightToLeftParagraphs(of: string, in: blockText) {
+        if directRightToLeftParagraphs(of: unitString) {
             contentStorage.attributedString = string
         }
         measure()
@@ -88,8 +90,15 @@ final class TextKitLayout {
             let end = segments(of: 0..<string.length, type: .standard).map(\.maxX).max() ?? 0
             contentWidth = max(width, (min(end, limit) + padding).rounded(.up))
         }
-        placeShapes(of: blockText)
-        links = findLinks(in: string)
+        placeShapes(of: unitString.text, style: CoreLayoutStyle(style))
+        links = unitString.text.links(in: unit).map { link in
+            LinkArea(
+                destination: link.destination,
+                text: string.attributedSubstring(from: NSRange(link.range)).string,
+                range: link.range,
+                frames: segments(of: link.range, type: .standard)
+            )
+        }
     }
 
     /// Returns the UTF-16 range of ``text`` on the lines that overlap a band of heights in points
@@ -225,13 +234,11 @@ final class TextKitLayout {
     }
 
     /// Gives each indented paragraph that TextKit 2 finds to run right to left that direction
-    /// explicitly, as ``BlockText/rightToLeftStyle(of:)`` describes.
+    /// explicitly, as ``UnitString/rightToLeftStyle(of:)`` describes.
     ///
     /// - Returns: Whether a paragraph changed, so that the content storage needs the string again.
-    private func directRightToLeftParagraphs(
-        of string: NSMutableAttributedString,
-        in blockText: BlockText
-    ) -> Bool {
+    private func directRightToLeftParagraphs(of unitString: UnitString) -> Bool {
+        let string = unitString.string
         var hasChanged = false
         var start = 0
         contentStorage.enumerateTextElements(from: contentStorage.documentRange.location) {
@@ -254,7 +261,7 @@ final class TextKitLayout {
             }
             string.addAttribute(
                 .paragraphStyle,
-                value: blockText.rightToLeftStyle(of: style),
+                value: unitString.rightToLeftStyle(of: style),
                 range: NSRange(location: start, length: length)
             )
             hasChanged = true
@@ -324,18 +331,17 @@ final class TextKitLayout {
     ///
     /// A quote whose paragraphs run in both directions has its rule in parts, one beside each run
     /// of lines that share a direction.
-    private func placeShapes(of blockText: BlockText) {
-        for quote in blockText.quotes where quote.range.length > 0 {
-            let range = Range(quote.range) ?? 0..<0
-            let last = line(containing: range.upperBound - 1)
-            var start = line(containing: range.lowerBound)
+    private func placeShapes(of text: CoreUnitText, style core: CoreLayoutStyle) {
+        for quote in text.quotes where quote.start < quote.end {
+            let last = line(containing: Int(quote.end) - 1)
+            var start = line(containing: Int(quote.start))
             for end in start...last {
                 let isRightToLeft = lineStarts[start].isRightToLeft
                 guard end == last || lineStarts[end + 1].isRightToLeft != isRightToLeft else {
                     continue
                 }
                 let top = lines[start].bounds.minY
-                let bottom = quote.isOpen && end == last ? height : lines[end].bounds.maxY
+                let bottom = quote.is_open && end == last ? height : lines[end].bounds.maxY
                 let rule = CGRect(
                     x: isRightToLeft ? width - quote.inset - style.quoteRuleWidth : quote.inset,
                     y: top,
@@ -350,36 +356,41 @@ final class TextKitLayout {
                 start = end + 1
             }
         }
-        for thematicBreak in blockText.thematicBreaks {
-            let index = line(containing: thematicBreak.location)
-            guard let frame = frame(of: thematicBreak.location..<thematicBreak.location + 1)
-            else {
-                continue
-            }
-            shapes.add(
-                style.rule(
+        for shape in text.shapes {
+            switch shape {
+            case let .listMarker(marker):
+                let characters = Int(marker.start)..<Int(marker.end)
+                let index = line(containing: characters.lowerBound)
+                guard let frame = frame(of: characters) else {
+                    continue
+                }
+                let list = style.lists[level: Int(marker.level), isOrdered: marker.is_ordered]
+                shapes.listMarkers.append(
+                    list.shape(
+                        of: marker,
+                        font: core.fonts[Int(marker.font)],
+                        at: frame.minX...frame.maxX,
+                        baseline: lines[index].baseline,
+                        line: index,
+                        isRightToLeft: lineStarts[index].isRightToLeft
+                    )
+                )
+            case let .thematicBreak(thematicBreak, ascent):
+                let offset = Int(thematicBreak.offset)
+                let index = line(containing: offset)
+                guard let frame = frame(of: offset..<offset + 1) else {
+                    continue
+                }
+                let rule = style.rule(
                     of: thematicBreak,
+                    ascent: ascent,
                     after: frame.minX...frame.maxX,
                     baseline: lines[index].baseline,
                     width: width,
                     isRightToLeft: lineStarts[index].isRightToLeft
-                ),
-                onLines: index...index,
-                of: lines.count
-            )
-        }
-        shapes.listMarkers = blockText.listMarkers.compactMap { marker in
-            let index = line(containing: marker.range.lowerBound)
-            guard let frame = frame(of: marker.range) else {
-                return nil
+                )
+                shapes.add(rule, onLines: index...index, of: lines.count)
             }
-            return marker.list.marker(
-                marker,
-                at: frame.minX...frame.maxX,
-                baseline: lines[index].baseline,
-                line: index,
-                isRightToLeft: lineStarts[index].isRightToLeft
-            )
         }
     }
 
@@ -393,26 +404,5 @@ final class TextKitLayout {
     private func frame(of range: Range<Int>) -> CGRect? {
         let segments = segments(of: range, type: .standard)
         return segments.first.map { segments.dropFirst().reduce($0) { $0.union($1) } }
-    }
-
-    private func findLinks(in string: NSAttributedString) -> [LinkArea] {
-        var links: [LinkArea] = []
-        string.enumerateAttribute(
-            .markdownLinkDestination,
-            in: NSRange(location: 0, length: string.length)
-        ) { value, range, _ in
-            guard let destination = value as? String, let characters = Range(range) else {
-                return
-            }
-            links.append(
-                LinkArea(
-                    destination: destination,
-                    text: string.attributedSubstring(from: range).string,
-                    range: characters,
-                    frames: segments(of: characters, type: .standard)
-                )
-            )
-        }
-        return links
     }
 }

@@ -17,45 +17,62 @@ const IS_OPEN: u16 = 1;
 
 const GRAVE_ACCENT: u16 = 0x60;
 
+/// U+2066 LEFT-TO-RIGHT ISOLATE, which starts a formula inside other text.
+const LEFT_TO_RIGHT_ISOLATE: u16 = 0x2066;
+
+/// U+2069 POP DIRECTIONAL ISOLATE, which ends a formula inside other text.
+const POP_DIRECTIONAL_ISOLATE: u16 = 0x2069;
+
 impl Builder<'_> {
-    /// Adds the display formula at the root of the unit as a paragraph of its own.
-    pub(super) fn add_display_formula(&mut self) -> Option<()> {
+    /// Adds a display formula as a paragraph of its own.
+    ///
+    /// One that starts a list item lies after the item's marker, on the same line while it fits
+    /// there. Its paragraph has the line height and the direction of an item that starts with an
+    /// inline formula.
+    pub(super) fn add_display_formula(&mut self, index: usize, context: &Context) -> Option<()> {
         let style = self.style;
-        let context = Context {
-            text: TextStyle {
-                font: style.formula_font.unwrap_or(style.body.font),
-                color: style.formula_color.unwrap_or(style.body.color),
-                line_height: LineHeight::Natural,
-                ..style.body
-            },
-            padding: style.formula_padding,
-            direction: Some(WritingDirection::LeftToRight),
-            is_code: false,
+        let formula = TextStyle {
+            font: style.formula_font.unwrap_or(context.text.font),
+            color: style.formula_color.unwrap_or(context.text.color),
+            line_height: LineHeight::Natural,
+            ..context.text
         };
-        self.add_paragraph(&context, |builder, looks, text| {
-            let source = segment_text(builder.unit, descendants(builder.unit, 0));
-            let mut shown = Vec::with_capacity(source.len());
+        let follows_marker = context.marker.is_some() || !context.outer_markers.is_empty();
+        let mut paragraph = context.clone();
+        if !follows_marker {
+            paragraph.text = formula;
+            paragraph.direction = Some(WritingDirection::LeftToRight);
+        }
+        let is_open = self.unit.records[index].flags & IS_OPEN != 0;
+        self.add_paragraph(&paragraph, |builder, looks, _| {
+            let source = segment_text(builder.unit, descendants(builder.unit, index));
+            let mut shown = Vec::with_capacity(source.len() + 2);
+            if follows_marker {
+                shown.push(LEFT_TO_RIGHT_ISOLATE);
+            }
+            let before = shown.len();
             for line in lines(&source).skip_while(|line| is_blank(line)) {
-                if !shown.is_empty() {
+                if shown.len() > before {
                     shown.push(LINE_FEED);
                 }
                 shown.extend_from_slice(line);
             }
-            if shown.is_empty() {
+            if shown.len() == before {
                 return Some(());
             }
-            let look = builder.look(Inline::default(), text)?;
+            if follows_marker && !is_open {
+                shown.push(POP_DIRECTIONAL_ISOLATE);
+            }
+            let look = builder.look(Inline::default(), &formula)?;
             let start = builder.block.len();
             builder.add_text(&shown, look, Inline::default(), looks);
+            let kind = if follows_marker {
+                FormulaKind::DisplayAfterMarker
+            } else {
+                FormulaKind::Display
+            };
             let source_font = style.code.font;
-            builder.end_formula(
-                0,
-                start,
-                &source,
-                FormulaKind::Display,
-                text.font,
-                source_font,
-            )
+            builder.end_formula(index, start, &source, kind, formula.font, source_font)
         })
     }
 

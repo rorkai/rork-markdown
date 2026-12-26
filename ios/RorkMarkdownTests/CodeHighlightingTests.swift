@@ -203,9 +203,9 @@ func highlightAcrossUnitsColorsEachUnit() throws {
         lines: codeLines,
         text: text
     )
-    let texts = (0..<units.count).map { index in
-        BlockText(
-            records: units[index].records,
+    let texts = try (0..<units.count).map { index in
+        try UnitString(
+            unit: units[index],
             style: TextSize.standard.style,
             width: LayoutSample.width,
             codeColors: colors,
@@ -243,7 +243,7 @@ func overlappingHighlightsKeepVisibleRuns() {
     }
 }
 
-private func redText(of text: BlockText) -> String {
+private func redText(of text: UnitString) -> String {
     let traits = UITraitCollection(userInterfaceStyle: .light)
     let red = UIColor.systemRed.resolvedColor(with: traits)
     let string = text.string

@@ -39,6 +39,7 @@ enum PanicChecks {
             + [layoutUnitContents(), layoutUnitIsEqual(), layoutUnitFree()]
             + [layoutStyleCreate(), layoutStyleFree()]
             + [unitTextCreate(), unitTextContents(), unitTextFree()]
+            + [layoutUnitCardInsets()]
             + [fontStateFree()]
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
@@ -975,6 +976,30 @@ enum PanicChecks {
         return check.result
     }
 
+    private static func layoutUnitCardInsets() -> PanicCheck {
+        var check = Expectations(export: "rmd_layout_unit_card_insets")
+        var state = fontState()
+        var style = layoutStyle()
+        var unit = thematicBreakUnit()
+        var options = textOptions()
+        var insets = [Double](repeating: 0, count: 2)
+        var count = 99
+        let status = panicking(in: check.export) {
+            rmd_layout_unit_card_insets(unit, state, style, &options, &insets, 2, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left \(count) insets in its output")
+        check.expect(
+            rmd_layout_unit_card_insets(unit, state, style, &options, &insets, 2, &count)
+                == RMD_OK && count == 0,
+            "failed for a block outside lists and quotes once the panic was over"
+        )
+        _ = rmd_layout_unit_free(&unit)
+        _ = rmd_layout_style_free(&style)
+        _ = rmd_font_state_free(&state)
+        return check.result
+    }
+
     /// Returns a style whose texts all have the font at index 0 of the font state.
     private static func layoutStyle() -> OpaquePointer? {
         var values = RmdLayoutStyleValues()
@@ -1012,12 +1037,19 @@ enum PanicChecks {
             _ = rmd_layout_style_free(&style)
             _ = rmd_font_state_free(&state)
         }
+        var options = textOptions()
+        return rmd_unit_text_create(state, style, unit, &options, &text)
+    }
+
+    /// Returns the options of a text that is 100 points wide.
+    private static func textOptions() -> RmdUnitTextOptions {
         var options = RmdUnitTextOptions()
         options.width = 100
         options.wrapping_width = 100
         options.font = { _, font, _, _ in font == 0 }
+        options.bullet_bounds = { _, _, _ in }
         options.cell = RMD_NO_INDEX
-        return rmd_unit_text_create(state, style, unit, &options, &text)
+        return options
     }
 
     private static func fontStateFree() -> PanicCheck {

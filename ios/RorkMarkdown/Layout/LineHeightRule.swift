@@ -37,3 +37,14 @@ package enum LineHeightRule: Hashable, Sendable {
         }
     }
 }
+
+extension TextStyle {
+    /// The distance in points between consecutive baselines.
+    ///
+    /// The distance is the one that the style asks for, but never less than the font's natural
+    /// distance.
+    var lineDistance: CGFloat {
+        let natural = font.lineHeight + max(0, font.leading)
+        return max(natural, lineHeight.requestedDistance(for: font) ?? natural)
+    }
+}
