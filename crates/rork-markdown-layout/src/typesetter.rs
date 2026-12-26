@@ -7981,12 +7981,8 @@ fn has_one_style(runs: &[StyleRun], range: Range<u32>) -> bool {
 }
 
 /// Returns the height above the baseline, the largest descent and the depth below the baseline
-/// of the line in `range`, from the fonts of the style runs that it holds.
-///
-/// A font instance with [`FontInstance::metrics`] adds its ascent, its descent and its descent
-/// plus its leading as they are, unless `table_metrics` is true. Any other instance adds its
-/// ascent and its descent from its tables, each rounded to a whole point, and its line gap as its
-/// leading.
+/// of the line in `range`, from the fonts of the style runs that it holds, as
+/// [`font_line_metrics`] gives them.
 fn line_metrics(
     runs: &[StyleRun],
     fonts: &[FontInstance],
@@ -8002,24 +7998,32 @@ fn line_metrics(
         .take_while(|run| run.range.start < range.end)
     {
         let instance = &fonts[usize::from(run.font)];
-        if let Some(metrics) = instance.metrics.filter(|_| !table_metrics) {
-            ascent = ascent.max(metrics.ascent);
-            descent = descent.max(metrics.descent);
-            below = below.max(metrics.descent + metrics.leading.max(0.0));
-            continue;
-        }
-        let model = instance.font.model();
-        let units_per_em = f64::from(model.units_per_em().max(1));
-        let (ascender, descender, line_gap) = vertical_metrics(model);
-        let scale = decimal(instance.point_size) / units_per_em * decimal(instance.matrix.d.abs());
-        let points = |units: f64| units * scale;
-        ascent = ascent.max(f64::from(narrow(points(ascender).round())));
-        descent = descent.max(f64::from(narrow(points(-descender).round())));
-        below = below.max(f64::from(narrow(
-            points(-descender).round() + points(line_gap).max(0.0),
-        )));
+        let (font_ascent, font_descent, leading) = font_line_metrics(instance, table_metrics);
+        ascent = ascent.max(font_ascent);
+        descent = descent.max(font_descent);
+        below = below.max(font_descent + leading);
     }
     (ascent, descent, below)
+}
+
+/// Returns the ascent, the descent and the leading of a font, without a negative leading.
+///
+/// A font instance with [`FontInstance::metrics`] gives them as they are, unless `table_metrics` is
+/// true. Any other instance gives its ascent and its descent from its tables, each rounded to a
+/// whole point, and its line gap as its leading.
+pub(crate) fn font_line_metrics(instance: &FontInstance, table_metrics: bool) -> (f64, f64, f64) {
+    if let Some(metrics) = instance.metrics.filter(|_| !table_metrics) {
+        return (metrics.ascent, metrics.descent, metrics.leading.max(0.0));
+    }
+    let model = instance.font.model();
+    let units_per_em = f64::from(model.units_per_em().max(1));
+    let (ascender, descender, line_gap) = vertical_metrics(model);
+    let scale = decimal(instance.point_size) / units_per_em * decimal(instance.matrix.d.abs());
+    let points = |units: f64| f64::from(narrow(units));
+    let descent = (-descender * scale).round();
+    let below = points(descent + (line_gap * scale).max(0.0));
+    let descent = points(descent);
+    (points((ascender * scale).round()), descent, below - descent)
 }
 
 /// Returns the ascender, the descender and the line gap of a font in font units, from its `hhea`

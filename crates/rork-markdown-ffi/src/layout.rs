@@ -12,6 +12,7 @@
 //! paragraph does, so its TeX shows. The display list names those formulas, so that the host
 //! can keep a streaming formula as its source for the rest of the reply.
 
+mod block_text;
 pub(crate) mod formulas;
 pub(crate) mod unit;
 mod unit_text;
@@ -40,6 +41,13 @@ use rork_markdown_layout::typesetter::{
 use rork_markdown_layout::unit::GlyphInkCache;
 use rork_markdown_math::Formula;
 
+pub use block_text::{
+    RMD_LINE_HEIGHT_EXACT, RMD_LINE_HEIGHT_LEADING, RMD_LINE_HEIGHT_MULTIPLE,
+    RMD_LINE_HEIGHT_NATURAL, RmdCodeColor, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineHeightRule,
+    RmdPadding, RmdStyleFontCallback, RmdTextStyle, RmdThematicBreak, RmdUnitText,
+    RmdUnitTextContents, RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free,
+    rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
+};
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use unit::pointer;
 pub use unit::{
@@ -709,6 +717,28 @@ pub struct RmdParagraphStyle {
 }
 
 impl RmdParagraphStyle {
+    /// Returns a style without a language, whose tab stops are `tab_stops`.
+    fn new(style: &ParagraphStyle<'_>, tab_stops: &[RmdTabStop]) -> Self {
+        Self {
+            width: style.width,
+            direction: style
+                .direction
+                .map_or(RMD_WRITING_DIRECTION_NATURAL, writing_direction),
+            first_line_head_indent: style.first_line_head_indent,
+            head_indent: style.head_indent,
+            tail_indent: style.tail_indent,
+            tab_stops: unit::pointer(tab_stops),
+            tab_stop_count: tab_stops.len(),
+            default_tab_interval: style.default_tab_interval,
+            minimum_line_height: style.minimum_line_height,
+            line_spacing: style.line_spacing,
+            paragraph_spacing_before: style.paragraph_spacing_before,
+            paragraph_spacing: style.paragraph_spacing,
+            language: ptr::null(),
+            language_len: 0,
+        }
+    }
+
     /// Returns the tab stops, or `None` when the pointer is null with a nonzero count or a stop
     /// has an unknown alignment.
     ///

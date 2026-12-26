@@ -307,6 +307,12 @@ pub struct RmdLayoutUnit {
     unit: Arc<LayoutUnit>,
 }
 
+impl RmdLayoutUnit {
+    pub(crate) fn unit(&self) -> &LayoutUnit {
+        &self.unit
+    }
+}
+
 /// What a unit holds, which `rmd_layout_unit_contents` gives.
 ///
 /// The pointers stay valid until the host frees the unit, and each is null when its count is 0.

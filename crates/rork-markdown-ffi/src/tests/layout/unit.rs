@@ -96,7 +96,10 @@ const EMPTY: RmdUnit = RmdUnit {
 };
 
 /// Calls `rmd_unit_layout_create` with an output that holds a stale pointer.
-fn create(state: Option<&RmdFontState>, unit: Option<&RmdUnit>) -> (RmdStatus, *mut RmdUnitLayout) {
+pub(super) fn create(
+    state: Option<&RmdFontState>,
+    unit: Option<&RmdUnit>,
+) -> (RmdStatus, *mut RmdUnitLayout) {
     let mut layout = MaybeUninit::new(ptr::dangling_mut());
     // SAFETY: The unit's arrays hold as many readable values as their counts say, unless they are
     // null.
@@ -105,7 +108,7 @@ fn create(state: Option<&RmdFontState>, unit: Option<&RmdUnit>) -> (RmdStatus, *
     (status, unsafe { layout.assume_init() })
 }
 
-fn contents(layout: *mut RmdUnitLayout) -> (RmdStatus, RmdUnitContents) {
+pub(super) fn contents(layout: *mut RmdUnitLayout) -> (RmdStatus, RmdUnitContents) {
     let mut contents = MaybeUninit::uninit();
     // SAFETY: The layout is null or came from `rmd_unit_layout_create` and has not been freed.
     let status = unsafe { rmd_unit_layout_contents(layout.as_ref(), Some(&mut contents)) };
@@ -166,7 +169,7 @@ fn decorations(
     (status, edges, count)
 }
 
-fn free(mut layout: *mut RmdUnitLayout) {
+pub(super) fn free(mut layout: *mut RmdUnitLayout) {
     // SAFETY: The layout came from `rmd_unit_layout_create`, and nothing reads it any more.
     let status = unsafe { rmd_unit_layout_free(Some(&mut layout)) };
     assert_eq!((status, layout), (RMD_OK, ptr::null_mut()));

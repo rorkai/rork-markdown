@@ -124,6 +124,15 @@ typedef struct RmdFontState RmdFontState;
 typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
 
 /**
+ * The fonts, colors and distances that the text of a reply takes.
+ *
+ * Create one with `rmd_layout_style_create` and free it with `rmd_layout_style_free`. It never
+ * changes, so several threads can use it at once, also with different font states. The host never
+ * reads the fields.
+ */
+typedef struct RmdLayoutStyle RmdLayoutStyle;
+
+/**
  * One part of a block that lays out on its own, with its own copy of the records, the strings and
  * the text that it reads.
  *
@@ -159,6 +168,14 @@ typedef struct RmdReplyLayout RmdReplyLayout;
  * one, except the free call, may run on any thread at the same time as others.
  */
 typedef struct RmdUnitLayout RmdUnitLayout;
+
+/**
+ * The text of a unit in the look of a style.
+ *
+ * Create one with `rmd_unit_text_create` and free it with `rmd_unit_text_free`. It never changes,
+ * so several threads can read it at once. The host never reads the fields.
+ */
+typedef struct RmdUnitText RmdUnitText;
 
 /**
  * A status code that every export except `rmd_abi_version` returns.
@@ -1141,6 +1158,183 @@ typedef struct {
 } RmdGraphemeEdges;
 
 /**
+ * How a style gives the distance between the baselines of consecutive lines.
+ */
+typedef uint32_t RmdLineHeightRule;
+
+/**
+ * The font, the color and the line height of some text.
+ *
+ * The host names fonts and colors by numbers of its own. Two texts have one color exactly when
+ * their numbers are equal.
+ */
+typedef struct {
+  /**
+   * The point size of the font.
+   */
+  double point_size;
+  /**
+   * The value that `line_height_rule` reads.
+   */
+  double line_height;
+  /**
+   * How `line_height` gives the distance between lines. A line is never shorter than its fonts
+   * ask for.
+   */
+  RmdLineHeightRule line_height_rule;
+  /**
+   * The host's number of the font, which `RmdStyleFontCallback` receives.
+   */
+  uint32_t font;
+  /**
+   * The host's number of the color.
+   */
+  uint32_t color;
+} RmdTextStyle;
+
+/**
+ * The space in points between the edges of a block and its text.
+ */
+typedef struct {
+  /**
+   * The space above the text.
+   */
+  double top;
+  /**
+   * The space to the left of the text.
+   */
+  double left;
+  /**
+   * The space below the text.
+   */
+  double bottom;
+  /**
+   * The space to the right of the text.
+   */
+  double right;
+} RmdPadding;
+
+/**
+ * The values of a style, which `rmd_layout_style_create` copies.
+ */
+typedef struct {
+  /**
+   * The text outside of blocks with a style of their own.
+   */
+  RmdTextStyle body;
+  /**
+   * The text of code blocks, and of display formulas that show their source.
+   */
+  RmdTextStyle code;
+  /**
+   * The line that holds a thematic break of its own.
+   */
+  RmdTextStyle thematic_break;
+  /**
+   * The space around code blocks.
+   */
+  RmdPadding code_padding;
+  /**
+   * The space around display formulas.
+   */
+  RmdPadding formula_padding;
+  /**
+   * The space around thematic breaks.
+   */
+  RmdPadding thematic_break_padding;
+  /**
+   * The distance in points between the tab stops of code blocks.
+   */
+  double code_tab_interval;
+  /**
+   * The distance in points between the tab stops of other text.
+   */
+  double tab_interval;
+  /**
+   * The height in points of the rule that a thematic break draws.
+   */
+  double thematic_break_height;
+  /**
+   * The host's number of the color of display formulas, or `RMD_NO_INDEX` for that of the text
+   * around them.
+   */
+  uint32_t formula_color;
+} RmdLayoutStyleValues;
+
+/**
+ * The color of a part of a line of code.
+ */
+typedef struct {
+  /**
+   * The index of the line in the unit.
+   */
+  uint32_t line;
+  /**
+   * The offset in UTF-16 code units from the start of the line where the part starts.
+   */
+  uint32_t start;
+  /**
+   * The offset where the part ends, which can lie past the end of the line.
+   */
+  uint32_t end;
+  /**
+   * The host's number of the color.
+   */
+  uint32_t color;
+} RmdCodeColor;
+
+/**
+ * Finds a font of the style in the font state of the call.
+ *
+ * `font` is the host's number of the font. `out_font` points to a `uint16_t` of the core that it
+ * has set to 0. The callback writes there the index that `rmd_font_state_add_font` gave the font
+ * in the state and returns true, or returns false when the state refuses the font. It may call
+ * `rmd_font_state_add_font` on the same state, and the core holds no lock of the state while it
+ * runs. `out_font` is valid only during the call.
+ */
+typedef bool (*RmdStyleFontCallback)(void *context, uint32_t font, uint16_t *out_font);
+
+/**
+ * What the text of a unit depends on besides its records and the style.
+ */
+typedef struct {
+  /**
+   * The width of the block in points.
+   */
+  double width;
+  /**
+   * The width in points that lines break to fit, or infinity for none.
+   */
+  double wrapping_width;
+  /**
+   * The space in points between the left edge of the reply and the padding of the block.
+   */
+  double inset;
+  /**
+   * The colors of parts of a code block, in the order of its text and without an overlap.
+   */
+  const RmdCodeColor *code_colors;
+  /**
+   * The number of `code_colors`.
+   */
+  size_t code_color_count;
+  /**
+   * What `font` works with, such as an object of the host. The caller keeps it valid until the
+   * call returns, and the core never retains or releases it.
+   */
+  void *context;
+  /**
+   * Finds the fonts of the style.
+   */
+  RmdStyleFontCallback font;
+  /**
+   * Whether the paragraphs take the default style in place of that of the block and
+   * `is_plain_text` of the unit is true, for text that the core refuses in the style.
+   */
+  bool is_plain_text;
+} RmdUnitTextOptions;
+
+/**
  * A stretch of a unit's text in one look.
  *
  * The host names colors and links by numbers of its own. Two stretches of text have one color
@@ -1420,6 +1614,44 @@ typedef struct {
    */
   bool is_plain_text;
 } RmdUnit;
+
+/**
+ * The place of the rule of a thematic break beside its character.
+ */
+typedef struct {
+  /**
+   * The space in points between the edge of the block where text starts and the rule.
+   */
+  double inset;
+  /**
+   * The space in points between the rule and the other edge.
+   */
+  double trailing_inset;
+  /**
+   * The offset in UTF-16 code units of the character that the rule lies on.
+   */
+  uint32_t offset;
+} RmdThematicBreak;
+
+/**
+ * What the text of a unit holds. The pointers stay valid until `rmd_unit_text_free`.
+ */
+typedef struct {
+  /**
+   * The text as `rmd_unit_layout_create` takes it. Its shapes are those of `thematic_breaks`, in
+   * the same order. The host sets its callbacks, their `context` and `scrolls_formulas`, which
+   * are null and false here.
+   */
+  RmdUnit unit;
+  /**
+   * The thematic breaks in the order of the text.
+   */
+  const RmdThematicBreak *thematic_breaks;
+  /**
+   * The number of `thematic_breaks`.
+   */
+  size_t thematic_break_count;
+} RmdUnitTextContents;
 
 /**
  * Two edges or two heights in points. The start lies past the end when there is nothing between
@@ -2414,6 +2646,26 @@ typedef struct {
  * The caret lies at the end edge of the text before the offset.
  */
 #define RMD_AFFINITY_UPSTREAM 1u
+
+/**
+ * Lines are as tall as their fonts ask for, and `line_height` counts for nothing.
+ */
+#define RMD_LINE_HEIGHT_NATURAL 0u
+
+/**
+ * The distance is `line_height` points.
+ */
+#define RMD_LINE_HEIGHT_EXACT 1u
+
+/**
+ * The distance is the point size of the font times `line_height`.
+ */
+#define RMD_LINE_HEIGHT_MULTIPLE 2u
+
+/**
+ * The distance is the point size of the font plus `line_height` points.
+ */
+#define RMD_LINE_HEIGHT_LEADING 3u
 
 /**
  * The rectangle is a background behind text.
@@ -3530,6 +3782,86 @@ RmdStatus rmd_display_list_formulas_shown_as_source(const RmdDisplayList *displa
  * and no pointer from `rmd_display_list_line_group_bytes` is read once the call begins.
  */
 RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
+
+/**
+ * Copies the values of a style.
+ *
+ * On `RMD_OK`, `*out_style` holds the style, which `rmd_layout_style_free` frees. The call
+ * otherwise leaves it null and returns `RMD_INVALID_ARGUMENT`, when an argument is null or
+ * a line height rule is unknown. A panic leaves `*out_style` null, and there is nothing to free.
+ *
+ * # Safety
+ *
+ * `values` is null or points to readable values. `out_style` is null or points to aligned storage
+ * for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_layout_style_create(const RmdLayoutStyleValues *values, RmdLayoutStyle **out_style);
+
+/**
+ * Frees a style and sets the caller's pointer to null.
+ *
+ * A null `style` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
+ * returns `RMD_OK`. If freeing it panics, the call returns `RMD_PANIC` and the pointer is null
+ * anyway. The call may run on any thread.
+ *
+ * # Safety
+ *
+ * `style` is null or points to a null pointer or to a style from `rmd_layout_style_create` that
+ * the caller owns and that no other call uses.
+ */
+RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
+
+/**
+ * Builds the text of a code block, of raw HTML, of a thematic break, or of a display formula that
+ * takes several units and shows its source.
+ *
+ * On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
+ * leaves it null. It returns `RMD_UNSUPPORTED` for a unit with another root, whose text the host
+ * builds, and `RMD_LAYOUT_FAILED` when `font` finds no font. It returns `RMD_INVALID_ARGUMENT` when
+ * an argument or `font` is null, or when `code_colors` is null with a nonzero count. A panic leaves
+ * `*out_text` null, and there is nothing to free.
+ *
+ * # Safety
+ *
+ * `state`, `style` and `unit` are null or objects of this library that are not being freed.
+ * `options` is null or points to readable options whose `code_colors` point to `code_color_count`
+ * readable values, unless that is 0. Its `font` keeps the promises of `RmdStyleFontCallback` with
+ * its `context`. The options stay unchanged until the call returns, also while the callback runs.
+ * `out_text` is null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_unit_text_create(const RmdFontState *state,
+                               const RmdLayoutStyle *style,
+                               const RmdLayoutUnit *unit,
+                               const RmdUnitTextOptions *options,
+                               RmdUnitText **out_text);
+
+/**
+ * Returns what the text of a unit holds.
+ *
+ * On `RMD_OK`, `*out_contents` holds pointers into the text, which stay valid until the host frees
+ * it. A null argument returns `RMD_INVALID_ARGUMENT`. Several threads may call it for one text at
+ * once. A panic leaves `*out_contents` without text.
+ *
+ * # Safety
+ *
+ * `text` is null or a text from `rmd_unit_text_create` that has not been freed. `out_contents` is
+ * null or points to aligned storage for the contents, which may be uninitialized.
+ */
+RmdStatus rmd_unit_text_contents(const RmdUnitText *text, RmdUnitTextContents *out_contents);
+
+/**
+ * Frees the text of a unit and sets the caller's pointer to null.
+ *
+ * What the text lent is no longer valid. A null `text` returns `RMD_INVALID_ARGUMENT`, and a
+ * pointer to a null pointer does nothing and returns `RMD_OK`. If freeing it panics, the call
+ * returns `RMD_PANIC` and the pointer is null anyway. The call may run on any thread.
+ *
+ * # Safety
+ *
+ * `text` is null or points to a null pointer or to a text from `rmd_unit_text_create` that the
+ * caller owns and that nothing still reads.
+ */
+RmdStatus rmd_unit_text_free(RmdUnitText **text);
 
 /**
  * Lays out the text of a unit.

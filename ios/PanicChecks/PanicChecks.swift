@@ -37,6 +37,8 @@ enum PanicChecks {
             + [replyLayoutShowPlainText(), replyLayoutShowWaitingText()]
             + [replyLayoutUnit(), replyLayoutFree()]
             + [layoutUnitContents(), layoutUnitIsEqual(), layoutUnitFree()]
+            + [layoutStyleCreate(), layoutStyleFree()]
+            + [unitTextCreate(), unitTextContents(), unitTextFree()]
             + [fontStateFree()]
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
@@ -902,6 +904,119 @@ enum PanicChecks {
         _ = rmd_reply_layout_unit(layout, 0, 0, &unit)
         _ = rmd_reply_layout_free(&layout)
         return unit
+    }
+
+    private static func layoutStyleCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_layout_style_create")
+        var values = RmdLayoutStyleValues()
+        var style = unwritten
+        let status = panicking(in: check.export) { rmd_layout_style_create(&values, &style) }
+        check.expect(status, RMD_PANIC)
+        check.expect(style == nil, "left a style in its output")
+        return check.result
+    }
+
+    private static func layoutStyleFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_layout_style_free")
+        var style = layoutStyle()
+        guard style != nil else {
+            return check.failing("could not create a style before the check")
+        }
+        let status = panicking(in: check.export) { rmd_layout_style_free(&style) }
+        check.expect(status, RMD_PANIC)
+        check.expect(style == nil, "left the caller's style pointer set")
+        check.expect(rmd_layout_style_free(&style) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+
+    private static func unitTextCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_text_create")
+        var text = unwritten
+        let status = panicking(in: check.export) { buildUnitText(into: &text) }
+        check.expect(status, RMD_PANIC)
+        check.expect(text == nil, "left a text in its output")
+        check.expect(buildUnitText(into: &text) == RMD_OK, "failed once the panic was over")
+        _ = rmd_unit_text_free(&text)
+        return check.result
+    }
+
+    private static func unitTextContents() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_text_contents")
+        var text: OpaquePointer?
+        guard buildUnitText(into: &text) == RMD_OK else {
+            return check.failing("could not build a text before the check")
+        }
+        var contents = RmdUnitTextContents()
+        contents.thematic_break_count = 99
+        let status = panicking(in: check.export) { rmd_unit_text_contents(text, &contents) }
+        check.expect(status, RMD_PANIC)
+        check.expect(
+            contents.thematic_break_count == 0,
+            "left \(contents.thematic_break_count) thematic breaks in its output"
+        )
+        check.expect(
+            rmd_unit_text_contents(text, &contents) == RMD_OK && contents.thematic_break_count == 1,
+            "gave \(contents.thematic_break_count) thematic breaks once the panic was over"
+        )
+        _ = rmd_unit_text_free(&text)
+        return check.result
+    }
+
+    private static func unitTextFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_unit_text_free")
+        var text: OpaquePointer?
+        guard buildUnitText(into: &text) == RMD_OK else {
+            return check.failing("could not build a text before the check")
+        }
+        let status = panicking(in: check.export) { rmd_unit_text_free(&text) }
+        check.expect(status, RMD_PANIC)
+        check.expect(text == nil, "left the caller's text pointer set")
+        check.expect(rmd_unit_text_free(&text) == RMD_OK, "failed on a cleared pointer")
+        return check.result
+    }
+
+    /// Returns a style whose texts all have the font at index 0 of the font state.
+    private static func layoutStyle() -> OpaquePointer? {
+        var values = RmdLayoutStyleValues()
+        var style: OpaquePointer?
+        _ = rmd_layout_style_create(&values, &style)
+        return style
+    }
+
+    /// Returns the unit of a thematic break.
+    private static func thematicBreakUnit() -> OpaquePointer? {
+        let markdown: [UInt8] = Array("---\n".utf8)
+        var parser: OpaquePointer?
+        var patch: OpaquePointer?
+        var layout: OpaquePointer?
+        var change = RmdReplyChange()
+        var unit: OpaquePointer?
+        _ = rmd_parser_create(0, &parser)
+        _ = rmd_parser_append(parser, markdown, markdown.count, &patch)
+        _ = rmd_reply_layout_create(&layout)
+        _ = rmd_reply_layout_update(layout, parser, &change)
+        _ = rmd_reply_layout_unit(layout, 0, 0, &unit)
+        _ = rmd_reply_layout_free(&layout)
+        _ = rmd_buffer_free(&patch)
+        _ = rmd_parser_free(&parser)
+        return unit
+    }
+
+    /// Builds the text of a thematic break with objects that are freed before the call returns.
+    private static func buildUnitText(into text: inout OpaquePointer?) -> RmdStatus {
+        var state = fontState()
+        var style = layoutStyle()
+        var unit = thematicBreakUnit()
+        defer {
+            _ = rmd_layout_unit_free(&unit)
+            _ = rmd_layout_style_free(&style)
+            _ = rmd_font_state_free(&state)
+        }
+        var options = RmdUnitTextOptions()
+        options.width = 100
+        options.wrapping_width = 100
+        options.font = { _, font, _ in font == 0 }
+        return rmd_unit_text_create(state, style, unit, &options, &text)
     }
 
     private static func fontStateFree() -> PanicCheck {
