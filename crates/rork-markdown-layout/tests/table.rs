@@ -1,6 +1,9 @@
 //! Sets the widths of table columns and finds the words that they depend on.
 
-use rork_markdown_layout::table::{CellWidths, Error, TableMetrics, column_widths, word_ranges};
+use rork_markdown_layout::analysis::{Analysis, Analyzer};
+use rork_markdown_layout::table::{
+    CellWidths, Error, MeasuredWords, TableMetrics, column_widths, word_ranges,
+};
 
 const PHONE: TableMetrics = TableMetrics {
     width: 370.0,
@@ -22,10 +25,14 @@ fn cells(columns: usize, widths: &[(f32, f32)]) -> Vec<CellWidths> {
         .collect()
 }
 
+fn analysis(text: &str) -> Analysis {
+    let mut analysis = Analysis::new();
+    assert_eq!(Analyzer::new().analyze(text, None, &mut analysis), Ok(()));
+    analysis
+}
+
 fn words(text: &str) -> Vec<&str> {
-    word_ranges(text)
-        .into_iter()
-        .flatten()
+    word_ranges(text, &analysis(text))
         .map(|range| &text[range])
         .collect()
 }
@@ -433,4 +440,13 @@ fn a_word_ends_before_white_space_and_starts_with_no_break_spaces() {
     assert_eq!(words("\u{a0}name\u{a0} "), ["\u{a0}name"]);
     assert_eq!(words("\u{200b}name\u{200b}\u{200e}"), ["name"]);
     assert_eq!(words("\u{34f} name"), ["name"]);
+}
+
+#[test]
+fn measured_words_count_utf16_code_units() {
+    let text = " \u{1F469}\u{200D}\u{1F680} e\u{301} \u{901F}\u{5EA6}";
+    let analysis = analysis(text);
+    let every = MeasuredWords::Every.ranges(text, &analysis);
+    assert_eq!(every, [1..6, 7..9, 10..11, 11..12]);
+    assert_eq!(MeasuredWords::First.ranges(text, &analysis), every[..1]);
 }

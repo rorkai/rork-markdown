@@ -1,24 +1,11 @@
 //! The exports that set the widths of a table's columns.
 
-use std::mem::MaybeUninit;
-
 use rork_markdown_layout::table::{self, CellWidths, TableMetrics};
 
 use crate::layout::{outputs, values, write};
 use crate::{
-    Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus, clear, guarded, input,
-    panic_if_selected,
+    Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus, guarded, panic_if_selected,
 };
-
-/// A part of a text, in UTF-16 code units from the start of the text.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(C)]
-pub struct RmdTextRange {
-    /// The offset where the part starts.
-    pub start: u32,
-    /// The offset where the part ends, which is `start` for an empty one.
-    pub end: u32,
-}
 
 /// The column of a table cell and the widths of its text in points, measured on lines that do not
 /// wrap.
@@ -31,9 +18,8 @@ pub struct RmdCellWidths {
     pub text: f32,
     /// The width of the widest word in a cell of the header row. In any other cell, the width of
     /// the text from its start to the end of its first word, so that white space before the word
-    /// counts too. The words are the ranges that `rmd_word_ranges` finds. A word that reaches into
-    /// a formula ends where a line can break inside the formula, and each part of it counts as a
-    /// word. The width is 0 for a cell without words.
+    /// counts too. The width is 0 for a cell without words. `rmd_unit_layout_create` measures the
+    /// words that `RmdMeasuredWords` describes.
     pub word: f32,
     /// The width of the widest piece of a formula in the cell, or 0 for a cell without formulas. A
     /// piece is a part that no line can break, such as a fraction.
@@ -50,76 +36,6 @@ pub struct RmdTableMetrics {
     pub point_size: f32,
     /// The padding of a cell on its left and right sides together.
     pub cell_padding: f32,
-}
-
-/// Finds the words that a table column should be wide enough for, in UTF-16 code units. A host
-/// measures them for `rmd_table_column_widths`.
-///
-/// `text` holds UTF-8 text. A line can end between two of these words. White space and invisible
-/// characters at the end of a word do not belong to it, while a no-break space before a word does.
-/// No word splits a grapheme cluster. An address such as `https://example.com/docs` is several
-/// words, since a line can end after a slash. A soft hyphen does not end a word, although a line
-/// can end there. The scripts whose words only a dictionary finds, such as Thai, count as if a line
-/// could end between any two of their grapheme clusters. The call reads the source of a formula as
-/// plain text, so an unspaced sum such as `x+x+x` is one word, although lines can break between the
-/// formula's pieces. A host cuts the ranges at those breaks before it measures them, and gives the
-/// width of the widest piece as `piece`.
-///
-/// The call writes at most `capacity` ranges to `out_ranges`, in the order of the text, and sets
-/// `*out_count` to the number of words, which can exceed `capacity`. A caller that needs only the
-/// first word passes room for one. `out_ranges` may be null when `capacity` is 0.
-///
-/// The call returns `RMD_INVALID_ARGUMENT` when `out_count` is null, when `text` is null with a
-/// nonzero length or `out_ranges` is null with a nonzero capacity, and when the text is not UTF-8
-/// or is 4 GiB or longer. It reads `text` only while it runs, and it may run on any thread. A
-/// panic leaves `*out_count` at 0.
-///
-/// # Safety
-///
-/// `text` points to `len` readable bytes unless `len` is 0, which stay unchanged during the call.
-/// `out_ranges` points to `capacity` writable `RmdTextRange` values unless `capacity` is 0, and
-/// they may be uninitialized. `out_count` is null or points to aligned storage for a `size_t`,
-/// which may be uninitialized. The outputs do not overlap, and nothing else reads or writes them
-/// during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_word_ranges(
-    text: *const u8,
-    len: usize,
-    out_ranges: *mut RmdTextRange,
-    capacity: usize,
-    out_count: Option<&mut MaybeUninit<usize>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let out_count = clear(out_count, 0);
-        // SAFETY: The caller guarantees that `out_ranges` points to `capacity` writable values
-        // that nothing else uses during the call, unless `capacity` is 0, and `outputs` checks the
-        // null pointer.
-        let out_ranges = unsafe { outputs(out_ranges, capacity) };
-        // SAFETY: The caller guarantees that `text` points to `len` readable bytes unless `len` is
-        // 0, and `input` checks the null pointer.
-        let text = unsafe { input(text, len) }.and_then(|text| std::str::from_utf8(text).ok());
-        let (Some(text), Some(out_ranges), Some(out_count)) = (text, out_ranges, out_count) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        panic_if_selected(Function::WordRanges);
-        let Ok(words) = table::word_ranges(text) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        let mut position = 0;
-        let mut utf16_position = 0;
-        let mut utf16_offset = |offset: usize| {
-            let units = text[position..offset].encode_utf16().count();
-            position = offset;
-            utf16_position += u32::try_from(units).unwrap_or(u32::MAX);
-            utf16_position
-        };
-        let ranges = words.into_iter().map(|word| RmdTextRange {
-            start: utf16_offset(word.start),
-            end: utf16_offset(word.end),
-        });
-        *out_count = write(ranges, out_ranges);
-        RMD_OK
-    })
 }
 
 /// Sets the widths in points of a table's columns, without the padding of its cells.

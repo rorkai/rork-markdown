@@ -6,7 +6,9 @@ use std::ops::Range;
 use std::ptr;
 use std::sync::Arc;
 
+use rork_markdown_layout::analysis::Analysis;
 use rork_markdown_layout::display_list::{LineGroupContents, WritingDirection};
+use rork_markdown_layout::table::MeasuredWords;
 use rork_markdown_layout::typesetter::{ParagraphStyle, StyleRun};
 use rork_markdown_layout::unit::{Shape, TextRun};
 use rork_markdown_layout::unit_text::{
@@ -128,6 +130,19 @@ pub type RmdSplitsLigatureCallback = Option<
     ) -> bool,
 >;
 
+/// The words of a unit whose widths `rmd_unit_layout_create` measures.
+pub type RmdMeasuredWords = u32;
+
+/// The layout measures nothing for the columns of a table.
+pub const RMD_MEASURED_WORDS_NONE: RmdMeasuredWords = 0_u32;
+
+/// The layout measures the first word with the text before it on its line, as the column of a cell
+/// below the header row needs it.
+pub const RMD_MEASURED_WORDS_FIRST: RmdMeasuredWords = 1_u32;
+
+/// The layout measures every word, as the column of a cell in the header row needs them.
+pub const RMD_MEASURED_WORDS_EVERY: RmdMeasuredWords = 2_u32;
+
 /// The text of a block with everything that decides its layout.
 ///
 /// The paragraphs share one text, in which each of them holds the separator that ends it, a line
@@ -176,6 +191,9 @@ pub struct RmdUnit {
     pub sized_font: RmdSizedFontCallback,
     /// Tells which ligatures the core divides, or is null to divide none.
     pub splits_ligature: RmdSplitsLigatureCallback,
+    /// The words that the layout measures for the column of a table. The styles of such text set no
+    /// width at which its lines wrap.
+    pub measured_words: RmdMeasuredWords,
     /// Whether a part of a formula that is wider than its line scrolls on a card of its own, so
     /// that the ink of the unit leaves that line out.
     pub scrolls_formulas: bool,
@@ -207,6 +225,7 @@ impl RmdUnit {
             context: ptr::null_mut(),
             sized_font: None,
             splits_ligature: None,
+            measured_words: RMD_MEASURED_WORDS_NONE,
             scrolls_formulas: false,
             is_plain_text: false,
         }
@@ -227,6 +246,7 @@ pub(super) struct UnitText<'a> {
     pub(super) context: *mut c_void,
     pub(super) sized_font: RmdSizedFontCallback,
     pub(super) splits_ligature: RmdSplitsLigatureCallback,
+    pub(super) measured_words: Option<MeasuredWords>,
     pub(super) scrolls_formulas: bool,
     pub(super) is_plain_text: bool,
 }
@@ -246,6 +266,8 @@ pub(super) struct TypesetParagraphs {
     pub(super) fonts: Vec<TextFont>,
     pub(super) split_glyphs: Vec<SplitGlyph>,
     pub(super) formulas_shown_as_source: Vec<u32>,
+    /// The offsets of the words that the unit measures.
+    pub(super) words: Vec<Range<u32>>,
 }
 
 /// A paragraph of a unit, with the offsets of its text.
@@ -256,8 +278,8 @@ pub(super) struct ParagraphLayout {
 }
 
 impl<'a> UnitText<'a> {
-    /// Reads the arrays of a unit, or returns `None` when one is null with a nonzero count or
-    /// `styles` is `None`.
+    /// Reads the arrays of a unit, or returns `None` when one is null with a nonzero count, when
+    /// `styles` is `None` and when no words have the number that the unit gives.
     ///
     /// # Safety
     ///
@@ -278,6 +300,12 @@ impl<'a> UnitText<'a> {
                 values(unit.attachments, unit.attachment_count)?,
                 values(unit.shapes, unit.shape_count)?,
             )
+        };
+        let measured_words = match unit.measured_words {
+            RMD_MEASURED_WORDS_NONE => None,
+            RMD_MEASURED_WORDS_FIRST => Some(MeasuredWords::First),
+            RMD_MEASURED_WORDS_EVERY => Some(MeasuredWords::Every),
+            _ => return None,
         };
         Some(Self {
             text,
@@ -301,6 +329,7 @@ impl<'a> UnitText<'a> {
             context: unit.context,
             sized_font: unit.sized_font,
             splits_ligature: unit.splits_ligature,
+            measured_words,
             scrolls_formulas: unit.scrolls_formulas,
             is_plain_text: unit.is_plain_text,
         })
@@ -505,7 +534,17 @@ impl RmdFontState {
             return Err(RMD_INVALID_ARGUMENT);
         }
         let mut style = styled;
-        let mut line_groups = prepared.lay_out(&[], &style, fonts)?;
+        let measured = unit
+            .measured_words
+            .filter(|&words| words == MeasuredWords::Every || typeset.words.is_empty());
+        let (mut line_groups, words) =
+            prepared.lay_out_reading(&[], &style, fonts, |analysis| {
+                measured.map(|words| words.ranges(&text.utf8, analysis))
+            })?;
+        let words = words.into_iter().flatten();
+        typeset
+            .words
+            .extend(words.map(|word| start + word.start..start + word.end));
         let mut tab_stops = Vec::new();
         let is_indented = styled.first_line_head_indent != 0.0
             || styled.head_indent != 0.0
@@ -606,6 +645,19 @@ impl PreparedParagraph<'_> {
         style: &ParagraphStyle<'_>,
         fonts: &mut LayoutFonts<'_>,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
+        let (line_groups, ()) = self.lay_out_reading(divided, style, fonts, |_| ())?;
+        Ok(line_groups)
+    }
+
+    /// Lays out the paragraph as [`Self::lay_out`] does, and also returns what `read` finds in the
+    /// analysis of its text.
+    fn lay_out_reading<T>(
+        &self,
+        divided: &[u32],
+        style: &ParagraphStyle<'_>,
+        fonts: &mut LayoutFonts<'_>,
+        read: impl FnOnce(&Analysis) -> T,
+    ) -> Result<(Vec<LineGroupContents>, T), RmdStatus> {
         let mut offsets = Utf8Offsets::new(&self.text.utf16);
         let divided: Vec<u32> = divided
             .iter()
@@ -618,7 +670,8 @@ impl PreparedParagraph<'_> {
             formulas: self.formulas.as_ref().zip(self.boxes),
             attachments: &self.attachments,
         };
-        self.state.line_groups(fonts, &paragraph, style)
+        self.state
+            .line_groups_reading(fonts, &paragraph, style, read)
     }
 
     /// Lays out the paragraph again without the ligatures that the host's text engine splits at

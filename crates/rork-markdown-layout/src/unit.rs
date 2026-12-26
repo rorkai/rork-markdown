@@ -18,11 +18,13 @@ mod decorations;
 mod ink;
 mod lines;
 mod text;
+mod widths;
 
 use std::ops::Range;
 
 pub use self::decorations::PREPARED_SCALES;
 pub use self::ink::{GlyphInk, GlyphInkCache};
+pub use self::widths::TextWidths;
 
 use self::decorations::Decorations;
 use self::ink::InkMeasure;

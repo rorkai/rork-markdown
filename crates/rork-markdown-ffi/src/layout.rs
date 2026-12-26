@@ -25,7 +25,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rork_markdown_layout::analysis::{self, BreakIterator};
+use rork_markdown_layout::analysis::{self, Analysis, BreakIterator};
 use rork_markdown_layout::block_text::MarkerWidths;
 use rork_markdown_layout::display_list::{self, LineGroupContents, WritingDirection};
 use rork_markdown_layout::fallback::{FallbackCache, FallbackProvider};
@@ -51,8 +51,8 @@ pub use block_text::{
     RmdFormulaFontsCallback, RmdGlyphBounds, RmdImageSizeCallback, RmdLayoutStyle,
     RmdLayoutStyleValues, RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind,
     RmdListStyle, RmdPadding, RmdQuote, RmdQuoteStyle, RmdQuotedText, RmdStyleFontCallback,
-    RmdTextHeading, RmdTextLink, RmdTextStyle, RmdThematicBreak, RmdUnitText, RmdUnitTextContents,
-    RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free,
+    RmdTextHeading, RmdTextLink, RmdTextRange, RmdTextStyle, RmdThematicBreak, RmdUnitText,
+    RmdUnitTextContents, RmdUnitTextOptions, rmd_layout_style_create, rmd_layout_style_free,
     rmd_layout_unit_card_insets, rmd_unit_text_contents, rmd_unit_text_create, rmd_unit_text_free,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
@@ -65,7 +65,8 @@ pub use unit::{
     rmd_unit_layout_paragraph,
 };
 pub use unit_text::{
-    RmdFormulaFonts, RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment,
+    RMD_MEASURED_WORDS_EVERY, RMD_MEASURED_WORDS_FIRST, RMD_MEASURED_WORDS_NONE, RmdFormulaFonts,
+    RmdMeasuredWords, RmdSplitsLigatureCallback, RmdStyledParagraphs, RmdTextAttachment,
     RmdTextFormula, RmdTextShape, RmdUnit,
 };
 
@@ -2127,9 +2128,24 @@ impl RmdFontState {
         paragraph: &ParagraphText<'_>,
         style: &ParagraphStyle,
     ) -> Result<Vec<LineGroupContents>, RmdStatus> {
+        let (line_groups, ()) = self.line_groups_reading(fonts, paragraph, style, |_| ())?;
+        Ok(line_groups)
+    }
+
+    /// Lays out a paragraph as [`Self::line_groups`] does, and also returns what `read` finds in
+    /// the analysis of its text.
+    fn line_groups_reading<T>(
+        &self,
+        fonts: &mut LayoutFonts<'_>,
+        paragraph: &ParagraphText<'_>,
+        style: &ParagraphStyle,
+        read: impl FnOnce(&Analysis) -> T,
+    ) -> Result<(Vec<LineGroupContents>, T), RmdStatus> {
         let mut typesetter = self.typesetter();
         let mut contents = Vec::new();
-        let laid_out = fonts.lay_out(&mut typesetter, paragraph, style, &mut contents);
+        let laid_out = fonts
+            .lay_out(&mut typesetter, paragraph, style, &mut contents)
+            .map(|()| read(typesetter.analysis()));
         let math_items: usize = paragraph
             .formulas
             .map_or(&[][..], |(_, typeset)| typeset)
@@ -2139,7 +2155,7 @@ impl RmdFontState {
             .sum();
         self.give_back(typesetter, paragraph.text.len() + math_items);
         match laid_out {
-            Ok(()) => Ok(contents),
+            Ok(found) => Ok((contents, found)),
             Err(
                 typesetter::Error::TextTooLong
                 | typesetter::Error::InvalidRuns

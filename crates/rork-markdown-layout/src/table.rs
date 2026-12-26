@@ -1,8 +1,8 @@
 //! The widths of a table's columns, and the words of a cell that they depend on.
 //!
-//! A platform lays out each cell on lines that do not wrap, measures its text, its words and the
-//! pieces of its formulas, and gives the measures to [`column_widths`] in reading order. The widths
-//! follow five rules.
+//! Each cell is laid out on lines that do not wrap, where [`TextWidths`](crate::unit::TextWidths)
+//! measures its text, its words and the pieces of its formulas. [`column_widths`] takes these
+//! widths in reading order and follows five rules.
 //!
 //! - A table whose cells all fit on one line within the width of the reply takes just the width
 //!   that its text needs.
@@ -45,13 +45,14 @@
 //! `docs/TextEngineMeasurements.md` describes.
 
 use std::fmt;
+use std::iter;
 use std::mem;
 use std::ops::Range;
 
 use icu_properties::CodePointMapData;
 use icu_properties::props::LineBreak;
 
-use crate::analysis::{self, Analysis, Analyzer};
+use crate::analysis::Analysis;
 use crate::shape::narrow;
 use crate::typesetter::is_tab_whitespace;
 
@@ -187,64 +188,121 @@ pub fn column_widths(
     Ok(table.widths().into_iter().map(narrow).collect())
 }
 
+/// The words of a cell that its column should be wide enough for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MeasuredWords {
+    /// The first word, as in a cell below the header row. The text before it on its line counts
+    /// with it.
+    First,
+    /// Every word, as in a cell of the header row.
+    Every,
+}
+
+impl MeasuredWords {
+    /// Finds these words in a text, in UTF-16 code units and in reading order.
+    ///
+    /// `analysis` is that of `text`, as [`word_ranges`] takes it.
+    #[must_use]
+    pub fn ranges(self, text: &str, analysis: &Analysis) -> Vec<Range<u32>> {
+        let mut position = 0;
+        let mut utf16_position = 0;
+        let mut utf16_offset = |offset: usize| {
+            let passed = text.get(position..offset).unwrap_or_default();
+            let units = passed.encode_utf16().count();
+            position = offset;
+            utf16_position += u32::try_from(units).unwrap_or(u32::MAX);
+            utf16_position
+        };
+        let count = match self {
+            Self::First => 1,
+            Self::Every => usize::MAX,
+        };
+        word_ranges(text, analysis)
+            .take(count)
+            .map(|word| utf16_offset(word.start)..utf16_offset(word.end))
+            .collect()
+    }
+}
+
 /// Finds the words that a column should be wide enough for, as byte ranges in reading order.
 ///
-/// A line can end between two of these words, as [`Analysis::break_opportunities`] tells. White
-/// space and invisible characters at the end of a word do not belong to it, while a no-break space
-/// before a word does. No word splits a grapheme cluster. Words can hold punctuation, and an
-/// address such as `https://example.com/docs` is several words, since a line can end after a slash.
+/// `analysis` is that of `text`, as an [`Analyzer`](crate::analysis::Analyzer) gives it or the
+/// [`Typesetter`](crate::typesetter::Typesetter::analysis) that laid the text out last. The words
+/// of a text that it does not belong to can lie anywhere.
+///
+/// A line can end between two of these words. White space and invisible characters at the end of a
+/// word do not belong to it, while a no-break space before a word does, because a line keeps it. No
+/// word splits a grapheme cluster. An address such as `https://example.com/docs` is several words,
+/// since a line can end after a slash. A formula that the typesetter typesets is one cluster, so a
+/// letter or a bracket beside it belongs to the same word.
 ///
 /// Two kinds of text differ from the opportunities. A soft hyphen does not end a word, although a
 /// line can end there, because such a line shows a hyphen that the width of the text before it
 /// leaves out. The scripts whose words only a dictionary finds, such as Thai, count as if a line
 /// could end between any two of their grapheme clusters, because the analysis finds no opportunity
-/// inside a whole phrase, although a platform's own layout does.
-///
-/// # Errors
-///
-/// Returns [`analysis::Error::TextTooLong`] when `text` is 4 GiB or longer.
+/// inside a whole phrase without a dictionary, although a platform's own layout does.
 ///
 /// # Examples
 ///
 /// ```
+/// use rork_markdown_layout::analysis::{Analysis, Analyzer};
 /// use rork_markdown_layout::table::word_ranges;
 ///
-/// assert_eq!(word_ranges("Hello, world")?, [0..6, 7..12]);
+/// let text = "Hello, world";
+/// let mut analysis = Analysis::new();
+/// Analyzer::new().analyze(text, None, &mut analysis)?;
+/// assert!(word_ranges(text, &analysis).eq([0..6, 7..12]));
 /// # Ok::<(), rork_markdown_layout::analysis::Error>(())
 /// ```
-pub fn word_ranges(text: &str) -> Result<Vec<Range<usize>>, analysis::Error> {
-    let mut analysis = Analysis::new();
-    Analyzer::new().analyze(text, None, &mut analysis)?;
+pub fn word_ranges<'a>(
+    text: &'a str,
+    analysis: &'a Analysis,
+) -> impl Iterator<Item = Range<usize>> + 'a {
     let opportunities = analysis.break_opportunities().iter();
     let mut opportunities = opportunities
-        .filter_map(|opportunity| usize::try_from(opportunity.offset).ok())
+        .map(|opportunity| index(opportunity.offset))
         .peekable();
     let classes = CodePointMapData::<LineBreak>::new();
-    let mut words = Vec::new();
+    let is_boundary = |offset: usize| {
+        u32::try_from(offset).is_ok_and(|offset| analysis.is_grapheme_boundary(offset))
+    };
     let mut word = 0..0;
     let mut start = 0;
     let mut previous = None;
-    for end in analysis::grapheme_cluster_ends(text) {
-        let cluster = &text[start..end];
-        let class = cluster.chars().next().map(|first| classes.get(first));
-        while opportunities.next_if(|&offset| offset < start).is_some() {}
-        let can_end_line = opportunities.next_if_eq(&start).is_some()
-            && !text[..start].ends_with('\u{AD}')
-            || previous == Some(LineBreak::ComplexContext) && class == previous;
-        if can_end_line {
-            let ended = mem::replace(&mut word, start..start);
-            words.extend((!ended.is_empty()).then_some(ended));
+    iter::from_fn(move || {
+        while start < text.len() {
+            let rest = &text[start..];
+            let class = rest.chars().next().map(|first| classes.get(first));
+            while opportunities.next_if(|&offset| offset < start).is_some() {}
+            let can_end_line = opportunities.next_if_eq(&start).is_some()
+                && !text[..start].ends_with('\u{AD}')
+                || previous == Some(LineBreak::ComplexContext) && class == previous;
+            if can_end_line {
+                let ended = mem::replace(&mut word, start..start);
+                if !ended.is_empty() {
+                    return Some(ended);
+                }
+            }
+            let length = rest
+                .char_indices()
+                .map(|(offset, _)| offset)
+                .skip(1)
+                .find(|&offset| is_boundary(start + offset))
+                .unwrap_or(rest.len());
+            if !rest[..length].chars().all(is_tab_whitespace) {
+                word.end = start + length;
+            }
+            previous = class;
+            start += length;
         }
-        if !cluster.chars().all(is_tab_whitespace) {
-            word.end = end;
-        }
-        previous = class;
-        start = end;
-    }
-    if !word.is_empty() {
-        words.push(word);
-    }
-    Ok(words)
+        let last = mem::replace(&mut word, start..start);
+        (!last.is_empty()).then_some(last)
+    })
+}
+
+/// Returns an offset as an index.
+fn index(offset: u32) -> usize {
+    usize::try_from(offset).unwrap_or(usize::MAX)
 }
 
 /// Rounds a width up to a whole number of steps.

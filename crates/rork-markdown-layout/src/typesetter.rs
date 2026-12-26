@@ -803,6 +803,15 @@ impl Typesetter {
         self.analyzer.set_break_iterator(break_iterator);
     }
 
+    /// The analysis of the paragraph that the typesetter laid out last.
+    ///
+    /// Each formula and each attachment is one grapheme cluster in it. A line can also start at a
+    /// piece of a formula that is wider than its line, which starts a cluster there.
+    #[must_use]
+    pub fn analysis(&self) -> &Analysis {
+        &self.analysis
+    }
+
     /// Lays out a paragraph and replaces what `line_groups` held with its display list.
     ///
     /// `runs` gives each byte of `text` its font instance and text style, and each run's font is

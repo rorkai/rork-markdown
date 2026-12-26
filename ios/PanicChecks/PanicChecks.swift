@@ -45,7 +45,7 @@ enum PanicChecks {
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts(), estimatedHeight()]
-            + [wordRanges(), tableColumnWidths()]
+            + [tableColumnWidths()]
     }
 
     private typealias ParserCall = (OpaquePointer?, inout OpaquePointer?) -> RmdStatus
@@ -1397,23 +1397,6 @@ enum PanicChecks {
         check.expect(
             rmd_estimated_height(metrics, counts, 400, 0, &height) == RMD_OK && height == 85,
             "gave the height \(height) once the panic was over"
-        )
-        return check.result
-    }
-
-    private static func wordRanges() -> PanicCheck {
-        var check = Expectations(export: "rmd_word_ranges")
-        var ranges = [RmdTextRange](repeating: RmdTextRange(), count: 32)
-        var count = 99
-        let status = panicking(in: check.export) {
-            rmd_word_ranges(text, text.count, &ranges, ranges.count, &count)
-        }
-        check.expect(status, RMD_PANIC)
-        check.expect(count == 0, "left the count \(count) in its output")
-        check.expect(
-            rmd_word_ranges(text, text.count, &ranges, ranges.count, &count) == RMD_OK
-                && count > 0 && ranges[0].end > ranges[0].start,
-            "gave \(count) words once the panic was over"
         )
         return check.result
     }
