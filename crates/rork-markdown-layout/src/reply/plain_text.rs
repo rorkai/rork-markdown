@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rork_markdown_core::TextCounts;
 
-use super::units::{LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
+use super::units::{ChangedUnits, LINES_PER_UNIT, LayoutUnit, UnitCounts, Units};
 use super::{ChangedPart, PLAIN_TEXT_PART, PartChange, ReplyChange, narrow};
 
 /// The parts of the text that comes after the blocks.
@@ -71,8 +71,7 @@ impl PlainText {
             let unit = LayoutUnit::plain_text(id, shown, units, counts);
             units += narrow(unit.text.len());
             let part_change = if let Some(part) = self.parts.get_mut(index) {
-                part.follow_plain_text(unit)
-                    .map(|(from, record)| PartChange::Units { from, record })
+                part.follow_plain_text(unit).map(ChangedUnits::change)
             } else {
                 self.parts.push(Units::plain_text(unit));
                 Some(PartChange::New)
@@ -82,6 +81,7 @@ impl PlainText {
                     index: blocks + index,
                     id,
                     change: part_change,
+                    same_unit_count: 0,
                 });
             }
             self.last_part = position;

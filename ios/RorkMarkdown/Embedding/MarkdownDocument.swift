@@ -76,6 +76,10 @@ public import CoreGraphics
     /// Setting it starts a new text, which stays open until ``finish()``. If the old text was
     /// still open and the new text starts with it, the parser reads only what it adds. After
     /// ``finish()``, the parser reads the whole new text.
+    ///
+    /// If the new text only checks or unchecks tasks of the old one, the blocks that it does not
+    /// change keep their layouts. A finished text then keeps the end that ``finish()`` gave it
+    /// until more text arrives.
     public var text: String {
         get { reply.latestText }
         set {

@@ -109,19 +109,22 @@ private final class Host {
                 parts.insert((part.id, []), at: part.index)
             }
             let first = Int(part.first_unit)
-            guard parts[part.index].id == part.id, first < part.unit_count,
-                first <= parts[part.index].units.count
+            let same = Int(part.same_unit_count)
+            let earlierEnd = parts[part.index].units.count - same
+            guard parts[part.index].id == part.id, first < part.unit_count - same,
+                first <= earlierEnd
             else {
                 throw Failure(call: "part \(part.id)", status: RMD_INVALID_ARGUMENT)
             }
             var changed: [String] = []
-            for index in first..<part.unit_count {
+            for index in first..<(part.unit_count - same) {
                 changed.append(try describeUnit(index, ofPart: part.index))
             }
-            parts[part.index].units.replaceSubrange(first..., with: changed)
+            parts[part.index].units.replaceSubrange(first..<earlierEnd, with: changed)
             transcript +=
                 "part \(part.id) at \(part.index) \(change) \(first)"
                 + " record \(part.first_record) of \(part.unit_count)"
+                + " same \(same)"
                 + " \(fnv1a(changed.joined().utf8))\n"
         }
         for id in removed {

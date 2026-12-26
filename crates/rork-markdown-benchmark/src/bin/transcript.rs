@@ -89,14 +89,15 @@ fn write_change(change: &ReplyChange, layout: &ReplyLayout, transcript: &mut Str
             PartChange::Units { from, record } => ("units", from, record),
         };
         let mut changed = String::new();
-        for unit in &units[first..] {
+        for unit in &units[first..units.len() - part.same_unit_count] {
             write_unit(unit, &mut changed);
         }
         let _ = writeln!(
             transcript,
-            "part {id} at {} {change} {first} record {record} of {} fnv1a={:016x}",
+            "part {id} at {} {change} {first} record {record} of {} same {} fnv1a={:016x}",
             part.index,
             units.len(),
+            part.same_unit_count,
             fnv1a(changed.bytes().map(u64::from))
         );
     }

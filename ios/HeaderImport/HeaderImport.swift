@@ -697,7 +697,8 @@ func callEveryReplyExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatus] 
     let showsWaitingText = (record?.flags ?? 0) & UInt16(RMD_RECORD_SHOWS_WAITING_TEXT) != 0
     let numbers: [UInt32] = [
         record?.values.0 ?? 0, container?.record ?? 0, cut?.first_position ?? 0,
-        change.waiting_start, part?.first_record ?? 0, UInt32(RMD_LINES_PER_UNIT),
+        change.waiting_start, part?.first_record ?? 0, part?.same_unit_count ?? 0,
+        UInt32(RMD_LINES_PER_UNIT),
     ]
     let isKnown =
         partContents().contains(contents.content)

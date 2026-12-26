@@ -69,7 +69,7 @@ package final class MarkdownSurfaceView: UIView {
             }
             readerPlace?.stopMovingWithText(of: self)
             positionAtAnchor = nil
-            needsRowHeightCheck = true
+            heightAfterLatestPass = nil
             shownResets = reply?.resets ?? 0
             shownUpdateCount = reply?.updateCount ?? 0
             clearSelection()
@@ -123,11 +123,54 @@ package final class MarkdownSurfaceView: UIView {
     /// a layout pass shows the reply.
     private var presentation: Presentation?
 
-    /// The cell that measures its content again at the next frame, or `nil` if none does.
-    private weak var cellToMeasure: UIView?
+    /// The height of the reply after the latest layout pass, or `nil` before the first pass since
+    /// the view came on screen or got another reply.
+    private var heightAfterLatestPass: CGFloat?
 
-    /// Whether the height of the view's row waits for a check after the view came on screen.
-    private var needsRowHeightCheck = false
+    /// The check of the height of the view's row.
+    private var rowHeightCheck = RowHeightCheck()
+
+    /// Whether the next frame runs ``checkRowHeight()``.
+    private var isRowHeightCheckScheduled = false
+
+    /// A comparison of the height of the view's row with the height that the content needs.
+    private struct RowHeightCheck {
+        /// The requests that the view makes for one height of the reply.
+        ///
+        /// A host can give a cell another height on purpose, so the view stops asking at some
+        /// point. With a limit of three, some rows kept a wrong height while the scroll bar was
+        /// dragged through long replies (iOS 27.2 simulator, 2026-12-26).
+        static let mostRequests = 10
+
+        /// The largest difference that the view accepts between the heights, in points.
+        ///
+        /// A host can round the height of a cell to a whole point, which adds less than 1 point.
+        static let largestDifference: CGFloat = 0.99
+
+        /// Whether the view still has to compare the heights.
+        var isPending = false
+
+        /// Whether the reply changed its height since the heights were last the same.
+        ///
+        /// It is also `false` once the view has asked a cell for that change without a comparison.
+        var followsChange = false
+
+        /// The height of the reply at the latest check.
+        var height: CGFloat?
+
+        /// How often the view has asked the cell to measure its content again for ``height``.
+        ///
+        /// New text starts the count over, even if the reply ends at the same height.
+        var requests = 0
+    }
+
+    /// The cell that a view measures to compare the height of its row, or `nil` between the
+    /// comparisons.
+    ///
+    /// A cell can lay out its Markdown views while it measures its content, for example at another
+    /// width. The heights that the replies have in between start no check. A view that keeps such a
+    /// height starts one in its next layout pass.
+    private static weak var measuredCell: UIView?
 
     /// The distance that the content at the anchor has moved since the view last called
     /// ``onAnchorShift``.
@@ -593,7 +636,7 @@ package final class MarkdownSurfaceView: UIView {
             removeHiddenCards()
         } else {
             setParentOfHostingControllers(pageController)
-            needsRowHeightCheck = true
+            heightAfterLatestPass = nil
         }
         observeScrollView()
         removeFades()
@@ -643,79 +686,163 @@ package final class MarkdownSurfaceView: UIView {
             setParentOfHostingControllers(pageController)
             reply?.didDraw()
             if setsReplyWidth {
-                reply?.estimatesNewWidths = scrollView is UICollectionView
+                reply?.estimatesNewWidths = scrollView?.isListOrTable == true
             }
             layer.setNeedsDisplay()
         }
-        if intrinsicContentSize.height != heightBeforePass {
-            measureCellAtNextFrame()
-        } else if needsRowHeightCheck {
+        let height = intrinsicContentSize.height
+        if Self.measuredCell == nil || Self.measuredCell !== enclosingCell {
+            if heightAfterLatestPass == nil {
+                rowHeightCheck = RowHeightCheck(isPending: true)
+            }
+            if height != heightBeforePass || height != heightAfterLatestPass ?? height {
+                rowHeightCheck.isPending = true
+                rowHeightCheck.followsChange = true
+            }
+            heightAfterLatestPass = height
+        }
+        if rowHeightCheck.isPending {
             checkRowHeightAtNextFrame()
         }
-    }
-
-    /// Makes the enclosing cell measure its content again at the next frame.
-    ///
-    /// After a jump, a collection view can lay a cell out several times in one layout pass, and
-    /// it then misses the last heights that the content reports in that pass (iOS 26.5 and 27.2
-    /// simulators, 2026-12-24). The cell keeps an earlier height until something else makes it
-    /// measure its content. A list whose `selfSizingInvalidation` is off ignores the call.
-    private func measureCellAtNextFrame() {
-        guard window != nil, let reply, let cell = enclosingCell else {
-            return
-        }
-        let isScheduled = cellToMeasure != nil
-        cellToMeasure = cell
-        guard !isScheduled else {
-            return
-        }
-        reply.nextFrame { [weak self] in
-            guard let self, let cell = cellToMeasure else {
-                return
-            }
-            cellToMeasure = nil
-            if window != nil, enclosingCell === cell {
-                cell.invalidateIntrinsicContentSize()
-            }
+        if let table = scrollView as? UITableView, table.animatesWidth {
+            endGrowthFromNothing()
+            readerPlace?.keepEndOnScreen(in: table)
         }
     }
 
-    /// Makes the enclosing cell measure its content again at the next frame if the row has another
-    /// height than the content.
+    /// Compares the height of the row with the height that the content needs at the next frame, and
+    /// makes the cell measure its content again if they differ.
     ///
-    /// A collection view or a table view can measure a row while the reply only has an estimated
-    /// height, and it keeps that height for the row. The exact height can arrive before the view is
-    /// on screen. The row can also move to another cell, whose view has the exact height from the
-    /// start (iOS 26.5 and 27.2 simulators, 2026-12-26). No layout pass of a view on screen changes
-    /// the height then, so the row would stay too tall or too short.
+    /// SwiftUI asks its cell to do that too, but the list can ignore the request. UIKit measures the
+    /// cells of a list again at most twice between two commits and ignores every further request (iOS
+    /// 26.5 and 27.2 simulators, 2026-12-26). A jump can use up both, because the replies that it
+    /// shows get their exact heights in steps. In a cell with Auto Layout, or in a cell whose view
+    /// has the exact height from the start, nothing else asks. The row would keep the earlier height
+    /// in all of these cases.
     ///
-    /// The check waits for a later layout pass while the cell has no row yet. It skips a row under
-    /// the status bar, because UIKit adds the safe area to the margins there, and the height then
-    /// depends on the place of the row. A cell of a SwiftUI `List` reports no height, and its rows
-    /// had the right one.
+    /// The list can ignore the request of the view for the same reason, so the view compares the
+    /// heights again at the frame after each request.
     private func checkRowHeightAtNextFrame() {
-        guard window != nil, let reply, enclosingCell != nil else {
+        guard !isRowHeightCheckScheduled, window != nil, let reply, enclosingCell != nil,
+            !listKeepsRowHeights
+        else {
             return
         }
+        isRowHeightCheckScheduled = true
         reply.nextFrame { [weak self] in
-            guard let self, needsRowHeightCheck, window != nil, !isInCellWithoutRow,
-                let cell = enclosingCell
-            else {
-                return
-            }
-            needsRowHeightCheck = false
-            guard cell.safeAreaInsets.top == 0, cell.safeAreaInsets.bottom == 0 else {
-                return
-            }
-            let height = cell.systemLayoutSizeFitting(
-                CGSize(width: cell.bounds.width, height: UIView.layoutFittingCompressedSize.height),
-                withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel
-            ).height
-            if height > 0, abs(height - cell.bounds.height) > 1 {
+            self?.isRowHeightCheckScheduled = false
+            self?.checkRowHeight()
+        }
+    }
+
+    /// Makes the enclosing cell measure its content again if the row has another height than the
+    /// content.
+    ///
+    /// The check waits for a later layout pass while the cell has no row yet. It also waits while
+    /// the row is under the status bar. UIKit adds the safe area to the margins there, so the height
+    /// depends on the place of the row. If the reply changed its height, the view asks the cell once
+    /// without a comparison. It also asks a header or a footer of a collection view once, because
+    /// the height that the list gives it is not known.
+    private func checkRowHeight() {
+        let isInHeaderOrFooter = isInHeaderOrFooter
+        guard rowHeightCheck.isPending, window != nil, let cell = enclosingCell,
+            isInHeaderOrFooter || !isInCellWithoutRow
+        else {
+            return
+        }
+        let height = intrinsicContentSize.height
+        if height != rowHeightCheck.height {
+            rowHeightCheck.height = height
+            rowHeightCheck.requests = 0
+        }
+        guard rowHeightCheck.requests < RowHeightCheck.mostRequests else {
+            rowHeightCheck.isPending = false
+            return
+        }
+        let isUnderBar = cell.safeAreaInsets.top != 0 || cell.safeAreaInsets.bottom != 0
+        guard !isUnderBar, let missingHeight = missingHeight(of: cell) else {
+            let asks =
+                rowHeightCheck.followsChange || isInHeaderOrFooter && rowHeightCheck.requests == 0
+            rowHeightCheck.isPending = isUnderBar
+            rowHeightCheck.followsChange = false
+            if asks {
+                rowHeightCheck.requests += 1
                 cell.invalidateIntrinsicContentSize()
             }
+            return
         }
+        guard abs(missingHeight) > RowHeightCheck.largestDifference else {
+            rowHeightCheck.isPending = false
+            rowHeightCheck.followsChange = false
+            return
+        }
+        rowHeightCheck.requests += 1
+        cell.invalidateIntrinsicContentSize()
+        checkRowHeightAtNextFrame()
+    }
+
+    /// Whether the enclosing list ignores every request of a cell to measure its content again.
+    private var listKeepsRowHeights: Bool {
+        switch scrollView {
+        case let list as UICollectionView:
+            list.selfSizingInvalidation == .disabled
+        case let table as UITableView:
+            table.selfSizingInvalidation == .disabled
+        default:
+            false
+        }
+    }
+
+    /// Whether a collection view shows the view in a header or a footer.
+    ///
+    /// The lookup of headers and footers also finds the cells of rows (iOS 27.2 simulator,
+    /// 2026-12-26).
+    private var isInHeaderOrFooter: Bool {
+        guard let list = scrollView as? UICollectionView,
+            let view = enclosingCell as? UICollectionReusableView
+        else {
+            return false
+        }
+        let row = (view as? UICollectionViewCell).flatMap(list.indexPath(for:))
+        return row == nil && list.indexPath(forSupplementaryView: view) != nil
+    }
+
+    /// Returns the points that the list would add to the height of a row if it measured the cell
+    /// again, or `nil` if that is not known.
+    ///
+    /// A collection view asks its cell for its preferred attributes, and a subclass can return
+    /// another height there than the one that its content needs.
+    ///
+    /// If the cell leaves the reply at the width of another attempt, the view lays the cell out
+    /// again. The next measurement of the list then starts at the width of the row. The view also
+    /// takes another layout pass, which starts a check if the reply has kept another height.
+    private func missingHeight(of cell: UIView) -> CGFloat? {
+        let earlierHeight = intrinsicContentSize.height
+        Self.measuredCell = cell
+        defer {
+            if intrinsicContentSize.height != earlierHeight {
+                cell.layoutIfNeeded()
+                setNeedsLayout()
+            }
+            Self.measuredCell = nil
+        }
+        if let list = scrollView as? UICollectionView {
+            guard let cell = cell as? UICollectionViewCell, let path = list.indexPath(for: cell),
+                let attributes = list.layoutAttributesForItem(at: path)?.copy()
+                    as? UICollectionViewLayoutAttributes
+            else {
+                return nil
+            }
+            let height = attributes.size.height
+            return cell.preferredLayoutAttributesFitting(attributes).size.height - height
+        }
+        let height = cell.bounds.height
+        let neededHeight = cell.systemLayoutSizeFitting(
+            CGSize(width: cell.bounds.width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        return neededHeight > 0 ? neededHeight - height : nil
     }
 
     /// Keeps the text on screen where it is while an animation gives the view a new width.
@@ -1063,11 +1190,15 @@ package final class MarkdownSurfaceView: UIView {
                 && reply?.lastResetRemovedTextAtAnchor == true)
         if resets != shownResets {
             forgetElements()
+            rowHeightCheck.requests = 0
         }
         shownResets = resets
         let updateCount = reply?.updateCount ?? shownUpdateCount
         let isUpdate = updateCount != shownUpdateCount
         shownUpdateCount = updateCount
+        if isUpdate {
+            rowHeightCheck.requests = 0
+        }
         if keepsVisibleContentInPlace, let scrollView, let readerPlace {
             readerPlace.changeDidArrive(
                 in: scrollView,
@@ -3918,7 +4049,8 @@ private final class ReaderPlace {
     /// A table view also reports a size that is the same as before, which does not count.
     var scrollsAfterContentGrows = false
 
-    /// Whether a collection view has taken a new width and the main actor has not finished that work.
+    /// Whether a list or a table view has taken a new width and the main actor has not finished
+    /// that work.
     ///
     /// A reader at the end then follows every change of the content's height. A row can get another
     /// cell for the new width, and that cell can measure its reply twice before it is on screen,
@@ -4012,9 +4144,16 @@ private final class ReaderPlace {
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
 
-    /// Whether a collection view was at the end of its content when the place last saw it at
+    /// Whether a list or a table view was at the end of its content when the place last saw it at
     /// ``width``, or `nil` if all of the content fits.
     private var wasAtEnd: Bool?
+
+    /// The adjusted bottom inset of a list or a table view when the place last saw it at ``width``, or
+    /// `nil` if all of the content fits.
+    private var bottomInset: CGFloat?
+
+    /// The value of ``bottomInset`` before the latest new width.
+    private var bottomInsetAtEarlierWidth: CGFloat?
 
     /// The Markdown view whose text the place moves with, or `nil` if the place is an offset.
     ///
@@ -4145,39 +4284,43 @@ private final class ReaderPlace {
         }
     }
 
-    /// Returns whether a collection view has another width than the one the place belongs to.
+    /// Returns whether a list or a table view has another width than the one the place belongs to.
     ///
     /// That is the case from a new width until ``takeNewWidth(of:)``. Meanwhile UIKit moves the
-    /// offset of the collection view back and forth as its rows take the width, so no move counts
-    /// as a scroll.
+    /// offset back and forth as the rows take the width, so no move counts as a scroll.
     func isAtOtherWidth(than scrollView: UIScrollView) -> Bool {
-        scrollView is UICollectionView && width.map { $0 != scrollView.bounds.width } ?? false
+        scrollView.isListOrTable && width.map { $0 != scrollView.bounds.width } ?? false
     }
 
-    /// Moves the place with the reply that it was in or above, after a collection view took a new
-    /// width and moved its rows.
+    /// Moves the place with the reply that it was in or above, after a list or a table view took a
+    /// new width and moved its rows.
     ///
     /// The reply is the first one that the reader saw, and it stays at its distance from the place.
     /// Its view scrolls there even if the reply keeps its width, as one at its largest width does.
-    /// Without such a reply, the place becomes the offset that UIKit chose. A reader who followed
-    /// the end still does, and so does one who was there before any reply changed. For them, any
-    /// view scrolls to the end if the collection view has hidden every reply, because all rows end
-    /// above the visible area at their new heights. Under a finger, the list stays where UIKit put
-    /// it.
+    /// Without such a reply, the place becomes the offset that UIKit chose, and so does the place
+    /// in a table view for a reader above the end. A reader who followed the end still does, and so
+    /// does one who was there before any reply changed. For them, any view scrolls to the end if
+    /// the list has hidden every reply, because all rows end above the visible area at their new
+    /// heights. Under a finger, the list stays where UIKit put it.
+    ///
+    /// A new width can also take a reader above the end of a table view to its end, because the
+    /// content gets shorter. At the next width, that reader is one at the end.
     func takeNewWidth(of scrollView: UIScrollView) {
         guard isAtOtherWidth(than: scrollView) else {
             width = scrollView.bounds.width
             noteWhetherAtEnd(of: scrollView)
             return
         }
-        if takesNextChange, let wasAtEnd {
+        bottomInsetAtEarlierWidth = bottomInset
+        if let wasAtEnd, takesNextChange || wasAtEnd && scrollView is UITableView {
             followsEnd = wasAtEnd
             takesNextChange = false
         }
         let distances = views.allObjects.compactMap { view in
             view.distanceBelowReaderPlace.map { (view: view, distance: $0) }
         }
-        let nearest = distances.min { $0.distance < $1.distance }
+        let keepsText = followsEnd || !(scrollView is UITableView)
+        let nearest = keepsText ? distances.min { $0.distance < $1.distance } : nil
         if let nearest {
             offset = nearest.view.offsetOfReaderPlace(in: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
@@ -4197,15 +4340,30 @@ private final class ReaderPlace {
         }
     }
 
-    /// Notes whether a collection view is at the end of its content, unless it is taking a new
-    /// width.
+    /// Keeps the last row of a table view on screen while UIKit animates it to a new width, if the
+    /// reader follows the end and the table view is there.
+    ///
+    /// If all rows fit at the earlier width, the last row was not at the bottom, so UIKit's animation
+    /// stays as it is.
+    func keepEndOnScreen(in table: UITableView) {
+        if followsEnd, let bottomInsetAtEarlierWidth,
+            abs(table.contentOffset.y - Self.end(of: table, growth: 0)) < 1
+        {
+            table.animateOffsetWithLastRow(fromInset: bottomInsetAtEarlierWidth)
+        }
+    }
+
+    /// Notes whether a list or a table view is at the end of its content and how large its bottom
+    /// inset is, unless it is taking a new width.
     private func noteWhetherAtEnd(of scrollView: UIScrollView) {
-        guard scrollView is UICollectionView, !isAtOtherWidth(than: scrollView) else {
+        guard scrollView.isListOrTable, !isAtOtherWidth(than: scrollView) else {
             return
         }
         let end = Self.end(of: scrollView, growth: 0)
-        let fits = end <= -scrollView.adjustedContentInset.top
+        let fits =
+            end <= -scrollView.adjustedContentInset.top || Self.isTableViewAtTop(scrollView)
         wasAtEnd = fits ? nil : scrollView.contentOffset.y >= end - 1
+        bottomInset = fits ? nil : scrollView.adjustedContentInset.bottom
     }
 
     /// Returns whether the place moves with the text of a view.
@@ -4333,7 +4491,7 @@ private final class ReaderPlace {
     /// before it changes the size of the content, and it scrolls back to the end with an animation
     /// after a row on screen got shorter. A reader who followed the end makes neither move.
     private func isPastEnd(of scrollView: UIScrollView) -> Bool {
-        (scrollView is UICollectionView || scrollView is UITableView)
+        scrollView.isListOrTable
             && !scrollView.isTracking && !scrollView.isDecelerating
             && !Self.isTableViewAtTop(scrollView)
             && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
@@ -4506,7 +4664,8 @@ private final class ReaderPlace {
     ///
     /// A table view moves its offset first too, when rows above the reader take new heights and when
     /// it scrolls to a row below others that it has only estimated. Whether the reader is at its end
-    /// shows only at the new size, so the place looks again there.
+    /// shows only at the new size, so the place looks again there. At a new width it waits for
+    /// ``takeNewWidth(of:)`` instead, because the rows have still to take their heights.
     ///
     /// A table view or a SwiftUI `List` that bounces back from farther past its end than the content
     /// grows moves to the new end itself. The rest of the bounce would then push it out again, so the
@@ -4539,7 +4698,7 @@ private final class ReaderPlace {
         self.heightBeforeResize = nil
         defer { noteWhetherAtEnd(of: scrollView) }
         if scrollView is UITableView, !followsEnd, !takesNextChange,
-            scrollView.contentOffset.y == offset
+            scrollView.contentOffset.y == offset, !isAtOtherWidth(than: scrollView)
         {
             take(from: scrollView)
         }
@@ -4821,6 +4980,10 @@ private final class ReaderPlace {
     /// Updates the place for a change of a reply, before the host gives the views their new
     /// heights.
     ///
+    /// While a table view takes a new width, it gives cells to other rows, and their views start
+    /// over with the replies of those rows. That is no change to the conversation, so it leaves the
+    /// place to ``takeNewWidth(of:)``.
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - startsOver: Whether the reply that holds the place starts over, which leaves the
@@ -4837,7 +5000,9 @@ private final class ReaderPlace {
     ) {
         let current = scrollView.contentOffset.y
         followsOtherContent = followsOtherContent || isUpdate
-        if startsOver {
+        if scrollView is UITableView, isSettlingAtNewWidth || isAtOtherWidth(than: scrollView) {
+            takeUnobservedScroll(in: scrollView)
+        } else if startsOver {
             offset = current
             followsEnd = false
             pendingLayout = nil
@@ -4959,8 +5124,7 @@ private final class ReaderPlace {
         isScrolling = true
         defer { isScrolling = false }
         noteAnimation(of: scrollView)
-        let isListOrTable = scrollView is UICollectionView || scrollView is UITableView
-        if isListOrTable, isAnimationOfUIKit == true {
+        if scrollView.isListOrTable, isAnimationOfUIKit == true {
             scrollView.stopScrollingAndZooming()
             isAnimationOfUIKit = nil
         }
@@ -5157,5 +5321,12 @@ extension MarkdownSurfaceView: SpareTimeWork {
             return
         }
         reply.setHeights([block.id: height])
+    }
+}
+
+extension UIScrollView {
+    /// Whether the scroll view is a collection view, as a SwiftUI `List` is, or a table view.
+    fileprivate var isListOrTable: Bool {
+        self is UICollectionView || self is UITableView
     }
 }

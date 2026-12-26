@@ -50,8 +50,9 @@ impl Host {
                 PartChange::Replaced => self.parts[part.index].1 = units.to_vec(),
                 PartChange::Units { from, .. } => {
                     let held = &mut self.parts[part.index].1;
-                    held.truncate(from);
-                    held.extend_from_slice(&units[from..]);
+                    let same = part.same_unit_count;
+                    let changed = from..held.len() - same;
+                    held.splice(changed, units[from..units.len() - same].iter().cloned());
                 }
             }
         }
@@ -174,6 +175,20 @@ fn a_replacement_names_the_first_line_that_says_something_else() {
     let change = host.layout.update(&mut parser);
     let changed = PartChange::Units { from: 0, record: 2 };
     assert_eq!(change.parts[0].change, changed);
+}
+
+#[test]
+fn a_checked_task_changes_no_other_item() {
+    let mut host = Host::of("- [ ] One\n- [ ] Two\n- [ ] Three\n- [ ] Four\n");
+    let checked = "- [ ] One\n- [x] Two\n- [ ] Three\n- [ ] Four\n";
+    let mut parser = Parser::with_math(MathDelimiters::ALL);
+    let _ = parser.push(checked.as_bytes());
+    let change = host.layout.update(&mut parser);
+    host.apply(&change);
+    let changed = PartChange::Units { from: 1, record: 4 };
+    assert_eq!(change.parts[0].change, changed);
+    assert_eq!(change.parts[0].same_unit_count, 2);
+    assert_eq!(host.parts, parts(checked));
 }
 
 #[test]
