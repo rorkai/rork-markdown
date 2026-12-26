@@ -3420,6 +3420,21 @@ package class CardContentElement: UIAccessibilityElement {
         accessibilityContainer as? MarkdownSurfaceView
     }
 
+    /// The text that the ``accessibilityCustomActions`` work on, or `nil` for an element without
+    /// text of its own, such as a link inside a paragraph.
+    var textRange: ReplyTextRange? {
+        nil
+    }
+
+    /// The entries of the menu of selected text, for the element's text.
+    package override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            takeLatestText()
+            return surface?.textActions(of: self)
+        }
+        set {}
+    }
+
     /// Takes the text that arrived since VoiceOver last read the elements of the view.
     ///
     /// VoiceOver can ask an element that it holds without asking the view for its elements. The view

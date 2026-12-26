@@ -56,6 +56,13 @@ final class SpokenUnit {
         /// The UTF-16 offsets of the part in the text of the unit.
         var range: Range<Int>
 
+        /// The UTF-16 offsets of the heading, or of all text of the list item, the quote or the
+        /// paragraph that the part belongs to.
+        ///
+        /// The parts around a formula are pieces of a sentence, so the reader copies all of them. A
+        /// list item keeps its marker, and a task keeps the tab after its box.
+        var paragraph = 0..<0
+
         /// The level of the heading that the part is, or `nil` for any other part.
         var headingLevel: Int?
 
@@ -84,6 +91,9 @@ final class SpokenUnit {
     /// Whether the unit holds a task, which says whether it is done.
     var hasTasks: Bool { !tasks.isEmpty }
 
+    /// The name of the unit in the reply.
+    private(set) var id: ReplyUnitID
+
     /// The ``PlacedUnit/serial`` of the layout that the elements read.
     private var serial: UInt64
     private var text: SpokenText
@@ -109,6 +119,7 @@ final class SpokenUnit {
     ///   - earlier: The unit that held the first part of this one before, or `nil` for a unit whose
     ///     text is new. The element of that part moves to this unit.
     init(_ unit: PlacedUnit, in view: MarkdownSurfaceView, splitFrom earlier: SpokenUnit? = nil) {
+        id = unit.id
         serial = unit.serial
         text = SpokenText(unit.layout)
         characters = unit.layout.text as NSString
@@ -166,6 +177,7 @@ final class SpokenUnit {
 
     private func read(_ unit: PlacedUnit, in view: MarkdownSurfaceView) {
         let layout = unit.layout
+        id = unit.id
         serial = unit.serial
         text = SpokenText(layout)
         characters = layout.text as NSString
@@ -191,6 +203,7 @@ final class SpokenUnit {
         {
             element.show(
                 part.range,
+                of: unit.isMarker ? nil : part.paragraph,
                 at: place,
                 traits: part.headingLevel == nil ? .staticText : .header,
                 headingLevel: part.headingLevel,
@@ -209,6 +222,7 @@ final class SpokenUnit {
             linkElements[name] = element
             element.show(
                 link.range,
+                of: nil,
                 at: .rectangles(link.frames),
                 traits: holdsOnlyImages(link.range) ? [.link, .image] : .link,
                 destination: link.destination
@@ -334,6 +348,16 @@ final class SpokenUnit {
             let first = parts.count
             var end = section.lowerBound
             var followsFormula = false
+            var paragraph = (start: section.lowerBound, firstPart: first)
+            func endParagraph(at limit: Int) {
+                let range = trimming(
+                    .newlines,
+                    from: paragraph.start..<max(paragraph.start, limit)
+                )
+                for index in paragraph.firstPart..<parts.count {
+                    parts[index].paragraph = range
+                }
+            }
             func appendText(upTo limit: Int, fillsLines: Bool) {
                 if let range = run(in: end..<max(end, limit)) {
                     parts.append(Part(range: range, fillsLines: fillsLines && !followsFormula))
@@ -346,12 +370,14 @@ final class SpokenUnit {
                 {
                     headings.removeFirst()
                     appendText(upTo: heading.range.lowerBound, fillsLines: true)
+                    endParagraph(at: heading.range.lowerBound)
                     if let range = run(in: heading.range)
                         ?? (words(in: heading.range).isEmpty ? nil : heading.range)
                     {
                         parts.append(
                             Part(
                                 range: range,
+                                paragraph: heading.range,
                                 headingLevel: heading.level,
                                 fillsLines: text.formulas.touching(heading.range).isEmpty
                             )
@@ -359,6 +385,7 @@ final class SpokenUnit {
                     }
                     end = heading.range.upperBound
                     followsFormula = false
+                    paragraph = (end, parts.count)
                 }
             }
             while let formula = formulas.first, formula.range.lowerBound < section.upperBound {
@@ -377,6 +404,7 @@ final class SpokenUnit {
             if description.isChecked != nil || description.startsQuote, first == parts.count {
                 parts.append(Part(range: section.lowerBound..<section.lowerBound, fillsLines: true))
             }
+            endParagraph(at: section.upperBound)
             if first < parts.count {
                 parts[first].description = description
             }
@@ -386,18 +414,30 @@ final class SpokenUnit {
     /// Returns a range without the spaces at its ends, or `nil` if VoiceOver would say nothing for
     /// its text.
     private func run(in range: Range<Int>) -> Range<Int>? {
-        let visible = CharacterSet.whitespacesAndNewlines.inverted
         let isPlainText = text.formulas.isEmpty && text.images.isEmpty
-        let spoken = isPlainText ? visible : Self.silentCharacters.inverted
-        let range = NSRange(range)
-        guard
-            characters.rangeOfCharacter(from: spoken, options: [], range: range).location
-                != NSNotFound
-        else {
-            return nil
+        let silent = isPlainText ? .whitespacesAndNewlines : Self.silentCharacters
+        let spoken = characters.rangeOfCharacter(
+            from: silent.inverted,
+            options: [],
+            range: NSRange(range)
+        )
+        return spoken.location == NSNotFound
+            ? nil : trimming(.whitespacesAndNewlines, from: range)
+    }
+
+    /// Returns a range without the given characters at its ends, which is empty for a text of only
+    /// such characters.
+    private func trimming(_ ends: CharacterSet, from range: Range<Int>) -> Range<Int> {
+        let kept = ends.inverted
+        let first = characters.rangeOfCharacter(from: kept, range: NSRange(range))
+        guard first.location != NSNotFound else {
+            return range.lowerBound..<range.lowerBound
         }
-        let first = characters.rangeOfCharacter(from: visible, options: [], range: range)
-        let last = characters.rangeOfCharacter(from: visible, options: .backwards, range: range)
+        let last = characters.rangeOfCharacter(
+            from: kept,
+            options: .backwards,
+            range: NSRange(range)
+        )
         return first.lowerBound..<last.upperBound
     }
 
@@ -442,6 +482,10 @@ final class SpokenUnitElement: CardContentElement {
     /// The UTF-16 offsets of the part in the text of the unit.
     private var range = 0..<0
 
+    /// The UTF-16 offsets of the paragraph that the part belongs to, or `nil` for a link and for a
+    /// marker beside a card.
+    private var paragraph: Range<Int>?
+
     /// The level of the heading that the part is, or `nil` for any other part.
     private var headingLevel: Int?
 
@@ -457,9 +501,10 @@ final class SpokenUnitElement: CardContentElement {
         super.init(accessibilityContainer: view)
     }
 
-    /// Gives the element the part of the unit's text that it reads.
+    /// Gives the element the part of the unit's text that it reads, and the paragraph around it.
     func show(
         _ range: Range<Int>,
+        of paragraph: Range<Int>?,
         at place: Place,
         traits: UIAccessibilityTraits,
         headingLevel: Int? = nil,
@@ -467,6 +512,7 @@ final class SpokenUnitElement: CardContentElement {
         destination: String? = nil
     ) {
         self.range = range
+        self.paragraph = paragraph
         self.place = place
         self.headingLevel = headingLevel
         spokenDescription = description
@@ -489,6 +535,15 @@ final class SpokenUnitElement: CardContentElement {
     /// Asks for the words of the part again when VoiceOver next reads it.
     func forgetLabel() {
         label = nil
+    }
+
+    /// The whole paragraph, heading, list item or quote that the part belongs to, or the whole block
+    /// of code, math or HTML.
+    override var textRange: ReplyTextRange? {
+        guard let spoken, let paragraph else {
+            return nil
+        }
+        return surface?.reply?.wholeText(around: paragraph, in: spoken.id)
     }
 
     override var accessibilityLabel: String? {
