@@ -16,6 +16,10 @@ struct SourcedText {
     /// rest of the image arrives.
     private var sources: [Int] = []
 
+    /// The offset in the text where the separators after the last cell with text start, or the length
+    /// of the text.
+    private var separatorsStart = 0
+
     /// The offset in the source after the last formula or image that shows.
     private var wholeEnd = 0
 
@@ -93,6 +97,7 @@ struct SourcedText {
             }
             index = end
         }
+        separatorsStart = sources.count
         fill(upTo: length, from: sources.last ?? 0)
     }
 
@@ -160,6 +165,26 @@ struct SourcedText {
             }
         }
         sources += shown
+    }
+
+    /// Returns where the part of the source starts that the text from an offset on shows.
+    ///
+    /// - Parameter offset: A UTF-16 offset in the text.
+    /// - Returns: The offset in the source, or `nil` at the end of the text.
+    func sourceStart(at offset: Int) -> Int? {
+        guard sources.indices.contains(offset) else {
+            return nil
+        }
+        return offset < separatorsStart ? max(0, sources[offset]) : sourceEnd
+    }
+
+    /// Returns where the part of the source ends that the text up to an offset shows.
+    ///
+    /// - Parameter offset: A UTF-16 offset in the text.
+    /// - Returns: The offset in the source, or `nil` at the start of the text. It can lie inside the
+    ///   source of a formula, an image or a character reference that the text shows.
+    func sourceEnd(at offset: Int) -> Int? {
+        sources.indices.contains(offset - 1) ? sources[offset - 1] + 1 : nil
     }
 
     /// Returns whether a code unit of the text ends a paragraph.

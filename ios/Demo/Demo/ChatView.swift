@@ -11,9 +11,14 @@ import SwiftUI
 /// batch. The scroll view keeps its offset, so the reader then sees the start of that batch. The
 /// button turns off the bottom anchor first, because iOS 26 applies the initial anchor again
 /// until the reader drags the scroll view.
+///
+/// The menu of selected text can quote the text below the transcript and copy it as Markdown.
 struct ChatView: View {
     @State var conversation: Conversation
     @State private var opensAtEnd = true
+
+    /// The text that the reader quotes, as Markdown.
+    @State private var quote: String?
 
     var body: some View {
         NavigationStack {
@@ -36,8 +41,17 @@ struct ChatView: View {
             .defaultScrollAnchor(opensAtEnd ? .bottom : nil, for: .initialOffset)
             .onChange(of: conversation.scenario) {
                 opensAtEnd = true
+                quote = nil
             }
             .modifier(ScenarioStyle(scenario: conversation.scenario))
+            .markdownEditMenu(menu)
+            .safeAreaInset(edge: .bottom) {
+                if let quote {
+                    QuoteRow(quote: quote) {
+                        self.quote = nil
+                    }
+                }
+            }
             .navigationTitle(conversation.scenario.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -63,6 +77,45 @@ struct ChatView: View {
                 }
             }
         }
+    }
+}
+
+extension ChatView {
+    private func menu(
+        for selection: MarkdownSelection,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu {
+        let quote = UIAction(title: "Quote") { _ in
+            self.quote = selection.markdown
+        }
+        let copy = UIAction(title: "Copy as Markdown") { _ in
+            UIPasteboard.general.string = selection.markdown
+        }
+        return UIMenu(children: [quote] + suggestedActions + [copy])
+    }
+}
+
+/// The text that the reader quotes, with a button that removes it.
+private struct QuoteRow: View {
+    let quote: String
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top) {
+            ScrollView {
+                Markdown(quote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.top)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 160)
+            .fixedSize(horizontal: false, vertical: true)
+            Button("Remove quote", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly)
+        }
+        .padding(14)
+        .background(.regularMaterial, in: .rect(cornerRadius: 18))
+        .padding(.horizontal, 16)
     }
 }
 

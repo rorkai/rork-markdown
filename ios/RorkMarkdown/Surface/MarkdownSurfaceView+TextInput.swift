@@ -346,6 +346,35 @@ extension MarkdownSurfaceView: UITextInput, UITextInteractionDelegate {
         return provider
     }
 
+    /// Returns the app's menu for the selected text, or `nil` for the menu of the system.
+    ///
+    /// The view first shows the reply's latest layout, as ``showLatestLayoutNow()`` does, so that
+    /// the menu gets the text that the reader then sees.
+    package func editMenu(
+        for textRange: UITextRange,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        guard let editMenu else {
+            return nil
+        }
+        showLatestLayoutNow()
+        return markdownSelection().flatMap { editMenu.provider($0, suggestedActions) }
+    }
+
+    /// Returns the selected text for the app's menu, or `nil` when there is none.
+    private func markdownSelection() -> MarkdownSelection? {
+        guard let reply, let selection else {
+            return nil
+        }
+        let text = reply.copiedText(from: selection.start, to: selection.end)
+        guard !text.isEmpty else {
+            return nil
+        }
+        return reply.markdownExcerpt(from: selection.start, to: selection.end)
+            .map { MarkdownSelection(text: text, excerpt: $0) }
+            ?? MarkdownSelection(text: text, markdown: text)
+    }
+
     /// Returns whether the view can copy the selection, and leaves other actions to its
     /// superclass.
     package override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

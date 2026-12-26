@@ -168,6 +168,9 @@ package final class MarkdownSurfaceView: UIView {
         }
     }
 
+    /// The app's menu for selected text, or `nil` for the menu of the system.
+    package var editMenu: MarkdownEditMenu?
+
     /// Whether the menu of a link to a web page shows a preview, which loads the page.
     package var showsLinkPreviews = false
 
