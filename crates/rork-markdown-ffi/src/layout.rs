@@ -1352,9 +1352,7 @@ pub unsafe extern "C" fn rmd_grapheme_cluster_ends(
 /// that holds something that the core does not typeset, such as a `\tag` on a row of a matrix, and
 /// one whose glyphs need a font at a point size that `sized_font` does not give. It also holds for
 /// a display formula with a `\tag` after other text. A formula whose `shows_source` is set lays out
-/// as its text too, without the core parsing it, looking up its box or typesetting it. A display
-/// formula that is the whole paragraph and shows its TeX lays out as a code block does, at an
-/// infinite width without the style's tail indent, and its display list has that width.
+/// as its text too, without the core parsing it, looking up its box or typesetting it.
 /// `rmd_display_list_formulas_shown_as_source` names the formulas that show their TeX.
 ///
 /// `attachments` gives the box of each attachment, in the order of the text. Each one lies at a
@@ -1991,21 +1989,6 @@ fn visible_area(rect: RmdRect) -> Option<Rect> {
     })
 }
 
-/// Returns `style` with an infinite width and no tail indent, so that its lines lay out without
-/// wrapping as a code block's do, or `style` itself when its width or tail indent is one that the
-/// layout rejects.
-fn unwrapped<'a>(style: &ParagraphStyle<'a>) -> ParagraphStyle<'a> {
-    if style.width >= 0.0 && style.tail_indent.is_finite() {
-        ParagraphStyle {
-            width: f64::INFINITY,
-            tail_indent: 0.0,
-            ..*style
-        }
-    } else {
-        *style
-    }
-}
-
 /// Writes values into an export's output array until either runs out, and returns how many
 /// values there were.
 pub(crate) fn write<T>(
@@ -2045,22 +2028,17 @@ impl RmdFontState {
             .zip(&typeset)
             .filter(|(_, typeset)| typeset.is_none())
             .map(|(formula, _)| formula);
-        let style = if shown_as_source.clone().any(Formulas::fills_paragraph) {
-            unwrapped(style)
-        } else {
-            *style
-        };
         let paragraph = ParagraphText {
             text,
             runs,
             formulas: formulas.map(|formulas| (formulas, typeset.as_slice())),
             attachments,
         };
-        let line_groups = self.line_groups(&mut fonts, &paragraph, &style)?;
+        let line_groups = self.line_groups(&mut fonts, &paragraph, style)?;
         RmdDisplayList::new(
             &line_groups,
             text.encode_utf16().collect(),
-            &style,
+            style,
             shown_as_source.map(|formula| formula.identity).collect(),
         )
     }

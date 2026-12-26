@@ -473,7 +473,7 @@ fn a_tag_typesets_except_on_a_row_of_a_matrix() {
         ..STYLE
     };
     let source = host.lay_out_with_style(row_tagged, Some(&host.formulas(&list, true)), &narrow);
-    assert_eq!(source, host.lay_out(row_tagged, None));
+    assert_eq!(source, host.lay_out_with_style(row_tagged, None, &narrow));
     assert_eq!(
         host.shown_as_source(row_tagged, &host.formulas(&list, true)),
         [7]
