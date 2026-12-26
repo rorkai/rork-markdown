@@ -85,8 +85,7 @@ final class CoreUnitLayout: Sendable {
 
     /// Returns the display lists of the paragraphs in the order of the text, which keep the layout.
     ///
-    /// - Throws: ``CoreFontState/Failure`` if the core does not give a paragraph or gives one that
-    ///   breaks the format.
+    /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give a paragraph.
     func paragraphs() throws(CoreFontState.Failure) -> [BlockDrawing.Paragraph] {
         var paragraphs: [BlockDrawing.Paragraph] = []
         paragraphs.reserveCapacity(contents.paragraph_count)
@@ -98,7 +97,7 @@ final class CoreUnitLayout: Sendable {
             }
             paragraphs.append(
                 BlockDrawing.Paragraph(
-                    displayList: try CoreDisplayList(displayList, owner: self),
+                    displayList: CoreDisplayList(displayList, owner: self),
                     start: Int(paragraph.text_start),
                     length: Int(paragraph.text_length)
                 )

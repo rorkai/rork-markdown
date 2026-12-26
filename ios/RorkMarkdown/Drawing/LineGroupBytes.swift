@@ -55,6 +55,39 @@ package struct LineGroupBytes: RandomAccessCollection, @unchecked Sendable {
         return buffer[position]
     }
 
+    /// Returns the 16-bit integer that starts at a position, with its lowest byte first.
+    func uint16(at position: Int) -> UInt16 {
+        integer(at: position)
+    }
+
+    /// Returns the 32-bit integer that starts at a position, with its lowest byte first.
+    func uint32(at position: Int) -> UInt32 {
+        integer(at: position)
+    }
+
+    /// Returns the 32-bit float that starts at a position, with its lowest byte first.
+    func float(at position: Int) -> Float {
+        Float(bitPattern: integer(at: position))
+    }
+
+    /// Returns an integer, and stops the program for one that reaches outside the bytes, as an
+    /// array does.
+    private func integer<Value: FixedWidthInteger & BitwiseCopyable>(at position: Int) -> Value {
+        precondition(
+            position >= 0 && position <= buffer.count - MemoryLayout<Value>.size,
+            """
+            The integer starts at byte \(position) and takes \(MemoryLayout<Value>.size) bytes, but \
+            the line group holds \(buffer.count). Use a position from which it fits.
+            """
+        )
+        return Value(
+            littleEndian: UnsafeRawBufferPointer(buffer).loadUnaligned(
+                fromByteOffset: position,
+                as: Value.self
+            )
+        )
+    }
+
     /// Storage for a copy of the bytes, which it frees when it is deinitialized.
     private final class Copy {
         let buffer: UnsafeMutableBufferPointer<UInt8>

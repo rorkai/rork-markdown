@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import UIKit
 
 /// One line of a laid-out block, in the block's coordinates.
@@ -9,6 +10,42 @@ package struct LaidOutLine: Equatable, Sendable {
 
     /// The distance in points from the top of the block to the line's baseline.
     package var baseline: CGFloat
+}
+
+/// The lines of a unit, which a unit of one text reads from the core and a table row keeps.
+package struct LaidOutLines: RandomAccessCollection {
+    private enum Storage {
+        case core(CoreUnitLayout.Values<RmdUnitLine>)
+        case kept([LaidOutLine])
+    }
+
+    private let storage: Storage
+
+    package let endIndex: Int
+
+    /// Reads the lines of the core's layout of a unit.
+    init(_ lines: CoreUnitLayout.Values<RmdUnitLine>) {
+        storage = .core(lines)
+        endIndex = lines.count
+    }
+
+    /// Keeps lines.
+    package init(_ lines: [LaidOutLine]) {
+        storage = .kept(lines)
+        endIndex = lines.count
+    }
+
+    package var startIndex: Int { 0 }
+
+    package subscript(position: Int) -> LaidOutLine {
+        switch storage {
+        case let .core(lines):
+            let line = lines[position]
+            return LaidOutLine(bounds: line.bounds, baseline: line.baseline)
+        case let .kept(lines):
+            return lines[position]
+        }
+    }
 }
 
 /// A link in a laid-out block.
@@ -88,7 +125,7 @@ package protocol UnitLayout: AnyObject {
 
     /// The lines in the order of the text, which run from top to bottom except in a table row,
     /// where the lines of each cell follow those of the cell before it.
-    var lines: [LaidOutLine] { get }
+    var lines: LaidOutLines { get }
 
     /// Whether ink can reach past the box of its line.
     ///

@@ -196,7 +196,7 @@ A piece longer than 4,096 glyphs continues into the next line group with its lin
 
 ## Reading a line group
 
-A reader checks a line group before it draws it or answers a query from it, in this order, and rejects the line group at the first check that fails.
+The core checks each line group when it writes it, so a renderer that takes the line group straight from the core reads it without checking it again. A reader of bytes from anywhere else, such as a file, first checks a line group in this order, and rejects it at the first check that fails.
 
 1. `short` means that the bytes are fewer than 56.
 2. `magic` means that the first four bytes are not `RMDL`.

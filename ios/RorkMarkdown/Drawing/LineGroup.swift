@@ -2,9 +2,10 @@ package import UIKit
 
 /// One line group of a paragraph's display list, read in place from its bytes.
 ///
-/// `docs/DisplayList.md` specifies the format. Creating a line group runs every check of the
-/// format in the order the specification gives and throws the first that fails, so the readers in
-/// every language reject a broken line group with the same check. Positions are in points from the
+/// `docs/DisplayList.md` specifies the format. ``init(checking:)`` runs every check of the format in
+/// the order the specification gives and throws the first that fails, so the readers in every
+/// language reject a broken line group with the same check. ``init(reading:)`` runs none of them,
+/// because the core checks each line group when it writes it. Positions are in points from the
 /// paragraph's top left corner, with y growing down. Text ranges count UTF-16 code units of the
 /// paragraph's rendered text from the start of the paragraph.
 package struct LineGroup: Sendable {
@@ -320,72 +321,32 @@ package struct LineGroup: Sendable {
     /// - Parameter bytes: The line group's bytes.
     /// - Throws: The first check that the bytes fail, in the order that `docs/DisplayList.md`
     ///   gives.
-    package init(bytes: [UInt8]) throws(LineGroupError) {
-        try self.init(bytes: LineGroupBytes(bytes))
-    }
-
-    /// Reads a line group after checking every rule of the format.
-    ///
-    /// - Parameter bytes: The line group's bytes.
-    /// - Throws: The first check that the bytes fail, in the order that `docs/DisplayList.md`
-    ///   gives.
-    package init(bytes: LineGroupBytes) throws(LineGroupError) {
+    package init(checking bytes: [UInt8]) throws(LineGroupError) {
+        let bytes = LineGroupBytes(bytes)
         guard bytes.count >= Self.headerLength else {
             throw .short
         }
         guard bytes[0..<4].elementsEqual("RMDL".utf8) else {
             throw .magic
         }
-        guard Self.uint16(in: bytes, at: 4) == Self.majorVersion else {
+        guard bytes.uint16(at: 4) == Self.majorVersion else {
             throw .version
         }
-        let headerLength = Int(Self.uint32(in: bytes, at: 8))
+        let headerLength = Int(bytes.uint32(at: 8))
         guard headerLength >= Self.headerLength, headerLength.isMultiple(of: 4),
             headerLength <= bytes.count
         else {
             throw .headerLength
         }
-        let counts = stride(from: 16, to: 44, by: 4).map { Int(Self.uint32(in: bytes, at: $0)) }
-        let lengths = [
-            Self.lineLength, Self.runLength, Self.glyphLength, Self.verticalOffsetLength,
-            Self.rectangleLength, Self.strokeLength, Self.pieceLength,
-        ]
-        var starts = [headerLength]
-        for (count, length) in zip(counts, lengths) {
-            let (size, sizeOverflows) = count.multipliedReportingOverflow(by: length)
-            let (end, endOverflows) = starts[starts.count - 1].addingReportingOverflow(size)
-            guard !sizeOverflows, !endOverflows else {
-                throw .length
-            }
-            starts.append(end)
-        }
-        guard Int(Self.uint32(in: bytes, at: 12)) == bytes.count, starts[7] == bytes.count else {
+        self.init(reading: bytes)
+        guard Int(bytes.uint32(at: 12)) == bytes.count,
+            piecesStart + pieceCount * Self.pieceLength == bytes.count
+        else {
             throw .length
         }
-        guard counts[0] <= Self.maximumLineCount, counts[2] <= Self.maximumGlyphCount else {
+        guard lineCount <= Self.maximumLineCount, glyphCount <= Self.maximumGlyphCount else {
             throw .limit
         }
-        self.bytes = bytes
-        minorVersion = Self.uint16(in: bytes, at: 6)
-        let flags = Self.uint32(in: bytes, at: 44)
-        continuesFromPrevious = flags & 1 != 0
-        continuesIntoNext = flags & 2 != 0
-        top = Self.float(in: bytes, at: 48)
-        bottom = Self.float(in: bytes, at: 52)
-        lineCount = counts[0]
-        runCount = counts[1]
-        glyphCount = counts[2]
-        verticalOffsetCount = counts[3]
-        rectangleCount = counts[4]
-        strokeCount = counts[5]
-        pieceCount = counts[6]
-        linesStart = starts[0]
-        runsStart = starts[1]
-        glyphsStart = starts[2]
-        verticalOffsetsStart = starts[3]
-        rectanglesStart = starts[4]
-        strokesStart = starts[5]
-        piecesStart = starts[6]
         try checkFloats()
         try checkLineRuns()
         try checkLinePieces()
@@ -398,6 +359,33 @@ package struct LineGroup: Sendable {
         try checkPieceDecorations()
         try checkPieceText()
         try checkBounds()
+    }
+
+    /// Reads a line group that the core wrote.
+    ///
+    /// - Parameter bytes: The bytes of a line group that passes every check of the format.
+    init(reading bytes: LineGroupBytes) {
+        self.bytes = bytes
+        minorVersion = bytes.uint16(at: 6)
+        let flags = bytes.uint32(at: 44)
+        continuesFromPrevious = flags & 1 != 0
+        continuesIntoNext = flags & 2 != 0
+        top = bytes.float(at: 48)
+        bottom = bytes.float(at: 52)
+        lineCount = Int(bytes.uint32(at: 16))
+        runCount = Int(bytes.uint32(at: 20))
+        glyphCount = Int(bytes.uint32(at: 24))
+        verticalOffsetCount = Int(bytes.uint32(at: 28))
+        rectangleCount = Int(bytes.uint32(at: 32))
+        strokeCount = Int(bytes.uint32(at: 36))
+        pieceCount = Int(bytes.uint32(at: 40))
+        linesStart = Int(bytes.uint32(at: 8))
+        runsStart = linesStart + lineCount * Self.lineLength
+        glyphsStart = runsStart + runCount * Self.runLength
+        verticalOffsetsStart = glyphsStart + glyphCount * Self.glyphLength
+        rectanglesStart = verticalOffsetsStart + verticalOffsetCount * Self.verticalOffsetLength
+        strokesStart = rectanglesStart + rectangleCount * Self.rectangleLength
+        piecesStart = strokesStart + strokeCount * Self.strokeLength
     }
 
     /// The lines in order from the top.
@@ -470,6 +458,11 @@ package struct LineGroup: Sendable {
             glyphIndices: firstGlyph..<(firstGlyph + glyphCount),
             verticalOffsetIndices: firstVerticalOffset..<(firstVerticalOffset + verticalOffsetCount)
         )
+    }
+
+    /// Returns the ``Run/fontInstance`` of a run, without the rest of the run.
+    func fontInstance(ofRun index: Int) -> UInt16 {
+        uint16(at: runsStart + index * Self.runLength)
     }
 
     /// Returns a glyph.
@@ -809,27 +802,15 @@ package struct LineGroup: Sendable {
     }
 
     private func uint16(at offset: Int) -> UInt16 {
-        Self.uint16(in: bytes, at: offset)
+        bytes.uint16(at: offset)
     }
 
     private func uint32(at offset: Int) -> UInt32 {
-        Self.uint32(in: bytes, at: offset)
+        bytes.uint32(at: offset)
     }
 
     private func float(at offset: Int) -> Float {
-        Self.float(in: bytes, at: offset)
-    }
-
-    private static func uint16(in bytes: LineGroupBytes, at offset: Int) -> UInt16 {
-        UInt16(bytes[offset]) | UInt16(bytes[offset + 1]) << 8
-    }
-
-    private static func uint32(in bytes: LineGroupBytes, at offset: Int) -> UInt32 {
-        (0..<4).reduce(0) { $0 | UInt32(bytes[offset + $1]) << (8 * $1) }
-    }
-
-    private static func float(in bytes: LineGroupBytes, at offset: Int) -> Float {
-        Float(bitPattern: uint32(in: bytes, at: offset))
+        bytes.float(at: offset)
     }
 }
 

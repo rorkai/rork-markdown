@@ -28,7 +28,9 @@ final class TextKitLayout {
 
     /// The lines from top to bottom, each with the line spacing below it that TextKit 2 leaves out
     /// of a line's bounds.
-    private(set) var lines: [LaidOutLine] = []
+    var lines: LaidOutLines { LaidOutLines(placedLines) }
+
+    private var placedLines: [LaidOutLine] = []
 
     /// The links in the order of the text.
     private(set) var links: [LinkArea] = []
@@ -288,7 +290,7 @@ final class TextKitLayout {
                 == .rightToLeft
             for line in fragment.textLineFragments {
                 let bounds = line.typographicBounds.offsetBy(dx: frame.minX, dy: frame.minY)
-                lines.append(
+                placedLines.append(
                     LaidOutLine(bounds: bounds, baseline: bounds.minY + line.glyphOrigin.y)
                 )
                 spacings.append(lineSpacing)
@@ -312,7 +314,7 @@ final class TextKitLayout {
             if index + 1 < lines.count {
                 bottom = min(bottom, lines[index + 1].bounds.minY)
             }
-            lines[index].bounds.size.height = max(bounds.height, bottom - bounds.minY)
+            placedLines[index].bounds.size.height = max(bounds.height, bottom - bounds.minY)
         }
         height = (lines.last?.bounds.maxY ?? 0).rounded(.up)
     }

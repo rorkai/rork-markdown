@@ -29,7 +29,7 @@ func lineGroupFixturesMatchTheirTranscripts() throws {
             let bytes = try [UInt8](Data(contentsOf: folder.appending(path: file)))
             transcript += "> \(file)\n"
             do {
-                transcript += describe(try LineGroup(bytes: bytes))
+                transcript += describe(try LineGroup(checking: bytes))
             } catch {
                 transcript += "rejected \(error.name)\n"
             }

@@ -93,7 +93,7 @@ func backgroundLayoutMatchesMainLayout() async throws {
     }
     let reference = try samples.map { sample in
         try sample.layouts(style: style).map { layout in
-            (layout.height, layout.lines, InkCanvas(layout))
+            (layout.height, Array(layout.lines), InkCanvas(layout))
         }
     }
     let background = try await withThrowingTaskGroup(
@@ -102,7 +102,7 @@ func backgroundLayoutMatchesMainLayout() async throws {
         for (index, sample) in samples.enumerated() {
             group.addTask { @concurrent in
                 let results = try sample.layouts(style: style).map { layout in
-                    (layout.height, layout.lines, InkCanvas(layout))
+                    (layout.height, Array(layout.lines), InkCanvas(layout))
                 }
                 return (index, results)
             }

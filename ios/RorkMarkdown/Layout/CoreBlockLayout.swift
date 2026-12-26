@@ -52,7 +52,7 @@ package final class CoreBlockLayout: UnitLayout {
     package private(set) var height: CGFloat = 0
 
     /// The lines from top to bottom.
-    package private(set) var lines: [LaidOutLine] = []
+    package var lines: LaidOutLines { LaidOutLines(unit.lines) }
 
     /// The heights of the highest and the lowest ink of the lines' glyphs, the rectangles that the
     /// lines paint and the rules, or of the lines' boxes when no line has ink, or `nil`
@@ -344,17 +344,11 @@ package final class CoreBlockLayout: UnitLayout {
     /// starts at the left edge instead of the right one.
     private let wrappingWidth: CGFloat
 
-    /// The lowest bottom of ``heights(ofLine:)`` up to each line, which grows with the index even
-    /// where the short line after a lone U+2028 ends above the line before it.
-    private var heightsReach: [CGFloat] = []
+    /// Finds lines by ``heights(ofLine:)``.
+    private var heldLineHeights = LineHeights(lineCount: 0) { _ in 0..<0 }
 
-    /// The highest top of ``heights(ofLine:)`` from each line on, which grows with the index even
-    /// where a line starts above the line before it.
-    private var heightsFloor: [CGFloat] = []
-
-    /// The heights that each line draws over, from ``top(ofLines:)`` to ``bottom(ofLines:)`` of
-    /// the line alone.
-    private var lineDrawingHeights = LineDrawingHeights(tops: [], bottoms: [])
+    /// Finds lines by the heights that they draw over, which ``drawingHeights(ofLine:)`` gives.
+    private var drawingLineHeights = LineHeights(lineCount: 0) { _ in 0..<0 }
 
     /// Returns whether a UTF-16 code unit ends a line, so that a paragraph that holds nothing but
     /// it is empty to TextKit 2.
@@ -529,17 +523,14 @@ package final class CoreBlockLayout: UnitLayout {
         }
         for paragraph in paragraphs {
             for group in paragraph.displayList.lineGroups {
-                for runIndex in 0..<group.runCount {
-                    let instance = group.run(at: runIndex).fontInstance
-                    if blockDrawing.instanceFonts[instance] == nil,
-                        let font = fonts.font(at: instance)
-                    {
-                        blockDrawing.instanceFonts[instance] = font as UIFont
+                for index in 0..<group.runCount {
+                    let instance = group.fontInstance(ofRun: index)
+                    if blockDrawing.font(at: instance) == nil, let font = fonts.font(at: instance) {
+                        blockDrawing.instanceFonts.append((instance, font as UIFont))
                     }
                 }
             }
         }
-        lines = unit.lines.map { LaidOutLine(bounds: $0.bounds, baseline: $0.baseline) }
         height = unit.contents.height
         advance = unit.contents.advance
         if !blockText.attachments.isEmpty {
@@ -597,20 +588,14 @@ package final class CoreBlockLayout: UnitLayout {
         {
             verticalInkExtent = min(extent.lowerBound, top)...max(extent.upperBound, bottom)
         }
-        var reach = -CGFloat.infinity
-        heightsReach = lines.indices.map { index in
-            reach = max(reach, heights(ofLine: index).upperBound)
-            return reach
-        }
-        var floor = CGFloat.infinity
-        heightsFloor = lines.indices.reversed().map { index in
-            floor = min(floor, heights(ofLine: index).lowerBound)
-            return floor
-        }.reversed()
-        lineDrawingHeights = LineDrawingHeights(
-            tops: lines.indices.map { top(ofLines: $0..<$0 + 1) },
-            bottoms: lines.indices.map { bottom(ofLines: $0..<$0 + 1) }
-        )
+        heldLineHeights = LineHeights(lineCount: lines.count, heights: heights(ofLine:))
+        drawingLineHeights = LineHeights(lineCount: lines.count, heights: drawingHeights(ofLine:))
+    }
+
+    /// Returns the heights from ``top(ofLines:)`` to ``bottom(ofLines:)`` of a line alone.
+    private func drawingHeights(ofLine line: Int) -> Range<CGFloat> {
+        let top = top(ofLines: line..<line + 1)
+        return top..<max(top, bottom(ofLines: line..<line + 1))
     }
 
     /// Places the task boxes, the bullets and the rules of thematic breaks on the characters that
@@ -685,8 +670,7 @@ package final class CoreBlockLayout: UnitLayout {
     /// Returns about how many bytes of memory the layout keeps.
     private func estimateRetainedBytes() -> Int {
         var bytes = 1_000 + 2 * textLength + unit.contents.byte_count
-        bytes += MemoryLayout<LaidOutLine>.stride * lines.count + 16 * lines.count
-        bytes += lineDrawingHeights.byteCount
+        bytes += heldLineHeights.byteCount + drawingLineHeights.byteCount
         for paragraph in paragraphs {
             let groupBytes = paragraph.displayList.lineGroups.reduce(0) { $0 + $1.bytes.count }
             bytes += 1_000 + groupBytes * 3 / 2
@@ -766,12 +750,10 @@ package final class CoreBlockLayout: UnitLayout {
         return min(lines.partitioningIndex { $0.bounds.maxY > y }, lines.count - 1)
     }
 
-    /// Returns a run of line indices that holds every line whose ``heights(ofLine:)`` overlap a
+    /// Returns the run of lines from the first to the last whose ``heights(ofLine:)`` overlap a
     /// band of heights from the top of the block.
     private func lineIndices(in heights: Range<CGFloat>) -> Range<Int> {
-        let first = heightsReach.partitioningIndex { $0 > heights.lowerBound }
-        let end = heightsFloor.partitioningIndex { $0 >= heights.upperBound }
-        return first..<max(first, end)
+        heldLineHeights.lines(in: heights, heights: self.heights(ofLine:))
     }
 
     /// Returns the band of a line in the coordinates of its paragraph's display list, as wide as
@@ -1106,7 +1088,13 @@ package final class CoreBlockLayout: UnitLayout {
         drawingIn heights: Range<CGFloat>,
         placedAt top: CGFloat
     ) -> RangeSet<Int> {
-        RangeSet(lineDrawingHeights.lines(drawingIn: heights, placedAt: top))
+        RangeSet(
+            drawingLineHeights.lines(
+                in: heights,
+                placedAt: top,
+                heights: drawingHeights(ofLine:)
+            )
+        )
     }
 
     /// Returns the glyphs of some of the block's lines where ``draw(lines:in:for:)`` draws them.
