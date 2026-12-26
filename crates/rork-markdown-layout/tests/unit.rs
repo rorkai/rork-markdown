@@ -326,7 +326,8 @@ fn a_font_that_draws_upside_down_has_ink() -> Result {
     };
     let layout = unit_in(font, "p", &[plain(1)], &ParagraphStyle::default())?;
     assert_eq!(layout.glyph_ink.drawn, Some((1.0, 2.0)));
-    assert_eq!(layout.glyph_ink.height, 8.0);
+    let ink = layout.lines[0].ink.map(|(top, bottom)| bottom - top);
+    assert_eq!(ink, Some(8.0));
     Ok(())
 }
 
@@ -341,7 +342,8 @@ fn a_glyph_that_draws_a_document_has_the_ink_of_its_fonts_bounding_box() -> Resu
     let font = font_with(Some((*b"SVG ", svg)))?;
     let layout = unit_in(font, " a", &[plain(2)], &ParagraphStyle::default())?;
     assert_eq!(layout.glyph_ink.drawn, Some((0.0, 12.0)));
-    assert_eq!(layout.glyph_ink.height, 15.0);
+    let ink = layout.lines[0].ink.map(|(top, bottom)| bottom - top);
+    assert_eq!(ink, Some(15.0));
     Ok(())
 }
 
