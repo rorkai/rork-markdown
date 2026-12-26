@@ -225,9 +225,10 @@ pub type RmdFormulaFontsCallback = Option<
 /// `maximum_width` points wide, and a line of letters around it is `line_height` points high.
 /// `out_width` and `out_height` point to numbers of the core that are 0. The callback writes there
 /// the size in points and returns true, or returns false to show the alternative text of the image.
-/// The core asks once for each image whose address has arrived, in the order of the text, but not
-/// for one in the alternative text of another image. It holds no lock while the callback runs. The
-/// outputs are valid only during the call.
+/// The core asks at most once for each image, in the order of the text. It does not ask for one
+/// whose address has not arrived, for one in the alternative text of another image, or for one that
+/// is nested so deep that the core shows only the text there. It holds no lock while the callback
+/// runs. The outputs are valid only during the call.
 pub type RmdImageSizeCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
@@ -268,11 +269,13 @@ pub struct RmdUnitTextOptions {
     pub formula_fonts: RmdFormulaFontsCallback,
     /// Gives the sizes of images, or is null to show the alternative text of every image.
     pub image_size: RmdImageSizeCallback,
-    /// The index of the record of a table cell, whose text the call builds in place of that of the
-    /// unit, or `RMD_NO_INDEX`. A cell shows the alternative texts of its images.
+    /// The index of the record of a cell in a unit that is a table row, whose text the call builds in
+    /// place of that of the unit, or `RMD_NO_INDEX`. A cell shows the alternative texts of its
+    /// images.
     pub cell: u32,
     /// Whether the paragraphs take the default style in place of that of the block and
-    /// `is_plain_text` of the unit is true, for text that the core refuses in the style.
+    /// `is_plain_text` of the unit is true, for text that the core refuses in the style. Images then
+    /// show their alternative texts.
     pub is_plain_text: bool,
 }
 
@@ -419,7 +422,7 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 /// the host builds, and `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs. The
 /// source of a formula takes the font of the text around it when `font` does not find that of code.
 /// The call returns `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null
-/// with a nonzero count, and when `cell` names a record that is not a cell of the unit. A panic
+/// with a nonzero count, and when `cell` does not name a cell of a unit that is a table row. A panic
 /// leaves `*out_text` null, and there is nothing to free.
 ///
 /// # Safety

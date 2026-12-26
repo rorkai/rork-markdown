@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use rork_markdown_core::{MathDelimiters, Parser};
+use rork_markdown_core::{MathDelimiters, Parser, RecordKind};
 use rork_markdown_layout::block_text::{
     Attachment, BlockText, BlockTextOptions, CodeColor, Formula, FormulaKind, Heading, Host,
     ImageRequest, ThematicBreak,
@@ -381,7 +381,20 @@ fn plain_text_gives_up_the_style_of_its_paragraphs() -> Result {
         }
     );
     assert_eq!(text(&code), "a\nb");
+    assert_eq!(text(&block("![Rain](u)", &options)?), "Rain");
     Ok(())
+}
+
+#[test]
+fn a_cell_of_a_table_that_lies_in_text_has_no_text_of_its_own() {
+    let quote = "> ".repeat(32);
+    let units = units(&format!("{quote}| A |\n{quote}| --- |\n{quote}| b |\n"));
+    let cells = (0..units[0].records.len())
+        .filter(|&index| units[0].records[index].kind == RecordKind::Cell);
+    let built: Vec<_> = cells
+        .map(|cell| BlockText::is_built(&units[0], Some(cell)))
+        .collect();
+    assert_eq!(built, [false, false]);
 }
 
 #[test]

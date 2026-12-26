@@ -559,7 +559,7 @@ func sharedFontStateMakesWayForANewOne(fonts: Int, kept: Int) throws {
     #expect((0..<12).prefix { _ in states.stateForLayout() === state }.count == kept)
 }
 
-@Test("Equal fonts of two font states share an index in a third, although their hashes can differ")
+@Test("Equal fonts of two font states share an index in a third state and in a style")
 func equalFontsOfTwoStatesShareAnIndex() throws {
     func fonts(of texts: [String]) throws -> [CTFont] {
         let state = try CoreFontState()
@@ -577,6 +577,10 @@ func equalFontsOfTwoStatesShareAnIndex() throws {
     for font in listed {
         for (other, index) in zip(picked, indices) where CFEqual(font, other) {
             #expect(try state.instance(of: font) == index)
+            var style = TextSize.standard.style
+            style.headings[0].font = font as UIFont
+            style.headings[1].font = other as UIFont
+            #expect(CoreLayoutStyle(style).fonts.count { CFEqual($0, font) } == 1)
             shared.append(font)
         }
     }

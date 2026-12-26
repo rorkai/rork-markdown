@@ -151,7 +151,11 @@ impl Builder<'_> {
                 return Some(());
             }
             RecordKind::InlineMath => return self.add_inline_formula(index, inline, text, looks),
-            RecordKind::Image if self.options.shows_images && inline.place == Place::Paragraph => {
+            RecordKind::Image
+                if self.options.shows_images
+                    && !self.options.is_plain_text
+                    && inline.place == Place::Paragraph =>
+            {
                 return self.add_image(index, inline, text, looks);
             }
             RecordKind::InlineHtml if inline.place == Place::Cell && is_break(unit, record) => {
