@@ -282,6 +282,29 @@ fn a_unit_with_something_out_of_place_returns_no_layout() {
         ascent: f64::NAN,
         ..SHAPE
     };
+    let emoji: Vec<u16> = "\u{1F600}".encode_utf16().collect();
+    let halves = [
+        RmdTextRun { end: 1, ..PLAIN },
+        RmdTextRun { end: 2, ..PLAIN },
+    ];
+    for (text, runs, is_plain_text) in [
+        (&emoji[..], &halves[..], false),
+        (&emoji[..1], &halves[..1], true),
+    ] {
+        let end = u32::try_from(text.len()).unwrap();
+        let whole = unit.unit(runs);
+        let style = RmdStyledParagraphs { end, style: STYLE };
+        let split = RmdUnit {
+            text: text.as_ptr(),
+            text_length: text.len(),
+            styled_paragraphs: &raw const style,
+            styled_paragraph_count: 1,
+            is_plain_text,
+            ..whole
+        };
+        let outcome = create(unit.fonts.state(), Some(&split));
+        assert_eq!(outcome, (RMD_INVALID_ARGUMENT, ptr::null_mut()));
+    }
     for shape in [
         nan,
         RmdTextShape { end: 0, ..SHAPE },
@@ -339,7 +362,7 @@ fn a_unit_with_something_out_of_place_returns_no_layout() {
 }
 
 #[test]
-fn shapes_over_one_character_keep_their_indices_and_a_formula_without_fonts_shows_its_source() {
+fn overlapping_shapes_keep_their_extents_and_a_formula_without_fonts_shows_its_source() {
     let _exclusive = exclusive();
     let unit = TestUnit::new();
     let runs = [PLAIN, LINK];
@@ -348,7 +371,7 @@ fn shapes_over_one_character_keep_their_indices_and_a_formula_without_fonts_show
         end: 4,
         ..SHAPE
     };
-    let shapes = [SHAPE, SHAPE, last];
+    let shapes = [SHAPE, RmdTextShape { end: 2, ..SHAPE }, last];
     let formula = RmdTextFormula {
         start: 3,
         end: 5,
@@ -374,7 +397,7 @@ fn shapes_over_one_character_keep_their_indices_and_a_formula_without_fonts_show
         .collect();
     assert_eq!(
         places,
-        [(0, 0, 0.0, 5.0), (1, 0, 0.0, 5.0), (2, 1, 0.0, 5.0)]
+        [(0, 0, 0.0, 5.0), (1, 0, 0.0, 10.0), (2, 1, 0.0, 5.0)]
     );
     // SAFETY: As above, with `source_formula_count` identities.
     let formulas = unsafe {

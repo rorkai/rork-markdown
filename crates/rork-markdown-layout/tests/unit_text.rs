@@ -28,7 +28,7 @@ fn cut(text: &str, end: u32, first: ParagraphStyle<'_>) -> Option<Vec<(Range<u32
             style: ParagraphStyle::default(),
         },
     ];
-    let found = paragraphs(&text, &styles)?;
+    let found = paragraphs(&text, &styles, &[])?;
     Some(
         found
             .into_iter()
@@ -64,7 +64,7 @@ fn a_paragraph_ends_after_its_separator_and_takes_the_style_of_its_first_charact
     );
     assert_eq!(cut("", 0, natural), Some(vec![]));
     assert_eq!(cut("ab", 3, natural), None);
-    assert_eq!(paragraphs(&units("ab"), &[]), None);
+    assert_eq!(paragraphs(&units("ab"), &[], &[]), None);
 }
 
 #[test]
@@ -75,6 +75,14 @@ fn lines_of_one_style_share_a_paragraph_up_to_its_limit_and_past_it_only_when_em
         ..CODE
     };
     assert_eq!(cut("a\nb\n", 4, spaced), Some(vec![(0..2, 0), (2..4, 0)]));
+    let styles = [StyledParagraphs {
+        end: 10,
+        style: CODE,
+    }];
+    let formula = std::slice::from_ref(&(4..5));
+    let found = paragraphs(&units("a\nb\nx\nc\nd\n"), &styles, formula).unwrap();
+    let ranges: Vec<_> = found.into_iter().map(|paragraph| paragraph.range).collect();
+    assert_eq!(ranges, [0..4, 4..6, 6..10]);
     let line = "x".repeat(2_047) + "\n";
     let text = line.repeat(2) + "\n\n" + &line;
     let end = 3 * 2_048 + 2;
@@ -210,6 +218,11 @@ fn the_word_around_a_glyph_ends_at_a_space_a_line_or_sixteen_letters() {
     assert_eq!(word_around(&units("a bcd\ne"), &(3..4)), 2..5);
     let long = units(&"x".repeat(60));
     assert_eq!(word_around(&long, &(30..32)), 14..48);
+    let pairs = units(&"\u{1F600}".repeat(30));
+    assert_eq!(word_around(&pairs, &(30..32)), 14..48);
+    let odd_pairs = units(&("\u{1F600}".repeat(15) + "xy" + &"\u{1F600}".repeat(15)));
+    assert_eq!(word_around(&odd_pairs, &(31..32)), 16..48);
+    assert_eq!(word_around(&odd_pairs, &(30..31)), 14..46);
 }
 
 #[test]
@@ -278,7 +291,7 @@ fn runs_end_at_fonts_formulas_and_shapes_and_a_run_under_two_shapes_keeps_clear_
         &[
             shape(0..1, 5.0, 4.0, false),
             shape(0..1, 8.0, 2.0, true),
-            shape(7..8, 1.0, 1.0, false),
+            shape(4..8, 1.0, 1.0, false),
         ],
         &[],
     );
@@ -291,14 +304,14 @@ fn runs_end_at_fonts_formulas_and_shapes_and_a_run_under_two_shapes_keeps_clear_
         [
             (1, 1, false, true),
             (3, 1, false, false),
-            (5, 1, true, false),
-            (6, 2, true, false),
-            (7, 2, false, false),
+            (4, 1, true, false),
+            (5, 1, true, true),
+            (6, 2, true, true),
             (8, 2, false, true),
             (9, 2, false, false),
         ]
     );
-    assert_eq!(shape_runs, [0, 0, 5]);
+    assert_eq!(shape_runs, [0..1, 0..1, 3..6]);
     assert_eq!(
         found[0].shape,
         Some(Shape {

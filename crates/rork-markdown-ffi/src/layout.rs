@@ -576,8 +576,8 @@ pub type RmdLineBreaksCallback = Option<
 /// platform's own break iterator, such as `CFStringTokenizer` on iOS.
 ///
 /// The core calls `line_breaks` during `rmd_display_list_create` and `rmd_unit_layout_create`, on
-/// the thread that runs that call, once for each paragraph of its text that has a character of such
-/// a script. Layouts on several threads can call it at the same time, so it must be safe to call
+/// the thread that runs that call, each time it lays out a paragraph that has a character of such a
+/// script. Layouts on several threads can call it at the same time, so it must be safe to call
 /// while it runs on another thread. It calls no function of the core on the state. It may be null,
 /// and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
 /// after a space.

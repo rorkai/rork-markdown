@@ -674,8 +674,8 @@ typedef void (*RmdLineBreaksCallback)(void *context,
  * platform's own break iterator, such as `CFStringTokenizer` on iOS.
  *
  * The core calls `line_breaks` during `rmd_display_list_create` and `rmd_unit_layout_create`, on
- * the thread that runs that call, once for each paragraph of its text that has a character of such
- * a script. Layouts on several threads can call it at the same time, so it must be safe to call
+ * the thread that runs that call, each time it lays out a paragraph that has a character of such a
+ * script. Layouts on several threads can call it at the same time, so it must be safe to call
  * while it runs on another thread. It calls no function of the core on the state. It may be null,
  * and the core then breaks such text only where UAX #14 lets it without a dictionary, such as
  * after a space.
@@ -1213,12 +1213,13 @@ typedef struct {
   uint32_t identity;
   /**
    * The index of the formula's fonts in `formula_fonts` of the unit, or `RMD_NO_INDEX` to lay
-   * out its source as text. The formulas of a paragraph take the fonts of its first one.
+   * out its source as text that wraps. The formulas of a paragraph take the fonts of its first
+   * one.
    */
   uint32_t fonts;
   /**
    * The index of the font that the formula's source takes when it shows, in place of the font of
-   * its runs. A display formula that is the whole paragraph gives it to the whole paragraph.
+   * its runs. A display formula at the start of a paragraph gives it to the whole paragraph.
    */
   uint16_t source_font;
   /**
@@ -1414,8 +1415,8 @@ typedef struct {
    */
   bool scrolls_formulas;
   /**
-   * Whether each character that starts outside ASCII lays out as a question mark, which a host
-   * asks for when the core cannot lay out the text itself.
+   * Whether each character that starts outside ASCII lays out as a question mark and each
+   * formula as its source, which a host asks for when the core cannot lay out the text itself.
    */
   bool is_plain_text;
 } RmdUnit;
@@ -1621,7 +1622,8 @@ typedef struct {
    */
   size_t link_count;
   /**
-   * Where the shapes lie, in the order of the text.
+   * Where the shapes lie on the lines that hold their first characters, in the order of the
+   * text.
    */
   const RmdTextExtent *shapes;
   /**
@@ -3541,8 +3543,8 @@ RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
  * stops mirrored to the other side, apart from `left_padding` and `right_padding`. A font can join
  * letters of different looks in one glyph, and `splits_ligature` tells whether the core shapes
  * them apart. A link that holds the first character of a glyph and ends inside it covers the rest
- * of the glyph too. A vertical tab lays out as a space, and so does each tab after the 256th of a
- * paragraph.
+ * of the glyph too, up to the next link. A vertical tab lays out as a space, and so does each tab
+ * after the 256th of a paragraph.
  *
  * The core then stacks the paragraphs and places what their text draws besides its glyphs. A line
  * keeps its paragraph's line spacing below it, the spacing before a paragraph lies above its first
@@ -3562,9 +3564,9 @@ RmdStatus rmd_display_list_free(RmdDisplayList **display_list);
  * decrease or the last one is not the length of the text, when something names a font that the
  * state does not hold or fonts that `formula_fonts` lacks, and when a shape is empty or has a
  * value that is not finite. The formulas, the attachments and the shapes also have to come in
- * order inside the text, and each formula inside one paragraph. The call otherwise fails as
- * `rmd_display_list_create` does for the text of a paragraph. A panic leaves `*out_layout` null,
- * and there is nothing to free.
+ * order inside the text, and each formula inside one paragraph. No run, formula or shape may end
+ * or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
+ * the text of a paragraph. A panic leaves `*out_layout` null, and there is nothing to free.
  *
  * # Safety
  *

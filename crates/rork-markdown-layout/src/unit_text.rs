@@ -91,6 +91,15 @@ const fn ends_line(unit: u16) -> bool {
     matches!(unit, 0x0A | 0x0C | 0x0D | 0x85 | 0x2028 | 0x2029)
 }
 
+/// Returns whether an offset of valid UTF-16 does not lie inside a surrogate pair.
+#[must_use]
+pub fn is_boundary(text: &[u16], offset: u32) -> bool {
+    usize::try_from(offset)
+        .ok()
+        .and_then(|offset| text.get(offset))
+        .is_none_or(|unit| !(0xDC00..0xE000).contains(unit))
+}
+
 /// Cuts the text of a unit into the parts that the typesetter lays out, or returns `None` when
 /// `styles` do not cover the text in order.
 ///
@@ -100,9 +109,16 @@ const fn ends_line(unit: u16) -> bool {
 /// Paragraphs of one style share a part of up to 4,096 code units when the style gives them a
 /// direction and no space between them, as that of code does. They lay out alike either way, and
 /// one part for 32 lines takes about 600 bytes a line less than a part for each. The part can grow
-/// past that length only by empty lines at its end.
+/// past that length only by empty lines at its end. A paragraph with a formula shares no part,
+/// because a display formula can fill it.
+///
+/// `formulas` hold the offsets of the formulas in order.
 #[must_use]
-pub fn paragraphs(text: &[u16], styles: &[StyledParagraphs<'_>]) -> Option<Vec<Paragraph>> {
+pub fn paragraphs(
+    text: &[u16],
+    styles: &[StyledParagraphs<'_>],
+    formulas: &[Range<u32>],
+) -> Option<Vec<Paragraph>> {
     let length = u32::try_from(text.len()).ok()?;
     if styles.last().map_or(0, |last| last.end) != length
         || styles.windows(2).any(|pair| pair[1].end < pair[0].end)
@@ -110,15 +126,27 @@ pub fn paragraphs(text: &[u16], styles: &[StyledParagraphs<'_>]) -> Option<Vec<P
         return None;
     }
     let mut found: Vec<Paragraph> = Vec::new();
+    let mut formulas = formulas.iter().peekable();
+    let mut follows_formula = false;
     let mut style = 0;
     let mut start = 0;
     let mut add = |range: Range<u32>, is_empty: bool| {
         while styles[style].end <= range.start {
             style += 1;
         }
+        let mut has_formula = false;
+        while formulas
+            .next_if(|formula| formula.start < range.end)
+            .is_some()
+        {
+            has_formula = true;
+        }
+        let can_share = !has_formula && !follows_formula;
+        follows_formula = has_formula;
         let shares = |last: &&mut Paragraph| {
             let shared = &styles[style].style;
-            last.style == style
+            can_share
+                && last.style == style
                 && shared.direction.is_some()
                 && shared.paragraph_spacing_before == 0.0
                 && shared.paragraph_spacing == 0.0
@@ -391,7 +419,7 @@ pub fn split_glyphs(
 }
 
 /// Returns the offsets of a glyph's characters and of the letters around them, up to a space, the
-/// end of a line or 16 code units on each side.
+/// end of a line or 16 code units on each side, without half of a surrogate pair.
 ///
 /// The form of an Arabic ligature can depend on those letters.
 #[must_use]
@@ -409,6 +437,12 @@ pub fn word_around(text: &[u16], glyph: &Range<u32>) -> Range<u32> {
     let mut end = glyph.end;
     while end < glyph.end.saturating_add(MAX_CONTEXT) && is_in_word(end) {
         end += 1;
+    }
+    if start < glyph.start && !is_boundary(text, start) {
+        start += 1;
+    }
+    if end > glyph.end && !is_boundary(text, end) {
+        end -= 1;
     }
     start..end
 }
@@ -446,7 +480,7 @@ pub fn divide(runs: &[StyleRun], offsets: &[u32]) -> Vec<StyleRun> {
 }
 
 /// Returns the runs that tell the look of a unit's text to [`unit::lay_out`](crate::unit::lay_out),
-/// and the index of the run that holds the start of each shape.
+/// and the indices of the runs under each shape.
 ///
 /// The runs end wherever the look or the font changes and at the edges of formulas and shapes. A
 /// run under several shapes keeps clear of all of them.
@@ -463,12 +497,12 @@ pub fn text_runs(
     formulas: &[Range<u32>],
     shapes: &[TextShape],
     split_glyphs: &[SplitGlyph],
-) -> (Vec<TextRun>, Vec<u32>) {
+) -> (Vec<TextRun>, Vec<Range<u32>>) {
     let mut found = Vec::with_capacity(runs.len() + 2 * (formulas.len() + shapes.len()));
-    let mut shape_runs = Vec::with_capacity(shapes.len());
+    let mut shape_runs: Vec<Range<u32>> = Vec::with_capacity(shapes.len());
+    let mut open_shapes: Vec<usize> = Vec::new();
     let mut fonts = fonts.iter().peekable();
     let mut formulas = formulas.iter().peekable();
-    let mut shapes = shapes;
     let mut link: Option<Link> = None;
     let mut start = 0;
     for run in runs {
@@ -513,24 +547,21 @@ pub fn text_runs(
                     formula.start
                 });
             }
-            while let Some((shape, later)) = shapes.split_first()
-                && shape.range.end <= start
-            {
-                shapes = later;
-            }
-            for shape in shapes.iter().filter(|shape| shape.range.end > start) {
+            let index = u32::try_from(found.len()).unwrap_or(u32::MAX);
+            open_shapes.retain(|&shape| shapes[shape].range.end > start);
+            while let Some(shape) = shapes.get(shape_runs.len()) {
                 if shape.range.start > start {
                     end = end.min(shape.range.start);
                     break;
                 }
-                end = end.min(shape.range.end);
-                part.shape = Some(
-                    part.shape
-                        .map_or(shape.shape, |held| held.joined(shape.shape)),
-                );
-                if shape.range.start == start {
-                    shape_runs.push(u32::try_from(found.len()).unwrap_or(u32::MAX));
-                }
+                open_shapes.push(shape_runs.len());
+                shape_runs.push(index..index);
+            }
+            for &open in &open_shapes {
+                let TextShape { range, shape } = &shapes[open];
+                end = end.min(range.end);
+                part.shape = Some(part.shape.map_or(*shape, |held| held.joined(*shape)));
+                shape_runs[open].end = index.saturating_add(1);
             }
             part.end = end;
             found.push(part);

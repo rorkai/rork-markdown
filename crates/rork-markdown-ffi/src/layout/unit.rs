@@ -177,7 +177,8 @@ pub struct RmdUnitContents {
     pub links: *const RmdTextExtent,
     /// The number of `links`.
     pub link_count: usize,
-    /// Where the shapes lie, in the order of the text.
+    /// Where the shapes lie on the lines that hold their first characters, in the order of the
+    /// text.
     pub shapes: *const RmdTextExtent,
     /// The number of `shapes`.
     pub shape_count: usize,
@@ -260,8 +261,8 @@ pub struct RmdUnitLayout {
 /// stops mirrored to the other side, apart from `left_padding` and `right_padding`. A font can join
 /// letters of different looks in one glyph, and `splits_ligature` tells whether the core shapes
 /// them apart. A link that holds the first character of a glyph and ends inside it covers the rest
-/// of the glyph too. A vertical tab lays out as a space, and so does each tab after the 256th of a
-/// paragraph.
+/// of the glyph too, up to the next link. A vertical tab lays out as a space, and so does each tab
+/// after the 256th of a paragraph.
 ///
 /// The core then stacks the paragraphs and places what their text draws besides its glyphs. A line
 /// keeps its paragraph's line spacing below it, the spacing before a paragraph lies above its first
@@ -281,9 +282,9 @@ pub struct RmdUnitLayout {
 /// decrease or the last one is not the length of the text, when something names a font that the
 /// state does not hold or fonts that `formula_fonts` lacks, and when a shape is empty or has a
 /// value that is not finite. The formulas, the attachments and the shapes also have to come in
-/// order inside the text, and each formula inside one paragraph. The call otherwise fails as
-/// `rmd_display_list_create` does for the text of a paragraph. A panic leaves `*out_layout` null,
-/// and there is nothing to free.
+/// order inside the text, and each formula inside one paragraph. No run, formula or shape may end
+/// or start inside a surrogate pair. The call otherwise fails as `rmd_display_list_create` does for
+/// the text of a paragraph. A panic leaves `*out_layout` null, and there is nothing to free.
 ///
 /// # Safety
 ///
@@ -512,12 +513,12 @@ impl RmdFontState {
     /// The layout takes the bounds of the glyphs that the state keeps and gives them back, so two
     /// layouts at a time do not wait for each other, and the state keeps the larger set.
     fn lay_out_unit(&self, unit: &UnitText<'_>) -> Result<RmdUnitLayout, RmdStatus> {
-        let typeset = self.lay_out_paragraphs(unit)?;
         let formulas: Vec<Range<u32>> = unit
             .formulas
             .iter()
             .map(|formula| formula.start..formula.end)
             .collect();
+        let typeset = self.lay_out_paragraphs(unit, &formulas)?;
         let (runs, shape_runs) = text_runs(
             &unit.runs,
             &typeset.fonts,
@@ -567,9 +568,8 @@ impl RmdFontState {
 }
 
 impl RmdUnitLayout {
-    /// Keeps what a unit laid out as. `shape_runs` gives the index of the run that holds each
-    /// shape.
-    fn new(typeset: TypesetParagraphs, mut layout: UnitLayout, shape_runs: &[u32]) -> Self {
+    /// Keeps what a unit laid out as. `shape_runs` gives the indices of the runs under each shape.
+    fn new(typeset: TypesetParagraphs, mut layout: UnitLayout, shape_runs: &[Range<u32>]) -> Self {
         let shapes = extents(&mem::take(&mut layout.shapes));
         Self {
             paragraphs: typeset.paragraphs.into(),
@@ -583,14 +583,21 @@ impl RmdUnitLayout {
             links: extents(&mem::take(&mut layout.links)),
             shapes: (0..)
                 .zip(shape_runs)
-                .flat_map(|(shape, &run)| {
-                    shapes[shapes.partition_point(|extent| extent.source < run)..]
+                .filter_map(|(source, runs)| {
+                    let first = shapes.partition_point(|extent| extent.source < runs.start);
+                    let mut parts = shapes[first..]
                         .iter()
-                        .take_while(move |extent| extent.source == run)
-                        .map(move |extent| RmdTextExtent {
-                            source: shape,
-                            ..*extent
-                        })
+                        .take_while(|extent| extent.source < runs.end);
+                    let first = RmdTextExtent {
+                        source,
+                        ..*parts.next()?
+                    };
+                    let on_its_line = parts.filter(|part| part.line == first.line);
+                    Some(on_its_line.fold(first, |whole, part| RmdTextExtent {
+                        left: whole.left.min(part.left),
+                        right: whole.right.max(part.right),
+                        ..whole
+                    }))
                 })
                 .collect(),
             rest: layout,

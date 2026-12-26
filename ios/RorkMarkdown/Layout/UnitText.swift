@@ -83,7 +83,6 @@ struct UnitText {
         padding = blockText.padding
         isPlainText = simplification == .plainText
         let keys = Keys()
-        let bodyFont = blockText.style.body.font
         var start = 0
         while start < length {
             var range = CFRange()
@@ -91,16 +90,18 @@ struct UnitText {
                 dictionary: CFAttributedStringGetAttributes(string, start, &range)
             )
             let end = range.location + range.length
-            let font = attributes.value(keys.font) as? UIFont ?? bodyFont
+            let font = attributes.value(keys.font) as? UIFont ?? blockText.style.body.font
             add(attributes, font: try index(of: font, in: fonts), under: keys, in: start..<end)
             start = end
         }
-        try addFormulas(
-            blockText.formulas,
-            style: simplification == .none ? blockText.style : nil,
-            sourceFormulas: sourceFormulas,
-            fonts: fonts
-        )
+        if !blockText.formulas.isEmpty {
+            try addFormulas(
+                blockText.formulas,
+                style: simplification == .none ? blockText.style : nil,
+                sourceFormulas: sourceFormulas,
+                fonts: fonts
+            )
+        }
     }
 
     /// The keys of the attributes, which a lookup by `NSAttributedString.Key` would bridge each
@@ -192,12 +193,27 @@ struct UnitText {
                     end: UInt32(span.range.upperBound),
                     identity: span.identity,
                     fonts: lastFont?.index ?? RMD_NO_INDEX,
-                    source_font: try index(of: span.sourceFont, in: fonts),
+                    source_font: try sourceFontIndex(of: span, in: fonts),
                     is_closed: span.isClosed,
                     is_display: span.isDisplay,
                     shows_source: sourceFormulas.contains(span.identity)
                 )
             )
+        }
+    }
+
+    /// Returns the index of the font that the source of a formula takes.
+    ///
+    /// It is the font of the text around the formula when the core refuses that of code, because
+    /// most formulas never show their source.
+    private mutating func sourceFontIndex(
+        of span: FormulaSpan,
+        in fonts: CoreFontState
+    ) throws(CoreFontState.Failure) -> UInt16 {
+        do {
+            return try index(of: span.sourceFont, in: fonts)
+        } catch {
+            return try index(of: span.font, in: fonts)
         }
     }
 

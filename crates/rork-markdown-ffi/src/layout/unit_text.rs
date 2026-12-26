@@ -58,10 +58,11 @@ pub struct RmdTextFormula {
     /// The formula's identity, as `RmdFormula` gives it.
     pub identity: u32,
     /// The index of the formula's fonts in `formula_fonts` of the unit, or `RMD_NO_INDEX` to lay
-    /// out its source as text. The formulas of a paragraph take the fonts of its first one.
+    /// out its source as text that wraps. The formulas of a paragraph take the fonts of its first
+    /// one.
     pub fonts: u32,
     /// The index of the font that the formula's source takes when it shows, in place of the font of
-    /// its runs. A display formula that is the whole paragraph gives it to the whole paragraph.
+    /// its runs. A display formula at the start of a paragraph gives it to the whole paragraph.
     pub source_font: u16,
     /// Whether the formula's closing delimiter has arrived.
     pub is_closed: bool,
@@ -177,8 +178,8 @@ pub struct RmdUnit {
     /// Whether a part of a formula that is wider than its line scrolls on a card of its own, so
     /// that the ink of the unit leaves that line out.
     pub scrolls_formulas: bool,
-    /// Whether each character that starts outside ASCII lays out as a question mark, which a host
-    /// asks for when the core cannot lay out the text itself.
+    /// Whether each character that starts outside ASCII lays out as a question mark and each
+    /// formula as its source, which a host asks for when the core cannot lay out the text itself.
     pub is_plain_text: bool,
 }
 
@@ -281,13 +282,17 @@ impl<'a> UnitText<'a> {
     /// The formulas of a paragraph are checked against its text when it lays out.
     fn is_valid(&self, font_count: usize) -> bool {
         let is_font = |font: u16| usize::from(font) < font_count;
+        let is_boundary = |offset: u32| unit_text::is_boundary(self.text, offset);
         let length = u32::try_from(self.text.len()).ok();
         let mut formula_end = 0;
         let mut next_attachment = 0;
         let mut shape_start = 0;
         Some(self.runs.last().map_or(0, |run| run.end)) == length
             && self.runs.windows(2).all(|pair| pair[0].end <= pair[1].end)
-            && self.runs.iter().all(|run| is_font(run.font))
+            && self
+                .runs
+                .iter()
+                .all(|run| is_font(run.font) && is_boundary(run.end))
             && self.formula_fonts.iter().all(|fonts| {
                 let text = &fonts.text;
                 [
@@ -306,6 +311,8 @@ impl<'a> UnitText<'a> {
                 let follows = formula_end <= formula.start && formula.start <= formula.end;
                 formula_end = formula.end;
                 follows
+                    && is_boundary(formula.start)
+                    && is_boundary(formula.end)
                     && is_font(formula.source_font)
                     && (formula.fonts == RMD_NO_INDEX || self.fonts_of(formula).is_some())
             })
@@ -320,6 +327,8 @@ impl<'a> UnitText<'a> {
                 follows
                     && !shape.range.is_empty()
                     && Some(shape.range.end) <= length
+                    && is_boundary(shape.range.start)
+                    && is_boundary(shape.range.end)
                     && shape.shape.ascent.is_finite()
                     && shape.shape.height.is_finite()
             })
@@ -376,10 +385,11 @@ impl<'a> UnitText<'a> {
 }
 
 impl RmdFontState {
-    /// Lays out the paragraphs of a unit one by one.
+    /// Lays out the paragraphs of a unit one by one. `formulas` hold the offsets of its formulas.
     pub(super) fn lay_out_paragraphs(
         &self,
         unit: &UnitText<'_>,
+        formulas: &[Range<u32>],
     ) -> Result<TypesetParagraphs, RmdStatus> {
         let provider = self.provider();
         let mut fonts = self.layout_fonts(provider.as_deref());
@@ -387,7 +397,7 @@ impl RmdFontState {
             return Err(RMD_INVALID_ARGUMENT);
         }
         let paragraphs =
-            unit_text::paragraphs(unit.text, &unit.styles).ok_or(RMD_INVALID_ARGUMENT)?;
+            unit_text::paragraphs(unit.text, &unit.styles, formulas).ok_or(RMD_INVALID_ARGUMENT)?;
         let changes = unit_text::look_changes(&unit.runs);
         let mut typeset = TypesetParagraphs::default();
         let (mut formulas, mut attachments) = (unit.formulas, unit.attachments);
@@ -529,6 +539,7 @@ impl RmdFontState {
             formula_fonts: contents
                 .formulas
                 .first()
+                .filter(|_| !unit.is_plain_text)
                 .and_then(|first| unit.fonts_of(first))
                 .copied(),
             boxes: None,
@@ -657,6 +668,9 @@ impl<'a> Text<'a> {
         formulas: &[Range<u32>],
         is_plain_text: bool,
     ) -> Result<Self, RmdStatus> {
+        if is_plain_text && char::decode_utf16(source.iter().copied()).any(|unit| unit.is_err()) {
+            return Err(RMD_INVALID_ARGUMENT);
+        }
         let utf16 = unit_text::typesetter_text(source, formulas, is_plain_text);
         let utf8 = String::from_utf16(&utf16).map_err(|_| RMD_INVALID_ARGUMENT)?;
         Ok(Self { utf16, utf8 })
