@@ -38,6 +38,24 @@ Use a layout whose rows size themselves, such as a list layout or a compositiona
 estimated heights. Keep `selfSizingInvalidation` on, which is its default. If you turn it off, a cell
 keeps the height that it has when it appears.
 
+### Keep the safe area out of the rows
+
+Leave the `contentInsetAdjustmentBehavior` of the collection view at its default, which keeps the
+safe area out of the rows. If you set it to `.never`, a row can lie under the status bar. Its height
+then depends on where it lies, because UIKit adds the safe area to the margins of the hosting
+configuration. At some places UIKit measures such a row again and again until it stops the app (iOS
+26.5 and 27.2 simulators, 2026-12-25). If your chat needs `.never`, register a list cell without a
+safe area.
+
+```swift
+final class MessageCell: UICollectionViewListCell {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+```
+
+The cell also works in a layout that is not a list. Do not make it a subclass of
+`UICollectionViewCell`, because SwiftUI would then still move the text away from the status bar.
+
 ### Update a reply without a new snapshot
 
 Change the text of the message, and set `isComplete` when the reply ends. The message is observable,
@@ -72,7 +90,9 @@ The chat then stops above its end and does not follow the reply.
 A reader who is at the end follows it as a reply grows. A reader who is anywhere else keeps their
 place in the text, also when the width of the collection view changes, such as when the phone turns.
 A reader at the end also stays there when your app adds content below a finished reply, such as a
-row of buttons, if a reply has got more text or has ended since they last touched the chat. None of
+row of buttons, if a reply has got more text or has ended since they last touched the chat. A
+message that your app scrolls to the top of the chat without an animation stays there while the
+rows around it take their heights and while it grows, unless the chat is at its end then. None of
 this needs code of yours.
 
 In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A

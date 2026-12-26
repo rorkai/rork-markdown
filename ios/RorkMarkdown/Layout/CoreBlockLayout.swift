@@ -159,9 +159,9 @@ package final class CoreBlockLayout: UnitLayout {
     /// antialiasing and placing bitmaps on whole pixels move the drawn pixels past the ink.
     package private(set) var horizontalInkExtent: ClosedRange<CGFloat>?
 
-    /// The sizes of the largest ink among the glyphs that ``glyphRuns(lines:)`` draws for all
-    /// lines.
-    package var largestGlyphInk: LargestGlyphInk { unit.largestGlyphInk }
+    /// The width of the widest ink among the glyphs that ``glyphRuns(lines:)`` draws for all lines,
+    /// or 0 without glyphs.
+    package var widestGlyphInk: CGFloat { unit.contents.glyph_width }
 
     /// The rectangle that ``draw(lines:in:for:)`` may paint, in the block's coordinates.
     ///

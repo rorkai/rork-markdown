@@ -249,12 +249,13 @@ pub struct RmdUnitTextOptions {
     pub wrapping_width: f64,
     /// The space in points between the left edge of the reply and the padding of the block.
     pub inset: f64,
-    /// The colors of parts of a code block, in the order of its text and without an overlap.
+    /// The colors of parts of a code block, in the order of its text and without an overlap. The
+    /// caller owns them and leaves them unchanged until the call returns.
     pub code_colors: *const RmdCodeColor,
     /// The number of `code_colors`.
     pub code_color_count: usize,
     /// The formulas that show their source without the core reading them, by their identities in
-    /// ascending order.
+    /// ascending order. The caller owns them and leaves them unchanged until the call returns.
     pub source_formulas: *const u32,
     /// The number of `source_formulas`.
     pub source_formula_count: usize,

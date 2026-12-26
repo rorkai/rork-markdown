@@ -283,10 +283,8 @@ func coreMeasuresGlyphInk(text: String, size: CGFloat) throws {
     let bounds =
         CTFontCreatePathForGlyph(font, glyph, nil)?.boundingBoxOfPath
         ?? CTFontGetBoundingRectsForGlyphs(font, .default, [glyph], nil, 1)
-    let measured = layout.largestGlyphInk
     let tolerance = size / 400
-    #expect(abs(measured.width - bounds.width) < tolerance)
-    #expect(abs(measured.height - bounds.height) < tolerance)
+    #expect(abs(layout.widestGlyphInk - bounds.width) < tolerance)
     let extent = try #require(layout.horizontalInkExtent)
     let left = run.positions[0].x + bounds.minX - 2
     let right = run.positions[0].x + bounds.maxX + 2

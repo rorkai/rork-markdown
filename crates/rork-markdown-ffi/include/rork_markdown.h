@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 26u
+#define RMD_ABI_VERSION 28u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -1413,7 +1413,8 @@ typedef struct {
    */
   double inset;
   /**
-   * The colors of parts of a code block, in the order of its text and without an overlap.
+   * The colors of parts of a code block, in the order of its text and without an overlap. The
+   * caller owns them and leaves them unchanged until the call returns.
    */
   const RmdCodeColor *code_colors;
   /**
@@ -1422,7 +1423,7 @@ typedef struct {
   size_t code_color_count;
   /**
    * The formulas that show their source without the core reading them, by their identities in
-   * ascending order.
+   * ascending order. The caller owns them and leaves them unchanged until the call returns.
    */
   const uint32_t *source_formulas;
   /**
@@ -2100,23 +2101,6 @@ typedef struct {
    * The width of the widest ink of a glyph.
    */
   double glyph_width;
-  /**
-   * The height of the tallest ink of a glyph.
-   */
-  double glyph_height;
-  /**
-   * The largest area of the ink of a glyph from a font without color glyphs.
-   */
-  double outline_area;
-  /**
-   * The largest area of the ink of a glyph from a font with color glyphs.
-   */
-  double color_area;
-  /**
-   * Whether a line draws the outline of a glyph from a font with color glyphs, such as the lone
-   * regional indicator of a flag that is still streaming in. It counts every line.
-   */
-  bool has_outlines_of_color_fonts;
   /**
    * Whether a line has a strikethrough or an underline.
    */
