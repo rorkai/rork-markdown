@@ -2389,14 +2389,6 @@ package final class ReplyLayout {
         return placed
     }
 
-    /// Finds a code block that a renderer of the app draws by its id.
-    ///
-    /// - Parameter id: The id of the block.
-    /// - Returns: The block, or `nil` if the reply has no such block or no renderer draws it.
-    package func customBlock(withID id: UInt64) -> PlacedCustomBlock? {
-        positions[Key(id: id)].flatMap { customBlock(of: entries[$0]) }
-    }
-
     /// Returns the block of an entry with its frame, or `nil` if no renderer of the app draws it.
     private func customBlock(of entry: Entry) -> PlacedCustomBlock? {
         guard let custom = entry.custom, let content = custom.hostedContent else {

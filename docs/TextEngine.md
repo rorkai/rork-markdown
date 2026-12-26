@@ -359,7 +359,7 @@ Freeing a reply drops its display lists, which are a few arrays for each paragra
 
 ## Drawing on iOS
 
-A surface draws its text with Core Graphics into tiles, on the main thread. A tile is an ordinary layer that holds the picture of a few lines and lies in the content that scrolls. A scroll moves pictures that are already drawn, so drawing them faster would not make it smoother.
+A surface draws its text with Core Graphics into tiles, on the main thread. A tile is an ordinary layer that holds the picture of a few lines and lies in the content that scrolls. A scroll moves pictures that are usually finished before they reach the screen, so drawing them faster would hardly make it smoother.
 
 Drawing the text with Metal, from an atlas of glyph images and off the main thread, was the alternative. The library had such a renderer behind a switch, which was off by default. On a phone, neither missed a frame, but Metal took more processor time and more memory, as [Tiles against Metal](TextEngineMeasurements.md#tiles-against-metal) records. The library therefore does not keep it.
 
@@ -367,7 +367,7 @@ Drawing the text with Metal, from an atlas of glyph images and off the main thre
 
 A tile draws a run of lines of one [unit](#units) and is at most 512 points tall. If the ink of one line or a wide formula is taller, the tiles split it into parts of 512 points. The view keeps tiles for the visible area and for half its height above and below it. It draws the tiles on screen in the same frame as the change that needs them, and the others in the main thread's spare time, the nearest first.
 
-A tile keeps its picture when its unit lays out again and the tile's lines, their places and their colors come out the same. In a long paragraph that streams, only the tiles that hold changed lines draw again. All tiles draw again when a trait changes that a color can depend on, such as the appearance, the contrast or the size class.
+A tile of a paragraph, or of another block apart from a table, keeps its picture when the block lays out again and the tile's lines, their places and their colors come out the same. In a long paragraph that streams, only the tiles that hold changed lines draw again. All tiles draw again when a trait changes that a color can depend on, such as the appearance, the contrast or the size class.
 
 Tiles, backgrounds, code cards and the views of renderers round every height from the same origin, which moves with the text at the top of the visible area. A change above the visible area therefore moves everything below it by the same number of whole pixels, and the text there keeps its pixels.
 

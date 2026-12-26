@@ -256,7 +256,7 @@ The library could also draw its text with Metal, behind a switch that was off by
 
 The power is the value that the Power Profiler in Instruments gives without a unit. It varied by up to 20% between runs of the same renderer, so its differences say nothing here.
 
-A scroll only moves pictures that are already drawn, so drawing them faster cannot make it smoother. That is why Metal gained nothing, although it moved the drawing off the main thread. The strips also needed a wait of up to 50 ms before a change could show together with its text.
+A scroll moves pictures that are usually finished before they reach the screen, because the tiles for half a screen above and below it draw in the spare time of the main thread. Drawing them faster therefore gained nothing, although Metal also moved the drawing off the main thread. The strips also needed a wait of up to 50 ms before a change could show together with its text.
 
 No phone slower than the iPhone 17 Pro was measured. On such a phone, a paragraph that fills the screen while it streams is the first case to measure, because the main thread draws its changed tiles again with every update.
 

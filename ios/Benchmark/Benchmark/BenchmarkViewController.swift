@@ -449,7 +449,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// A run that opens a reply starts with a short question, so the scroll view shows its end
     /// when the reply opens and keeps showing the end of the reply, as a chat does.
     private func startSwiftUI(_ scenario: Scenario) {
-        observeUpdates()
         let streamed = Int(scenario.seconds / Scenario.updateInterval) * Scenario.unitsPerUpdate
         openTime = nil
         makeTextMessages(for: scenario, streaming: streamed)
@@ -1106,26 +1105,6 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         )
     }
 
-    /// Returns the surfaces of the rows or the SwiftUI views that the run shows on screen.
-    private func visibleSurfaces() -> [MarkdownSurfaceView] {
-        guard let transcript else {
-            return collectionView.visibleCells.compactMap { ($0 as? MessageCell)?.surface }
-        }
-        var surfaces: [MarkdownSurfaceView] = []
-        var pending: [UIView] = [transcript.view]
-        let screen = view.bounds
-        while let next = pending.popLast() {
-            if let surface = next as? MarkdownSurfaceView {
-                if surface.convert(surface.bounds, to: view).intersects(screen) {
-                    surfaces.append(surface)
-                }
-                continue
-            }
-            pending += next.subviews
-        }
-        return surfaces
-    }
-
     /// Returns whether a row's height differs from its document's exact height by half a pixel or
     /// more, or `nil` while the document's height is an estimate.
     private func isStale(_ shownHeight: CGFloat?, document: MarkdownDocument) -> Bool? {
@@ -1485,7 +1464,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
     /// it, or `nil` while no card with code wider than itself is on screen.
     private func findCard() -> (surface: MarkdownSurfaceView, card: CardView)? {
         var best: (surface: MarkdownSurfaceView, card: CardView, height: CGFloat)?
-        for surface in visibleSurfaces() {
+        for surface in collectionView.visibleCells.compactMap({ ($0 as? MessageCell)?.surface }) {
             for card in surface.cards where !card.isHidden {
                 let scroll = card.scrollView
                 guard scroll.contentSize.width > scroll.bounds.width else {

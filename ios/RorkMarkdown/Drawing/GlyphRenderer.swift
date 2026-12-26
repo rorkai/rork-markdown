@@ -63,30 +63,6 @@ package struct GlyphRun: Sendable {
         run.lineOrigin = CGPoint(x: lineOrigin.x + dx, y: lineOrigin.y + dy)
         return run
     }
-
-    /// Returns the run without the glyphs that draw nothing within a range of x, or `nil` if no
-    /// glyph remains.
-    ///
-    /// The font's bounding box bounds the ink of each glyph around its origin. A run whose font
-    /// gives no bounding box keeps every glyph.
-    package func trimmingGlyphs(outside columns: Range<CGFloat>) -> GlyphRun? {
-        let box = CTFontGetBoundingBox(font as CTFont)
-        guard box.minX.isFinite, box.maxX.isFinite, box.minX <= box.maxX else {
-            return self
-        }
-        let origins = columns.lowerBound - box.maxX..<columns.upperBound - box.minX
-        let kept = positions.indices.filter { origins.contains(positions[$0].x) }
-        guard !kept.isEmpty else {
-            return nil
-        }
-        guard kept.count < positions.count else {
-            return self
-        }
-        var run = self
-        run.glyphs = kept.map { glyphs[$0] }
-        run.positions = kept.map { positions[$0] }
-        return run
-    }
 }
 
 /// A rectangle that a renderer fills, or draws a list item's marker in, with glyph runs.

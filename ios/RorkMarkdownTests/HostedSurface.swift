@@ -97,15 +97,6 @@ struct HostedSurface {
     func renderedPixels() -> [UInt8] {
         layerPixels(of: surface)
     }
-
-    /// Returns the RGBA components, premultiplied, of the pixel that `render(in:)` of the
-    /// surface's layer draws at a point.
-    func pixel(at point: CGPoint) -> [UInt8] {
-        let scale = surface.traitCollection.displayScale
-        let width = Int(surface.bounds.width * scale)
-        let start = (Int(point.y * scale) * width + Int(point.x * scale)) * 4
-        return Array(renderedPixels()[start..<start + 4])
-    }
 }
 
 /// Returns the number of pixels that differ by more than two levels in some channel.
