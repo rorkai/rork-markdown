@@ -47,6 +47,11 @@ private final class EstimatedReplyInACell {
         frames.run()
     }
 
+    /// Replaces the text of the reply without a layout pass.
+    func setText(_ text: String) {
+        document.update(text: text, isComplete: true)
+    }
+
     /// Lays out more of the reply.
     ///
     /// - Returns: Whether that changed the height of the reply.
@@ -76,6 +81,28 @@ func cellMeasuresAHeightThatALayoutPassChanged() throws {
 }
 
 @MainActor
+@Test("A cell measures its reply again each time new text ends at the old height after an estimate")
+func cellMeasuresAHeightThatReturnedToItsOldValue() throws {
+    let row = try EstimatedReplyInACell()
+    let paragraphs = ["It is still a little ill, if its till is filled.", "The gauge was clean."]
+    let texts = paragraphs.map { Array(repeating: $0, count: 5).joined(separator: "\n\n") }
+    row.setText(texts[1])
+    _ = row.show(height: 300)
+    row.frames.run()
+    let height = row.surface.intrinsicContentSize.height
+
+    for number in 0..<12 {
+        let earlier = row.cell.measurements
+        row.setText(texts[number % 2])
+        try #require(row.surface.intrinsicContentSize.height != height)
+        #expect(row.show(height: 300))
+        try #require(row.surface.intrinsicContentSize.height == height)
+        row.frames.run()
+        #expect(row.cell.measurements == earlier + 1)
+    }
+}
+
+@MainActor
 @Test("Only the cell that holds a reply at the next frame measures it again")
 func onlyTheCellThatHoldsTheReplyMeasuresIt() throws {
     let row = try EstimatedReplyInACell()
@@ -92,8 +119,52 @@ func onlyTheCellThatHoldsTheReplyMeasuresIt() throws {
 }
 
 /// A cell that is as tall as the reply in it.
-private final class ReplyCell: UICollectionViewCell {
+private final class ReplyCell: UICollectionViewListCell {
     let surface = MarkdownSurfaceView(frame: .zero)
+    /// Whether the cell drops each request to measure its content again.
+    ///
+    /// A list does that once it has measured its cells again twice since the last commit (iOS 26.5
+    /// and 27.2 simulators, 2026-12-26). If the cell tries another width, it still does so, as in a
+    /// list that measures its cells but gives them another height.
+    var ignoresRequests = false
+    /// The points that the cell adds to the height of the reply in its preferred attributes.
+    var extraHeight: CGFloat = 0
+    /// Whether the cell lays its reply out at another width after it has measured its content.
+    var triesAnotherWidth = false
+    /// Whether the cell lays the reply out at its own width again before the measurement ends.
+    var restoresWidthAtOnce = true
+    private(set) var requests = 0
+    private(set) var measurements = 0
+
+    override func preferredLayoutAttributesFitting(
+        _ layoutAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+        measurements += 1
+        let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
+        attributes.size.height += extraHeight
+        if triesAnotherWidth {
+            layOutAtAnotherWidth()
+        }
+        return attributes
+    }
+
+    private func layOutAtAnotherWidth() {
+        contentView.bounds.size.width = bounds.width / 2
+        contentView.layoutIfNeeded()
+        contentView.bounds.size.width = bounds.width
+        if restoresWidthAtOnce {
+            contentView.layoutIfNeeded()
+        }
+    }
+
+    override func invalidateIntrinsicContentSize() {
+        requests += 1
+        if !ignoresRequests {
+            super.invalidateIntrinsicContentSize()
+        } else if triesAnotherWidth {
+            layOutAtAnotherWidth()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -113,56 +184,210 @@ private final class ReplyCell: UICollectionViewCell {
     }
 }
 
+/// A list with a reply that has estimated heights, in its only row or in its header.
+@MainActor
+private final class ReplyInAList {
+    let list: UICollectionView
+    /// Holds the work of the next frame.
+    let frames = Frames()
+    private let jobs = HeldJobs()
+    private let reply: ReplyDocument
+    private let window: UIWindow
+    private let source: UICollectionViewDiffableDataSource<Int, Int>
+    private let isInHeader: Bool
+
+    init(inHeader isInHeader: Bool = false) async throws {
+        self.isInHeader = isInHeader
+        var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
+        configuration.headerMode = isInHeader ? .supplementary : .none
+        list = UICollectionView(
+            frame: CGRect(x: 0, y: 100, width: 320, height: 640),
+            collectionViewLayout: UICollectionViewCompositionalLayout.list(using: configuration)
+        )
+        window = try makeWindow()
+        reply = ReplyDocument(
+            width: 320,
+            style: TextSize.standard.style,
+            schedule: { [jobs] in jobs.schedule($0) },
+            nextFrame: { [frames] in frames.schedule($0) }
+        )
+        let layout = reply.layout
+        layout.synchronousBudget = .zero
+        let paragraph = "The gauge was clean at the visit, and the water stood far below its mark."
+        reply.update(
+            text: Array(repeating: paragraph, count: 40).joined(separator: "\n\n"),
+            isComplete: true
+        )
+        let registration = UICollectionView.CellRegistration<ReplyCell, Int> { cell, _, _ in
+            cell.surface.reply = isInHeader ? nil : layout
+        }
+        let header = UICollectionView.SupplementaryRegistration<ReplyCell>(
+            elementKind: UICollectionView.elementKindSectionHeader
+        ) { cell, _, _ in
+            cell.surface.reply = layout
+        }
+        source = UICollectionViewDiffableDataSource(collectionView: list) {
+            $0.dequeueConfiguredReusableCell(using: registration, for: $1, item: $2)
+        }
+        source.supplementaryViewProvider = { list, _, path in
+            list.dequeueConfiguredReusableSupplementary(using: header, for: path)
+        }
+        var rows = NSDiffableDataSourceSnapshot<Int, Int>()
+        rows.appendSections([0])
+        rows.appendItems([0])
+        await source.apply(rows, animatingDifferences: false)
+        list.layoutIfNeeded()
+    }
+
+    /// The points that the cell is taller than its reply, or shorter if the number is negative.
+    var extraHeight: CGFloat {
+        get throws {
+            try cell.frame.height - ceil(reply.layout.height)
+        }
+    }
+
+    var cell: ReplyCell {
+        get throws {
+            let kind = UICollectionView.elementKindSectionHeader
+            let view =
+                isInHeader
+                ? list.visibleSupplementaryViews(ofKind: kind).first
+                : list.cellForItem(at: IndexPath(item: 0, section: 0))
+            return try #require(view as? ReplyCell)
+        }
+    }
+
+    /// Puts the list on screen and runs the first frames.
+    func comeOnScreen() {
+        window.addSubview(list)
+        window.isHidden = false
+        window.layoutIfNeeded()
+        showFrames()
+    }
+
+    /// Gives the reply its exact height.
+    func layOutRest() async {
+        jobs.isHolding = false
+        jobs.startNext()
+        await reply.layout.laidOut()
+    }
+
+    /// Runs the work of the next frame and lays the list out.
+    func showFrame() {
+        frames.run()
+        window.layoutIfNeeded()
+    }
+
+    /// Shows frames until no work waits for the next one, which takes less than 20 frames.
+    func showFrames() {
+        for _ in 0..<20 where frames.scheduled > 0 {
+            showFrame()
+        }
+        #expect(frames.scheduled == 0)
+    }
+}
+
 @MainActor
 @Test("A row measured at an estimated height gets the exact height once its view is on screen")
 func rowMeasuredAtAnEstimateGetsTheExactHeight() async throws {
-    let window = try makeWindow()
-    let frames = Frames()
-    let jobs = HeldJobs()
-    let reply = ReplyDocument(
-        width: 320,
-        style: TextSize.standard.style,
-        schedule: { [jobs] in jobs.schedule($0) },
-        nextFrame: { [frames] in frames.schedule($0) }
-    )
-    reply.layout.synchronousBudget = .zero
-    let paragraph = "The gauge was clean at the visit, and the water stood far below its mark."
-    reply.update(
-        text: Array(repeating: paragraph, count: 6).joined(separator: "\n\n"),
-        isComplete: true
-    )
-    let list = UICollectionView(
-        frame: CGRect(x: 0, y: 100, width: 320, height: 640),
-        collectionViewLayout: UICollectionViewCompositionalLayout.list(
-            using: .init(appearance: .plain)
-        )
-    )
-    let cell = UICollectionView.CellRegistration<ReplyCell, Int> { cell, _, _ in
-        cell.surface.reply = reply.layout
-    }
-    let source = UICollectionViewDiffableDataSource<Int, Int>(collectionView: list) {
-        $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2)
-    }
-    var rows = NSDiffableDataSourceSnapshot<Int, Int>()
-    rows.appendSections([0])
-    rows.appendItems([0])
-    await source.apply(rows, animatingDifferences: false)
-    list.layoutIfNeeded()
-    let row = IndexPath(item: 0, section: 0)
-    let measured = try #require(list.cellForItem(at: row)).frame.height
-    jobs.isHolding = false
-    jobs.startNext()
-    await reply.layout.laidOut()
-    try #require(abs(measured - reply.layout.height) > 10)
+    let row = try await ReplyInAList()
+    await row.layOutRest()
+    try #require(abs(row.extraHeight) > 10)
 
-    window.addSubview(list)
-    window.isHidden = false
-    window.layoutIfNeeded()
-    frames.run()
-    window.layoutIfNeeded()
+    row.comeOnScreen()
+    #expect(abs(try row.extraHeight) < 1)
+}
 
-    let newView = MarkdownSurfaceView(frame: .zero)
-    newView.reply = reply.layout
-    let shown = try #require(list.cellForItem(at: row)).frame.height
-    #expect(abs(shown - newView.intrinsicContentSize.height) < 1)
+@MainActor
+@Test("A row on screen gets the exact height that its reply takes between two layout passes")
+func rowOnScreenGetsALaterExactHeight() async throws {
+    let row = try await ReplyInAList()
+    row.comeOnScreen()
+    await row.layOutRest()
+    try #require(abs(row.extraHeight) > 10)
+
+    row.showFrame()
+    row.showFrames()
+    #expect(abs(try row.extraHeight) < 1)
+}
+
+@MainActor
+@Test("A header that is a list cell gets the exact height of its reply")
+func headerOfAListCellGetsTheExactHeight() async throws {
+    let header = try await ReplyInAList(inHeader: true)
+    header.comeOnScreen()
+    await header.layOutRest()
+    try #require(abs(header.extraHeight) > 10)
+
+    header.showFrame()
+    header.showFrames()
+    #expect(abs(try header.extraHeight) < 1)
+}
+
+@MainActor
+@Test("A row gets the exact height although its list ignores the requests of one frame")
+func rowGetsTheExactHeightAfterAnIgnoredRequest() async throws {
+    let row = try await ReplyInAList()
+    row.comeOnScreen()
+    await row.layOutRest()
+    try row.cell.ignoresRequests = true
+    row.showFrame()
+    row.showFrame()
+    try #require(abs(row.extraHeight) > 10)
+
+    try row.cell.ignoresRequests = false
+    row.showFrames()
+    #expect(abs(try row.extraHeight) < 1)
+}
+
+@MainActor
+@Test("A view stops asking once a cell that adds space around the reply has its height")
+func viewAcceptsTheSpaceThatACellAdds() async throws {
+    let row = try await ReplyInAList()
+    row.comeOnScreen()
+    await row.layOutRest()
+    let cell = try row.cell
+    cell.extraHeight = 40
+    let earlier = cell.requests
+    row.showFrame()
+    row.showFrames()
+    #expect(abs(try row.extraHeight - 40) < 1)
+    #expect(cell.requests == earlier + 1)
+}
+
+@MainActor
+@Test(
+    "A row gets the exact height although its cell tries another width when it measures itself",
+    arguments: [true, false]
+)
+func rowGetsTheExactHeightFromACellThatTriesAnotherWidth(restoresAtOnce: Bool) async throws {
+    let row = try await ReplyInAList()
+    row.comeOnScreen()
+    await row.layOutRest()
+    try row.cell.triesAnotherWidth = true
+    try row.cell.restoresWidthAtOnce = restoresAtOnce
+    row.showFrame()
+    row.showFrames()
+    await row.layOutRest()
+    row.showFrames()
+    #expect(abs(try row.extraHeight) < 1)
+}
+
+@MainActor
+@Test(
+    "A view measures a cell that keeps another height only ten times",
+    arguments: [false, true]
+)
+func viewStopsAskingACellThatKeepsAnotherHeight(triesAnotherWidth: Bool) async throws {
+    let row = try await ReplyInAList()
+    row.comeOnScreen()
+    await row.layOutRest()
+    let cell = try row.cell
+    cell.ignoresRequests = true
+    cell.triesAnotherWidth = triesAnotherWidth
+    let earlier = (requests: cell.requests, measurements: cell.measurements)
+    row.showFrame()
+    row.showFrames()
+    #expect(cell.requests == earlier.requests + 10)
+    #expect(cell.measurements == earlier.measurements + 10)
 }
