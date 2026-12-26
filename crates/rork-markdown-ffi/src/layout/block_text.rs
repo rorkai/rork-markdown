@@ -338,11 +338,13 @@ pub struct RmdUnitTextOptions {
     pub wrapping_width: f64,
     /// The space in points between the left edge of the reply and the padding of the block.
     pub inset: f64,
-    /// The colors of parts of a code block, in the order of its text and without an overlap.
+    /// The colors of parts of a code block, in the order of its text and without an overlap. The
+    /// caller owns them and leaves them unchanged until the call returns.
     pub code_colors: *const RmdCodeColor,
     /// The number of `code_colors`.
     pub code_color_count: usize,
-    /// The formulas that show their source without the core reading them, by their identities.
+    /// The formulas that show their source without the core reading them, by their identities in
+    /// ascending order. The caller owns them and leaves them unchanged until the call returns.
     pub source_formulas: *const u32,
     /// The number of `source_formulas`.
     pub source_formula_count: usize,
@@ -476,8 +478,8 @@ pub struct RmdFormulaDelimiters {
     pub opening: *const u16,
     /// The number of code units of `opening`.
     pub opening_length: usize,
-    /// The source after the text. After an open formula, it is the start of a command that has not
-    /// arrived in full.
+    /// The source after the text. After an open formula, it is what the parser holds back, such as
+    /// the start of a command or of the closing delimiter.
     pub closing: *const u16,
     /// The number of code units of `closing`.
     pub closing_length: usize,
@@ -617,10 +619,12 @@ pub unsafe extern "C" fn rmd_layout_style_free(
 ///
 /// On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
 /// leaves it null. It returns `RMD_UNSUPPORTED` for a whole table, whose cells each have a text, and
-/// `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the marker of a list
-/// item. It returns `RMD_INVALID_ARGUMENT` when an argument, `font` or `bullet_bounds` is null, when
-/// an array is null with a nonzero count, and when `cell` names a record that is not a cell of the
-/// unit. A panic leaves `*out_text` null, and there is nothing to free.
+/// `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs or the core cannot lay
+/// out the marker of a list item. The source of a formula takes the font of the text around it when
+/// `font` does not find that of code. The call returns `RMD_INVALID_ARGUMENT` when an argument,
+/// `font` or `bullet_bounds` is null, when an array is null with a nonzero count, and when `cell`
+/// names a record that is not a cell of the unit. A panic leaves `*out_text` null, and there is
+/// nothing to free.
 ///
 /// The text of a list starts after the widest marker that can stand before it. The state keeps the
 /// widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core

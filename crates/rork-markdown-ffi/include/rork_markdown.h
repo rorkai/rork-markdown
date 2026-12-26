@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 26u
+#define RMD_ABI_VERSION 29u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -1526,7 +1526,8 @@ typedef struct {
    */
   double inset;
   /**
-   * The colors of parts of a code block, in the order of its text and without an overlap.
+   * The colors of parts of a code block, in the order of its text and without an overlap. The
+   * caller owns them and leaves them unchanged until the call returns.
    */
   const RmdCodeColor *code_colors;
   /**
@@ -1534,7 +1535,8 @@ typedef struct {
    */
   size_t code_color_count;
   /**
-   * The formulas that show their source without the core reading them, by their identities.
+   * The formulas that show their source without the core reading them, by their identities in
+   * ascending order. The caller owns them and leaves them unchanged until the call returns.
    */
   const uint32_t *source_formulas;
   /**
@@ -1876,8 +1878,8 @@ typedef struct {
    */
   size_t opening_length;
   /**
-   * The source after the text. After an open formula, it is the start of a command that has not
-   * arrived in full.
+   * The source after the text. After an open formula, it is what the parser holds back, such as
+   * the start of a command or of the closing delimiter.
    */
   const uint16_t *closing;
   /**
@@ -2387,23 +2389,6 @@ typedef struct {
    * The width of the widest ink of a glyph.
    */
   double glyph_width;
-  /**
-   * The height of the tallest ink of a glyph.
-   */
-  double glyph_height;
-  /**
-   * The largest area of the ink of a glyph from a font without color glyphs.
-   */
-  double outline_area;
-  /**
-   * The largest area of the ink of a glyph from a font with color glyphs.
-   */
-  double color_area;
-  /**
-   * Whether a line draws the outline of a glyph from a font with color glyphs, such as the lone
-   * regional indicator of a flag that is still streaming in. It counts every line.
-   */
-  bool has_outlines_of_color_fonts;
   /**
    * Whether a line has a strikethrough or an underline.
    */
@@ -4322,10 +4307,12 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  *
  * On `RMD_OK`, `*out_text` holds the text, which `rmd_unit_text_free` frees. The call otherwise
  * leaves it null. It returns `RMD_UNSUPPORTED` for a whole table, whose cells each have a text, and
- * `RMD_LAYOUT_FAILED` when `font` finds no font or the core cannot lay out the marker of a list
- * item. It returns `RMD_INVALID_ARGUMENT` when an argument, `font` or `bullet_bounds` is null, when
- * an array is null with a nonzero count, and when `cell` names a record that is not a cell of the
- * unit. A panic leaves `*out_text` null, and there is nothing to free.
+ * `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs or the core cannot lay
+ * out the marker of a list item. The source of a formula takes the font of the text around it when
+ * `font` does not find that of code. The call returns `RMD_INVALID_ARGUMENT` when an argument,
+ * `font` or `bullet_bounds` is null, when an array is null with a nonzero count, and when `cell`
+ * names a record that is not a cell of the unit. A panic leaves `*out_text` null, and there is
+ * nothing to free.
  *
  * The text of a list starts after the widest marker that can stand before it. The state keeps the
  * widths of markers and the bounds of bullets for each of its fonts, behind a lock that the core

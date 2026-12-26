@@ -292,14 +292,15 @@ impl Builder<'_> {
 
 /// Adds a link over a stretch of text, and returns its index.
 ///
-/// A stretch that follows a link to the same address goes on with that link.
+/// A stretch that follows a link to the same address goes on with that link, which then names the
+/// address by the index of the stretch, so that the next one does not compare the addresses again.
 fn add_link(unit: &LayoutUnit, links: &mut Vec<Link>, range: Range<u32>, destination: u32) -> u32 {
+    let is_same =
+        |other: u32| other == destination || unit.string(other) == unit.string(destination);
     match links.last_mut() {
-        Some(last)
-            if last.range.end == range.start
-                && unit.string(last.destination) == unit.string(destination) =>
-        {
+        Some(last) if last.range.end == range.start && is_same(last.destination) => {
             last.range.end = range.end;
+            last.destination = destination;
         }
         _ => links.push(Link { range, destination }),
     }

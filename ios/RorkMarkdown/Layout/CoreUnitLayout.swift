@@ -52,16 +52,6 @@ final class CoreUnitLayout: Sendable {
         }
     }
 
-    /// The sizes of the largest ink of a glyph.
-    var largestGlyphInk: LargestGlyphInk {
-        LargestGlyphInk(
-            width: contents.glyph_width,
-            height: contents.glyph_height,
-            outlineArea: contents.outline_area,
-            colorArea: contents.color_area
-        )
-    }
-
     /// The lines from top to bottom.
     var lines: Values<RmdUnitLine> {
         Values(owner: self, base: contents.lines, count: contents.line_count)
