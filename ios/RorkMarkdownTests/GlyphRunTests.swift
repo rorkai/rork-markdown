@@ -307,6 +307,44 @@ func overlappingGlyphsOfARunMerge() throws {
 }
 
 @MainActor
+@Test("A color outside sRGB draws clamped to sRGB, also on a display that could show it")
+func wideColorsDrawClamped() throws {
+    let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+    let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    func pixel(_ draw: (CGContext) -> Void) throws -> [UInt8] {
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        draw(context)
+        let data = try #require(context.data)
+        return Array(UnsafeRawBufferPointer(start: data, count: 4))
+    }
+    let red = UIColor(displayP3Red: 1, green: 0, blue: 0, alpha: 1)
+    let drawn = try pixel { context in
+        let rectangle = TextRectangle(kind: .rule, frame: frame, color: red)
+        GlyphRenderer.draw([], rectangles: [rectangle], in: context)
+    }
+    let clamped = try pixel { context in
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(frame)
+    }
+    let unclamped = try pixel { context in
+        context.setFillColor(red.cgColor)
+        context.fill(frame)
+    }
+    #expect(drawn == clamped)
+    #expect(drawn != unclamped)
+}
+
+@MainActor
 @Test("The first line of a paragraph over 10,240 UTF-16 code units kerns like that of a short one")
 func veryLongParagraphKernsLikeAShortOne() throws {
     let style = LayoutStyle.standard(for: .standard)
