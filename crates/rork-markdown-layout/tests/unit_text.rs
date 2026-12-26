@@ -76,13 +76,13 @@ fn lines_of_one_style_share_a_paragraph_up_to_its_limit_and_past_it_only_when_em
     };
     assert_eq!(cut("a\nb\n", 4, spaced), Some(vec![(0..2, 0), (2..4, 0)]));
     let styles = [StyledParagraphs {
-        end: 10,
+        end: 11,
         style: CODE,
     }];
     let formula = std::slice::from_ref(&(4..5));
-    let found = paragraphs(&units("a\nb\nx\nc\nd\n"), &styles, formula).unwrap();
+    let found = paragraphs(&units("a\nb\nx\n\nc\nd\n"), &styles, formula).unwrap();
     let ranges: Vec<_> = found.into_iter().map(|paragraph| paragraph.range).collect();
-    assert_eq!(ranges, [0..4, 4..6, 6..10]);
+    assert_eq!(ranges, [0..4, 4..6, 6..7, 7..11]);
     let line = "x".repeat(2_047) + "\n";
     let text = line.repeat(2) + "\n\n" + &line;
     let end = 3 * 2_048 + 2;

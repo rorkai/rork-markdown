@@ -110,7 +110,8 @@ pub fn is_boundary(text: &[u16], offset: u32) -> bool {
 /// direction and no space between them, as that of code does. They lay out alike either way, and
 /// one part for 32 lines takes about 600 bytes a line less than a part for each. The part can grow
 /// past that length only by empty lines at its end. A paragraph with a formula shares no part,
-/// because a display formula can fill it.
+/// because a display formula can fill it. Neither does an empty paragraph after one, because an
+/// empty line at the start of a longer part has other line spacing.
 ///
 /// `formulas` hold the offsets of the formulas in order.
 #[must_use]
@@ -142,7 +143,7 @@ pub fn paragraphs(
             has_formula = true;
         }
         let can_share = !has_formula && !follows_formula;
-        follows_formula = has_formula;
+        follows_formula = has_formula || follows_formula && is_empty;
         let shares = |last: &&mut Paragraph| {
             let shared = &styles[style].style;
             can_share
@@ -380,21 +381,19 @@ pub fn split_glyphs(
     start: u32,
     changes: &[u32],
 ) -> Vec<SplitGlyph> {
-    let mut found = Vec::new();
+    let mut found = vec![None; changes.len()];
     let mut glyph_starts = Vec::new();
     for group in line_groups {
         for run in &group.runs {
             let run_start = start + run.text_start;
             let run_end = run_start + u32::from(run.text_length);
             let first = changes.partition_point(|&change| change <= run_start);
-            let inside = changes[first..]
-                .iter()
-                .take_while(|&&change| change < run_end);
-            for (position, &change) in inside.enumerate() {
-                if position == 0 {
-                    let first = usize::try_from(run.first_glyph).unwrap_or(usize::MAX);
+            let inside = (first..).zip(&changes[first..]);
+            for (index, &change) in inside.take_while(|(_, change)| **change < run_end) {
+                if index == first {
+                    let glyph = usize::try_from(run.first_glyph).unwrap_or(usize::MAX);
                     let count = usize::try_from(run.glyph_count).unwrap_or(usize::MAX);
-                    let glyphs = group.glyphs.iter().skip(first).take(count);
+                    let glyphs = group.glyphs.iter().skip(glyph).take(count);
                     glyph_starts.clear();
                     glyph_starts.extend(glyphs.map(|glyph| run_start + u32::from(glyph.cluster)));
                     glyph_starts.sort_unstable();
@@ -405,7 +404,7 @@ pub fn split_glyphs(
                     .map_or(run_start, |glyph| glyph_starts[glyph]);
                 if glyph_start < change {
                     let glyph_end = glyph_starts.get(next).copied().unwrap_or(run_end);
-                    found.push(SplitGlyph {
+                    found[index] = Some(SplitGlyph {
                         change,
                         range: glyph_start..glyph_end,
                         font: run.font,
@@ -414,8 +413,7 @@ pub fn split_glyphs(
             }
         }
     }
-    found.sort_by_key(|glyph| glyph.change);
-    found
+    found.into_iter().flatten().collect()
 }
 
 /// Returns the offsets of a glyph's characters and of the letters around them, up to a space, the
