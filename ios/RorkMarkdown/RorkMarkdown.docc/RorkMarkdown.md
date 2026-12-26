@@ -79,7 +79,7 @@ web pages to that menu. The menu is in the language of your app.
 
 The view follows Dynamic Type, Bold Text and Increase Contrast. VoiceOver reads headings, links,
 lists, tables and formulas as what they are, and it offers Copy, or the entries of your app's
-edit menu, as actions of each element with text.
+edit menu, as actions of the text that the reader can select.
 
 A Markdown view moves the scroll view around it so that the reader keeps following the end of a
 growing document, or keeps the text in place that they read. If your app sets the content offset
