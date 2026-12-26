@@ -294,6 +294,7 @@ impl Builder<'_> {
             self.add_marker(&outer.marker, &outer.text)?;
             ends.push(self.block.len());
         }
+        ends.resize(context.outer_markers.len(), self.block.len());
         if let Some(marker) = &context.marker {
             self.add_marker(marker, &context.text)?;
             ends.push(self.block.len());

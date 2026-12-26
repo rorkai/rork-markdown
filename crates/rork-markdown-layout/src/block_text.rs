@@ -377,7 +377,8 @@ struct Builder<'a> {
     line_width: f64,
     /// The list item that the last paragraph lies in.
     latest_item: Option<usize>,
-    /// The offset of each paragraph with markers and where each of them ends, outermost first.
+    /// The offset of each paragraph with markers and where each of them ends, outermost first. A
+    /// marker without room ends where the one before it does.
     ///
     /// It stays empty unless the text tells what each record shows.
     marker_ends: Vec<(u32, Vec<u32>)>,

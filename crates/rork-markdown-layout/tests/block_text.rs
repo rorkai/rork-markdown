@@ -959,6 +959,14 @@ fn a_record_shows_its_text_after_the_markers_around_it() -> Result {
         ]
     );
     assert_eq!(block("- a\n", &OPTIONS)?.record_ranges, []);
+    let narrow = BlockTextOptions {
+        width: 53.0,
+        wrapping_width: 53.0,
+        ..options
+    };
+    let list = block("1. 1. b\n", &narrow)?;
+    assert_eq!(text(&list), "1.\tb");
+    assert_eq!(list.record_ranges[..3], [0..4, 0..4, 0..4]);
     Ok(())
 }
 

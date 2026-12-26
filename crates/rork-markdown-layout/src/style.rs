@@ -88,7 +88,8 @@ pub struct ListStyle {
     /// numbers of an ordered list always need the room of the widest one with two digits, or with
     /// as many digits as the last one has.
     pub indent: Option<f64>,
-    /// The space between a marker and the text of its item.
+    /// The space between a marker and the text of its item, which is at least 1 so that the tab after
+    /// the marker ends at the text.
     pub marker_spacing: f64,
     /// The space between the items of a loose list and between the blocks of its items.
     pub paragraph_spacing: f64,
