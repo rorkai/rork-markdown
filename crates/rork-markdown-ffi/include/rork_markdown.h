@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 26u
+#define RMD_ABI_VERSION 27u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -1675,23 +1675,6 @@ typedef struct {
    * The width of the widest ink of a glyph.
    */
   double glyph_width;
-  /**
-   * The height of the tallest ink of a glyph.
-   */
-  double glyph_height;
-  /**
-   * The largest area of the ink of a glyph from a font without color glyphs.
-   */
-  double outline_area;
-  /**
-   * The largest area of the ink of a glyph from a font with color glyphs.
-   */
-  double color_area;
-  /**
-   * Whether a line draws the outline of a glyph from a font with color glyphs, such as the lone
-   * regional indicator of a flag that is still streaming in. It counts every line.
-   */
-  bool has_outlines_of_color_fonts;
   /**
    * Whether a line has a strikethrough or an underline.
    */
