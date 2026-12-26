@@ -274,6 +274,21 @@ func sourceOfOneFormulaLeavesTheOthersTypeset() async throws {
 }
 
 @MainActor
+@Test(
+    "The source of a display formula wraps at the width",
+    arguments: ["", "> ", "- One\n\n  "]
+)
+func sourceOfADisplayFormulaWraps(after start: String) async throws {
+    let sum = Array(repeating: "a_{0} x^{0}", count: 8).joined(separator: " + ")
+    let formula = "$$\\begin{matrix} \(sum) \\tag{1} \\end{matrix}$$"
+    let layout = try await firstLayout(of: start + formula)
+    #expect(layout.formulas.map(\.showsSource) == [true])
+    #expect(layout.lines.count > 2)
+    #expect(layout.lines.allSatisfy { $0.bounds.maxX <= LayoutSample.width })
+    #expect(layout.lines.reduce(0) { $0 + $1.bounds.width } > 2 * LayoutSample.width)
+}
+
+@MainActor
 @Test("A display formula after an open inline formula leaves its quote typeset")
 func openInlineFormulaBeforeDisplayFormulaIsTypeset() async throws {
     let document = mathDocument()

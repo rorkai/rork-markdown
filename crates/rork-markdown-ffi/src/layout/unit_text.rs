@@ -16,7 +16,7 @@ use super::formulas::{Formulas, Typeset};
 use super::{
     LayoutFonts, ParagraphText, RMD_NO_INDEX, RmdAttachment, RmdDisplayList, RmdFontState,
     RmdFormula, RmdFormulas, RmdParagraphStyle, RmdSizedFontCallback, RmdTextFonts, RmdTextRun,
-    unwrapped, values,
+    values,
 };
 use crate::{RMD_INVALID_ARGUMENT, RmdStatus};
 
@@ -474,11 +474,7 @@ impl RmdFontState {
         if !Formulas::lie_inside_runs(&typeset_text.list, &prepared.runs) {
             return Err(RMD_INVALID_ARGUMENT);
         }
-        let shows_display_source = prepared.boxes.is_some() && shown_as_source().any(fills);
         let mut style = styled;
-        if shows_display_source {
-            style = unwrapped(&style);
-        }
         let mut line_groups = prepared.lay_out(&[], &style, fonts)?;
         let mut tab_stops = Vec::new();
         let is_indented = styled.first_line_head_indent != 0.0
@@ -486,9 +482,6 @@ impl RmdFontState {
             || styled.tail_indent != 0.0;
         if is_indented && styled.direction.is_none() && runs_right_to_left(&line_groups) {
             style = unit_text::right_to_left(&styled, unit.padding, &mut tab_stops);
-            if shows_display_source {
-                style = unwrapped(&style);
-            }
             line_groups = prepared.lay_out(&[], &style, fonts)?;
         }
         if !contents.changes.is_empty() {

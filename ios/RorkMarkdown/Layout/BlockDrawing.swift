@@ -347,12 +347,14 @@ struct BlockDrawing: Sendable {
     /// Returns where a rule of a formula draws on a display with `scale` pixels per point.
     ///
     /// Core Graphics moves each glyph down to a whole pixel. The bar of a radical moves down as far
-    /// as its sign, so that the two meet.
+    /// as its sign, so that the two meet. Core Graphics first moves the glyph up by a thousandth of
+    /// a pixel, so a baseline that arithmetic leaves a hair below a pixel draws on that pixel (iOS
+    /// 27.2 simulator, 2026-12-15).
     private static func frame(of rule: RmdUnitRectangle, scale: CGFloat) -> CGRect {
         var frame = rule.frame
         if !rule.sign_baseline.isNaN, scale > 0 {
             let baseline = rule.sign_baseline
-            let pixel = (baseline * scale - GlyphRasterizer.positionTolerance).rounded(.up)
+            let pixel = (baseline * scale - 0.001).rounded(.up)
             frame.origin.y += pixel / scale - baseline
         }
         return frame

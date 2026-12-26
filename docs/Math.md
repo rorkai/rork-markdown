@@ -314,7 +314,7 @@ The W3C's [`unicode.xml`](https://github.com/w3c/xml-entities/blob/0f766d761eebd
 
 ### Limits
 
-These limits bound the work of one formula, whatever its input. A formula past a limit lays out its rendered text as ordinary text, so its TeX shows without delimiters, and a display formula's lines lay out like a code block's. While it streams it stays so for the rest of its parser's generation, so a reader never sees it flip between the two. Each display list names the formulas that show their source, and the platform marks each one that was still open, so the core shows its source in every later layout of that generation without reading it.
+These limits bound the work of one formula, whatever its input. A formula past a limit lays out its rendered text as ordinary text, so its TeX shows without delimiters. The TeX of a display formula keeps its lines, takes the font of code and wraps at the edge. While the formula streams, it stays so for the rest of its parser's generation, so a reader never sees it flip between the two. Each display list names the formulas that show their source, and the platform marks each one that was still open, so the core shows its source in every later layout of that generation without reading it.
 
 | Limit | Bound |
 | --- | ---: |
@@ -516,7 +516,7 @@ Math needs a new kind of input to the engine and new items in the display list. 
 
 iOS draws a formula with no path of its own. Core Graphics draws its glyphs from the system's STIX Two Math and its rules like the rectangles of other text, as [TextEngine.md](TextEngine.md#drawing-on-ios) describes. Core Graphics moves each glyph down to a whole pixel and draws a rule at its exact place, so iOS moves the bar of a radical down as far as its sign. Android draws the same display list once its renderer exists, with the bundled font.
 
-A display formula with a `\tag` that starts a list item shows its source on iOS, because a tag needs the edge of a line that the formula has to itself. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code.
+A display formula with a `\tag` that starts a list item shows its source on iOS, because a tag needs the edge of a line that the formula has to itself. A display formula starts a list item 9 times among 12,392, in 3 of the 31,482 replies (2026-12-22). A formula that passes a limit of the core shows its source too, in the font of code. Such a source wraps like the text around it, so none of it runs past the edge.
 
 The web keeps its text in the DOM, so it draws no display list. The math crate, compiled to WebAssembly with the core, writes MathML Core for each formula, with `display="block"` for display math and the TeX source in an `annotation` with the encoding `application/x-tex`, as KaTeX writes it (KaTeX 0.19.1, 2026-12-15). Chrome, Edge, Firefox and Safari render MathML Core (2026-12-15).
 

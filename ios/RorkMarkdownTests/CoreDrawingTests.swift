@@ -279,7 +279,10 @@ func coreMeasuresGlyphInk(text: String, size: CGFloat) throws {
     )
     let run = try #require(layout.glyphRuns(lines: 0..<1).first)
     let glyph = try #require(run.glyphs.first)
-    let bounds = GlyphRasterizer.inkBounds(of: glyph, in: run.font as CTFont)
+    let font = run.font as CTFont
+    let bounds =
+        CTFontCreatePathForGlyph(font, glyph, nil)?.boundingBoxOfPath
+        ?? CTFontGetBoundingRectsForGlyphs(font, .default, [glyph], nil, 1)
     let measured = layout.largestGlyphInk
     let tolerance = size / 400
     #expect(abs(measured.width - bounds.width) < tolerance)
@@ -340,22 +343,6 @@ func coreUnderlinesLinksLikeTextKit(text: String, size: TextSize) throws {
     let rectangles = block.core.rectangles(lines: block.core.lines.indices, scale: InkCanvas.scale)
     #expect(rectangles.contains { $0.kind == .underline })
     #expect(pixelsDifferingFromTextKit(block, size: size) == 0)
-}
-
-@Test("A block with an outline glyph from a font with color glyphs does not draw from runs")
-func coreKeepsColorFontOutlinesOffRuns() throws {
-    let fonts = try CoreFontState()
-    func drawsFromRuns(_ text: String) throws -> Bool {
-        try coreLayout(of: TestDocument([.paragraph([.text(text)])]), fonts: fonts)
-            .isDrawableFromRuns
-    }
-    #expect(try !drawsFromRuns("Flag \u{1F1E6}"))
-    #expect(try !drawsFromRuns("Pair \u{1F1E6}\u{1F1E6} next"))
-    #expect(try !drawsFromRuns("Step 1\u{FE0F} next"))
-    #expect(try !drawsFromRuns("Tag #\u{FE0F} next"))
-    #expect(try !drawsFromRuns("Run \u{2640}\u{200D} next"))
-    #expect(try drawsFromRuns("Flag \u{1F1E6}\u{1F1E8}"))
-    #expect(try drawsFromRuns("Flag"))
 }
 
 @Test("The core sizes the background of code by the fonts that draw it, as TextKit 2 does")

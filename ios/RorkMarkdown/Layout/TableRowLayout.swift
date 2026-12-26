@@ -349,10 +349,6 @@ package final class TableRowLayout: UnitLayout {
         }
     }
 
-    package var isDrawableFromRuns: Bool {
-        cells.allSatisfy(\.layout.isDrawableFromRuns)
-    }
-
     package var horizontalInkExtent: ClosedRange<CGFloat>? {
         let box = columns.extent.lowerBound...columns.extent.upperBound
         return Self.hull([box] + cells.map(\.horizontalInkExtent))

@@ -1,275 +1,15 @@
 import CoreText
-import Metal
 import RorkMarkdown
 import Testing
 import UIKit
 
-@TextRenderActor
-@Test(
-    "The glyph renderer draws the runs and rectangles of each block as the block draws with Core Graphics, at 2x and 3x",
-    arguments: [CGFloat(2), CGFloat(3)]
-)
-func glyphRendererDrawsBlocksLikeCoreGraphics(scale: CGFloat) async throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let fontInstances = FontInstances()
-    let renderer = try await GlyphRenderer(
-        device: device,
-        colorPixelFormat: .bgra8Unorm,
-        sampleCount: 1,
-        atlas: GlyphAtlas(
-            device: device,
-            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
-        ),
-        fontInstances: fontInstances
-    )
-    let queue = try #require(device.makeCommandQueue())
-    let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
-    var style = LayoutStyle.standard(for: traits)
-    style.link.isUnderlined = true
-    var checked = 0
-    for sample in try LayoutSamples.all() + drawingSamples {
-        for (index, layout) in try sample.layouts(style: style).enumerated()
-        where layout.isDrawableFromRuns {
-            let different = try metalPixelsDiffering(
-                layout,
-                from: InkCanvas(layout, traits: traits, scale: scale),
-                traits: traits,
-                renderer: renderer,
-                queue: queue
-            ).count
-            #expect(different == 0, "\(sample.name) block \(index): \(different) pixels differ")
-            checked += 1
-        }
-    }
-    #expect(checked > 90)
-}
-
-@TextRenderActor
-@Test(
-    "The glyph renderer draws a glyph whose bitmap is wider than 1,024 pixels as Core Graphics draws it, at 3x"
-)
-func glyphRendererDrawsGlyphsWiderThan1024Pixels() async throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let fontInstances = FontInstances()
-    let renderer = try await GlyphRenderer(
-        device: device,
-        colorPixelFormat: .bgra8Unorm,
-        sampleCount: 1,
-        atlas: GlyphAtlas(
-            device: device,
-            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
-        ),
-        fontInstances: fontInstances
-    )
-    let queue = try #require(device.makeCommandQueue())
-    let scale: CGFloat = 3
-    let traits = UITraitCollection.standard.replacing(UITraitDisplayScale.self, value: scale)
-    var style = LayoutStyle.standard(for: traits)
-    style.headings[0].font = try #require(UIFont(name: "STIXTwoMath-Regular", size: 220))
-    let sample = LayoutSample(
-        name: "integral heading",
-        document: TestDocument([.heading(1, [.text("\u{2A0C}")])])
-    )
-    let layout = try #require(try sample.layouts(style: style).first)
-    try #require(layout.isDrawableFromRuns)
-    let ink = layout.largestGlyphInk
-    #expect(ink.width * scale > 1_024)
-    #expect(ink.fitsAtlas(atScale: scale))
-    let different = try metalPixelsDiffering(
-        layout,
-        from: InkCanvas(layout, traits: traits, scale: scale),
-        traits: traits,
-        renderer: renderer,
-        queue: queue
-    ).count
-    #expect(different == 0)
-}
-
-/// Draws the runs and rectangles of a layout with the glyph renderer at the scale of a drawing of
-/// the block.
-///
-/// - Returns: How many pixels differ from the drawing by more than two levels in some channel,
-///   and the layout's rectangles offset by the drawing's margin.
-@TextRenderActor
-private func metalPixelsDiffering(
-    _ layout: CoreBlockLayout,
-    from expected: InkCanvas,
-    traits: UITraitCollection,
-    renderer: GlyphRenderer,
-    queue: any MTLCommandQueue
-) throws -> (count: Int, rectangles: [TextRectangle]) {
-    let lines = 0..<layout.lines.count
-    let margin = InkCanvas.margin
-    let runs = layout.glyphRuns(lines: lines).map { $0.offsetBy(dx: margin, dy: margin) }
-    let rectangles = layout.rectangles(lines: lines, scale: expected.scale).map { rectangle in
-        TextRectangle(
-            kind: rectangle.kind,
-            frame: rectangle.frame.offsetBy(dx: margin, dy: margin),
-            color: rectangle.color
-        )
-    }
-    let drawn = try drawRGBA(
-        runs,
-        rectangles: rectangles,
-        width: expected.pixelWidth,
-        height: expected.pixelHeight,
-        scale: expected.scale,
-        traits: traits,
-        renderer: renderer,
-        queue: queue
-    )
-    return (pixelsDiffering(drawn, expected.pixels, width: expected.pixelWidth), rectangles)
-}
-
-@TextRenderActor
-@Test(
-    "Overlapping glyphs of a run draw as Core Graphics draws the run, merged in a font that it merges them in and blended in one that it blends them in, on one atlas page or several, whatever runs come first",
-    arguments: [CGFloat(2), CGFloat(3)]
-)
-func overlappingGlyphsDrawLikeCoreGraphics(scale: CGFloat) async throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let queue = try #require(device.makeCommandQueue())
-    let merging = try #require(UIFont(name: "ArialMT", size: 40))
-    let blending = try #require(UIFont(name: "Helvetica", size: 40))
-    func glyphs(of text: String, in font: UIFont) -> [CGGlyph] {
-        let characters = Array(text.utf16)
-        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
-        CTFontGetGlyphsForCharacters(font as CTFont, characters, &glyphs, characters.count)
-        return glyphs
-    }
-    let stackHeight = GlyphRenderer.overlapLimit + 3
-    var runs: [GlyphRun] = []
-    for (row, font) in [merging, blending].enumerated() {
-        let top = 50.3 + 100 * CGFloat(row)
-        let letters = glyphs(of: "Wmoxe", in: font)
-        runs.append(
-            GlyphRun(
-                font: font,
-                glyphs: letters,
-                positions: letters.indices.map { CGPoint(x: 10 + 13 * CGFloat($0), y: top) },
-                color: UIColor.red.withAlphaComponent(0.6)
-            )
-        )
-        runs.append(
-            GlyphRun(
-                font: font,
-                glyphs: letters.reversed(),
-                positions: letters.indices.map {
-                    CGPoint(x: 10.4 + 11 * CGFloat($0), y: top + 50.3)
-                },
-                color: .blue
-            )
-        )
-    }
-    runs.append(
-        GlyphRun(
-            font: merging,
-            glyphs: Array(repeating: glyphs(of: "o", in: merging)[0], count: stackHeight),
-            positions: Array(repeating: CGPoint(x: 150.2, y: 100.6), count: stackHeight),
-            color: UIColor.green.withAlphaComponent(0.5)
-        )
-    )
-    let system = UIFont.systemFont(ofSize: 17)
-    let translucent = UIColor.black.withAlphaComponent(0.6)
-    runs.append(
-        GlyphRun(
-            font: system,
-            glyphs: glyphs(of: "_a", in: system),
-            positions: [CGPoint(x: 110.3, y: 30.3), CGPoint(x: 125.3, y: 30.3)],
-            color: translucent
-        )
-    )
-    runs.append(
-        GlyphRun(
-            font: system,
-            glyphs: glyphs(of: "a\u{0338}b", in: system),
-            positions: [
-                CGPoint(x: 110.3, y: 60.3), CGPoint(x: 110.3, y: 60.3), CGPoint(x: 120.3, y: 60.3),
-            ],
-            color: translucent
-        )
-    )
-    let joining = try #require(UIFont(name: "AlNile", size: 13))
-    runs.append(
-        GlyphRun(
-            font: joining,
-            glyphs: glyphs(of: "\u{0640}\u{0640}\u{0640}", in: joining),
-            positions: (0..<3).map { CGPoint(x: 100.3 + 2 * CGFloat($0), y: 85.3) },
-            color: translucent
-        )
-    )
-    let expected = InkCanvas(width: 200, height: 200, scale: scale) { context in
-        UITraitCollection.standard.performAsCurrent {
-            GlyphRenderer.draw(runs, in: context)
-        }
-    }
-    let separate = InkCanvas(width: 200, height: 200, scale: scale) { context in
-        UITraitCollection.standard.performAsCurrent {
-            GlyphRenderer.draw(
-                runs.flatMap { run in
-                    zip(run.glyphs, run.positions).map {
-                        GlyphRun(font: run.font, glyphs: [$0], positions: [$1], color: run.color)
-                    }
-                },
-                in: context
-            )
-        }
-    }
-    let width = expected.pixelWidth
-    #expect(pixelsDiffering(separate.pixels, expected.pixels, width: width) > 0)
-    for pageSide in [512, 16] {
-        let fontInstances = FontInstances()
-        let renderer = try await GlyphRenderer(
-            device: device,
-            colorPixelFormat: .bgra8Unorm,
-            sampleCount: 1,
-            atlas: GlyphAtlas(
-                device: device,
-                cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20),
-                pageSide: pageSide
-            ),
-            fontInstances: fontInstances
-        )
-        let margin = InkCanvas.margin
-        let drawn = try drawRGBA(
-            runs.map { $0.offsetBy(dx: margin, dy: margin) },
-            rectangles: [],
-            width: width,
-            height: expected.pixelHeight,
-            scale: scale,
-            renderer: renderer,
-            queue: queue
-        )
-        let different = pixelsDiffering(drawn, expected.pixels, width: width)
-        #expect(different == 0, "\(different) pixels differ with pages of \(pageSide) pixels")
-    }
-}
-
 @MainActor
-@Test("A block with emoji draws from runs")
-func blocksWithEmojiDrawFromRuns() throws {
-    let style = LayoutStyle.standard(for: .standard)
-    let names = [
-        "emoji paragraph", "emoji heading", "emoji list item before another", "emoji quote",
-        "warning sign with a variation selector before a non-joiner",
-    ]
-    let samples = try (LayoutSamples.all() + drawingSamples).filter { names.contains($0.name) }
-    #expect(samples.count == names.count)
-    for sample in samples {
-        #expect(
-            try sample.layouts(style: style).allSatisfy(\.isDrawableFromRuns),
-            "\(sample.name)"
-        )
-    }
-}
-
-@TextRenderActor
 @Test(
     "Task boxes and bullets draw from runs as the tiles draw them at each text size, at 2x and 3x, in light and dark"
 )
-func listMarkersDrawLikeTiles() async throws {
+func listMarkersDrawLikeTiles() throws {
     let samples = try LayoutSamples.all().filter { $0.name == "task list" } + listMarkerSamples
-    let kinds = try await expectDrawingLikeTiles(samples) { LayoutStyle.standard(for: $0) }
+    let kinds = try expectDrawingLikeTiles(samples) { LayoutStyle.standard(for: $0) }
     #expect(
         kinds.contains {
             switch $0 {
@@ -282,12 +22,12 @@ func listMarkersDrawLikeTiles() async throws {
     #expect(Bullet.allCases.allSatisfy { kinds.contains(.bullet($0)) })
 }
 
-@TextRenderActor
+@MainActor
 @Test(
     "Strikethroughs and underlines draw from runs as the tiles draw them at each text size, at 2x and 3x, in light and dark"
 )
-func textDecorationsDrawLikeTiles() async throws {
-    let kinds = try await expectDrawingLikeTiles(textDecorationSamples) { traits in
+func textDecorationsDrawLikeTiles() throws {
+    let kinds = try expectDrawingLikeTiles(textDecorationSamples) { traits in
         var style = LayoutStyle.standard(for: traits)
         style.link.isUnderlined = true
         return style
@@ -296,9 +36,8 @@ func textDecorationsDrawLikeTiles() async throws {
     #expect(kinds.contains(.underline))
 }
 
-/// Expects each layout of some samples to draw from runs, and Metal and Core Graphics to draw
-/// its runs and rectangles as its tiles draw it, at each text size, at 2x and 3x, in light and
-/// dark.
+/// Expects the runs and rectangles of each layout of some samples to draw as its tiles draw it, at
+/// each text size, at 2x and 3x, in light and dark.
 ///
 /// The layouts in dark place their underlines and strikethroughs before the first draw asks for
 /// them, so both ways of getting the rectangles are compared.
@@ -307,25 +46,12 @@ func textDecorationsDrawLikeTiles() async throws {
 ///   - samples: The samples to lay out.
 ///   - style: The style to lay out with for some traits.
 /// - Returns: The kinds of the rectangles that were drawn.
-/// - Throws: An error when the device has no Metal or the renderer cannot draw a sample.
-@TextRenderActor
+/// - Throws: An error when a sample has no layout.
+@MainActor
 private func expectDrawingLikeTiles(
     _ samples: [LayoutSample],
     style: (UITraitCollection) -> LayoutStyle
-) async throws -> [TextRectangle.Kind] {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let fontInstances = FontInstances()
-    let renderer = try await GlyphRenderer(
-        device: device,
-        colorPixelFormat: .bgra8Unorm,
-        sampleCount: 1,
-        atlas: GlyphAtlas(
-            device: device,
-            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
-        ),
-        fontInstances: fontInstances
-    )
-    let queue = try #require(device.makeCommandQueue())
+) throws -> [TextRectangle.Kind] {
     var kinds: [TextRectangle.Kind] = []
     for size in TextSize.allCases {
         for scale in [2, 3] as [CGFloat] {
@@ -339,28 +65,12 @@ private func expectDrawingLikeTiles(
                         if appearance == .dark {
                             layout.prepareForDrawing()
                         }
-                        #expect(layout.isDrawableFromRuns, "\(name)")
                         let lines = 0..<layout.lines.count
                         let runs = layout.glyphRuns(lines: lines)
                         let rectangles = layout.rectangles(lines: lines, scale: scale)
                         kinds += rectangles.map(\.kind)
                         let expected = InkCanvas(layout, traits: traits, scale: scale)
-                        let margin = InkCanvas.margin
-                        let drawn = try drawRGBA(
-                            runs.map { $0.offsetBy(dx: margin, dy: margin) },
-                            rectangles: rectangles.map { rectangle in
-                                var rectangle = rectangle
-                                rectangle.frame = rectangle.frame.offsetBy(dx: margin, dy: margin)
-                                return rectangle
-                            },
-                            width: expected.pixelWidth,
-                            height: expected.pixelHeight,
-                            scale: scale,
-                            traits: traits,
-                            renderer: renderer,
-                            queue: queue
-                        )
-                        let snapshot = InkCanvas(
+                        let drawn = InkCanvas(
                             width: layout.width,
                             height: layout.height,
                             scale: scale
@@ -371,12 +81,8 @@ private func expectDrawingLikeTiles(
                         }
                         let width = expected.pixelWidth
                         #expect(
-                            pixelsDiffering(drawn, expected.pixels, width: width) == 0,
-                            "Metal, \(name)"
-                        )
-                        #expect(
-                            pixelsDiffering(snapshot.pixels, expected.pixels, width: width) == 0,
-                            "Core Graphics, \(name)"
+                            pixelsDiffering(drawn.pixels, expected.pixels, width: width) == 0,
+                            "\(name)"
                         )
                     }
                 }
@@ -580,6 +286,65 @@ let textDecorationSamples: [LayoutSample] = {
 }()
 
 @MainActor
+@Test("Glyphs of a run that overlap merge in a font that Core Graphics merges them in")
+func overlappingGlyphsOfARunMerge() throws {
+    let font = try #require(UIFont(name: "ArialMT", size: 40))
+    let characters = Array("Wmoxe".utf16)
+    var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+    CTFontGetGlyphsForCharacters(font as CTFont, characters, &glyphs, characters.count)
+    let positions = glyphs.indices.map { CGPoint(x: 10 + 13 * CGFloat($0), y: 50.3) }
+    let color = UIColor.red.withAlphaComponent(0.6)
+    func largestAlpha(_ runs: [GlyphRun]) -> UInt8? {
+        let canvas = InkCanvas(width: 100, height: 100) { GlyphRenderer.draw(runs, in: $0) }
+        return stride(from: 3, to: canvas.pixels.count, by: 4).map { canvas.pixels[$0] }.max()
+    }
+    let together = GlyphRun(font: font, glyphs: glyphs, positions: positions, color: color)
+    let apart = zip(glyphs, positions).map {
+        GlyphRun(font: font, glyphs: [$0], positions: [$1], color: color)
+    }
+    #expect(largestAlpha([together]) == 153)
+    #expect(try #require(largestAlpha(apart)) > 200)
+}
+
+@MainActor
+@Test("A color outside sRGB draws clamped to sRGB, also on a display that could show it")
+func wideColorsDrawClamped() throws {
+    let frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+    let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    func pixel(_ draw: (CGContext) -> Void) throws -> [UInt8] {
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        draw(context)
+        let data = try #require(context.data)
+        return Array(UnsafeRawBufferPointer(start: data, count: 4))
+    }
+    let red = UIColor(displayP3Red: 1, green: 0, blue: 0, alpha: 1)
+    let drawn = try pixel { context in
+        let rectangle = TextRectangle(kind: .rule, frame: frame, color: red)
+        GlyphRenderer.draw([], rectangles: [rectangle], in: context)
+    }
+    let clamped = try pixel { context in
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(frame)
+    }
+    let unclamped = try pixel { context in
+        context.setFillColor(red.cgColor)
+        context.fill(frame)
+    }
+    #expect(drawn == clamped)
+    #expect(drawn != unclamped)
+}
+
+@MainActor
 @Test("The first line of a paragraph over 10,240 UTF-16 code units kerns like that of a short one")
 func veryLongParagraphKernsLikeAShortOne() throws {
     let style = LayoutStyle.standard(for: .standard)
@@ -596,45 +361,32 @@ func veryLongParagraphKernsLikeAShortOne() throws {
     #expect(firstLines[0] == firstLines[1])
 }
 
-@TextRenderActor
+@MainActor
 @Test(
-    "The ink that a layout measures holds the ink of its glyph bitmaps and rectangles at each text size, at 1x, 2x and 3x"
+    "The ink that a layout measures holds the ink that its glyphs and rectangles draw at each text size, at 1x, 2x and 3x"
 )
-func measuredInkHoldsDrawnInk() async throws {
-    let device = try #require(MTLCreateSystemDefaultDevice())
-    let fontInstances = FontInstances()
-    let renderer = try await GlyphRenderer(
-        device: device,
-        colorPixelFormat: .bgra8Unorm,
-        sampleCount: 1,
-        atlas: GlyphAtlas(
-            device: device,
-            cache: GlyphBitmapCache(fontInstances: fontInstances, totalCostLimit: 16 << 20)
-        ),
-        fontInstances: fontInstances
-    )
+func measuredInkHoldsDrawnInk() throws {
     let samples = try LayoutSamples.all() + drawingSamples
     var checked = 0
     for size in TextSize.allCases {
         var style = size.style
         style.link.isUnderlined = true
         for sample in samples {
-            for layout in try sample.layouts(style: style) where layout.isDrawableFromRuns {
-                let lines = 0..<layout.lines.count
+            for layout in try sample.layouts(style: style) {
                 for scale: CGFloat in [1, 2, 3] {
-                    guard
-                        let drawn = renderer.horizontalInkExtent(
-                            of: layout.glyphRuns(lines: lines),
-                            rectangles: layout.rectangles(lines: lines, scale: scale),
-                            scale: scale
-                        )
-                    else {
+                    let canvas = InkCanvas(
+                        width: layout.contentWidth,
+                        height: layout.height,
+                        scale: scale
+                    ) { context in
+                        layout.draw(lines: layout.lines.indices, in: context, for: .standard)
+                    }
+                    guard let drawn = canvas.inkBounds else {
                         continue
                     }
                     let measured = try #require(layout.horizontalInkExtent, "\(sample.name)")
                     #expect(
-                        measured.lowerBound <= drawn.lowerBound
-                            && drawn.upperBound <= measured.upperBound,
+                        measured.lowerBound <= drawn.minX && drawn.maxX <= measured.upperBound,
                         "\(sample.name) at \(size) and \(scale)x: \(measured) holds no \(drawn)"
                     )
                     checked += 1
@@ -867,68 +619,16 @@ let drawingSamples: [LayoutSample] = {
             name: "warning sign with a variation selector before a non-joiner",
             document: TestDocument([.paragraph([.text("Watch \u{26A0}\u{FE0F}\u{200C} out")])])
         ),
+        LayoutSample(
+            name: "half of a flag",
+            document: TestDocument([.paragraph([.text("Flag \u{1F1E6}")])])
+        ),
+        LayoutSample(
+            name: "keycap without its last character",
+            document: TestDocument([.paragraph([.text("Step 1\u{FE0F} next")])])
+        ),
     ] + listMarkerSamples + textDecorationSamples
 }()
-
-/// Draws runs and rectangles with the renderer and returns premultiplied RGBA pixels from the top
-/// row down.
-@TextRenderActor
-private func drawRGBA(
-    _ runs: [GlyphRun],
-    rectangles: [TextRectangle],
-    width: Int,
-    height: Int,
-    scale: CGFloat = InkCanvas.scale,
-    traits: UITraitCollection = .standard,
-    renderer: GlyphRenderer,
-    queue: any MTLCommandQueue
-) throws -> [UInt8] {
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: .bgra8Unorm,
-        width: width,
-        height: height,
-        mipmapped: false
-    )
-    descriptor.usage = [.renderTarget]
-    descriptor.storageMode = .shared
-    let texture = try #require(queue.device.makeTexture(descriptor: descriptor))
-    let commandBuffer = try #require(queue.makeCommandBuffer())
-    let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = texture
-    pass.colorAttachments[0].loadAction = .clear
-    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-    pass.colorAttachments[0].storeAction = .store
-    let encoder = try #require(commandBuffer.makeRenderCommandEncoder(descriptor: pass))
-    traits.performAsCurrent {
-        renderer.render(
-            runs,
-            rectangles: rectangles,
-            viewportSize: CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale),
-            scale: scale,
-            commandBuffer: commandBuffer,
-            turn: 1,
-            renderCommandEncoder: encoder
-        )
-    }
-    encoder.endEncoding()
-    commitAndWait(commandBuffer)
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    texture.getBytes(
-        &pixels,
-        bytesPerRow: width * 4,
-        from: MTLRegionMake2D(0, 0, width, height),
-        mipmapLevel: 0
-    )
-    for start in stride(from: 0, to: pixels.count, by: 4) {
-        pixels.swapAt(start, start + 2)
-    }
-    return pixels
-}
-
-private func commitAndWait(_ commandBuffer: any MTLCommandBuffer) {
-    commandBuffer.commit()
-    commandBuffer.waitUntilCompleted()
-}
 
 @MainActor
 @Test(
@@ -938,7 +638,7 @@ func coreGraphicsDrawsRunsLikeBlocks() throws {
     let style = LayoutStyle.standard(for: .standard)
     var checked = 0
     for sample in try LayoutSamples.all() + drawingSamples {
-        for layout in try sample.layouts(style: style) where layout.isDrawableFromRuns {
+        for layout in try sample.layouts(style: style) {
             let lines = 0..<layout.lines.count
             let runs = layout.glyphRuns(lines: lines)
             let rectangles = layout.rectangles(lines: lines, scale: InkCanvas.scale)
