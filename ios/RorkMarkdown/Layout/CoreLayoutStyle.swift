@@ -31,7 +31,7 @@ package final class CoreLayoutStyle: Sendable {
         var fonts = NumberedValues<SharedFont>()
         var colors = NumberedValues<UIColor>()
         func number(of font: UIFont?) -> UInt32 {
-            fonts.number(of: font.map { SharedFont($0 as CTFont) })
+            fonts.number(of: font.map { SharedFont($0) })
         }
         func core(_ text: TextStyle) -> RmdTextStyle {
             RmdTextStyle(

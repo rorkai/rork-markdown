@@ -4009,8 +4009,8 @@ RmdStatus rmd_layout_style_free(RmdLayoutStyle **style);
  * the host builds, and `RMD_LAYOUT_FAILED` when `font` does not find a font that the text needs. The
  * source of a formula takes the font of the text around it when `font` does not find that of code.
  * The call returns `RMD_INVALID_ARGUMENT` when an argument or `font` is null, when an array is null
- * with a nonzero count, and when `cell` does not name a cell of a unit that is a table row. A panic
- * leaves `*out_text` null, and there is nothing to free.
+ * with a nonzero count, and when `cell` is neither `RMD_NO_INDEX` nor a cell of a unit that is a
+ * table row. A panic leaves `*out_text` null, and there is nothing to free.
  *
  * # Safety
  *

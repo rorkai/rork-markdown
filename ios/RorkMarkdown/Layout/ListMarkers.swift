@@ -12,7 +12,7 @@ package import UIKit
 /// forgets them all when it reaches that number.
 package final class ListMarkers: Equatable, Sendable {
     private struct Key: Hashable, Sendable {
-        var font: UIFont
+        var font: SharedFont
         var delimiter: String
     }
 
@@ -39,13 +39,13 @@ package final class ListMarkers: Equatable, Sendable {
     private static let widthCapacity = 512
 
     private struct WidthKey: Hashable, Sendable {
-        var font: UIFont
+        var font: SharedFont
         var marker: String
     }
 
     private let markers = Mutex<[Key: Markers]>([:])
     private let markerWidths = Mutex<[WidthKey: CGFloat]>([:])
-    private let discs = Mutex<[UIFont: CGRect]>([:])
+    private let discs = Mutex<[SharedFont: CGRect]>([:])
 
     /// Creates an empty set of markers.
     package init() {}
@@ -84,7 +84,7 @@ package final class ListMarkers: Equatable, Sendable {
         in font: UIFont,
         positions: (String) -> (positions: [CGFloat?], width: CGFloat)
     ) -> CGFloat {
-        let key = Key(font: font, delimiter: delimiter)
+        let key = Key(font: SharedFont(font), delimiter: delimiter)
         let index = min(max(digits, 1), Self.maximumDigits) - 1
         let found = markers.withLock { $0[key] }
         if let widest = found?.widths[index] {
@@ -110,15 +110,16 @@ package final class ListMarkers: Equatable, Sendable {
     /// - Parameter font: The font of the marker.
     /// - Returns: The bounds that ``Bullet/discBounds(in:)`` gives.
     package func discBounds(in font: UIFont) -> CGRect {
-        discs.withLock { discs in
-            if let disc = discs[font] {
+        let key = SharedFont(font)
+        return discs.withLock { discs in
+            if let disc = discs[key] {
                 return disc
             }
             if discs.count >= Self.capacity {
                 discs = [:]
             }
             let disc = Bullet.discBounds(in: font)
-            discs[font] = disc
+            discs[key] = disc
             return disc
         }
     }
@@ -137,7 +138,7 @@ package final class ListMarkers: Equatable, Sendable {
         beside font: UIFont,
         measure: () -> CGFloat
     ) -> CGFloat {
-        let key = WidthKey(font: font, marker: marker)
+        let key = WidthKey(font: SharedFont(font), marker: marker)
         if let width = markerWidths.withLock({ $0[key] }) {
             return width
         }

@@ -381,7 +381,14 @@ fn plain_text_gives_up_the_style_of_its_paragraphs() -> Result {
         }
     );
     assert_eq!(text(&code), "a\nb");
-    assert_eq!(text(&block("![Rain](u)", &options)?), "Rain");
+    let image = units("![Rain](u)");
+    let mut host = TestHost {
+        image: Some((20.0, 10.0)),
+        ..TestHost::default()
+    };
+    let block = BlockText::new(&image[0], &STYLE, &options, &mut host).ok_or("no text")?;
+    assert_eq!(text(&block), "Rain");
+    assert_eq!(host.requests, []);
     Ok(())
 }
 
