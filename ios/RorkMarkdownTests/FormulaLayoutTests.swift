@@ -24,7 +24,7 @@ private func units(of document: ReplyDocument) -> [PlacedUnit] {
 }
 
 /// Never returns, as a pause that no test ends.
-private func suspendForever() async {
+func suspendForever() async {
     let (never, continuation) = AsyncStream.makeStream(of: Void.self)
     for await _ in never {}
     continuation.finish()
